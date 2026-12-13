@@ -1,9 +1,15 @@
 // explore-an-app: the safe-actions guard and the agent-action -> recorder events conversion.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, sweepFeatures, type ExploreView } from "./explore.ts";
+import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, exploreViewFromText, sweepFeatures, type ExploreView } from "./explore.ts";
+import * as ex from "./explore_skill.ts";
+import { ExplorePlan, appBuild, itemKey, journalKey, loadExplore, recordRun, saveRun, type ExploreSkillPort } from "./explore_skill.ts";
+import { FixturePane, LAYOUT_A, MemStore } from "./fixture.test-util.ts";
+import { buildSkillText, deriveGoal, LearnService, skillId } from "./index.ts";
+import { exploreObjectives, type KnownSkill, type ObjectiveSurface } from "./objective.ts";
 import { Recorder } from "./recorder.ts";
-import type { LearnPanePort, PaneView } from "./types.ts";
+import type { SeedItem, SeedList } from "./seed.ts";
+import type { LearnedApp, LearnedSkillData, LearnPanePort, LearnStep, LearnTarget, PaneView } from "./types.ts";
 
 const box = (x: number, y: number) => ({ x, y, w: 80, h: 30 });
 const VIEW: ExploreView = {
@@ -234,4 +240,252 @@ test("R120: guard judges verb + object for reset, clear, delete, and send", () =
     const r = check({ kind: "click", text: name }, safetyView);
     assert.equal(r.ok, false, `${name} should be refused`);
   }
+});
+
+// ---- R152: covered items checked against saved skills now (merged from explore_covered_r152.test.ts) ----
+
+const Q_ORIGIN = "http://quake.test";
+const Q_APP = { name: "Quake Map", origin: Q_ORIGIN };
+const T0 = Date.parse("2026-12-07T10:00:00Z");
+const NOW = new Date(T0).toISOString();
+
+const seedItem = (name: string): SeedItem => ({ name, kind: "read", evidence: [{ source: "route", text: `/${name.toLowerCase()}` }] });
+const SEED: SeedList = { app: Q_APP.name, origin: Q_ORIGIN, taken_at: "2026-12-07T09:00:00Z", notes: [], looked: { scripts: 0, tool_lists: 0 }, items: [seedItem("Earthquakes"), seedItem("Launches")] };
+
+class MemSkills implements ExploreSkillPort {
+  files = new Map<string, string>();
+  async read(id: string, file = "SKILL.md"): Promise<string | undefined> {
+    return this.files.get(`${id}/${file}`);
+  }
+  async create(id: string, text: string): Promise<void> {
+    this.files.set(`${id}/SKILL.md`, text);
+  }
+  async patch(id: string, oldText: string, newText: string): Promise<void> {
+    this.files.set(`${id}/SKILL.md`, this.files.get(`${id}/SKILL.md`)!.replace(oldText, () => newText));
+  }
+  async writeFile(id: string, rel: string, content: string): Promise<void> {
+    this.files.set(`${id}/${rel}`, content);
+  }
+}
+
+function fakeQuakeApp() {
+  const on = new Set<string>();
+  const presses: string[] = [];
+  let recorded: string[] = [];
+  let clock = T0;
+  const view = (): ExploreView => ({
+    url: `${Q_ORIGIN}/map`,
+    title: "Quake map",
+    viewport: { w: 1280, h: 720 },
+    refs: [
+      { ref: "e1", role: "button", name: "Earthquakes" },
+      { ref: "e2", role: "button", name: "Launches" },
+      ...[...on].map((n, i) => ({ ref: `e${10 + i}`, role: "heading", name: `${n} shown` })),
+    ],
+  });
+  const surface: ObjectiveSurface = {
+    look: async () => view(),
+    act: async (req) => {
+      clock += 1000;
+      if (req["kind"] === "navigate") {
+        on.clear();
+        return { ok: true };
+      }
+      const name = String(req["text"] ?? "");
+      if (!view().refs.some((r) => r.name === name)) return { ok: false, summary: "I cannot find that on the page as it is now" };
+      presses.push(name);
+      recorded.push(name);
+      on.add(name);
+      return { ok: true };
+    },
+    save: async (name) => {
+      if (recorded.length === 0) throw new Error("nothing new was recorded since the last saved skill");
+      recorded = [];
+      return name;
+    },
+    drop: async () => {
+      recorded = [];
+    },
+  };
+  return { surface, presses, now: () => clock };
+}
+
+async function oneRun(skills: MemSkills, when: number, known: readonly KnownSkill[]) {
+  const nowIso = new Date(when).toISOString();
+  const app = fakeQuakeApp();
+  const loaded = await loadExplore(skills, Q_APP, nowIso);
+  const build = appBuild(SEED);
+  const plan = new ExplorePlan(loaded.journal, loaded.method, { ...(build ? { build } : {}), now: when, known: new Map(known.map((k) => [itemKey(k.name), k.status])) });
+  const features = new FeatureList(Q_ORIGIN);
+  features.add(await app.surface.look());
+  const res = await exploreObjectives({ seed: SEED, features, surface: app.surface, limitMs: 600_000, now: app.now, readyGapMs: 0, known, plan });
+  const saved = await saveRun(skills, Q_APP, loaded, { trail: res.trail, build, nowIso });
+  return { app, res, saved };
+}
+
+const covered = (name: string, skill: string | undefined) =>
+  recordRun(ex.parseJournal(undefined, Q_APP.name, NOW), [{ name, kind: "ability", way: "click", outcome: "covered", ...(skill ? { skill } : {}), presses: 1, available: ["click"] }], { nowIso: NOW });
+const askOf = (name: string) => ({ name, kind: "ability" as const, ways: ["click" as const] });
+const planOf = (j: ex.Journal, known?: ReadonlyMap<string, "working" | "not_working" | "untested">) => new ExplorePlan(j, ex.defaultMethod(), { now: T0, ...(known ? { known } : {}) });
+
+test("R152: a covered item counts only while a saved WORKING skill still covers it (checked now)", () => {
+  const j = covered("Earthquakes", "Get earthquakes");
+  const key = itemKey("Get earthquakes");
+  const gone = planOf(j, new Map()).decide(askOf("Earthquakes"));
+  assert.equal(gone.action, "try");
+  assert.equal(gone.skip, undefined);
+  assert.match(gone.reopened ?? "", /no longer saved/);
+  assert.equal(planOf(j, new Map([[itemKey("Show launches"), "working" as const]])).decide(askOf("Earthquakes")).action, "try");
+  const ok = planOf(j, new Map([[key, "working" as const]])).decide(askOf("Earthquakes"));
+  assert.equal(ok.action, "recheck");
+  assert.equal(ok.recheck, "Get earthquakes");
+  assert.match(planOf(j, new Map([[key, "not_working" as const]])).decide(askOf("Earthquakes")).reopened ?? "", /test run failed/);
+  assert.equal(planOf(j, new Map([[key, "untested" as const]])).decide(askOf("Earthquakes")).action, "try");
+  assert.equal(planOf(covered("Earthquakes", "Quake Map: Get earthquakes"), new Map([[key, "working" as const]])).decide(askOf("Earthquakes")).action, "recheck");
+});
+
+test("R152: an item whose journal entry names no skill ('by an earlier run') is not trusted once the skills are known", () => {
+  const j = covered("Earthquakes", undefined);
+  assert.equal(planOf(j, new Map()).decide(askOf("Earthquakes")).action, "try");
+  assert.equal(planOf(j, new Map([[itemKey("Get earthquakes"), "working" as const]])).decide(askOf("Earthquakes")).action, "try", "the pass then finds the working skill by its objective");
+});
+
+test("R152: after every skill is deleted, a feature the journal said was covered is explored again and not listed as covered", async () => {
+  const skills = new MemSkills();
+  const r1 = await oneRun(skills, T0, []);
+  assert.deepEqual(r1.app.presses.sort(), ["Earthquakes", "Launches"]);
+  const j1 = JSON.parse(skills.files.get("explore-quake-map/references/journal.json")!);
+  const saved = (["Earthquakes", "Launches"] as const).map((n) => j1.items[journalKey("ability", n)]);
+  assert.ok(saved.every((e) => e.last === "covered" && e.skill), "run 1 covered both and named the skill");
+  const working: KnownSkill[] = saved.map((e) => ({ name: e.skill as string, status: "working" as const }));
+
+  const r2 = await oneRun(skills, T0 + 86_400_000, working);
+  assert.deepEqual(r2.app.presses, []);
+  assert.deepEqual(r2.res.rechecks.map((r) => r.skill).sort(), working.map((w) => w.name).sort());
+  assert.deepEqual(r2.res.alreadyCovered.map((a) => a.name).sort(), ["Earthquakes", "Launches"]);
+  assert.match(r2.res.message, /Already covered by a working skill/);
+
+  const r3 = await oneRun(skills, T0 + 2 * 86_400_000, []);
+  assert.deepEqual(r3.app.presses.sort(), ["Earthquakes", "Launches"]);
+  assert.deepEqual(r3.res.alreadyCovered, []);
+  assert.doesNotMatch(r3.res.message, /Already covered|earlier run/);
+  assert.deepEqual(r3.res.saved.sort(), saved.map((e) => e.skill as string).sort(), "the skills are saved again");
+
+  const r4 = await oneRun(skills, T0 + 3 * 86_400_000, [working[0]!]);
+  assert.deepEqual(r4.res.alreadyCovered.map((a) => a.skill), [working[0]!.name]);
+  assert.equal(r4.app.presses.length, 1);
+  assert.notEqual(r4.app.presses[0], r4.res.alreadyCovered[0]!.name);
+});
+
+test("R152: forgetCovered drops the covered items of the journal and keeps the rest of the exploring skill", async () => {
+  const skills = new MemSkills();
+  await oneRun(skills, T0, []);
+  const id = "explore-quake-map";
+  const loaded = await loadExplore(skills, Q_APP, NOW);
+  const withFail = recordRun(loaded.journal, [{ name: "Tides", kind: "ability", way: "click", outcome: "failed", why: "nothing changed", presses: 1, available: ["click"] }], { nowIso: NOW });
+  await skills.writeFile(id, "references/journal.json", JSON.stringify(withFail));
+  const method = skills.files.get(`${id}/SKILL.md`);
+  const was = Object.values(withFail.items).filter((e) => e.last === "covered").length;
+  assert.ok(was >= 2, "both abilities (and the controls they were pressed through) were covered");
+  assert.equal(await ex.forgetCovered(skills, Q_APP, NOW), was);
+  const after = JSON.parse(skills.files.get(`${id}/references/journal.json`)!);
+  assert.deepEqual(Object.keys(after.items), [journalKey("ability", "Tides")]);
+  assert.equal(skills.files.get(`${id}/SKILL.md`), method, "the method is untouched");
+  assert.equal(await ex.forgetCovered(skills, Q_APP, NOW), 0, "nothing more to forget");
+  assert.equal(await ex.forgetCovered(new MemSkills(), Q_APP, NOW), 0, "an app with no exploring skill has nothing to forget");
+});
+
+const tgt = (name: string): LearnTarget => ({ role: "button", name, point: { x: 10, y: 10 }, vw: 1280, vh: 720 });
+const click1 = (name: string): LearnStep => ({ kind: "click", target: tgt(name) });
+
+test("R152: delete all tells the node which apps lost skills, so their covered items are forgotten (not for a skill that stayed)", async () => {
+  const store = new MemStore();
+  const A: LearnedApp = { name: "World map", origin: "http://maps.test:8080" };
+  const B: LearnedApp = { name: "Other app", origin: "http://other.test" };
+  for (const [app, name] of [[A, "show cloud layer"], [B, "show other thing"]] as const) {
+    const data: LearnedSkillData = { v: 1, app, name, start_url: `${app.origin}/`, steps: [click1("Layers")], goal: deriveGoal(name, [click1("Layers")]) };
+    await store.create(skillId(app, name), buildSkillText(data));
+  }
+  const told: LearnedApp[][] = [];
+  const svc = new LearnService({ panes: new FixturePane(LAYOUT_A), store, settleMs: 0, sleep: async () => {}, backup: async () => "/backup", afterDeleteAll: async (apps) => void told.push(apps) });
+  const r = await svc.deleteAll("all");
+  assert.equal(r.deleted.length, 2);
+  assert.equal(told.length, 1);
+  assert.deepEqual(told[0]!.map((a) => a.origin).sort(), [A.origin, B.origin]);
+
+  const store2 = new MemStore();
+  const dataA: LearnedSkillData = { v: 1, app: A, name: "show cloud layer", start_url: `${A.origin}/`, steps: [click1("Layers")], goal: deriveGoal("show cloud layer", [click1("Layers")]) };
+  const idA = skillId(A, "show cloud layer");
+  await store2.create(idA, buildSkillText(dataA));
+  store2.archive = async () => {
+    throw new Error("locked");
+  };
+  const told2: LearnedApp[][] = [];
+  const svc2 = new LearnService({ panes: new FixturePane(LAYOUT_A), store: store2, settleMs: 0, sleep: async () => {}, backup: async () => "/backup", afterDeleteAll: async (apps) => void told2.push(apps) });
+  const r2 = await svc2.deleteAll("here");
+  assert.equal(r2.kept.length, 1);
+  assert.deepEqual(told2.flat(), []);
+});
+
+// ---- D78: exploreViewFromText (merged from explore_d78.test.ts) ----
+
+const ADDON_TEXT = `Page: God's Eye View
+URL: http://127.0.0.1:42003/map
+Viewport: 1280x720 CSS px (x and y clicks use these units)
+
+Headings:
+## Fleet
+
+Interactive elements:
+[e1] link "Machines"
+[e2] button "Delete all" (disabled)
+[e3] searchbox "Search machines"
+[e4] textbox "Sensitive field"
+[e5] link "report.pdf"
+`;
+const ADDON_ORIGIN = "http://127.0.0.1:42003";
+
+test("exploreViewFromText parses page, url, viewport and refs", () => {
+  const v = exploreViewFromText(ADDON_TEXT);
+  assert.equal(v.url, "http://127.0.0.1:42003/map");
+  assert.equal(v.title, "God's Eye View");
+  assert.deepEqual(v.viewport, { w: 1280, h: 720 });
+  assert.deepEqual(v.refs.map((r) => [r.ref, r.role, r.name]), [
+    ["e1", "link", "Machines"],
+    ["e2", "button", "Delete all"],
+    ["e3", "searchbox", "Search machines"],
+    ["e4", "textbox", "Sensitive field"],
+    ["e5", "link", "report.pdf"],
+  ]);
+  assert.equal(v.refs[3]!.sensitive, true);
+  assert.ok(!v.refs[0]!.sensitive);
+});
+
+test("fallback url/title only fill what the text lacks", () => {
+  const full = exploreViewFromText(ADDON_TEXT, { url: "http://other/", title: "Other" });
+  assert.equal(full.url, "http://127.0.0.1:42003/map");
+  assert.equal(full.title, "God's Eye View");
+  const bare = exploreViewFromText('[e1] button "Go"', { url: "http://other/", title: "Other" });
+  assert.equal(bare.url, "http://other/");
+  assert.equal(bare.title, "Other");
+});
+
+test("escaped quotes in names are unescaped", () => {
+  const v = exploreViewFromText('[e1] button "Say \\"hi\\""');
+  assert.equal(v.refs[0]!.name, 'Say "hi"');
+});
+
+test("exploreCheck on the add-on view", () => {
+  const view = exploreViewFromText(ADDON_TEXT);
+  const ctx = { view, appOrigin: ADDON_ORIGIN };
+  assert.deepEqual(exploreCheck({ kind: "click", ref: "e1" }, ctx), { ok: true });
+  const del = exploreCheck({ kind: "click", ref: "e2" }, ctx);
+  assert.equal(del.ok, false);
+  assert.match(del.ok ? "" : del.reason, /delete/i);
+  assert.deepEqual(exploreCheck({ kind: "type", ref: "e3", text: "fleet" }, ctx), { ok: true });
+  assert.equal(exploreCheck({ kind: "type", ref: "e4", text: "fleet" }, ctx).ok, false);
+  const file = exploreCheck({ kind: "click", ref: "e5" }, ctx);
+  assert.equal(file.ok, false);
+  assert.match(file.ok ? "" : file.reason, /download/i);
+  assert.equal(exploreCheck({ kind: "click", ref: "e99" }, ctx).ok, false);
 });

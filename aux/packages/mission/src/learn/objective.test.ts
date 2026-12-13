@@ -3,10 +3,11 @@
 // The chain under test is the real one: exploreObjectives -> the recorder (agentEvents) -> LearnService.cut -> the test run (verify).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isChrome } from "./appwide.ts";
 import { agentEvents, FeatureList, type ExploreView } from "./explore.ts";
 import { LearnService } from "./index.ts";
 import { MemStore } from "./fixture.test-util.ts";
-import { checkWords, dataFields, deriveCheck, evaluateCheck, exploreObjectives, sameObjective, vagueTitle, type DoneCheck, type ObjectiveSurface } from "./objective.ts";
+import { checkWords, dataFields, deriveCheck, evaluateCheck, exploreObjectives, sameObjective, vagueTitle, type DoneCheck, type KnownSkill, type ObjectiveSurface } from "./objective.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
 import type { ExecAction, ExecResult, LearnPanePort, PaneRef, PaneView } from "./types.ts";
 
@@ -81,12 +82,10 @@ const ITEMS = [
   { name: 'Remembered setting "lastView"', kind: "change" as const, evidence: [{ source: "storage" as const, text: "lastView (kept by the page)" }] },
 ];
 
-async function setup() {
-  const app = new FakeApp();
+async function makeLearnRig<T extends LearnPanePort & { exec(paneId: string, a: ExecAction): Promise<ExecResult> }>(app: T, name: string, newId: () => string) {
   const store = new MemStore();
-  const svc = new LearnService({ panes: app, store, ...settle, newId: () => "lr-1" });
-  const s = await svc.start({ name: "Fake shop", pane_id: "p1" });
-  const sid = s.id;
+  const svc = new LearnService({ panes: app, store, ...settle, newId });
+  const sid = (await svc.start({ name, pane_id: "p1" })).id;
   const look = async (): Promise<ExploreView> => (await app.view()) as ExploreView;
   const surface: ObjectiveSurface = {
     look,
@@ -96,18 +95,23 @@ async function setup() {
       const r = await app.exec("p1", req as unknown as ExecAction);
       return { ok: r.ok, ...(r.ok ? {} : { summary: r.error }) };
     },
-    save: async (name, goal) => {
-      const r = await svc.cut(sid, name, goal);
+    save: async (skName, goal) => {
+      const r = await svc.cut(sid, skName, goal);
       return { name: r.skill.name, updated: r.updated === true };
     },
     drop: async () => svc.drop(sid),
   };
+  return { app, store, svc, sid, look, surface };
+}
+
+async function setup() {
+  const base = await makeLearnRig(new FakeApp(), "Fake shop", () => "lr-1");
   const features = async (): Promise<FeatureList> => {
     const f = new FeatureList(ORIGIN);
-    f.add(await look());
+    f.add(await base.look());
     return f;
   };
-  return { app, store, svc, sid, surface, features };
+  return { ...base, features };
 }
 
 const run = (t: Awaited<ReturnType<typeof setup>>, items: typeof ITEMS, features: FeatureList) => exploreObjectives({ readyGapMs: 0, seed: seed(items), features, surface: t.surface, limitMs: 60_000, now: Date.now });
@@ -275,4 +279,1005 @@ test("D108g: a goal with a start address saves the skill with it, not the page t
   await t.svc.cut(t.sid, "List orders", goal);
   const [saved] = await t.svc.listWithData();
   assert.equal(saved!.data.start_url, `${ORIGIN}/app`);
+});
+
+// ---- D108: late controls, panel paths, and state-in-name switches (merged from objective_d108.test.ts) ----
+
+const MAP_ORIGIN = "http://map.test:8080";
+const LAYERS = ["Live Flights", "Weather", "Aircraft Labels"];
+
+class LateLoadApp implements LearnPanePort {
+  url = `${MAP_ORIGIN}/map`;
+  looks = 0;
+  panelOpen = false;
+  on = new Set<string>();
+  clicked: string[] = [];
+  loads = 0;
+  private readonly lateLooks: number;
+  private readonly extra: Array<{ role: string; name: string; heading?: string }>;
+  private readonly panelBroken: boolean;
+  constructor(lateLooks = 2, extra: Array<{ role: string; name: string; heading?: string }> = [], panelBroken = false) {
+    this.lateLooks = lateLooks;
+    this.extra = extra;
+    this.panelBroken = panelBroken;
+  }
+  private els(): Array<{ role: string; name: string; heading?: string; expanded?: boolean }> {
+    if (this.looks <= this.lateLooks) return [];
+    const out: Array<{ role: string; name: string; heading?: string; expanded?: boolean }> = [{ role: "button", name: "Layers", expanded: this.panelOpen }, ...this.extra];
+    if (this.panelOpen) for (const l of LAYERS) out.push({ role: "button", name: `${l}: ${this.on.has(l) ? "ON" : "OFF"}` });
+    return out;
+  }
+  async view(): Promise<PaneView> {
+    this.looks++;
+    const refs: PaneRef[] = this.els().map((e, i) => ({ ref: `e${i + 1}`, role: e.role, name: e.name, ...(e.expanded !== undefined ? { expanded: e.expanded } : {}), ...(e.heading ? { heading: e.heading } : {}), box: { x: 20, y: 20 + i * 40, w: 140, h: 30 } }) as PaneRef);
+    return { url: this.url, title: "Fake map", viewport: { w: 1280, h: 720 }, refs };
+  }
+  app(paneId: string): { name: string; origin: string } | null {
+    return paneId === "p1" ? { name: "Fake map", origin: MAP_ORIGIN } : null;
+  }
+  async exec(_paneId: string, a: ExecAction): Promise<ExecResult> {
+    if (a.kind === "navigate") {
+      this.url = a.url;
+      this.looks = 0;
+      this.loads++;
+      this.panelOpen = false;
+      this.on.clear();
+      return { ok: true };
+    }
+    if (a.kind !== "click") return { ok: true };
+    const els = this.els();
+    const el = a.text ? els.find((e) => e.name === a.text) : a.ref ? els[Number(a.ref.slice(1)) - 1] : els.find((_, i) => a.y !== undefined && a.y >= 20 + i * 40 && a.y <= 50 + i * 40);
+    if (!el) return { ok: false, error: "not found" };
+    this.clicked.push(el.name);
+    if (el.name === "Layers" && !this.panelBroken) this.panelOpen = !this.panelOpen;
+    const m = /^(.*): (ON|OFF)$/.exec(el.name);
+    if (m) {
+      if (this.on.has(m[1]!)) this.on.delete(m[1]!);
+      else this.on.add(m[1]!);
+    }
+    return { ok: true };
+  }
+}
+
+const noSeed: SeedList = { app: MAP_ORIGIN, origin: MAP_ORIGIN, taken_at: "2026-12-05T00:00:00Z", items: [], notes: [], looked: { scripts: 0, tool_lists: 0 } };
+
+async function setupLate(app = new LateLoadApp()) {
+  let n = 0;
+  const base = await makeLearnRig(app, "Fake map", () => `lr-${++n}`);
+  const features = new FeatureList(MAP_ORIGIN);
+  app.looks = 99;
+  features.add(await base.look());
+  app.looks = 0;
+  const go = (o: { known?: KnownSkill[]; seed?: SeedList; slept?: number[]; readyGapMs?: number } = {}) =>
+    exploreObjectives({ seed: o.seed ?? noSeed, features, surface: base.surface, limitMs: 600_000, now: Date.now, readyGapMs: o.readyGapMs ?? 0, ...(o.known ? { known: o.known } : {}), ...(o.slept ? { sleep: async (ms: number) => void o.slept!.push(ms) } : {}) });
+  return { ...base, features, go };
+}
+
+test("D108: late controls and 'Layer: OFF' switches in a closed panel: one skill per switch, with the panel path and the state check", async () => {
+  const t = await setupLate();
+  assert.deepEqual(t.features.pending().map((f) => f.name), ["Layers"], "only the panel button is there at the start");
+  const out = await t.go();
+  const skills = await t.svc.listWithData();
+  const byName = new Map(skills.map((s) => [s.data.name, s.data]));
+  for (const l of LAYERS) {
+    const d = byName.get(`Turn ${l} on`);
+    assert.ok(d, `a skill for ${l}: ${out.message} / ${JSON.stringify(out.skipped)} / ${[...byName.keys()].join(", ")}`);
+    assert.equal(d.goal?.end?.label, `${l}: ON`);
+    assert.equal(d.goal?.end?.state, "on");
+    const names = d.steps.flatMap((s) => (s.kind === "click" ? [s.target.name] : []));
+    assert.deepEqual(names, ["Layers", `${l}: OFF`]);
+  }
+  assert.equal(skills.filter((s) => /Turn Weather/.test(s.data.name)).length, 1);
+  assert.ok(!out.skipped.some((s) => /could not find it again/.test(s.why)), JSON.stringify(out.skipped));
+});
+
+test("D108: the saved skill's test run replays the panel path and confirms the state", async () => {
+  const t = await setupLate(new LateLoadApp(0));
+  await t.go();
+  const sk = (await t.svc.listWithData()).find((s) => s.data.name === "Turn Weather on")!;
+  assert.ok(sk);
+  const res = await t.svc.verify(sk.info.id, "p1", { limitMs: 20_000 });
+  assert.equal(res.status, "working", JSON.stringify(res));
+});
+
+test("D108: after a fresh load the pass waits until the page stops changing (two looks at least 1 s apart), then looks for the button", async () => {
+  const t = await setupLate(new LateLoadApp(3));
+  const slept: number[] = [];
+  const out = await t.go({ slept, readyGapMs: 1000 });
+  assert.ok(slept.length > 0 && slept.every((ms) => ms === 1000), JSON.stringify(slept));
+  assert.ok(out.saved.includes("Turn Weather on"), out.message);
+});
+
+test("D108: a page that never settles is waited on for a bounded time, not forever", async () => {
+  const app = new LateLoadApp(0);
+  let n = 0;
+  const flicker = { ...app, view: async () => ({ url: app.url, title: "t", viewport: { w: 1, h: 1 }, refs: [{ ref: "e1", role: "button", name: `Clock ${++n}` }] }) } as unknown as LateLoadApp;
+  const features = new FeatureList(MAP_ORIGIN);
+  features.add((await flicker.view()) as ExploreView);
+  const slept: number[] = [];
+  const surface: ObjectiveSurface = { look: async () => (await flicker.view()) as ExploreView, act: async () => ({ ok: true }), save: async () => "x", drop: async () => {} };
+  const out = await exploreObjectives({ seed: noSeed, features, surface, limitMs: 600_000, now: Date.now, readyGapMs: 1000, readyMaxMs: 15_000, sleep: async (ms) => void slept.push(ms) });
+  assert.ok(slept.length <= 20 && slept.length >= 14, `waited ${slept.length} times`);
+  assert.ok(out.skipped.length >= 1);
+});
+
+test("D108: a feature that a WORKING skill covers is left alone and listed as 'already covered'; one that is not working is pressed again", async () => {
+  const knownList: KnownSkill[] = [
+    { name: "Turn Weather on", objective: "Turn Weather on", status: "working", controls: ["Layers", "Weather: OFF"] },
+    { name: "Turn Aircraft Labels on", objective: "Turn Aircraft Labels on", status: "not_working", controls: ["Layers", "Aircraft Labels: OFF"] },
+  ];
+  const t = await setupLate();
+  const out = await t.go({ known: knownList });
+  assert.deepEqual(out.alreadyCovered, [{ name: "Weather: OFF", skill: "Turn Weather on" }]);
+  assert.match(out.message, /Already covered by a working skill.*Weather: OFF \(by Turn Weather on\)/);
+  assert.ok(!t.app.clicked.includes("Weather: OFF"), "the covered switch was never pressed");
+  assert.ok(out.saved.includes("Turn Live Flights on") && out.saved.includes("Turn Aircraft Labels on"), out.message);
+  assert.ok(!out.saved.includes("Turn Weather on"));
+});
+
+test("D108: an ability the last coverage report shows as covered by a working skill is skipped; failed and unreached ones come first", async () => {
+  const mk = (name: string): SeedList["items"][number] => ({ name, kind: "read", evidence: [{ source: "tool", text: `${name} (tool)` }] });
+  const s: SeedList = {
+    ...noSeed,
+    items: [mk("List orders"), mk("Show weather"), mk("Count flights")],
+    coverage: [
+      { name: "List orders", skillName: "List orders", kind: "read", status: "covered", via: "screen" },
+      { name: "Count flights", kind: "read", status: "failed", why: "it changed nothing" },
+    ],
+  };
+  const t = await setupLate();
+  const out = await t.go({ seed: s, known: [{ name: "List orders", objective: "List orders", status: "working" }] });
+  assert.deepEqual(out.alreadyCovered.filter((a) => a.name === "List orders"), [{ name: "List orders", skill: "List orders" }]);
+  const order = out.coverage?.map((c) => c.name);
+  assert.ok(order?.includes("List orders"));
+  assert.equal(out.coverage?.find((c) => c.name === "List orders")?.status, "covered");
+});
+
+test("D108: a panel that cannot be opened again is said, not pressed blindly", async () => {
+  const t = await setupLate(new LateLoadApp(0, [], true));
+  const out = await t.go();
+  assert.ok(out.skipped.some((s) => /Layers|nothing I could confirm/.test(s.why)), JSON.stringify(out.skipped));
+  assert.equal(out.saved.length, 0, out.message);
+});
+
+test("D108: a list of languages is not pressed one by one; with no way to put the app back none is pressed (D108e)", async () => {
+  const t = await setupLate(new LateLoadApp(0, [{ role: "button", name: "English", heading: "Language" }, { role: "button", name: "Français", heading: "Language" }, { role: "button", name: "Deutsch", heading: "Language" }]));
+  const out = await t.go();
+  assert.ok(!t.app.clicked.includes("English") && !t.app.clicked.includes("Français") && !t.app.clicked.includes("Deutsch"), t.app.clicked.join(","));
+  assert.ok(out.skipped.some((s) => /languages/.test(s.name) && /put it back/.test(s.why)), JSON.stringify(out.skipped));
+});
+
+const d108View = (url: string, refs: Array<Partial<PaneRef> & { name: string }>) => ({ url, refs: refs.map((r, i) => ({ ref: `e${i}`, role: "button", ...r })) as PaneRef[] });
+
+test("D108: a control whose name carries its state counts as changed when the state flips; that is the done-check", () => {
+  const f = { name: "Layer: OFF", role: "button" };
+  const c = deriveCheck(d108View("http://a.test/", [{ name: "Layer: OFF" }]), d108View("http://a.test/", [{ name: "Layer: ON" }]), f);
+  assert.deepEqual(c, { kind: "switch", name: "Layer", state: "on" });
+  assert.equal(evaluateCheck(c!, d108View("http://a.test/", [{ name: "Layer: ON" }])).ok, true);
+  assert.equal(evaluateCheck(c!, d108View("http://a.test/", [{ name: "Layer: OFF" }])).ok, false);
+  assert.deepEqual(deriveCheck(d108View("u", [{ name: "Traffic - On" }]), d108View("u", [{ name: "Traffic - Off" }]), { name: "Traffic - On", role: "button" }), { kind: "switch", name: "Traffic", state: "off" });
+});
+
+test("D108: pressed, checked, expanded and selected flips are state changes too", () => {
+  for (const key of ["pressed", "checked", "expanded", "selected"] as const) {
+    const c = deriveCheck(d108View("u", [{ name: "Details", [key]: false }]), d108View("u", [{ name: "Details", [key]: true }]), { name: "Details", role: "button" });
+    assert.deepEqual(c, { kind: "switch", name: "Details", state: "on" }, key);
+  }
+  assert.equal(deriveCheck(d108View("u", [{ name: "Details", expanded: true }]), d108View("u", [{ name: "Details", expanded: true }]), { name: "Details", role: "button" }), null);
+});
+
+test("D108: the feature list remembers the presses that revealed a control, and starts over on a new page", () => {
+  const list = new FeatureList(MAP_ORIGIN);
+  const mk = (names: string[], url = `${MAP_ORIGIN}/a`): ExploreView => ({ url, title: "", viewport: { w: 1, h: 1 }, refs: names.map((n, i) => ({ ref: `e${i}`, role: "button", name: n })) });
+  list.add(mk(["Menu"]));
+  list.pressed("Menu", `${MAP_ORIGIN}/a`);
+  list.add(mk(["Menu"]));
+  list.add(mk(["Menu", "Layers"]));
+  list.pressed("Layers", `${MAP_ORIGIN}/a`);
+  list.add(mk(["Menu", "Layers", "Weather: OFF"]));
+  list.pressed("Weather: OFF", `${MAP_ORIGIN}/a`);
+  list.add(mk(["Menu", "Layers", "Weather: ON", "Other"], `${MAP_ORIGIN}/b`));
+  const by = new Map(list.pending().map((f) => [f.name, f.path]));
+  assert.equal(by.get("Menu"), undefined);
+  assert.deepEqual(by.get("Layers"), ["Menu"]);
+  assert.deepEqual(by.get("Weather: OFF"), ["Menu", "Layers"]);
+  assert.equal(by.get("Weather: ON"), undefined, "the same switch in its other state is not a new feature");
+  assert.equal(by.get("Other"), undefined);
+  list.loaded();
+});
+
+// ---- D108g: exploring tries real features first and fast (merged from objective_d108g.test.ts) ----
+
+type Kind = "switch" | "escape" | "closebtn" | "stuck";
+interface Ctl {
+  name: string;
+  kind: Kind;
+}
+
+class DialogApp {
+  url = `${MAP_ORIGIN}/map`;
+  loads = 0;
+  open: Ctl | null = null;
+  on = new Set<string>();
+  clicked: string[] = [];
+  keys: string[] = [];
+  private readonly ctls: Ctl[];
+  constructor(ctls: Ctl[]) {
+    this.ctls = ctls;
+  }
+  private label(c: Ctl): string {
+    return c.kind === "switch" ? `${c.name}: ${this.on.has(c.name) ? "ON" : "OFF"}` : c.name;
+  }
+  refs(): Array<{ ref: string; role: string; name: string }> {
+    const out: Array<{ role: string; name: string }> = this.ctls.map((c) => ({ role: "button", name: this.label(c) }));
+    if (this.open) {
+      out.push({ role: "heading", name: `${this.open.name} panel text` });
+      if (this.open.kind === "closebtn") out.push({ role: "button", name: `Close ${this.open.name}` });
+    }
+    return out.map((r, i) => ({ ref: `e${i + 1}`, ...r }));
+  }
+  view(): ExploreView {
+    return { url: this.url, title: "Fake map", refs: this.refs().map((r, i) => ({ ...r, box: { x: 10, y: 10 + i * 30, w: 120, h: 24 } })) } as unknown as ExploreView;
+  }
+  act(a: Record<string, unknown>): { ok: boolean; summary?: string } {
+    if (a["kind"] === "navigate") {
+      this.url = String(a["url"]);
+      this.loads++;
+      this.open = null;
+      this.on.clear();
+      return { ok: true };
+    }
+    if (a["kind"] === "key") {
+      this.keys.push(String(a["key"]));
+      if (a["key"] === "Escape" && this.open && this.open.kind === "escape") this.open = null;
+      return { ok: true };
+    }
+    if (a["kind"] !== "click") return { ok: true };
+    const r = this.refs().find((x) => x.name === a["text"]);
+    if (!r) return { ok: false, summary: "not found" };
+    if (this.open && !/^Close /.test(r.name) && r.role !== "heading") return { ok: false, summary: "covered by a dialog" };
+    this.clicked.push(r.name);
+    if (/^Close /.test(r.name)) {
+      this.open = null;
+      return { ok: true };
+    }
+    const c = this.ctls.find((x) => this.label(x) === r.name);
+    if (!c) return { ok: true };
+    if (c.kind === "switch") {
+      if (this.on.has(c.name)) this.on.delete(c.name);
+      else this.on.add(c.name);
+    } else this.open = c;
+    return { ok: true };
+  }
+}
+
+function setupDialog(app: DialogApp, s: SeedList = noSeed) {
+  const features = new FeatureList(MAP_ORIGIN);
+  features.add(app.view());
+  const saves: string[] = [];
+  const surface: ObjectiveSurface = {
+    look: async () => app.view(),
+    act: async (req) => app.act(req as unknown as Record<string, unknown>),
+    save: async (name) => {
+      saves.push(name);
+      return { name, updated: false };
+    },
+    drop: async () => undefined,
+  };
+  const go = () => exploreObjectives({ seed: s, features, surface, limitMs: 600_000, now: Date.now, readyGapMs: 0 });
+  return { app, features, saves, surface, go };
+}
+
+const firstPresses = (clicked: string[]): string[] => {
+  const seen: string[] = [];
+  for (const c of clicked) {
+    const base = c.replace(/: (ON|OFF)$/, "");
+    if (/^Close /.test(c) || seen.includes(base)) continue;
+    seen.push(base);
+  }
+  return seen;
+};
+
+test("D108g: app chrome is told from real features by its words", () => {
+  for (const n of ["Language", "Help", "Attribution", "Sign in", "Log in", "API keys", "Share link", "Panel size", "Docking", "Layout", "About", "Dark mode"]) assert.equal(isChrome({ name: n }), true, n);
+  for (const n of ["Satellites: OFF", "Live Flights", "Military Flights", "Street Traffic", "Transit", "Rail", "Bike Share", "Directions", "OSM Places", "Draw", "Import", "Scene", "Search", "Weather: ON", "Delete account", "Shared vessels"]) assert.equal(isChrome({ name: n }), false, n);
+  assert.equal(isChrome({ name: "Pick one", path: ["Help"] }), true);
+});
+
+test("D108g: real features are tried before app chrome (the visible-feature pass)", async () => {
+  const app = new DialogApp([
+    { name: "Help", kind: "escape" },
+    { name: "Attribution", kind: "closebtn" },
+    { name: "Share link", kind: "escape" },
+    { name: "Satellites", kind: "switch" },
+    { name: "Live Flights", kind: "switch" },
+    { name: "Search", kind: "escape" },
+  ]);
+  const t = setupDialog(app);
+  await t.go();
+  const order = firstPresses(app.clicked);
+  assert.deepEqual(order, ["Satellites", "Live Flights", "Search", "Help", "Attribution", "Share link"]);
+});
+
+test("D108g: real features are tried before app chrome (the seed list), each group in the seed list's own order", async () => {
+  const app = new DialogApp([
+    { name: "Help", kind: "escape" },
+    { name: "Attribution", kind: "closebtn" },
+    { name: "Satellites", kind: "switch" },
+    { name: "Live Flights", kind: "switch" },
+    { name: "Search", kind: "escape" },
+  ]);
+  const item = (name: string) => ({ name, kind: "read" as const, evidence: [{ source: "route", text: `${name} (route)` }] });
+  const s: SeedList = { ...noSeed, items: [item("Help"), item("Attribution"), item("Search"), item("Satellites"), item("Live Flights")] };
+  const t = setupDialog(app, s);
+  await t.go();
+  assert.deepEqual(firstPresses(app.clicked), ["Search", "Satellites", "Live Flights", "Help", "Attribution"]);
+});
+
+test("D108g: ten presses in a row load the app once when each one is closed again", async () => {
+  const names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet"];
+  const kinds: Kind[] = ["switch", "escape", "closebtn", "switch", "escape", "closebtn", "switch", "escape", "closebtn", "switch"];
+  const app = new DialogApp(names.map((name, i) => ({ name, kind: kinds[i]! })));
+  const t = setupDialog(app);
+  const out = await t.go();
+  assert.equal(t.saves.length, 10, `${JSON.stringify(out.skipped)}`);
+  assert.equal(app.loads, 2, "one load to start from a known page, one at the end for the start-view check, none between presses");
+  assert.ok(app.keys.includes("Escape"));
+  assert.ok(app.clicked.includes("Close Charlie"), "a dialog with its own close button is closed with it");
+  assert.equal(app.on.size, 0);
+  assert.equal(app.open, null);
+});
+
+test("D108g: the app is loaded again only after a press the close step cannot undo", async () => {
+  const app = new DialogApp([
+    { name: "Alpha", kind: "escape" },
+    { name: "Bravo", kind: "switch" },
+    { name: "Console", kind: "stuck" },
+    { name: "Delta", kind: "escape" },
+    { name: "Echo", kind: "closebtn" },
+  ]);
+  const t = setupDialog(app);
+  const out = await t.go();
+  assert.equal(t.saves.length, 5, `${JSON.stringify(out.skipped)}`);
+  assert.equal(app.loads, 3);
+  assert.equal(app.open, null);
+});
+
+test("D108g: a press that fails to close does not leave a dialog on top of the next feature", async () => {
+  const app = new DialogApp([
+    { name: "Console", kind: "stuck" },
+    { name: "Alpha", kind: "escape" },
+  ]);
+  const t = setupDialog(app);
+  const out = await t.go();
+  assert.equal(t.saves.length, 2, JSON.stringify(out.skipped));
+  assert.ok(app.loads >= 3);
+});
+
+interface PanelEl {
+  name: string;
+  role?: string;
+  checked?: boolean;
+}
+interface PanelSpec {
+  start: string[];
+  opener?: string;
+  items?: PanelEl[];
+  panel?: "escape" | "toggle" | "stuck";
+  openerVanishes?: boolean;
+  popup?: boolean;
+  live?: string;
+  inner?: { opener: string; items: string[] };
+  reveals?: { by: string; name: string };
+}
+
+const SKIP_POPUP = "SKIP · ESC";
+const NEVER_AGAIN = "Don't show this again";
+
+class PanelApp extends DialogApp {
+  private readonly spec: PanelSpec;
+  panelOpen = false;
+  innerOpen = false;
+  popupOpen: boolean;
+  private opened = false;
+  private gone = false;
+  private looks = 0;
+  onAct: (kind: string) => void = () => undefined;
+  constructor(spec: PanelSpec) {
+    super([]);
+    this.spec = spec;
+    this.popupOpen = spec.popup === true;
+  }
+  private labelOf(e: PanelEl): string {
+    return /: OFF$/.test(e.name) && this.on.has(e.name) ? e.name.replace(/OFF$/, "ON") : e.name;
+  }
+  override refs(): Array<{ ref: string; role: string; name: string; checked?: boolean }> {
+    const s = this.spec;
+    const out: PanelEl[] = s.start.map((name) => ({ name }));
+    if (s.opener && !this.gone) out.push({ name: s.opener });
+    if (s.live) out.push({ name: `${s.live} ${1200 + this.looks}` });
+    if (this.panelOpen) for (const e of s.items ?? []) out.push({ ...e, name: this.labelOf(e), ...(e.role === "switch" ? { checked: this.on.has(e.name) } : {}) });
+    if (this.panelOpen && s.reveals && this.on.has(s.reveals.by)) out.push({ name: this.labelOf({ name: s.reveals.name }) });
+    if (this.panelOpen && this.innerOpen) for (const name of s.inner?.items ?? []) out.push({ name });
+    if (this.open) out.push({ name: `${this.open.name} panel text`, role: "heading" });
+    if (this.popupOpen) out.push({ name: SKIP_POPUP }, { name: NEVER_AGAIN });
+    return out.map((e, i) => ({ ...e, ref: `e${i + 1}`, role: e.role ?? "button" }));
+  }
+  override view(): ExploreView {
+    this.looks++;
+    return super.view();
+  }
+  override act(a: Record<string, unknown>): { ok: boolean; summary?: string } {
+    this.onAct(String(a["kind"]));
+    const s = this.spec;
+    if (a["kind"] === "navigate") {
+      if (s.openerVanishes && this.opened) this.gone = true;
+      if (s.panel !== "toggle") this.panelOpen = false;
+      this.innerOpen = false;
+      return super.act(a);
+    }
+    if (a["kind"] === "key") {
+      this.keys.push(String(a["key"]));
+      if (a["key"] === "Escape") {
+        if (this.popupOpen) this.popupOpen = false;
+        else if (this.open) this.open = null;
+        else if ((s.panel ?? "escape") === "escape") this.panelOpen = this.innerOpen = false;
+      }
+      return { ok: true };
+    }
+    if (a["kind"] !== "click") return { ok: true };
+    const r = this.refs().find((x) => x.name === a["text"]);
+    if (!r) return { ok: false, summary: "not found" };
+    const popupButton = r.name === SKIP_POPUP || r.name === NEVER_AGAIN;
+    if ((this.popupOpen && !popupButton) || this.open) return { ok: false, summary: "covered by a dialog" };
+    this.clicked.push(r.name);
+    if (popupButton) {
+      this.popupOpen = false;
+      return { ok: true };
+    }
+    if (r.name === s.opener) {
+      this.opened = true;
+      this.panelOpen = s.panel === "toggle" ? !this.panelOpen : true;
+      return { ok: true };
+    }
+    if (r.name === s.inner?.opener) {
+      this.innerOpen = true;
+      return { ok: true };
+    }
+    const item = (s.items ?? []).find((e) => this.labelOf(e) === r.name);
+    const key = item?.name ?? r.name;
+    if (item?.role === "switch" || /: (ON|OFF)$/.test(r.name)) {
+      if (this.on.has(key)) this.on.delete(key);
+      else this.on.add(key);
+    } else this.open = { name: r.name, kind: "escape" };
+    return { ok: true };
+  }
+}
+
+const ORDINARY = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"];
+
+test("D108g: a one-time welcome popup does not cause a load before every press", async () => {
+  const runOnce = async (n: number) => {
+    const names = ORDINARY.slice(0, n);
+    const app = new PanelApp({ start: names, popup: true });
+    const out = await setupDialog(app).go();
+    for (const name of names) assert.ok(app.clicked.includes(name), `${name} pressed: ${JSON.stringify(out.skipped)}`);
+    assert.equal(app.popupOpen, false);
+    return app.loads;
+  };
+  const few = await runOnce(3);
+  const many = await runOnce(8);
+  assert.equal(many, few, `loads grow with the number of features: ${few} for 3, ${many} for 8`);
+  assert.ok(many <= 3, `${many} loads`);
+});
+
+test("D108g: layer switches are tried before other real buttons, and chrome last", async () => {
+  const app = new PanelApp({
+    start: ["Help", "Draw", "Search"],
+    opener: "DATA LAYERS",
+    items: [{ name: "Satellites: OFF" }, { name: "Rail: OFF" }, { name: "Weather overlay", role: "switch" }],
+  });
+  const t = setupDialog(app);
+  const features = new FeatureList(MAP_ORIGIN);
+  const first = app.view();
+  features.add({ ...first, refs: first.refs.filter((r) => r.name === "DATA LAYERS") });
+  features.add(first);
+  await exploreObjectives({ seed: noSeed, features, surface: t.surface, limitMs: 600_000, now: Date.now, readyGapMs: 0 });
+  assert.deepEqual(firstPresses(app.clicked), ["DATA LAYERS", "Satellites", "Rail", "Weather overlay", "Draw", "Search", "Help"]);
+});
+
+test("D108g: a panel the app remembers as open is not closed by pressing its opener again", async () => {
+  const app = new PanelApp({ start: [], opener: "DATA LAYERS", items: [{ name: "Rail: OFF" }], panel: "toggle" });
+  const t = setupDialog(app);
+  known(app, t.features, "DATA LAYERS");
+  t.features.markDone(t.features.all().find((f) => f.name === "DATA LAYERS")!);
+  app.panelOpen = true;
+  const out = await t.go();
+  const at = app.clicked.indexOf("Rail: OFF");
+  assert.ok(at >= 0, `Rail pressed: ${app.clicked.join(", ")} ${JSON.stringify(out.skipped)}`);
+  assert.ok(!app.clicked.slice(0, at).includes("DATA LAYERS"), app.clicked.join(", "));
+  assert.equal(t.saves.length, 1, JSON.stringify(out.skipped));
+});
+
+test("D108g: a switch skill behind a panel exploring opened has the opener click among its recorded steps", async () => {
+  const app = new PanelApp({ start: [], opener: "DATA LAYERS", items: [{ name: "Rail: OFF" }, { name: "Bike lanes: OFF" }], panel: "toggle" });
+  const t = setupDialog(app);
+  let steps: string[] = [];
+  const switchSkills: string[][] = [];
+  const act = app.act.bind(app);
+  app.act = (a) => {
+    const r = act(a);
+    if (r.ok && a["kind"] === "click") steps.push(String(a["text"]));
+    return r;
+  };
+  t.surface.drop = async () => {
+    steps = [];
+  };
+  const save = t.surface.save;
+  t.surface.save = async (name, goal) => {
+    if (goal?.check?.kind === "switch") switchSkills.push(steps);
+    steps = [];
+    return save(name, goal);
+  };
+  const out = await t.go();
+  assert.equal(switchSkills.length, 2, JSON.stringify(out.skipped));
+  for (const rec of switchSkills) {
+    const sw = rec.findIndex((c) => /: (ON|OFF)$/.test(c));
+    assert.ok(sw >= 0 && rec.slice(0, sw).includes("DATA LAYERS"), `recorded: ${rec.join(" / ")}`);
+  }
+});
+
+test("D108g: features whose path cannot be replayed are skipped without a load each", async () => {
+  const runOnce = async (n: number) => {
+    const app = new PanelApp({ start: [], opener: "More tools", items: ORDINARY.slice(0, n).map((name) => ({ name })), panel: "stuck", openerVanishes: true });
+    const out = await setupDialog(app).go();
+    for (const name of ORDINARY.slice(0, n)) assert.ok(!app.clicked.includes(name));
+    assert.ok(out.skipped.length >= 1);
+    return app.loads;
+  };
+  const few = await runOnce(2);
+  const many = await runOnce(7);
+  assert.equal(many, few, `loads grow with the number of unreachable features: ${few} for 2, ${many} for 7`);
+});
+
+test("D108g: popup, key, close and collapse buttons are chrome", () => {
+  for (const n of ["Use Project keys: POWER UP · 12 KEYS WAITING", "Project keys", "Manage keys", "USE CHATGPT OAUTH", "Close chat", "Close voice panel", "DISMISS", "SKIP · ESC", "Don't show this again", "NOT NOW", "Collapse DATA LAYERS", "Tour"]) assert.equal(isChrome({ name: n }), true, n);
+});
+
+test("D108g: features with similar words are not chrome", () => {
+  for (const n of ["Satellites: OFF", "Bike Share", "Delete account", "Key events", "Road closures", "Directions: OFF", "Close approaches"]) assert.equal(isChrome({ name: n }), false, n);
+});
+
+test("D108g: a live number in a button name does not make the waits after a press run to their cap", async () => {
+  const app = new PanelApp({ start: ["Alpha", "Bravo", "Charlie"], live: "Aircraft" });
+  const t = setupDialog(app);
+  let clock = 0;
+  const waits: number[] = [];
+  let pressing = false;
+  app.onAct = (kind) => {
+    pressing = kind === "click";
+    if (pressing) waits.push(0);
+  };
+  await exploreObjectives({
+    seed: noSeed,
+    features: t.features,
+    surface: t.surface,
+    limitMs: 10_000_000,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+      if (pressing) waits[waits.length - 1]! += ms;
+    },
+    readyGapMs: 250,
+  });
+  assert.ok(waits.length >= 3, "the features were pressed");
+  assert.ok(Math.max(...waits) < 2000, `ms slept after each press: ${waits.join(", ")}`);
+});
+
+function known(app: PanelApp, features: FeatureList, opener: string, inner?: string): void {
+  features.pressed(opener, app.url);
+  app.panelOpen = true;
+  features.add(app.view());
+  if (inner) {
+    features.pressed(inner, app.url);
+    app.innerOpen = true;
+    features.add(app.view());
+  }
+  features.loaded();
+  app.panelOpen = app.innerOpen = false;
+}
+
+const seedOf = (...names: string[]): SeedList => ({ ...noSeed, items: names.map((name) => ({ name, kind: "read" as const, evidence: [{ source: "route", text: `${name} (route)` }] })) });
+
+test("D108g: a seed-named control found only later does not jump ahead of the start buttons; switches there still come first", async () => {
+  const app = new PanelApp({ start: ["Draw", "Search"], opener: "DATA LAYERS", items: [{ name: "Harbour cameras" }, { name: "Rail: OFF" }] });
+  const t = setupDialog(app, seedOf("Harbour cameras"));
+  const features = new FeatureList(MAP_ORIGIN);
+  const first = app.view();
+  features.add({ ...first, refs: first.refs.filter((r) => r.name === "DATA LAYERS") });
+  features.add(first);
+  await exploreObjectives({ seed: seedOf("Harbour cameras"), features, surface: t.surface, limitMs: 600_000, now: Date.now, readyGapMs: 0 });
+  const order = firstPresses(app.clicked);
+  const at = (n: string): number => order.indexOf(n);
+  for (const n of ["Draw", "Search", "Rail", "Harbour cameras"]) assert.ok(at(n) >= 0, `${n} pressed: ${order.join(", ")}`);
+  assert.ok(at("Harbour cameras") > Math.max(at("Draw"), at("Search")), order.join(", "));
+  assert.ok(at("Rail") < at("Harbour cameras"), order.join(", "));
+});
+
+test("D108g: only the first two of a series are tried before the other controls, and all are tried in the end", async () => {
+  const numbered = ["View", "Quay", "Point", "Basin", "Steps", "Light", "Bridge", "Ridge"].map((w, i) => `${i + 1}. Harbour ${w}`);
+  const jumps = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"].map((w) => `Jump to ${w}`);
+  const others = ["Draw", "Search", "More tools", "Measure distance"];
+  const app = new PanelApp({ start: ["Draw", "Search"], opener: "Places", items: [...numbered, ...jumps, "More tools"].map((name) => ({ name })), inner: { opener: "More tools", items: ["Measure distance"] } });
+  const t = setupDialog(app);
+  known(app, t.features, "Places", "More tools");
+  assert.equal(t.features.pending().length, 3 + numbered.length + jumps.length + 2);
+  const out = await t.go();
+  const order = firstPresses(app.clicked);
+  for (const n of [...others, ...numbered, ...jumps]) assert.ok(order.includes(n), `${n} pressed: ${JSON.stringify(out.skipped)}`);
+  const lastOther = Math.max(...others.map((n) => order.indexOf(n)));
+  for (const series of [numbered, jumps]) {
+    const early = series.filter((n) => order.indexOf(n) < lastOther);
+    assert.deepEqual(early.filter((n) => !series.slice(0, 2).includes(n)), [], order.join(", "));
+  }
+});
+
+test("D108g: the seed pass does not press chrome ahead of the ordinary controls", async () => {
+  const app = new PanelApp({ start: ["Copy share link", "Draw", "Search"] });
+  const t = setupDialog(app, seedOf("Copy share link"));
+  await t.go();
+  assert.deepEqual(firstPresses(app.clicked), ["Draw", "Search", "Copy share link"]);
+});
+
+test("D108g: a missing control costs no retry load; an opener that fails on a reused view gets one", async () => {
+  const runOnce = async (names: string[], failSecondOpen = false) => {
+    const spec: PanelSpec = { start: ["Draw"], opener: "Places", items: names.map((name) => ({ name })) };
+    const app = new PanelApp(spec);
+    const t = setupDialog(app);
+    known(app, t.features, "Places");
+    spec.items = [{ name: "Alpha" }];
+    if (failSecondOpen) {
+      const act = app.act.bind(app);
+      let opens = 0;
+      app.act = (a) => (a["kind"] === "click" && a["text"] === "Places" && ++opens === 2 ? { ok: false, summary: "not ready" } : act(a));
+    }
+    await t.go();
+    assert.ok(app.clicked.includes("Alpha"), app.clicked.join(", "));
+    return app.loads;
+  };
+  const base = await runOnce(["Alpha"]);
+  assert.equal(await runOnce(["Alpha"], true), base + 1, "one retry load when the opener click fails");
+  assert.equal(await runOnce(["Alpha", "Ghost entry"]), base, "no retry load for a control that is not behind its panel");
+});
+
+class HashApp extends PanelApp {
+  override act(a: Record<string, unknown>): { ok: boolean; summary?: string } {
+    const r = super.act(a);
+    if (a["kind"] === "navigate") {
+      const q = new URLSearchParams(new URL(this.url).hash.slice(1));
+      for (const n of (q.get("l") ?? "").split(",").filter(Boolean)) this.on.add(n);
+      this.panelOpen = q.get("ui") === "layers";
+    } else if (r.ok) {
+      const q = new URLSearchParams();
+      if (this.on.size > 0) q.set("l", [...this.on].join(","));
+      if (this.panelOpen) q.set("ui", "layers");
+      this.url = `${MAP_ORIGIN}/${q.size > 0 ? `#${q}` : ""}`;
+    }
+    return r;
+  }
+}
+
+test("D108g: every saved screen skill starts on the clean start address, and a hash route is kept", async () => {
+  const runOnce = async (app: PanelApp, address: string) => {
+    app.url = address;
+    const t = setupDialog(app);
+    const starts: unknown[] = [];
+    const visited: unknown[] = [];
+    const save = t.surface.save;
+    t.surface.save = async (name, goal) => {
+      starts.push((goal as { start?: string } | undefined)?.start);
+      return save(name, goal);
+    };
+    const act = app.act.bind(app);
+    app.act = (a) => {
+      if (a["kind"] === "navigate") visited.push(a["url"]);
+      return act(a);
+    };
+    const out = await t.go();
+    assert.ok(visited.length > 0);
+    assert.deepEqual([...new Set(visited)], [address], `loaded: ${visited.join(", ")}`);
+    assert.ok(starts.length >= 2, JSON.stringify(out.skipped));
+    assert.deepEqual(starts, starts.map(() => address));
+    return starts.length;
+  };
+  const saves = await runOnce(new HashApp({ start: ["Draw", "Search"], opener: "DATA LAYERS", items: [{ name: "Rail: OFF" }, { name: "Bike lanes: OFF" }], panel: "stuck" }), `${MAP_ORIGIN}/`);
+  assert.ok(saves >= 4, `${saves} skills`);
+  for (const route of [`${MAP_ORIGIN}/#/settings`, `${MAP_ORIGIN}/#!x`]) await runOnce(new PanelApp({ start: ["Draw", "Search"] }), route);
+});
+
+test("D108g: a switch that a layer switch reveals has the panel opener as its whole path", async () => {
+  const app = new PanelApp({ start: [], opener: "DATA LAYERS", items: [{ name: "Rail: OFF" }], reveals: { by: "Rail: OFF", name: "Stations: OFF" } });
+  const t = setupDialog(app);
+  await t.go();
+  const found = t.features.all().find((f) => f.name.startsWith("Stations"));
+  assert.ok(found, "the revealed switch was found");
+  assert.deepEqual(found.path, ["DATA LAYERS"]);
+});
+
+class SlowSwitchApp extends PanelApp {
+  private waiting = 0;
+  override refs(): Array<{ ref: string; role: string; name: string; checked?: boolean }> {
+    return super.refs().map((r) => (this.waiting > 0 && r.name === "Rail: OFF" ? { ...r, name: "Rail: ENABLING" } : r));
+  }
+  override view(): ExploreView {
+    const v = super.view();
+    if (this.waiting > 0 && --this.waiting === 0) this.on.add("Rail: OFF");
+    return v;
+  }
+  override act(a: Record<string, unknown>): { ok: boolean; summary?: string } {
+    if (a["kind"] === "navigate") this.waiting = 0;
+    if (a["kind"] === "click" && a["text"] === "Rail: ENABLING") return { ok: true };
+    if (a["kind"] === "click" && a["text"] === "Rail: OFF" && this.waiting === 0) {
+      this.clicked.push("Rail: OFF");
+      this.waiting = 3;
+      return { ok: true };
+    }
+    return super.act(a);
+  }
+}
+
+test("D108g: a layer switch that takes a while is switched off again and the next feature needs no load", async () => {
+  const app = new SlowSwitchApp({ start: [], opener: "DATA LAYERS", items: [{ name: "Rail: OFF" }, { name: "Legend" }] });
+  const t = setupDialog(app);
+  const log: Array<{ what: string; on: number; open: boolean }> = [];
+  const act = app.act.bind(app);
+  app.act = (a) => {
+    log.push({ what: String(a["kind"] === "click" ? a["text"] : a["kind"]), on: app.on.size, open: app.panelOpen });
+    return act(a);
+  };
+  const out = await t.go();
+  const from = log.findIndex((x) => x.what === "Rail: OFF");
+  const next = log.findIndex((x) => x.what === "Legend");
+  const trail = log.map((x) => x.what).join(" / ");
+  assert.ok(from >= 0 && next > from, `${trail} ${JSON.stringify(out.skipped)}`);
+  const between = log.slice(from + 1, next + 1);
+  assert.ok(!between.some((x) => x.what === "navigate"), `no load between the switch and the next feature: ${trail}`);
+  assert.ok(between.some((x) => x.what === "DATA LAYERS" && x.on === 0 && !x.open), `layer off and panel closed: ${trail}`);
+});
+
+test("D108g: with every look feeding the feature list, what a layer switch reveals still has the panel opener as its path", async () => {
+  const app = new PanelApp({ start: [], opener: "DATA LAYERS", items: [{ name: "Rail: OFF" }], reveals: { by: "Rail: OFF", name: "Stations: OFF" } });
+  const t = setupDialog(app);
+  t.surface.look = async () => {
+    const v = app.view();
+    t.features.add(v);
+    return v;
+  };
+  await t.go();
+  const found = t.features.all().find((f) => f.name.startsWith("Stations"));
+  assert.ok(found, "the revealed switch was found");
+  assert.deepEqual(found.path, ["DATA LAYERS"]);
+});
+
+class TwoPanelApp extends DialogApp {
+  private shown: string | null = null;
+  private readonly panels: Record<string, string[]>;
+  constructor(panels: Record<string, string[]>) {
+    super([]);
+    this.panels = panels;
+  }
+  override refs(): Array<{ ref: string; role: string; name: string }> {
+    const inside = this.shown === null ? [] : this.panels[this.shown]!.map((n) => (this.on.has(n) ? n.replace(/OFF$/, "ON") : n));
+    const names = [...Object.keys(this.panels), ...inside, ...(this.open ? [`${this.open.name} panel text`] : [])];
+    return names.map((name, i) => ({ ref: `e${i + 1}`, role: this.open && name === `${this.open.name} panel text` ? "heading" : "button", name }));
+  }
+  override act(a: Record<string, unknown>): { ok: boolean; summary?: string } {
+    if (a["kind"] === "navigate") {
+      this.shown = null;
+      return super.act(a);
+    }
+    if (a["kind"] === "key") {
+      if (a["key"] === "Escape") {
+        if (this.open) this.open = null;
+        else this.shown = null;
+      }
+      return { ok: true };
+    }
+    if (a["kind"] !== "click") return { ok: true };
+    const r = this.refs().find((x) => x.name === a["text"]);
+    if (!r) return { ok: false, summary: "not found" };
+    if (this.open) return { ok: false, summary: "covered by a dialog" };
+    this.clicked.push(r.name);
+    const key = r.name.replace(/ON$/, "OFF");
+    if (this.panels[r.name]) this.shown = r.name;
+    else if (/: (ON|OFF)$/.test(r.name)) {
+      if (this.on.has(key)) this.on.delete(key);
+      else this.on.add(key);
+    } else this.open = { name: r.name, kind: "escape" };
+    return { ok: true };
+  }
+}
+
+test("D108g: panels take turns, so a long switch panel does not keep the other panel waiting", async () => {
+  const switches = Array.from({ length: 14 }, (_, i) => `L${String(i + 1).padStart(2, "0")}`);
+  const tools = ["Draw", "Import", "Measure"];
+  const app = new TwoPanelApp({ Layers: switches.map((n) => `${n}: OFF`), Tools: tools });
+  const t = setupDialog(app);
+  const out = await t.go();
+  const order = firstPresses(app.clicked);
+  for (const n of [...switches, ...tools]) assert.ok(order.includes(n), `${n} pressed: ${order.join(", ")} ${JSON.stringify(out.skipped)}`);
+  for (const n of tools) assert.ok(order.indexOf(n) < order.indexOf("L07"), `${n} before the 7th switch: ${order.join(", ")}`);
+  for (const n of switches.slice(0, 6)) assert.ok(order.indexOf(n) < Math.min(...tools.map((x) => order.indexOf(x))), `${n} before the tools: ${order.join(", ")}`);
+});
+
+test("D108g: buttons that make or remove something are tried after everything else, the seed pass included", async () => {
+  const runOnce = async (news: string) => {
+    const late = ["NEW SCENE", "+ CAPTURE SHOT", "UPDATE SHOT", "DEL"];
+    const app = new PanelApp({ start: [...late, "Create route", "Help", news, "Delivery routes"], opener: "DATA LAYERS", items: [{ name: "Ports" }] });
+    const t = setupDialog(app, seedOf("NEW SCENE"));
+    const out = await t.go();
+    const order = firstPresses(app.clicked);
+    const others = ["Help", "News", "Delivery routes", "DATA LAYERS", "Ports"];
+    for (const n of [...others, ...late]) assert.ok(order.includes(n), `${n} pressed: ${order.join(", ")} ${JSON.stringify(out.skipped)}`);
+    const lastOther = Math.max(...others.map((n) => order.indexOf(n)));
+    for (const n of [...late, "Create route"].filter((x) => order.includes(x))) assert.ok(order.indexOf(n) > lastOther, `${n} comes last: ${order.join(", ")}`);
+  };
+  await runOnce("News");
+  await runOnce("News: OFF");
+});
+
+class DeepPanelApp extends TwoPanelApp {
+  private deep = false;
+  private readonly sub: { opener: string; items: string[] };
+  constructor(panels: Record<string, string[]>, sub: { opener: string; items: string[] }) {
+    super(panels);
+    this.sub = sub;
+  }
+  override refs(): Array<{ ref: string; role: string; name: string }> {
+    const out = super.refs();
+    if (this.deep && out.some((r) => r.name === this.sub.opener)) for (const name of this.sub.items) out.push({ ref: `e${out.length + 1}`, role: "button", name });
+    return out;
+  }
+  override act(a: Record<string, unknown>): { ok: boolean; summary?: string } {
+    if (a["kind"] === "navigate" || (a["kind"] === "key" && a["key"] === "Escape" && !this.open)) this.deep = false;
+    const r = super.act(a);
+    if (r.ok && a["text"] === this.sub.opener) {
+      this.open = null;
+      this.deep = true;
+    }
+    return r;
+  }
+}
+
+test("D108g: everything behind one panel is tried before anything two panels deep", async () => {
+  const switches = Array.from({ length: 9 }, (_, i) => `L0${i + 1}`);
+  const deep = ["Harbour", "Airport", "Stadium"];
+  const app = new DeepPanelApp({ Layers: switches.map((n) => `${n}: OFF`), Tools: ["Draw", "Presets"] }, { opener: "Presets", items: deep });
+  const t = setupDialog(app);
+  const out = await t.go();
+  const order = firstPresses(app.clicked);
+  const one = [...switches, "Draw", "Presets"];
+  for (const n of [...one, ...deep]) assert.ok(order.includes(n), `${n} pressed: ${order.join(", ")} ${JSON.stringify(out.skipped)}`);
+  assert.ok(Math.max(...one.map((n) => order.indexOf(n))) < Math.min(...deep.map((n) => order.indexOf(n))), order.join(", "));
+});
+
+test("D108g: after two controls of a panel in a row are not found, the rest of that panel waits", async () => {
+  const camera = ["Zoom", "Pan", "Tilt", "Roll"];
+  const panels: Record<string, string[]> = { Camera: camera, Other: ORDINARY };
+  const app = new TwoPanelApp(panels);
+  const t = setupDialog(app);
+  for (const opener of ["Camera", "Other"]) {
+    t.features.pressed(opener, app.url);
+    app.act({ kind: "click", text: opener });
+    t.features.add(app.view());
+    t.features.loaded();
+    app.act({ kind: "key", key: "Escape" });
+  }
+  app.clicked.length = 0;
+  panels["Camera"] = [];
+  const visits: string[] = [];
+  const mark = t.features.markDone.bind(t.features);
+  t.features.markDone = (f) => {
+    visits.push(f.name);
+    mark(f);
+  };
+  await t.go();
+  for (const n of [...camera, ...ORDINARY]) assert.ok(visits.includes(n), `${n} visited: ${visits.join(", ")}`);
+  const later = Math.max(visits.indexOf(ORDINARY[6]!), visits.indexOf(ORDINARY[7]!));
+  for (const n of ["Tilt", "Roll"]) assert.ok(visits.indexOf(n) > later, `${n} waits: ${visits.join(", ")}`);
+});
+
+test("D108g: the result counts the features pressed, and the ones still waiting when the time was up", async () => {
+  const mk = () => new DialogApp(["Alpha", "Bravo", "Charlie", "Delta", "Echo"].map((name, i) => ({ name, kind: (["switch", "escape", "escape", "switch", "escape"] as Kind[])[i]! })));
+  const full = mk();
+  const t1 = setupDialog(full);
+  const out1 = await t1.go();
+  assert.equal(out1.tried, 5, JSON.stringify(out1.skipped));
+  assert.equal(out1.untried, 0);
+  assert.equal(out1.timeUp, false);
+  const app = mk();
+  const features = new FeatureList(MAP_ORIGIN);
+  features.add(app.view());
+  let clock = 0;
+  let featureClicks = 0;
+  const surface: ObjectiveSurface = {
+    look: async () => app.view(),
+    act: async (req) => {
+      const a = req as unknown as Record<string, unknown>;
+      if (a["kind"] === "click") {
+        clock += 1000;
+        if (!/^Close /.test(String(a["text"]))) featureClicks++;
+      }
+      return app.act(a);
+    },
+    save: async (name) => ({ name, updated: false }),
+    drop: async () => undefined,
+  };
+  const out = await exploreObjectives({ seed: noSeed, features, surface, limitMs: 2500, now: () => clock, readyGapMs: 0 });
+  assert.equal(out.timeUp, true);
+  assert.ok(out.tried >= 1 && out.tried < 5, `tried ${out.tried}`);
+  assert.ok(out.untried >= 1, `untried ${out.untried}`);
+  assert.equal(out.tried + out.untried, 5);
+  assert.equal(out.skipped.filter((s) => s.why === "the time was up").length, out.untried);
+  assert.ok(out.tried <= featureClicks, `tried ${out.tried} presses, ${featureClicks} clicks on features`);
+});
+
+class LateSwitchApp extends DialogApp {
+  private late: { name: string; looksLeft: number } | null = null;
+  slow = new Set<string>();
+  looksAfter = 0;
+  override refs() {
+    return super.refs();
+  }
+  override view(): ExploreView {
+    if (this.late) {
+      this.looksAfter++;
+      this.late.looksLeft--;
+      if (this.late.looksLeft <= 0) {
+        this.on.add(this.late.name);
+        this.late = null;
+      }
+    }
+    return super.view();
+  }
+  override act(a: Record<string, unknown>): { ok: boolean; summary?: string } {
+    if (a["kind"] === "click") {
+      const m = /^(.*): OFF$/.exec(String(a["text"]));
+      if (m && this.slow.has(m[1]!)) {
+        this.clicked.push(String(a["text"]));
+        if (m[1] === "Satellites") this.late = { name: m[1]!, looksLeft: 2 };
+        return { ok: true };
+      }
+    }
+    return super.act(a);
+  }
+}
+
+test("D108g: a switch that flips on the second look after the press is saved, one that never flips is skipped after three extra looks", async () => {
+  const app = new LateSwitchApp([
+    { name: "Satellites", kind: "switch" },
+    { name: "Rail", kind: "switch" },
+  ]);
+  app.slow.add("Satellites");
+  app.slow.add("Rail");
+  const features = new FeatureList(MAP_ORIGIN);
+  features.add(app.view());
+  app.looksAfter = 0;
+  const saves: string[] = [];
+  const surface: ObjectiveSurface = {
+    look: async () => app.view(),
+    act: async (req) => app.act(req as unknown as Record<string, unknown>),
+    save: async (name) => {
+      saves.push(name);
+      return { name, updated: false };
+    },
+    drop: async () => undefined,
+  };
+  const out = await exploreObjectives({ seed: noSeed, features, surface, limitMs: 600_000, now: Date.now, readyGapMs: 0 });
+  assert.ok(saves.some((n) => /satellites/i.test(n)), `saved ${JSON.stringify(saves)}; skipped ${JSON.stringify(out.skipped)}`);
+  assert.ok(out.saved.some((n) => /satellites/i.test(String(n))), JSON.stringify(out.saved));
+  const rail = out.skipped.find((s) => /rail/i.test(s.name));
+  assert.ok(rail, `skipped ${JSON.stringify(out.skipped)}`);
+  assert.match(rail!.why, /changed nothing I could confirm/);
+  assert.ok(!saves.some((n) => /rail/i.test(n)));
 });

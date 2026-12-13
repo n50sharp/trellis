@@ -94,8 +94,12 @@ async function realm(t: TestContext, o: { overlordToml?: string } = {}) {
   const min = side("minion", 42003);
 
   const errors: unknown[] = [];
+  const toMinion: unknown[] = [];
   const overEnd = fakePort((kind, payload, to) => {
-    if (kind === "terminal.run" && to === MIN) minEnd.deliver(kind, payload, OVER);
+    if (kind === "terminal.run" && to === MIN) {
+      toMinion.push(payload);
+      minEnd.deliver(kind, payload, OVER);
+    }
   });
   const minEnd = fakePort((kind, payload) => {
     if (kind === "terminal.out") overEnd.deliver(kind, payload, MIN);
@@ -139,7 +143,7 @@ async function realm(t: TestContext, o: { overlordToml?: string } = {}) {
   const ticks = async (n = 3): Promise<void> => {
     for (let i = 0; i < n; i++) await sync.tick();
   };
-  return { over: { ...over, share: overShare, end: overEnd }, min: { ...min, share: minShare, end: minEnd }, sync, ticks, errors };
+  return { over: { ...over, share: overShare, end: overEnd }, min: { ...min, share: minShare, end: minEnd }, sync, ticks, toMinion, errors };
 }
 
 type Side = Awaited<ReturnType<typeof realm>>["over"];
@@ -469,4 +473,51 @@ test("GET skills names a waiting skill from its folder when no plain title was k
   assert.equal((await over.share.install(pkg, [pkg.content_sha])).state, "waiting");
   const call = await serve(t, service(over));
   assert.equal((await call("GET")).body["waiting"][0].title, "volcano watch volcanoes today");
+});
+
+// ---- Group 19 (mission half, from aux-node/src/wire_ui_skills_share.test.ts) --------------------------------------
+
+function learnNavSkill(m: Side, folder: string, objective: string): void {
+  const data: LearnedSkillData = {
+    v: 1,
+    app: { name: APP, origin: m.origin },
+    name: objective.toLowerCase(),
+    start_url: `${m.origin}/map`,
+    steps: [{ kind: "navigate", url: `${m.origin}/map?range=day` }],
+    goal: { text: objective.toLowerCase(), objective },
+    inputs: [],
+  };
+  fs.mkdirSync(path.join(m.skills, folder), { recursive: true });
+  fs.writeFileSync(path.join(m.skills, folder, "SKILL.md"), buildSkillText(data, { id: folder }));
+}
+const arrived = (m: Side, folder: string): LearnedSkillData => parseSkillText({ id: folder, text: fs.readFileSync(path.join(m.skills, folder, "SKILL.md"), "utf8") })!.data;
+const VOLCANOES = "learned-quake-map-show-volcanoes";
+
+test("one tick copies a skill from the minion to the overlord and one from the overlord to the minion", async (t) => {
+  const { over, min, sync, errors } = await realm(t);
+  learnNavSkill(min, QUAKES, "Earthquakes in the last day");
+  learnNavSkill(over, VOLCANOES, "Volcanoes in the last day");
+  await sync.tick();
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(sync.machines().map((m) => [m.node, m.shares]).sort(), [[MIN, true], ["self", true]]);
+  assert.deepEqual(folders(over), [QUAKES, VOLCANOES]);
+  assert.deepEqual(folders(min), [QUAKES, VOLCANOES]);
+  const onOver = arrived(over, QUAKES);
+  assert.deepEqual([onOver.app.origin, onOver.made_on], [over.origin, "minion"]);
+  const onMin = arrived(min, VOLCANOES);
+  assert.deepEqual([onMin.app.origin, onMin.made_on], [min.origin, "overlord"]);
+  for (const end of [over.end, min.end]) assert.equal(end.events.filter((e) => e.kind === "skill_share_installed").length, 1);
+});
+
+test("[skills] share = false in the overlord's aux.toml: nothing is asked and nothing is copied", async (t) => {
+  const { over, min, sync, toMinion, errors } = await realm(t, { overlordToml: "[skills]\nshare = false\n" });
+  learnNavSkill(min, QUAKES, "Earthquakes in the last day");
+  learnNavSkill(over, VOLCANOES, "Volcanoes in the last day");
+  await sync.tick();
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(toMinion, []);
+  assert.deepEqual(folders(over), [VOLCANOES]);
+  assert.deepEqual(folders(min), [QUAKES]);
 });

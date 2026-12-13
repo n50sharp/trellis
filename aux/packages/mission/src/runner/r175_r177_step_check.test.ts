@@ -17,7 +17,9 @@ import type { StepPort } from "./steps.ts";
 import type { MissionAgentPort, MissionTurnOutcome, MissionTurnRequest, TurnIO } from "./types.ts";
 import { LearnService } from "../learn/index.ts";
 import { MemStore } from "../learn/fixture.test-util.ts";
+import { LIVE, SEARCH } from "../learn/r158_changi.test-util.ts";
 import type { LearnPanePort, PaneView } from "../learn/types.ts";
+import { readsEarlierAnswer } from "../plan/command_step.ts";
 
 const APP = "http://127.0.0.1:42003";
 
@@ -273,4 +275,119 @@ test("R177: the runner confirms step 2 on its first try with the run's own page 
   const all = r.lines().join("\n");
   assert.ok(r.lines().some((l) => /^Step 2 of 2 confirmed \(agent, lenient\): the map is at 1\.35, 104, which is Singapore Changi Airport/.test(l)), all);
   assert.ok(!/Step 2 of 2 is not confirmed yet/.test(all), all);
+});
+
+// ---- review t99bb8177 & v1.0.14 step_check tests (merged from review_t99bb8177_r159_lenient_accepts_failure, review_t99bb8177_v1014_recheck, step_check_v1014) ----
+
+const lenientSaid = "I did the step. Step done: yes";
+const liveCheckStep = { instruction: LIVE.instruction, goal: LIVE.goal, done_when: LIVE.done_when };
+const offCheckStep = { instruction: "Turn the Live Flights layer off.", goal: "Live Flights hidden", done_when: "The Live Flights layer is OFF" };
+
+test("review R159: a negated ON word ('not enabled', 'not active') is not the layer being on", () => {
+  for (const row of ['switch "Live Flights: not enabled"', 'status "Live Flights: not active"']) {
+    const v = lenientVerdict({ step: liveCheckStep, page: [row], said: lenientSaid, readable: true });
+    assert.equal(v.accept, false, `${row} was accepted with evidence: ${v.evidence}`);
+  }
+});
+
+test("review R159: 'failed to turn on' / 'unable to turn on' is a failure, not the layer being on", () => {
+  for (const row of ['status "Live Flights failed to turn on"', 'text "Live Flights: unable to turn on"']) {
+    const v = lenientVerdict({ step: liveCheckStep, page: [row], said: lenientSaid, readable: true });
+    assert.equal(v.accept, false, `${row} was accepted with evidence: ${v.evidence}`);
+  }
+});
+
+test("review R159: a switch still [on] is refused for a turn-off step even when another row mentions 'off'", () => {
+  const step = { instruction: "Turn the Live Flights layer off.", goal: "Live Flights hidden", done_when: "The Live Flights layer is OFF" };
+  const v = lenientVerdict({ step, page: ['switch "Live Flights" [on]', 'status "Live Flights could not be turned off"'], said: lenientSaid, readable: true });
+  assert.equal(v.accept, false, `accepted with evidence: ${v.evidence}`);
+});
+
+test("review R159: a 'not found' message mid-line is error text, and any position readout is not the map having moved there", () => {
+  const step = { instruction: SEARCH.instruction, goal: SEARCH.goal, done_when: SEARCH.done_when };
+  const v = lenientVerdict({ step, page: ['text "51.50N 0.12W"', 'status "Singapore Changi Airport not found"'], said: lenientSaid, readable: true });
+  assert.equal(v.accept, false, `accepted with evidence: ${v.evidence}`);
+});
+
+test("recheck A: switch [on] with a status note 'not limited' is a real ON, accepted", () => {
+  const page = ['switch "Live Flights" [on]', 'status "Live Flights: ON (live feed, not limited)"'];
+  const v = lenientVerdict({ step: liveCheckStep, page, said: lenientSaid, readable: true });
+  assert.equal(v.accept, true, `refused: ${v.failure ?? v.evidence}`);
+});
+
+test("recheck B: 'ON, no error' (singular) is accepted like 'ON, no errors'", () => {
+  const v = lenientVerdict({ step: liveCheckStep, page: ['status "Live Flights: ON, no error"'], said: lenientSaid, readable: true });
+  assert.equal(v.accept, true, `refused: ${v.failure ?? v.evidence}`);
+});
+
+test("recheck C: FALLBACK with a count and a reason '(no live feed)' is accepted like plain FALLBACK with a count", () => {
+  const v = lenientVerdict({ step: liveCheckStep, page: ['switch "Live Flights: FALLBACK (no live feed)"', 'text "69 aircraft"'], said: lenientSaid, readable: true });
+  assert.equal(v.accept, true, `refused: ${v.failure ?? v.evidence}`);
+});
+
+test("recheck D: readsEarlierAnswer: a literal icao24 is enough when the skill also takes callsign (commandArgs namedOne)", () => {
+  assert.equal(readsEarlierAnswer({ icao24: "7c6b2d" }, ["icao24", "callsign"]), false);
+});
+
+test("recheck E: after the owner's Retry, a map already moved during the refused tries is not called 'unmoved'", async () => {
+  const london = ['textbox "Search"', 'text "51.50N 0.12W"'];
+  const moved = ['textbox "Search"', 'text "1.35N 103.99E"'];
+  let page = [...london];
+  const r = rig({
+    agent: async () => {
+      const n = r.turns.length;
+      if (n === 1) return { stop_reason: "end", text: "Typed it. Step done: yes" };
+      if (n === 2) page = [...moved];
+      return { stop_reason: "end", text: n <= 3 ? "Not sure it is the airport. Step done: no" : "The map is on the airport. Step done: yes" };
+    },
+    steps: { look: async () => [...page] },
+  });
+  const typeStep = { step_no: 1, instruction: "Type a place into the search box", goal: "the search box has text", done_when: 'the "Search" textbox shows', kind: "once", way_hint: "agent" };
+  const searchStep = { step_no: 2, instruction: SEARCH.instruction, goal: SEARCH.goal, done_when: SEARCH.done_when, kind: "once", way_hint: "agent" };
+  await r.assign([typeStep, searchStep]);
+  await until("step 1 confirmed", () => r.lines().some((l) => /^Step 1 of 2 confirmed/.test(l)));
+  await until("the owner's question for step 2", () => r.lines().filter((l) => /^I stopped at step 2 of 2/.test(l)).length === 1);
+  await r.mr.steer({ task_id: "t1", text: "retry", by: "owner" });
+  await until("the retry ended", () => r.turns.length === 4 && (r.lines().some((l) => /^Step 2 of 2 confirmed/.test(l)) || r.lines().filter((l) => /^I stopped at step 2 of 2/.test(l)).length === 2));
+  const ok = r.lines().some((l) => /^Step 2 of 2 confirmed/.test(l));
+  if (!ok) await r.mr.steer({ task_id: "t1", text: "stop", by: "owner" });
+  await r.runner.idle();
+  assert.ok(ok, `the retry's done map move (51.50N 0.12W before the step, 1.35N 103.99E now) was refused:\n${r.lines().join("\n")}`);
+});
+
+test("v1.0.14: ON, active and FALLBACK with a count are still accepted; 'no errors' is not a failure", () => {
+  for (const page of [['switch "Live Flights: ON"'], ['switch "Live Flights: active"'], ['switch "Live Flights: FALLBACK"', 'text "76 aircraft"'], ['status "Live Flights: ON, no errors"']]) {
+    const v = lenientVerdict({ step: liveCheckStep, page, said: lenientSaid, readable: true });
+    assert.equal(v.accept, true, `${page.join(" | ")} refused: ${v.failure ?? v.evidence}`);
+  }
+});
+
+test("v1.0.14: a turn-off step is accepted when the switch says [off], refused when it says [on]", () => {
+  assert.equal(lenientVerdict({ step: offCheckStep, page: ['switch "Live Flights" [off]'], said: lenientSaid, readable: true }).accept, true);
+  assert.equal(lenientVerdict({ step: offCheckStep, page: ['switch "Live Flights" [on]'], said: lenientSaid, readable: true }).accept, false);
+  assert.equal(lenientVerdict({ step: offCheckStep, page: ['switch "Live Flights" [on]', 'text "Live Flights: off"'], said: lenientSaid, readable: true }).accept, false);
+});
+
+test("v1.0.14: no known coordinates: a readout equal to the one before the step is not the map having moved; a new one is", () => {
+  const step = { instruction: SEARCH.instruction, goal: SEARCH.goal, done_when: SEARCH.done_when };
+  const before = ['text "51.50N 0.12W"'];
+  assert.equal(lenientVerdict({ step, page: ['text "51.50N 0.12W"'], before, said: lenientSaid, readable: true }).accept, false);
+  assert.equal(lenientVerdict({ step, page: ['text "1.35N 103.99E"'], before, said: lenientSaid, readable: true }).accept, true);
+  assert.equal(lenientVerdict({ step, page: ['text "1.35N 103.99E"'], said: lenientSaid, readable: true }).accept, true);
+});
+
+test("v1.0.14 lows: FALLBACK with any reason text is a working ON, with or without a count", () => {
+  for (const page of [['switch "Live Flights: FALLBACK (no live feed)"'], ['switch "Live Flights: FALLBACK (no live feed)"', 'text "69 aircraft"'], ['switch "Live Flights: FALLBACK (feed failed, not live)"'], ['switch "Live Flights: FALLBACK"']]) {
+    const v = lenientVerdict({ step: liveCheckStep, page, said: lenientSaid, readable: true });
+    assert.equal(v.accept, true, `${page.join(" | ")} refused: ${v.failure ?? v.evidence}`);
+  }
+});
+
+test("v1.0.14 lows: a negation counts only just before the ON word; a control that says [on] wins; failure wording still refused", () => {
+  assert.equal(lenientVerdict({ step: liveCheckStep, page: ['switch "Live Flights" [on]', 'status "Live Flights: not enabled"'], said: lenientSaid, readable: true }).accept, true);
+  assert.equal(lenientVerdict({ step: liveCheckStep, page: ['status "Live Flights: ON (not limited)"'], said: lenientSaid, readable: true }).accept, true);
+  assert.equal(lenientVerdict({ step: liveCheckStep, page: ['status "Live Flights: ON, no problem"'], said: lenientSaid, readable: true }).accept, true);
+  for (const row of ['switch "Live Flights: not enabled"', 'status "Live Flights: could not turn on"', 'status "Live Flights: failed to turn on"', 'status "Live Flights: never active"']) {
+    assert.equal(lenientVerdict({ step: liveCheckStep, page: [row], said: lenientSaid, readable: true }).accept, false, row);
+  }
 });

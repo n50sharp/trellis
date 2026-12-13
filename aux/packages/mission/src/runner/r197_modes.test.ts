@@ -9,7 +9,8 @@ import { minion } from "@trellis/fleet";
 import { createMissionRunner } from "./run.ts";
 import { type StepPort, type StepSkillCall, type StepSkillResult } from "./steps.ts";
 import type { MissionAgentPort, MissionTurnRequest } from "./types.ts";
-import { createRunApprovals, runApprovals, type RunApproval } from "../trust/run_approvals.ts";
+import { type Mode } from "../trust/modes.ts";
+import { createRunApprovals, runApprovals, STEP_CHOICES, type RunApproval } from "../trust/run_approvals.ts";
 import { createChatApprovals } from "../assist/approvals.ts";
 
 const ORIGIN = "http://app.test:4173";
@@ -351,4 +352,186 @@ test("R197: the chat approval route (assist/approvals.ts) accepts Change with th
   // a start ask stays Approve / Deny
   const c = ra.request({ mission_id: "m", task_id: "t3", minion: "n", what: "x", kind: "start" });
   await assert.rejects(chat.decide(c.approval.id, "skip", "cheng"), /approve or deny/);
+});
+
+// ---- R197 probe & D15 wanted tests (merged from r197_modes_probe.test.ts) ----
+
+/** Auto-approves any runApprovals raised for `missionId` and counts them. */
+function trackApprovals(missionId: string): { count: () => number; stop: () => void } {
+  const seen = new Set<string>();
+  const decideAll = (): void => {
+    for (const r of runApprovals.pending(missionId)) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      runApprovals.decide(r.id, "approve", "cheng");
+    }
+  };
+  const unsub = runApprovals.onChange(decideAll);
+  decideAll();
+  return { count: () => seen.size, stop: unsub };
+}
+
+async function probeMode(mode: Mode): Promise<{
+  mode: Mode;
+  asksOn: "overlord" | "minion" | "none";
+  planAsks: number;
+  chatWorkAsks: number;
+  secondChatWorkAsks: number;
+  editSupported: "yes" | "no";
+  stepsExecuted: number;
+}> {
+  const planMission = `m-plan-${mode}`;
+  const rigPlan = makeRig();
+  const planTracker = trackApprovals(planMission);
+  try {
+    await rigPlan.assign(`t-plan-${mode}`, planMission, planBody(mode));
+    await rigPlan.runner.idle();
+  } finally {
+    planTracker.stop();
+  }
+  const planAsks = planTracker.count();
+
+  const chatMission = `m-chat-${mode}`;
+  const rigChat = makeRig();
+  const chatTracker = trackApprovals(chatMission);
+  let chatWorkAsks = 0;
+  let secondChatWorkAsks = 0;
+  try {
+    await rigChat.assign(`t-chat-1-${mode}`, chatMission, {
+      mode,
+      chat_work: true,
+      instruction: "Do these 3 steps",
+      steps: STEPS.map((s) => s.instruction),
+      steps_meta: STEPS,
+    });
+    await rigChat.runner.idle();
+    chatWorkAsks = chatTracker.count();
+
+    await rigChat.assign(`t-chat-2-${mode}`, chatMission, {
+      mode,
+      chat_work: true,
+      instruction: "Do another step",
+      steps: [STEPS[0]!.instruction],
+      steps_meta: [STEPS[0]!],
+    });
+    await rigChat.runner.idle();
+    secondChatWorkAsks = chatTracker.count() - chatWorkAsks;
+  } finally {
+    chatTracker.stop();
+  }
+
+  const editSupported: "yes" | "no" = mode === "advisor" && STEP_CHOICES.includes("edit") ? "yes" : "no";
+  const asksOn: "overlord" | "minion" | "none" = planAsks > 0 ? "minion" : "none";
+
+  return {
+    mode,
+    asksOn,
+    planAsks,
+    chatWorkAsks,
+    secondChatWorkAsks,
+    editSupported,
+    stepsExecuted: rigPlan.skillCalls.length,
+  };
+}
+
+test("R197 probe: record what Apprentice (advisor), Operator and Supervisor do on a 3-step plan", async () => {
+  const results = new Map<Mode, Awaited<ReturnType<typeof probeMode>>>();
+  for (const mode of ["advisor", "operator", "supervisor"] as const) {
+    const r = await probeMode(mode);
+    results.set(mode, r);
+    console.log(
+      `R197 mode=${r.mode} asks_on=${r.asksOn} asks=${r.planAsks} edit=${r.editSupported} chat_work_asks=${r.chatWorkAsks}`,
+    );
+  }
+
+  const adv = results.get("advisor")!;
+  assert.equal(adv.stepsExecuted, 3);
+  assert.equal(adv.asksOn, "minion");
+  assert.equal(adv.planAsks, 3, "advisor asks before each of the 3 steps, even after the plan card");
+  assert.equal(adv.chatWorkAsks, 3, "chat work passes the same per-step gate");
+  assert.equal(adv.secondChatWorkAsks, 1, "a second run asks again (no per-mission cache)");
+  assert.equal(adv.editSupported, "yes", "a step can be changed before it runs");
+
+  const op = results.get("operator")!;
+  assert.equal(op.stepsExecuted, 3);
+  assert.equal(op.asksOn, "minion");
+  assert.equal(op.planAsks, 1, "operator asks once at the start of the run");
+  assert.equal(op.chatWorkAsks, 1, "operator chat work asks once too");
+  assert.equal(op.secondChatWorkAsks, 1, "a second run asks again");
+
+  const sup = results.get("supervisor")!;
+  assert.equal(sup.stepsExecuted, 3);
+  assert.equal(sup.asksOn, "none");
+  assert.equal(sup.planAsks, 0);
+  assert.equal(sup.chatWorkAsks, 0);
+  assert.equal(sup.secondChatWorkAsks, 0);
+});
+
+test("R197 probe: Supervisor does not pause with Retry / Skip / Stop on an unconfirmed step: it retries once and stops with a report", async () => {
+  const rig = makeRig({
+    page: ['text "Nothing matched"'],
+    pauseWaitMs: 30,
+  });
+  await rig.assign("t-sup-fail", "m-sup-fail", {
+    mode: "supervisor",
+    plan_approved: true,
+    instruction: "Do step 1",
+    steps: [STEPS[0]!.instruction],
+    steps_meta: [STEPS[0]!],
+  });
+  await rig.runner.idle();
+  const progress = rig.progress();
+  assert.ok(!progress.some((t) => /Retry/.test(t) && /Skip/.test(t) && /Stop/.test(t)), `no question in supervisor mode, got: ${progress.join(" | ")}`);
+  assert.ok(progress.some((t) => /could not be confirmed after one retry/.test(t)));
+  const end = rig.end("t-sup-fail");
+  assert.equal(end?.kind, "task.blocked");
+  assert.equal(end?.payload["block_reason"], "step_unconfirmed");
+});
+
+test("R197 wanted (Apprentice): asks on the working machine before every step of a 3-step plan and allows changing the step before it runs", async () => {
+  const rig = makeRig();
+  const mission = "m-want-adv";
+  let n = 0;
+  const un = runApprovals.onChange(() => {
+    for (const r of runApprovals.pending(mission)) {
+      n += 1;
+      if (r.step === 2) runApprovals.decide(r.id, "edit", "cheng", "Select filter Arrivals");
+      else runApprovals.decide(r.id, "approve", "cheng");
+    }
+  });
+  try {
+    await rig.assign("t-want-adv", mission, planBody("advisor"));
+    await rig.runner.idle();
+  } finally {
+    un();
+  }
+  assert.equal(n, 3);
+  assert.ok(rig.turns.some((t) => String(t.text).includes("Select filter Arrivals")));
+});
+
+test("R197 wanted (Apprentice): chat-work tasks pass the same per-step gate and approvals are per run, not cached per mission", async () => {
+  const r = await probeMode("advisor");
+  assert.equal(r.chatWorkAsks, 3);
+  assert.equal(r.secondChatWorkAsks, 1);
+});
+
+test("R197 wanted (Operator): asks exactly once on the working machine at the start of the run (including chat-work), 0 times per step", async () => {
+  const r = await probeMode("operator");
+  assert.equal(r.planAsks, 1);
+  assert.equal(r.chatWorkAsks, 1);
+});
+
+test("R197 wanted (Supervisor): no ask on the working machine; a failed step retries once then stops with a report line (no Retry/Skip/Stop)", async () => {
+  const rig = makeRig({ page: ['text "Nothing matched"'], pauseWaitMs: 5000 });
+  const t = trackApprovals("m-want-sup");
+  try {
+    await rig.assign("t-want-sup", "m-want-sup", { mode: "supervisor", plan_approved: true, instruction: "Do step 1", steps: [STEPS[0]!.instruction], steps_meta: [STEPS[0]!] });
+    await rig.runner.idle();
+  } finally {
+    t.stop();
+  }
+  assert.equal(t.count(), 0);
+  const progress = rig.progress();
+  assert.equal(progress.filter((p) => /trying a different way once/.test(p)).length, 1);
+  assert.ok(progress.some((p) => /run stops here \(Supervisor mode/.test(p)));
 });
