@@ -5,7 +5,7 @@
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
-import { createVoice, splitSentences } from "./voice.mjs";
+import { createVoice, detectLang, pickBrowserVoice, splitSentences } from "./voice.mjs";
 // The cards of the chat log and the "Talk to" pull-down each live in their own module
 import { approvalIsOpen, approvalNote, createChatCards, orderRowMessages } from "./chat-cards.mjs";
 import { createTalkTo, friendly, handleOf, targetLabel } from "./talk-to.mjs";
@@ -29,19 +29,47 @@ function micIcon(doc) {
   return svg;
 }
 
-function detectReplyLang(text) {
-  return /[\u4e00-\u9fff]/.test(String(text || "")) ? "zh" : "en";
+export function listboxKeys(list, ev, { onPick, onClose, allowEnter = true } = {}) {
+  if (!list || list.len <= 0 || ev?.isComposing) return false;
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    ev.preventDefault?.();
+    list.idx = (list.idx + (ev.key === "ArrowDown" ? 1 : list.len - 1)) % list.len;
+    list.draw();
+    return true;
+  }
+  if ((ev.key === "Enter" && !ev.shiftKey && allowEnter) || ev.key === "Tab") {
+    ev.preventDefault?.();
+    onPick(list.idx);
+    return true;
+  }
+  if (ev.key === "Escape") {
+    ev.preventDefault?.();
+    onClose();
+    return true;
+  }
+  return false;
 }
 
-function pickBrowserVoice(voices, lang) {
-  if (!Array.isArray(voices) || voices.length === 0) return null;
-  const prefix = lang === "zh" ? "zh" : "en";
-  const matching = voices.filter((v) => String(v?.lang || "").toLowerCase().startsWith(prefix));
-  if (matching.length === 0) return null;
-  if (lang === "zh") {
-    return matching.find((v) => String(v.lang).toLowerCase() === "zh-cn") || matching[0];
+export function resolveRecipient(text, talk, { to = null, missionId = "", allowAgent = true } = {}) {
+  const targets = talk?.targets ?? [];
+  const machineByHandle = (h) => targets.find((t) => t.kind === "machine" && (t.node === h || t.name === h || t.name === `${h} agent` || handleOf(targetLabel(t)) === h.toLowerCase()));
+  const chatCmd = parseChatCommand(text);
+  if (chatCmd) return { kind: "command", command: chatCmd, to: null, text };
+  if (allowAgent && text.startsWith("@") && missionId && !machineByHandle(/^@([^\s@]*)/.exec(text)?.[1] ?? "")) {
+    return { kind: "agent", to: null, text };
   }
-  return matching.find((v) => v.default) || matching.find((v) => String(v.lang).toLowerCase() === "en-us") || matching[0];
+  const toAssist = to?.to ? to : talk?.current?.assist ? talk.current : null;
+  const at = /^@([^\s@]+)\s+([\s\S]+)$/.exec(text);
+  if (at) {
+    const hit = machineByHandle(at[1]);
+    if (hit) {
+      return { kind: "machine", to: hit, text: at[2].trim() };
+    }
+  }
+  if (!toAssist && talk?.current && !talk.current.assist && (missionId || talk.minionAgents)) {
+    return { kind: "task", to: talk.current, text };
+  }
+  return { kind: "assist", to: toAssist, text };
 }
 
 const SAMPLE_MESSAGES = {
@@ -601,7 +629,7 @@ export function mountAssist(el, opts = {}) {
       if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
       return;
     }
-    const replyLang = detectReplyLang(text);
+    const replyLang = detectLang(text);
     const voices = synth && typeof synth.getVoices === "function" ? synth.getVoices() : [];
     const chosenVoice = pickBrowserVoice(voices, replyLang);
     if (!synth || typeof synth.speak !== "function" || !UtteranceCtor || !chosenVoice) {
@@ -1455,9 +1483,8 @@ export function mountAssist(el, opts = {}) {
 
   async function submitPrompt(overrideText, { spoken = false, to = null } = {}) {
     const text = typeof overrideText === "string" ? overrideText.trim() : (input.value?.trim?.() ?? "");
-    // /new /stop /steer /btw are their own requests: they never wait behind the running turn (`sending`)
-    const chatCmd = !spoken && doFetch ? parseChatCommand(text) : null;
-    if (chatCmd) return runChatCmd(chatCmd);
+    let route = resolveRecipient(text, talk, { to, missionId });
+    if (!spoken && doFetch && route.kind === "command") return runChatCmd(route.command);
     // While only answers to earlier questions run, the next question is sent at once (the server
     // queues it in order); before, Send and Enter did nothing until the answer came, so "a few questions in a row" never left the box
     if (!text || !doFetch) return;
@@ -1467,23 +1494,14 @@ export function mountAssist(el, opts = {}) {
 
     pendingSpokenReply = Boolean(spoken);
     sending = true;
-    const machineByHandle = (h) => talk.targets.find((t) => t.kind === "machine" && (t.node === h || t.name === h || t.name === `${h} agent` || handleOf(targetLabel(t)) === h.toLowerCase()));
-    if (text.startsWith("@") && missionId && !machineByHandle(/^@([^\s@]*)/.exec(text)?.[1] ?? "")) {
+    if (route.kind === "agent") {
       const target = await agentTarget(text);
       if (target) return sendToAgent(text, target, spoken);
+      route = resolveRecipient(text, talk, { to, missionId, allowAgent: false });
     }
-    // "@effibit01 text" reaches that machine's own agent; the picker's choice does the same for every message
-    let toAssist = to?.to ? to : talk.current?.assist ? talk.current : null;
-    let sendText = text;
-    const at = /^@([^\s@]+)\s+([\s\S]+)$/.exec(text);
-    if (at) {
-      const hit = machineByHandle(at[1]);
-      if (hit) {
-        toAssist = hit;
-        sendText = at[2].trim();
-      }
-    }
-    if (!toAssist && talk.current && !talk.current.assist && (missionId || talk.minionAgents)) return sendToTask(text, false, spoken);
+    if (route.kind === "task") return sendToTask(text, false, spoken);
+    const toAssist = route.to;
+    const sendText = route.text;
 
     waiting = true;
     emitAgentBusy(true);
@@ -1557,6 +1575,14 @@ export function mountAssist(el, opts = {}) {
       } catch {}
     }
 
+    const fail = () => {
+      settle();
+      giveBack();
+      pendingSpokenReply = false;
+      emitAgentBusy(waiting || remoteWorking);
+      if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
+      setStatus("error");
+    };
     try {
       const res = await doFetch(`${base}/assist`, {
         method: "POST",
@@ -1567,12 +1593,7 @@ export function mountAssist(el, opts = {}) {
         const errBody = await res.json().catch(() => null);
         const code = errBody?.error?.code;
         const msg = errBody?.error?.message ?? `HTTP ${res.status}`;
-        settle();
-        giveBack();
-        pendingSpokenReply = false;
-        emitAgentBusy(waiting || remoteWorking);
-        if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
-        setStatus("error");
+        fail();
         if (res.status === 409 && code === "E_CONFLICT") {
           // The line already drawn says it never reached the agent (never an unanswered question)
           ownerMsg.queued = false;
@@ -1630,12 +1651,7 @@ export function mountAssist(el, opts = {}) {
       }
       draw();
     } catch (err) {
-      settle();
-      giveBack();
-      pendingSpokenReply = false;
-      emitAgentBusy(waiting || remoteWorking);
-      if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
-      setStatus("error");
+      fail();
       errorLine.textContent = err?.message ?? String(err);
       draw();
     }
@@ -1647,44 +1663,11 @@ export function mountAssist(el, opts = {}) {
     void updateMentions();
   });
 
+  const slashKeyList = { get len() { return slashList.hidden ? 0 : slashItems.length; }, get idx() { return slashIdx; }, set idx(v) { slashIdx = v; }, draw: drawSlash };
+  const mentionKeyList = { get len() { return mentionList.hidden ? 0 : mentionItems.length; }, get idx() { return mentionIdx; }, set idx(v) { mentionIdx = v; }, draw: drawMentions };
   input.addEventListener("keydown", (ev) => {
-    if (!slashList.hidden && slashItems.length > 0 && !ev.isComposing) {
-      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-        ev.preventDefault?.();
-        slashIdx = (slashIdx + (ev.key === "ArrowDown" ? 1 : slashItems.length - 1)) % slashItems.length;
-        drawSlash();
-        return;
-      }
-      // Enter on a whole command ("/stop", "/new") runs it; on a part ("/s") it completes the pick
-      if ((ev.key === "Enter" && !ev.shiftKey && !parseChatCommand(input.value ?? "")) || ev.key === "Tab") {
-        ev.preventDefault?.();
-        pickSlash(slashIdx);
-        return;
-      }
-      if (ev.key === "Escape") {
-        ev.preventDefault?.();
-        closeSlash();
-        return;
-      }
-    }
-    if (!mentionList.hidden && mentionItems.length > 0 && !ev.isComposing) {
-      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-        ev.preventDefault?.();
-        mentionIdx = (mentionIdx + (ev.key === "ArrowDown" ? 1 : mentionItems.length - 1)) % mentionItems.length;
-        drawMentions();
-        return;
-      }
-      if ((ev.key === "Enter" && !ev.shiftKey) || ev.key === "Tab") {
-        ev.preventDefault?.();
-        pickMention(mentionIdx);
-        return;
-      }
-      if (ev.key === "Escape") {
-        ev.preventDefault?.();
-        closeMentions();
-        return;
-      }
-    }
+    if (listboxKeys(slashKeyList, ev, { onPick: pickSlash, onClose: closeSlash, allowEnter: !parseChatCommand(input.value ?? "") })) return;
+    if (listboxKeys(mentionKeyList, ev, { onPick: pickMention, onClose: closeMentions })) return;
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault?.();
       void submitPrompt();

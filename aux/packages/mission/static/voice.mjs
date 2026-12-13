@@ -52,12 +52,12 @@ export function isSpeechTimingQuiet(snapshot, nowMs = Date.now()) {
     && !snapshot.toolRunning;
 }
 
-function detectLang(text, hint) {
+export function detectLang(text, hint) {
   if (typeof hint === "string" && hint.toLowerCase().startsWith("zh")) return "zh";
   return /[\u4e00-\u9fff]/.test(String(text || "")) ? "zh" : "en";
 }
 
-function pickBrowserVoice(voices, targetLang) {
+export function pickBrowserVoice(voices, targetLang) {
   if (!Array.isArray(voices) || voices.length === 0) return null;
   const prefix = targetLang === "zh" ? "zh" : "en";
   const matching = voices.filter((v) => String(v?.lang || "").toLowerCase().startsWith(prefix));
