@@ -4,10 +4,11 @@
 // - specs/005-m1-agent-works-unattended/spec.md Scenario 5
 // - specs/005-m1-agent-works-unattended/plan.md Design Decision 8 ($HOME/checkpoints/<id>/)
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { atomicWriteFile } from "@trellis/aux-sdk";
 import { CheckpointError } from "./errors.ts";
 import { nativePlatform, pathKey, resolveInAllowedRoots, type Platform } from "./paths.ts";
 import { generateCheckpointId, isValidCheckpointId } from "./ulid.ts";
@@ -58,19 +59,6 @@ export interface AddFilesResult {
   added: CheckpointFileRecord[];
   skippedCap: string[];
   bytesAdded: number;
-}
-
-async function atomicWriteFile(absPath: string, data: string | Buffer): Promise<void> {
-  const dir = path.dirname(absPath);
-  await fsp.mkdir(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(absPath)}.tmp-${randomBytes(6).toString("hex")}`);
-  try {
-    await fsp.writeFile(tmp, data);
-    await fsp.rename(tmp, absPath);
-  } catch (err) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
-    throw err;
-  }
 }
 
 export function manifestTotalBytes(manifest: CheckpointManifest): number {

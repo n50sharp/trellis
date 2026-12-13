@@ -6,7 +6,7 @@
 // restart picks them up again (load() reschedules from each job's next_at).
 import fs from "node:fs/promises";
 import path from "node:path";
-import { atomicWriteJson } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteJson } from "@trellis/aux-sdk";
 import { applyThreshold, extractValue, parsePlan, planPrompt, readingLabel, reduceReading, thresholdStatus, type CheckPlan, type PlanRead, type Reading } from "../fast/checkplan.ts";
 
 export const DEFAULT_EVERY_MINUTES = 5;

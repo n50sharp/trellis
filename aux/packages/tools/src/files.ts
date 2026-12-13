@@ -5,7 +5,7 @@ import { fsPolicy, RISK } from "./policy.ts";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { atomicWriteFile } from "./atomic_file.ts";
+import { atomicWriteFile } from "@trellis/aux-sdk";
 import { obj, str, int, bool, opt, oneOf } from "@earendil-works/pi-schema";
 import { ToolError, type RunContext, type ToolSpec } from "./registry.ts";
 import { displayPath, mustResolve, resolveInWorkspace } from "./workspace.ts";
@@ -37,9 +37,6 @@ async function statOrThrow(abs: string, p: string): Promise<fs.Stats> {
     throw err;
   }
 }
-
-/** Atomic write: the one shared save (atomic_file.ts): temp file, fsync, rename. Creates parents. */
-export const atomicWrite: (abs: string, data: string | Buffer) => Promise<void> = atomicWriteFile;
 
 export const readFile: ToolSpec<{ path: string; offset?: number; limit?: number }> = {
   name: "read_file",
@@ -99,7 +96,7 @@ export const writeFile: ToolSpec<{ path: string; content: string }> = {
     } catch (err) {
       if (err instanceof ToolError) throw err;
     }
-    await atomicWrite(abs, args.content);
+    await atomicWriteFile(abs, args.content);
     const bytes = Buffer.byteLength(args.content, "utf8");
     return { text: `wrote ${bytes} bytes to ${displayPath(ctx.workspace, abs)}`, details: { bytes } };
   },
@@ -163,7 +160,7 @@ export const editFile: ToolSpec<{ path: string; old_string: string; new_string: 
     if (n > 1 && !args.replace_all)
       throw new ToolError("E_CONFLICT", `old_string occurs ${n} times in ${args.path}; add surrounding context to make it unique or set replace_all`);
     const after = args.replace_all ? before.split(args.old_string).join(args.new_string) : before.replace(args.old_string, () => args.new_string);
-    await atomicWrite(abs, after);
+    await atomicWriteFile(abs, after);
     const diff = smallDiff(before, after);
     return { text: `edited ${displayPath(ctx.workspace, abs)} (${n} replacement${n === 1 ? "" : "s"})\n${diff}`, details: { replacements: n } };
   },

@@ -16,7 +16,8 @@ import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { SKILL_FILE, loadSkills, parseSkillText, type Skill } from "./loader.ts";
-import { atomicWrite, stamp } from "./common.ts";
+import { atomicWriteFile } from "@trellis/aux-sdk";
+import { stamp } from "./common.ts";
 import { recordUse, setState, updateUsage, usageFile, type SkillUse } from "./usage.ts";
 import { inferCreatedBy, type CreatedByHints } from "./provenance.ts";
 import { splitFrontmatter } from "./yaml.ts";
@@ -134,7 +135,7 @@ export async function runCurator(store: SkillStore, opts: CuratorOptions = {}): 
         await store.commit({ name }, "patch", smallDiff(text, fixed), "0", [], {
           after: async () => {
             await fsp.cp(bad.path, path.join(root, ".backup", `curator-${stamp(now)}`, path.basename(bad.path)), { recursive: true });
-            await atomicWrite(file, fixed);
+            await atomicWriteFile(file, fixed);
           },
         });
         act("fixed", name, `repaired front matter (${bad.reason})`);
@@ -306,8 +307,8 @@ export async function runCuratorIfDue(store: SkillStore, opts: CuratorOptions & 
     // never ran
   }
   // mark first: a crash mid-run must not loop every tick
-  await atomicWrite(marker, JSON.stringify({ ran_at: now.toISOString() }) + "\n");
+  await atomicWriteFile(marker, JSON.stringify({ ran_at: now.toISOString() }) + "\n");
   const report = await runCurator(store, opts);
-  await atomicWrite(marker, JSON.stringify(report, null, 2) + "\n");
+  await atomicWriteFile(marker, JSON.stringify(report, null, 2) + "\n");
   return report;
 }

@@ -8,7 +8,7 @@ import path from "node:path";
 import { applyDirect, DIRECT_MAX_KEYS, isDriftingKey, isSecretOrUnstable, packDirectWay } from "./direct.ts";
 import type { SeedList } from "./seed.ts";
 import type { AddressVocabEntry, AppAddressVocab, DirectParam } from "./types.ts";
-import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 
 const OFF_VALUE = /^(0|false|off|no)$/i;
 const DELIMS = /[,|+]/;

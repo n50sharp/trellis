@@ -14,7 +14,7 @@ import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import { CoreError, missionSessionId } from "@trellis/aux-sdk";
 import { cleanReply } from "../../../agent-runtime/src/reply_clean.ts";
 import { createWelcome, type IsolationController, type Welcome } from "../welcome/index.ts";

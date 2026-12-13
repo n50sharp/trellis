@@ -19,7 +19,8 @@ import path from "node:path";
 import { obj, str, opt, oneOf } from "@earendil-works/pi-schema";
 import { ToolError, type RunContext, type ToolSpec } from "@trellis/tools";
 import { scanText, type ScanResult } from "./scan.ts";
-import { atomicWrite, charCount, type AppendFn } from "./common.ts";
+import { atomicWriteFile } from "@trellis/aux-sdk";
+import { charCount, type AppendFn } from "./common.ts";
 
 export type NotesFile = "memory" | "user";
 export const NOTES_FILES: Record<NotesFile, string> = { memory: "MEMORY.md", user: "USER.md" };
@@ -240,7 +241,7 @@ export class Notes {
         sensitivity: "internal",
       },
     ]);
-    await atomicWrite(this.pathOf(a.file), out === "" ? "" : out + "\n");
+    await atomicWriteFile(this.pathOf(a.file), out === "" ? "" : out + "\n");
     return { text: `${verb} ${name} (${chars}/${limit} chars). The change shows in your prompt from the next session.`, changed: true, chars, limit };
   }
 

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { validateAppUrl, type AppUrl } from "./url.ts";
 import { browserAppLine, browserMode, type OpenedIn } from "./auto.ts";
 import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
-import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 
 /**
  * The mission id the Operate page uses with "No mission" picked (POST /mission/api/missions/_none/open-app). The pane opens on the

@@ -5,7 +5,7 @@
 // aux-node/src/restart.ts. Design from Hermes hermes_cli/config_defaults.py restart_after_turn_timeout ("restart when idle":
 // live work is never cut on a timer), with a cap that gives up instead of forcing.
 import fs from "node:fs";
-import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 
 export interface IntakeHandle {
   pause(): void;

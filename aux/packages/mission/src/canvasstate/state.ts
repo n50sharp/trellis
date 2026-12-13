@@ -10,7 +10,7 @@
 // the picked pane or the clean-up forgetting the slot makes the canvas follow the agent again.
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import { CURRENT_EXT_VERSION } from "../browserext/service.ts";
 
 export type SlotName = "main" | "second";

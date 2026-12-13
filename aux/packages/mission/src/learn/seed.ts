@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { formatCoverageReport, type SeedCoverageItem } from "./coverage.ts";
-import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 
 export type SeedKind = "read" | "change";
 export type SeedSource = "tool" | "api" | "global" | "script" | "address" | "route" | "storage";

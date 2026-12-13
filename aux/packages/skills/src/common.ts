@@ -3,7 +3,6 @@
 
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { atomicWriteFile } from "@trellis/tools";
 
 /** One event for core `ledger.append` (docs/spec/05-design.md section 2.2; kinds from schema/v1/events.json). */
 export interface AppendEvent {
@@ -17,9 +16,6 @@ export interface AppendEvent {
  * client; tests pass a fake. A rejection means the write did not happen: the tools change no file.
  */
 export type AppendFn = (events: AppendEvent[]) => Promise<unknown>;
-
-/** Atomic write: the one shared save (tools/src/atomic_file.ts): temp file, fsync, rename. Creates parents. */
-export const atomicWrite: (abs: string, data: string | Buffer) => Promise<void> = atomicWriteFile;
 
 /** True when `p` is `root` or inside it (both absolute, already resolved). Case-insensitive on Windows. */
 export function isInside(root: string, p: string): boolean {

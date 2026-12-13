@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Draft, RuleRow } from "./model.ts";
-import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 
 export interface DraftSaveInput {
   rows: RuleRow[];

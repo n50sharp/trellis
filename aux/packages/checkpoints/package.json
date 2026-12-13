@@ -7,6 +7,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "dependencies": {
+    "@trellis/aux-sdk": "workspace:*"
+  },
   "scripts": {
     "test": "node --test src/*.test.ts"
   }

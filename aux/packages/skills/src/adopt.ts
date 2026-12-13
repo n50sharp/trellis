@@ -21,7 +21,8 @@ import {
   readVersions,
   type Skill,
 } from "./loader.ts";
-import { atomicWrite, type AppendFn } from "./common.ts";
+import { atomicWriteFile } from "@trellis/aux-sdk";
+import { type AppendFn } from "./common.ts";
 import { recordCreated, usageFile } from "./usage.ts";
 import { candidateHash, type CoreGatePort, type GateCandidate, type GateResult, runT1Gate } from "./gate.ts";
 
@@ -135,7 +136,7 @@ async function writeSkill(skillsDir: string, name: string, files: FleetSkillFile
         if (!wanted.has(path.join(sub, old))) await fsp.rm(path.join(dir, sub, old), { recursive: true, force: true });
       }
     }
-    for (const f of files) await atomicWrite(path.join(dir, f.path), f.content);
+    for (const f of files) await atomicWriteFile(path.join(dir, f.path), f.content);
   } catch (err) {
     await fsp.rm(dir, { recursive: true, force: true });
     if (had) await fsp.rename(backup, dir);
@@ -456,7 +457,7 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
         const versions = await readVersions(skillsDir);
         const numV = parseInt(writeVersion, 10);
         versions[name] = isNaN(numV) ? ((versions[name] ?? 0) + 1) : numV;
-        await atomicWrite(
+        await atomicWriteFile(
           path.join(skillsDir, VERSIONS_FILE),
           JSON.stringify(versions, Object.keys(versions).sort(cmp), 2) + "\n"
         );

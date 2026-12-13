@@ -23,7 +23,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { atomicWrite } from "../../../skills/src/common.ts";
+import { atomicWriteFile } from "@trellis/aux-sdk";
 import { parseSkillText as parseFrontmatter } from "../../../skills/src/loader.ts";
 import { SkillStore } from "../../../skills/src/skills.ts";
 import { appKey, packSkill, readSkillFolder, unpackSkill, validatePackage, type SharePackage } from "../learn/share_pack.ts";
@@ -132,7 +132,7 @@ async function readJson<T>(file: string, empty: T): Promise<T> {
   }
   return { ...empty, ...(JSON.parse(text) as object) };
 }
-const writeJson = (file: string, value: unknown): Promise<void> => atomicWrite(file, `${JSON.stringify(value, null, 1)}\n`);
+const writeJson = (file: string, value: unknown): Promise<void> => atomicWriteFile(file, `${JSON.stringify(value, null, 1)}\n`);
 
 // ---- one machine ----------------------------------------------------------------------------------------------------
 

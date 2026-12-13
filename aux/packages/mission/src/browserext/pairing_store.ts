@@ -4,7 +4,7 @@
 // owner account only (mode 0600; on Windows the state folder's own access rules apply, as for the node's other state files).
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
-import { atomicWriteJsonSync } from "../../../tools/src/atomic_file.ts";
+import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import path from "node:path";
 
 export interface PairingRecord {

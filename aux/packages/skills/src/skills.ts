@@ -42,7 +42,8 @@ import { splitFrontmatter } from "./yaml.ts";
 import { SpecFormError, toSpecForm } from "./spec.ts";
 import { scanText, type ScanResult } from "./scan.ts";
 import { readUsage, recordUse, usageFile, type UsageMap } from "./usage.ts";
-import { atomicWrite, countOccurrences, freshPath, isInside, realpathLoose, stamp, type AppendFn } from "./common.ts";
+import { atomicWriteFile } from "@trellis/aux-sdk";
+import { countOccurrences, freshPath, isInside, realpathLoose, stamp, type AppendFn } from "./common.ts";
 import { keepBefore, type VersionKeep } from "./versions.ts";
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -453,8 +454,8 @@ export class SkillStore {
     }
     let backup: string | undefined;
     if (opts.backupOf) backup = await this.backup(opts.backupOf, stamp(this.now()));
-    for (const c of changes) await atomicWrite(c.abs, c.data);
-    if (opts.counter) await atomicWrite(path.join(opts.counterDir ?? this.dir, VERSIONS_FILE), JSON.stringify(opts.counter, Object.keys(opts.counter).sort(cmp), 2) + "\n");
+    for (const c of changes) await atomicWriteFile(c.abs, c.data);
+    if (opts.counter) await atomicWriteFile(path.join(opts.counterDir ?? this.dir, VERSIONS_FILE), JSON.stringify(opts.counter, Object.keys(opts.counter).sort(cmp), 2) + "\n");
     if (opts.after) await opts.after();
     this.listed = undefined;
     return backup ? { diff_ref, backup } : { diff_ref };

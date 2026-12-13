@@ -20,7 +20,6 @@ export { decideToolCall, fsPolicy, execPolicy, netPolicy, policyPath, POLICY_DEN
 export { LoopGuard, canonicalJson, type GuardNotice, type GuardVerdict } from "./guard.ts";
 export { resolveInWorkspace, mustResolve, forbiddenMessage, isInside, type Resolved, type ResolveOptions } from "./workspace.ts";
 export { readFile, writeFile, editFile, listDir, searchFiles, fileTools, smallDiff, isBinary } from "./files.ts";
-export { atomicWriteFile, atomicWriteFileSync, atomicWriteJson, atomicWriteJsonSync } from "./atomic_file.ts";
 export { shell, processTool, terminalTools } from "./terminal.ts";
 export { webFetch, webTools, htmlToText } from "./web.ts";
 export { todo, clarify, planningTools, isClarifyResult, CLARIFY_KIND, type ClarifyData } from "./planning.ts";

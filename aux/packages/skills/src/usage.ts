@@ -12,8 +12,8 @@
 // <-> stale, so it leaves a candidate alone; a use never makes a candidate active.
 import fs from "node:fs";
 import fsp from "node:fs/promises";
-import { atomicWriteFileSync } from "@trellis/tools";
-import { atomicWrite } from "./common.ts";
+import { atomicWriteFileSync } from "@trellis/aux-sdk";
+import { atomicWriteFile } from "@trellis/aux-sdk";
 
 /** Who made a skill (design 1 M5; `workflow` is one too). Only `agent` and `review` are ever archived by the curator. */
 export type CreatedBy = "owner" | "agent" | "review" | "learn" | "fleet" | "starter" | "workflow" | "unknown";
@@ -146,7 +146,7 @@ export function updateUsage(file: string, fn: (u: UsageMap) => boolean | void): 
     .then(async () => {
       const u = await readUsage(file);
       if (fn(u) === false) return;
-      await atomicWrite(file, serialize(u));
+      await atomicWriteFile(file, serialize(u));
     });
   chains.set(file, next);
   return next;

@@ -68,7 +68,11 @@ importers:
 
   packages/canvas: {}
 
-  packages/checkpoints: {}
+  packages/checkpoints:
+    dependencies:
+      '@trellis/aux-sdk':
+        specifier: workspace:*
+        version: link:../aux-sdk
 
   packages/cli:
     dependencies:
