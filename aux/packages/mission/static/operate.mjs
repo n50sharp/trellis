@@ -3,153 +3,36 @@
 // Plain ES module, no build step. All DOM text uses textContent and sessionStorage only.
 // The page is stripped to what the chat cannot do;
 // the mission list logic stays (open missions, then "Show done and archived missions" and "+ New mission" as list rows).
+// v1.2.0 N32: mountOperate wires its parts, each a controller that gets { doc, api, state }: operate-panes.mjs (the canvas
+// and its one PaneIndex), operate-startbar.mjs (the mission's state words, the Start bar), operate-drawer.mjs (the drawer
+// and its tabs), operate-reset.mjs (the menu's Reset and Restart dialogs).
 
 import { pageEventSource } from "./shared-es.mjs";
 import { connectionBudget } from "./connection-budget.mjs";
 import { getPageFeed } from "./live-feed.mjs";
-import { renderExtOlderNotice } from "./ext-update.mjs";
 import { mountBrowserConnect } from "./browser-connect.mjs";
-import { createMissionList, createNeedsYou } from "./mission-list.mjs";
+import { createNeedsYou } from "./mission-list.mjs";
 import { createSourceList } from "./canvas-source-list.mjs";
-import { createPageLoader, setButtonLoading } from "./loading.mjs";
-import { missionLabel } from "./mission-label.mjs";
+import { createPageLoader } from "./loading.mjs";
 import { announceMission, MISSION_SELECTED, MISSIONS_WAITING } from "./talk-to.mjs";
-import { MODE_LABELS } from "./mode.mjs";
-import { renderAudit } from "./audit-tab.mjs";
-import { renderRules } from "./rules-tab.mjs";
 import { mountKanban } from "./kanban.mjs";
 import { mountGoalCheck } from "./goal-check.mjs";
-import { mountOpenApp, postCloseApp } from "./open-app.mjs";
 import { mountLearn } from "./learn.mjs";
 import { mountMemory } from "./memory.mjs";
-import { createShotView } from "./canvas-view.mjs";
 // Loaded for its own mount on the never-shown #mode-slot: the chat sets a machine's own mode through it
 import "./mode.mjs";
 import "./ops.mjs";
 import { mountStop } from "./stop.mjs";
-import { createRestartController } from "./restart.mjs";
-import { renderFindings, renderFindingsList } from "./tabs-findings.mjs";
-import { filterPanelPanes } from "./tabs-live.mjs";
-import { paneLabel } from "./pane-label.mjs";
-import { createTabRegistry } from "./tabs.mjs";
-import {
-  isAgentHere,
-  isAgentOpenedPane,
-  sameAppPane,
-  SOURCE_TASKS,
-  SOURCE_PLAN,
-  parseCanvasSourceKey,
-  buildCanvasSourceGroups,
-  formatCanvasNowLine,
-} from "./canvas-slots.mjs";
+import { createPanesController, renderPlaceholder } from "./operate-panes.mjs";
+import { createMissionPickerController, createStartBarController, isOpenMission, NO_MISSION_PICK } from "./operate-startbar.mjs";
+import { createDrawerController } from "./operate-drawer.mjs";
+import { createResetController } from "./operate-reset.mjs";
+
+export { EMPTY_PANE_TEXT, embedCanvasHref, isStaleMissionPane, missionsForMachine, NO_MISSION_APP_ID } from "./operate-panes.mjs";
+export { missionStateWord, NEW_MISSION_HREF, NO_MISSION_PICK, startAvailability } from "./operate-startbar.mjs";
 
 const API_BASE = "/mission/api";
 const MISSION_STORAGE_KEY = "trellis.operate.mission";
-/** The owner picked "No mission" in the picker (remembered, so a reload does not jump back to the first mission). */
-export const NO_MISSION_PICK = "__none__";
-/** The mission id Open app / Close use with "No mission" (mission/src/openapp/service.ts NO_MISSION_ID): the pane is tied to no mission. */
-export const NO_MISSION_APP_ID = "_none";
-
-export const EMPTY_PANE_TEXT = "No pane is open for this mission yet";
-
-/** The mission list's own rows (values no mission id can take). */
-export const PICKER_ARCHIVED_ROW = "__archived__";
-export const PICKER_NEW_ROW = "__new__";
-export const NEW_MISSION_HREF = "./mission-setup.html?new=1";
-
-/**
- * A mission the list offers: not achieved (done) and not archived (a deleted one is not sent at all).
- * Reuse: ported from mission/src/assist/assist.ts isOpenMission (the Talk to list), so the page and Talk to list the same missions.
- */
-export function isOpenMission(m) {
-  return Boolean(m) && m.state !== "done" && !m.archived;
-}
-
-/**
- * The missions the picker lists, in their order: the open ones, the shown one even when it is closed (so the list can show
- * it), and with "Show done and archived missions" on every one the page has.
- */
-export function pickerMissions(missions, { selectedId = "", showClosed = false } = {}) {
-  const list = Array.isArray(missions) ? missions : [];
-  return showClosed ? list.slice() : list.filter((m) => isOpenMission(m) || (selectedId && m.mission_id === selectedId));
-}
-
-/** The status pill of a row in the header list, in the words of r198-mission-select-open.png. */
-const ROW_PILL_WORDS = { draft: "draft", planned: "ready", running: "running", blocked: "paused", judging: "checking", done: "done", failed: "failed" };
-export function missionRowPill(m) {
-  if (m?.archived) return "archived";
-  return ROW_PILL_WORDS[m?.state] ?? (m?.state ? String(m.state) : "draft");
-}
-/** The one line of detail under a row's name: its mode, what it is doing, where it runs (only what the list knows). */
-const ROW_DETAIL_WORDS = { draft: "not planned yet", planned: "not started", running: "running now", blocked: "waiting", judging: "checking the result", done: "achieved", failed: "ended with a problem" };
-export function missionRowDetail(m) {
-  const where = String(m?.machine_name || "").trim();
-  return [MODE_LABELS[m?.mode] ?? "", m?.archived ? "archived, read only" : ROW_DETAIL_WORDS[m?.state] ?? "", where ? `on ${where}` : ""].filter(Boolean).join(" · ");
-}
-
-/** The mission's whole name for the tooltip (the list cuts long names); never its id. */
-export function missionFullName(m) {
-  const name = String(m?.name || m?.objective || m?.text || "").trim();
-  return name || missionLabel(m);
-}
-
-/**
- * Open missions running on or assigned to `nodeId` (matched by node_id, name/host, machine.current, minionPanes, or board).
- */
-export function missionsForMachine(nodeId, { machines = [], missions = [], minionPanes = [], board = null } = {}) {
-  const nid = String(nodeId || "").trim();
-  if (!nid) return [];
-  const mach = (Array.isArray(machines) ? machines : []).find((m) => m?.node_id === nid) ?? null;
-  const ids = new Set(
-    [nid, mach?.name, mach?.host]
-      .filter((x) => typeof x === "string" && x.trim() !== "")
-      .map((x) => x.trim().toLowerCase()),
-  );
-  const paneMissionIds = new Set();
-  for (const p of Array.isArray(minionPanes) ? minionPanes : []) {
-    if ((p?.node_id || p?.minion || "") !== nid) continue;
-    if (typeof p.mission_id === "string" && p.mission_id.trim()) paneMissionIds.add(p.mission_id.trim());
-    else if (typeof p.session_id === "string" && p.session_id.startsWith("mission:")) {
-      const mid = p.session_id.slice("mission:".length).split(":")[0].trim();
-      if (mid) paneMissionIds.add(mid);
-    }
-  }
-  const boardHasNode = (missionId) => {
-    if (!board || board.mission_id !== missionId || !board.columns || typeof board.columns !== "object") return false;
-    for (const col of ["todo", "assigned", "in_progress", "needs_you"]) {
-      const items = Array.isArray(board.columns[col]) ? board.columns[col] : [];
-      if (items.some((t) => ids.has(String(t?.minion || "").trim().toLowerCase()))) return true;
-    }
-    return false;
-  };
-  const seen = new Set();
-  const out = [];
-  for (const m of Array.isArray(missions) ? missions : []) {
-    if (!isOpenMission(m) || !m.mission_id || seen.has(m.mission_id)) continue;
-    const byMachines = Array.isArray(m.machines) && m.machines.some((x) => ids.has(String(x || "").trim().toLowerCase()));
-    const byCurrent = mach?.current?.mission_id === m.mission_id;
-    const byPane = paneMissionIds.has(m.mission_id);
-    const byBoard = boardHasNode(m.mission_id);
-    if (byMachines || byCurrent || byPane || byBoard) {
-      seen.add(m.mission_id);
-      out.push(m);
-    }
-  }
-  return out;
-}
-
-/** Ensure HTMLCollection supports .some() for modules that call children.some(). */
-function ensureHtmlCollectionSome() {
-  if (typeof HTMLCollection !== "undefined" && typeof HTMLCollection.prototype?.some !== "function") {
-    Object.defineProperty(HTMLCollection.prototype, "some", {
-      value: Array.prototype.some,
-      configurable: true,
-      writable: true,
-    });
-  }
-}
-ensureHtmlCollectionSome();
-
 export const SAMPLE_FIXTURE = {
   login: "owner@example.test",
   missions: [
@@ -224,45 +107,6 @@ function writeStorage(storage, key, value) {
   } catch {}
 }
 
-function paneStorageKey(missionId, slot) {
-  return `trellis.operate.pane.${missionId || "none"}.${slot}`;
-}
-
-export function paneOptionKey(pane) {
-  if (!pane?.pane_id) return "";
-  const node = pane.node_id || pane.minion || "";
-  return `${node}\0${pane.pane_id}`;
-}
-
-export function embedCanvasHref(paneKey, navError = "") {
-  if (!paneKey) return "";
-  // navError: why the machine could not reach the pane's address; the canvas shows it instead of a blank frame
-  return `/canvas/?pane=${encodeURIComponent(paneKey)}&embed=1${navError ? `&nav_error=${encodeURIComponent(navError)}` : ""}`;
-}
-
-export function formatPaneLabel(pane, opts = {}) {
-  return paneLabel(pane, opts);
-}
-
-/**
- * True only for panes opened by a mission that is no longer running.
- * Owner-opened panes and attached browser_ext tabs are never stale/closable from here.
- */
-export function isStaleMissionPane(pane, { missions = [], ownerPanes = [] } = {}) {
-  if (!pane?.pane_id) return false;
-  if (pane.source === "browser_ext") return false;
-  if (pane.source === "owner_open_app" || pane.opened_by === "owner" || pane.opened_by === "overlord") return false;
-  const key = paneOptionKey(pane);
-  if (ownerPanes.some((o) => paneOptionKey(o) === key)) return false;
-  const byMission = pane.source === "mission_task" || pane.opened_by === "mission" || Boolean(pane.mission_id) || Boolean(pane.mission_name);
-  if (!byMission) return false;
-  if (pane.mission_id) {
-    const m = missions.find((x) => x.mission_id === pane.mission_id);
-    return !m || m.state !== "running";
-  }
-  return !missions.some((x) => x.state === "running");
-}
-
 async function apiJson(doFetch, url, init = {}) {
   const res = await doFetch(url, init);
   let data = null;
@@ -308,134 +152,6 @@ function makeSampleFetch(board) {
   };
 }
 
-function setStatePill(node, missionState) {
-  if (!node) return;
-  const label = missionState || "No mission";
-  node.textContent = label;
-  node.className = `status-pill state-${missionState || "draft"}`;
-}
-
-/** A mission's state in plain words (the Start bar and the pill say the same words). */
-export const STATE_WORDS = {
-  draft: "Draft",
-  planned: "Planned",
-  running: "Running",
-  blocked: "Blocked",
-  judging: "Checking result",
-  done: "Done",
-  failed: "Failed",
-};
-
-export function missionStateWord(state) {
-  return STATE_WORDS[state] ?? (state ? String(state) : "No mission");
-}
-
-/**
- * Can the selected mission start, and if not, why in a sentence. A draft is planned first, then started.
- * Returns { word, canStart, reason, hint }: `reason` explains a disabled Start, `hint` is a note beside an enabled one.
- */
-export function startAvailability(mission, { sampleMode = false, judgement = null } = {}) {
-  if (!mission) return { word: "No mission", canStart: false, reason: "Pick or create a mission first.", hint: "" };
-  const word = missionStateWord(mission.state);
-  if (sampleMode) return { word, canStart: false, reason: "This is sample data. Connect to the node to start a real mission.", hint: "" };
-  if (mission.archived) return { word, canStart: false, reason: `This mission is archived. Say "restore ${missionLabel(mission)}" in the chat to start it again.`, hint: "" };
-  switch (mission.state) {
-    case "draft":
-      return { word, canStart: true, reason: "", hint: mission.plan_error ? "Planning failed last time; Start tries again." : "It is planned first, then started." };
-    case "planned":
-      return { word, canStart: true, reason: "", hint: "The plan is ready." };
-    case "running":
-      // The owner can stop a running mission (every step on every machine; their attached tabs and opened apps stay)
-      return { word, canStart: false, reason: "It is already running.", hint: "", canContinue: false, canStop: true, continueHint: "" };
-    case "blocked": {
-      const block = mission.block;
-      if (!block || block.kind === "approval") {
-        return { word, canStart: false, reason: "It is blocked and waiting for you. Approve or deny it in Agent Chat.", hint: "", canContinue: false, canStop: false, continueHint: "" };
-      }
-      if (block.kind === "question") {
-        // A step waits for the owner's Retry / Skip / Stop in Agent Chat; Continue would start the step a second time, Stop ends the mission
-        return { word, canStart: false, reason: String(block.text || "").trim() || "Waiting for you: reply Retry, Skip or Stop in Agent Chat.", hint: "", canContinue: false, canStop: true, continueHint: "" };
-      }
-      const reason = String(block.text || "").trim() || "This mission is blocked.";
-      const canContinue = block.task_id !== "" || Boolean(block.node);
-      const continueHint = block.node && block.step
-        ? `Runs again on ${block.node} from step ${block.step} with a fresh time limit`
-        : block.node
-          ? `Runs again on ${block.node} with a fresh time limit`
-          : block.step
-            ? `Runs again from step ${block.step} with a fresh time limit`
-            : "Runs again with a fresh time limit";
-      return { word, canStart: false, reason, hint: "", canContinue, canStop: true, continueHint };
-    }
-    case "judging":
-      // A mission that waits for the owner says so; "Checking result..." only while the judge turn runs.
-      if (judgement?.waiting_for_owner) return { word, canStart: false, reason: "Waiting for you: check the goals and press Complete.", hint: "" };
-      return { word, canStart: false, reason: "Checking result...", hint: "" };
-    case "done":
-      return { word, canStart: false, reason: "It is finished. Create a new mission to run it again.", hint: "" };
-    case "failed":
-      // No retry offer; the owner starts a new mission (the canvas header shows a plain New mission)
-      return { word, canStart: false, reason: 'Failed · it cannot be restarted. Say "new mission" to try again.', hint: "" };
-    default:
-      return { word, canStart: false, reason: "This mission cannot start from its current state.", hint: "" };
-  }
-}
-
-function renderAlertsTab(el, ctx = {}) {
-  const doc = el.ownerDocument;
-  const base = ctx.apiBase ?? API_BASE;
-  const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-
-  const wrap = doc.createElement("div");
-  wrap.className = "alerts-panel";
-  const head = doc.createElement("div");
-  head.className = "panel-header";
-  const h2 = doc.createElement("h2");
-  h2.textContent = "Alerts";
-  const countPill = doc.createElement("span");
-  countPill.className = "count-pill";
-  countPill.textContent = "0";
-  head.append(h2, countPill);
-
-  const listEl = doc.createElement("div");
-  listEl.className = "alerts-list";
-  wrap.append(head, listEl);
-  el.replaceChildren(wrap);
-
-  async function refresh() {
-    if (!ctx.missionId || !doFetch) {
-      countPill.textContent = "0";
-      renderFindingsList(listEl, [], { doc, emptyText: "No alerts yet." });
-      return;
-    }
-    try {
-      const res = await doFetch(`${base}/${encodeURIComponent(ctx.missionId)}/chat`, {
-        headers: { Accept: "application/json" },
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const msgs = Array.isArray(data) ? data : (Array.isArray(data?.messages) ? data.messages : []);
-      const alerts = msgs.filter((m) => m?.type === "alert");
-      countPill.textContent = String(alerts.length);
-      renderFindingsList(listEl, alerts, { doc, emptyText: "No alerts yet." });
-    } catch {
-      countPill.textContent = "0";
-      renderFindingsList(listEl, [], { doc, emptyText: "No alerts yet." });
-    }
-  }
-
-  void refresh();
-  return { refresh };
-}
-
-function renderPlaceholder(doc, slotEl, text) {
-  if (!slotEl || slotEl.children?.length > 0) return;
-  const p = doc.createElement("p");
-  p.className = "slot-placeholder";
-  p.textContent = text;
-  slotEl.replaceChildren(p);
-}
-
 async function loadOptionalModule(specifier, exportName) {
   try {
     const mod = await import(specifier);
@@ -449,7 +165,7 @@ async function loadOptionalModule(specifier, exportName) {
  * Agent Chat gets a maximize button and no minimize (the layout never shrinks the rail). Same button classes and the
  * same is-maximized panel class as the canvas size buttons (minion page); that module only knows the three canvas/terminal cards by id, so the
  * Agent Chat's own two-state toggle lives here. The panel then spans the whole shell and the left column is hidden by
- * CSS (display only, its iframes are never removed). The same helper is in minion-operate.mjs for the minion page.
+ * CSS (display only, its iframes are never removed).
  * The overlord's Operation page no longer mounts it (the chat says "full screen"); kept exported, its CSS stays.
  */
 function assistIcon(doc, restore) {
@@ -542,124 +258,95 @@ export function operateFloatingDeps(doc, { fetch } = {}) {
   };
 }
 
-export function mountOperate(rootOrDoc, opts = {}) {
-  ensureHtmlCollectionSome();
-  const doc = rootOrDoc?.ownerDocument ?? rootOrDoc ?? (typeof document !== "undefined" ? document : null);
-  if (!doc) throw new Error("document is required");
-  const getById = (id) => doc.getElementById?.(id) ?? null;
+function isInside(node, container) {
+  for (let cur = node; cur; cur = cur.parentNode) {
+    if (cur === container) return true;
+  }
+  return false;
+}
 
-  const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+function newestMissionId(missions) {
+  if (!missions.length) return "";
+  let best = missions[missions.length - 1];
+  let bestTs = Date.parse(best.created_at ?? "");
+  for (const m of missions) {
+    const ts = Date.parse(m.created_at ?? "");
+    if (Number.isFinite(ts) && (!Number.isFinite(bestTs) || ts >= bestTs)) {
+      best = m;
+      bestTs = ts;
+    }
+  }
+  return best.mission_id || "";
+}
+
+export function mountOperate(rootOrDoc, opts = {}) {
+  const doc = rootOrDoc?.ownerDocument ?? rootOrDoc ?? globalThis.document ?? null;
+  if (!doc) throw new Error("document is required");
+  const $ = (id) => doc.getElementById(id);
+
+  // What the page uses from outside, resolved once (a test passes fakes, the browser has its own)
+  const doFetch = opts.fetch ?? globalThis.fetch?.bind(globalThis) ?? null;
   const nowMs = opts.now ?? (() => Date.now());
+  const win = opts.window ?? globalThis.window ?? null;
   // The window the header selector, Talk to and the needs-you chip talk on (kheira:mission-selected)
-  const busWin = opts.window ?? (typeof window !== "undefined" ? window : null);
-  const bus = busWin && typeof busWin.addEventListener === "function" && typeof busWin.dispatchEvent === "function" ? busWin : null;
+  const bus = win?.addEventListener && win.dispatchEvent ? win : null;
   const pageFeed = getPageFeed(doc, {
     fetch: doFetch,
     now: nowMs,
-    setInterval: opts.feedSetInterval ?? (typeof setInterval === "function" ? setInterval : null),
-    clearInterval: opts.feedClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null),
+    setInterval: opts.feedSetInterval ?? setInterval,
+    clearInterval: opts.feedClearInterval ?? clearInterval,
   });
   const ES = pageEventSource(opts.EventSource);
-  const storage =
-    opts.sessionStorage !== undefined
-      ? opts.sessionStorage
-      : typeof sessionStorage !== "undefined"
-        ? sessionStorage
-        : null;
-  const loc = opts.location ?? (typeof window !== "undefined" ? window.location : { search: "", hash: "" });
-  const navigate =
-    opts.navigate ??
-    (typeof window !== "undefined"
-      ? (url) => {
-          if (typeof window.location?.assign === "function") window.location.assign(url);
-          else window.location.href = url;
-        }
-      : () => {});
+  const storage = opts.sessionStorage !== undefined ? opts.sessionStorage : globalThis.sessionStorage ?? null;
+  const store = { get: (key) => readStorage(storage, key), set: (key, value) => writeStorage(storage, key, value) };
+  const loc = opts.location ?? globalThis.window?.location ?? { search: "", hash: "" };
+  const navigate = opts.navigate ?? ((url) => globalThis.window?.location.assign(url));
   const apiBase = opts.apiBase ?? API_BASE;
   const panesUrl = opts.panesUrl ?? "/api/panes";
+  const api = {
+    base: apiBase,
+    fetch: doFetch,
+    get: (url) => apiJson(doFetch, url, { headers: { Accept: "application/json" } }),
+    send: (url, body, method = "POST") =>
+      apiJson(doFetch, url, { method, headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) }),
+  };
 
   const el = {
-    flowSlot: getById("flow-slot"),
-    missionState: getById("mission-state"),
-    sampleTag: getById("sample-tag"),
-    missionPicker: getById("mission-picker"),
+    flowSlot: $("flow-slot"),
+    sampleTag: $("sample-tag"),
+    missionPicker: $("mission-picker"),
     // The header selector's list, its name line, the needs-you chip and its short list
-    missionSelect: getById("mission-select"),
-    missionList: getById("mission-list"),
-    missionSelectName: getById("mission-select-name"),
-    needsChip: getById("needs-you-chip"),
-    needsList: getById("needs-you-list"),
-    stageSlot: getById("stage-bar") ?? getById("stage-slot"),
-    modeSlot: getById("mode-slot"),
-    drawerToggleBtn: getById("drawer-toggle-btn"),
-    opsDrawer: getById("ops-drawer"),
-    drawerCloseBtn: getById("drawer-close-btn"),
-    ownerLogin: getById("owner-login"),
-    menuWrap: getById("menu-wrap"),
-    menuToggleBtn: getById("menu-toggle-btn"),
-    operateMenu: getById("operate-menu"),
-    menuDrawerBtn: getById("menu-drawer-btn"),
-    startBtn: getById("start-mission-btn"),
-    startState: getById("start-state"),
-    startReason: getById("start-reason"),
-    continueBtn: getById("continue-mission-btn"),
-    // A failed or finished mission offers a plain New mission in the canvas header (never a primary Start)
-    newMissionBtn: getById("canvas-new-mission-btn"),
-    goalSlot: getById("goal-check-slot"),
-    menuResetBtn: getById("menu-reset-btn"),
-    menuConnectBrowserBtn: getById("menu-connect-browser-btn"),
-    browserBackdrop: getById("browser-dialog-backdrop"),
-    extUpdateBanner: getById("ext-update-banner"),
-    browserAddress: getById("browser-address"),
-    browserTicket: getById("browser-ticket"),
-    browserTimer: getById("browser-timer"),
-    browserStatus: getById("browser-status"),
-    browserTabs: getById("browser-tabs"),
-    browserError: getById("browser-error"),
-    browserDownload: getById("browser-download"),
-    browserNewBtn: getById("browser-new-btn"),
-    browserCloseBtn: getById("browser-close-btn"),
-    resetDialogBackdrop: getById("reset-dialog-backdrop"),
-    resetDialog: getById("reset-dialog"),
-    resetDialogError: getById("reset-dialog-error"),
-    resetCancelBtn: getById("reset-cancel-btn"),
-    resetConfirmBtn: getById("reset-confirm-btn"),
-    menuRestartAuxBtn: getById("menu-restart-aux-btn"),
-    menuRestartAllBtn: getById("menu-restart-all-btn"),
-    restartDialogBackdrop: getById("restart-dialog-backdrop"),
-    restartDialogTitle: getById("restart-dialog-title"),
-    restartDialogMessage: getById("restart-dialog-message"),
-    restartDialogError: getById("restart-dialog-error"),
-    restartNodeWrap: getById("restart-node-wrap"),
-    restartNodeSelect: getById("restart-node-select"),
-    restartCancelBtn: getById("restart-cancel-btn"),
-    restartConfirmBtn: getById("restart-confirm-btn"),
-    stopSlot: getById("stop-slot"),
-    feedback: getById("operate-feedback"),
-    sourceSelect: getById("canvas-source-select"),
-    sourceBtn: getById("canvas-source-btn"),
-    sourceLabel: getById("canvas-source-label"),
-    sourceList: getById("canvas-source-list"),
-    panePickerMain: getById("pane-picker-main"),
-    frameMain: getById("canvas-frame-main"),
-    emptyMain: getById("canvas-empty-main"),
-    // The no-mission state in the canvas (r198-no-mission.png)
-    noMissionMain: getById("canvas-no-mission-main"),
-    tasksMain: getById("canvas-tasks-main"),
-    planMain: getById("canvas-plan-main"),
-    nowMain: getById("canvas-now-main"),
-    shotMain: getById("canvas-shot-main"),
-    shotNoteMain: getById("canvas-shot-note-main"),
-    // The notice inside each canvas when the tab on screen comes through an add-on older than Kheira
-    extNoteMain: getById("canvas-ext-note-main"),
-    agentNoteMain: getById("canvas-agent-note-main"),
-    openAppSlotMain: getById("open-app-slot-main"),
-    learnSlotMain: getById("learn-slot-main"),
-    memorySlotMain: getById("memory-slot-main"),
-    terminalSlot: getById("terminal-slot"),
-    kanban: getById("kanban"),
-    opsTabs: getById("ops-tabs"),
-    assistSlot: getById("assist-slot"),
+    missionSelect: $("mission-select"),
+    missionList: $("mission-list"),
+    needsChip: $("needs-you-chip"),
+    needsList: $("needs-you-list"),
+    stageSlot: $("stage-bar") ?? $("stage-slot"),
+    modeSlot: $("mode-slot"),
+    ownerLogin: $("owner-login"),
+    menuWrap: $("menu-wrap"),
+    menuToggleBtn: $("menu-toggle-btn"),
+    operateMenu: $("operate-menu"),
+    goalSlot: $("goal-check-slot"),
+    menuConnectBrowserBtn: $("menu-connect-browser-btn"),
+    browserBackdrop: $("browser-dialog-backdrop"),
+    extUpdateBanner: $("ext-update-banner"),
+    browserAddress: $("browser-address"),
+    browserTicket: $("browser-ticket"),
+    browserTimer: $("browser-timer"),
+    browserStatus: $("browser-status"),
+    browserTabs: $("browser-tabs"),
+    browserError: $("browser-error"),
+    browserDownload: $("browser-download"),
+    browserNewBtn: $("browser-new-btn"),
+    browserCloseBtn: $("browser-close-btn"),
+    stopSlot: $("stop-slot"),
+    feedback: $("operate-feedback"),
+    sourceSelect: $("canvas-source-select"),
+    sourceBtn: $("canvas-source-btn"),
+    sourceLabel: $("canvas-source-label"),
+    sourceList: $("canvas-source-list"),
+    kanban: $("kanban"),
+    assistSlot: $("assist-slot"),
   };
 
   const state = {
@@ -671,7 +358,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     panes: [],
     /** panes the owner opened with "Open app..." for the selected mission (kept in sessionStorage; they need not be on the board) */
     ownerPanes: [],
-    // The canvas state lives on the main machine; canvasServer is true once a screen has read it (else the browser fallback below)
+    // The canvas state lives on the main machine; canvasServer is true once a screen has read it (else the browser fallback)
     agentPanes: [],
     // Panes open on each online minion (last known rows are kept while a minion is offline) and which minions are offline
     minionPanes: [],
@@ -691,7 +378,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     menuOpen: false,
     /** The list's "Show done and archived missions" row is on (archived ones are then read too) */
     showArchived: false,
-    /** The header list is open; the row the keyboard is on; the missions waiting for the owner (from Talk to) */
+    /** The missions waiting for the owner (from Talk to) */
     waiting: [],
     leaving: false,
     starting: false,
@@ -699,54 +386,21 @@ export function mountOperate(rootOrDoc, opts = {}) {
     resetting: false,
   };
 
-  // The page has ONE canvas ("main"); its picker lists every pane, so any pane is shown by choosing it
-  const probeSeq = { main: 0 };
-  const openAppHandles = { main: null };
-  const learnHandles = { main: null };
-  const memoryHandles = { main: null };
-  const ownerPanesKey = (missionId) => `trellis.operate.openapps.${missionId || "none"}`;
-  function loadOwnerPanes() {
-    try {
-      const v = JSON.parse(readStorage(storage, ownerPanesKey(state.selectedId)) || "[]");
-      state.ownerPanes = Array.isArray(v) ? v.filter((p) => p && p.pane_id && p.node_id) : [];
-    } catch {
-      state.ownerPanes = [];
-    }
-  }
-  function saveOwnerPanes() {
-    writeStorage(storage, ownerPanesKey(state.selectedId), JSON.stringify(state.ownerPanes));
-  }
-  // With "No mission" the shared canvas state lives under the no-mission id (_none), like Open app; every screen on No mission shares it
-  const canvasStateUrl = () => `${apiBase}/missions/${encodeURIComponent(state.selectedId || NO_MISSION_APP_ID)}/canvas-state`;
-  const shownKey = { main: "" };
-  let pendingTerminalNode = "";
+  const activeFetch = () => (state.sampleMode ? makeSampleFetch(state.board) : doFetch);
+  const activeES = () => (state.sampleMode ? null : ES);
+
   // Menu -> "Connect my browser" (browser-connect.mjs); made here because the live feed renders into it
-  const json = { Accept: "application/json" };
   const browser = mountBrowserConnect({
     doc,
     els: el,
-    readStatus: doFetch ? () => apiJson(doFetch, `${apiBase}/browser/status`, { headers: json }) : null,
-    requestTicket: doFetch
-      ? () => apiJson(doFetch, `${apiBase}/browser/ticket`, { method: "POST", headers: { "Content-Type": "application/json", ...json }, body: "{}" })
-      : null,
+    readStatus: doFetch ? () => api.get(`${apiBase}/browser/status`) : null,
+    requestTicket: doFetch ? () => api.send(`${apiBase}/browser/ticket`, {}) : null,
     closeMenu: () => setMenuOpen(false),
     now: nowMs,
-    setInterval: opts.setInterval ?? (typeof setInterval === "function" ? setInterval : null),
-    clearInterval: opts.clearInterval ?? (typeof clearInterval === "function" ? clearInterval : null),
+    setInterval: opts.setInterval ?? setInterval,
+    clearInterval: opts.clearInterval ?? clearInterval,
   });
-  const sourceItemByKey = new Map();
   const source = createSourceList({ doc, button: el.sourceBtn, list: el.sourceList, label: el.sourceLabel });
-  let listRows = [];
-  const menu = createMissionList({
-    button: el.missionPicker,
-    list: el.missionList,
-    canOpen: () => Boolean(el.missionList) && pickerIsButton(),
-    render: () => renderMissionButton(),
-    count: () => listRows.length,
-    currentIndex: () => listRows.findIndex((r) => r.kind === "mission" && r.mission.mission_id === state.selectedId),
-    typeName: (i) => (listRows[i].kind === "mission" ? missionLabel(listRows[i].mission) : ""),
-    pick: (i) => pickListRow(i),
-  });
   const needs = createNeedsYou({
     doc,
     chip: el.needsChip,
@@ -754,125 +408,33 @@ export function mountOperate(rootOrDoc, opts = {}) {
     waiting: () => state.waiting,
     choose: (missionId) => void chooseMission(missionId, "chip"),
   });
-  let agentMissionId = "";
-  let seededAgentPanes = false;
-  const seenAgentKeys = new Set();
-  const autoAgentKey = { main: "" };
-  let lastServerSlots = { main: undefined };
-  const askedPaneLists = new Set();
-  function applyCanvasView(v) {
-    state.canvasServer = true;
-    state.canvasRev = v.rev;
-    // The pane the mission's agent acts in ("agent is here") and the add-on version this Kheira ships
-    state.agentPaneKey = typeof v.agent_pane === "string" ? v.agent_pane : "";
-    // The owner's pick holds until the owner changes it (no automatic switch while it does)
-    state.ownerPick = v.owner_pick === true;
-    if (typeof v.ext_current === "string") state.extCurrent = v.ext_current;
-    state.ownerPanes = v.owner_panes.filter((p) => p && p.pane_id && p.node_id);
-    state.agentPanes = v.agent_panes.filter((p) => p && p.pane_id && p.node_id);
-    // Only the one canvas's slot is read; a second slot saved by an older Kheira is ignored
-    state.serverSlots = v.slots && typeof v.slots === "object" && v.slots.main !== undefined ? { main: v.slots.main } : {};
-  }
-  const isCanvasView = (v) => Boolean(v) && typeof v.rev === "string" && Array.isArray(v.owner_panes) && Array.isArray(v.agent_panes);
-  /** Reads the shared canvas state; true when it changed (the pickers need a redraw). */
-  async function loadCanvasState(force = false) {
-    if (state.sampleMode || !doFetch) return false;
-    const missionAtStart = state.selectedId;
-    try {
-      const rev = !force && state.canvasServer && state.canvasRev ? `?rev=${encodeURIComponent(state.canvasRev)}` : "";
-      const v = await apiJson(doFetch, `${canvasStateUrl()}${rev}`, { headers: { Accept: "application/json" } });
-      if (missionAtStart !== state.selectedId || v?.unchanged || !isCanvasView(v)) return false;
-      applyCanvasView(v);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  /** Writes one change to the shared state and takes its answer as the new view; false when the page runs without it. */
-  async function postCanvas(body) {
-    if (!state.canvasServer || state.sampleMode || !doFetch) return false;
-    try {
-      const v = await apiJson(doFetch, canvasStateUrl(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!isCanvasView(v)) return false;
-      applyCanvasView(v);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  // every screen on this mission follows the shared canvas state: a short poll
-  // ---- watch what a minion's agents see (read-only picture of a pane, about every 1.5 s while on screen) ----
-  // No card sizes any more, so the one canvas is on screen whenever the page is
-  const slotVisible = () => doc.visibilityState !== "hidden";
-  const shotEvery = opts.shotSetInterval ?? (typeof setInterval === "function" ? setInterval : null);
-  const shotStop = opts.shotClearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
-  const fetchShot = async (node, pane) => {
-    const v = await apiJson(doFetch, `${apiBase}/minion-panes/frame?node=${encodeURIComponent(node)}&pane_id=${encodeURIComponent(pane)}`, { headers: { Accept: "application/json" } });
-    if (typeof v?.image !== "string") throw Object.assign(new Error("no picture"), { code: "E_INTERNAL" });
-    return v.image;
-  };
-  const shotViews = {};
-  for (const [slot, img, note] of [["main", el.shotMain, el.shotNoteMain]]) {
-    if (!img || !doFetch) continue;
-    shotViews[slot] = createShotView({
-      img, note, fetchFrame: fetchShot, every: shotEvery, stopEvery: shotStop, visible: () => slotVisible(slot),
-      nameOf: (node) => state.minionNodes[node]?.name || "",
-      isOffline: (node) => state.minionNodes[node]?.online === false,
-    });
-  }
-  const onVisibility = () => { for (const v of Object.values(shotViews)) v.visibilityChanged(); };
-  doc.addEventListener?.("visibilitychange", onVisibility);
-  const isMinionOnly = (key) => !state.ownerPanes.some((p) => paneOptionKey(p) === key) && !state.agentPanes.some((p) => paneOptionKey(p) === key)
-    && !state.panes.some((p) => paneOptionKey(p) === key) && state.minionPanes.some((p) => paneOptionKey(p) === key);
-  let minionLoadedAt = -Infinity;
-  // A minion's panes (the owner's attached tabs, apps opened there) do not depend on a mission: listed with No mission too
-  async function applyMachinesForMinionPanes(machines) {
-    if (state.sampleMode || !doFetch) return false;
-    const before = JSON.stringify([state.machines, state.minionPanes, state.minionNodes, state.machineNames]);
-    const list = Array.isArray(machines) ? machines.filter((m) => m?.node_id) : [];
-    const nodes = {};
-    const rows = [];
-    const names = {};
-    for (const m of list) {
-      // Every picker entry names its machine, the main machine's own panes too
-      if (m?.node_id) names[m.node_id] = m.name || m.host || m.node_id;
-      if (!m?.node_id || m.role === "overlord" || m.overlord) continue;
-      const name = m.name || m.host || m.node_id;
-      const online = m.online === true;
-      nodes[m.node_id] = { name, online };
-      const old = state.minionPanes.filter((p) => p.node_id === m.node_id);
-      if (!online) { rows.push(...old); continue; }
-      try {
-        const v = await apiJson(doFetch, `${apiBase}/minion-panes?node=${encodeURIComponent(m.node_id)}`, { headers: { Accept: "application/json" } });
-        rows.push(...(Array.isArray(v?.panes) ? v.panes : []).filter((p) => p?.pane_id).map((p) => ({ ...p, node_id: m.node_id, node_name: name })));
-      } catch (err) {
-        if (err?.code === "E_OFFLINE") nodes[m.node_id] = { name, online: false };
-        rows.push(...old);
-      }
-    }
-    state.machines = list;
-    state.minionNodes = nodes;
-    state.minionPanes = rows;
-    state.machineNames = names;
-    return JSON.stringify([state.machines, state.minionPanes, state.minionNodes, state.machineNames]) !== before;
-  }
-  /** Reads which minions are online and the panes open on each; true when the list changed. Slow (every ~8 s), not every poll. */
-  async function loadMinionPanes(force = false) {
-    if (state.sampleMode || !doFetch || doc.visibilityState === "hidden") return false;
-    const t = nowMs();
-    if (!force && t - minionLoadedAt < (opts.minionListMs ?? 20000)) return false;
-    minionLoadedAt = t;
-    try {
-      const machines = (await apiJson(doFetch, `${apiBase}/machines`, { headers: { Accept: "application/json" } }))?.machines;
-      return await applyMachinesForMinionPanes(machines);
-    } catch {
-      return false;
-    }
-  }
+
+  let kanbanHandle = null;
+  let stopHandle = null;
+  let stageHandle = null;
+  let assistHandle = null;
+  let learn = null;
+  let memory = null;
+  const pageLoader = createPageLoader(doc);
+  const drawer = createDrawerController({ doc, api, state, feed: pageFeed, location: loc, closeMenu: () => setMenuOpen(false), tabFetch: activeFetch, tabES: activeES });
+  const bar = createStartBarController({ doc, api, state, opts, refresh, toggleGoal: () => goalHandle?.toggle() });
+  const panes = createPanesController({
+    doc,
+    api,
+    state,
+    store,
+    opts,
+    source,
+    setFeedback,
+    chooseMission,
+    stopped: () => Boolean(stopHandle?.controller?.state?.()?.stopped) || Boolean(doc.body?.classList?.contains?.("fleet-stopped")),
+    onOpenApp: () => {
+      learn?.closePanel?.();
+      memory?.closePanel?.();
+    },
+  });
+
+  // ---- every screen on this mission follows the shared canvas state, the machines' panes and the browser add-on: polls ----
   let unsubCanvas = null;
   let unsubMachines = null;
   let unsubBrowserStatus = null;
@@ -886,20 +448,18 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const canvasLiveMs = opts.canvasLivePollMs ?? 2000;
     const canvasEvery = () => (canvasLiveMs > 0 && state.missions.some((m) => m?.state === "running") ? Math.min(canvasLiveMs, canvasMs) : canvasMs);
     const minionMs = opts.minionListMs ?? 20000;
-    const browserMs = opts.browserStatusMs ?? 60000;
     if (canvasMs > 0) {
       unsubCanvas = pageFeed.subscribe({
         key: "operate:canvas-state",
         getUrl: () => (state.canvasServer && !state.sampleMode
-          ? `${canvasStateUrl()}${state.canvasRev ? `?rev=${encodeURIComponent(state.canvasRev)}` : ""}`
+          ? `${panes.canvasStateUrl()}${state.canvasRev ? `?rev=${encodeURIComponent(state.canvasRev)}` : ""}`
           : ""),
         intervalMs: canvasMs,
         getIntervalMs: canvasEvery,
         fetch: doFetch,
         onData: (v) => {
-          if (state.sampleMode || v?.unchanged || !isCanvasView(v)) return;
-          applyCanvasView(v);
-          void renderPanePickers({ keep: true });
+          if (state.sampleMode || v?.unchanged || !panes.applyView(v)) return;
+          void panes.render({ keep: true });
         },
       });
     }
@@ -912,28 +472,21 @@ export function mountOperate(rootOrDoc, opts = {}) {
         fetch: doFetch,
         onData: async (data) => {
           if (!state.canvasServer || state.sampleMode) return;
-          const changed = await applyMachinesForMinionPanes(data?.machines);
-          if (changed) await renderPanePickers({ keep: true });
+          if (await panes.applyMachines(data?.machines)) await panes.render({ keep: true });
         },
       });
       unsubBrowserStatus = pageFeed.subscribe({
         key: `${apiBase}/browser/status`,
         url: `${apiBase}/browser/status`,
-        intervalMs: browserMs,
+        intervalMs: opts.browserStatusMs ?? 60000,
         fetch: doFetch,
         onData: (s) => {
           if (!state.sampleMode) browser.renderStatus(s);
         },
       });
     }
-    if (typeof opts.canvasSetInterval === "function" && !opts.now) {
-      testCanvasTimer = opts.canvasSetInterval(
-        () => Promise.all([
-          pageFeed.refreshNow("operate:canvas-state"),
-          pageFeed.refreshNow(`${apiBase}/machines`),
-        ]),
-        canvasMs,
-      );
+    if (opts.canvasSetInterval && !opts.now) {
+      testCanvasTimer = opts.canvasSetInterval(() => Promise.all([pageFeed.refreshNow("operate:canvas-state"), pageFeed.refreshNow(`${apiBase}/machines`)]), canvasMs);
     }
   }
   function stopCanvasPoll() {
@@ -943,274 +496,21 @@ export function mountOperate(rootOrDoc, opts = {}) {
     unsubMachines = null;
     unsubBrowserStatus?.();
     unsubBrowserStatus = null;
-    if (testCanvasTimer !== null && typeof opts.canvasClearInterval === "function") {
-      opts.canvasClearInterval(testCanvasTimer);
-    }
+    if (testCanvasTimer !== null) opts.canvasClearInterval?.(testCanvasTimer);
     testCanvasTimer = null;
-  }
-  let kanbanHandle = null;
-  let stopHandle = null;
-  let stageHandle = null;
-  let assistHandle = null;
-  let terminalHandle = null;
-  let drawerTabs = null;
-  const pageLoader = createPageLoader(doc);
-
-  function activeFetch() {
-    return state.sampleMode ? makeSampleFetch(state.board) : doFetch;
-  }
-
-  function activeES() {
-    return state.sampleMode ? null : ES;
-  }
-
-  function findPaneByKey(key) {
-    if (!key) return null;
-    return state.ownerPanes.find((p) => paneOptionKey(p) === key)
-      ?? state.agentPanes.find((p) => paneOptionKey(p) === key)
-      ?? state.panes.find((p) => paneOptionKey(p) === key)
-      ?? state.minionPanes.find((p) => paneOptionKey(p) === key)
-      ?? null;
-  }
-
-  function canvasPaneSnapshot(picker) {
-    const p = findPaneByKey(picker?.value || "");
-    if (!p) return null;
-    return {
-      node_id: p.node_id || p.minion || "",
-      pane_id: p.pane_id,
-      url: p.url || p.origin || p.app || "",
-      title: p.title || p.app || p.origin || p.pane_id,
-    };
-  }
-
-  function getCanvasContext() {
-    return {
-      main_canvas: canvasPaneSnapshot(el.panePickerMain),
-      second_canvas: null, // there is no second canvas (the field stays for the chat's context shape)
-    };
-  }
-
-  function makeAssistFetch(baseFetch) {
-    if (!baseFetch) return baseFetch;
-    return async (url, init = {}) => {
-      if (String(init.method || "GET").toUpperCase() === "POST" && String(url).includes("/assist") && typeof init.body === "string") {
-        try {
-          const parsed = JSON.parse(init.body);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            parsed.context = getCanvasContext();
-            init = { ...init, body: JSON.stringify(parsed) };
-          }
-        } catch {
-          /* leave body as-is */
-        }
-      }
-      return baseFetch(url, init);
-    };
   }
 
   function setFeedback(text) {
     state.lastError = text || "";
     if (!el.feedback) return;
-    if (state.sampleMode) {
-      el.feedback.textContent = "";
-      el.feedback.hidden = true;
-      return;
-    }
-    el.feedback.textContent = text || "";
-    el.feedback.hidden = !text;
-  }
-
-  function setDrawerOpen(open) {
-    state.drawerOpen = Boolean(open);
-    if (el.opsDrawer) {
-      el.opsDrawer.hidden = !state.drawerOpen;
-      el.opsDrawer.setAttribute?.("aria-hidden", state.drawerOpen ? "false" : "true");
-    }
-    if (el.drawerToggleBtn) {
-      el.drawerToggleBtn.setAttribute?.("aria-expanded", state.drawerOpen ? "true" : "false");
-    }
-  }
-
-  setDrawerOpen(false);
-
-  function isInside(node, container) {
-    for (let cur = node; cur; cur = cur.parentNode) {
-      if (cur === container) return true;
-    }
-    return false;
+    el.feedback.textContent = state.sampleMode ? "" : text || "";
+    el.feedback.hidden = state.sampleMode || !text;
   }
 
   function setMenuOpen(open) {
     state.menuOpen = Boolean(open);
-    if (el.operateMenu) {
-      el.operateMenu.hidden = !state.menuOpen;
-    }
-    if (el.menuToggleBtn) {
-      el.menuToggleBtn.setAttribute?.("aria-expanded", state.menuOpen ? "true" : "false");
-    }
-  }
-
-  function setResetDialogError(text) {
-    if (!el.resetDialogError) return;
-    el.resetDialogError.textContent = text || "";
-    el.resetDialogError.hidden = !text;
-  }
-
-  function setResetDialogOpen(open) {
-    state.resetOpen = Boolean(open);
-    if (el.resetDialogBackdrop) {
-      el.resetDialogBackdrop.hidden = !state.resetOpen;
-    }
-    if (!state.resetOpen) {
-      setResetDialogError("");
-    }
-  }
-
-  function visibleMissions() {
-    return state.showArchived ? state.missions : state.missions.filter((m) => !m.archived);
-  }
-
-  function newestMissionId(missions) {
-    if (!missions.length) return "";
-    let best = missions[missions.length - 1];
-    let bestTs = Date.parse(best.created_at ?? "");
-    for (const m of missions) {
-      const ts = Date.parse(m.created_at ?? "");
-      if (Number.isFinite(ts) && (!Number.isFinite(bestTs) || ts >= bestTs)) {
-        best = m;
-        bestTs = ts;
-      }
-    }
-    return best.mission_id || "";
-  }
-
-  // ---- Start bar ----
-  function renderStartBar() {
-    const a = startAvailability(state.selectedMission, { sampleMode: state.sampleMode, judgement: state.judgement });
-    const stateNow = state.selectedMission?.state || "";
-    // The bar is contextual: Start only while the mission can start, Continue only when it can continue; a failed or
-    // finished mission shows a plain New mission (never a primary Start, never a retry); Stop is the header's (stop.mjs) or the chat's.
-    const closed = Boolean(state.selectedMission) && !state.sampleMode && (stateNow === "failed" || stateNow === "done");
-    if (el.startState) {
-      el.startState.textContent = a.word;
-      // The "Checking result" state opens the goal check beside the mission picker
-      const opens = stateNow === "judging" && Boolean(state.judgement);
-      el.startState.className = `start-state state-${stateNow || "draft"} sr-only${opens ? " is-clickable" : ""}`;
-      el.startState.setAttribute?.("title", opens ? "Open the goal check" : "");
-    }
-    if (el.startBtn) {
-      el.startBtn.hidden = !a.canStart || Boolean(a.canContinue);
-      el.startBtn.disabled = !a.canStart || state.starting;
-      if (state.starting) el.startBtn.textContent = state.startingWord || "Starting...";
-      else el.startBtn.textContent = "Start mission";
-      el.startBtn.setAttribute?.("title", a.canStart ? "Start this mission" : a.reason);
-    }
-    if (el.continueBtn) {
-      el.continueBtn.hidden = !a.canContinue || Boolean(state.blockPosting);
-      el.continueBtn.setAttribute?.("title", a.continueHint || "");
-    }
-    if (el.newMissionBtn) {
-      el.newMissionBtn.hidden = !closed;
-      el.newMissionBtn.setAttribute?.("title", "Set up a new mission");
-    }
-    if (el.startReason && !state.starting && !state.blockPosting) {
-      // no mission: the canvas says it (the no-mission state), the bar stays quiet
-      el.startReason.textContent = !state.selectedMission ? "" : a.canStart ? a.hint : a.reason;
-      el.startReason.className = "start-reason";
-      el.startReason.setAttribute?.("title", el.startReason.textContent);
-    }
-  }
-
-  async function postBlockAction(action) {
-    const mission = state.selectedMission;
-    if (!doFetch || !mission || state.blockPosting || state.sampleMode) return false;
-    const missionId = mission.mission_id;
-    state.blockPosting = true;
-    renderStartBar();
-    setStartNote(action === "continue" ? "Continuing..." : "Stopping...");
-    try {
-      await apiJson(doFetch, `${apiBase}/${encodeURIComponent(missionId)}/${action}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: "{}",
-      });
-      state.blockPosting = false;
-      await refresh(missionId);
-      return true;
-    } catch (err) {
-      state.blockPosting = false;
-      renderStartBar();
-      setStartNote(err?.rawMessage || (err instanceof Error ? err.message : String(err)), true);
-      return false;
-    }
-  }
-
-  function setStartNote(text, isError = false) {
-    if (!el.startReason) return;
-    el.startReason.textContent = text || "";
-    el.startReason.className = isError ? "start-reason is-error" : "start-reason";
-  }
-
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-  /** A draft mission: send the existing edit path (same text) so the overlord plans it, then wait until it is planned. */
-  async function planDraft(mission) {
-    const text = String(mission.text || mission.objective || "").trim();
-    if (!text) throw new Error("This mission has no text to plan from. Open its setup and add one.");
-    const id = encodeURIComponent(mission.mission_id);
-    await apiJson(doFetch, `${apiBase}/missions/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ text }),
-    });
-    const pollMs = opts.startPollMs ?? 1000;
-    const deadline = Date.now() + (opts.startTimeoutMs ?? 120000);
-    for (;;) {
-      const got = await apiJson(doFetch, `${apiBase}/missions/${id}`, { headers: { Accept: "application/json" } });
-      const m = got?.mission ?? got;
-      if (m?.state && m.state !== "draft") return m;
-      if (m?.plan_error) throw new Error(`Planning did not finish: ${m.plan_error}`);
-      if (Date.now() > deadline) throw new Error("Planning is taking long. Try Start again in a moment.");
-      await sleep(pollMs);
-    }
-  }
-
-  async function startSelectedMission() {
-    const mission = state.selectedMission;
-    if (!doFetch || !mission || state.starting || state.sampleMode) return false;
-    if (!startAvailability(mission).canStart) return false;
-    const missionId = mission.mission_id;
-    state.starting = true;
-    state.startingWord = mission.state === "draft" ? "Planning..." : "Starting...";
-    renderStartBar();
-    setStartNote(mission.state === "draft" ? "Planning the mission first..." : "Starting...");
-    try {
-      if (mission.state === "draft") {
-        await planDraft(mission);
-        state.startingWord = "Starting...";
-        renderStartBar();
-        setStartNote("Planned. Starting...");
-      }
-      const started = await apiJson(doFetch, `${apiBase}/${encodeURIComponent(missionId)}/start`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: "{}",
-      });
-      state.starting = false;
-      await refresh(missionId);
-      // Start shows the plan in Agent Chat and waits for the one OK; the mission runs when it is approved there
-      if (started?.awaiting_plan_approval === true) setStartNote("The plan is waiting for your OK in Agent Chat. Approve it there and the mission starts.");
-      return true;
-    } catch (err) {
-      state.starting = false;
-      renderStartBar();
-      setStartNote(err?.rawMessage || (err instanceof Error ? err.message : String(err)), true);
-      return false;
-    } finally {
-      state.starting = false;
-      state.startingWord = "";
-    }
+    if (el.operateMenu) el.operateMenu.hidden = !state.menuOpen;
+    el.menuToggleBtn?.setAttribute("aria-expanded", state.menuOpen ? "true" : "false");
   }
 
   function applySelectedMissionData(got) {
@@ -1226,9 +526,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
     state.selectedMission = { ...state.selectedMission, ...m };
     state.missions = state.missions.map((x) => (x.mission_id === id ? state.selectedMission : x));
-    setStatePill(el.missionState, state.selectedMission.state || "");
-    renderStartBar();
-    renderMissionPicker();
+    bar.render();
+    picker.render();
     return true;
   }
 
@@ -1236,7 +535,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
   async function reloadSelectedMission() {
     if (!doFetch || !state.selectedId || state.sampleMode) return false;
     const id = state.selectedId;
-    const got = await apiJson(doFetch, `${apiBase}/missions/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
+    const got = await api.get(`${apiBase}/missions/${encodeURIComponent(id)}`);
     if (state.selectedId !== id) return false;
     return applySelectedMissionData(got);
   }
@@ -1250,7 +549,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
         apiBase,
         onView: (view) => {
           state.judgement = view;
-          renderStartBar();
+          bar.render();
           assistHandle?.setJudgement?.(view); // Agent Chat pins "Waiting for you" while the mission waits
         },
         onChange: async () => {
@@ -1263,23 +562,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
         },
       })
     : null;
-  el.startState?.addEventListener?.("click", () => {
-    if (state.selectedMission?.state === "judging") goalHandle?.toggle();
-  });
 
   /** Keep the selected mission's state live (it moves while it runs): one small GET every few seconds. */
-  async function pollSelectedMission() {
-    if (!doFetch || !state.selectedId || state.sampleMode || state.starting) return;
-    const id = state.selectedId;
-    try {
-      const changed = await reloadSelectedMission();
-      if (state.selectedId !== id) return;
-      // a judging mission may start waiting for the owner without its state changing: read its judgement each tick
-      if (goalHandle && (changed || state.selectedMission?.state === "judging")) await goalHandle.setMission(id, state.selectedMission?.state || "");
-    } catch {
-      /* the next tick tries again */
-    }
-  }
   const statePollMs = opts.statePollMs ?? 12000;
   const unsubMission = statePollMs > 0 && doFetch
     ? pageFeed.subscribe({
@@ -1306,758 +590,18 @@ export function mountOperate(rootOrDoc, opts = {}) {
       })
     : null;
 
-  async function submitReset() {
-    if (!doFetch || state.resetting) return false;
-    state.resetting = true;
-    setButtonLoading(el.resetConfirmBtn, true);
-    if (el.resetCancelBtn) el.resetCancelBtn.disabled = true;
-    pageLoader.start();
-    setResetDialogError("");
-    try {
-      await apiJson(doFetch, `${apiBase}/flow/reset`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ confirm: "reset" }),
-      });
-      setResetDialogOpen(false);
-      navigate("./welcome.html");
-      return true;
-    } catch (err) {
-      const msg = err?.rawMessage || (err instanceof Error ? err.message : String(err));
-      setResetDialogError(msg);
-      return false;
-    } finally {
-      state.resetting = false;
-      pageLoader.stop();
-      setButtonLoading(el.resetConfirmBtn, false);
-      if (el.resetCancelBtn) el.resetCancelBtn.disabled = false;
-    }
-  }
-
   setMenuOpen(false);
-  setResetDialogOpen(false);
-
-  function showEmptyCanvas(frame, emptyEl) {
-    frame.hidden = true;
-    frame.removeAttribute?.("src");
-    if ("src" in frame) frame.src = "";
-    if (frame.style) frame.style.height = "";
-    emptyEl.textContent = EMPTY_PANE_TEXT;
-    emptyEl.hidden = false;
-  }
-
-  /** The pane the canvas shows right now, for Agent Chat: [{node, pane_id, app?}] (one canvas). */
-  function canvasPanes() {
-    const seen = new Set();
-    const out = [];
-    for (const picker of [el.panePickerMain]) {
-      const key = picker?.value || "";
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      const [node, paneId] = key.split("\0");
-      if (!node || !paneId) continue;
-      const row = findPaneByKey(key);
-      const app = row?.app || row?.origin || "";
-      out.push({ node, pane_id: paneId, ...(app ? { app: String(app) } : {}) });
-    }
-    return out;
-  }
-
-  const PLAN_COLUMNS = [
-    ["needs_you", "Needs you"],
-    ["in_progress", "In progress"],
-    ["assigned", "Assigned"],
-    ["todo", "To do"],
-    ["blocked", "Blocked"],
-    ["done", "Done"],
-  ];
-
-  function boardTasksWithColumn(board) {
-    const cols = board?.columns && typeof board.columns === "object" ? board.columns : {};
-    const rows = [];
-    for (const [colKey, colLabel] of PLAN_COLUMNS) {
-      const list = Array.isArray(cols[colKey]) ? cols[colKey] : [];
-      for (const task of list) rows.push({ colKey, colLabel, task });
-    }
-    return rows;
-  }
-
-  function friendlyMachineName(nodeId) {
-    if (!nodeId || typeof nodeId !== "string") return "";
-    return state.machineNames[nodeId] || state.minionNodes[nodeId]?.name || "";
-  }
-
-  function renderCanvasTasks(container, board) {
-    if (!container) return;
-    const rows = boardTasksWithColumn(board);
-    if (rows.length === 0) {
-      const p = doc.createElement("p");
-      p.className = "canvas-view-empty";
-      p.textContent = state.selectedId ? "No assigned tasks for this mission yet." : "Pick a mission to see its tasks.";
-      container.replaceChildren(p);
-      return;
-    }
-    const list = doc.createElement("ul");
-    list.className = "canvas-tasks-list";
-    for (const { colKey, colLabel, task } of rows) {
-      const li = doc.createElement("li");
-      li.className = "canvas-task-item";
-      const head = doc.createElement("div");
-      head.className = "canvas-task-head";
-      const title = doc.createElement("span");
-      title.className = "canvas-task-title";
-      title.textContent = task?.title || "Task";
-      const badge = doc.createElement("span");
-      badge.className = `status-pill state-${colKey}`;
-      badge.textContent = colLabel;
-      head.append(title, badge);
-      li.append(head);
-      const who = friendlyMachineName(task?.minion);
-      const steps = Array.isArray(task?.steps) ? task.steps : [];
-      const metaParts = [];
-      if (who) metaParts.push(who);
-      if (steps.length > 0) metaParts.push(`${steps.length} step${steps.length === 1 ? "" : "s"}`);
-      if (metaParts.length > 0) {
-        const meta = doc.createElement("p");
-        meta.className = "canvas-task-meta";
-        meta.textContent = metaParts.join(" · ");
-        li.append(meta);
-      }
-      list.append(li);
-    }
-    container.replaceChildren(list);
-  }
-
-  function renderCanvasPlan(container, board) {
-    if (!container) return;
-    const cols = board?.columns && typeof board.columns === "object" ? board.columns : {};
-    const sections = [];
-    for (const [colKey, colLabel] of PLAN_COLUMNS) {
-      const items = Array.isArray(cols[colKey]) ? cols[colKey] : [];
-      if (items.length === 0) continue;
-      const sec = doc.createElement("section");
-      sec.className = "canvas-plan-col";
-      const h = doc.createElement("h3");
-      h.className = "canvas-plan-col-title";
-      h.textContent = `${colLabel} (${items.length})`;
-      sec.append(h);
-      const ul = doc.createElement("ul");
-      ul.className = "canvas-plan-list";
-      for (const task of items) {
-        const li = doc.createElement("li");
-        li.className = "canvas-plan-item";
-        const title = doc.createElement("div");
-        title.className = "canvas-plan-item-title";
-        const who = friendlyMachineName(task?.minion);
-        title.textContent = who ? `${task?.title || "Task"} — ${who}` : (task?.title || "Task");
-        li.append(title);
-        const steps = Array.isArray(task?.steps) ? task.steps : [];
-        if (steps.length > 0) {
-          const ol = doc.createElement("ol");
-          ol.className = "canvas-plan-steps";
-          steps.forEach((step, idx) => {
-            const stepLi = doc.createElement("li");
-            stepLi.className = "canvas-plan-step";
-            stepLi.textContent = step?.line || (step?.instruction ? `Step ${step.step_no ?? idx + 1}: ${step.instruction}` : `Step ${idx + 1}`);
-            ol.append(stepLi);
-          });
-          li.append(ol);
-        }
-        ul.append(li);
-      }
-      sec.append(ul);
-      sections.push(sec);
-    }
-    if (sections.length === 0) {
-      const p = doc.createElement("p");
-      p.className = "canvas-view-empty";
-      p.textContent = state.selectedId ? "No plan steps for this mission yet." : "Pick a mission to see its plan.";
-      container.replaceChildren(p);
-      return;
-    }
-    container.replaceChildren(...sections);
-  }
-
-  function renderNowFeed() {
-    if (!el.nowMain) return;
-    const isStopped = Boolean(stopHandle?.controller?.state?.()?.stopped) || Boolean(doc.body?.classList?.contains?.("fleet-stopped"));
-    el.nowMain.textContent = formatCanvasNowLine({
-      stopped: isStopped,
-      board: state.board,
-      machines: state.machines,
-    });
-  }
-
-  function syncSourcePickerSelection(key) {
-    source.showLabel(sourceItemByKey.get(key));
-    if (el.sourceList) {
-      for (const opt of el.sourceList.querySelectorAll?.('[role="option"]') ?? []) {
-        const optKey = opt.dataset?.key ?? opt.getAttribute?.("data-key") ?? "";
-        opt.setAttribute("aria-selected", optKey === key ? "true" : "false");
-      }
-    }
-  }
-
-  async function applyCanvasChoice(slot, picker, frame, emptyEl, key, keep = false) {
-    if (picker) picker.value = key;
-    syncSourcePickerSelection(key);
-    syncNoMission(key);
-    const parsed = parseCanvasSourceKey(key);
-    // A tab whose add-on is older than Kheira says so inside the canvas (its picture may stop moving)
-    renderExtOlderNotice(el.extNoteMain, parsed.kind === "pane" ? findPaneByKey(key) : null, state.extCurrent);
-    openAppHandles[slot]?.setClosable(parsed.kind === "pane");
-
-    if (parsed.kind === "terminal" || parsed.kind === "tasks" || parsed.kind === "plan") {
-      ++probeSeq[slot];
-      shotViews[slot]?.stop();
-      if (frame) {
-        frame.hidden = true;
-        frame.removeAttribute?.("src");
-        if ("src" in frame) frame.src = "";
-      }
-      if (el.shotMain) el.shotMain.hidden = true;
-      if (el.shotNoteMain) el.shotNoteMain.hidden = true;
-      if (emptyEl) emptyEl.hidden = true;
-      if (el.agentNoteMain) el.agentNoteMain.hidden = true;
-      if (el.terminalSlot) el.terminalSlot.hidden = parsed.kind !== "terminal";
-      if (el.tasksMain) {
-        el.tasksMain.hidden = parsed.kind !== "tasks";
-        if (parsed.kind === "tasks") renderCanvasTasks(el.tasksMain, state.board);
-      }
-      if (el.planMain) {
-        el.planMain.hidden = parsed.kind !== "plan";
-        if (parsed.kind === "plan") renderCanvasPlan(el.planMain, state.board);
-      }
-      shownKey[slot] = key;
-      if (parsed.kind === "terminal") {
-        pendingTerminalNode = parsed.nodeId || "";
-        if (pendingTerminalNode) terminalHandle?.setNode?.(pendingTerminalNode);
-        if (!keep) void terminalHandle?.refresh?.();
-      }
-      return;
-    }
-
-    if (el.terminalSlot) el.terminalSlot.hidden = true;
-    if (el.tasksMain) el.tasksMain.hidden = true;
-    if (el.planMain) el.planMain.hidden = true;
-
-    if (!frame || !emptyEl) return;
-    // a poll that changed nothing for this slot must not reload its app
-    if (keep && key && shownKey[slot] === key) return;
-    shownKey[slot] = "";
-    const seq = ++probeSeq[slot];
-    shotViews[slot]?.stop();
-    showEmptyCanvas(frame, emptyEl);
-    if (!key) return;
-
-    // A pane that is only on a minion (an agent's) is watched as a live picture, read-only
-    if (shotViews[slot] && isMinionOnly(key)) {
-      const [node, pane] = key.split("\0");
-      emptyEl.hidden = true;
-      shownKey[slot] = key;
-      shotViews[slot].start(node, pane);
-      return;
-    }
-
-    const src = embedCanvasHref(key, state.ownerPanes.find((p) => paneOptionKey(p) === key)?.nav_error || "");
-    const probeFetch = doFetch;
-    if (!probeFetch) return;
-
-    try {
-      const res = await probeFetch(src, { headers: { Accept: "text/html" } });
-      if (seq !== probeSeq[slot] || !res?.ok) return;
-      frame.setAttribute?.("src", src);
-      frame.src = src;
-      frame.hidden = false;
-      emptyEl.hidden = true;
-      shownKey[slot] = key;
-    } catch {
-      if (seq === probeSeq[slot]) showEmptyCanvas(frame, emptyEl);
-    }
-  }
-
-  let staleWrap = null;
-  function ensureStaleWrap() {
-    if (staleWrap) return staleWrap;
-    const existing = doc.getElementById("stale-panes-main");
-    if (existing) {
-      staleWrap = existing;
-      return staleWrap;
-    }
-    const canvasMain = doc.getElementById("canvas-main") || el.panePickerMain?.closest?.(".canvas-panel") || el.panePickerMain?.parentNode;
-    if (!canvasMain) return null;
-    staleWrap = doc.createElement("div");
-    staleWrap.id = "stale-panes-main";
-    staleWrap.className = "stale-panes";
-    staleWrap.hidden = true;
-    const header = canvasMain.querySelector?.(".panel-header");
-    if (header && header.parentNode === canvasMain && typeof canvasMain.insertBefore === "function") {
-      canvasMain.insertBefore(staleWrap, header.nextSibling ?? null);
-    } else {
-      canvasMain.appendChild(staleWrap);
-    }
-    return staleWrap;
-  }
-
-  async function closeStalePane(pane) {
-    const key = paneOptionKey(pane);
-    if (!key) return;
-    if (doFetch && !state.sampleMode) {
-      try {
-        await postCloseApp(doFetch, apiBase, state.selectedId || NO_MISSION_APP_ID, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
-      } catch (err) {
-        setFeedback(`Closed here; the machine said: ${err?.message ?? err}`);
-      }
-    }
-    state.panes = state.panes.filter((p) => paneOptionKey(p) !== key);
-    state.agentPanes = state.agentPanes.filter((p) => paneOptionKey(p) !== key);
-    state.minionPanes = state.minionPanes.filter((p) => paneOptionKey(p) !== key);
-    for (const sl of ["main"]) {
-      if (state.serverSlots[sl] === key) {
-        if (!(await postCanvas({ op: "slot", slot: sl, key: "" }))) {
-          writeStorage(storage, paneStorageKey(state.selectedId, sl), "__none__");
-        } else {
-          state.serverSlots = { ...state.serverSlots, [sl]: "" };
-        }
-      }
-    }
-    await renderPanePickers();
-  }
-
-  function renderStalePanes(allPanes, labelOpts) {
-    const wrap = ensureStaleWrap();
-    if (!wrap) return;
-    const seen = new Set();
-    const stale = [];
-    for (const p of allPanes) {
-      const k = paneOptionKey(p);
-      if (!k || seen.has(k)) continue;
-      seen.add(k);
-      if (isStaleMissionPane(p, { missions: state.missions, ownerPanes: state.ownerPanes })) stale.push(p);
-    }
-    if (!stale.length) {
-      wrap.hidden = true;
-      wrap.replaceChildren();
-      return;
-    }
-    wrap.hidden = false;
-    wrap.replaceChildren(...stale.map((pane) => {
-      const row = doc.createElement("div");
-      row.className = "stale-pane-row";
-      const label = doc.createElement("span");
-      label.className = "stale-pane-label";
-      const text = formatPaneLabel(pane, labelOpts);
-      label.textContent = text;
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn btn-small stale-pane-close";
-      btn.textContent = "Close";
-      btn.title = "Close stale pane";
-      btn.setAttribute("aria-label", `Close ${text}`);
-      btn.addEventListener("click", () => {
-        btn.disabled = true;
-        void closeStalePane(pane);
-      });
-      row.append(label, btn);
-      return row;
-    }));
-  }
-
-  async function renderPanePickers({ keep = false } = {}) {
-    const livePaneIds = new Set(
-      [...state.panes, ...state.ownerPanes, ...state.agentPanes, ...state.minionPanes]
-        .map((p) => p?.pane_id)
-        .filter(Boolean),
-    );
-    const boardPanes = filterPanelPanes({
-      board: state.board,
-      panes: state.panes,
-      surface: "overlord_panel",
-    }).filter((p) => livePaneIds.has(p.pane_id));
-    // the owner's own apps are not on the board: add them (once) so they show in both pickers
-    const have = new Set(boardPanes.map(paneOptionKey));
-    // the owner's apps and the apps any agent opened (chat helper, task agents) join the board's panes, once each
-    const livePanes = [...boardPanes];
-    for (const p of [...state.ownerPanes, ...state.agentPanes]) {
-      if (!have.has(paneOptionKey(p))) {
-        have.add(paneOptionKey(p));
-        livePanes.push(p);
-      }
-    }
-
-    // The panes open on each minion, grouped under the minion's name ("effibit01 - Orders console")
-    const minionGroups = new Map();
-    for (const p of state.minionPanes) {
-      if (have.has(paneOptionKey(p))) continue;
-      const list = minionGroups.get(p.node_id) ?? [];
-      list.push(p);
-      minionGroups.set(p.node_id, list);
-    }
-    const minionName = (node) => state.minionNodes[node]?.name || minionGroups.get(node)?.[0]?.node_name || node;
-
-    // Each entry names its machine and "agent is here" / "owner tab" / its session; two entries never read the same
-    const machineOf = (pane) => {
-      const node = pane?.node_id || pane?.minion || "";
-      return state.machineNames[node] || state.minionNodes[node]?.name || pane?.node_name || "";
-    };
-    const labelOpts = { missionName: (id) => state.missions.find((m) => m.mission_id === id)?.objective || "", machine: machineOf, agentKey: state.agentPaneKey };
-    const labelOf = new Map();
-    const seenLabels = new Map();
-    for (const pane of [...livePanes, ...[...minionGroups.values()].flat()]) {
-      const text = formatPaneLabel(pane, labelOpts);
-      seenLabels.set(text, (seenLabels.get(text) ?? 0) + 1);
-      labelOf.set(paneOptionKey(pane), text);
-    }
-    const entryText = (pane) => {
-      const text = labelOf.get(paneOptionKey(pane)) ?? formatPaneLabel(pane, labelOpts);
-      return (seenLabels.get(text) ?? 0) > 1 ? `${text} · ${String(pane.pane_id).slice(-6)}` : text;
-    };
-    const populate = (picker) => {
-      if (!picker) return;
-      picker.textContent = "";
-      const noneOpt = doc.createElement("option");
-      noneOpt.value = "";
-      noneOpt.textContent = "No pane";
-      picker.appendChild(noneOpt);
-      for (const pane of livePanes) {
-        const opt = doc.createElement("option");
-        opt.value = paneOptionKey(pane);
-        opt.textContent = entryText(pane);
-        picker.appendChild(opt);
-      }
-      for (const [node, rows] of minionGroups) {
-        const group = doc.createElement("optgroup");
-        const name = minionName(node);
-        group.label = state.minionNodes[node]?.online === false ? `${name} (offline)` : name;
-        for (const pane of rows) {
-          const opt = doc.createElement("option");
-          opt.value = paneOptionKey(pane);
-          opt.textContent = entryText(pane);
-          group.appendChild(opt);
-        }
-        picker.appendChild(group);
-      }
-    };
-
-    const allKnownPanes = [...livePanes, ...[...minionGroups.values()].flat()];
-    const allSourcePanes = [...allKnownPanes];
-    const sourcePaneSeen = new Set(allSourcePanes.map(paneOptionKey));
-    for (const pane of [...state.panes, ...state.ownerPanes, ...state.agentPanes, ...state.minionPanes]) {
-      const k = paneOptionKey(pane);
-      if (k && !sourcePaneSeen.has(k)) {
-        sourcePaneSeen.add(k);
-        allSourcePanes.push(pane);
-      }
-    }
-
-    let sourceGroups = [];
-    if (el.sourceList) {
-      const taskRows = boardTasksWithColumn(state.board);
-      const planStepsCount = taskRows.reduce((n, r) => n + (Array.isArray(r.task?.steps) ? r.task.steps.length : 0), 0);
-      const planBadge = planStepsCount > 0 ? `${planStepsCount} step${planStepsCount === 1 ? "" : "s"}` : "";
-      sourceGroups = buildCanvasSourceGroups({
-        machines: state.machines,
-        panes: allSourcePanes,
-        labelForPane: (p) => entryText(p),
-        taskCount: taskRows.length,
-        planBadge,
-        includePlan: true,
-      });
-
-      sourceItemByKey.clear();
-      const groupNodes = [];
-      for (const group of sourceGroups) {
-        const groupEl = source.group(group, {
-          byKey: sourceItemByKey,
-          selected: null, // syncSourcePickerSelection marks the picked row
-          onPick: (key) => commitSourceChoice("main", key, el.panePickerMain, el.frameMain, el.emptyMain),
-        });
-        // List the open missions running on this machine; clicking one opens its mission chat.
-        const nodeMissions = group.nodeId
-          ? missionsForMachine(group.nodeId, {
-              machines: state.machines,
-              missions: state.missions,
-              minionPanes: state.minionPanes,
-              board: state.board,
-            })
-          : [];
-        for (const m of nodeMissions) {
-          const btn = doc.createElement("button");
-          btn.type = "button";
-          btn.className = "canvas-source-item canvas-source-mission";
-          btn.setAttribute("data-mission-id", m.mission_id);
-          btn.setAttribute("data-node-id", group.nodeId);
-          if (btn.dataset) {
-            btn.dataset.missionId = m.mission_id;
-            btn.dataset.nodeId = group.nodeId;
-          }
-          btn.title = `Open mission chat: ${missionFullName(m)}`;
-
-          const lbl = doc.createElement("span");
-          lbl.className = "canvas-source-item-label";
-          lbl.textContent = `Mission: ${missionLabel(m)}`;
-          btn.append(lbl);
-
-          const badgeEl = doc.createElement("span");
-          badgeEl.className = "canvas-source-badge";
-          badgeEl.textContent = missionRowPill(m);
-          btn.append(badgeEl);
-
-          btn.addEventListener("click", () => {
-            source.setOpen(false);
-            void chooseMission(m.mission_id, "picker", { readOnly: !isOpenMission(m) });
-          });
-          groupEl.append(btn);
-        }
-        groupNodes.push(groupEl);
-      }
-      el.sourceList.replaceChildren(...groupNodes);
-
-      if (el.panePickerMain) {
-        el.panePickerMain.textContent = "";
-        const noneOpt = doc.createElement("option");
-        noneOpt.value = "";
-        noneOpt.textContent = "No pane";
-        el.panePickerMain.appendChild(noneOpt);
-        for (const group of sourceGroups) {
-          for (const item of group.items) {
-            const opt = doc.createElement("option");
-            opt.value = item.key;
-            opt.textContent = item.kind === "terminal" ? `${group.label} · ${item.label}` : item.label;
-            el.panePickerMain.appendChild(opt);
-          }
-        }
-      }
-    } else {
-      populate(el.panePickerMain);
-    }
-
-    renderStalePanes(allKnownPanes, labelOpts);
-
-    if (agentMissionId !== state.selectedId) {
-      agentMissionId = state.selectedId;
-      seededAgentPanes = false;
-      seenAgentKeys.clear();
-      autoAgentKey.main = "";
-      lastServerSlots = { main: undefined };
-    }
-    for (const sl of ["main"]) {
-      if (state.serverSlots[sl] !== lastServerSlots[sl]) {
-        lastServerSlots[sl] = state.serverSlots[sl];
-        autoAgentKey[sl] = "";
-      }
-    }
-
-    const keys = livePanes.map(paneOptionKey);
-    const minionKeys = [...minionGroups.values()].flat().map(paneOptionKey);
-    const hasPaneKey = (k) => Boolean(k) && (keys.includes(k) || minionKeys.includes(k));
-    const hasSourceKey = (k) => hasPaneKey(k) || (Boolean(el.sourceList) && sourceItemByKey.has(k));
-    if (autoAgentKey.main && !hasPaneKey(autoAgentKey.main)) autoAgentKey.main = "";
-
-    // The slots come from the main machine; the browser's own memory is only the fallback when it cannot be read
-    const fromServer = (slot) => (state.serverSlots[slot] === undefined ? null : state.serverSlots[slot] === "" ? "__none__" : state.serverSlots[slot]);
-    const savedMain = state.canvasServer ? fromServer("main") : readStorage(storage, paneStorageKey(state.selectedId, "main"));
-    // The main machine moved the canvas to a pane of another machine the page has not listed yet: read that machine's panes now
-    // (not on the next slow list poll), so the canvas shows the agent's pane at once
-    if (savedMain && savedMain !== "__none__" && !hasSourceKey(savedMain) && !askedPaneLists.has(savedMain)) {
-      askedPaneLists.add(savedMain);
-      void loadMinionPanes(true).then((changed) => (changed ? renderPanePickers({ keep: true }) : undefined)).catch(() => {});
-    }
-
-    // Nothing chosen yet and a minion has a pane its agent uses or a tab the owner attached: show it by itself,
-    // the most recently active first (kept while it stays valid, so the picture does not jump), and the owner can still pick another
-    const autoKeys = state.minionPanes
-      .map((p, i) => ({ p, i }))
-      .filter(({ p }) => !have.has(paneOptionKey(p)) && state.minionNodes[p.node_id]?.online !== false)
-      .sort((a, b) => (Date.parse(b.p.active_at || "") || 0) - (Date.parse(a.p.active_at || "") || 0) || b.i - a.i)
-      .map(({ p }) => paneOptionKey(p));
-    const staying = (slot) => (autoKeys.includes(shownKey[slot]) ? shownKey[slot] : "");
-    const autoMain = staying("main") || autoKeys[0] || "";
-    const defaultMain = keys[0] ?? autoMain;
-
-    // While the owner's pick holds, nothing switches the canvas by itself (not a new step, not the agent moving)
-    if (state.canvasServer && state.ownerPick) autoAgentKey.main = "";
-    let mainKey = autoAgentKey.main ||
-      (savedMain === "__none__" ? "" : savedMain ? (hasSourceKey(savedMain) ? savedMain : "") : defaultMain);
-
-    // Any pane an agent opens (source mission_task or agent) is put on the canvas when it is empty or shows the same app;
-    // otherwise it is listed in the picker (no second canvas to spill into; the server moves the canvas to the pane the agent acts in).
-    const allAgentPanes = allKnownPanes.filter((p) => isAgentOpenedPane(p, state.agentPaneKey));
-    const newAgentPanes = [];
-    if (!seededAgentPanes) {
-      seededAgentPanes = true;
-      for (const p of allAgentPanes) seenAgentKeys.add(paneOptionKey(p));
-    } else {
-      for (const p of allAgentPanes) {
-        const k = paneOptionKey(p);
-        if (k && !seenAgentKeys.has(k)) {
-          seenAgentKeys.add(k);
-          newAgentPanes.push(p);
-        }
-      }
-    }
-    const findPaneByKey = (k) => (k ? allKnownPanes.find((p) => paneOptionKey(p) === k) ?? null : null);
-    const ownerPickHolds = state.canvasServer && state.ownerPick;
-    for (const p of newAgentPanes) {
-      const k = paneOptionKey(p);
-      if (!ownerPickHolds && (!mainKey || sameAppPane(findPaneByKey(mainKey), p))) {
-        mainKey = k;
-        autoAgentKey.main = k;
-      }
-    }
-
-    // The canvas shows the owner's pick, not the agent's pane: a small plain line says where the agent works
-    const agentPane = state.agentPaneKey ? allKnownPanes.find((p) => isAgentHere(p, state.agentPaneKey)) ?? null : null;
-    renderAgentNote(el.agentNoteMain, agentPane && !isAgentHere(findPaneByKey(mainKey), state.agentPaneKey) ? entryText(agentPane) : "");
-
-    renderNowFeed();
-    await applyCanvasChoice("main", el.panePickerMain, el.frameMain, el.emptyMain, mainKey, keep);
-  }
-
-  function renderAgentNote(noteEl, label) {
-    if (!noteEl) return;
-    noteEl.textContent = label ? `The agent is working in ${label}` : "";
-    noteEl.hidden = !label;
-  }
-
-  /** One option of the mission list. */
-  function pickerOption(value, text, title = "") {
-    const opt = doc.createElement("option");
-    opt.value = value;
-    opt.textContent = text;
-    if (title) opt.title = title;
-    return opt;
-  }
-
-  /**
-   * The mission list. "No mission", the open missions (and the shown one), each as "<name> · <state>" with the whole
-   * name as its tooltip (never the id); then "Show done and archived missions" and "+ New mission" as the list's last rows
-   * (Refresh and the page-level archived checkbox are gone: the list reads the missions again when that row is picked).
-   */
-  function renderMissionPicker() {
-    if (!el.missionPicker) return;
-    if (pickerIsButton()) return renderMissionButton();
-    el.missionPicker.textContent = "";
-    const list = pickerMissions(visibleMissions(), { selectedId: state.selectedId, showClosed: state.showArchived });
-    const none = pickerOption("", "No mission");
-    if (!state.selectedId) none.selected = true;
-    el.missionPicker.appendChild(none);
-    for (const m of list) {
-      const closedWord = m.archived ? " · archived" : "";
-      const opt = pickerOption(m.mission_id, `${missionLabel(m)} · ${missionStateWord(m.state)}${closedWord}`, missionFullName(m));
-      if (m.mission_id === state.selectedId) opt.selected = true;
-      el.missionPicker.appendChild(opt);
-    }
-    if (!state.sampleMode) {
-      el.missionPicker.appendChild(
-        pickerOption(PICKER_ARCHIVED_ROW, state.showArchived ? "Hide done and archived missions" : "Show done and archived missions"),
-      );
-      el.missionPicker.appendChild(pickerOption(PICKER_NEW_ROW, "+ New mission", "Set up a new mission"));
-    }
-    el.missionPicker.value = state.selectedId;
-    // long names are cut in the closed list (max ~280 px, operate.css); the whole name is the tooltip
-    const shown = state.selectedMission ? missionFullName(state.selectedMission) : "No mission";
-    el.missionPicker.setAttribute?.("title", `Mission: ${shown}`);
-  }
-
-  // ---- the mission title is a button; its list is a listbox ----
-  // A page with a <select id="mission-picker"> keeps the option list above.
-  function pickerIsButton() {
-    return el.missionPicker?.tagName === "BUTTON";
-  }
-
-  /** The list's rows: open missions (and the shown one), "Show done and archived missions" with the closed ones under it, "+ New mission". */
-  function missionListRows() {
-    const all = visibleMissions();
-    const open = all.filter((m) => isOpenMission(m) || (m.mission_id === state.selectedId && !state.showArchived));
-    const out = open.map((m) => ({ kind: "mission", mission: m }));
-    if (state.sampleMode) return out;
-    if (state.missions.length > 0 || state.showArchived) {
-      out.push({ kind: "archived" });
-      if (state.showArchived) for (const m of all.filter((x) => !isOpenMission(x))) out.push({ kind: "mission", mission: m, closed: true });
-    }
-    out.push({ kind: "new" });
-    return out;
-  }
-
-  function renderMissionButton() {
-    const shown = state.selectedMission;
-    const name = shown ? missionLabel(shown) : "No mission";
-    if (el.missionSelectName) el.missionSelectName.textContent = name;
-    el.missionPicker.value = state.selectedId;
-    if (el.missionPicker.dataset) el.missionPicker.dataset.missionName = shown ? name : "";
-    el.missionPicker.setAttribute("title", `Mission: ${shown ? missionFullName(shown) : "No mission"}. Pick a mission: it shows on this page and its chat opens in Talk to.`);
-    if (!el.missionList) return;
-    listRows = missionListRows();
-    const nodes = listRows.map((r, i) => {
-      const row = doc.createElement("div");
-      row.id = `mission-opt-${i}`;
-      row.setAttribute("role", "option");
-      if (r.kind === "mission") {
-        const m = r.mission;
-        const current = m.mission_id === state.selectedId;
-        row.className = `mission-row${r.closed ? " mission-row-closed" : ""}${current ? " is-current" : ""}`;
-        row.setAttribute("aria-selected", current ? "true" : "false");
-        row.setAttribute("title", missionFullName(m));
-        const text = doc.createElement("span");
-        text.className = "mission-row-text";
-        const nm = doc.createElement("span");
-        nm.className = "mission-row-name";
-        nm.textContent = missionLabel(m);
-        const detail = doc.createElement("span");
-        detail.className = "mission-row-detail";
-        detail.textContent = missionRowDetail(m) || missionStateWord(m.state);
-        text.append(nm, detail);
-        const pill = doc.createElement("span");
-        pill.className = `mission-row-pill pill-${missionRowPill(m)}`;
-        pill.textContent = missionRowPill(m);
-        row.append(text, pill);
-      } else {
-        row.className = r.kind === "archived" ? `mission-row-action mission-row-archived${state.showArchived ? " is-on" : ""}` : "mission-row-action mission-row-new";
-        row.setAttribute("aria-selected", "false");
-        if (r.kind === "archived") row.setAttribute("aria-expanded", state.showArchived ? "true" : "false");
-        row.textContent = r.kind === "archived" ? (state.showArchived ? "Hide done and archived missions" : "Show done and archived missions") : "+ New mission";
-      }
-      menu.bindRow(row, i);
-      return row;
-    });
-    el.missionList.replaceChildren(...nodes);
-    menu.redrawn();
-  }
-
-  /** A row of the list was picked (click, Enter or Space). */
-  async function pickListRow(i) {
-    const r = listRows[i];
-    if (!r) return;
-    if (r.kind === "new") {
-      // 3b row 5: the setup page; its chat has no mission (the Overlord's)
-      menu.setOpen(false);
-      navigate(NEW_MISSION_HREF);
-      return;
-    }
-    if (r.kind === "archived") {
-      await toggleArchived(i);
-      return;
-    }
-    menu.setOpen(false);
-    // done and archived missions open the page read-only and never move Talk to (they have no chat there)
-    await chooseMission(r.mission.mission_id, "picker", { readOnly: !isOpenMission(r.mission) });
-  }
-
-  /** "Show done and archived missions": the closed ones expand in place (read once with include_archived); the list stays open. */
-  async function toggleArchived(i) {
-    state.showArchived = !state.showArchived;
-    if (state.showArchived && doFetch && !state.sampleMode) {
-      try {
-        const data = await apiJson(doFetch, `${apiBase}/missions?include_archived=1`, { headers: { Accept: "application/json" } });
-        if (Array.isArray(data?.missions)) state.missions = data.missions;
-      } catch {
-        /* the open ones stay listed */
-      }
-    }
-    menu.setActive(i);
-    renderMissionButton();
-  }
+  const reset = createResetController({ doc, api, state, pageLoader, navigate, closeMenu: () => setMenuOpen(false), refresh, opts });
+  const picker = createMissionPickerController({
+    doc,
+    api,
+    state,
+    navigate,
+    chooseMission,
+    selectMission,
+    refresh,
+    rememberNoMission: () => store.set(MISSION_STORAGE_KEY, NO_MISSION_PICK),
+  });
 
   /**
    * THE handler that sets the page and Talk to. picker / chip / chat-words: the page switches and the chat
@@ -2077,25 +621,15 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (source === "picker" || source === "chip") announceMission(bus, id, source);
     if (source === "chip") {
       await Promise.resolve(assistHandle?.ready).catch(() => undefined);
-      scrollToApproval();
+      // The chip opened a waiting mission's chat: its Approve / Deny card comes into view
+      const cards = el.assistSlot?.querySelectorAll?.(".assist-msg-approval") ?? [];
+      cards[cards.length - 1]?.scrollIntoView?.({ block: "center" });
     }
-  }
-
-  /** The chip opened a waiting mission's chat: its Approve / Deny card comes into view. */
-  function scrollToApproval() {
-    const cards = el.assistSlot?.querySelectorAll?.(".assist-msg-approval") ?? [];
-    const card = cards[cards.length - 1];
-    card?.scrollIntoView?.({ block: "center" });
-  }
-
-  /** Which chat Talk to shows: "mission:<id>", "overlord" or a machine (read off its pull-down). */
-  function chatShown() {
-    return String(el.assistSlot?.querySelector?.(".at-select")?.value ?? "");
   }
 
   /**
    * 3b row 7: the shown mission was achieved (on its own) or deleted: the page moves to the next open mission (else the empty state).
-   * Talk to follows only when it was on that mission's chat.
+   * Talk to follows only when it was on that mission's chat ("mission:<id>", "overlord" or a machine, read off its pull-down).
    */
   async function leaveShownMission(goneId, { gone = false } = {}) {
     if (state.selectedId !== goneId || state.leaving) return;
@@ -2103,7 +637,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     try {
       if (gone) state.missions = state.missions.filter((m) => m.mission_id !== goneId);
       const next = state.missions.find((m) => m.mission_id !== goneId && isOpenMission(m))?.mission_id || "";
-      const shownChat = chatShown();
+      const shownChat = String(el.assistSlot?.querySelector?.(".at-select")?.value ?? "");
       const chatFollows = !shownChat || shownChat === `mission:${goneId}`;
       await selectMission(next, { keepChat: !chatFollows });
       // the page's own selection changed: the chat side draws its note again (sent as the page's selector)
@@ -2111,39 +645,6 @@ export function mountOperate(rootOrDoc, opts = {}) {
     } finally {
       state.leaving = false;
     }
-  }
-
-  /** "N needs you" while missions wait for the owner; one: its chat opens; several: a short list. */
-  /** The canvas shows the no-mission state while no mission is picked and no pane is on screen (r198-no-mission.png). */
-  function syncNoMission(key = el.panePickerMain?.value || "") {
-    if (!el.noMissionMain) return;
-    el.noMissionMain.hidden = Boolean(state.selectedId) || Boolean(key) || state.sampleMode;
-  }
-
-  function mountDrawerTabs() {
-    if (!el.opsTabs) return;
-    el.opsTabs.textContent = "";
-    const tabFetch = activeFetch();
-    const tabES = activeES();
-    const reg = createTabRegistry();
-    reg.registerTab({ id: "alerts", label: "Alerts", surfaces: ["page"], order: 20, render: renderAlertsTab });
-    reg.registerTab({ id: "audit", label: "Audit", surfaces: ["page"], order: 30, render: renderAudit });
-    reg.registerTab({ id: "findings", label: "Findings", surfaces: ["page"], order: 40, render: renderFindings });
-    reg.registerTab({ id: "rules", label: "Rules", surfaces: ["page"], order: 50, render: renderRules });
-    drawerTabs = reg.mountTabs(
-      el.opsTabs,
-      "page",
-      {
-        missionId: state.selectedId,
-        board: state.board,
-        api: { base: apiBase },
-        apiBase,
-        fetch: tabFetch,
-        EventSource: tabES,
-        feed: pageFeed,
-      },
-      { location: loc },
-    );
   }
 
   async function mountDynamicSlots({ keepChat = false } = {}) {
@@ -2154,33 +655,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (el.stageSlot) {
       if (mountStage) {
         stageHandle?.close?.();
-        stageHandle = mountStage(el.stageSlot, {
-          mission: state.selectedMission,
-          missionId: state.selectedId,
-          apiBase,
-          fetch: slotFetch,
-          EventSource: slotES,
-        });
+        stageHandle = mountStage(el.stageSlot, { mission: state.selectedMission, missionId: state.selectedId, apiBase, fetch: slotFetch, EventSource: slotES });
       }
       // One mode control only, the stage bar's; #mode-slot is never shown (mode.mjs mounts there for the chat's mode words)
       if (el.modeSlot) el.modeSlot.hidden = true;
     }
 
     const mountTerm = opts.mountTerminal ?? (await loadOptionalModule("./terminal.mjs", "mountTerminal"));
-    if (el.terminalSlot) {
-      if (mountTerm) {
-        terminalHandle?.close?.();
-        terminalHandle = mountTerm(el.terminalSlot, {
-          missionId: state.selectedId,
-          apiBase,
-          fetch: slotFetch,
-          EventSource: slotES,
-        });
-        if (pendingTerminalNode) terminalHandle?.setNode?.(pendingTerminalNode);
-      } else {
-        renderPlaceholder(doc, el.terminalSlot, "Terminal ready in T209");
-      }
-    }
+    panes.mountTerminal(mountTerm, { missionId: state.selectedId, apiBase, fetch: slotFetch, EventSource: slotES });
 
     const mountAssistFn = opts.mountAssist ?? (await loadOptionalModule("./assist-panel.mjs", "mountAssist"));
     if (el.assistSlot) {
@@ -2194,12 +676,12 @@ export function mountOperate(rootOrDoc, opts = {}) {
           missionId: state.selectedId,
           mission: state.selectedMission,
           apiBase,
-          getContext: getCanvasContext,
-          getCanvas: canvasPanes,
+          getContext: panes.getCanvasContext,
+          getCanvas: panes.canvasPanes,
           idlePollMs: 12000,
           feed: pageFeed,
           now: nowMs,
-          fetch: makeAssistFetch(slotFetch),
+          fetch: panes.assistFetch(slotFetch),
           onOpenGoalCheck: () => {
             goalHandle?.open?.();
             el.goalSlot?.scrollIntoView?.({ block: "nearest" });
@@ -2214,51 +696,26 @@ export function mountOperate(rootOrDoc, opts = {}) {
     const mountFlowFn = opts.mountFlowNav ?? (await loadOptionalModule("./flow-nav.mjs", "mountFlowNav"));
     if (el.flowSlot && mountFlowFn) {
       // one step bar only: every mission switch mounts a new one, so the old one goes first (they used to pile up)
-      if (typeof el.flowSlot.replaceChildren === "function") el.flowSlot.replaceChildren();
+      el.flowSlot.replaceChildren();
       mountFlowFn(el.flowSlot, { current: "operate", missionId: state.selectedId, apiBase, fetch: slotFetch });
-    }
-  }
-
-  function mountStaticControls() {
-    const ctrlFetch = activeFetch();
-    const ctrlES = activeES();
-    if (el.stopSlot && !el.stopSlot.dataset?.stopMounted) {
-      const stopFn = opts.mountStop ?? mountStop;
-      stopHandle = stopFn(el.stopSlot, { doc, fetch: ctrlFetch, EventSource: ctrlES });
     }
   }
 
   async function selectMission(missionId, { keepChat = false } = {}) {
     state.selectedId = missionId || "";
-    writeStorage(storage, MISSION_STORAGE_KEY, state.selectedId || null);
+    store.set(MISSION_STORAGE_KEY, state.selectedId || null);
     state.selectedMission = state.missions.find((m) => m.mission_id === state.selectedId) ?? null;
     stopCanvasPoll();
-    state.canvasServer = false;
-    state.canvasRev = "";
-    state.serverSlots = {};
-    state.ownerPick = false;
-    state.agentPanes = [];
-    shownKey.main = "";
-    syncNoMission("");
-    loadOwnerPanes();
+    panes.resetForMission();
     // The owner's choice reaches the node (attached browser tabs join it); also posted for the restored selection on first load.
-    if (!state.sampleMode && doFetch) {
-      void apiJson(doFetch, `${apiBase}/selected`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ mission_id: state.selectedId }),
-      }).catch(() => null);
-    }
-    setStatePill(el.missionState, state.selectedMission?.state || "");
+    if (!state.sampleMode && doFetch) void api.send(`${apiBase}/selected`, { mission_id: state.selectedId }).catch(() => null);
     state.judgement = null;
-    renderStartBar();
-    renderMissionPicker();
-    // mode.mjs follows the page's mission through the picker's change event (the button never fires one itself)
-    if (pickerIsButton() && typeof el.missionPicker.dispatchEvent === "function" && typeof Event === "function") el.missionPicker.dispatchEvent(new Event("change"));
+    bar.render();
+    picker.selected();
     // The goal check follows the selected mission (hidden when it has no judgement)
     if (goalHandle) await goalHandle.setMission(state.sampleMode ? "" : state.selectedId, state.selectedMission?.state || "");
     // Watch me follows the selected mission's mode
-    for (const h of Object.values(learnHandles)) void h?.refresh?.();
+    void learn?.refresh?.();
 
     if (state.sampleMode) {
       state.board = SAMPLE_FIXTURE.board;
@@ -2266,12 +723,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     } else if (doFetch) {
       // With no mission the canvas still lists this machine's panes (the owner's attached tabs, the apps the owner opened)
       const [boardData, panesData] = await Promise.all([
-        state.selectedId
-          ? apiJson(doFetch, `${apiBase}/${encodeURIComponent(state.selectedId)}/kanban`, {
-            headers: { Accept: "application/json" },
-          }).catch(() => null)
-          : null,
-        apiJson(doFetch, panesUrl, { headers: { Accept: "application/json" } }).catch(() => null),
+        state.selectedId ? api.get(`${apiBase}/${encodeURIComponent(state.selectedId)}/kanban`).catch(() => null) : null,
+        api.get(panesUrl).catch(() => null),
       ]);
       state.board = boardData;
       state.panes = Array.isArray(panesData?.panes) ? panesData.panes : [];
@@ -2280,65 +733,54 @@ export function mountOperate(rootOrDoc, opts = {}) {
       state.panes = [];
     }
 
-    await loadCanvasState(true);
-    await loadMinionPanes(true);
-    await renderPanePickers();
+    await panes.loadCanvasState();
+    await panes.loadMinionPanes();
+    await panes.render();
     startCanvasPoll();
 
     if (el.kanban) {
       kanbanHandle?.close?.();
-      const kanbanFn = opts.mountKanban ?? mountKanban;
-      kanbanHandle = kanbanFn(el.kanban, {
-        missionId: state.selectedId,
-        apiBase,
-        fetch: activeFetch(),
-        EventSource: activeES(),
-      });
+      kanbanHandle = (opts.mountKanban ?? mountKanban)(el.kanban, { missionId: state.selectedId, apiBase, fetch: activeFetch(), EventSource: activeES() });
     }
 
     await mountDynamicSlots({ keepChat });
-    mountStaticControls();
+    if (el.stopSlot && !el.stopSlot.dataset?.stopMounted) {
+      stopHandle = (opts.mountStop ?? mountStop)(el.stopSlot, { doc, fetch: activeFetch(), EventSource: activeES() });
+    }
     if (!state.sampleMode && stopHandle?.controller?.refresh) {
       await stopHandle.controller.refresh().catch(() => {});
     }
-    renderNowFeed();
-    mountDrawerTabs();
+    panes.renderNow();
+    drawer.mountTabs();
   }
 
   async function refresh(preferId = "") {
     pageLoader.start();
     try {
       const queryId = new URLSearchParams(loc?.search || "").get("mission") || "";
-      const rememberedId = readStorage(storage, MISSION_STORAGE_KEY) || "";
+      const rememberedId = store.get(MISSION_STORAGE_KEY) || "";
       const desiredId = preferId || queryId || rememberedId;
       // The list's "Show done and archived" row keeps "No mission" when that is what is shown
       const pickedNone = preferId === NO_MISSION_PICK || (!preferId && !queryId && rememberedId === NO_MISSION_PICK);
-
-      if (!doFetch) {
+      const showSample = async (feedback) => {
         state.sampleMode = true;
-        setFeedback("");
-        state.missions = SAMPLE_FIXTURE.missions;
+        setFeedback(feedback);
         if (el.ownerLogin) el.ownerLogin.textContent = SAMPLE_FIXTURE.login;
         if (el.sampleTag) el.sampleTag.hidden = false;
-        const targetId =
-          desiredId && state.missions.some((m) => m.mission_id === desiredId)
-            ? desiredId
-            : state.missions[0]?.mission_id || "";
-        await selectMission(targetId);
-        return;
-      }
+        state.missions = SAMPLE_FIXTURE.missions;
+        await selectMission(desiredId && state.missions.some((m) => m.mission_id === desiredId) ? desiredId : state.missions[0]?.mission_id || "");
+      };
+
+      if (!doFetch) return await showSample("");
 
       try {
-        const url = `${apiBase}/missions${state.showArchived ? "?include_archived=1" : ""}`;
-        const data = await apiJson(doFetch, url, {
-          headers: { Accept: "application/json" },
-        });
+        const data = await api.get(`${apiBase}/missions${state.showArchived ? "?include_archived=1" : ""}`);
         state.sampleMode = false;
         setFeedback("");
         if (el.sampleTag) el.sampleTag.hidden = true;
         if (el.ownerLogin) el.ownerLogin.textContent = data.login || "—";
         state.missions = Array.isArray(data.missions) ? data.missions : [];
-        const visible = visibleMissions();
+        const visible = picker.visible();
         // With nothing remembered the page opens the first open mission the list offers (a done one only when none is open)
         const targetId = pickedNone
           ? ""
@@ -2351,124 +793,17 @@ export function mountOperate(rootOrDoc, opts = {}) {
         await selectMission(targetId);
         await browser.poll(true);
       } catch (err) {
-        state.sampleMode = true;
-        setFeedback(err instanceof Error ? err.message : String(err));
-        if (el.sampleTag) el.sampleTag.hidden = false;
-        if (el.ownerLogin) el.ownerLogin.textContent = SAMPLE_FIXTURE.login;
-        state.missions = SAMPLE_FIXTURE.missions;
-        const targetId =
-          desiredId && state.missions.some((m) => m.mission_id === desiredId)
-            ? desiredId
-            : state.missions[0]?.mission_id || "";
-        await selectMission(targetId);
+        await showSample(err instanceof Error ? err.message : String(err));
       }
     } finally {
       pageLoader.stop();
     }
   }
 
-  /** "Open app..." succeeded: the pane shows in that canvas at once and stays in both pickers. Desktop apps have no canvas pane. */
-  async function onAppOpened(pane) {
-    if (String(pane?.pane_id || "").startsWith("desktop:") || pane?.desktop_app) return;
-    const key = paneOptionKey(pane);
-    if (!state.ownerPanes.some((p) => paneOptionKey(p) === key)) {
-      state.ownerPanes.push({
-        pane_id: pane.pane_id,
-        node_id: pane.node_id,
-        node_name: pane.node_name,
-        title: pane.title || pane.url,
-        origin: pane.url,
-        app: pane.url,
-        url: pane.url,
-        source: pane.source || "owner_open_app",
-        ...(pane.opened_by ? { opened_by: pane.opened_by } : {}),
-      });
-      if (!state.canvasServer) saveOwnerPanes();
-    }
-    const slot = "main"; // one canvas
-    const row = state.ownerPanes.find((p) => paneOptionKey(p) === key);
-    if (!(await postCanvas({ op: "add_pane", pane: row, slot }))) writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
-    await renderPanePickers();
-  }
-
-  /** The machine could not reach the address but kept the pane: show it with the reason (the canvas draws the overlay). */
-  async function onAppFailed(pane) {
-    const key = paneOptionKey(pane);
-    const row = { pane_id: pane.pane_id, node_id: pane.node_id, node_name: pane.node_name, title: pane.url, origin: pane.url, app: pane.url, nav_error: pane.nav_error };
-    const at = state.ownerPanes.findIndex((p) => paneOptionKey(p) === key);
-    if (at >= 0) state.ownerPanes[at] = row;
-    else state.ownerPanes.push(row);
-    if (!state.canvasServer) saveOwnerPanes();
-    const slot = "main"; // one canvas
-    if (!(await postCanvas({ op: "add_pane", pane: row, slot }))) writeStorage(storage, paneStorageKey(state.selectedId, slot), key);
-    await renderPanePickers();
-  }
-
-  /** "Try again" on a failed pane: close it on the machine, then open the same address once more. */
-  async function retryFailedApp(slot = "main") {
-    const picker = el.panePickerMain;
-    const pane = state.ownerPanes.find((p) => paneOptionKey(p) === (picker?.value || ""));
-    if (!pane?.nav_error) return false;
-    await onAppClose(slot);
-    await openAppHandles[slot]?.retry({ node_id: pane.node_id, url: pane.app });
-    return true;
-  }
-
-  /** "Close app" on a canvas showing an owner-opened pane: ask the machine to close it, drop it from both pickers. */
-  // machine=false: the app is already gone (the canvas said "This app was closed"), so the machine is not asked again.
-  async function onAppClose(slot, { machine = true } = {}) {
-    const picker = el.panePickerMain;
-    const key = picker?.value || "";
-    const owned = state.ownerPanes.some((p) => paneOptionKey(p) === key);
-    // Close app works on whatever the canvas shows (an owner app, an agent's app, an attached browser tab)
-    const [keyNode, keyPane] = key.split("\0");
-    const pane = findPaneByKey(key) ?? (keyNode && keyPane ? { node_id: keyNode, pane_id: keyPane } : null);
-    if (!pane) return;
-    const isExt = pane.source === "browser_ext";
-    if (machine && doFetch && !state.sampleMode) {
-      try {
-        await postCloseApp(doFetch, apiBase, state.selectedId || NO_MISSION_APP_ID, { node_id: pane.node_id || pane.minion, pane_id: pane.pane_id });
-        if (isExt) {
-          setFeedback("Tab detached from Kheira; the tab stays open in Edge.");
-        }
-      } catch (err) {
-        // the machine may be offline or the pane already gone: say so, still take it off this page
-        setFeedback(`Closed here; the machine said: ${err?.message ?? err}`);
-      }
-    }
-    const shared = owned ? await postCanvas({ op: "remove_pane", key }) : await postCanvas({ op: "slot", slot, key: "" });
-    if (!owned) {
-      if (!shared) writeStorage(storage, paneStorageKey(state.selectedId, slot), "__none__");
-      else state.serverSlots = { ...state.serverSlots, [slot]: "" };
-    } else if (!shared) {
-      state.ownerPanes = state.ownerPanes.filter((p) => paneOptionKey(p) !== key);
-      saveOwnerPanes();
-      if ((el.panePickerMain?.value || "") === key) writeStorage(storage, paneStorageKey(state.selectedId, "main"), "__none__");
-    }
-    await renderPanePickers();
-  }
-
-  for (const [slot, slotEl] of [["main", el.openAppSlotMain]]) {
-    if (!slotEl) continue;
-    openAppHandles[slot] = mountOpenApp(doc, slotEl, {
-      canvas: slot,
-      apiBase,
-      fetch: doFetch,
-      getMissionId: () => (state.sampleMode ? "" : state.selectedId || NO_MISSION_APP_ID), // Open app works with "No mission"
-      onOpened: (pane) => void onAppOpened(pane),
-      onFailed: (pane) => void onAppFailed(pane),
-      onClose: () => void onAppClose(slot),
-      onOpen: () => {
-        for (const h of Object.values(learnHandles)) h?.closePanel?.();
-        for (const h of Object.values(memoryHandles)) h?.closePanel?.();
-      },
-    });
-  }
-
   // "Watch me": learn by watching, shown in Apprentice mode only (the control hides itself in the other modes).
-  for (const [slot, slotEl, frame] of [["main", el.learnSlotMain, el.frameMain]]) {
-    if (!slotEl || state.sampleMode) continue;
-    learnHandles[slot] = mountLearn(doc, slotEl, {
+  const learnSlot = $("learn-slot-main");
+  if (learnSlot && !state.sampleMode) {
+    learn = mountLearn(doc, learnSlot, {
       apiBase,
       fetch: doFetch,
       feed: pageFeed,
@@ -2478,153 +813,61 @@ export function mountOperate(rootOrDoc, opts = {}) {
       ...(opts.feedClearInterval ? { clearInterval: opts.feedClearInterval } : {}),
       missionId: () => (state.sampleMode ? "" : state.selectedId),
       onOpen: () => {
-        for (const h of Object.values(openAppHandles)) h?.cancel?.();
-        for (const h of Object.values(memoryHandles)) h?.closePanel?.();
+        panes.openApp?.cancel?.();
+        memory?.closePanel?.();
       },
       getPane: () => {
-        const key = shownKey[slot];
-        if (!key || isMinionOnly(key)) return null; // a pane on another machine is watched, not taken over here
-        const pane = [...state.ownerPanes, ...state.agentPanes, ...state.panes].find((p) => paneOptionKey(p) === key);
+        const key = panes.shownKey();
+        const hit = panes.find(key);
+        if (!key || hit?.origin === "minion") return null; // a pane on another machine is watched, not taken over here
+        const pane = hit?.pane;
         // The pane's source goes with it (as minion-operate.mjs does), so an attached browser tab uses the add-on's Watch/Learn routes
-        return { pane_id: key.split("\0")[1] || key, label: pane ? pane.title || pane.app || pane.pane_id : "", ...(pane?.source ? { source: pane.source } : {}), frame };
+        return { pane_id: key.split("\0")[1] || key, label: pane ? pane.title || pane.app || pane.pane_id : "", ...(pane?.source ? { source: pane.source } : {}), frame: panes.el.frame };
       },
     });
   }
 
   // Memory tab beside Learned skills (read-only; edits go through Kheira in chat).
-  for (const [slot, slotEl] of [["main", el.memorySlotMain]]) {
-    if (!slotEl || state.sampleMode) continue;
-    memoryHandles[slot] = mountMemory(doc, slotEl, {
+  const memorySlot = $("memory-slot-main");
+  if (memorySlot && !state.sampleMode) {
+    memory = mountMemory(doc, memorySlot, {
       apiBase,
       fetch: doFetch,
       onOpen: () => {
-        for (const h of Object.values(openAppHandles)) h?.cancel?.();
-        for (const h of Object.values(learnHandles)) h?.closePanel?.();
+        panes.openApp?.cancel?.();
+        learn?.closePanel?.();
       },
     });
   }
 
-  function commitSourceChoice(slot, val, picker, frame, emptyEl) {
-    if (picker) picker.value = val;
-    autoAgentKey[slot] = "";
-    if (state.canvasServer) {
-      state.serverSlots = { ...state.serverSlots, [slot]: val };
-      // The owner's pick holds; picking the agent's own pane (or No pane) follows the agent again
-      state.ownerPick = Boolean(val) && val !== state.agentPaneKey;
-      if (val && val === state.agentPaneKey) renderAgentNote(el.agentNoteMain, ""); // shows the agent's pane now: no wait for the poll
-      void postCanvas({ op: "slot", slot, key: val });
-    } else {
-      writeStorage(storage, paneStorageKey(state.selectedId, slot), val || "__none__");
-    }
-    void applyCanvasChoice(slot, picker, frame, emptyEl, val);
-  }
-
-  function wirePaneControl(slot, picker, frame, emptyEl) {
-    picker?.addEventListener("change", () => commitSourceChoice(slot, picker?.value || "", picker, frame, emptyEl));
-    frame?.addEventListener?.("error", () => showEmptyCanvas(frame, emptyEl));
-  }
-
-  wirePaneControl("main", el.panePickerMain, el.frameMain, el.emptyMain);
-
-
-  el.drawerToggleBtn?.addEventListener("click", () => setDrawerOpen(!state.drawerOpen));
-  el.menuDrawerBtn?.addEventListener("click", () => {
-    setMenuOpen(false);
-    setDrawerOpen(!state.drawerOpen);
-  });
-  el.drawerCloseBtn?.addEventListener("click", () => setDrawerOpen(false));
   el.menuToggleBtn?.addEventListener("click", (ev) => {
     ev?.stopPropagation?.();
     setMenuOpen(!state.menuOpen);
   });
-  el.startBtn?.addEventListener("click", () => {
-    void startSelectedMission();
-  });
-  el.continueBtn?.addEventListener("click", () => {
-    void postBlockAction("continue");
-  });
-  el.menuResetBtn?.addEventListener("click", () => {
-    setMenuOpen(false);
-    setResetDialogOpen(true);
-  });
-  el.resetCancelBtn?.addEventListener("click", () => {
-    if (!state.resetting) setResetDialogOpen(false);
-  });
-  el.resetConfirmBtn?.addEventListener("click", () => {
-    void submitReset();
-  });
-  el.resetDialogBackdrop?.addEventListener("click", (ev) => {
-    if (ev?.target === el.resetDialogBackdrop && !state.resetting) {
-      setResetDialogOpen(false);
-    }
-  });
 
-  let reloadedOnce = false;
-  const restartCtl = createRestartController({
-    doc,
-    fetch: activeFetch(),
-    pageLoader,
-    auxBtn: el.menuRestartAuxBtn,
-    allBtn: el.menuRestartAllBtn,
-    backdrop: el.restartDialogBackdrop,
-    title: el.restartDialogTitle,
-    message: el.restartDialogMessage,
-    error: el.restartDialogError,
-    nodeWrap: el.restartNodeWrap,
-    nodeSelect: el.restartNodeSelect,
-    cancelBtn: el.restartCancelBtn,
-    confirmBtn: el.restartConfirmBtn,
-    healthUrl: `${API_BASE}/missions`,
-    initialDelayMs: opts.restartInitialDelayMs,
-    pollMs: opts.restartPollMs,
-    timeoutMs: opts.restartTimeoutMs,
-    onCloseMenu: () => setMenuOpen(false),
-    onReconnected: () => {
-      if (reloadedOnce) return;
-      reloadedOnce = true;
-      if (typeof opts.onRestartReconnected === "function") {
-        opts.onRestartReconnected();
-      } else if (typeof doc.defaultView?.location?.reload === "function") {
-        doc.defaultView.location.reload();
-      } else {
-        void refresh(state.selectedId);
-      }
-    },
-  });
-  el.restartDialogBackdrop?.addEventListener("click", (ev) => {
-    if (ev?.target === el.restartDialogBackdrop && !restartCtl.isBusy()) {
-      restartCtl.close();
-    }
-  });
-
-  const keyTarget = typeof doc.addEventListener === "function" ? doc : doc.body;
+  const keyTarget = doc.addEventListener ? doc : doc.body;
   const onKeyDown = (ev) => {
     if (ev?.key !== "Escape") return;
     if (source.isOpen()) return source.setOpen(false, { focus: true });
-    if (menu.isOpen()) return menu.setOpen(false);
+    if (picker.menu.isOpen()) return picker.menu.setOpen(false);
     if (needs.isOpen()) return needs.setOpen(false);
     if (browser.isOpen()) browser.setOpen(false);
-    else if (state.resetOpen && !state.resetting) setResetDialogOpen(false);
+    else if (state.resetOpen && !state.resetting) reset.setOpen(false);
     else if (state.menuOpen) setMenuOpen(false);
-    else if (state.drawerOpen) setDrawerOpen(false);
+    else if (state.drawerOpen) drawer.setOpen(false);
   };
   const onDocClick = (ev) => {
-    if (state.menuOpen && el.menuWrap && !isInside(ev?.target, el.menuWrap)) {
-      setMenuOpen(false);
-    }
-    if (source.isOpen() && !isInside(ev?.target, el.sourceSelect ?? el.sourceBtn) && !isInside(ev?.target, el.sourceList)) {
-      source.setOpen(false);
-    }
+    if (state.menuOpen && el.menuWrap && !isInside(ev?.target, el.menuWrap)) setMenuOpen(false);
+    if (source.isOpen() && !isInside(ev?.target, el.sourceSelect ?? el.sourceBtn) && !isInside(ev?.target, el.sourceList)) source.setOpen(false);
     // A click outside the mission list or the needs-you list closes it
-    if (menu.isOpen() && !isInside(ev?.target, el.missionSelect ?? el.missionPicker) && !isInside(ev?.target, el.missionList)) menu.setOpen(false, { focus: false });
+    if (picker.menu.isOpen() && !isInside(ev?.target, el.missionSelect ?? el.missionPicker) && !isInside(ev?.target, el.missionList)) picker.menu.setOpen(false, { focus: false });
     if (needs.isOpen() && !isInside(ev?.target, el.needsList) && !isInside(ev?.target, el.needsChip)) needs.setOpen(false);
   };
-  const bodyObserver = typeof MutationObserver === "function" && doc?.body
-    ? new MutationObserver(() => renderNowFeed())
-    : null;
-  bodyObserver?.observe?.(doc.body, { attributes: true, attributeFilter: ["class"] });
-  keyTarget?.addEventListener?.("keydown", onKeyDown);
-  keyTarget?.addEventListener?.("click", onDocClick);
+  // Stop paints the body (fleet-stopped): the line under the canvas follows
+  const bodyObserver = globalThis.MutationObserver && doc.body ? new MutationObserver(() => panes.renderNow()) : null;
+  bodyObserver?.observe(doc.body, { attributes: true, attributeFilter: ["class"] });
+  keyTarget.addEventListener("keydown", onKeyDown);
+  keyTarget.addEventListener("click", onDocClick);
 
   // Talk to's picks and the chat's words move the page (the page's own 'picker' / 'chip' events are ignored: no loop);
   // Talk to says which missions wait for the owner (the chip)
@@ -2638,51 +881,29 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.waiting = list.filter((w) => typeof w?.missionId === "string" && w.missionId).map((w) => ({ missionId: w.missionId, name: String(w.name || "Unnamed mission") }));
     needs.render();
   };
-  bus?.addEventListener?.(MISSION_SELECTED, onMissionSelected);
-  bus?.addEventListener?.(MISSIONS_WAITING, onMissionsWaiting);
+  bus?.addEventListener(MISSION_SELECTED, onMissionSelected);
+  bus?.addEventListener(MISSIONS_WAITING, onMissionsWaiting);
 
-  el.missionPicker?.addEventListener("change", () => {
-    // The button's change event is the page telling mode.mjs, never an owner's pick
-    if (pickerIsButton()) return;
-    const picked = el.missionPicker.value;
-    // The list's own rows act and leave the shown mission as it is
-    if (picked === PICKER_NEW_ROW) {
-      el.missionPicker.value = state.selectedId;
-      navigate(NEW_MISSION_HREF);
-      return;
-    }
-    if (picked === PICKER_ARCHIVED_ROW) {
-      state.showArchived = !state.showArchived;
-      el.missionPicker.value = state.selectedId;
-      void refresh(state.selectedId || NO_MISSION_PICK);
-      return;
-    }
-    void selectMission(picked).then(() => {
-      if (!picked) writeStorage(storage, MISSION_STORAGE_KEY, NO_MISSION_PICK); // the owner chose "No mission"
-    });
-  });
-
-  // The embedded canvas asks for "Try again" with a postMessage (it cannot reach this page's state); the sender's frame picks the slot.
-  const win = opts.window ?? (typeof window !== "undefined" ? window : null);
+  // The embedded canvas asks for "Try again" with a postMessage (it cannot reach this page's state).
   const onMessage = (ev) => {
     if (ev?.origin && win?.location?.origin && ev.origin !== win.location.origin) return;
+    const frame = panes.el.frame;
     if (ev?.data?.type === "trellis-canvas-height") {
       const h = Number(ev.data.height);
       if (!Number.isFinite(h) || h <= 0) return;
-      const target = el.frameMain && (!ev.source || ev.source === el.frameMain.contentWindow) ? el.frameMain : null;
+      const target = frame && (!ev.source || ev.source === frame.contentWindow) ? frame : null;
       if (target?.style) target.style.height = `${Math.ceil(h)}px`;
       return;
     }
     if (ev?.data?.type === "trellis-canvas-closed") {
-      // The canvas stream said this app was closed: stop showing it (the slot must not keep pointing at a closed pane).
-      const slot = "main";
-      const picker = el.panePickerMain;
+      // The canvas stream said this app was closed: stop showing it (the canvas must not keep pointing at a closed pane).
+      const shown = panes.el.picker?.value;
       const named = ev.data.node_id && ev.data.pane_id ? `${ev.data.node_id}\0${ev.data.pane_id}` : "";
-      if (picker?.value && (!named || picker.value === named)) void onAppClose(slot, { machine: false });
+      if (shown && (!named || shown === named)) void panes.closeApp({ machine: false });
       return;
     }
     if (ev?.data?.type !== "trellis-canvas-retry") return;
-    void retryFailedApp("main");
+    void panes.retryFailedApp();
   };
   win?.addEventListener?.("message", onMessage);
 
@@ -2691,9 +912,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
   // Floating mode (full screen app, the chat floats on top); the browser boot asks for it, tests pass mountFloating
   let floatHandle = null;
   let floatClosed = false;
-  if (typeof opts.mountFloating === "function" || opts.floating === true) {
+  if (opts.mountFloating || opts.floating === true) {
     void (async () => {
-      const mountFloatingFn = typeof opts.mountFloating === "function" ? opts.mountFloating : await loadOptionalModule("./floating.mjs", "mountFloating");
+      const mountFloatingFn = opts.mountFloating ?? (await loadOptionalModule("./floating.mjs", "mountFloating"));
       if (mountFloatingFn && !floatClosed) {
         floatHandle = mountFloatingFn(doc, { ...operateFloatingDeps(doc, { fetch: activeFetch() }), storage, window: win ?? undefined });
       }
@@ -2702,34 +923,32 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   return {
     ready,
-    retryFailedApp,
+    retryFailedApp: panes.retryFailedApp,
     refresh,
     selectMission,
-    setDrawerOpen,
+    setDrawerOpen: drawer.setOpen,
     setMenuOpen,
-    startSelectedMission,
+    startSelectedMission: bar.start,
     // The chat's Maximize button is gone from the overlord page (its CSS stays)
     assistMaximize: null,
-    setResetDialogOpen,
-    submitReset,
+    setResetDialogOpen: reset.setOpen,
+    submitReset: reset.submit,
     state: () => ({ ...state }),
     // No card sizes on the overlord page any more
     cardSize: () => null,
-    // How many never-ending requests this page holds (page stream + one per canvas on screen)
+    // How many never-ending requests this page holds (page stream + the canvas when it shows an app)
     connectionBudget() {
-      const canvases = [["main", el.frameMain]].map(([, frame]) => ({
-        visible: true,
-        held: Boolean(frame) && !frame.hidden && Boolean(frame.getAttribute?.("src") || frame.src),
-      }));
-      return connectionBudget({ pageStream: !state.sampleMode && Boolean(ES), canvases });
+      const frame = panes.el.frame;
+      const held = Boolean(frame) && !frame.hidden && Boolean(frame.getAttribute?.("src") || frame.src);
+      return connectionBudget({ pageStream: !state.sampleMode && Boolean(ES), canvases: [{ visible: true, held }] });
     },
-    drawerTabs: () => drawerTabs,
+    drawerTabs: drawer.tabs,
     floating: () => floatHandle,
     close() {
       floatClosed = true;
       floatHandle?.destroy?.();
-      keyTarget?.removeEventListener?.("keydown", onKeyDown);
-      keyTarget?.removeEventListener?.("click", onDocClick);
+      keyTarget.removeEventListener?.("keydown", onKeyDown);
+      keyTarget.removeEventListener?.("click", onDocClick);
       win?.removeEventListener?.("message", onMessage);
       bus?.removeEventListener?.(MISSION_SELECTED, onMissionSelected);
       bus?.removeEventListener?.(MISSIONS_WAITING, onMissionsWaiting);
@@ -2738,17 +957,14 @@ export function mountOperate(rootOrDoc, opts = {}) {
       stopHandle?.close?.();
       stageHandle?.close?.();
       assistHandle?.close?.();
-      terminalHandle?.close?.();
       pageLoader.destroy();
       browser.setOpen(false);
-      openAppHandles.main?.close();
-      learnHandles.main?.destroy();
-      memoryHandles.main?.destroy();
-      bodyObserver?.disconnect?.();
+      panes.close();
+      learn?.destroy();
+      memory?.destroy();
+      bodyObserver?.disconnect();
       stopCanvasPoll();
       pageFeed.destroy();
-      doc.removeEventListener?.("visibilitychange", onVisibility);
-      for (const v of Object.values(shotViews)) v.stop();
     },
   };
 }
