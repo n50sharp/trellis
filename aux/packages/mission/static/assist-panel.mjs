@@ -276,8 +276,8 @@ export function mountAssist(el, opts = {}) {
 
   const form = node(doc, "form", "assist-form");
   const input = node(doc, "textarea", "assist-input");
-  input.rows = 1;
-  input.setAttribute("rows", "1");
+  input.rows = 3;
+  input.setAttribute("rows", "3");
   input.placeholder = "Ask how to fill this in…";
   input.setAttribute("autocomplete", "off");
   input.setAttribute("aria-label", "Ask agent");
