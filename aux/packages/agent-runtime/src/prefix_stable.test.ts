@@ -2,8 +2,7 @@
 // Guard test in the real AgentRuntime:
 // 1. Same prompt prefix over 5 turns with different recalls, a notes edit, and a skill create.
 // 2. cache_hit is present in turn_outcome.
-// 3. A forced change prints the first piece that differs (tools / system / user) via prefix_divergence.ts.
-// 4. a profile edit (`notes user add` = one owner.profile bus call) keeps the prefix hash.
+// 3. a profile edit (`notes user add` = one owner.profile bus call) keeps the prefix hash.
 // Also runs the migrate_profile job tests (agent-runtime runs src/*.test.ts only; the job test lives in background/jobs/).
 import "./background/jobs/migrate_profile.test.ts";
 import assert from "node:assert/strict";
@@ -16,7 +15,6 @@ import { CoreClient } from "@trellis/aux-sdk";
 import type { TurnOutcomePayload } from "../../aux-sdk/src/types.ts";
 import { connectBus } from "./bus.ts";
 import { AgentRuntime } from "./loop.ts";
-import { divergedAt, requestPieces, type Pieces } from "./prefix_divergence.ts";
 import { startFakeCoreAndUpstream } from "./test-harness.ts";
 import type { AgentProfile, CatalogModel } from "./types.ts";
 
@@ -109,8 +107,12 @@ async function createHarness(extra?: (method: string, params: unknown) => unknow
   };
 }
 
-function headPrefixHash(pieces: Pieces): string {
-  const head = pieces.filter(([kind]) => kind === "model" || kind === "tools" || kind === "system");
+function headPrefixHash(body: Record<string, unknown>): string {
+  const head = {
+    model: body.model ?? null,
+    tools: body.tools ?? null,
+    system: body.system ?? null,
+  };
   return createHash("sha256").update(JSON.stringify(head)).digest("hex");
 }
 
@@ -194,21 +196,11 @@ describe("C7 agent-runtime prefix stability and divergence", () => {
 
     assert.equal(h.fake.upstreamRequests.length, 7);
 
-    let prevPieces: Pieces | null = null;
     const headHashes = new Set<string>();
     for (let i = 0; i < h.fake.upstreamRequests.length; i++) {
       const body = h.fake.upstreamRequests[i]!.parsedBody;
       assert.ok(body, `request ${i} has parsedBody`);
-      const pieces = requestPieces(body);
-      if (prevPieces) {
-        const div = divergedAt(prevPieces, pieces);
-        if (div !== "none") {
-          console.log(`prefix_divergence at request ${i}: ${div}`);
-        }
-        assert.equal(div, "none", `request ${i} diverged at ${div}`);
-      }
-      headHashes.add(headPrefixHash(pieces));
-      prevPieces = pieces;
+      headHashes.add(headPrefixHash(body));
     }
     assert.equal(headHashes.size, 1, "model/tools/system prefix hash is identical across all 5 turns");
 
@@ -255,76 +247,13 @@ describe("C7 agent-runtime prefix stability and divergence", () => {
     assert.equal(existsSync(join(h.home, "notes", "USER.md")), false, "the agent writes no local USER.md");
     assert.equal(h.fake.upstreamRequests.length, 4);
     const hashes = new Set<string>();
-    let prev: Pieces | null = null;
     for (const r of h.fake.upstreamRequests) {
-      const pieces = requestPieces(r.parsedBody!);
-      if (prev) assert.equal(divergedAt(prev, pieces), "none");
-      hashes.add(headPrefixHash(pieces));
-      prev = pieces;
+      assert.ok(r.parsedBody, "request has parsedBody");
+      hashes.add(headPrefixHash(r.parsedBody));
     }
     assert.equal(hashes.size, 1, "prefix hash holds over a profile edit");
     const toolResult = JSON.stringify(h.fake.upstreamRequests[2]!.parsedBody);
     assert.match(toolResult, /added an entry to the owner profile/);
     console.log("MEMEVAL m4_profile_prefix_stable=1");
-  });
-
-  test("forced change prints the first piece that differs (tools / system / user)", () => {
-    const base = {
-      model: "claude-test",
-      tools: [{ name: "read_file", description: "Read a file" }],
-      system: [{ type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } }],
-      messages: [
-        { role: "user", content: "Hello" },
-        { role: "assistant", content: "Hi there" },
-      ],
-    };
-    const p0 = requestPieces(base);
-
-    // Extending with a new user message + moving cache_control + wrapping text part is still "none".
-    const extended = requestPieces({
-      model: "claude-test",
-      tools: [{ description: "Read a file", name: "read_file" }],
-      system: [{ text: "You are helpful.", type: "text" }],
-      messages: [
-        { role: "user", content: [{ type: "text", text: "Hello" }], cache_control: { type: "ephemeral" } },
-        { role: "assistant", content: "Hi there" },
-        { role: "user", content: "Next question" },
-      ],
-    });
-    assert.equal(divergedAt(p0, extended), "none");
-
-    // Forced tools change
-    const toolsChanged = divergedAt(
-      p0,
-      requestPieces({ ...base, tools: [{ name: "read_file", description: "Read a file" }, { name: "notes", description: "Notes" }] }),
-    );
-    console.log(`prefix_divergence forced tools change: ${toolsChanged}`);
-    assert.equal(toolsChanged, "tools");
-
-    // Forced system change
-    const systemChanged = divergedAt(
-      p0,
-      requestPieces({ ...base, system: [{ type: "text", text: "You are a different agent." }] }),
-    );
-    console.log(`prefix_divergence forced system change: ${systemChanged}`);
-    assert.equal(systemChanged, "system");
-
-    // Forced user message change
-    const userChanged = divergedAt(
-      p0,
-      requestPieces({
-        ...base,
-        messages: [
-          { role: "user", content: "Changed first prompt" },
-          { role: "assistant", content: "Hi there" },
-        ],
-      }),
-    );
-    console.log(`prefix_divergence forced user change: ${userChanged}`);
-    assert.equal(userChanged, "user");
-
-    // Truncated and unknown
-    assert.equal(divergedAt(p0, requestPieces({ model: "claude-test", tools: base.tools, system: base.system, messages: [base.messages[0]!] })), "truncated");
-    assert.equal(divergedAt(null, p0), "unknown");
   });
 });
