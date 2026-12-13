@@ -826,7 +826,7 @@ CARDS += [
   out="ledger write path."),
  TNC(key="n7", who="t3-agy", pts=1, wave=6, after=["h4"],
   title="v1.2.0 N7 Go test helpers: one copy each (ledger reader x3, set diff x2, policy engine x2) in internal/testkit",
-  owns=[CI + "testkit/testkit.go", CI + "release/release_test.go", CI + "supervisor/supervisor_linux_test.go",
+  owns=[CI + "testkit/testkit.go", CI + "testkit/**", CI + "release/release_test.go", CI + "supervisor/supervisor_linux_test.go",
         CI + "supervisor/supervisor_windows_test.go", CI + "egress/egress_test.go", CI + "join/join_test.go",
         CI + "events/events_test.go", CI + "errs/errs_test.go", LEARN],
   accept=ACC(go=True),
