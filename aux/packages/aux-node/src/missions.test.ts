@@ -1392,6 +1392,31 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
       }
     });
 
+    // v1.2.0 N17 pin: the owner's bare Stop (web.stopIfOpen) ends a BLOCKED mission through its block, as the Stop button does.
+    test("N17 pin: stopIfOpen on a blocked mission ends it failed through its block and says the one stop line; on an ended one it answers null", async () => {
+      const { dir, core, h, id, t, queue, run } = await boot();
+      try {
+        core.hello_from("n-eff");
+        await run(t, "n-eff", "r1");
+        await queue.record("task_progress", { task_id: t, run_id: "r1", text: QUESTION });
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "blocked");
+        const sentBefore = core.sent.length;
+        const r = await h.web!.stopIfOpen!(id, "human:cheng");
+        assert.deepEqual(r, { said: "I stopped the mission on every machine. Your attached tabs and the apps you opened are still open. The end report says what was done." });
+        assert.equal(missionOf(h, id).state, "failed");
+        const end = core.ledger.filter((e) => e.kind === "mission_state_change" && e.payload.mission_id === id && e.payload.to === "failed");
+        assert.equal(end.length, 1);
+        assert.match(String(end[0]!.payload.reason), /^stopped by cheng/i);
+        assert.ok(core.sent.slice(sentBefore).some((s) => s.kind === "task.cancel" && s.to === "n-eff" && s.payload.task_id === t));
+        assert.equal(await h.web!.stopIfOpen!(id, "human:cheng"), null, "an ended mission has nothing to stop");
+        await assert.rejects(Promise.resolve().then(() => h.web!.stopMission!(id, "human:cheng")), { name: "MissionWebError", code: "E_CONFLICT" });
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     test("R155: a bare Stop in the mission chat tells the running step on its minion (it ends its own run); when the minion does not answer the mission is ended here", async () => {
       const { dir, core, h, id, t, run } = await boot();
       try {
@@ -1957,3 +1982,51 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
     assert.deepEqual([agentWay(j)?.worked ?? 0, agentWay(j)?.failed], [0, 1]);
   });
 }
+
+// ---- v1.2.0 N17: startOverlord split into overlord_*.ts; the mission package exports the port types the casts hid ----------------------
+test("N17: missions.ts holds no `never` cast and stays under 1000 lines; the overlord's parts live in overlord_*.ts without one", () => {
+  const casts = (src: string) => src.match(/\bas never\b/g)?.length ?? 0;
+  const src = fs.readFileSync(new URL("./missions.ts", import.meta.url), "utf8");
+  assert.equal(casts(src), 0, "before: 62 casts hid where the node's adapters and the mission package's types drifted");
+  assert.ok(src.split("\n").length < 1000, `missions.ts has ${src.split("\n").length} lines (before: 2391)`);
+  for (const f of ["overlord_plan.ts", "overlord_judge.ts", "overlord_chat.ts", "overlord_web.ts"]) {
+    assert.equal(casts(fs.readFileSync(new URL(`./${f}`, import.meta.url), "utf8")), 0, f);
+  }
+});
+
+test("N17 pin: the overlord's web service answers a draft mission (list, plan, refusals, update, archive, delete) as before", async () => {
+  const core = new FakeMissionsCore("overlord");
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000, onError: () => {} })) as MissionsHandle;
+  type Talk = { runBusy(id: string): string | null; missionName(id: string): string | undefined; missionLineNames(id: string): { run(task?: string): number }; openMissions(): Array<{ mission_id: string }>; liveMissions(): Array<{ mission_id: string }> };
+  try {
+    const web = h.web!;
+    const talk = web as unknown as Talk;
+    const created = (await web.createMission({ text: "watch the river", name: "River" }, "human:cheng")) as { mission: { mission_id: string; state: string } };
+    const id = created.mission.mission_id;
+    assert.equal(created.mission.state, "draft");
+    assert.ok((await web.listMissions()).some((m) => m.mission_id === id));
+    assert.equal(await web.getPlan("m-none"), null, "an unknown mission has no plan (E_NOT_FOUND answers null)");
+    const plan = (await web.getPlan(id))!;
+    assert.deepEqual([plan.mission.mission_id, plan.mission.state, plan.plan], [id, "draft", null]);
+    await assert.rejects(Promise.resolve().then(() => web.continueMission!(id, "human:cheng")), { name: "MissionWebError", code: "E_CONFLICT", message: /not blocked/ });
+    await assert.rejects(Promise.resolve().then(() => web.stopMission!(id, "human:cheng")), { name: "MissionWebError", code: "E_CONFLICT", message: /not running or blocked/ });
+    await assert.rejects(Promise.resolve().then(() => web.rerunMission!(id, "human:cheng")), { name: "MissionWebError" });
+    assert.equal(await web.stopIfOpen!(id, "human:cheng"), null);
+    assert.equal(await web.ownerConfirm!(id, "human:cheng"), null);
+    assert.equal(talk.runBusy(id), null);
+    assert.equal(talk.missionName(id), "River");
+    assert.equal(talk.missionLineNames(id).run(), 1);
+    assert.ok(talk.openMissions().some((m) => m.mission_id === id));
+    assert.ok(!talk.liveMissions().some((m) => m.mission_id === id));
+    const updated = (await web.updateMission!(id, { name: "River two" }, "human:cheng")) as { mission: { name?: string } };
+    assert.equal(updated.mission.name, "River two");
+    const other = ((await web.createMission({ text: "count the boats" }, "human:cheng")) as { mission: { mission_id: string } }).mission.mission_id;
+    assert.deepEqual(await web.cleanupMissions!({ keep: [id] }, "human:cheng"), { archived: 1, count: 1, mission_ids: [other] });
+    const archived = (await web.archiveMission!(id, "human:cheng")) as { mission: { archived?: unknown } };
+    assert.ok(archived.mission.archived);
+    const gone = (await web.deleteArchivedMissions!("human:cheng")) as { deleted: number; mission_ids: string[] };
+    assert.deepEqual([gone.deleted, [...gone.mission_ids].sort()], [2, [id, other].sort()]);
+  } finally {
+    await h.close();
+  }
+});

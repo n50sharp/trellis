@@ -43,6 +43,32 @@ export {
 } from "./store/api.ts";
 export { createOps, type Ops, type OpsDeps } from "./ops/index.ts";
 
+// The ports the overlord fills (aux-node overlord_*.ts, v1.2.0 N17): one name each, so the node types its adapters once.
+export { MissionWebError } from "./web/types.ts";
+export type {
+  CreateMissionInput,
+  MissionPlan,
+  MissionRecord,
+  MissionWebService,
+  PlanStep as WebPlanStep,
+  StartMissionResult,
+  UpdateMissionInput,
+} from "./web/types.ts";
+export type { AskSkills, BusyRun, FanoutDeps, MinionInfo, PlanStep, PlanTurnDeps, RunTurnFn } from "./plan/index.ts";
+export type { BlockedTask, ContinueDeps, MissionBlock } from "./plan/resume.ts";
+export type { GapDeps, TaskBlockedGap } from "./gap/index.ts";
+export type { RolloutDeps } from "./changes/rollout.ts";
+export type { ChatEvent } from "./chat/project.ts";
+export type { ChatTask, ChatTasksPort, MissionChatOptions } from "./chat/api.ts";
+export type { NotificationRow, NotificationsPort } from "./chat/alerts.ts";
+export type { GoalJudgeOptions, JudgeTurnDeps } from "./judge/index.ts";
+export type { KanbanEvent } from "./kanban/project.ts";
+export type { MissionReport } from "./kanban/report.ts";
+export type { AppHost, MissionAgentPort, MissionRunner, StepPort, StepResult, TaskSteer } from "./runner/index.ts";
+export type { FindingContext, FindingPane } from "./findings/index.ts";
+export type { LedgerEventLike } from "./traces/spans.ts";
+export type { Modes } from "./trust/modes.ts";
+
 // Spec 011 stubs
 export * as changes from "./changes/index.ts";
 export * as gap from "./gap/index.ts";
