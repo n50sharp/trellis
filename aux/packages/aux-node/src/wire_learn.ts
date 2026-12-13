@@ -46,13 +46,13 @@ import { createToolAccess } from "./learn_tool_access.ts";
 import { createApiCapture } from "./learn_api_capture.ts";
 import { createAgentWatches } from "./learn_agent_watch.ts";
 import { createTrialRuns, TEST_RUN_MS } from "./learn_trials.ts";
-import { actorPanePort, apiLearnApprove, askOwner, exploreApprovalText, extPaneRefs, EXT_TITLES_CAP, forgetClosedTitles, learnPanePort, RAN_OUT_MESSAGE, setCapped, watchLearnApprovalText, type LearnPaneController } from "./learn_tool_access.ts";
+import { actorPanePort, extPaneRefs, EXT_TITLES_CAP, forgetClosedTitles, learnPanePort, setCapped, type LearnPaneController } from "./learn_tool_access.ts";
 import { resolveEgressFetch, skillsRootDir, wireExploreReach } from "./learn_api_capture.ts";
 import { decodeLearnHint, ENDED_CAP, type AgentWatch, type LearnHint } from "./learn_agent_watch.ts";
 import { backupLearnedSkills, createSkillArrival } from "./learn_trials.ts";
 
 // moved to the learn_* modules (N16b); every name this file exported before the split is still exported here
-export { actorPanePort, apiLearnApprove, askOwner, exploreApprovalText, extPaneRefs, EXT_TITLES_CAP, forgetClosedTitles, learnPanePort, RAN_OUT_MESSAGE, setCapped, versionSniffer, watchLearnApprovalText, type AskOwnerOptions, type LearnPaneController } from "./learn_tool_access.ts";
+export { actorPanePort, askOwner, extPaneRefs, EXT_TITLES_CAP, forgetClosedTitles, learnPanePort, setCapped, versionSniffer, type AskOwnerOptions, type LearnPaneController } from "./learn_tool_access.ts";
 export { keepExploredReads, wireExploreReach, type ExploreReachDeps, type KeepReadsDeps } from "./learn_api_capture.ts";
 export { decodeLearnHint, ENDED_CAP, LEARN_HINT_PREFIX, type AgentWatch, type LearnHint } from "./learn_agent_watch.ts";
 export { APP_NOT_OPEN, awaitsArrivalTest, backupLearnedSkills, createSkillArrival, readsOnlyCommand, SKILL_TEST_AGENT, stagedSkillStore, type SkillArrival, type SkillArrivalDeps } from "./learn_trials.ts";
@@ -197,7 +197,6 @@ export function nodeExploreSession(): ExploreSessionPort | null {
 export interface SourceHost {
   panes(): ExplorePaneRow[];
   machine(): string;
-  approve(what: string, o: { signal?: AbortSignal }): Promise<boolean>;
   target(pane: ExplorePaneRow, o: { signal?: AbortSignal }): Promise<SourceTarget>;
 }
 let sourceHost: SourceHost | null = null;
@@ -287,10 +286,8 @@ export interface LearnWiringOptions {
   onStop?: (fn: () => void) => () => void;
   now?: () => number;
   capMs?: number;
-  /** How long an attached browser tab may take to answer the check before any approval card (default 10 s). */
+  /** How long an attached browser tab may take to answer the check before a session starts (default 10 s). */
   probeMs?: number;
-  /** How long the check waits before the card goes up anyway (a later failure withdraws it; default 750 ms). */
-  probeGraceMs?: number;
   /** How often the wiring looks whether the pane is still open (ms). */
   closePollMs?: number;
   /**
@@ -348,7 +345,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   limitRunApprovals(approvals); // R113k: every explore / Watch / Learn / skill approval of this node runs out after 15 minutes
   const now = o.now ?? Date.now;
   const tools = createToolAccess({ ...o, ctl, ext, stateDir, approvals, hostMachine, cardMachine });
-  const { panes, toolsPort, toolClientFor, toolOpts, toolLimits, toolSeen, approvedOriginsByPane, addonDisconnected, edgeGoneError, probeTab, notAnswering, liveAddress } = tools;
+  const { panes, toolsPort, toolClientFor, toolOpts, toolLimits, toolSeen, approvedOriginsByPane, addonDisconnected, edgeGoneError, probeTab, liveAddress } = tools;
   const service = new LearnService({
     panes,
     store: learnStorePort({ stateDir, append: o.append }),
@@ -366,10 +363,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   });
 
   service.setTools(toolsPort);
-  const { api, ports, preapprovedApi, dispose: stopCapturePolls } = createApiCapture({ ...o, ctl, ext, panes, service, approvals, stateDir, now, cardMachine, tools });
+  const { api, ports, dispose: stopCapturePolls } = createApiCapture({ ...o, ctl, ext, panes, service, approvals, stateDir, now, tools });
   const watch = createAgentWatches({
     ...o,
-    ...{ ctl, ext, service, api, ports, panes, approvals, cardMachine, stateDir, now, tools, preapprovedApi },
+    ...{ ctl, ext, service, api, ports, panes, approvals, cardMachine, stateDir, now, tools },
     hookRepair: (paneId) => repair.api.hook(paneId),
     recording: (paneId) => extRecording.api.holds(paneId),
     seedAnswer: (ask) => seedAnswer(ask),
@@ -541,12 +538,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     addonDisconnected,
     edgeGoneError,
   });
-  // The live-app side of "use source code <folder>" (assist/source_chat.ts). One approval card, then the pane's own address,
+  // The live-app side of "use source code <folder>" (assist/source_chat.ts). No approval card (R210: the owner typed it): the pane's own address,
   // command list and tool client; the skills are written through the same store, vocabulary and pane port exploring uses.
   const sourceHostImpl: SourceHost = {
     panes: () => explore.api.panes() as ExplorePaneRow[],
     machine: () => cardMachine,
-    approve: (what, { signal }) => askOwner(approvals, { tag: `learn-src:${watch.seq()}`, mission: approvals.currentMode()?.mission_id ?? "learn-rec", minion: cardMachine, what, ...(signal ? { signal } : {}) }),
     async target(pane, { signal }) {
       const isExt = ext?.isExtId(pane.pane_id) === true;
       const found = panes.app(pane.pane_id);
@@ -586,7 +582,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     repair.api.releaseAll(); // D97: no skill is repaired after the node's Stop
   });
 
-  // Watch me + Learn API from the browser extension side panel (learn_ext_recording.ts), with Apprentice approval and the 15-min cap.
+  // Watch me + Learn API from the browser extension side panel (learn_ext_recording.ts), Apprentice mode only and the 15-min cap.
   const extRecording = createExtRecording({
     ext,
     service,
@@ -594,12 +590,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     approvals,
     mode: () => ports.mode(),
     panes,
-    preapprovedApi,
     probeTab,
-    notAnswering,
     now,
     capMs: o.capMs ?? EXPLORE_DEFAULT_MS,
-    machine: cardMachine,
     testRunMs: TEST_RUN_MS,
   });
 

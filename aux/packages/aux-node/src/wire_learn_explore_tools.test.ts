@@ -13,7 +13,6 @@ import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 import { createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 
-const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 // like a real app's tools: no defaults; an area is an object whose own words give an instance; one tool needs an id only another tool's answer holds;
 // one wants "exactly one of" its optional inputs
@@ -119,10 +118,7 @@ test("D108h: exploring saves one tool-backed skill per read tool, never calls a 
   const w = createLearnWiring({ controller: fakePane(app.origin), downloadWaitMs: 5, stateDir, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "testbox", closePollMs: 50 })!;
   const port = nodeExploreSession()!;
   try {
-    const startP = port.start({ pane_id: "p1", minutes: 10, agent: "coder" });
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
-    const st = await startP;
+    const st = await port.start({ pane_id: "p1", minutes: 10, agent: "coder" });
     await port.sweep!(st.session_id, 15_000);
 
     const all = await w.service.listWithData();

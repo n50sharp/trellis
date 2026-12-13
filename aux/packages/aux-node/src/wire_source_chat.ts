@@ -1,8 +1,8 @@
 // The node's side of "use source code <folder>" in Agent Chat. One file for the overlord (wire_ui_overlord.ts)
 // and a minion (wire_ui_minion.ts): the chat words, the chat flow of mission/src/assist/source_chat.ts built on this node's learn wiring
-// (wire_learn.ts nodeSourceHost: apps open here, the ONE approval card, the live-app side), and the review card on the SAME two routes
+// (wire_learn.ts nodeSourceHost: apps open here and the live-app side; no approval card since R210), and the review card on the SAME two routes
 // as the Learn API card. Reused: assist/learn_review.ts handleLearnReviewHttp (the routes and their error shape), the explore wiring
-// pattern of wire_ui_*.ts (Kheira matches the words in code and asks once before anything runs).
+// pattern of wire_ui_*.ts (Kheira matches the words in code; the owner typed them, so nothing more is asked).
 // SRC-5: audit (ledger source_* events) and say (progress lines) are passed on to the chat flow and the review cards; without a say sink the
 // lines are put in front of the answer. Reused: nothing new (Hermes and pi have no chat-flow ledger; the sinks are the same as explore_chat deps).
 // Design: docs/design/2026-12-06-r134-use-source-code.md (sections 2 and 5).
@@ -125,12 +125,11 @@ export function createNodeSourceChat(d: NodeSourceChatDeps): NodeSourceChat {
         panes: () => host.panes(),
         machine: host.machine(),
         target: (pane, o) => host.target(pane, o),
-        approve: (card, o) => host.approve(card.text, o),
         reviews,
         say,
         audit,
         ...(d.draft ? { draft: d.draft } : {}),
-      })({ text, session_id: i.session_id, ...(i.agent ? { agent: i.agent } : {}), ...(i.signal ? { signal: i.signal } : {}) });
+      })({ text, session_id: i.session_id, ...(i.signal ? { signal: i.signal } : {}) });
       return answer !== null && lines.length > 0 ? `${lines.join("\n")}\n\n${answer}` : answer;
     },
     close() {

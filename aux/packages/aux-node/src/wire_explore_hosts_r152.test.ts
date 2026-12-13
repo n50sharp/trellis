@@ -1,7 +1,7 @@
 // R152 (second half; Ryzen 7 Dec, God's Eye View): the owner approved the one explore card and then got one more card per public data host the
 // app itself loads from ("Allow reading public data from terrain... while exploring ...?", then another for the geocoder). The owner has
-// complained about repeated cards before. Now the one explore card covers the public data the app itself loads (and says so), the hosts that were
-// allowed are remembered per app, and a card is still asked for anything that is not plain public reading: a host that is not a public address, or
+// complained about repeated cards before. Now the owner's explore request covers the public data the app itself loads (since R210 the
+// request itself asks no card), the hosts that were allowed are remembered per app, and a card is still asked for anything that is not plain public reading: a host that is not a public address, or
 // anything that would send or change data.
 // Through the real wiring (createLearnWiring + nodeExploreSession, real net capture on a fake page) and the approver on its own.
 import assert from "node:assert/strict";
@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { setHostResolver } from "./explore_hosts.ts";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
-import { createLearnWiring, exploreApprovalText, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
+import { createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 
 // no real DNS in tests: the .test names point to a public address, 192.168.* is an address itself
 setHostResolver(async (h) => (h.endsWith(".test") ? ["93.184.216.34"] : undefined));
@@ -115,12 +115,10 @@ async function explore(stateDir: string, feeds: string[], answer: "approve" | "d
   }
 }
 
-test("R152: an explore that touches two public data hosts asks ONE card (the explore card), and the data is still captured", async () => {
+test("R152: an explore that touches two public data hosts asks no card (R210: not even an explore card), and the data is still captured", async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "r152-hosts-"));
   const r = await explore(stateDir, ["https://terrain.maps-a.test/tiles.json", "https://photon.geo-b.test/api?q=oslo"]);
-  assert.equal(r.cards.length, 1, `cards asked: ${JSON.stringify(r.cards)}`);
-  assert.match(r.cards[0]!, /^Explore /);
-  assert.match(r.cards[0]!, /public data the app itself loads/, "the one card says that it covers the app's own public data");
+  assert.equal(r.cards.length, 0, `cards asked: ${JSON.stringify(r.cards)}`);
   assert.ok(r.captured >= 2, `both outside feeds are still captured (${r.captured} calls)`);
   // the hosts that were allowed are remembered for this app
   const files = fs.readdirSync(path.join(stateDir, "learn-hosts"));
@@ -133,17 +131,12 @@ test("R152: an explore that touches two public data hosts asks ONE card (the exp
 test("R152: a host that is not a public address still asks, once, and the owner's yes is remembered for the next run of the app", async () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "r152-hosts-"));
   const first = await explore(stateDir, ["https://terrain.maps-a.test/tiles.json", "http://192.168.1.20:8080/status.json"]);
-  assert.equal(first.cards.length, 2, `cards asked: ${JSON.stringify(first.cards)}`);
-  assert.match(first.cards[1]!, /192\.168\.1\.20/);
-  assert.match(first.cards[1]!, /not a public address/);
+  assert.equal(first.cards.length, 1, `cards asked: ${JSON.stringify(first.cards)}`);
+  assert.match(first.cards[0]!, /192\.168\.1\.20/);
+  assert.match(first.cards[0]!, /not a public address/);
   assert.ok(first.captured >= 2);
   const next = await explore(stateDir, ["https://terrain.maps-a.test/tiles.json", "http://192.168.1.20:8080/status.json"]);
-  assert.equal(next.cards.length, 1, `the next run asks only the explore card: ${JSON.stringify(next.cards)}`);
+  assert.equal(next.cards.length, 0, `the next run asks no card: ${JSON.stringify(next.cards)}`);
   assert.ok(next.captured >= 2);
 });
 
-test("R152: the explore card says that it covers public data the app itself loads, and still that it never sends or changes anything", () => {
-  const t = exploreApprovalText("God's Eye View", "Ryzen", 8);
-  assert.match(t, /public data the app itself loads/);
-  assert.match(t, /never saves, sends, buys or deletes anything/);
-});

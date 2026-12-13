@@ -39,10 +39,7 @@ function setup(names: string[]) {
   const w = createLearnWiring({ controller: null, browserExt: ext.service as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
   assert.ok(w);
   const watched = async (name: string, clicked: string): Promise<Record<string, unknown>> => {
-    const rec = ext.handler<Handler>().startRec("x-11", name, "Inbox");
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
-    await rec;
+    await ext.handler<Handler>().startRec("x-11", name, "Inbox");
     ext.emitEvent({ type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: clicked } });
     await tick(20);
     return ext.handler<Handler>().stopRec("x-11", true);
@@ -158,10 +155,7 @@ test("D96: through the real add-on service, a skill saved on an attached tab is 
   const w = createLearnWiring({ controller: null, browserExt: ext, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
   try {
     const h = ext.learnHandler()!;
-    const rec = h.startRec(paneId, "Open compose", "Inbox");
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
-    await rec;
+    await h.startRec(paneId, "Open compose", "Inbox");
     hello({ type: "learn_rec_event", tab_id: 7, event: { type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: "Compose" } } });
     await tick(20);
     const res = (await h.stopRec(paneId, true)) as { skill?: { test?: { status: string }; test_words?: string } };

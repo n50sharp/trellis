@@ -1,8 +1,8 @@
 // "use source code <folder>" in Agent Chat.
 // Design: docs/design/2026-12-06-r134-use-source-code.md (sections 2 and 5, card 7 of section 7).
 //   - matchSource: the small matcher, in code (the model is not trusted to start it), beside matchExplore.
-//   - createSourceChat: which app (the pane the owner looks at / the only one / ask) -> check the folder -> ONE approval card with the
-//     plain numbers -> only after yes: look at the live app, read the code (learn/source/extract.ts), make and test the skills
+//   - createSourceChat: which app (the pane the owner looks at / the only one / ask) -> check the folder -> no approval card (the owner
+//     typed it, R210) -> look at the live app, read the code (learn/source/extract.ts), make and test the skills
 //     (learn/source/make.ts draftSourceSkills) with progress lines -> ONE review card.
 //   - createSourceReviews: the review card. It has the SAME shape as the Learn API card (LearnReview / LearnReviewMessage /
 //     LearnReviews of assist/learn_review.ts), so the page's Keep / Drop / Rename / Save buttons and its HTTP route draw and drive it
@@ -87,17 +87,6 @@ export interface SourceTarget {
   make: SourceMakeDeps;
 }
 
-export interface SourceApprovalCard {
-  /** The owner's question, in plain words (shown on the approval card). */
-  text: string;
-  app: string;
-  folder: string;
-  files: number;
-  bytes: number;
-  /** The app's address, host only. */
-  site?: string;
-}
-
 export type SourceAuditKind = "source_started" | "source_facts" | "source_tested" | "source_saved";
 
 export interface SourceChatDeps {
@@ -105,10 +94,8 @@ export interface SourceChatDeps {
   panes(): ExplorePaneRow[] | Promise<ExplorePaneRow[]>;
   /** This machine's name (kept on each skill as made_on). */
   machine: string;
-  /** Looks at the live app of that pane. Called only AFTER the owner approved. */
+  /** Looks at the live app of that pane. Called only after the folder was checked. */
   target(pane: ExplorePaneRow, o: { signal?: AbortSignal }): Promise<SourceTarget>;
-  /** The ONE approval card. Resolves true on Approve, false on Decline (an E_DENIED error means the same). */
-  approve(card: SourceApprovalCard, o: { signal?: AbortSignal; agent?: string }): Promise<boolean>;
   /** The review card service (the same shape as the Learn API review card). */
   reviews: SourceReviews;
   /** A short progress line in the chat. */
@@ -144,16 +131,6 @@ export type SourceReviews = LearnReviews & {
 // ---- plain words ------------------------------------------------------------------------------------------------------------------
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
-
-function sizeWords(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
-/** The approval question: the numbers are real (the folder was measured), and what Kheira will and will not do. */
-export function sourceApprovalText(c: Omit<SourceApprovalCard, "text">): string {
-  return `Read the code of ${c.app} in ${c.folder} (${plural(c.files, "file")}, ${sizeWords(c.bytes)} after skipping build and library folders) to make skills for the app${c.site ? ` at ${c.site}` : ""}? Kheira only reads files; it runs nothing from the code, never opens .env or key files, and tests each skill against the running app. About 3-6 minutes.`;
-}
 
 interface Counts {
   works: number;
@@ -364,17 +341,6 @@ export function createSourceReviews(deps: SourceReviewsDeps = {}): SourceReviews
 
 // ---- the chat side ----------------------------------------------------------------------------------------------------------------
 
-function siteOf(pane: ExplorePaneRow): string | undefined {
-  for (const u of [pane.url, pane.app]) {
-    try {
-      if (u) return new URL(u).host || undefined;
-    } catch {
-      // not an address
-    }
-  }
-  return undefined;
-}
-
 const nameOf = (r: ExplorePaneRow): string => (r.title?.trim() || r.app || r.pane_id).slice(0, 60);
 
 /** Which open app the code is for. The same choice exploring makes; only the words to the owner are for code. */
@@ -388,9 +354,9 @@ function chooseApp(rows: readonly ExplorePaneRow[], ask: string, canvasPane?: st
 
 /**
  * The chat side of "use source code". Returns null when the message is not that request (the caller runs its normal turn), else the
- * plain line to show the owner. Nothing from the live app is touched, and no skill is made, before the owner approves.
+ * plain line to show the owner. Nothing from the live app is touched before the folder was checked.
  */
-export function createSourceChat(deps: SourceChatDeps): (i: { text: string; session_id: string; canvasPane?: string; addonPane?: string; agent?: string; signal?: AbortSignal }) => Promise<string | null> {
+export function createSourceChat(deps: SourceChatDeps): (i: { text: string; session_id: string; canvasPane?: string; addonPane?: string; signal?: AbortSignal }) => Promise<string | null> {
   const say = (session: string, line: string): void => {
     try {
       deps.say?.(session, line);
@@ -426,22 +392,10 @@ export function createSourceChat(deps: SourceChatDeps): (i: { text: string; sess
     }
     if (intake.files.length === 0) return `I found no code files in ${want.path} (after skipping build and library folders), so there is nothing to read. Nothing was saved.`;
 
-    // the ONE approval card, before anything else: denied or failed -> a plain line and nothing more
-    const site = siteOf(picked.pane);
-    const parts = { app: name, folder: want.path, files: intake.stats.totalFiles || intake.files.length, bytes: intake.stats.totalBytes || intake.files.reduce((n, f) => n + f.bytes, 0), ...(site ? { site } : {}) };
-    let yes: boolean;
-    try {
-      yes = await deps.approve({ ...parts, text: sourceApprovalText(parts) }, { ...(i.signal ? { signal: i.signal } : {}), ...(i.agent ? { agent: i.agent } : {}) });
-    } catch (e) {
-      if ((e as { code?: unknown } | null)?.code !== "E_DENIED") return `I could not ask you about reading the code of ${name}: ${(e as Error)?.message ?? String(e)}. I read nothing and nothing was saved.`;
-      yes = false;
-    }
-    if (!yes) return `You did not approve reading the code of ${name}, so I read nothing more and nothing was saved.`;
+    // no approval card (R210: the owner typed it): the live app, then the code
     if (i.signal?.aborted) return stopped();
-
-    // only now: the live app, then the code
     say(i.session_id, "Reading the code...");
-    audit("source_started", { files: parts.files, bytes: parts.bytes });
+    audit("source_started", { files: intake.stats.totalFiles || intake.files.length, bytes: intake.stats.totalBytes || intake.files.reduce((n, f) => n + f.bytes, 0) });
     let target: SourceTarget;
     try {
       target = await deps.target(picked.pane, { ...(i.signal ? { signal: i.signal } : {}) });

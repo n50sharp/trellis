@@ -1071,14 +1071,14 @@ test("D101: an answer still being written when New chat is pressed does not land
   }
 });
 
-// ---- D78 (Kheira v1.0.3): "explore" typed in the minion page chat or the add-on's side panel is run by Kheira (one approval, the
+// ---- D78 (Kheira v1.0.3): "explore" typed in the minion page chat or the add-on's side panel is run by Kheira (no approval card since R210, the
 // app the owner sees); the add-on's tab context is kept for the chat without changing the body the page route reads. ----
 
 const TAB: ExplorePaneRow = { pane_id: "x-7-abcdef", app: "127.0.0.1", title: "God's Eye View", url: "http://127.0.0.1:42003/", owner_opened: true, in_canvas: false, via_addon: true };
 const CANVAS: ExplorePaneRow = { pane_id: "p1", app: "http://box", title: "Mission Control", owner_opened: true, in_canvas: true };
 const CTX: AddonMessageContext = { active_tab: { tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }, attached_tabs: [{ tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }] };
 
-function exploreRig(o: { deny?: boolean; explore?: boolean; fast?: boolean } = {}) {
+function exploreRig(o: { fail?: boolean; explore?: boolean; fast?: boolean } = {}) {
   const log: string[] = [];
   const starts: Array<{ pane_id: string; agent?: string }> = [];
   let active = false;
@@ -1088,7 +1088,7 @@ function exploreRig(o: { deny?: boolean; explore?: boolean; fast?: boolean } = {
     async start(p) {
       log.push("start");
       starts.push({ pane_id: p.pane_id, ...(p.agent ? { agent: p.agent } : {}) });
-      if (o.deny) throw Object.assign(new Error("no"), { code: "E_DENIED" });
+      if (o.fail) throw Object.assign(new Error("your browser tab with God's Eye View is not answering"), { code: "E_UNAVAILABLE" });
       active = true;
       return { session_id: "lr-1", pane_id: p.pane_id, app: "God's Eye View", ends_at: new Date(Date.now() + 600_000).toISOString(), minutes: p.minutes };
     },
@@ -1159,10 +1159,10 @@ test("D78 minion chat: an explore sentence starts ONE session on the add-on tab 
   assert.equal(c.ends, r.prompts.length);
 });
 
-test("D78 minion chat: a denied start is a plain line and no turn", async () => {
-  const r = exploreRig({ deny: true });
+test("D78 minion chat: a start that fails is a plain line and no turn", async () => {
+  const r = exploreRig({ fail: true });
   const out = await r.chat.ask(ASK);
-  assert.match(out, /did not approve/i);
+  assert.match(out, /could not start exploring God's Eye View: your browser tab with God's Eye View is not answering/);
   assert.deepEqual(r.log, ["start"]);
   assert.equal(r.prompts.length, 0);
 });

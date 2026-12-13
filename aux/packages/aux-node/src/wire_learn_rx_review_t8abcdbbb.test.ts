@@ -1,12 +1,11 @@
 // Review t_8abcdbbb (independent reviewer) repro, turned around by card t_13f3b8df (v1.0.12 item 3): Learn API / Watch-Learn on Ryzen's
-// attached add-on tab, wired as on the node. A tab that answers nothing costs no approval card and says why; a live tab records the owner's steps.
+// attached add-on tab, wired as on the node. A tab that answers nothing says why; a live tab records the owner's steps. No approval card either way (R210).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
-import { runApprovalMessage } from "../../mission/src/assist/approvals.ts";
 import { fakeExt as createFakeExt } from "./testutil.ts";
 import { createLearnWiring } from "./wire_learn.ts";
 
@@ -37,10 +36,6 @@ function rig(o: { dead: boolean }) {
   return { w, approvals, h: () => ext.handler<Handler>(), seen: ext.seen };
 }
 
-const waitPending = async (approvals: ReturnType<typeof createRunApprovals>, n: number) => {
-  for (let i = 0; i < 200 && approvals.pending().length < n; i++) await new Promise((r) => setTimeout(r, 5));
-};
-
 test("dead add-on tab: 'Record this app's data calls' asks NO card, says plainly why, and a retry asks none either", async () => {
   const r = rig({ dead: true });
   try {
@@ -69,15 +64,10 @@ test("dead add-on tab: the add-on Watch/Learn (startRec) asks no card and says t
   }
 });
 
-test("live add-on tab through the add-on route: one 'Watch your steps' card, and the owner's clicks on the tab are listened to", async () => {
+test("live add-on tab through the add-on route: no card (R210), and the owner's clicks on the tab are listened to", async () => {
   const r = rig({ dead: false });
   try {
-    const p = r.h().startRec("x-225253142-a43f73", "Learned task", "God's Eye View");
-    await waitPending(r.approvals, 1);
-    const card = r.approvals.pending()[0]!;
-    assert.match(card.what, /^Watch your steps and record/);
-    r.approvals.decide(card.id, "approve", "owner");
-    await p;
+    await r.h().startRec("x-225253142-a43f73", "Learned task", "God's Eye View");
     assert.equal(r.seen.watchStart, 1);
     assert.equal(r.approvals.pending().length, 0);
   } finally {

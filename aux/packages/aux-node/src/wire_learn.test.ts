@@ -9,10 +9,9 @@ import http from "node:http";
 import net from "node:net";
 import { NEEDS_APPRENTICE_MESSAGE } from "../../mission/src/learn/apilearn.ts";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
-import { runApprovalKind, runApprovalMessage, limitRunApprovals } from "../../mission/src/assist/approvals.ts";
 import { startPaneSocket, type PaneRpcController } from "./panes.ts";
 import { startServices } from "./wire_services.ts";
-import { agentLearn, askOwner, createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController, nodeStepPort, toSkillRunResult, nodeLearnAbilities, setCapped, forgetClosedTitles, EXT_TITLES_CAP, ENDED_CAP, RAN_OUT_MESSAGE, apiLearnApprove, decodeLearnHint, nodeLearnSkillCard } from "./wire_learn.ts";
+import { agentLearn, askOwner, createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController, nodeStepPort, toSkillRunResult, nodeLearnAbilities, setCapped, forgetClosedTitles, EXT_TITLES_CAP, ENDED_CAP, decodeLearnHint, nodeLearnSkillCard } from "./wire_learn.ts";
 import { originOf, sameOrigin } from "./origin.ts";
 import { PaneController } from "../../pane/src/index.ts";
 import { RefStore, linkTarget, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
@@ -25,6 +24,10 @@ import vm from "node:vm";
 import type { SiteCookie } from "../../mission/src/learn/site_state.ts";
 import type { MissionLedgerEvent, MissionsCorePort } from "./missions.ts";
 import { exploreClosing, createExploreChat, type ExplorePaneRow } from "../../mission/src/assist/explore_chat.ts";
+import { MODES } from "../../mission/src/trust/modes.ts";
+import { ACTION_RISK, classifyAction } from "../../pane/src/driver/safety.ts";
+import { createMinionChat } from "./wire_ui_minion.ts";
+import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { extActWrapFor, type ExtActCall } from "./browser_ext.ts";
 import { Registry } from "../../tools/src/registry.ts";
 import { appLearnTools, type AppLearnHost } from "../../tools/src/app_learn.ts";
@@ -259,24 +262,15 @@ function apiSetup(o: { mode?: string | undefined; blob?: Array<{ bytes: Uint8Arr
   return { state, ledger, pane, approvals, w, stop: () => stopHook?.(), setMode: (m: string) => void (mode = m) };
 }
 
-const decide = async (approvals: ReturnType<typeof createRunApprovals>, d: "approve" | "deny"): Promise<string> => {
-  for (let i = 0; i < 50 && approvals.pending().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
-  const p = approvals.pending()[0]!;
-  assert.ok(approvals.decide(p.id, d, "owner"));
-  return p.what;
-};
-
-test("Learn API: refused outside Apprentice (no card, no capture); in Apprentice one card, 3 XHR captured, assets dropped, Stop ends it", async () => {
+test("Learn API: refused outside Apprentice (no card, no capture); in Apprentice no card either (R210), 3 XHR captured, assets dropped, Stop ends it", async () => {
   const t = apiSetup({ mode: "operator" });
   await assert.rejects(t.w.api.start({ pane_id: "p1" }), (e: { code?: string; message?: string }) => e.code === "E_NEEDS_APPRENTICE" && /Apprentice mode/.test(e.message ?? ""));
   assert.equal(t.approvals.pending().length, 0);
   assert.ok(!t.pane.sent.includes("Network.enable"));
 
   t.setMode("advisor");
-  const starting = t.w.api.start({ pane_id: "p1" });
-  const what = await decide(t.approvals, "approve");
-  assert.equal(what, "Record this app's data calls on World map, effibit01, for up to 15 minutes. Records the request addresses, their shape and sample answers, with secrets removed. Stop any time.");
-  const s = await starting;
+  const s = await t.w.api.start({ pane_id: "p1" });
+  assert.deepEqual(t.approvals.list(), [], "no approval card (R210)");
   assert.equal(s.state, "learning");
   assert.ok(t.pane.sent.includes("Network.enable"));
 
@@ -324,21 +318,12 @@ test("Learn API: refused outside Apprentice (no card, no capture); in Apprentice
   t.w.close();
 });
 
-test("Learn API: a denied card records nothing; the node Stop and a closed pane end a session; calls link to Watch-me steps", async () => {
-  const d = apiSetup();
-  const denied = d.w.api.start({ pane_id: "p1" });
-  await decide(d.approvals, "deny");
-  await assert.rejects(denied, (e: { code?: string }) => e.code === "E_DENIED");
-  assert.ok(!d.pane.sent.includes("Network.enable"));
-  assert.equal(d.ledger.length, 0);
-
+test("Learn API: the node Stop and a closed pane end a session; calls link to Watch-me steps", async () => {
   const t = apiSetup();
   // Watch me (R72) is recording on the same pane; its click is step 0
   const watch = await t.w.service.start({ name: "show cloud layer", pane_id: "p1" });
   await new Promise((r) => setTimeout(r, 5));
-  const starting = t.w.api.start({ pane_id: "p1" });
-  await decide(t.approvals, "approve");
-  await starting;
+  await t.w.api.start({ pane_id: "p1" });
   await new Promise((r) => setTimeout(r, 5));
   await t.w.service.events(watch.id, [{ type: "down", x: 50, y: 35, button: "left", clicks: 1 }]);
   await new Promise((r) => setTimeout(r, 5));
@@ -357,14 +342,12 @@ test("Learn API: a denied card records nothing; the node Stop and a closed pane 
   await t.w.service.stop(watch.id, false);
 
   const c = apiSetup();
-  const go = c.w.api.start({ pane_id: "p1" });
-  await decide(c.approvals, "approve");
-  await go;
+  await c.w.api.start({ pane_id: "p1" });
   c.pane.close();
   await new Promise((r) => setTimeout(r, 120));
   assert.equal(c.w.api.status().learning, false);
   assert.equal(c.ledger.find((e) => e.kind === "learn_api_stopped")!.payload["reason"], "pane_closed");
-  for (const x of [d, t, c]) x.w.close();
+  for (const x of [t, c]) x.w.close();
 });
 
 test("Learn API over HTTP: 403 with the plain answer outside Apprentice; start / status / stop in Apprentice", async () => {
@@ -390,9 +373,7 @@ test("Learn API over HTTP: 403 with the plain answer outside Apprentice; start /
     assert.equal(no.json.error.message, NEEDS_APPRENTICE_MESSAGE);
 
     t.setMode("advisor");
-    const pending = call("POST", "/mission/api/learn/api/start", { pane_id: "p1" });
-    await decide(t.approvals, "approve");
-    const ok = await pending;
+    const ok = await call("POST", "/mission/api/learn/api/start", { pane_id: "p1" });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.session.state, "learning");
     assert.equal((await call("GET", "/mission/api/learn/api/status")).json.learning, true);
@@ -407,13 +388,10 @@ test("Learn API over HTTP: 403 with the plain answer outside Apprentice; start /
   }
 });
 
-test("Learn API: the raw capture goes to the blob store (ref in the ledger), the card names this machine; a refusing blob store falls back to a file", async () => {
+test("Learn API: the raw capture goes to the blob store (ref in the ledger); a refusing blob store falls back to a file", async () => {
   const blob: Array<{ bytes: Uint8Array; contentType: string }> = [];
   const t = apiSetup({ blob });
-  const go = t.w.api.start({ pane_id: "p1" });
-  const what = await decide(t.approvals, "approve");
-  assert.match(what, /on World map, effibit01, for up to 15 minutes/);
-  await go;
+  await t.w.api.start({ pane_id: "p1" });
   t.pane.request({ type: "XHR", url: "http://maps.test:8080/api/layers", headers: { Authorization: "Bearer s3cret-token" }, body: JSON.stringify({ layers: [] }) });
   await settle();
   const out = await t.w.api.stop();
@@ -427,9 +405,7 @@ test("Learn API: the raw capture goes to the blob store (ref in the ledger), the
 
   const f = apiSetup();
   const failing = createLearnWiring({ controller: f.pane.ctl, stateDir: f.state, append: async () => {}, approvals: f.approvals, mode: () => "advisor", blobPut: async () => { throw new Error("too big"); }, settleMs: 0 })!;
-  const run = failing.api.start({ pane_id: "p1" });
-  await decide(f.approvals, "approve");
-  await run;
+  await failing.api.start({ pane_id: "p1" });
   const res = await failing.api.stop();
   assert.match(res.capture!.ref, /^file:learn-api\//);
   failing.close();
@@ -445,10 +421,9 @@ test("Learn API for an agent (app_learn): refused outside Apprentice, its own pa
   await assert.rejects(agentLearn({ action: "start", agent_id: "coder" }), (e: { code?: string }) => e.code === "E_BAD_REQUEST");
   assert.equal(t.approvals.pending().length, 0);
 
-  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" });
-  await decide(t.approvals, "approve");
-  const s = (await go) as { state: string; pane_id: string };
+  const s = (await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" })) as { state: string; pane_id: string };
   assert.equal(s.state, "learning");
+  assert.deepEqual(t.approvals.list(), [], "no approval card (R210)");
   t.pane.request({ type: "XHR", url: "http://maps.test:8080/api/layers", body: "{\"layers\":[]}" });
   await settle();
   const st = (await agentLearn({ action: "status", agent_id: "coder", pane_id: "*" })) as { learning: boolean; sessions: Array<{ calls: number }> };
@@ -494,9 +469,8 @@ test("Learn API on the pane socket: pane.act {kind:'app_learn'} reaches the lear
     const bad = await paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "p1", request: { kind: "app_learn", action: "dance" } });
     assert.equal(bad.error.data.code, "E_BAD_REQUEST");
     t.setMode("advisor");
-    const pending = paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "p1", request: { kind: "app_learn", action: "start" } });
-    await decide(t.approvals, "approve");
-    assert.equal((await pending).result.state, "learning");
+    const started = await paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "p1", request: { kind: "app_learn", action: "start" } });
+    assert.equal(started.result.state, "learning");
     const st = await paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "app_learn", action: "status" } });
     assert.equal(st.result.learning, true);
     const stop = await paneRpc(sock, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "app_learn", action: "stop" } });
@@ -508,7 +482,7 @@ test("Learn API on the pane socket: pane.act {kind:'app_learn'} reaches the lear
   }
 });
 
-test("startServices binds the Learn API: capture in the core blob store, ledger events, machine name on the card, the node's Stop ends the session", async () => {
+test("startServices binds the Learn API: capture in the core blob store, ledger events, no approval card, the node's Stop ends the session", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-svc-"));
   const pane = xhrPane();
   const { runApprovals } = await import("../../mission/src/trust/run_approvals.ts");
@@ -535,10 +509,8 @@ test("startServices binds the Learn API: capture in the core blob store, ledger 
     connectTurns: () => createAuxTurns({ call: async () => ({}), onNotification: () => {} } as never),
   });
   try {
-    const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" });
-    const what = await decide(runApprovals, "approve");
-    assert.match(what, /on World map, effibit01, for up to 15 minutes/);
-    assert.equal(((await go) as { state: string }).state, "learning");
+    assert.equal(((await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" })) as { state: string }).state, "learning");
+    assert.equal(runApprovals.pending().filter((a) => a.task_id.startsWith("learn-api:")).length, 0, "no approval card (R210)");
     pane.request({ type: "XHR", url: "http://maps.test:8080/api/layers", body: "{\"layers\":[]}" });
     await settle();
     stopped = true; // the node's / fleet's Stop (core stop.status)
@@ -639,7 +611,7 @@ test("D41: run_skill reaches the learn service through the pane actor: an agent 
   assert.equal(unknown.error?.code, "E_NOT_FOUND");
 });
 
-test("R106: Watch/Learn on a browser_ext tab asks for ONE approval, not two, and approve/deny applies to both rec and api", async () => {
+test("R106: Watch/Learn on a browser_ext tab starts both rec and api with no approval card (R210), and a later Learn API alone starts too", async () => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-r106-"));
   const approvals = createRunApprovals();
   type Handler = {
@@ -668,39 +640,14 @@ test("R106: Watch/Learn on a browser_ext tab asks for ONE approval, not two, and
   const h = ext.handler<Handler>();
   assert.ok(h, "setLearnHandler was called");
 
-  const waitForPending = async () => {
-    for (let i = 0; i < 50 && approvals.pending().length === 0; i++) {
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    await new Promise((r) => setTimeout(r, 10));
-  };
-
   try {
-    // 1. Concurrent startRec + startApi -> exactly ONE pending approval -> approve starts both
-    const recP = h.startRec("x-11", "Check inbox", "Inbox");
-    const apiP = h.startApi("x-11", "Inbox");
-    await waitForPending();
-
-    const pending1 = approvals.pending();
-    assert.equal(pending1.length, 1, "exactly one pending approval");
-    const st1 = (await h.status("x-11")) as {
-      rec: { recording: boolean };
-      api: { learning: boolean };
-      approvals: Array<{ id: string; what: string }>;
-    };
-    assert.equal(st1.approvals.length, 1, "status shows exactly one pending approval");
-    const ap1 = pending1[0]!;
-    assert.match(ap1.what, /Watch your steps and record this app's data calls on Inbox, ryzen, for up to 15 minutes/);
-    assert.ok(ap1.task_id.startsWith("learn-rec:x-11:"), `expected task_id to start with learn-rec:x-11:, got ${ap1.task_id}`);
-    assert.equal(runApprovalKind(ap1.task_id), "learn_api");
-    assert.ok(runApprovalMessage(ap1).text.includes("15 minutes")); // R113k: the old text said it waits until you answer, with no limit
-
-    assert.equal(h.decideApproval(ap1.id, "approve"), true);
-    await Promise.all([recP, apiP]);
-
-    const stActive = (await h.status("x-11")) as { rec: { recording: boolean }; api: { learning: boolean } };
+    // 1. Concurrent startRec + startApi -> both start, with no approval card (R210: the owner pressed it)
+    await Promise.all([h.startRec("x-11", "Check inbox", "Inbox"), h.startApi("x-11", "Inbox")]);
+    assert.deepEqual(approvals.list(), [], "no approval card");
+    const stActive = (await h.status("x-11")) as { rec: { recording: boolean }; api: { learning: boolean }; approvals: unknown[] };
     assert.equal(stActive.rec.recording, true);
     assert.equal(stActive.api.learning, true);
+    assert.deepEqual(stActive.approvals, [], "status shows no approval");
 
     await h.stopRec("x-11", false);
     await h.stopApi("x-11");
@@ -708,46 +655,18 @@ test("R106: Watch/Learn on a browser_ext tab asks for ONE approval, not two, and
     assert.equal(stStopped.rec.recording, false);
     assert.equal(stStopped.api.learning, false);
 
-    // 2. Later separate startApi asks for approval AGAIN
-    const sepApiP = h.startApi("x-11", "Inbox");
-    await waitForPending();
-    const pendingSep = approvals.pending();
-    assert.equal(pendingSep.length, 1);
-    assert.match(pendingSep[0]!.what, /Record this app's data calls/);
-    assert.equal(h.decideApproval(pendingSep[0]!.id, "approve"), true);
-    await sepApiP;
+    // 2. A later separate startApi starts too, with no card
+    await h.startApi("x-11", "Inbox");
+    assert.equal(((await h.status("x-11")) as { api: { learning: boolean } }).api.learning, true);
+    assert.deepEqual(approvals.list(), []);
     await h.stopApi("x-11");
-
-    // 3. Concurrent startRec + startApi -> DENY -> rejects both with E_DENIED, neither runs
-    const recDenyP = h.startRec("x-11", "Check inbox", "Inbox");
-    const apiDenyP = h.startApi("x-11", "Inbox");
-    await waitForPending();
-    const pending2 = approvals.pending();
-    assert.equal(pending2.length, 1);
-    assert.equal(h.decideApproval(pending2[0]!.id, "deny"), true);
-
-    await assert.rejects(recDenyP, (e: { code?: string; message?: string }) => e.code === "E_DENIED" && /did not approve/i.test(e.message ?? ""));
-    await assert.rejects(apiDenyP, (e: { code?: string; message?: string }) => e.code === "E_DENIED" && /did not approve/i.test(e.message ?? ""));
-
-    const stDenied = (await h.status("x-11")) as { rec: { recording: boolean }; api: { learning: boolean } };
-    assert.equal(stDenied.rec.recording, false);
-    assert.equal(stDenied.api.learning, false);
-
-    // 4. Later separate startApi still asks for approval again
-    const sepApiAfterDenyP = h.startApi("x-11", "Inbox");
-    await waitForPending();
-    const pendingAfterDeny = approvals.pending();
-    assert.equal(pendingAfterDeny.length, 1);
-    assert.match(pendingAfterDeny[0]!.what, /Record this app's data calls/);
-    assert.equal(h.decideApproval(pendingAfterDeny[0]!.id, "deny"), true);
-    await assert.rejects(sepApiAfterDenyP, (e: { code?: string }) => e.code === "E_DENIED");
   } finally {
     w.close();
   }
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-// R108 (Kheira v1.0.1) explore-an-app: the agent starts a full Watch/Learn (steps + data calls, ONE approval) on its own pane,
+// R108 (Kheira v1.0.1) explore-an-app: the agent starts a full Watch/Learn (steps + data calls, no approval card since R210) on its own pane,
 // its own clicks and typing are recorded as steps, the exploring guard holds, skills are saved by name, the time limit saves.
 
 const hint = (h: Record<string, unknown>): string => `wl1:${JSON.stringify(h)}`;
@@ -846,17 +765,12 @@ function exploreSetup(o: { capMs?: number; noDownloadBlock?: boolean } = {}) {
   return { state, ledger, pane, approvals, w };
 }
 
-test("R108: the agent starts a full Watch/Learn with ONE approval card, its own clicks and typing are recorded as steps, and stop saves a skill by name", async () => {
+test("R108: the agent starts a full Watch/Learn with no approval card (R210), its own clicks and typing are recorded as steps, and stop saves a skill by name", async () => {
   const t = exploreSetup();
-  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 5 }) });
-  const what = await decide(t.approvals, "approve");
-  assert.match(what, /Explore Shop on effibit01/);
-  assert.match(what, /never saves, sends, buys or deletes/);
-  assert.match(what, /up to 5 minutes/);
-  const s = (await go) as { state: string; watch: { explore: boolean; ends_at: string } };
+  const s = (await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 5 }) })) as { state: string; watch: { explore: boolean; ends_at: string } };
   assert.equal(s.state, "learning"); // the data-call side runs too
   assert.equal(s.watch.explore, true);
-  assert.equal(t.approvals.pending().length, 0, "one card only");
+  assert.deepEqual(t.approvals.list(), [], "no approval card");
 
   await t.pane.actor.act({ kind: "click", ref: "e1" });
   t.pane.xhr("http://shop.test:8080/api/reports");
@@ -879,24 +793,16 @@ test("R108: the agent starts a full Watch/Learn with ONE approval card, its own 
   t.w.close();
 });
 
-test("R108 + D73: a denied card records nothing and the pane's actions are not watched; exploring works in every mode, plain Watch/Learn still needs Apprentice", async () => {
-  const t = exploreSetup();
-  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-  await decide(t.approvals, "deny");
-  await assert.rejects(go, (e: { code?: string }) => e.code === "E_DENIED");
-  assert.equal(t.pane.actor.act, t.pane.original);
-  assert.equal((await agentLearn({ action: "status", agent_id: "coder" }) as { learning: boolean }).learning, false);
-  t.w.close();
+test("R108 + D73: exploring works in every mode, plain Watch/Learn still needs Apprentice (no card either way)", async () => {
   const o = fs.mkdtempSync(path.join(os.tmpdir(), "learn-explore-"));
   const approvals = createRunApprovals();
   const w = createLearnWiring({ controller: exploringPane().ctl, stateDir: o, append: async () => {}, settleMs: 0, approvals, mode: () => "operator", machine: () => "effibit01" })!;
   // plain Watch/Learn (not exploring) keeps its Apprentice-only rule: no card
   await assert.rejects(agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({}) }), (e: { code?: string }) => e.code === "E_NEEDS_APPRENTICE");
   assert.equal(approvals.pending().length, 0);
-  // D73: exploring is allowed in operator mode: the owner asked and approves, and the guard allows only looking around
-  const go2 = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-  assert.match(await decide(approvals, "approve"), /Explore Shop on effibit01/);
-  assert.equal(((await go2) as { watch: { explore: boolean } }).watch.explore, true);
+  // D73: exploring is allowed in operator mode: the owner asked for it, and the guard allows only looking around
+  assert.equal(((await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) })) as { watch: { explore: boolean } }).watch.explore, true);
+  assert.deepEqual(approvals.list(), [], "no approval card");
   await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ save: false }) });
   w.close();
 });
@@ -905,7 +811,6 @@ test("N16b: an exploring session's hook on the pane goes with it: a refused step
   const t = exploreSetup();
   const ownSnapshot = t.pane.actor.driver.snapshot;
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-  await decide(t.approvals, "approve");
   await go;
   assert.notEqual(t.pane.actor.act, t.pane.original, "the session follows the pane's acts");
   const before = t.pane.acts.length;
@@ -926,7 +831,6 @@ test("N16b: an exploring session's hook on the pane goes with it: a refused step
 test("R108: while exploring, a Delete click, a password field and an off-site link are refused with a plain reason and never reach the page; a menu click and a search go through", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-  await decide(t.approvals, "approve");
   await go;
   const del = await t.pane.actor.act({ kind: "click", ref: "e3" });
   assert.equal(del.ok, false);
@@ -955,7 +859,6 @@ test("R108: while exploring, a Delete click, a password field and an off-site li
 test("R108: a link that turns out to leave the site is undone (the pane goes back) and the step is not recorded", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-  await decide(t.approvals, "approve");
   await go;
   const r = await t.pane.actor.act({ kind: "click", ref: "e6" });
   assert.equal(r.ok, false);
@@ -970,7 +873,6 @@ test("R108: a link that turns out to leave the site is undone (the pane goes bac
 test("R108: a same-site link to a file is refused from the address the pane driver gives; the browser itself refuses a download the page only starts at click time, and that step is not recorded", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-  await decide(t.approvals, "approve");
   await go;
   // the browser stops downloads for the whole session
   assert.ok(t.pane.sent.some((x) => x.m === "Page.setDownloadBehavior" && x.p["behavior"] === "deny"));
@@ -995,7 +897,6 @@ test("R108: a same-site link to a file is refused from the address the pane driv
 test("R108: the off-site undo also covers a navigate that ends on another site (a redirect): the pane goes back to the app page it came from", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-  await decide(t.approvals, "approve");
   await go;
   const r = await t.pane.actor.act({ kind: "navigate", url: "http://shop.test:8080/sso" }); // same site, so allowed; the app then redirects to a sign-in elsewhere
   assert.equal(r.ok, false);
@@ -1010,7 +911,6 @@ test("R108: the off-site undo also covers a navigate that ends on another site (
 test("R108: when the browser cannot block downloads, exploring does not start (nothing is recorded, the pane's act is untouched)", async () => {
   const t = exploreSetup({ noDownloadBlock: true });
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-  await decide(t.approvals, "approve");
   await assert.rejects(go, (e: { code?: string; message?: string }) => e.code === "E_UNAVAILABLE" && /download/i.test(e.message ?? ""));
   assert.equal(t.pane.actor.act, t.pane.original);
   assert.equal((await agentLearn({ action: "status", agent_id: "coder" }) as { learning: boolean }).learning, false);
@@ -1020,7 +920,6 @@ test("R108: when the browser cannot block downloads, exploring does not start (n
 test("R108: one session saves one skill per path (save keeps going), a taken name is refused before anything changes", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-  await decide(t.approvals, "approve");
   await go;
   await t.pane.actor.act({ kind: "click", ref: "e1" });
   const a = (await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ keep: true, skill: "Open the monthly report" }) })) as { watch: { saved: Array<{ name: string }>; running: boolean } };
@@ -1039,7 +938,6 @@ test("R108: one session saves one skill per path (save keeps going), a taken nam
 test("R108: the time limit stops the session by itself and saves what it recorded; status then tells the agent what was saved", async () => {
   const t = exploreSetup({ capMs: 120 });
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 15 }) });
-  await decide(t.approvals, "approve");
   await go;
   await t.pane.actor.act({ kind: "click", ref: "e1" });
   // wait for the 120 ms limit to end the session (up to 5 s; a fixed 400 ms flaked on a busy box)
@@ -1059,10 +957,8 @@ test("R108: the time limit stops the session by itself and saves what it recorde
 
 test("R108: a plain (not exploring) agent Watch/Learn records the agent's actions but does not hold it back from a Save button", async () => {
   const t = exploreSetup();
-  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({}) });
-  const what = await decide(t.approvals, "approve");
-  assert.match(what, /Watch your steps and record this app's data calls on Shop, effibit01/);
-  await go;
+  await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({}) });
+  assert.deepEqual(t.approvals.list(), [], "no approval card (R210)");
   assert.equal((await t.pane.actor.act({ kind: "click", ref: "e3" })).ok, true);
   await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ skill: "Delete one" }) });
   t.w.close();
@@ -1081,21 +977,19 @@ test("R108: the starter skill explore-an-app ships, loads, and tells the agent t
   for (const word of ["pane_list", "app_learn", "explore", "one skill per", "Learned skills", "password", "sign"]) assert.match(body, new RegExp(word, "i"), word);
 });
 
-// D73 (Kheira v1.0.2): Kheira starts the exploring session herself (nodeExploreSession), in any mode, one approval, guard on from the
+// D73 (Kheira v1.0.2): Kheira starts the exploring session herself (nodeExploreSession), in any mode, no approval card (R210), guard on from the
 // first click; the agent saves with app_learn save; Kheira ends it and saves what is left as a skill named after the app.
 
 import { nodeExploreSession } from "./wire_learn.ts";
 
-test("D73: Kheira starts exploring in operator mode with ONE card; the guard is on before the first click; the agent's save and Kheira's last save both land in Learned skills", async () => {
+test("D73: Kheira starts exploring in operator mode with no approval card (R210); the guard is on before the first click; the agent's save and Kheira's last save both land in Learned skills", async () => {
   const t = exploreSetup();
   const s = nodeExploreSession()!;
   assert.ok(s);
   assert.deepEqual(s.panes().map((p) => [p.pane_id, p.owner_opened, p.in_canvas]), [["p1", true, true]]);
-  const go = s.start({ pane_id: "p1", minutes: 5 });
-  assert.match(await decide(t.approvals, "approve"), /Explore Shop on effibit01 by itself for up to 5 minutes/);
-  const st = await go;
+  const st = await s.start({ pane_id: "p1", minutes: 5 });
   assert.equal(st.pane_id, "p1");
-  assert.equal(t.approvals.pending().length, 0, "one card only");
+  assert.deepEqual(t.approvals.list(), [], "no approval card");
   assert.deepEqual(s.status(st.session_id), { active: true, steps: 0 });
   // the guard is already on: a Delete click is refused, a menu click goes through
   assert.equal((await t.pane.actor.act({ kind: "click", ref: "e3" })).error?.code, "E_EXPLORE_REFUSED");
@@ -1116,18 +1010,12 @@ test("D73: Kheira starts exploring in operator mode with ONE card; the guard is 
   assert.equal(nodeExploreSession(), null);
 });
 
-test("D73: denied -> E_DENIED, nothing recorded, the pane's act is untouched; finish after the time limit still reports what the limit saved", async () => {
-  // 1 s, not 150 ms: on a busy box the approval round trip alone took longer than 150 ms, so the limit ended before the click
+test("D73: finish after the time limit still reports what the limit saved", async () => {
+  // 1 s, not 150 ms: on a busy box the start alone took longer than 150 ms, so the limit ended before the click
   // and nothing was saved (flaked on Ryzen 5 Dec, saved [] instead of ["Shop: Shop"])
   const t = exploreSetup({ capMs: 1000 });
   const s = nodeExploreSession()!;
-  const no = s.start({ pane_id: "p1", minutes: 5 });
-  await decide(t.approvals, "deny");
-  await assert.rejects(no, (e: { code?: string }) => e.code === "E_DENIED");
-  assert.equal(t.pane.actor.act, t.pane.original);
-  const go = s.start({ pane_id: "p1", minutes: 5 });
-  await decide(t.approvals, "approve");
-  const st = await go;
+  const st = await s.start({ pane_id: "p1", minutes: 5 });
   await t.pane.actor.act({ kind: "click", ref: "e1" });
   // the 1 s limit ends and saves it by itself; wait for that (up to 8 s) instead of a fixed wait, which flaked on a busy box
   for (let i = 0; i < 160 && s.status(st.session_id).active; i++) await new Promise((r) => setTimeout(r, 50));
@@ -1140,11 +1028,11 @@ test("D73: denied -> E_DENIED, nothing recorded, the pane's act is untouched; fi
 });
 
 // D73: the minion's Agent Chat. The overlord's agent_turn arrives with "explore this app for 5 minutes": Kheira starts the exploring
-// session on THIS machine first (one card, approved here), and only then the agent's turns run; the closing message names the Learned skills.
+// session on THIS machine first (no card since R210), and only then the agent's turns run; the closing message names the Learned skills.
 import { wireUiMinion } from "./wire_ui_minion.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 
-test("D73: minion chat 'explore this app': ONE card, session + guard are on BEFORE the first agent turn, no tool cap needed, Learned skill named in the reply; denied -> no turn", async () => {
+test("D73: minion chat 'explore this app': no approval card (R210), session + guard are on BEFORE the first agent turn, no tool cap needed, Learned skill named in the reply", async () => {
   const t = exploreSetup({ capMs: 5_000 });
   const handlers: Array<(d: FleetDelivery) => void> = [];
   const sent: Array<{ kind: string; payload: any }> = [];
@@ -1168,17 +1056,7 @@ test("D73: minion chat 'explore this app': ONE card, session + guard are on BEFO
   });
   const send = (id: string, prompt: string): void => { for (const h of handlers) h({ from: "overlord", envelope: { kind: "terminal.run", payload: { request_id: id, command: "agent_turn", approved_by: "human:owner", agent_turn: { prompt, session_id: `chat-${id}` } } } }); };
 
-  send("d1", "explore this app for 5 minutes\n[canvas-pane: p1]");
-  const card = await decide(t.approvals, "deny");
-  assert.match(card, /Explore Shop on effibit01 by itself for up to \d+ minutes/);
-  await settle();
-  await settle();
-  assert.equal(turns.length, 0, "denied: no agent turn at all");
-  const denied = sent.find((s) => s.kind === "terminal.out" && s.payload.request_id === "d1");
-  assert.match(denied.payload.agent_turn_result.text, /did not approve/i);
-
   send("d2", "explore this app for 5 minutes\n[canvas-pane: p1]");
-  await decide(t.approvals, "approve");
   for (let i = 0; i < 60 && !sent.some((s) => s.payload?.request_id === "d2"); i++) await new Promise((r) => setTimeout(r, 50));
   assert.ok(turns.length >= 1);
   assert.equal(turns[0]!.active, true, "the session was running when the agent's first turn began");
@@ -1194,6 +1072,7 @@ test("D73: minion chat 'explore this app': ONE card, session + guard are on BEFO
   assert.ok(titles.includes("Shop: Use Reports") && titles.includes("Shop: Use Quarterly numbers"), titles.join(" | "));
   assert.ok(!titles.some((x) => /Delete/.test(x)), "the Delete button is never swept");
   assert.match(out.payload.agent_turn_result.text, /Shop: Use Reports/);
+  assert.deepEqual(t.approvals.list(), [], "no approval card");
   await un();
   t.w.close();
 });
@@ -1234,7 +1113,6 @@ test("v1.0.12 stop: a forwarded 'stop' to a minion that explores cancels the min
   const send = (id: string, prompt: string): void => { for (const cb of subs) cb({ from: "overlord", envelope: { kind: "terminal.run", payload: { request_id: id, command: "agent_turn", approved_by: "human:owner", agent_turn: { prompt, session_id: "chat-sx" } } } } as never); };
   try {
     send("x1", "explore this app for 5 minutes\n[canvas-pane: p1]");
-    await decide(t.approvals, "approve");
     for (let i = 0; i < 100 && !turns.includes("chat-sx"); i++) await new Promise((r) => setTimeout(r, 20));
     assert.ok(turns.includes("chat-sx"), `the exploring turn ran: ${JSON.stringify(turns)}`);
     assert.deepEqual(cancels, [], "nothing cancelled yet");
@@ -1305,8 +1183,6 @@ test("v1.0.12 stop: a forwarded 'stop' to a minion that explores cancels the min
     const watch = async (skillName: string, afterStart?: () => void): Promise<{ skill?: { title: string; app: { name: string; origin: string }; name: string } }> => {
       const h = ext.learnHandler()!;
       const rec = h.startRec(paneId, skillName);
-      for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-      assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
       await rec;
       afterStart?.();
       fromAddOn({ type: "learn_rec_event", tab_id: 7, event: { type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: "Save note" } } });
@@ -1349,7 +1225,7 @@ test("v1.0.12 stop: a forwarded 'stop' to a minion that explores cancels the min
   });
 }
 
-/** An approved-explore rig on a fake pane: the learn wiring in advisor mode, its explore port, and the owner's "approve". */
+/** An explore rig on a fake pane: the learn wiring in advisor mode and its explore port (no approval card since R210). */
 function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane: P) {
   delete process.env["TRELLIS_SHARED_SKILLS_DIR"];
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1357,11 +1233,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
   const w = createLearnWiring({ controller: pane.ctl, downloadWaitMs: 5, stateDir, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "effibit01", closePollMs: 20 })!;
   assert.ok(w);
   const port = nodeExploreSession()!;
-  const approve = async (): Promise<void> => {
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
-  };
-  return { pane, w, port, approve, stateDir };
+  return { pane, w, port, stateDir };
 }
 
 // ---- merged group: wire_learn_d108.test.ts, wire_learn_d108d.test.ts (they shared one rig) ----------
@@ -1455,7 +1327,6 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
       const t = setup();
       try {
         const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
-        await t.approve();
         const st = await started;
         // the agent "remembers" the app and stops in its first turn, before it has pressed or even looked at anything
         const stopped = (await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1" })) as { stopped?: boolean };
@@ -1497,7 +1368,6 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
       const t = setup();
       try {
         const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
-        await t.approve();
         const st = await started;
         assert.deepEqual(t.pane.navigated, [`${APP}/`]);
         assert.equal(t.pane.isOpen(), false, "the overlay is closed after start");
@@ -1520,7 +1390,6 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
       const t = setup(`${APP}/map#overlay`);
       try {
         const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
-        await t.approve();
         await started;
         assert.deepEqual(t.pane.navigated, [`${APP}/map`]);
         assert.equal(t.pane.isOpen(), false);
@@ -1533,7 +1402,6 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
       const t = setup("http://elsewhere.test/x#h");
       try {
         const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
-        await t.approve();
         await started;
         assert.deepEqual(t.pane.navigated, [`${APP}/`]);
       } finally {
@@ -1559,21 +1427,16 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
       return { w, approvals, acts, port: nodeExploreSession()! };
     }
 
-    test("D108d: an add-on tab also in the pane list is listed once (via_addon) and one explore needs exactly one approval", async () => {
+    test("D108d: an add-on tab also in the pane list is listed once (via_addon) and one explore starts with no approval card (R210)", async () => {
       const t = extSetup();
       try {
         const rows = t.port.panes("coder").filter((r) => r.pane_id === "x-11");
         assert.equal(rows.length, 1, JSON.stringify(rows));
         assert.equal(rows[0]!.via_addon, true);
         assert.equal(t.port.panes().filter((r) => r.pane_id === "x-11").length, 1);
-        const started = t.port.start({ pane_id: "x-11", minutes: 10, agent: "coder" });
-        for (let i = 0; i < 100 && t.approvals.pending().length < 1; i++) await tick();
-        assert.equal(t.approvals.pending().length, 1);
-        await tick(30);
-        assert.equal(t.approvals.pending().length, 1, "still one approval, not two");
-        assert.ok(t.approvals.decide(t.approvals.pending()[0]!.id, "approve", "owner"));
-        const st = await started;
+        const st = await t.port.start({ pane_id: "x-11", minutes: 10, agent: "coder" });
         assert.equal(st.pane_id, "x-11");
+        assert.deepEqual(t.approvals.list(), [], "no approval card");
         // the start view was loaded through the add-on's act
         const nav = t.acts.filter((a) => a["kind"] === "navigate");
         assert.equal(nav.length, 1);
@@ -1790,8 +1653,6 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     const port = nodeExploreSession()!;
     const start = async () => {
       const started = port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
-      for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-      assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
       return started;
     };
     return { pane, w, port, start, approvals, stateDir };
@@ -1863,11 +1724,9 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
   // ---- D110a (D108j review note): an explore session the agent starts itself takes the copy too ----
   const wl = (h: Record<string, unknown>): string => `wl1:${JSON.stringify(h)}`;
 
-  /** The agent's own app_learn start with an explore hint: one approval card, then the session runs. */
+  /** The agent's own app_learn start with an explore hint: the session runs at once (no approval card since R210). */
   async function agentStart(t: ReturnType<typeof setup>, approvals = t.approvals): Promise<Record<string, any>> {
     const started = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: wl({ explore: true }) }) as Promise<Record<string, any>>;
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
     return started;
   }
 
@@ -1978,8 +1837,6 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     const port = nodeExploreSession()!;
     try {
       const started = port.start({ pane_id: "x-11", minutes: 10, agent: "coder" });
-      for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-      assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
       const st = await started;
       const sw = await port.sweep!(st.session_id, 10 * 60_000);
       const told = sw.skipped.filter((s) => s.name === "your tab's saved settings");
@@ -2089,7 +1946,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
 });
 
 // ---- merged from wire_learn_d78.test.ts -----------------------------------------------------------
-// D77/D78/D74 (Kheira v1.0.3): exploring asks the owner once (the agent's own start joins Kheira's), a card nobody answers is withdrawn,
+// D77/D78/D74 (Kheira v1.0.3): exploring starts once per pane (the agent's own start joins Kheira's; no approval card since R210),
 // exploring runs on the add-on tab the owner sees (guard + steps through the pane_act wrap), the agent cannot open a hidden pane while
 // exploring, and the skill is filed under the app's real name. Real LearnService + skills store in temp dirs, real run approvals.
 {
@@ -2138,7 +1995,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     return { ctl, actor, original: actor.act, acts };
   }
 
-  function setup(o: { controller?: LearnPaneController | null; browserExt?: unknown; agentApprovalWaitMs?: number; pane?: Parameters<typeof appPane>[0] } = {}) {
+  function setup(o: { controller?: LearnPaneController | null; browserExt?: unknown; pane?: Parameters<typeof appPane>[0] } = {}) {
     delete process.env["TRELLIS_SHARED_SKILLS_DIR"];
     const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d78-"));
     const pane = appPane(o.pane);
@@ -2154,29 +2011,20 @@ describe("the live node's step port gives the mission's recommendation lines (D1
       mode: () => "advisor",
       machine: () => "effibit01",
       closePollMs: 20,
-      ...(o.agentApprovalWaitMs !== undefined ? { agentApprovalWaitMs: o.agentApprovalWaitMs } : {}),
     })!;
     assert.ok(w);
     const port = nodeExploreSession()!;
     assert.ok(port);
-    const waitCard = async (n = 1) => {
-      for (let i = 0; i < 100 && approvals.pending().length < n; i++) await tick();
-      return approvals.pending();
-    };
-    return { state, pane, approvals, w, port, waitCard };
+    return { state, pane, approvals, w, port };
   }
 
-  test("D77: ONE approval: the agent's own start while Kheira's is pending joins it; later starts get the running session", async () => {
+  test("D77: one session: the agent's own start while Kheira's is under way joins it; later starts get the running session; no approval card (R210)", async () => {
     const t = setup();
     try {
       const kheira = t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
-      const cards = await t.waitCard();
-      assert.equal(cards.length, 1);
       const agent = agentLearn({ action: "start", agent_id: "missioner", pane_id: "p1", app_name: hint({ explore: true }) }) as Promise<Record<string, any>>;
-      await tick(30);
-      assert.equal(t.approvals.pending().length, 1, "the agent's start adds no card");
-      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
       const [st, a] = await Promise.all([kheira, agent]);
+      assert.deepEqual(t.approvals.list(), [], "no approval card");
       assert.equal(a["already_running"], true);
       assert.equal(a["watch"]["id"], st.session_id);
       // again: the running session, no card, no conflict
@@ -2201,61 +2049,14 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     }
   });
 
-  test("D77: a start nobody answers in time is withdrawn (E_TIMEOUT, card cancelled), and a retry asks once and works", async () => {
-    const t = setup({ agentApprovalWaitMs: 30 });
-    try {
-      const first = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 3 }) });
-      const [card] = await t.waitCard();
-      await assert.rejects(first, (e: { code?: string }) => e.code === "E_TIMEOUT");
-      assert.equal(t.approvals.pending().length, 0);
-      assert.equal(t.approvals.list().find((r) => r.id === card!.id)?.state, "cancelled");
-      assert.equal(t.approvals.decide(card!.id, "approve", "owner"), false, "a late approve of the withdrawn card does nothing");
-      // retry: one card, approved in time
-      const retry = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 3 }) });
-      const cards = await t.waitCard();
-      assert.equal(cards.length, 1);
-      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
-      const s = (await retry) as { watch: { explore: boolean } };
-      assert.equal(s.watch.explore, true);
-      await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1", app_name: hint({ save: false }) });
-    } finally {
-      t.w.close();
-    }
-  });
-
-  test("D77: a start whose chat stops (abort) while waiting is withdrawn (E_DENIED, card cancelled), and a retry works", async () => {
-    const t = setup();
-    try {
-      const ac = new AbortController();
-      const first = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }), signal: ac.signal });
-      const [card] = await t.waitCard();
-      ac.abort();
-      await assert.rejects(first, (e: { code?: string }) => e.code === "E_DENIED");
-      assert.equal(t.approvals.pending().length, 0);
-      assert.equal(t.approvals.list().find((r) => r.id === card!.id)?.state, "cancelled");
-      assert.equal(t.approvals.decide(card!.id, "approve", "owner"), false);
-      const retry = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
-      const cards = await t.waitCard();
-      assert.equal(cards.length, 1);
-      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
-      await retry;
-    } finally {
-      t.w.close();
-    }
-  });
-
-  test("D77: a second start on the same pane joins the first (one card)", async () => {
+  test("D77: a second start on the same pane joins the first (one session, no card)", async () => {
     const t = setup();
     try {
       const a = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) }) as Promise<Record<string, any>>;
-      await t.waitCard();
       const b = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) }) as Promise<Record<string, any>>;
-      await tick(30);
-      const cards = t.approvals.pending();
-      assert.equal(cards.length, 1);
-      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
       const [ra, rb] = await Promise.all([a, b]);
       assert.equal(ra["watch"]["id"], rb["watch"]["id"]);
+      assert.deepEqual(t.approvals.list(), []);
     } finally {
       t.w.close();
     }
@@ -2273,20 +2074,16 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     return { ext: ext.service, tab };
   }
 
-  test("D78: exploring on an add-on tab: one card, the tab's pane_act is wrapped (guard + steps), off-site goes back, finish saves under the app name", async () => {
+  test("D78: exploring on an add-on tab: no card (R210), the tab's pane_act is wrapped (guard + steps), off-site goes back, finish saves under the app name", async () => {
     const f = fakeExt();
     const t = setup({ controller: null, browserExt: f.ext });
     try {
       const rows = await t.port.panes();
       const row = rows.find((r) => r.pane_id === "x-7-abcdef");
       assert.ok(row && row.via_addon === true, JSON.stringify(rows));
-      const go = t.port.start({ pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" });
-      const cards = await t.waitCard();
-      assert.equal(cards.length, 1);
-      assert.match(cards[0]!.what, /God's Eye View/);
-      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
-      const st = await go; // no E_UNAVAILABLE on a browser tab any more
+      const st = await t.port.start({ pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" }); // no E_UNAVAILABLE on a browser tab any more
       assert.equal(st.app, "God's Eye View");
+      assert.deepEqual(t.approvals.list(), [], "no approval card");
       const wrap = extActWrapFor("x-7-abcdef");
       assert.ok(wrap, "the tab's pane_act is wrapped while exploring runs");
 
@@ -2353,12 +2150,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     const f = fakeExt("127.0.0.1:42003");
     const t = setup({ controller: null, browserExt: f.ext });
     try {
-      const go = t.port.start({ pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" });
-      const cards = await t.waitCard();
-      assert.match(cards[0]!.what, /God's Eye View/);
-      assert.doesNotMatch(cards[0]!.what, /127\.0\.0\.1:42003/);
-      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
-      const st = await go;
+      const st = await t.port.start({ pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" });
       assert.equal(st.app, "God's Eye View");
       await extActWrapFor("x-7-abcdef")!({ paneId: "x-7-abcdef", agentId: "missioner", request: { kind: "click", ref: "e1" }, opts: undefined, run: async () => ({ ok: true, step: 1, kind: "click", summary: "done" }) });
       // v1.0.12 (item 6): leftovers are not saved, so the filing is checked on a skill saved by name while exploring
@@ -2383,10 +2175,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     const t = setup({ controller: ctl });
     let closed = false;
     try {
-      const go = t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
-      const [card] = await t.waitCard();
-      assert.ok(t.approvals.decide(card!.id, "approve", "owner"));
-      const st = await go;
+      const st = await t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
       await assert.rejects(ctl.open({ agentId: "missioner", url: "http://x" }), (e: { code?: string; message?: string }) => e.code === "E_FORBIDDEN" && /exploring/.test(e.message ?? "") && (e.message ?? "").includes("p1"));
       assert.equal(opened.length, 0);
       // D78b: the OWNER's Open app (and an overlord open_app) carries the owner stamp: it opens on the same machine while exploring runs
@@ -2416,11 +2205,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     {
       const t = setup({ pane: { listTitle: "127.0.0.1:42003", pageTitle: "God's Eye View", app: "http://127.0.0.1:42003" } });
       try {
-        const go = t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
-        const [card] = await t.waitCard();
-        assert.doesNotMatch(card!.what, /127\.0\.0\.1:42003/);
-        assert.ok(t.approvals.decide(card!.id, "approve", "owner"));
-        const st = await go;
+        const st = await t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
         assert.equal(st.app, "God's Eye View");
         await t.pane.actor.act({ kind: "click", ref: "e1" });
         // v1.0.12 (item 6): leftovers are not saved: the filing is checked on a skill saved by name while exploring
@@ -2439,10 +2224,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     {
       const t = setup({ pane: { listTitle: "Mission Control", pageTitle: "Dashboard - home" } });
       try {
-        const go = t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
-        const [card] = await t.waitCard();
-        assert.ok(t.approvals.decide(card!.id, "approve", "owner"));
-        const st = await go;
+        const st = await t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
         assert.equal(st.app, "Mission Control");
         await t.pane.actor.act({ kind: "click", ref: "e1" });
         await t.w.service.cut(st.session_id, "Open machines");
@@ -2538,7 +2320,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     p2: { id: "p2", app: "https://example.com", title: "Example Domain", names: ["More information"] },
   };
 
-  function setup(log: string[] = []) {
+  function setup(log: string[] = [], mode = "advisor") {
     delete process.env["TRELLIS_SHARED_SKILLS_DIR"];
     const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d93-"));
     const shell = fakeShell(SITES);
@@ -2550,7 +2332,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
       append: async () => {},
       settleMs: 0,
       approvals,
-      mode: () => "advisor",
+      mode: () => mode,
       machine: () => "effibit01",
       closePollMs: 20,
       log: (line) => void log.push(line),
@@ -2572,22 +2354,13 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     const ws = tempDir();
     const ctx = makeCtx(ws);
     const tool = (a: unknown, agentId = "missioner") => reg.runTool("app_learn", a, { ...ctx, agentId, toolCallId: "tc-1" });
-    const approveWhen = async (match: RegExp): Promise<string> => {
-      for (let i = 0; i < 200 && approvals.pending().length < 1; i++) await tick();
-      const card = approvals.pending()[0]!;
-      assert.match(card.what, match);
-      assert.ok(approvals.decide(card.id, "approve", "owner"));
-      return card.what;
-    };
-    return { shell, w, port, approvals, tool, approveWhen, done: () => (w.close(), rmrf(ws)) };
+    return { shell, w, port, approvals, tool, done: () => (w.close(), rmrf(ws)) };
   }
 
   test("D93a: the agent's own app_learn stop during a Kheira explore succeeds (no internal error), ends looking, and the sweep then saves skills", async () => {
     const t = setup();
     try {
-      const started = t.port.start({ pane_id: "p1", minutes: 4, agent: "missioner" });
-      await t.approveWhen(/God's Eye View/);
-      const st = await started;
+      const st = await t.port.start({ pane_id: "p1", minutes: 4, agent: "missioner" });
       await agentLearn({ action: "start", agent_id: "missioner", pane_id: "p1", app_name: `wl1:${JSON.stringify({ explore: true })}` }); // the agent's own start: gets the running one
       assert.equal((await t.shell.ctl.get("p1")!.actor.act({ kind: "click", ref: "e1" })).ok, true);
       const r = await t.tool({ action: "stop", skill_name: "Look at flights" });
@@ -2612,9 +2385,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
   test("D93a: a plain stop (no skill name) of a Kheira explore also answers ok", async () => {
     const t = setup();
     try {
-      const started = t.port.start({ pane_id: "p1", minutes: 4, agent: "missioner" });
-      await t.approveWhen(/God's Eye View/);
-      await started;
+      await t.port.start({ pane_id: "p1", minutes: 4, agent: "missioner" });
       const r = await t.tool({ action: "stop" });
       assert.ok(!r.isError, text(r));
       assert.match(text(r), /Kheira now goes through/);
@@ -2634,7 +2405,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     }
   });
 
-  test("D93b: through the chat, 'explore https://example.com' opens a NEW example.com pane, the approval names it, and the agent's stop mid-explore returns ok and the sweep saves skills", async () => {
+  test("D93b: through the chat, 'explore https://example.com' opens a NEW example.com pane and explores it with no card (R210), and the agent's stop mid-explore returns ok and the sweep saves skills", async () => {
     const t = setup();
     try {
       const stops: string[] = [];
@@ -2647,11 +2418,8 @@ describe("the live node's step port gives the mission's recommendation lines (D1
           return { text: "mapped it" };
         },
       });
-      const running = ask({ text: "explore https://example.com for 2 minutes", session_id: "c1", addonPane: "p1", agent: "missioner" });
-      const card = await t.approveWhen(/Example Domain/);
-      assert.doesNotMatch(card, /God's Eye View/);
-      assert.match(card, /up to 2 minutes/);
-      const said = (await running)!;
+      const said = (await ask({ text: "explore https://example.com for 2 minutes", session_id: "c1", addonPane: "p1", agent: "missioner" }))!;
+      assert.deepEqual(t.approvals.list(), [], "no approval card");
       assert.deepEqual(t.shell.opened.map((p) => p["url"]), ["https://example.com/"]);
       assert.equal((t.shell.opened[0]!["stamp"] as Record<string, unknown>)["source"], "owner_open_app", "opened as the owner's Open app");
       // D108d: an agent that stops at once is asked again while the given time is not used up, so it may stop more than once
@@ -2668,14 +2436,14 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     }
   });
 
-  test("D93b: 'explore' without an address still explores the attached pane and its approval names that app", async () => {
+  test("D93b: 'explore' without an address still explores the attached pane (no card)", async () => {
     const t = setup();
     try {
       const ask = createExploreChat({ session: t.port, turn: async () => (await t.tool({ action: "stop" }), { text: "done" }) });
-      const running = ask({ text: "explore this app for 2 minutes", session_id: "c1", addonPane: "p1", agent: "missioner" });
-      await t.approveWhen(/God's Eye View/);
-      await running;
+      const said = await ask({ text: "explore this app for 2 minutes", session_id: "c1", addonPane: "p1", agent: "missioner" });
+      assert.match(said ?? "", /Exploring God's Eye View is finished/);
       assert.equal(t.shell.opened.length, 0);
+      assert.deepEqual(t.approvals.list(), []);
     } finally {
       t.done();
     }
@@ -2706,6 +2474,152 @@ describe("the live node's step port gives the mission's recommendation lines (D1
       await assert.rejects(t.port.open!("https://nowhere.example.org"), /did not answer/);
     } finally {
       t.done();
+    }
+  });
+
+  // ---- R210 (Cheng 12 Dec, v1.1.2 Ryzen): "anything the user type in the chat should not have approval". Explore, Watch/Learn and
+  // Learn API asked from a chat start with NO approval card, in every mission mode, on every chat path (Overlord chat, a mission chat,
+  // a minion's chat), all through the real learn wiring. Before, the explore card never showed on the overlord; the clean-up dropped it
+  // as "a request that already ended" (its mission "learn-rec" is not a running mission), the chat said "You did not approve exploring",
+  // and the next ask raised a new card that nothing showed and nothing timed out (no signal, no wait limit on that path): no reply.
+
+  /** The promise's value, or a failure naming what never answered (an ask that waits on a card nobody sees never settles). */
+  const answered = async <T,>(p: Promise<T>, what: string, ms = 15_000): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([p, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`${what}: no answer in ${ms / 1000} s`)), ms)))]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  /** The node's clean-up as it ran on Ryzen: the first card it sees is closed as "a request that already ended" (cancelTask = a no). */
+  const cleanupDropsFirstCard = (approvals: ReturnType<typeof createRunApprovals>): void => {
+    let dropped = false;
+    approvals.onChange(() => {
+      const first = approvals.pending()[0];
+      if (dropped || !first) return;
+      dropped = true;
+      setImmediate(() => approvals.cancelTask(first.task_id));
+    });
+  };
+
+  class R210Core {
+    async hello() { return { role: "overlord" }; }
+    async call<T>(method: string): Promise<T> {
+      if (method === "core.hello") return { node_id: "ov.example.test" } as T;
+      if (method === "fleet.status") return { nodes: [{ node_id: "m1.example.test", role: "minion", state: "active" }], health: [] } as T;
+      if (method === "ledger.read") return { events: [] } as T;
+      return {} as T;
+    }
+    subscribe() { return () => {}; }
+    async ledgerAppend(events: Array<{ kind: string }>) { return events.map((_, i) => ({ event_id: `e${i}`, seq: i + 1, hash: "h" })); }
+    async ledgerRead() { return []; }
+    async ledgerReadImported() { return []; }
+    async reply() {}
+  }
+
+  /** The real Overlord chat route (POST /mission/api/assist through wireUiOverlord) over this node's learn wiring; the agent stops at once. */
+  async function overlordChatRoute(t: ReturnType<typeof setup>) {
+    const core = new R210Core();
+    const turn = async () => (await t.tool({ action: "stop" }, "overlord"), { text: "I looked around." });
+    const ui = wireUiOverlord({ port: core as never, append: async () => [], router: {}, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: turn as never });
+    const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+    const ask = async (body: object): Promise<{ say: string }> =>
+      (await (await fetch(`${base}/assist`, { method: "POST", headers: { "content-type": "application/json", "Trellis-Login": "alice" }, body: JSON.stringify({ screen: "operate", canvas: [{ node: "ov.example.test", pane_id: "p1" }], ...body }) })).json()) as { say: string };
+    return { ask, close: async () => { server.close(); await ui.close?.(); } };
+  }
+
+  // The gate for the repeat (God's Eye View exploring failed in v1.1.1 and v1.1.2): runs in the aux-node test run of every merge check.
+  test("R210 gate: 'explore' typed in the Overlord chat on this machine's own pane starts with no approval card in every mode, and a second ask is answered", async () => {
+    for (const mode of MODES) {
+      const t = setup([], mode);
+      cleanupDropsFirstCard(t.approvals);
+      const chat = await overlordChatRoute(t);
+      try {
+        for (const n of [1, 2]) {
+          const r = await answered(chat.ask({ text: "explore God's Eye View for 2 minutes" }), `${mode}: Overlord chat ask ${n}`);
+          assert.doesNotMatch(r.say, /did not approve/i, `${mode} ask ${n}: ${r.say}`);
+          assert.match(r.say, /Exploring God's Eye View is finished/, `${mode} ask ${n}: ${r.say}`);
+        }
+        assert.deepEqual(t.approvals.list(), [], `${mode}: no approval card was raised`);
+      } finally {
+        await chat.close();
+        t.done();
+      }
+    }
+  });
+
+  test("R210: 'explore' typed in a mission chat (to the Mission agent) starts with no approval card in every mode", async () => {
+    for (const mode of MODES) {
+      const t = setup([], mode);
+      const chat = await overlordChatRoute(t);
+      try {
+        const r = await answered(chat.ask({ text: "explore God's Eye View for 2 minutes", to: "mission", mission_id: "m1" }), `${mode}: mission chat`);
+        assert.match(r.say, /Exploring God's Eye View is finished/, `${mode}: ${r.say}`);
+        assert.deepEqual(t.approvals.list(), [], `${mode}: no approval card was raised`);
+      } finally {
+        await chat.close();
+        t.done();
+      }
+    }
+  });
+
+  test("R210: 'explore' typed in a minion's own chat starts with no approval card in every mode, and a second ask is answered", async () => {
+    for (const mode of MODES) {
+      const t = setup([], mode);
+      cleanupDropsFirstCard(t.approvals);
+      const chat = createMinionChat({
+        turns: async () => ({ turn: async () => (await t.tool({ action: "stop" }), { stop_reason: "end", text: "I looked around." }) }) as never,
+        agent: async () => "missioner",
+        explore: { session: () => t.port },
+      });
+      try {
+        for (const n of [1, 2]) {
+          const out = await answered(chat.ask("explore God's Eye View for 2 minutes"), `${mode}: minion chat ask ${n}`);
+          assert.doesNotMatch(out, /did not approve/i, `${mode} ask ${n}: ${out}`);
+          assert.match(out, /Exploring God's Eye View is finished/, `${mode} ask ${n}: ${out}`);
+        }
+        assert.deepEqual(t.approvals.list(), [], `${mode}: no approval card was raised`);
+      } finally {
+        t.done();
+      }
+    }
+  });
+
+  test("R210: Watch/Learn and Learn API asked for in a chat (Apprentice mode) start with no approval card", async () => {
+    const t = setup();
+    try {
+      const watch = await answered(agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: `wl1:${JSON.stringify({ watch: true })}` }), "Watch/Learn start");
+      assert.match(JSON.stringify(watch), /p1/);
+      assert.deepEqual(t.approvals.list(), [], "Watch/Learn: no approval card");
+      await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1" }).catch(() => undefined);
+      const api = await answered(agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" }), "Learn API start");
+      assert.match(JSON.stringify(api), /learning/);
+      assert.deepEqual(t.approvals.list(), [], "Learn API: no approval card");
+      await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1" }).catch(() => undefined);
+    } finally {
+      t.done();
+    }
+  });
+
+  test("R210: Watch/Learn keeps Apprentice only; exploring works in every mode (no card either way)", async () => {
+    const t = setup([], "operator");
+    try {
+      await assert.rejects(agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: `wl1:${JSON.stringify({ watch: true })}` }), (e: Error & { code?: string }) => e.code === "E_NEEDS_APPRENTICE");
+      assert.deepEqual(t.approvals.list(), []);
+    } finally {
+      t.done();
+    }
+  });
+
+  // Kept by Cheng ("go with 1"): a risky action the agent picks itself during a chat task still stops for the owner.
+  test("R210: a payment, delete or final-submit click the agent picks is still a risky action that asks the owner", () => {
+    for (const name of ["Pay now", "Delete account", "Place order"]) {
+      const got = classifyAction({ kind: "click", target: { role: "button", name } });
+      assert.equal(got.risk, ACTION_RISK.APPROVAL, `${name}: ${JSON.stringify(got)}`);
     }
   });
 }
@@ -2758,8 +2672,6 @@ test("D97: on an add-on tab, calls the app makes during the skill's test run are
     const h = ext.handler<Handler>();
     const rec = h.startRec("x-11", "Open compose", "Inbox");
     const api = h.startApi("x-11", "Inbox");
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
     await rec;
     await api;
     ext.emitEvent({ type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: "Compose" } });
@@ -2865,7 +2777,6 @@ test("D97: on an add-on tab, calls the app makes during the skill's test run are
       const t = setup();
       try {
         const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-        await t.approve();
         const st = await started;
         const out = await t.port.sweep!(st.session_id, 15 * 60_000);
         assert.ok(out.saved.includes("List orders"), out.message);
@@ -2900,7 +2811,6 @@ test("D97: on an add-on tab, calls the app makes during the skill's test run are
       const t = setup();
       try {
         const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-        await t.approve();
         const st = await started;
         // a short line for the agent
         assert.match(String(st.seed), /List orders/);
@@ -2940,7 +2850,6 @@ test("D97: on an add-on tab, calls the app makes during the skill's test run are
       const t = setup({ broken: true });
       try {
         const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-        await t.approve();
         const st = await started;
         assert.ok(st.session_id);
         assert.ok(!st.seed || st.seed === "");
@@ -3116,62 +3025,6 @@ test("forgetClosedTitles drops titles of tabs that are no longer listed, keeps t
 test("the caps are real numbers big enough for a working day", () => {
   assert.ok(EXT_TITLES_CAP >= 50 && EXT_TITLES_CAP <= 1000);
   assert.ok(ENDED_CAP >= 50 && ENDED_CAP <= 1000);
-});
-
-// ---- merged from wire_learn_r113k.test.ts ---------------------------------------------------------
-// R113k (Kheira v1.0.7): a Learn / Watch approval runs out after 15 minutes; the agent is told "ran out of time" (not a no) and nothing is recorded.
-
-const MIN = 60_000;
-
-function fakeClock() {
-  let t = Date.parse("2026-12-05T10:00:00.000Z");
-  const timers: Array<{ at: number; fn: () => void; live: boolean }> = [];
-  return {
-    now: () => new Date(t),
-    timer: (fn: () => void, ms: number) => {
-      const e = { at: t + ms, fn, live: true };
-      timers.push(e);
-      return () => void (e.live = false);
-    },
-    advance(ms: number) {
-      const to = t + ms;
-      for (const e of timers.filter((x) => x.live && x.at <= to).sort((a, b) => a.at - b.at)) {
-        t = Math.max(t, e.at);
-        e.live = false;
-        e.fn();
-      }
-      t = to;
-    },
-  };
-}
-
-test("a Learn API approval nobody answers runs out at 15 minutes: refused, told 'ran out of time', not the owner's no", async () => {
-  const clock = fakeClock();
-  const ra = createRunApprovals(clock.now);
-  limitRunApprovals(ra, { now: clock.now, timer: clock.timer });
-  const approve = apiLearnApprove(ra, { minion: "effibit01", mission: () => "m1" });
-  const asked = approve({ pane_id: "p1", what: "Learn the Orders API" } as never);
-  clock.advance(15 * MIN - 1000);
-  assert.equal(ra.pending().length, 1, "still waiting at 14:59");
-  clock.advance(1000);
-  const out = await asked;
-  assert.equal(out.approved, false);
-  assert.equal(out.message, RAN_OUT_MESSAGE);
-  assert.match(out.message ?? "", /ran out of time/);
-  assert.match(out.message ?? "", /not a no/);
-  assert.equal(ra.pending().length, 0, "the card is closed");
-});
-
-test("a Learn API approval the owner denies keeps the owner's no wording", async () => {
-  const clock = fakeClock();
-  const ra = createRunApprovals(clock.now);
-  limitRunApprovals(ra, { now: clock.now, timer: clock.timer });
-  const approve = apiLearnApprove(ra, { minion: "effibit01", mission: () => "m1" });
-  const asked = approve({ pane_id: "p1", what: "Learn the Orders API" } as never);
-  ra.decide("run:1", "deny", "sam");
-  const out = await asked;
-  assert.match(out.message ?? "", /did not approve/);
-  assert.doesNotMatch(out.message ?? "", /ran out of time/);
 });
 
 // ---- merged from wire_learn_r141.test.ts ----------------------------------------------------------

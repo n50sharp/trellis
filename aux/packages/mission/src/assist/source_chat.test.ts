@@ -1,5 +1,5 @@
 // "use source code <folder>" in Agent Chat. FAKE app, store and folder (nothing names a real app; no network).
-// Tests first: chat words start it only after approval; review card rows; saved skills are shared.
+// Tests first: chat words start it with no approval card (R210: the owner typed it); review card rows; saved skills are shared.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -100,13 +100,12 @@ interface World {
   store: Store;
   said: string[];
   shared: number;
-  asked: Array<{ text: string }>;
   facts: Array<{ tools: string[]; envKeys: string[]; text: string }>;
 }
 
-function world(o: { panes?: ExplorePaneRow[]; approve?: boolean | "throw"; draft?: SourceDraft | (() => Promise<SourceDraft>); share?: boolean | { machines: number } } = {}): World {
+function world(o: { panes?: ExplorePaneRow[]; draft?: SourceDraft | (() => Promise<SourceDraft>); share?: boolean | { machines: number } } = {}): World {
   const store = new Store();
-  const w = { log: [] as string[], store, said: [] as string[], shared: 0, asked: [] as Array<{ text: string }>, facts: [] as World["facts"] } as World;
+  const w = { log: [] as string[], store, said: [] as string[], shared: 0, facts: [] as World["facts"] } as World;
   const make: SourceMakeDeps = { store, paneId: "p1", sessionId: "chat-1" };
   const target = async (pane: ExplorePaneRow): Promise<SourceTarget> => {
     w.log.push(`target:${pane.pane_id}`);
@@ -121,12 +120,6 @@ function world(o: { panes?: ExplorePaneRow[]; approve?: boolean | "throw"; draft
     machine: "Test Rig",
     panes: () => o.panes ?? [PANE],
     target,
-    approve: async (card) => {
-      w.log.push("approve");
-      w.asked.push(card);
-      if (o.approve === "throw") throw Object.assign(new Error("no"), { code: "E_DENIED" });
-      return o.approve !== false;
-    },
     reviews,
     say: (_session, line) => void w.said.push(line),
     draft: async (input, make) => {
@@ -166,7 +159,7 @@ test("matchExplore does not claim a 'use source code' message", () => {
   assert.deepEqual(matchExplore("explore this app for 5 minutes"), { minutes: 5 });
 });
 
-// ---- chat words start it only after approval ---------------------------------------------------------------------------------------
+// ---- chat words start it, with no approval card (R210) ---------------------------------------------------------------------------------------
 
 test("not a source request: null, nothing touched", async () => {
   const w = world();
@@ -196,13 +189,13 @@ test("which app: the one the words name, else the pane in the canvas, else the o
   const dir = repo();
   const named = world({ panes: [{ ...PANE, in_canvas: false }, { ...OTHER, in_canvas: true }] });
   await run(named, `use source code ${dir} for the weather desk app`);
-  assert.deepEqual(named.log.slice(0, 2), ["approve", "target:p1"]);
+  assert.deepEqual(named.log.slice(0, 1), ["target:p1"]);
   const canvas = world({ panes: [{ ...PANE, in_canvas: false }, { ...OTHER }] });
   await run(canvas, `use source code ${dir}`, { canvasPane: "p2" });
-  assert.deepEqual(canvas.log.slice(0, 2), ["approve", "target:p2"]);
+  assert.deepEqual(canvas.log.slice(0, 1), ["target:p2"]);
   const only = world();
   await run(only, `use source code ${dir}`);
-  assert.deepEqual(only.log.slice(0, 2), ["approve", "target:p1"]);
+  assert.deepEqual(only.log.slice(0, 1), ["target:p1"]);
 });
 
 test("a missing path, a file and a folder with no code: a plain line, no approval card, nothing saved", async () => {
@@ -224,34 +217,19 @@ test("a folder over the caps: 'too big', no approval card, nothing saved", async
   assert.deepEqual(w.log, []);
 });
 
-test("ONE approval card with the plain numbers; nothing from the app is touched before the owner says yes", async () => {
-  const dir = repo();
-  const w = world({ approve: false });
-  const said = (await run(w, `use source code ${dir}`))!;
-  assert.deepEqual(w.log, ["approve"]);
-  assert.equal(w.asked.length, 1);
-  const card = w.asked[0]!.text;
-  assert.match(card, /Read the code of Weather desk in /);
-  assert.ok(card.includes(dir), "names the folder");
-  assert.match(card, /\b[12] files\b|\b[12] file\b/);
-  assert.match(card, /after skipping build and library folders/);
-  assert.match(card, /only reads files; it runs nothing from the code, never opens \.env or key files/);
-  assert.match(card, /tests each skill against the running app/);
-  assert.match(said, /did not approve/i);
-  assert.match(said, /nothing was (read|saved)/i);
-  assert.equal(w.store.skills.size, 0);
-});
-
-test("a decline that arrives as E_DENIED is the same plain line", async () => {
-  const w = world({ approve: "throw" });
-  assert.match((await run(w, `use source code ${repo()}`))!, /did not approve/i);
-  assert.deepEqual(w.log, ["approve"]);
-});
-
-test("after yes: the live app is looked at, the facts come from the folder, .env is never read, progress lines appear", async () => {
+// R210 (Cheng 12 Dec): "anything the user type in the chat should not have approval". The owner typed it: no card, the code is read.
+test("R210: 'use source code' typed in a chat reads the code with no approval card", async () => {
   const w = world();
   const said = (await run(w, `use source code ${repo()}`))!;
-  assert.deepEqual(w.log, ["approve", "target:p1", "draft"]);
+  assert.deepEqual(w.log, ["target:p1", "draft"]);
+  assert.doesNotMatch(said, /approve/i);
+  assert.match(said, /From the code: 2 skills work/);
+});
+
+test("the live app is looked at, the facts come from the folder, .env is never read, progress lines appear", async () => {
+  const w = world();
+  const said = (await run(w, `use source code ${repo()}`))!;
+  assert.deepEqual(w.log, ["target:p1", "draft"]);
   assert.deepEqual(w.facts[0]!.tools.sort(), ["clear_cache", "get_forecast"]);
   assert.deepEqual(w.facts[0]!.envKeys, ["RADAR_API_KEY"], "names only");
   assert.ok(!w.facts[0]!.text.includes(CANARY), "the .env value is nowhere");

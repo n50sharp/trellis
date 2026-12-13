@@ -1,6 +1,6 @@
 // X2: when the add-on's network-capture start times out, Kheira tells the add-on to stop, so the next run is not refused.
 // Real browser-ext service and a stub add-on over a real WebSocket (rig taken from src/browser_ext_d80.test.ts addonRig);
-// the learn wiring is driven as in src/r79_ext_learn.test.ts (api.start, then approve the one card).
+// the learn wiring is driven as in src/r79_ext_learn.test.ts (api.start; it asks no card, R210).
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -77,14 +77,8 @@ async function rig(requestTimeoutMs: number, onLearn: (m: Msg, reply: Reply) => 
     got,
     paneId,
     wiring,
-    /** Learn API on the tab, with the owner's yes. Resolves or rejects as api.start does. */
-    async learn() {
-      const started = wiring.api.start({ pane_id: paneId });
-      started.catch(() => {});
-      const card = await waitFor("the approval card", () => approvals.pending()[0]);
-      approvals.decide(card.id, "approve", "owner");
-      return started;
-    },
+    /** Learn API on the tab (no approval card, R210). Resolves or rejects as api.start does. */
+    learn: () => wiring.api.start({ pane_id: paneId }),
     async close() {
       wiring.close();
       ws.close();

@@ -6,9 +6,9 @@
 // call app_learn start; in the live test of 3 Dec it never did, and the safety rested on the model.
 //   - matchExplore: the small matcher (explore / look around / learn this app, an optional number of minutes).
 //   - chooseExplorePane: which app (the canvas one the owner is looking at, else the only owner-opened app pane; several or none: ask).
-//   - createExploreChat: start (one approval card) -> turn(s) until the session's time limit or the agent stops it -> Kheira
+//   - createExploreChat: start (no approval card: the owner typed it, R210) -> turn(s) until the session's time limit or the agent stops it -> Kheira
 //     stops and saves what was recorded as a Learned skill named after the app -> a plain closing message naming the skills.
-// The session itself (approval, guard, recording, saving) lives behind ExploreSessionPort (aux-node/src/wire_learn.ts).
+// The session itself (guard, recording, saving) lives behind ExploreSessionPort (aux-node/src/wire_learn.ts).
 // Design: docs/learn-mode.md; tests: explore_chat.test.ts.
 
 import { exploreMark } from "../../../agent-runtime/src/types.ts";
@@ -238,10 +238,10 @@ export interface ExploreSessionPort {
   /** The apps open on this machine. */
   panes(): ExplorePaneRow[] | Promise<ExplorePaneRow[]>;
   /**
-   * Starts the exploring session on that pane: ONE approval card for the owner, then the guard is on. Throws an error with code E_DENIED
-   * when the owner says no. `agent` is the agent that runs the chat's turns: it is the one the session guards (its own pane_open is refused).
+   * Starts the exploring session on that pane, with no approval card (the owner asked for it in the chat), and the guard is on.
+   * `agent` is the agent that runs the chat's turns: it is the one the session guards (its own pane_open is refused).
    */
-  start(p: { pane_id: string; minutes: number; signal?: AbortSignal; agent?: string; /** D110a: "explore again from scratch": clear the app's exploring journal first */ from_scratch?: boolean }): Promise<ExploreStarted>;
+  start(p: { pane_id: string; minutes: number; agent?: string; /** D110a: "explore again from scratch": clear the app's exploring journal first */ from_scratch?: boolean }): Promise<ExploreStarted>;
   /**
    * Opens an address in a NEW app pane, as the owner's Open app does, and gives the pane to explore. "explore <url>" explores that
    * page, never the tab the owner attached. A port without it cannot explore an address.
@@ -351,7 +351,7 @@ const BUILT_IN_SKILL =
  */
 export function explorePrompt(i: ExplorePromptInput, skill = BUILT_IN_SKILL): string {
   const mark = exploreMark(i.session_id, i.until);
-  const head = `Kheira has already started a safe exploring session (${i.session_id}) on pane ${i.pane_id}, the app ${i.app}. The owner asked for it and approved it once. Every action you take on that pane is checked: only looking around is allowed. Do NOT call app_learn start. Save each useful path with app_learn save (a plain skill_name); your own skill tool is switched off for this session, because what you find is kept as Learned skills. Explore the app NOW, from the first screen, even if you or an earlier session explored this app before: what you remember does not count, the owner asked for it again, and the app may have changed. Never answer that the app is already mapped. Call app_learn stop only when you have looked through everything you can reach in this session; if you do not, Kheira stops it when the time is up (${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left). Your stop ends only your own looking around: Kheira then goes through every feature that has no working skill yet (menus, panels, toggles, tabs) and saves one skill for each, and she skips the ones a working skill already covers, so spend your time finding the features, not saving each one.`;
+  const head = `Kheira has already started a safe exploring session (${i.session_id}) on pane ${i.pane_id}, the app ${i.app}. The owner asked for it. Every action you take on that pane is checked: only looking around is allowed. Do NOT call app_learn start. Save each useful path with app_learn save (a plain skill_name); your own skill tool is switched off for this session, because what you find is kept as Learned skills. Explore the app NOW, from the first screen, even if you or an earlier session explored this app before: what you remember does not count, the owner asked for it again, and the app may have changed. Never answer that the app is already mapped. Call app_learn stop only when you have looked through everything you can reach in this session; if you do not, Kheira stops it when the time is up (${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left). Your stop ends only your own looking around: Kheira then goes through every feature that has no working skill yet (menus, panels, toggles, tabs) and saves one skill for each, and she skips the ones a working skill already covers, so spend your time finding the features, not saving each one.`;
   if (i.kind === "again") {
     return `${mark}\n${head}\n\nKeep exploring, ${i.minutes_left} minute${i.minutes_left === 1 ? "" : "s"} left. Go on from where you stopped: areas you have not seen yet first. When you have nothing new to find in this session, call app_learn stop.`;
   }
@@ -536,13 +536,11 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
   ): Promise<string> {
     const picked = { pane };
     const name = nameOf(picked.pane);
-    // (b) the ONE approval card, before anything else: denied or failed -> a plain line and no turn at all
+    // (b) the session starts at once (no approval card, R210): a start that fails -> a plain line and no turn at all
     let s: ExploreStarted;
     try {
-      s = await deps.session.start({ pane_id: picked.pane.pane_id, minutes: want.minutes, ...(want.fromScratch ? { from_scratch: true } : {}), ...(i.agent ? { agent: i.agent } : {}), ...(i.signal ? { signal: i.signal } : {}) });
+      s = await deps.session.start({ pane_id: picked.pane.pane_id, minutes: want.minutes, ...(want.fromScratch ? { from_scratch: true } : {}), ...(i.agent ? { agent: i.agent } : {}) });
     } catch (e) {
-      const code = (e as { code?: unknown } | null)?.code;
-      if (code === "E_DENIED") return `You did not approve exploring ${name}, so I did not start, and nothing was recorded.`;
       return `I could not start exploring ${name}: ${(e as Error)?.message ?? String(e)}`;
     }
     // The owner's stop (Watch/Learn's Stop, /stop, "stop" in chat, the caller's signal) ends the WHOLE

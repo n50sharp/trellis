@@ -208,6 +208,21 @@ test("R205-B: b. words typed while step 3's Apprentice ask waits get an answer t
   assert.ok(r.result("t-b"), r.progress().join("\n"));
 });
 
+// R210 (Cheng 12 Dec): what the owner types in a chat asks no card, but the mode still governs a mission: an Apprentice step asks
+test("R210: a mission step in Apprentice mode still waits for the owner's approval before it runs", async (t) => {
+  const r = rig(t);
+  const m = "m-r210";
+  await r.assign("t-r210", m, "advisor");
+  const first = await r.card(m, 1);
+  await sleep(40);
+  assert.equal(runApprovals.get(first.id)?.state, "pending", "step 1 waits for the owner");
+  assert.equal(r.stepTurns().length, 0, "step 1 has not run");
+  runApprovals.decide(first.id, "approve", "cheng");
+  for (const n of [2, 3, 4]) runApprovals.decide((await r.card(m, n)).id, "approve", "cheng");
+  await r.done();
+  assert.equal(r.stepTurns().length, 4);
+});
+
 test("R205-B: c. 'approved' typed while a step ask waits answers the card with no agent turn", async (t) => {
   const r = rig(t);
   const m = "m-r205b-c";

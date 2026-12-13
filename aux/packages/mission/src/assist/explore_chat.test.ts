@@ -54,7 +54,7 @@ test("pane choice: the canvas app, else the only owner-opened app, else ask or s
 });
 
 /** A fake machine: a session that records the order of things, a clock the turns move, and a turn that can hit the tool cap. */
-function rig(o: { panes?: ExplorePaneRow[]; deny?: boolean; limitMin?: number; turns: Array<{ ms: number; steps: number; stop_reason?: string; text?: string; endSession?: boolean }> }) {
+function rig(o: { panes?: ExplorePaneRow[]; limitMin?: number; turns: Array<{ ms: number; steps: number; stop_reason?: string; text?: string; endSession?: boolean }> }) {
   const log: string[] = [];
   let clock = 1_000_000;
   let active = false;
@@ -67,7 +67,6 @@ function rig(o: { panes?: ExplorePaneRow[]; deny?: boolean; limitMin?: number; t
     panes: () => o.panes ?? [MC],
     async start(p) {
       log.push(`start:${p.pane_id}:${p.minutes}`);
-      if (o.deny) throw Object.assign(new Error("the owner did not approve"), { code: "E_DENIED" });
       active = true;
       return { session_id: "s1", pane_id: p.pane_id, app: "Mission Control", ends_at: new Date(startedAt + limit).toISOString(), minutes: p.minutes };
     },
@@ -99,7 +98,7 @@ function rig(o: { panes?: ExplorePaneRow[]; deny?: boolean; limitMin?: number; t
 
 const ASK = "explore this app for 10 minutes";
 
-test("explore this app for 10 minutes: one approval, the session starts BEFORE the first agent turn, guard on, Learned skill listed", async () => {
+test("explore this app for 10 minutes: no approval card (R210), the session starts BEFORE the first agent turn, guard on, Learned skill listed", async () => {
   const r = rig({ turns: [{ ms: 11 * 60_000, steps: 8 }] });
   const out = await r.chat({ text: ASK, session_id: "chat:x" });
   assert.deepEqual(r.log.slice(0, 2), ["start:p1:10", "turn:session-active"]);
@@ -107,13 +106,6 @@ test("explore this app for 10 minutes: one approval, the session starts BEFORE t
   assert.equal(r.log.at(-1), "finish");
   assert.ok(out && /Learned skills/.test(out) && out.includes('"Mission Control" (8 steps)'), out ?? "null");
   assert.ok(r.prompts[0]!.startsWith("first|s1|"));
-});
-
-test("denied: a plain line, no agent turn at all", async () => {
-  const r = rig({ deny: true, turns: [{ ms: 1000, steps: 1 }] });
-  const out = await r.chat({ text: ASK, session_id: "chat:x" });
-  assert.match(out ?? "", /did not approve/i);
-  assert.deepEqual(r.log, ["start:p1:10"]);
 });
 
 test("two apps open: it asks which app and starts nothing", async () => {
@@ -701,24 +693,16 @@ test("D78 createExploreChat: one start on the add-on tab for the chat's agent; t
   assert.ok(out && out.includes("God's Eye View"), out ?? "null");
 });
 
-test("D78 createExploreChat: a denied start is a plain line and no turn", async () => {
-  const f = fakeD78Session({ fail: Object.assign(new Error("no"), { code: "E_DENIED" }) });
-  let turns = 0;
-  const chat = createExploreChat({ session: f.session, setTimer: () => () => undefined, turn: async () => (turns++, { text: "x" }) });
-  const out = await chat(D78_INPUT);
-  assert.match(out ?? "", /did not approve/i);
-  assert.equal(turns, 0);
-  assert.equal(f.starts.length, 1);
-});
-
-test("D78 createExploreChat: a start that fails otherwise says why and runs no turn", async () => {
-  const f = fakeD78Session({ fail: Object.assign(new Error("the owner did not answer in time"), { code: "E_TIMEOUT" }) });
+test("D78 createExploreChat: a start that fails says why and runs no turn", async () => {
+  const f = fakeD78Session({ fail: Object.assign(new Error("your browser tab with God's Eye View is not answering"), { code: "E_UNAVAILABLE" }) });
   let turns = 0;
   const chat = createExploreChat({ session: f.session, setTimer: () => () => undefined, turn: async () => (turns++, { text: "x" }) });
   const out = await chat(D78_INPUT);
   assert.match(out ?? "", /could not start exploring/i);
-  assert.match(out ?? "", /did not answer in time/);
+  assert.match(out ?? "", /is not answering/);
+  assert.doesNotMatch(out ?? "", /did not approve/i);
   assert.equal(turns, 0);
+  assert.equal(f.starts.length, 1);
 });
 
 // ---- D93: explore <url> (merged from explore_chat_d93.test.ts) ----

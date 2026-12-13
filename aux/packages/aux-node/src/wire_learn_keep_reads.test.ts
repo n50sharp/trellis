@@ -97,10 +97,7 @@ test("D108h: a page that fetches JSON while exploring ends with a kept read oper
   })!;
   const port = nodeExploreSession()!;
   try {
-    const startP = port.start({ pane_id: "p1", minutes: 10, agent: "coder" });
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
-    const st = await startP;
+    const st = await port.start({ pane_id: "p1", minutes: 10, agent: "coder" });
     // exploring presses the app's button; the page fetches its data
     await port.sweep!(st.session_id, 10_000);
     await tick(20);

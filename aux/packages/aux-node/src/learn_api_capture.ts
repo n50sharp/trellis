@@ -25,7 +25,7 @@ import { type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { nodeLearnedOps } from "../../pane/src/controller/app_ops.ts";
 import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
-import { apiLearnApprove, type LearnPaneController, type ToolAccess } from "./learn_tool_access.ts";
+import type { LearnPaneController, ToolAccess } from "./learn_tool_access.ts";
 import type { LearnWiringOptions } from "./wire_learn.ts";
 
 
@@ -275,33 +275,24 @@ export interface ApiCaptureOptions extends Pick<LearnWiringOptions, "mode" | "ca
   approvals: RunApprovals;
   stateDir: string;
   now: () => number;
-  cardMachine: string;
   tools: ToolAccess;
 }
 
 /** The Learn API service of one learn wiring and its capture ports; dispose stops the closed-pane polls. */
 export function createApiCapture(o: ApiCaptureOptions) {
-  const { ctl, ext, panes, service, approvals, stateDir, now, cardMachine } = o;
+  const { ctl, ext, panes, service, approvals, stateDir, now } = o;
   const { approveHostFor, addonDisconnected, edgeGoneError, askTab } = o.tools;
   const dir = path.join(stateDir, "learn-api");
   const polls = new Set<ReturnType<typeof setInterval>>();
   void purgeCaptures(dir, now());
 
-  const preapprovedApi = new Set<string>();
-  const baseApiApprove = apiLearnApprove(approvals, { minion: cardMachine, mission: () => approvals.currentMode()?.mission_id });
   const ports: ApiLearnPorts = {
     mode: o.mode ?? (() => approvals.currentMode()?.mode),
-    machine: () => cardMachine,
     app: (paneId) => panes.app(paneId),
-    approve: async (req) => {
-      if (preapprovedApi.delete(req.pane_id)) return { approved: true };
-      return baseApiApprove(req);
-    },
-    // An add-on tab is asked before the card; the capture opens after the owner's yes (askTab)
-    probe: async (p) => {
-      const r = await askTab(p.pane_id);
-      return r.late ? { late: r.late } : undefined;
-    },
+    // R210 (Cheng 12 Dec): the owner asked for it, so no approval card
+    approve: async () => ({ approved: true }),
+    // An add-on tab is asked first: a dead tab is said plainly and nothing starts (askTab)
+    probe: async (p) => void (await askTab(p.pane_id)),
     async openCapture(p): Promise<ApiCaptureHandle> {
       if (ext?.isExtId(p.pane_id)) {
         const startedAt = now();
@@ -392,5 +383,5 @@ export function createApiCapture(o: ApiCaptureOptions) {
     for (const p of polls) clearInterval(p);
     polls.clear();
   };
-  return { api, ports, preapprovedApi, dispose };
+  return { api, ports, dispose };
 }

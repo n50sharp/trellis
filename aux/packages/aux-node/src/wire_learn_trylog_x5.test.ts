@@ -8,7 +8,6 @@ import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 import { createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 
-const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const APP = "http://fake.test:8080";
 const SECRET_URL = `${APP}/secret-path?token=supersecret123`;
 const T0 = Date.parse("2026-12-11T04:00:00Z");
@@ -123,10 +122,7 @@ test("v1.1.2 X5: createLearnWiring logs 3 'explore try' records during sweep wit
   });
 
   const port = nodeExploreSession()!;
-  const started = port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-  for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-  assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
-  const st = await started;
+  const st = await port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
 
   await port.sweep!(st.session_id, limitMs);
 

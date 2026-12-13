@@ -19,7 +19,6 @@ const savedNothing = async (method: string, params?: Record<string, unknown>): P
 };
 
 const hint = (h: Record<string, unknown>): string => `wl1:${JSON.stringify(h)}`;
-const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 const FEATURES = ["Flights", "Vessels", "Satellites", "Weather", "Stories", "Library", "Contacts", "Utilities", "Search tools", "Draw", "Layers", "Time line"];
 
@@ -97,22 +96,15 @@ function setup(names: readonly string[] = FEATURES) {
   assert.ok(w);
   const port = nodeExploreSession()!;
   assert.ok(port);
-  const approve = async (): Promise<void> => {
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    const cards = approvals.pending();
-    assert.equal(cards.length, 1);
-    assert.ok(approvals.decide(cards[0]!.id, "approve", "owner"));
-  };
-  return { pane, w, port, approve, approvals };
+  return { pane, w, port, approvals };
 }
 
 test("R110b: every start path uses 15 minutes by default and 30 at most, the owner's own minutes win inside that", async () => {
   for (const [minutes, want] of [[undefined, 15], [40, 30], [20, 20], [1, 1]] as const) {
     const t = setup();
     try {
-      const p = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, ...(minutes !== undefined ? { minutes } : {}) }) }) as Promise<Record<string, any>>;
-      await t.approve();
-      const st = await p;
+      const st = (await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, ...(minutes !== undefined ? { minutes } : {}) }) })) as Record<string, any>;
+      assert.deepEqual(t.approvals.pending(), [], "exploring starts with no approval card (R210)");
       const left = Date.parse(String(st["ends_at"])) - Date.now();
       assert.ok(Math.abs(left - want * 60_000) < 5_000, `minutes=${minutes}: ${left} ms left, wanted about ${want} min`);
     } finally {
@@ -121,25 +113,10 @@ test("R110b: every start path uses 15 minutes by default and 30 at most, the own
   }
 });
 
-test("R110b: the approval card says 15 minutes when nothing is asked", async () => {
-  const t = setup();
-  try {
-    const p = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-    for (let i = 0; i < 100 && t.approvals.pending().length < 1; i++) await tick();
-    assert.match(t.approvals.pending()[0]!.what, /up to 15 minutes/);
-    await t.approve();
-    await p;
-  } finally {
-    t.w.close();
-  }
-});
-
 test("R110b: the live explore session builds the feature list and the sweep saves one skill per feature (12 features -> 12 skills), never pressing Delete", async () => {
   const t = setup();
   try {
-    const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-    await t.approve();
-    const st = await started;
+    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
     assert.equal(typeof t.port.sweep, "function");
     const out = await t.port.sweep!(st.session_id, 15 * 60_000);
     assert.equal(out.saved.length, 12, out.message);
@@ -159,9 +136,7 @@ test("R110b: the live explore session builds the feature list and the sweep save
 test("R110b: when the time is already up the sweep presses nothing and lists every feature as skipped", async () => {
   const t = setup();
   try {
-    const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-    await t.approve();
-    const st = await started;
+    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
     const out = await t.port.sweep!(st.session_id, 0);
     assert.equal(out.saved.length, 0);
     assert.equal(out.timeUp, true);
@@ -189,9 +164,7 @@ test("R110b: a sweep for a session that is not running says nothing was swept", 
 test("R110b: the agent stops as its prompt tells it: the session stays open, the sweep still saves one skill per feature, and the closing lists them", async () => {
   const t = setup();
   try {
-    const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-    await t.approve();
-    const st = await started;
+    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
     // the agent looks around (its own snapshot) and then does what explorePrompt says: app_learn stop
     await t.pane.actor.driver.snapshot();
     assert.equal(t.port.status(st.session_id).active, true);
@@ -212,9 +185,7 @@ test("R110b: the agent stops as its prompt tells it: the session stays open, the
 test("R110b: features on a screen the agent only LOOKED at (pane_snapshot) or landed on by navigating join the sweep", async () => {
   const t = setup();
   try {
-    const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-    await t.approve();
-    const st = await started;
+    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
     // the agent opens the settings page and only reads it (no click there), then goes back to the map
     t.pane.goTo("settings");
     await t.pane.actor.driver.snapshot();

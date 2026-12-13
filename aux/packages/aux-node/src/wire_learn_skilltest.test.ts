@@ -11,7 +11,6 @@ import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 
-const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const NAMES = ["Flights", "Vessels", "Weather", "Upload files", "Layers"];
 
 function fakeApp(names: readonly string[]) {
@@ -55,15 +54,9 @@ function setup() {
   const w = createLearnWiring({ controller: pane.ctl, downloadWaitMs: 5, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "effibit01", closePollMs: 20 })!;
   assert.ok(w);
   const port = nodeExploreSession()!;
-  const approve = async (): Promise<void> => {
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
-  };
   /** explore, sweep, finish: what the chat does before the test pass */
   const explored = async () => {
-    const started = port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-    await approve();
-    const st = await started;
+    const st = await port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
     const sw = await port.sweep!(st.session_id, 15 * 60_000);
     await port.finish(st.session_id);
     return { st, sw };

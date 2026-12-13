@@ -14,7 +14,6 @@ import { makeCtx, rmrf, tempDir, text as toolText } from "../../tools/src/testut
 import { agentLearn, createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 
-const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const APP = "http://fake.test:8080";
 
 // a small fake app: an address key ("layer"), a hidden tool list on /mcp and a script-only action (fakeApp.zoomTo)
@@ -68,11 +67,7 @@ function setup() {
   const w = createLearnWiring({ controller: pane.ctl, downloadWaitMs: 5, stateDir, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "effibit01", closePollMs: 20 })!;
   assert.ok(w);
   const port = nodeExploreSession()!;
-  const approve = async (): Promise<void> => {
-    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
-    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
-  };
-  return { pane, w, port, approve, stateDir };
+  return { pane, w, port, stateDir };
 }
 
 // the tool host the agent runtime builds, over the real node handler (the core and pane socket only carry action, pane_id, app_name)
@@ -105,9 +100,7 @@ test("R114: 'show me the feature list' works through the model turn: the agent's
   try {
     // before any app was read: a plain answer, not an error
     assert.match(await chat("show me the feature list", reg, ws), /have not read any app/i);
-    const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
-    await t.approve();
-    const st = await started;
+    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
     await t.port.finish(st.session_id);
     const said = await chat("show me the feature list", reg, ws);
     assert.match(said, /Zoom to/);

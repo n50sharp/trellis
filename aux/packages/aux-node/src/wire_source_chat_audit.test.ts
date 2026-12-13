@@ -44,7 +44,6 @@ function fake() {
   const host: SourceHost = {
     panes: () => [PANE],
     machine: () => "Rig",
-    async approve() { return true; },
     async target() { return { app: APP, startUrl: `${ORIGIN}/`, make: { store, paneId: "p1", sessionId: "s1" } }; },
   };
   const draft = async (): Promise<SourceDraft> => ({ app: APP, machine: "Rig", rows: [oneRow()], skipped: [], vocab: [] });

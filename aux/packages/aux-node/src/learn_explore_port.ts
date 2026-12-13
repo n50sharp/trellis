@@ -108,7 +108,7 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
     },
     /**
      * "explore <url>": the address is opened in a NEW pane the way the owner's Open app does it (the owner stamp, Trellis's own browser),
-     * and that pane is what gets explored and named on the approval card, never the tab the owner attached.
+     * and that pane is what gets explored, never the tab the owner attached.
      */
     async open(url, agent): Promise<ExplorePaneRow> {
       const v = validateAppUrl(url);
@@ -123,7 +123,7 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
       const title = (opened?.pane?.title ?? row?.title ?? "").trim();
       return { pane_id: paneId, app: row?.app ?? v.value.origin, title: title || v.value.host, url: row?.url ?? v.value.url, owner_opened: true, in_canvas: false };
     },
-    async start({ pane_id, minutes, signal, agent, from_scratch }): Promise<ExploreStarted> {
+    async start({ pane_id, minutes, agent, from_scratch }): Promise<ExploreStarted> {
       // An add-on tab is an add-on tab even when the pane list also holds a row for it
       const tab = ext?.list().find((t) => t.pane_id === pane_id);
       const ctlRow = ctl.list().find((p) => p.pane_id === pane_id);
@@ -134,7 +134,7 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
       }
       const who = agent?.trim() || ctlRow?.agent_id || "overlord";
       // the skill is named after the app's real name (the name given at Open app, else the page title, else the host), resolved by startWatch
-      const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, signal, { kheira: true, agents: [...(agent ? [agent] : []), ...(ctlRow?.agent_id ? [ctlRow.agent_id] : [])] })) as { watch: { id: string; ends_at: string } };
+      const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, { kheira: true, agents: [...(agent ? [agent] : []), ...(ctlRow?.agent_id ? [ctlRow.agent_id] : [])] })) as { watch: { id: string; ends_at: string } };
       const w = bySession(r.watch.id);
       // The copy of what the site has saved was taken by startWatchOnce, before anything was pressed (and is tried again before the first
       // act, the load of the start view below, when the pane was not on the app yet). An add-on tab cannot be read (the sweep says so).
@@ -379,7 +379,7 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
     },
     /**
      * re-checks the saved skills that cover this run's items (the pass listed them, ExploreRun.rechecks), after
-     * the new skills' tests, in the time left of the same run and under the same one approval. Each runs its own saved test through the same path
+     * the new skills' tests, in the time left of the same run and the same owner request. Each runs its own saved test through the same path
      * as verify (service.verify in the same pane, from the owner's saved state, put back after): no second runner and no model call. A pass keeps
      * the item covered; a fail is written by service.verify as a failed test (the skill is "not working", as any test run does). A skill whose
      * test would change the app's data is never re-run. Each re-check that ran writes one 'explore try' line (way recheck). Never throws.

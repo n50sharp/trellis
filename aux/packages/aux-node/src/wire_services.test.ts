@@ -241,10 +241,8 @@ async function learnFlow(mode: "stub" | "overlord"): Promise<void> {
     connectTurns: () => createAuxTurns({ call: async () => ({}), onNotification: () => {} } as never),
   });
   try {
-    const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" });
-    for (let i = 0; i < 50 && runApprovals.pending().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
-    assert.ok(runApprovals.decide(runApprovals.pending()[0]!.id, "approve", "owner"));
-    await go;
+    await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1" });
+    assert.deepEqual(runApprovals.pending(), [], "Learn API starts with no approval card (R210)");
     xhr(`${base}/api/places?q=oslo`, { places: [{ name: "Oslo" }] });
     xhr(`${base}/api/places?q=rome`, { places: [{ name: "Rome" }] });
     xhr(`${base}/api/weather?city=oslo`, { temp: 4 });

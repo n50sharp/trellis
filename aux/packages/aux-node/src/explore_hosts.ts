@@ -1,11 +1,11 @@
 // While exploring, the page's own data calls to OTHER sites (a terrain feed, a geocoder) used to
-// ask the owner one more card per host, after the one explore card. The owner has complained about repeated cards before.
-// Now the one explore card covers the public data the app itself loads (its text says so: wire_learn.ts exploreApprovalText), because
+// ask the owner one more card per host. The owner has complained about repeated cards before.
+// Now the owner's own explore request (typed in a chat, no card since R210) covers the public data the app itself loads, because
 //   - only the page's own fetch/xhr JSON reads reach this approver (pane/src/driver/netcapture.ts: GET/HEAD, JSON, same page), never anything
 //     Kheira sends itself;
 //   - the capture still removes secrets, still keeps only what the egress allow-list of the run (approvedOrigins) names, and the hosts are
 //     remembered per app (below) so the next run starts with them.
-// A card is still asked for what that approval does not cover: a host that is not a public address (this machine, a private network, a
+// A card is still asked for what that request does not cover: a host that is not a public address (this machine, a private network, a
 // single-word name), and anything that would send or change data (any method but GET / HEAD).
 
 import { createHash } from "node:crypto";

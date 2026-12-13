@@ -9,13 +9,12 @@ import { type SynthCall, type SynthStep } from "../../mission/src/learn/ops_synt
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
-import { runApprovalRanOut } from "../../mission/src/assist/approvals.ts";
 import { useActInterceptor } from "../../pane/src/controller/act.ts";
 import { wrapExtAct } from "./browser_ext.ts";
 import { nodeSkillSync } from "../../mission/src/plan/skills_sync.ts";
 import { originOf } from "./origin.ts";
 import { normRequestRefs } from "./learn_repair.ts";
-import { askOwner, exploreApprovalText, RAN_OUT_MESSAGE, setCapped, watchLearnApprovalText, type LearnPaneController, type ToolAccess } from "./learn_tool_access.ts";
+import { askOwner, setCapped, type LearnPaneController, type ToolAccess } from "./learn_tool_access.ts";
 import { keepExploredReads, resolveEgressFetch, skillsRootDir } from "./learn_api_capture.ts";
 import { TEST_RUN_MS } from "./learn_trials.ts";
 import type { AgentLearnCall, LearnWiringOptions } from "./wire_learn.ts";
@@ -113,8 +112,6 @@ export interface AgentWatchOptions extends Pick<LearnWiringOptions, "capMs" | "d
   stateDir: string;
   now: () => number;
   tools: ToolAccess;
-  /** panes whose Learn API start was already approved on the Watch/Learn card */
-  preapprovedApi: Set<string>;
   /** a run_skill handed over to the agent: its acts on the pane repair the skill (learn_repair.ts) */
   hookRepair(paneId: string): void;
   /** the add-on side panel's own recording holds this pane */
@@ -125,7 +122,7 @@ export interface AgentWatchOptions extends Pick<LearnWiringOptions, "capMs" | "d
 
 /** The agent's app_learn: its Watch/Learn and exploring sessions, one per pane, and the handler of its tool calls. */
 export function createAgentWatches(o: AgentWatchOptions) {
-  const { ctl, ext, service, api, ports, panes, approvals, cardMachine, stateDir, now, preapprovedApi } = o;
+  const { ctl, ext, service, api, ports, panes, approvals, cardMachine, stateDir, now } = o;
   const { approvedOriginsByPane, addonDisconnected, edgeGoneError, probeTab } = o.tools;
   // The agent's tool (app_learn): the same service, but an agent only reaches its own panes and sessions.
   const mine = (agent: string): Set<string> =>
@@ -143,7 +140,6 @@ export function createAgentWatches(o: AgentWatchOptions) {
   const keptState = new Map<string, SiteStateKeeper>();
   /** sessions whose owner was already told the saved state is not back (a repeat in a later pass would count as progress) */
   const toldState = new Set<string>();
-  let watchSeq = 0;
   const norm = (v: string): string => v.replace(/\s+/g, " ").trim().toLowerCase();
   const watchView = (w: AgentWatch): Record<string, unknown> => {
     let steps = 0;
@@ -408,26 +404,24 @@ export function createAgentWatches(o: AgentWatchOptions) {
     );
   };
 
-  /** Starts that wait for the owner's answer, by pane: a second start on the same pane joins the first, so the owner sees ONE card. */
+  /** Starts under way, by pane: a second start on the same pane joins the first (one session per tab). */
   const pendingStarts = new Map<string, Promise<unknown>>();
-  /** Panes Kheira is starting an Agent Chat exploring on, and which agents they guard (known before the owner answers). */
+  /** Panes Kheira is starting an Agent Chat exploring on, and which agents they guard (known before the session is up). */
   const kheiraStarts = new Map<string, Set<string>>();
   /** Learn sessions this wiring started for a watch: one that outlives its watch (a start that died half way) is swept before the next start. */
   const ownSessions = new Map<string, string>();
 
   interface StartOpts {
-    /** Kheira starts it for an Agent Chat (one approval; the agent's own app_learn start then joins it) */
+    /** Kheira starts it for an Agent Chat (the agent's own app_learn start then joins it) */
     kheira?: boolean;
     /** other agents this session guards (the chat's agent) */
     agents?: readonly string[];
-    /** a wait limit for the owner's answer: past it the card is withdrawn and the start fails (E_TIMEOUT) */
-    waitMs?: number;
   }
 
-  const startWatch = (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, signal: AbortSignal | undefined, so: StartOpts = {}): Promise<unknown> => {
+  const startWatch = (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, so: StartOpts = {}): Promise<unknown> => {
     const prior = pendingStarts.get(paneId);
-    if (prior) return prior; // one card for one pane, whoever asks
-    const p = startWatchOnce(agent, paneId, hint, appNameIn, signal, so).finally(() => {
+    if (prior) return prior; // one session for one pane, whoever asks
+    const p = startWatchOnce(agent, paneId, hint, appNameIn, so).finally(() => {
       if (pendingStarts.get(paneId) === p) pendingStarts.delete(paneId);
       kheiraStarts.delete(paneId);
     });
@@ -448,9 +442,9 @@ export function createAgentWatches(o: AgentWatchOptions) {
     const now = panes.app(w.paneId);
     if (now?.name && (originOf(now.origin) ?? "") === w.app.origin) w.app = { ...w.app, name: now.name };
   };
-  const startWatchOnce = async (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, signal: AbortSignal | undefined, so: StartOpts): Promise<unknown> => {
+  const startWatchOnce = async (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, so: StartOpts): Promise<unknown> => {
     const isExt = ext?.isExtId(paneId) === true;
-    // Exploring works in every mode (the owner asked for it and approves it, and the guard allows only looking around); Watch/Learn and Learn API keep Apprentice only
+    // Exploring works in every mode (the owner asked for it, and the guard allows only looking around); Watch/Learn and Learn API keep Apprentice only
     const anyMode = hint.explore === true;
     if (!anyMode && ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
     // A start that died half way leaves nothing behind: its recording is stopped before this one begins
@@ -462,7 +456,7 @@ export function createAgentWatches(o: AgentWatchOptions) {
     }
     const running = watches.get(paneId);
     if (running) {
-      // an agent that asks again for what is already running gets the running session (no second card, no conflict); Kheira's own second ask is told
+      // an agent that asks again for what is already running gets the running session (no conflict); Kheira's own second ask is told
       if (!so.kheira && running.explore === (hint.explore === true)) return runningView(running);
       throw new LearnError("E_CONFLICT", running.explore ? "already exploring this app; stop that one first" : "already watching this app; stop that one first");
     }
@@ -480,47 +474,7 @@ export function createAgentWatches(o: AgentWatchOptions) {
     // 15 minutes unless the minutes are asked for, 30 at most, on every path (explore or watch)
     const limit = o.capMs ?? exploreLimitMs(hint.minutes);
     const minutes = Math.max(1, Math.round(limit / 60_000));
-    const machine = cardMachine;
-    const task = `learn-rec:${paneId}:${++watchSeq}`;
-    const { decision, approval } = approvals.request({
-      mission_id: approvals.currentMode()?.mission_id ?? "learn-rec",
-      task_id: task,
-      minion: machine,
-      what: hint.explore ? exploreApprovalText(app.name, machine, minutes) : watchLearnApprovalText(app.name, machine, minutes),
-    });
-    // whatever happens before the owner approves (no answer in time, the chat stopped, an error), the card is withdrawn: it can never be approved later
-    let decided = false;
-    let waitTimer: ReturnType<typeof setTimeout> | undefined;
-    let onAbort: (() => void) | undefined;
-    try {
-      const aborted = new Promise<"abort">((resolve) => {
-        onAbort = () => resolve("abort");
-        if (signal?.aborted) resolve("abort");
-        else signal?.addEventListener("abort", onAbort, { once: true });
-      });
-      const late = so.waitMs
-        ? new Promise<"timeout">((resolve) => {
-            waitTimer = setTimeout(() => resolve("timeout"), so.waitMs);
-            waitTimer.unref?.();
-          })
-        : undefined;
-      // A tab whose look fails while the card is open withdraws the card and says why
-      const d = await Promise.race([decision, aborted, ...(late ? [late] : []), ...(looked?.lateFail ? [looked.lateFail] : [])]);
-      if (d instanceof LearnError) throw d;
-      if (d === "abort") throw new LearnError("E_DENIED", "stopped waiting for the owner's approval; nothing was recorded");
-      if (d === "timeout") throw new LearnError("E_TIMEOUT", "the owner did not answer in time, so I withdrew the approval request and nothing was recorded. Ask the owner again when they are at the screen");
-      if (d !== "approve") {
-        decided = true;
-        if (runApprovalRanOut(approval)) throw new LearnError("E_TIMEOUT", RAN_OUT_MESSAGE);
-        throw new LearnError("E_DENIED", "the owner did not approve learning this app; nothing was recorded. Do not ask again for the same thing.");
-      }
-      decided = true;
-    } finally {
-      if (waitTimer) clearTimeout(waitTimer);
-      if (onAbort) signal?.removeEventListener("abort", onAbort);
-      if (!decided) approvals.cancelTask(task);
-    }
-    if (!anyMode && ports.mode() !== APPRENTICE_MODE) throw new LearnError("E_NEEDS_APPRENTICE", NEEDS_APPRENTICE_MESSAGE);
+    // R210 (Cheng 12 Dec): the owner asked for it in a chat, so no approval card: the session starts now
     // exploring: the browser itself refuses file downloads on this pane for the whole session (put back when it ends); when it cannot, nothing starts.
     // A tab of the owner's browser cannot be told that: its guard refuses links named like files instead (exploreCheck).
     let entry: AgentWatch | undefined;
@@ -543,7 +497,6 @@ export function createAgentWatches(o: AgentWatchOptions) {
     });
     ownSessions.set(session.id, paneId);
     let apiSession;
-    preapprovedApi.add(paneId);
     try {
       apiSession = await api.start({ pane_id: paneId, ...(appNameIn && !looksLikeAddress(appNameIn) ? { app_name: appNameIn } : {}), ...(anyMode ? { anyMode: true } : {}) });
     } catch (e) {
@@ -551,8 +504,6 @@ export function createAgentWatches(o: AgentWatchOptions) {
       ownSessions.delete(session.id);
       await dl?.restore();
       throw e;
-    } finally {
-      preapprovedApi.delete(paneId);
     }
     try {
       const restoreActor = isExt ? hookExtPane(paneId, () => entry) : hookActor(paneId, () => entry);
@@ -652,12 +603,12 @@ export function createAgentWatches(o: AgentWatchOptions) {
     const own = mine(c.agent_id);
     const want = c.pane_id && c.pane_id !== "*" ? c.pane_id : undefined;
     if (c.action === "start") {
-      // Kheira starts exploring for an Agent Chat (one approval). The agent that still calls start gets that session back: no second card, no conflict.
+      // Kheira starts exploring for an Agent Chat. The agent that still calls start gets that session back: no second session, no conflict.
       const kheira = [...watches.values()].find((w) => w.kheira && w.agents.has(c.agent_id));
       if (kheira) return runningView(kheira);
       const starting = [...kheiraStarts].find(([, agents]) => agents.has(c.agent_id));
       if (starting) {
-        await pendingStarts.get(starting[0]); // waits for the owner's answer to THAT card; a refusal comes back as it is
+        await pendingStarts.get(starting[0]); // waits for THAT start; its failure comes back as it is
         const w = watches.get(starting[0]);
         if (w) return runningView(w);
       }
@@ -669,7 +620,7 @@ export function createAgentWatches(o: AgentWatchOptions) {
     const { hint, app_name } = decodeLearnHint(c.app_name);
     if (c.action === "start") {
       if (!want) throw new LearnError("E_BAD_REQUEST", "pane_id is required to start: call pane_list and pass the app's pane_id");
-      if (hint) return startWatch(c.agent_id, want, hint, app_name, c.signal, { waitMs: o.agentApprovalWaitMs ?? 170_000 });
+      if (hint) return startWatch(c.agent_id, want, hint, app_name);
       return api.start({ pane_id: want, ...(app_name ? { app_name } : {}), ...(c.signal ? { signal: c.signal } : {}) });
     }
     const mineWatches = [...watches.values()].filter((w) => w.agents.has(c.agent_id) && (!want || w.paneId === want));
@@ -724,5 +675,5 @@ export function createAgentWatches(o: AgentWatchOptions) {
     if (sessions.length > 1) throw new LearnError("E_BAD_REQUEST", "several apps are being learned: pass the pane_id to stop");
     return api.stop(sessions[0]!.id, "owner");
   };
-  return { watches, finished, ended, endedPane, endingNow, keptState, toldState, nameTaken, uniqueName, hookActor, endWatch, startWatch, refreshAppName, handler, seq: () => ++watchSeq };
+  return { watches, finished, ended, endedPane, endingNow, keptState, toldState, nameTaken, uniqueName, hookActor, endWatch, startWatch, refreshAppName, handler };
 }

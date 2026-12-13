@@ -1,5 +1,5 @@
-// R134 SRC-3 (Kheira v1.0.8): "use source code <folder>" reaches the chat flow through the REAL overlord and minion wiring, and only
-// after the owner approves. FAKE app and folder (nothing names a real app; no network). The rig is the one wire_ui_overlord.test.ts uses
+// R134 SRC-3 (Kheira v1.0.8): "use source code <folder>" reaches the chat flow through the REAL overlord and minion wiring (no approval
+// card since R210: the owner typed it). FAKE app and folder (nothing names a real app; no network). The rig is the one wire_ui_overlord.test.ts uses
 // (wireUiOverlord + wireUiMinion over in-memory fleet ports); the learn wiring is stood in for by a fake SourceHost.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -43,13 +43,12 @@ function oneRow(): SourceRow {
   return { id: "command:get_forecast", kind: "command", title: "Get the forecast", outcome: "works", words: "works", keep: true, change: "new", data, evidence: { at, machine: "Rig", way: "tool", tool: "get_forecast", args: [], fields: ["t"], ms: 3, status: "working" } };
 }
 
-function fakeHost(o: { approve: boolean }) {
+function fakeHost() {
   const log: string[] = [];
   const store = new Store();
   const host: SourceHost = {
     panes: () => [PANE],
     machine: () => "Rig",
-    async approve(what) { log.push(`approve:${/Read the code of Weather desk/.test(what) ? "card" : what}`); return o.approve; },
     async target() { log.push("target"); return { app: APP, startUrl: `${ORIGIN}/`, make: { store, paneId: "p1", sessionId: "s1" } }; },
   };
   const draft = async (): Promise<SourceDraft> => (log.push("read-and-test"), { app: APP, machine: "Rig", rows: [oneRow()], skipped: [], vocab: [] });
@@ -68,12 +67,12 @@ test("ownerText / asksSource: the owner's words are found behind the work note t
 
 // ---- the node's flow, with the learn wiring stood in for ---------------------------------------------------------------------------
 
-test("createNodeSourceChat: the folder is measured, then ONE approval card, and only then the live app and the reading", async () => {
-  const f = fakeHost({ approve: true });
+test("createNodeSourceChat: the folder is measured, then the live app and the reading (no card); the review card waits for Save", async () => {
+  const f = fakeHost();
   const chat = createNodeSourceChat({ host: () => f.host, draft: f.draft });
   try {
     const said = await chat.run({ prompt: `use source code ${folder()}`, session_id: "chat:1" });
-    assert.deepEqual(f.log, ["approve:card", "target", "read-and-test"]);
+    assert.deepEqual(f.log, ["target", "read-and-test"]);
     assert.match(said!, /From the code: 1 skill works/);
     assert.equal(chat.reviews.messages().length, 1);
     assert.equal(f.store.skills.size, 0, "nothing saved until Save");
@@ -83,13 +82,14 @@ test("createNodeSourceChat: the folder is measured, then ONE approval card, and 
   }
 });
 
-test("createNodeSourceChat: declined -> nothing from the app is touched; no learn wiring -> a plain line", async () => {
-  const f = fakeHost({ approve: false });
+// R210 (Cheng 12 Dec): "anything the user type in the chat should not have approval": the owner typed it, so no card is asked
+test("R210 createNodeSourceChat: a chat request reads the code with no approval card; no learn wiring -> a plain line", async () => {
+  const f = fakeHost();
   const chat = createNodeSourceChat({ host: () => f.host, draft: f.draft });
   const none = createNodeSourceChat({ host: () => null });
   try {
-    assert.match((await chat.run({ prompt: `use source code ${folder()}`, session_id: "c" }))!, /did not approve/);
-    assert.deepEqual(f.log, ["approve:card"]);
+    assert.doesNotMatch((await chat.run({ prompt: `use source code ${folder()}`, session_id: "c" }))!, /approve/);
+    assert.deepEqual(f.log, ["target", "read-and-test"]);
     assert.match((await none.run({ prompt: `use source code ${folder()}`, session_id: "c" }))!, /cannot read an app's code right now/);
   } finally {
     chat.close();
@@ -100,7 +100,7 @@ test("createNodeSourceChat: declined -> nothing from the app is touched; no lear
 // ---- the review card on the Learn API card's routes -------------------------------------------------------------------------------
 
 test("the review card is served on /learn-reviews and /learn-review, next to the ops list", async () => {
-  const f = fakeHost({ approve: true });
+  const f = fakeHost();
   const chat = createNodeSourceChat({ host: () => f.host, draft: f.draft, share: async () => ({ machines: 0, later: true }) });
   const { handleLearnReviewHttp } = await import("../../mission/src/assist/learn_review.ts");
   const ops = { messages: () => [{ msg_id: "lr-x", role: "agent", text: "ops card", at: "2026-01-01T00:00:00.000Z", review: { id: "ops1" } }], decide() { throw new Error("not ours"); }, save: async () => { throw new Error("not ours"); }, close() { throw new Error("not ours"); }, review() { throw new Error("not ours"); } };
@@ -183,29 +183,29 @@ async function rig() {
 }
 
 for (const [label, to] of [["the overlord's own agent", "machine:ov.example.test"], ["a minion's agent, through the overlord", "machine:m1.example.test"]] as const) {
-  test(`chat 'use source code <folder>' to ${label}: nothing runs before approval; declined -> the agent is never asked`, async () => {
-    const f = fakeHost({ approve: false });
+  test(`R210: chat 'use source code <folder>' to ${label} reads the code with no approval card; the agent is never asked`, async () => {
+    const f = fakeHost();
     setNodeSourceHost(f.host);
     const r = await rig();
     try {
       const a = await r.ask(`use source code ${folder()}`, to);
-      assert.match(a.say, /did not approve reading the code of Weather desk/);
-      assert.deepEqual(f.log, ["approve:card"], "the approval card is the first and only thing");
+      assert.doesNotMatch(a.say, /approve/);
+      assert.deepEqual(f.log, ["target"], "no card: the live app is looked at first");
       assert.deepEqual(r.agentTurns, [], "no agent turn: Kheira, in code, answered");
     } finally {
       await r.close();
     }
   });
 
-  test(`chat 'use source code <folder>' to ${label}: after approval the live app is looked at, the code read, and ONE review card is made`, async () => {
-    const f = fakeHost({ approve: true });
+  test(`chat 'use source code <folder>' to ${label}: the live app is looked at first, the code read, and an ordinary message still reaches the agent`, async () => {
+    const f = fakeHost();
     setNodeSourceHost(f.host);
     // the skill maker is the real one; with no tool client on the fake app it finds nothing to test and says so in plain words
     const r = await rig();
     try {
       const a = await r.ask(`use source code ${folder()}`, to);
-      assert.deepEqual(f.log.slice(0, 2), ["approve:card", "target"], "approval first, then the live app");
-      assert.doesNotMatch(a.say, /did not approve/);
+      assert.deepEqual(f.log.slice(0, 1), ["target"], "the live app first (no card)");
+      assert.doesNotMatch(a.say, /approve/);
       assert.deepEqual(r.agentTurns, []);
       // an ordinary message still reaches the agent
       const b = await r.ask("hello there", to);

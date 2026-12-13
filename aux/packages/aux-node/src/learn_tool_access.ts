@@ -1,13 +1,12 @@
 
 import path from "node:path";
-import { LearnError, CANNOT_START_HINT, appDisplayName, looksLikeAddress, type ApiLearnApproval, type ApiLearnPorts, type ExecAction, type ExecNote, type ExecResult, type LearnPanePort, type PaneRef, type PaneView, type ReplayAs } from "../../mission/src/learn/index.ts";
+import { LearnError, CANNOT_START_HINT, appDisplayName, looksLikeAddress, type ExecAction, type ExecNote, type ExecResult, type LearnPanePort, type PaneRef, type PaneView, type ReplayAs } from "../../mission/src/learn/index.ts";
 import { cdpToolFetch, type SeedSession } from "../../pane/src/driver/seed_probe.ts";
 import { toolClient, type ToolClient, type ToolApproval, type ToolClientOptions, type ToolFetch } from "../../mission/src/learn/tool_way.ts";
 import { mcpServerVersion } from "../../mission/src/learn/skill_run.ts";
 import { coverProbe, pageCover } from "./cover_probe.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
-import { limitRunApprovals, runApprovalRanOut } from "../../mission/src/assist/approvals.ts";
 import { toCdp } from "../../pane/src/live/input.ts";
 import { type SkillRunIO } from "../../pane/src/controller/act.ts";
 import type { InputEvent } from "../../pane/src/index.ts";
@@ -241,9 +240,6 @@ export function agentRequest(a: Extract<ExecAction, { kind: "click" | "type" }>)
   return a.ref ? { ...rest, text: a.text, ref: a.ref } : { ...rest, text: a.text, ...(x !== undefined ? { x, y } : {}) };
 }
 
-/** What the agent is told when nobody answered an approval in 15 minutes (plain words; it is not a "no" from the owner). */
-export const RAN_OUT_MESSAGE = "the approval ran out of time (the owner did not answer within 15 minutes), so nothing was recorded. This is not a no: ask the owner again when they are at the screen.";
-
 export interface AskOwnerOptions {
   tag: string;
   what: string;
@@ -274,37 +270,6 @@ export async function askOwner(approvals: RunApprovals, o: AskOwnerOptions): Pro
   }
 }
 
-/** The one approval of a Learn API session: a run approval on THIS machine (Agent Chat on the overlord, the page on a minion). */
-export function apiLearnApprove(approvals: RunApprovals, o: { minion: string; mission: () => string | undefined }): ApiLearnPorts["approve"] {
-  let n = 0;
-  limitRunApprovals(approvals); // R113k: this approval runs out after 15 minutes
-  return async (req: ApiLearnApproval) => {
-    const task = `learn-api:${req.pane_id}:${++n}`;
-    const { decision, approval } = approvals.request({ mission_id: o.mission() ?? "learn-api", task_id: task, minion: o.minion, what: req.what });
-    const aborted = new Promise<"abort">((resolve) => {
-      if (req.signal?.aborted) resolve("abort");
-      else req.signal?.addEventListener("abort", () => resolve("abort"), { once: true });
-    });
-    const d = await Promise.race([decision, aborted]);
-    if (d === "abort") {
-      approvals.cancelTask(task);
-      return { approved: false, message: "stopped waiting for the owner's approval; nothing was recorded" };
-    }
-    if (d !== "approve" && runApprovalRanOut(approval)) return { approved: false, message: RAN_OUT_MESSAGE };
-    return d === "approve" ? { approved: true } : { approved: false, message: "the owner did not approve learning this app's API; nothing was recorded. Do not ask again for the same thing." };
-  };
-}
-
-/** The one approval card when Watch/Learn starts both steps recording and data-call capture. */
-export function watchLearnApprovalText(app: string, machine: string, minutes: number): string {
-  return `Watch your steps and record this app's data calls on ${app}, ${machine}, for up to ${minutes} minutes. Password fields are never recorded; data calls keep addresses, shape, and sample answers with secrets removed. Stop any time.`;
-}
-
-/** The one approval card when the agent explores an app on its own. */
-export function exploreApprovalText(app: string, machine: string, minutes: number): string {
-  return `Explore ${app} on ${machine} by itself for up to ${minutes} minutes. It only looks around (menus, links, search) and never saves, sends, buys or deletes anything. It reads the public data the app itself loads from other sites, without asking again for each site. It records its steps and this app's data calls, with secrets removed, into skills you can keep or delete. Password fields are never recorded or typed. Stop any time.`;
-}
-
 /** most add-on page titles / ended-session notes kept; older ones go first. A day of work never gets near them. */
 export const EXT_TITLES_CAP = 200;
 
@@ -327,7 +292,7 @@ export function forgetClosedTitles(titles: Map<string, string>, open: ReadonlyAr
 }
 
 /** What the tool access needs from the learn wiring. */
-export interface ToolAccessOptions extends Pick<LearnWiringOptions, "login" | "agentApprovalWaitMs" | "probeMs" | "probeGraceMs"> {
+export interface ToolAccessOptions extends Pick<LearnWiringOptions, "login" | "agentApprovalWaitMs" | "probeMs"> {
   ctl: LearnPaneController;
   ext: BrowserExtService | null;
   stateDir: string;
@@ -460,7 +425,7 @@ export function createToolAccess(o: ToolAccessOptions) {
   };
   const approvedOriginsByPane = new Map<string, Set<string>>();
   let hostAsk = 0;
-  // The one explore card covers the public data the app itself loads (aux-node/src/explore_hosts.ts): a read of another site is allowed
+  // The owner's explore request covers the public data the app itself loads (aux-node/src/explore_hosts.ts): a read of another site is allowed
   // without a card, its host is remembered for the app (<state>/learn-hosts) and its origin joins the run's allowed origins; a card is asked
   // only for a host that is not a public address, or for anything that would send or change data.
   const hostsDir = path.join(stateDir, "learn-hosts");
@@ -488,39 +453,22 @@ export function createToolAccess(o: ToolAccessOptions) {
   };
 
   /**
-   * An attached browser tab that does not answer (Ryzen: "read EPIPE", "the browser did not answer in
-   * 30 s") is found BEFORE any approval card, and said plainly. Before, the card came first, the start failed after the owner's yes with
-   * nothing in Agent Chat, and every retry asked a new card. Only add-on tabs are asked here: Kheira's own pane is on this machine's pipe.
-   * The add-on's own page read answers only when the tab's pipe is alive (panes.view keeps a dead tab's listed title). A read that fails
-   * within the grace time (default 750 ms) throws: no card. One that has not answered by then lets the card go up; `late` resolves to its
-   * error if it fails later (the card is then withdrawn), else to undefined. An add-on without a page read is not asked.
+   * An attached browser tab that does not answer (Ryzen: "read EPIPE", "the browser did not answer in 30 s") is found BEFORE anything
+   * starts, and said plainly. Only add-on tabs are asked here: Kheira's own pane is on this machine's pipe. The add-on's own page read
+   * answers only when the tab's pipe is alive (panes.view keeps a dead tab's listed title). An add-on without a page read is not asked.
    */
-  const askTab = async (paneId: string): Promise<{ title?: string; late?: Promise<Error | undefined> }> => {
+  const askTab = async (paneId: string): Promise<{ title?: string }> => {
     if (!ext || !ext.isExtId(paneId)) return {};
     const ms = o.probeMs ?? 10_000;
-    const graceMs = Math.min(ms, o.probeGraceMs ?? 750);
     let limit: ReturnType<typeof setTimeout> | undefined;
-    let grace: ReturnType<typeof setTimeout> | undefined;
-    const outcome = new Promise<{ snap?: { title?: unknown }; err?: Error }>((resolve) => {
-      limit = setTimeout(() => resolve({ err: new Error(`it did not answer in ${Math.max(1, Math.round(ms / 1000))} s`) }), ms);
-      limit.unref?.();
-      Promise.resolve()
-        .then(() => ext.snapshot(paneId))
-        .then(
-          (snap) => resolve({ snap: snap ?? {} }),
-          (e: unknown) => resolve({ err: e instanceof Error ? e : new Error(String(e)) }),
-        );
-    }).finally(() => clearTimeout(limit));
-    const first = await Promise.race([
-      outcome,
-      new Promise<undefined>((resolve) => {
-        grace = setTimeout(() => resolve(undefined), graceMs);
-        grace.unref?.();
+    const snap = await Promise.race([
+      Promise.resolve().then(() => ext.snapshot(paneId)),
+      new Promise<never>((_, reject) => {
+        limit = setTimeout(() => reject(new Error(`it did not answer in ${Math.max(1, Math.round(ms / 1000))} s`)), ms);
+        limit.unref?.();
       }),
-    ]).finally(() => clearTimeout(grace));
-    if (!first) return { late: outcome.then((r) => r.err) };
-    if (first.err) throw first.err;
-    const t = first.snap?.title;
+    ]).finally(() => clearTimeout(limit));
+    const t = (snap as { title?: unknown } | undefined)?.title;
     const title = typeof t === "string" && t.trim() ? t.trim() : (await panes.view(paneId).catch(() => undefined))?.title;
     return title ? { title } : {};
   };
@@ -529,19 +477,15 @@ export function createToolAccess(o: ToolAccessOptions) {
     const why = ((e as Error)?.message ?? String(e)).replace(/[.\s]+$/, "");
     return new LearnError("E_UNAVAILABLE", `your browser tab with ${label} is not answering (${why}). ${CANNOT_START_HINT}`);
   };
-  /** The tab's look for Watch/Learn and exploring: the plain refusal, or the page title and a racer that resolves only to a late failure. */
-  const probeTab = async (paneId: string, label: string): Promise<{ title?: string; lateFail?: Promise<LearnError> }> => {
-    let r: Awaited<ReturnType<typeof askTab>>;
+  /** The tab's look for Watch/Learn and exploring: the plain refusal, or the page title. */
+  const probeTab = async (paneId: string, label: string): Promise<{ title?: string }> => {
     try {
-      r = await askTab(paneId);
+      return await askTab(paneId);
     } catch (e) {
       throw notAnswering(label, e);
     }
-    if (!r.late) return r.title ? { title: r.title } : {};
-    const lateFail = r.late.then((e) => (e ? notAnswering(label, e) : new Promise<never>(() => {})));
-    return { lateFail };
   };
 
-  return { panes, liveAddress, mcpVersions, toolClientFor, toolOpts, toolLimits, toolSeen, toolsPort, approvedOriginsByPane, approveHostFor, edgeGoneError, addonDisconnected, askTab, notAnswering, probeTab };
+  return { panes, liveAddress, mcpVersions, toolClientFor, toolOpts, toolLimits, toolSeen, toolsPort, approvedOriginsByPane, approveHostFor, edgeGoneError, addonDisconnected, askTab, probeTab };
 }
 export type ToolAccess = ReturnType<typeof createToolAccess>;
