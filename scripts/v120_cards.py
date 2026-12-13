@@ -654,6 +654,26 @@ CARDS += [
        "answer (fails before); a mission step in Apprentice mode still asks; a risky click (payment) chosen by the agent during a chat task still asks",
   out="end-to-end gate in the mission tests (above); plus the orchestrator adds a post-install gate step: explore God's Eye View "
       "from the Overlord chat on Ryzen starts with no approval; the install is not reported OK until it passes."),
+ TNC(key="b2", who="t3-agy", pts=2, wave=12, after=["n41", "n51", "n53", "t5b"],
+  title="v1.2.0 B2 agent chat box is at least 3 lines tall on every panel: overlord, minion, browser add-on (R211)",
+  owns=[f"{P}/mission/static/assist-panel.mjs", f"{P}/mission/static/assist-panel.css", f"{P}/mission/static/chat.css",
+        f"{P}/mission/src/ui/chat_input.static.test.ts", f"{P}/browser-ext/static/sidepanel.html",
+        f"{P}/browser-ext/static/sidepanel.css", f"{P}/browser-ext/src/sidepanel.test.ts", LEARN],
+  accept=ACC("mission", "browser-ext"),
+  steps=["Why: item R211 (CHANGELOG, Cheng 13 Dec, verbatim): \"the agent chat for all panel (overlord, minion, browser "
+         "extension) the input filed should be at least 3 lines height and not just one.\" Today the chat box is a one-line "
+         "textarea: assist-panel.mjs sets rows=1 (the shared Agent Chat on the overlord and minion pages) and the add-on's "
+         "sidepanel.html has rows=\"1\". " + TR("trail ask 'assist-input textarea rows'", "trail skeleton aux/packages/mission/static/assist-panel.mjs"),
+         "Make the chat input show at least 3 lines of text when empty, on the overlord page, the minion page and the browser "
+         "add-on side panel (rows=3 plus a CSS min-height of 3 lines in assist-panel.css, chat.css and sidepanel.css, so no "
+         "style squeezes it back to one line). It may still grow for longer text if it does today, up to its current limit. "
+         "Enter still sends, Shift+Enter still adds a line; the Send button stays aligned with the box. Change nothing else.",
+         "Fix proof: a test that fails before (rows/min-height is one line) and passes after, for the shared panel "
+         "(mission/src/ui/chat_input.static.test.ts, named by subject; the mission test run only picks up src/**) and the add-on side panel (put it in sidepanel.test.ts, the add-on's main test file).",
+         TESTS1ST],
+  test="tests: the shared Agent Chat input and the add-on's chat input each render with rows >= 3 and a 3-line min-height "
+       "(fail before); Enter-to-send unchanged",
+  out="orchestrator checks the three panels by eye after the v1.2.0 install (overlord page, minion page, add-on)."),
  TNC(key="n10", who="t3-agy", pts=2, wave=5, after=["m7"],
   title="v1.2.0 N10 agent-runtime: delete the in-agent review/curator path every real process switches off",
   owns=[AR + "loop.ts", AR + "main.ts", AR + "background/mode.ts", AR + "learning.test.ts", AR + "background/runtime.test.ts", LEARN],
@@ -1248,7 +1268,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
