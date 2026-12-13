@@ -793,9 +793,9 @@ CARDS += [
   test="cache.test.ts: every item and lease frame carries the two fields; canvas suite green",
   out="mountCanvas split of app.mjs (v1.3)."),
  # ------------------------------------------------------------------ wave 6
- TNC(key="n2b", who="t3-claude", pts=4, wave=6, after=["n2a", "m2"],
+ TNC(key="n2b", who="t3-claude", pts=4, wave=12, after=["n2a", "m2", "n3"],
   title="v1.2.0 N2b Go: core.toml parsed once into one typed config; five hand-written readers deleted",
-  owns=[CI + "budget/config.go", CI + "budget/config_fleet.go", CI + "budget/config_test.go", CI + "nousauth/nousauth.go",
+  owns=["core/cmd/trellisd/serve_egress.go", "core/cmd/trellisd/serve_broker.go", "core/cmd/trellisd/fleet.go", "core/cmd/trellisd/memlimit.go", "core/cmd/trellisd/fleet_test.go", "core/cmd/trellisd/serve_broker_test.go", "core/cmd/trellisd/memlimit_test.go", CI + "budget/config.go", CI + "budget/config_fleet.go", CI + "budget/config_test.go", CI + "nousauth/nousauth.go",
         CI + "nousauth/fallback.go", CI + "nousauth/nousauth_test.go", CT + "prototype.go", CT + "pane.go", CT + "pane_test.go",
         CT + "main.go", CT + "coreconfig.go", CT + "coreconfig_test.go", LEARN],
   accept=ACC(go=True),
@@ -919,7 +919,7 @@ CARDS += [
   test="memory.test.ts: one call per bus method gives the same reply before/after (snapshot); wc -l memory.ts < 1000",
   out="typed bus params (v1.3)."),
  # ------------------------------------------------------------------ wave 7
- TNC(key="n6", who="t3-agy", pts=2, wave=7, after=["n2b", "n4"],
+ TNC(key="n6", who="t3-agy", pts=2, wave=13, after=["n2b", "n4"],
   title="v1.2.0 N6 Go boundaries: one restart result type; term accounts typed (no any adapter in runServe)",
   owns=[CI + "api/restart.go", CI + "fleetd/frontdoor_restart.go", CI + "term/term.go", CI + "term/term_test.go", CT + "main.go", LEARN],
   accept=ACC(go=True),
