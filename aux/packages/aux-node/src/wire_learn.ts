@@ -115,7 +115,8 @@ import { scanPackage, shouldAllowInstall } from "../../skills/src/scan.ts";
 import { recordPatch, recordUse, usageFile } from "../../skills/src/usage.ts";
 import { addHostMemory, createHostApprover, lookupAddresses, readHostMemory } from "./explore_hosts.ts";
 import { EXPLORE_PREFIX, ExplorePlan, appBuild, continuedFrom, forgetCovered, itemKey, loadExplore, mergeRechecks, methodPromptText, saveRun, skillByName, startFresh, TIMEOUT_MAX_MS, type Continued, type ExploreSkillPort, type ItemTrail, type LoadedExplore, type RecheckRun } from "../../mission/src/learn/explore_skill.ts";
-import { atomicWrite } from "../../skills/src/common.ts";
+import { atomicWriteFile } from "@trellis/aux-sdk";
+import { originOf, sameOrigin } from "./origin.ts";
 import { setCleanupStore } from "./cleanup_hook.ts";
 import type { StepPort } from "../../mission/src/runner/steps.ts";
 import type { MissionLedgerEvent, MissionsCorePort } from "./missions.ts";
@@ -143,7 +144,7 @@ export interface LearnPaneController {
     | undefined;
 }
 
-const KEY_CODES: Record<string, string> = { Enter: "Enter", Tab: "Tab", Escape: "Escape", Backspace: "Backspace", Delete: "Delete", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown", " ": "Space" };
+const keyCode = (key: string): string => (key === " " ? "Space" : key);
 
 function modMask(mods: string[] | undefined): number {
   let m = 0;
@@ -171,8 +172,8 @@ async function execAsOwner(page: { send(m: string, p?: Record<string, unknown>):
         return { ok: true };
       case "key":
         await send([
-          { type: "key_down", key: a.key, code: KEY_CODES[a.key] ?? a.key, mods: modMask(a.modifiers) },
-          { type: "key_up", key: a.key, code: KEY_CODES[a.key] ?? a.key, mods: modMask(a.modifiers) },
+          { type: "key_down", key: a.key, code: keyCode(a.key), mods: modMask(a.modifiers) },
+          { type: "key_up", key: a.key, code: keyCode(a.key), mods: modMask(a.modifiers) },
         ]);
         return { ok: true };
       case "scroll":
@@ -618,15 +619,6 @@ export interface LearnWiringOptions {
   logger?: Pick<Logger, "info">;
 }
 
-function safeOrigin(url: string): string {
-  try {
-    const o = new URL(url).origin;
-    return o === "null" ? "" : o;
-  } catch {
-    return "";
-  }
-}
-
 const sha256 = (b: Uint8Array | string): string => createHash("sha256").update(b).digest("hex");
 
 function skillsRootDir(stateDir: string): string {
@@ -847,6 +839,36 @@ export function wireExploreReach(objectives: ObjectiveSurface, d: ExploreReachDe
 /** What the agent is told when nobody answered an approval in 15 minutes (plain words; it is not a "no" from the owner). */
 export const RAN_OUT_MESSAGE = "the approval ran out of time (the owner did not answer within 15 minutes), so nothing was recorded. This is not a no: ask the owner again when they are at the screen.";
 
+export interface AskOwnerOptions {
+  tag: string;
+  what: string;
+  mission?: string;
+  minion?: string;
+  waitMs?: number;
+  signal?: AbortSignal;
+  onTimeout?: () => void;
+}
+
+/** Ask the owner via run approvals with optional timeout and abort signal, cancelling the card if unanswered. */
+export async function askOwner(approvals: RunApprovals, o: AskOwnerOptions): Promise<boolean> {
+  const { decision } = approvals.request({ mission_id: o.mission ?? approvals.currentMode()?.mission_id ?? (o.tag.split(":")[0] || "learn"), task_id: o.tag, minion: o.minion ?? "this machine", what: o.what });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  let settled = false;
+  try {
+    const racers: Array<Promise<string>> = [decision.then((d) => ((settled = true), d))];
+    if (o.waitMs !== undefined) racers.push(new Promise<"timeout">((r) => { timer = setTimeout(() => r("timeout"), o.waitMs); timer.unref?.(); }));
+    if (o.signal) racers.push(new Promise<"abort">((r) => { onAbort = () => r("abort"); if (o.signal!.aborted) r("abort"); else o.signal!.addEventListener("abort", onAbort, { once: true }); }));
+    const outcome = await Promise.race(racers);
+    if (outcome === "timeout") o.onTimeout?.();
+    return outcome === "approve";
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (onAbort) o.signal?.removeEventListener("abort", onAbort);
+    if (!settled) approvals.cancelTask(o.tag);
+  }
+}
+
 /** The one approval of a Learn API session: a run approval on THIS machine (Agent Chat on the overlord, the page on a minion). */
 export function apiLearnApprove(approvals: RunApprovals, o: { minion: string; mission: () => string | undefined }): ApiLearnPorts["approve"] {
   let n = 0;
@@ -1005,14 +1027,6 @@ export function readsOnlyCommand(data: LearnedSkillData): boolean {
   return Boolean(way && way.steps.length > 0 && way.steps.every((x) => x.kind === "read") && data.steps.length === 0);
 }
 
-function sameOrigin(url: string, origin: string): boolean {
-  try {
-    return new URL(url).origin === new URL(origin).origin;
-  } catch {
-    return false;
-  }
-}
-
 /** The pane port of a test run through the owner's tab: it never looks at or acts on the page (a command-only run needs neither). */
 const OWNER_TAB_PORT: LearnPanePort = {
   view: async () => {
@@ -1099,7 +1113,7 @@ export function createSkillArrival(d: SkillArrivalDeps): SkillArrival {
       const s = await load();
       const before = JSON.stringify(s);
       f(s);
-      if (JSON.stringify(s) !== before) await atomicWrite(d.stateFile, `${JSON.stringify(s, null, 1)}\n`);
+      if (JSON.stringify(s) !== before) await atomicWriteFile(d.stateFile, `${JSON.stringify(s, null, 1)}\n`);
     });
   const noteOf = (s: ArrivalState, uid: string): ArrivalNote => (s.notes[uid] ??= { shas: [] });
   const say = (uid: string, text: string, sha?: string): Promise<void> =>
@@ -1513,7 +1527,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const trialsRef: { saved?: () => void } = {};
   // One skill_run per run of a learned skill, appended after the run and never awaited by it
   const appendRun = (p: SkillRunPayload): Promise<unknown> => o.append([{ kind: "skill_run", payload: p, sensitivity: "internal" } as never]);
-  const machineName = (): string => o.machine?.() ?? os.hostname();
+  const hostMachine = o.machine?.() ?? os.hostname();
+  const cardMachine = o.machine?.() ?? "this machine";
+  const machineName = (): string => hostMachine;
   // What each app's MCP server said its version is (serverInfo.version), per origin: the run record's app_version
   const mcpVersions = new Map<string, string>();
   const service = new LearnService({
@@ -1571,14 +1587,8 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const toolsPort = {
     client: (origin: string, paneId: string) => toolClientFor(origin, paneId, toolOpts(origin, false)),
     appVersion: (origin: string): string | undefined => mcpVersions.get(origin),
-    async approve(ask: ToolApproval & { skill: string; title: string; app: string }): Promise<boolean> {
-      const task = `learn-tool:${ask.skill}:${++toolAsk}`;
-      const what = `Run the skill "${ask.title}" in ${ask.app}: ${ask.words}. This changes something in the app, so it needs your approval every time.`;
-      const { decision } = approvals.request({ mission_id: approvals.currentMode()?.mission_id ?? "learn-tool", task_id: task, minion: (o.machine ?? (() => "this machine"))(), what });
-      const d = await Promise.race([decision, new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), o.agentApprovalWaitMs ?? 170_000).unref?.())]);
-      if (d === "timeout") approvals.cancelTask(task);
-      return d === "approve";
-    },
+    approve: (ask: ToolApproval & { skill: string; title: string; app: string }) =>
+      askOwner(approvals, { tag: `learn-tool:${ask.skill}:${++toolAsk}`, minion: cardMachine, what: `Run the skill "${ask.title}" in ${ask.app}: ${ask.words}. This changes something in the app, so it needs your approval every time.`, waitMs: o.agentApprovalWaitMs ?? 170_000 }),
   };
   service.setTools(toolsPort);
   const dir = path.join(stateDir, "learn-api");
@@ -1604,27 +1614,21 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         origins!.add(origin);
         onApproved?.(origin);
       },
-      ask: async (what) => {
-        const task = `learn-host:${paneId}:${++hostAsk}`;
-        const { decision } = approvals.request({ mission_id: approvals.currentMode()?.mission_id ?? "learn-api", task_id: task, minion: (o.machine ?? (() => "this machine"))(), what });
-        const d = await Promise.race([decision, new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), o.agentApprovalWaitMs ?? 170_000).unref?.())]);
-        if (d === "timeout") approvals.cancelTask(task);
-        return d === "approve";
-      },
+      ask: (what) => askOwner(approvals, { tag: `learn-host:${paneId}:${++hostAsk}`, mission: approvals.currentMode()?.mission_id ?? "learn-api", minion: cardMachine, what, waitMs: o.agentApprovalWaitMs ?? 170_000 }),
     });
   };
   const edgeGoneError = (app?: string): LearnError =>
-    new LearnError("E_UNAVAILABLE", edgeNotRunningText((o.machine ?? (() => os.hostname()))(), app));
+    new LearnError("E_UNAVAILABLE", edgeNotRunningText(hostMachine, app));
   const addonDisconnected = (paneId?: string): boolean => {
     if (!ext || typeof ext.status !== "function" || ext.status().connected) return false;
     if (paneId && ext.isExtId(paneId)) return true;
     return typeof ext.isPaired === "function" && ext.isPaired();
   };
 
-  const baseApiApprove = apiLearnApprove(approvals, { minion: (o.machine ?? (() => "this machine"))(), mission: () => approvals.currentMode()?.mission_id });
+  const baseApiApprove = apiLearnApprove(approvals, { minion: cardMachine, mission: () => approvals.currentMode()?.mission_id });
   const ports: ApiLearnPorts = {
     mode: o.mode ?? (() => approvals.currentMode()?.mode),
-    machine: o.machine ?? (() => "this machine"),
+    machine: () => cardMachine,
     app: (paneId) => panes.app(paneId),
     approve: async (req) => {
       if (preapprovedApi.delete(req.pane_id)) return { approved: true };
@@ -1764,7 +1768,6 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const toldState = new Set<string>();
   /** The most one skill's test run may take when the owner or the agent stops a Watch/Learn (ms) */
   const TEST_RUN_MS = 30_000;
-  const watchApprovalsAgent = approvals;
   let watchSeq = 0;
   const norm = (v: string): string => v.replace(/\s+/g, " ").trim().toLowerCase();
   const watchView = (w: AgentWatch): Record<string, unknown> => {
@@ -1776,22 +1779,18 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     }
     return { id: w.sessionId, explore: w.explore, ends_at: w.endsAt, steps, refused: w.refused };
   };
-  const nameTaken = async (origin: string, name: string): Promise<boolean> => (await service.list()).some((x) => x.app.origin === origin && norm(x.name) === norm(name));
+  const takenNames = async (origin: string): Promise<Set<string>> =>
+    new Set((await service.list()).filter((x) => x.app.origin === origin).map((x) => norm(x.name)));
+  const nameTaken = async (origin: string, name: string): Promise<boolean> => (await takenNames(origin)).has(norm(name));
   const uniqueName = async (origin: string, base: string): Promise<string> => {
-    if (!(await nameTaken(origin, base))) return base;
+    const taken = await takenNames(origin);
+    if (!taken.has(norm(base))) return base;
     const stamp = new Date(now()).toISOString().slice(11, 16);
     for (let i = 0; i < 20; i++) {
       const n = `${base} ${stamp}${i ? ` ${i + 1}` : ""}`;
-      if (!(await nameTaken(origin, n))) return n;
+      if (!taken.has(norm(n))) return n;
     }
     return `${base} ${now()}`;
-  };
-  const originOfUrl = (u: string): string => {
-    try {
-      return new URL(u).origin;
-    } catch {
-      return "";
-    }
   };
 
   const hookActor = (paneId: string, w: () => AgentWatch | undefined): (() => void) => {
@@ -1858,9 +1857,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       if (live.explore) {
         // whatever the click or key press was, if the page is now on another site: go back, and do not keep that step
         const after = await actor.driver.snapshot().catch(() => undefined);
-        if (after && originOfUrl(after.url) && originOfUrl(after.url) !== originOfUrl(p.app)) {
+        if (after && originOf(after.url) && (originOf(after.url) ?? "") !== (originOf(p.app) ?? "")) {
           live.refused++;
-          const back = originOfUrl(view.url) === originOfUrl(p.app) ? view.url : p.app;
+          const back = (originOf(view.url) ?? "") === (originOf(p.app) ?? "") ? view.url : p.app;
           await orig({ kind: "navigate", url: back }, opts).catch(() => undefined);
           const reason = "that led off the app's site, so I went back; exploring stays inside the app";
           return { ok: false, result: "refused", summary: reason, error: { code: "E_EXPLORE_REFUSED", message: reason } };
@@ -2046,9 +2045,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         if (!out?.ok || !view) return out;
         if (live.explore) {
           const now = tab()?.url ?? "";
-          if (originOfUrl(now) && originOfUrl(now) !== originOfUrl(live.app.origin)) {
+          if (originOf(now) && (originOf(now) ?? "") !== (originOf(live.app.origin) ?? "")) {
             live.refused++;
-            const back = originOfUrl(view.url) === originOfUrl(live.app.origin) ? view.url : live.app.origin;
+            const back = (originOf(view.url) ?? "") === (originOf(live.app.origin) ?? "") ? view.url : live.app.origin;
             await run({ kind: "navigate", url: back }).catch(() => undefined);
             last = undefined;
             return refusedExtAct(request, "that led off the app's site, so I went back; exploring stays inside the app");
@@ -2156,7 +2155,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const refreshAppName = (w: AgentWatch): void => {
     if (w.nameFixed) return;
     const now = panes.app(w.paneId);
-    if (now?.name && originOfUrl(now.origin) === w.app.origin) w.app = { ...w.app, name: now.name };
+    if (now?.name && (originOf(now.origin) ?? "") === w.app.origin) w.app = { ...w.app, name: now.name };
   };
   const startWatchOnce = async (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, signal: AbortSignal | undefined, so: StartOpts): Promise<unknown> => {
     const isExt = ext?.isExtId(paneId) === true;
@@ -2185,14 +2184,14 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     // The app's real name: the name given at Open app, else the page title (never just its address), else the host
     const looked = isExt ? await probeTab(paneId, appNameIn?.trim() || found.name || "the app") : undefined;
     const pageTitle = isExt ? looked?.title : await panes.view(paneId).then((v) => v.title, () => undefined);
-    const app = { name: appDisplayName({ given: appNameIn, ...(ext?.isExtId(paneId) ? { title: pageTitle, pageTitle: found.name } : { title: found.name, pageTitle }), url: found.origin, friendly: ext?.isExtId(paneId) === true }), origin: originOfUrl(found.origin) || found.origin };
+    const app = { name: appDisplayName({ given: appNameIn, ...(ext?.isExtId(paneId) ? { title: pageTitle, pageTitle: found.name } : { title: found.name, pageTitle }), url: found.origin, friendly: ext?.isExtId(paneId) === true }), origin: originOf(found.origin) ?? found.origin };
     const skillName = hint.skill?.trim() || (so.kheira ? app.name : hint.explore ? "Look around" : "Watched steps");
     // 15 minutes unless the minutes are asked for, 30 at most, on every path (explore or watch)
     const limit = o.capMs ?? exploreLimitMs(hint.minutes);
     const minutes = Math.max(1, Math.round(limit / 60_000));
-    const machine = (o.machine ?? (() => "this machine"))();
+    const machine = cardMachine;
     const task = `learn-rec:${paneId}:${++watchSeq}`;
-    const { decision, approval } = watchApprovalsAgent.request({
+    const { decision, approval } = approvals.request({
       mission_id: approvals.currentMode()?.mission_id ?? "learn-rec",
       task_id: task,
       minion: machine,
@@ -2344,17 +2343,10 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const runDeleteAll = async (scope: "all" | "here"): Promise<unknown> => {
     const count = (await service.list()).length;
     if (count === 0) return { delete_all: true, deleted: [], message: "There are no learned skills to delete." };
-    const task = `learn-delete-all:${++deleteAsk}`;
     const where = scope === "all" ? "on every machine" : "on this machine";
-    const { decision } = approvals.request({
-      mission_id: approvals.currentMode()?.mission_id ?? "learn-skills",
-      task_id: task,
-      minion: (o.machine ?? (() => "this machine"))(),
-      what: `Delete all ${count} learned skill${count === 1 ? "" : "s"} ${where}? A backup of every one is written first; new skills are then built and test-run again.`,
-    });
-    const d = await Promise.race([decision, new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), o.agentApprovalWaitMs ?? 170_000).unref?.())]);
-    if (d === "timeout") approvals.cancelTask(task);
-    if (d !== "approve") return { delete_all: true, deleted: [], message: d === "timeout" ? "The owner did not answer the card in time, so no skill was deleted." : "The owner said no, so no skill was deleted." };
+    let timedOut = false;
+    const ok = await askOwner(approvals, { tag: `learn-delete-all:${++deleteAsk}`, mission: approvals.currentMode()?.mission_id ?? "learn-skills", minion: cardMachine, what: `Delete all ${count} learned skill${count === 1 ? "" : "s"} ${where}? A backup of every one is written first; new skills are then built and test-run again.`, waitMs: o.agentApprovalWaitMs ?? 170_000, onTimeout: () => { timedOut = true; } });
+    if (!ok) return { delete_all: true, deleted: [], message: timedOut ? "The owner did not answer the card in time, so no skill was deleted." : "The owner said no, so no skill was deleted." };
     return { delete_all: true, ...(await deleteAllLearned(service, { scope, realm: nodeSkillSync() })) };
   };
   const handlerRun = async (c: AgentLearnCall): Promise<unknown> => {
@@ -2754,7 +2746,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         ...(run?.plan ? { plan: run.plan } : {}),
         onTry: (t) => {
           auxLog.info("explore try", {
-            origin: safeOrigin(w.app.origin),
+            origin: originOf(w.app.origin) ?? "",
             item: t.item,
             ...(t.way ? { way: t.way } : {}),
             outcome: t.outcome,
@@ -2900,7 +2892,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         const put = (r: { result: RecheckRun["result"]; why?: string }): void => {
           out.push({ ...item, result: r.result, ...(r.why ? { why: r.why } : {}) });
           if (r.result !== "works" && r.result !== "failed") return;
-          auxLog.info("explore try", { origin: safeOrigin(run.app.origin), item: item.name, way: "recheck", outcome: r.result === "works" ? "covered" : "failed", presses: 0, seconds: Number((Math.max(0, now() - s0) / 1000).toFixed(1)) });
+          auxLog.info("explore try", { origin: originOf(run.app.origin) ?? "", item: item.name, way: "recheck", outcome: r.result === "works" ? "covered" : "failed", presses: 0, seconds: Number((Math.max(0, now() - s0) / 1000).toFixed(1)) });
         };
         const id = skillByName(run.skillIds, item.skill);
         if (!id || !paneId) {
@@ -2981,31 +2973,13 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   // command list and tool client; the skills are written through the same store, vocabulary and pane port exploring uses.
   const sourceHostImpl: SourceHost = {
     panes: () => explorePort.panes() as ExplorePaneRow[],
-    machine: () => (o.machine ?? (() => "this machine"))(),
-    async approve(what, { signal }) {
-      const task = `learn-src:${++watchSeq}`;
-      const { decision } = watchApprovalsAgent.request({ mission_id: approvals.currentMode()?.mission_id ?? "learn-rec", task_id: task, minion: (o.machine ?? (() => "this machine"))(), what });
-      let decided = false;
-      let onAbort: (() => void) | undefined;
-      try {
-        const aborted = new Promise<"abort">((resolve) => {
-          onAbort = () => resolve("abort");
-          if (signal?.aborted) resolve("abort");
-          else signal?.addEventListener("abort", onAbort, { once: true });
-        });
-        const d = await Promise.race([decision, aborted]);
-        decided = d !== "abort";
-        return d === "approve";
-      } finally {
-        if (onAbort) signal?.removeEventListener("abort", onAbort);
-        if (!decided) approvals.cancelTask(task);
-      }
-    },
+    machine: () => cardMachine,
+    approve: (what, { signal }) => askOwner(approvals, { tag: `learn-src:${++watchSeq}`, mission: approvals.currentMode()?.mission_id ?? "learn-rec", minion: cardMachine, what, ...(signal ? { signal } : {}) }),
     async target(pane, { signal }) {
       const isExt = ext?.isExtId(pane.pane_id) === true;
       const found = panes.app(pane.pane_id);
       if (!found) throw new LearnError("E_NOT_FOUND", `no open pane ${pane.pane_id}`);
-      const origin = originOfUrl(found.origin);
+      const origin = originOf(found.origin);
       if (!origin) throw new LearnError("E_BAD_REQUEST", "this app has no address I can test against");
       const pageTitle = await panes.view(pane.pane_id).then((v) => v.title, () => undefined);
       const app = { name: appDisplayName({ title: found.name, pageTitle, url: found.origin, friendly: isExt }), origin };
@@ -3062,7 +3036,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
 
   if (ext) {
     const capMs = o.capMs ?? EXPLORE_DEFAULT_MS;
-    const machineName = (o.machine ?? (() => "this machine"))();
+    const machineName = cardMachine;
     type PendingWatchApproval = { promise: Promise<"approve" | "deny">; apiJoined: boolean };
     const watchApprovals = new Map<string, PendingWatchApproval>();
     ext.setLearnHandler({
@@ -3341,7 +3315,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
         if ([...stepRecs.values()].some((r) => r.paneId === paneId)) return undefined;
         const found = panes.app(paneId);
         if (!found || !ctl.get(paneId)) return undefined;
-        const app = { name: found.name, origin: originOfUrl(found.origin) || found.origin };
+        const app = { name: found.name, origin: originOf(found.origin) ?? found.origin };
         const session = await service.start({ name: title, pane_id: paneId });
         const live = { sessionId: session.id, explore: false, refused: 0, blocked: 0, features: new FeatureList(app.origin) } as unknown as AgentWatch;
         let restore: () => void;
@@ -3403,13 +3377,6 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   // A skill from another machine is checked on arrival and tried once on this one, on Trellis's own panes, not one that is
   // being watched, explored or listened to. while the app is open here only as the owner's attached tab, a read-only command is tried
   // through that tab (sent from this machine; the page is not touched) and a skill that needs clicks gets a hidden Kheira pane for its run.
-  const originOnly = (u: string): string => {
-    try {
-      return new URL(u).origin;
-    } catch {
-      return "";
-    }
-  };
   const skillStore = new SkillStore({ home: o.stateDir, append: async (e) => void (await o.append([e as never])) });
   const free = (id: string): boolean => !extRec.has(id) && ![...watches.values()].some((w) => w.paneId === id);
   /** Trellis's own panes a test run may use (not one being watched, explored or listened to), and the owner's attached tabs marked `tab`. */
@@ -3417,9 +3384,9 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     ...ctl
       .list()
       .filter((p) => !ext?.isExtId(p.pane_id) && free(p.pane_id))
-      .map((p) => ({ pane_id: p.pane_id, origin: originOnly(panes.app(p.pane_id)?.origin ?? "") }))
+      .map((p) => ({ pane_id: p.pane_id, origin: originOf(panes.app(p.pane_id)?.origin ?? "") ?? "" }))
       .filter((p) => p.origin),
-    ...(ext?.list() ?? []).filter((t) => free(t.pane_id)).map((t) => ({ pane_id: t.pane_id, origin: originOnly(t.url ?? ""), tab: true })).filter((p) => p.origin),
+    ...(ext?.list() ?? []).filter((t) => free(t.pane_id)).map((t) => ({ pane_id: t.pane_id, origin: originOf(t.url ?? "") ?? "", tab: true })).filter((p) => p.origin),
   ];
   /** A hidden Kheira pane for one arrival test run (Trellis's own browser, not put on a canvas), closed by the caller right after. */
   const openTestPane = async (_origin: string, url: string): Promise<{ pane_id: string; close(): Promise<void> } | undefined> => {
@@ -3467,7 +3434,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
       return found ? { pinned: found.pinned, root: path.dirname(found.path) } : undefined;
     },
     stateFile: path.join(o.stateDir, "skills-arrival.json"),
-    machine: o.machine?.() ?? os.hostname(),
+    machine: hostMachine,
     audit: async (kind, payload) => void (await o.append([{ kind, payload, sensitivity: "internal" } as never]).catch(() => undefined)),
     limitMs: TEST_RUN_MS,
   });
@@ -3602,18 +3569,11 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   setSkillRunner(runSkill);
   // The agent's app_op and pane_act kind read see the app's learned commands too ("has no learned ops" while the runner ran
   // them). Same skills and same client as commandTool above; a call goes from the agent's pane on the app, else any pane or attached tab of it.
-  const originOnlyOf = (u: string): string => {
-    try {
-      return new URL(u).origin;
-    } catch {
-      return "";
-    }
-  };
   const commandPane = (origin: string, agentId: string, paneId?: string): string | undefined => {
-    const onApp = (id: string): boolean => originOnlyOf(panes.app(id)?.origin ?? "") === origin;
+    const onApp = (id: string): boolean => (originOf(panes.app(id)?.origin ?? "") ?? "") === origin;
     if (paneId) return onApp(paneId) ? paneId : undefined;
     const own = ctl.list().filter((p) => onApp(p.pane_id));
-    return (own.find((p) => p.agent_id === agentId) ?? own[0])?.pane_id ?? (ext?.list() ?? []).find((t) => originOnlyOf(t.url ?? "") === origin)?.pane_id;
+    return (own.find((p) => p.agent_id === agentId) ?? own[0])?.pane_id ?? (ext?.list() ?? []).find((t) => (originOf(t.url ?? "") ?? "") === origin)?.pane_id;
   };
   const staleEnv = parseStaleAfterS(process.env["KHEIRA_STALE_AFTER_S"]);
   const commandHost = commandOps({

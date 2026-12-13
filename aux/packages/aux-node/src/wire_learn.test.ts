@@ -12,7 +12,8 @@ import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { runApprovalKind, runApprovalMessage, limitRunApprovals } from "../../mission/src/assist/approvals.ts";
 import { startPaneSocket, type PaneRpcController } from "./panes.ts";
 import { startServices } from "./wire_services.ts";
-import { agentLearn, createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController, nodeStepPort, toSkillRunResult, nodeLearnAbilities, setCapped, forgetClosedTitles, EXT_TITLES_CAP, ENDED_CAP, RAN_OUT_MESSAGE, apiLearnApprove, decodeLearnHint, nodeLearnSkillCard } from "./wire_learn.ts";
+import { agentLearn, askOwner, createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController, nodeStepPort, toSkillRunResult, nodeLearnAbilities, setCapped, forgetClosedTitles, EXT_TITLES_CAP, ENDED_CAP, RAN_OUT_MESSAGE, apiLearnApprove, decodeLearnHint, nodeLearnSkillCard } from "./wire_learn.ts";
+import { originOf, sameOrigin } from "./origin.ts";
 import { PaneController } from "../../pane/src/index.ts";
 import { RefStore, linkTarget, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 import { fakeCore } from "../../pane/src/controller/fake.ts";
@@ -3385,3 +3386,70 @@ test("a Learn API approval the owner denies keeps the owner's no wording", async
     assert.deepEqual(await nodeLearnSkillCard(), []);
   });
 }
+
+test("originOf handles http, https, 'null' and bad URLs; sameOrigin matches non-opaque origins", () => {
+  assert.equal(originOf("http://maps.test:8080/world?x=1"), "http://maps.test:8080");
+  assert.equal(originOf("https://mail.example/inbox#top"), "https://mail.example");
+  assert.equal(originOf("about:blank"), null);
+  assert.equal(originOf("file:///etc/hosts"), null);
+  assert.equal(originOf("data:text/plain,hi"), null);
+  assert.equal(originOf("null"), null);
+  assert.equal(originOf("not a url"), null);
+  assert.equal(originOf(""), null);
+
+  assert.equal(sameOrigin("https://mail.example/a", "https://mail.example/b"), true);
+  assert.equal(sameOrigin("https://mail.example/a", "http://mail.example/a"), false);
+  assert.equal(sameOrigin("about:blank", "about:blank"), false);
+  assert.equal(sameOrigin("not-a-url", "not-a-url"), false);
+});
+
+test("askOwner returns true on approve, false on deny, and cancels on timeout (fake clock) or abort", async (t) => {
+  const approvals = createRunApprovals();
+  const p1 = askOwner(approvals, { tag: "t-approve", what: "Approve?", waitMs: 5_000 });
+  const [r1] = approvals.pending();
+  assert.ok(r1);
+  assert.equal(approvals.decide(r1.id, "approve", "owner"), true);
+  assert.equal(await p1, true);
+
+  const p2 = askOwner(approvals, { tag: "t-deny", what: "Deny?", waitMs: 5_000 });
+  const [r2] = approvals.pending();
+  assert.ok(r2);
+  assert.equal(approvals.decide(r2.id, "deny", "owner"), true);
+  assert.equal(await p2, false);
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const p3 = askOwner(approvals, { tag: "t-timeout", what: "Wait?", waitMs: 1_000 });
+  const [r3] = approvals.pending();
+  assert.ok(r3);
+  t.mock.timers.tick(1_000);
+  assert.equal(await p3, false);
+  assert.equal(approvals.pending().length, 0);
+  assert.equal(approvals.get(r3.id)?.state, "cancelled");
+  assert.equal(approvals.decide(r3.id, "approve", "owner"), false);
+  t.mock.timers.reset();
+
+  const ac = new AbortController();
+  const p4 = askOwner(approvals, { tag: "t-abort", what: "Abort?", signal: ac.signal });
+  const [r4] = approvals.pending();
+  assert.ok(r4);
+  ac.abort();
+  assert.equal(await p4, false);
+  assert.equal(approvals.pending().length, 0);
+  assert.equal(approvals.get(r4.id)?.state, "cancelled");
+});
+
+test("learnPanePort maps space key to code Space and preserves other keys", async () => {
+  const sent: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const port = learnPanePort({
+    list: () => [{ pane_id: "p1", title: "App" }],
+    get: () => ({
+      app: "http://maps.test:8080",
+      actor: { driver: { snapshot: async () => ({ url: "http://maps.test:8080", title: "App", viewport: { w: 1, h: 1 }, refs: [] }) }, act: async () => ({ ok: true, summary: "ok" }) },
+      page: { send: async (method, params = {}) => void sent.push({ method, params }) },
+    }),
+  });
+  assert.deepEqual(await port.exec("p1", { kind: "key", key: " " }, "owner"), { ok: true });
+  assert.deepEqual(await port.exec("p1", { kind: "key", key: "Enter" }, "owner"), { ok: true });
+  const codes = sent.filter((c) => c.method === "Input.dispatchKeyEvent" && c.params["type"] === "keyDown").map((c) => c.params["code"]);
+  assert.deepEqual(codes, ["Space", "Enter"]);
+});
