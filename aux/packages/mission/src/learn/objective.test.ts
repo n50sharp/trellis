@@ -9,7 +9,8 @@ import { LearnService } from "./index.ts";
 import { MemStore } from "./fixture.test-util.ts";
 import { checkWords, dataFields, deriveCheck, evaluateCheck, exploreObjectives, sameObjective, vagueTitle, type DoneCheck, type KnownSkill, type ObjectiveSurface } from "./objective.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
-import type { ExecAction, ExecResult, LearnPanePort, PaneRef, PaneView } from "./types.ts";
+import type { ExplorePlan } from "./explore_skill.ts";
+import type { ExecAction, ExecResult, LearnPanePort, PaneRef, PaneView, ToolWay } from "./types.ts";
 
 const settle = { settleMs: 0, sleep: async () => {} };
 const ORIGIN = "http://shop.test:8080";
@@ -1280,4 +1281,412 @@ test("D108g: a switch that flips on the second look after the press is saved, on
   assert.ok(rail, `skipped ${JSON.stringify(out.skipped)}`);
   assert.match(rail!.why, /changed nothing I could confirm/);
   assert.ok(!saves.some((n) => /rail/i.test(n)));
+});
+
+// ---- characterization: pins exploreObjectives as it is, before it is split into modules (N24) ----
+
+/** PanelApp plus a list of items with a card, and controls that change the whole app. Every click moves the clock by one. */
+class SnapshotApp extends PanelApp {
+  clock = 0;
+  acts: string[] = [];
+  private selected: string | undefined;
+  private dark = false;
+  private lang = "English EN";
+  constructor() {
+    super({
+      start: ["Vessels", "Reports", "Weather radar", "Compass", "Planner", "Bridges", "Tides", "Buoys", "Anchors", "Delete account"],
+      opener: "Layers",
+      items: [{ name: "Rail: OFF" }, { name: "Grid", role: "switch" }],
+    });
+  }
+  override refs(): Array<{ ref: string; role: string; name: string; checked?: boolean; pressed?: boolean; heading?: string }> {
+    const out: Array<{ role: string; name: string; checked?: boolean; pressed?: boolean; heading?: string }> = [...super.refs()];
+    out.push({ role: "button", name: `Dark mode: ${this.dark ? "ON" : "OFF"}` });
+    for (const name of ["English EN", "Deutsch DE", "Français FR"]) out.push({ role: "button", name, pressed: this.lang === name });
+    out.push({ role: "button", name: "Metric units" });
+    for (const name of ["Alpha", "Bravo"]) out.push({ role: "link", name, heading: "Items in view" });
+    if (this.selected) out.push({ role: "heading", name: this.selected }, { role: "button", name: "Follow" });
+    return out.map((e, i) => ({ ...e, ref: `e${i + 1}` }));
+  }
+  override act(a: Record<string, unknown>): { ok: boolean; summary?: string } {
+    this.acts.push([a["kind"], a["text"] ?? a["key"] ?? a["url"]].join(" ").replace(MAP_ORIGIN, ""));
+    if (a["kind"] === "click") this.clock++;
+    if (a["kind"] === "navigate") {
+      this.selected = undefined;
+      this.dark = false;
+      this.lang = "English EN";
+    }
+    const name = String(a["text"]);
+    if (a["kind"] === "click" && !this.open && this.refs().some((r) => r.name === name)) {
+      if (name === "Alpha" || name === "Bravo") this.selected = name;
+      else if (name === "Follow") this.url = `${MAP_ORIGIN}/map?follow=${this.selected}`;
+      else if (name.startsWith("Dark mode: ")) this.dark = !this.dark;
+      else if (/^(English EN|Deutsch DE|Français FR)$/.test(name)) this.lang = name;
+      else return super.act(a);
+      this.clicked.push(name);
+      return { ok: true };
+    }
+    return super.act(a);
+  }
+}
+
+async function snapshotRun(limitMs: number, updatedName = "Weather radar") {
+  const app = new SnapshotApp();
+  const features = new FeatureList(MAP_ORIGIN);
+  features.add(app.view());
+  const saves: string[] = [];
+  const tries: string[] = [];
+  const route = (name: string): SeedItem => ({ name, kind: "read", evidence: [{ source: "route", text: `${name} (route)` }] });
+  const tooled = (name: string, kind: "read" | "change", source: "tool" | "api" = "tool"): SeedItem => ({ name, kind, evidence: [{ source, text: `${name} (${source})` }], ...(source === "tool" ? { tool: { name } as unknown as NonNullable<SeedItem["tool"]> } : {}) });
+  const items: SeedItem[] = [
+    { name: "Remembered theme", kind: "read", evidence: [{ source: "storage", text: "theme" }] },
+    { name: "Look around", kind: "read", evidence: [{ source: "script", text: "look" }] },
+    tooled("List vessels", "read"),
+    tooled("List ports", "read"),
+    tooled("Delete reports", "change"),
+    tooled("Count aircraft", "read", "api"),
+    tooled("Show depth soundings", "read", "api"),
+    route("Weather radar"),
+    { name: 'The "basemap" setting in the address', kind: "read", evidence: [{ source: "address", text: "basemap (read from the page address)" }] },
+    route("Show timeline"),
+    route("Follow aircraft"),
+    route("Harbour charts"),
+    route("Pilot notes"),
+    route("Dock fees"),
+    route("Signal flags"),
+    route("Compass heading"),
+  ];
+  const surface: ObjectiveSurface = {
+    look: async () => app.view(),
+    act: async (req) => app.act(req as unknown as Record<string, unknown>),
+    save: async (name, goal) => {
+      if (name === "Use Compass" || name === "Compass heading") throw new Error("nothing new was recorded since the last saved skill");
+      saves.push(JSON.stringify({ name, goal }));
+      return { name, updated: name === updatedName };
+    },
+    drop: async () => undefined,
+    tool: async (i) => (i.kind === "change" ? {} : { way: { via: "mcp", endpoint: "/mcp", steps: [{ tool: i.name, kind: "read" }] } as unknown as ToolWay, data: i.name === "List vessels" ? [{ id: 1, name: "x", token: "t" }] : [] }),
+    read: async (i) => (i.name === "Count aircraft" ? { data: { total: 3 } } : i.name === "Show depth soundings" ? { data: [] } : undefined),
+    savedState: { keep: async () => true, seal: () => undefined, putBack: async () => false },
+  };
+  const skips: Record<string, Record<string, unknown>> = {
+    "Harbour charts": { action: "skip", skip: "covered" },
+    "Pilot notes": { action: "skip", skip: "left_alone", skipWhy: "you told me to leave it" },
+    "Dock fees": { action: "skip", skip: "gave_up", skipWhy: "it failed every way twice" },
+    "Signal flags": { action: "recheck", recheck: "Raise flags" },
+    Bridges: { action: "skip", skip: "covered" },
+    Tides: { action: "skip", skip: "left_alone", skipWhy: "you told me to leave it" },
+    Buoys: { action: "skip", skip: "gave_up", skipWhy: "it failed every way twice" },
+    Anchors: { action: "recheck", recheck: "Drop anchor" },
+  };
+  const plan = {
+    priorityOf: (name: string) => (name === "Signal flags" || name === "Planner" ? 0 : 2),
+    decide: (ask: { name: string; ways: string[] }) => ({ ...(skips[ask.name] ?? { action: "try" }), ways: ask.ways, key: ask.name }),
+    journal: { items: { "Harbour charts": { skill: "Open harbour charts" } } },
+    ctx: {},
+  } as unknown as ExplorePlan;
+  const known: KnownSkill[] = [
+    { name: "Show timeline", status: "working" },
+    { name: "Open the route planner", objective: "Open the route planner", status: "working", controls: ["Planner"] },
+  ];
+  const out = await exploreObjectives({ seed: { ...noSeed, items }, features, surface, limitMs, now: () => app.clock, readyGapMs: 0, plan, known, onTry: (t) => void tries.push(JSON.stringify(t)) });
+  // every field of the result, one line per list entry
+  const result = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Array.isArray(v) ? v.map((x) => JSON.stringify(x)) : v]));
+  return { result, tries, acts: app.acts, saves };
+}
+
+/** The snapshot's one-line JSON rows as values, so the order of keys inside a row is not part of the pin (list order still is). */
+const rows = (v: unknown): unknown => JSON.parse(JSON.stringify(v), (_k, x: unknown) => (typeof x === "string" && x.startsWith("{") ? JSON.parse(x) : x));
+
+test("one run through both passes gives the same result (snapshot)", async () => {
+  const full = await snapshotRun(1_000_000);
+  // With an updated skill in the run, today's card pass misses its own save ("Follow aircraft" stays not reached); without one it marks it.
+  const noUpdate = await snapshotRun(1_000_000, "");
+  const snapshot = { ...full, short: (await snapshotRun(1)).result, noUpdateCoverage: noUpdate.result["coverage"] };
+  assert.deepEqual(rows(snapshot), rows({
+    result: {
+      saved: [
+        '"List vessels"',
+        '"Count aircraft"',
+        '"Use Layers"',
+        '"Turn Rail on"',
+        '"Turn Grid on and off"',
+        '"Follow [item]"',
+      ],
+      updated: [
+        '"Weather radar"',
+      ],
+      viaTool: [
+        "{\"name\":\"List vessels\",\"words\":\"uses the app's own tool \\\"List vessels\\\" (read): only looks, so it runs without asking\"}",
+      ],
+      alreadyCovered: [
+        '{"name":"Signal flags","skill":"Raise flags"}',
+        '{"name":"Show timeline","skill":"Show timeline"}',
+        '{"name":"Harbour charts","skill":"Open harbour charts"}',
+        '{"name":"Planner","skill":"Open the route planner"}',
+        '{"name":"Bridges","skill":"an earlier run"}',
+        '{"name":"Anchors","skill":"Drop anchor"}',
+      ],
+      rechecks: [
+        '{"name":"Signal flags","kind":"ability","skill":"Raise flags"}',
+        '{"name":"Show timeline","kind":"ability","skill":"Show timeline"}',
+        '{"name":"Planner","kind":"feature","skill":"Open the route planner"}',
+        '{"name":"Anchors","kind":"feature","skill":"Drop anchor"}',
+      ],
+      appWide: [
+        '{"kind":"theme","name":"Dark mode: OFF","restored":true}',
+        '{"kind":"language","name":"Deutsch DE","restored":true}',
+      ],
+      appChanged: [],
+      startViewMissing: [],
+      tried: 7,
+      untried: 0,
+      trail: [
+        '{"name":"Signal flags","kind":"ability","outcome":"covered","skipped":"covered","skill":"Raise flags","presses":0,"available":["click"],"text":"Signal flags (route)"}',
+        '{"name":"Look around","kind":"ability","outcome":"failed","why":"\\"Look around\\" is too vague to be an objective","presses":0,"available":["click"],"text":"look"}',
+        '{"name":"List vessels","kind":"ability","way":"tool","outcome":"covered","skill":"List vessels","presses":0,"available":["tool","read","click"],"text":"List vessels (tool)"}',
+        '{"name":"List ports","kind":"ability","way":"click","outcome":"failed","why":"I called its tool read-only and nothing came back, and I found no control on the screen that reaches it","presses":0,"available":["tool","read","click"],"text":"List ports (tool)","earlier":[{"way":"tool","why":"I called its tool read-only and nothing came back"},{"way":"read","why":"it gave no data"}]}',
+        "{\"name\":\"Delete reports\",\"kind\":\"ability\",\"way\":\"tool\",\"outcome\":\"left_alone\",\"why\":\"it would change something, so it needs your approval\",\"presses\":0,\"available\":[\"tool\",\"click\"],\"text\":\"Delete reports (tool)\",\"earlier\":[{\"way\":\"tool\",\"why\":\"the app's tool gave no way\"}]}",
+        '{"name":"Count aircraft","kind":"ability","way":"read","outcome":"covered","skill":"Count aircraft","presses":0,"available":["read","click"],"text":"Count aircraft (api)"}',
+        '{"name":"Show depth soundings","kind":"ability","way":"read","outcome":"failed","why":"I called it read-only and nothing came back","presses":0,"available":["read","click"],"text":"Show depth soundings (api)"}',
+        '{"name":"Weather radar","kind":"ability","way":"click","outcome":"covered","skill":"Weather radar","presses":1,"available":["click"],"text":"Weather radar (route)","control":"Weather radar"}',
+        '{"name":"The \\"basemap\\" setting in the address","kind":"ability","way":"address","outcome":"left_alone","why":"not a control: a page address setting","presses":0,"available":["address","click"],"text":"basemap (read from the page address)"}',
+        '{"name":"Show timeline","kind":"ability","outcome":"covered","skipped":"covered","skill":"Show timeline","presses":0,"available":["click"],"text":"Show timeline (route)"}',
+        '{"name":"Follow aircraft","kind":"ability","way":"click","outcome":"not_reached","why":"needs a selection: no control on the main screen, it may appear after selecting an item","presses":0,"available":["click"],"text":"Follow aircraft (route)"}',
+        '{"name":"Harbour charts","kind":"ability","outcome":"covered","skipped":"covered","skill":"Open harbour charts","presses":0,"available":["click"],"text":"Harbour charts (route)"}',
+        '{"name":"Pilot notes","kind":"ability","outcome":"left_alone","skipped":"left_alone","why":"you told me to leave it","presses":0,"available":["click"],"text":"Pilot notes (route)"}',
+        '{"name":"Compass heading","kind":"ability","way":"click","outcome":"failed","why":"pressing it changed nothing I could record","presses":1,"available":["click"],"text":"Compass heading (route)","control":"Compass"}',
+        '{"name":"Remembered theme","kind":"ability","outcome":"not_reached","why":"it is a setting the page remembers, not an ability on its own","presses":0,"available":["click"],"text":"theme"}',
+        '{"name":"Dock fees","kind":"ability","outcome":"failed","skipped":"gave_up","why":"it failed every way twice","presses":0,"available":["click"],"text":"Dock fees (route)"}',
+        '{"name":"Planner","kind":"feature","outcome":"covered","presses":0,"available":["click"],"text":"Planner","skipped":"covered","skill":"Open the route planner"}',
+        '{"name":"Bridges","kind":"feature","outcome":"covered","presses":0,"available":["click"],"text":"Bridges","skipped":"covered"}',
+        '{"name":"Tides","kind":"feature","outcome":"left_alone","presses":0,"available":["click"],"text":"Tides","skipped":"left_alone","why":"you told me to leave it"}',
+        '{"name":"Buoys","kind":"feature","outcome":"failed","presses":0,"available":["click"],"text":"Buoys","skipped":"gave_up","why":"it failed every way twice"}',
+        '{"name":"Anchors","kind":"feature","outcome":"covered","presses":0,"available":["click"],"text":"Anchors","skipped":"covered","skill":"Drop anchor"}',
+        '{"name":"Layers","kind":"feature","outcome":"covered","presses":1,"available":["click"],"text":"Layers","way":"click","skill":"Use Layers"}',
+        '{"name":"Rail","kind":"feature","outcome":"covered","presses":1,"available":["click"],"text":"Rail: OFF","way":"click","skill":"Turn Rail on"}',
+        '{"name":"Grid","kind":"feature","outcome":"covered","presses":1,"available":["click"],"text":"Grid","way":"click","skill":"Turn Grid on and off"}',
+        '{"name":"Dark mode","kind":"feature","outcome":"left_alone","presses":1,"available":["click"],"text":"Dark mode: OFF","way":"click","why":"I pressed it once to see that it works and put it back; I did not keep a skill for it, because a test run of it would change the whole app again"}',
+        '{"name":"English EN","kind":"feature","outcome":"left_alone","presses":0,"available":["click"],"text":"English EN","way":"click","why":"it is the choice the app uses now, so pressing it changes nothing"}',
+        '{"name":"Deutsch DE","kind":"feature","outcome":"left_alone","presses":1,"available":["click"],"text":"Deutsch DE","way":"click","why":"I pressed it once to see that it works and put it back; I did not keep a skill for it, because a test run of it would change the whole app again"}',
+        '{"name":"Français FR","kind":"feature","outcome":"left_alone","presses":0,"available":["click"],"text":"Français FR","way":"click","why":"it repeats Deutsch DE"}',
+        '{"name":"Metric units","kind":"feature","outcome":"left_alone","presses":0,"available":["click"],"text":"Metric units","way":"click","why":"it changes how the whole app looks or reads and I could not tell how to put it back, so I did not press it"}',
+      ],
+      skipped: [
+        '{"name":"Look around","why":"\\"Look around\\" is too vague to be an objective"}',
+        '{"name":"List ports","why":"I called its tool read-only and nothing came back, and I found no control on the screen that reaches it"}',
+        '{"name":"Delete reports","why":"it would change something, so it needs your approval"}',
+        '{"name":"Show depth soundings","why":"I called it read-only and nothing came back"}',
+        '{"name":"Follow aircraft","why":"needs a selection: no control on the main screen, it may appear after selecting an item"}',
+        '{"name":"Compass heading","why":"pressing it changed nothing I could record"}',
+        '{"name":"Remembered theme","why":"it is a setting the page remembers, not an ability on its own"}',
+        '{"name":"Dark mode: OFF","why":"I pressed it once to see that it works and put it back; I did not keep a skill for it, because a test run of it would change the whole app again"}',
+        '{"name":"English EN","why":"it is the choice the app uses now, so pressing it changes nothing"}',
+        '{"name":"Deutsch DE","why":"I pressed it once to see that it works and put it back; I did not keep a skill for it, because a test run of it would change the whole app again"}',
+        '{"name":"the other languages (Français FR)","why":"they repeat Deutsch DE, so I did not press each one"}',
+        '{"name":"the unit choices (Metric units)","why":"they change how the whole app looks or reads and I could not tell how to put it back, so I did not press them"}',
+        "{\"name\":\"the app's saved settings\",\"why\":\"I could not put them back exactly as they were before exploring, so panels or layers may be as I left them; please check the app\"}",
+      ],
+      timeUp: false,
+      coverage: [
+        '{"name":"List vessels","skillName":"List vessels","kind":"read","status":"covered","via":"tool","way":"tool","presses":0,"available":["tool","read","click"],"text":"List vessels (tool)"}',
+        '{"name":"Count aircraft","skillName":"Count aircraft","kind":"read","status":"covered","via":"read","way":"read","presses":0,"available":["read","click"],"text":"Count aircraft (api)"}',
+        '{"name":"Signal flags","skillName":"Raise flags","kind":"read","status":"covered","via":"screen","skipped":"covered","presses":0,"available":["click"],"text":"Signal flags (route)"}',
+        '{"name":"Weather radar","skillName":"Weather radar","kind":"read","status":"covered","via":"screen","way":"click","presses":1,"available":["click"],"text":"Weather radar (route)","control":"Weather radar"}',
+        '{"name":"Show timeline","skillName":"Show timeline","kind":"read","status":"covered","via":"screen","skipped":"covered","presses":0,"available":["click"],"text":"Show timeline (route)"}',
+        '{"name":"Harbour charts","kind":"read","skipped":"covered","skillName":"Open harbour charts","status":"covered","via":"screen","presses":0,"available":["click"],"text":"Harbour charts (route)"}',
+        '{"name":"List ports","skillName":"List ports","kind":"read","status":"failed","why":"I called its tool read-only and nothing came back, and I found no control on the screen that reaches it","way":"click","presses":0,"earlier":[{"way":"tool","why":"I called its tool read-only and nothing came back"},{"way":"read","why":"it gave no data"}],"available":["tool","read","click"],"text":"List ports (tool)"}',
+        '{"name":"Show depth soundings","skillName":"Show depth soundings","kind":"read","status":"failed","why":"I called it read-only and nothing came back","way":"read","presses":0,"available":["read","click"],"text":"Show depth soundings (api)"}',
+        '{"name":"Look around","skillName":"Look around","kind":"read","status":"failed","why":"\\"Look around\\" is too vague to be an objective","presses":0,"available":["click"],"text":"look"}',
+        '{"name":"Compass heading","skillName":"Compass heading","kind":"read","status":"failed","why":"pressing it changed nothing I could record","way":"click","presses":1,"available":["click"],"text":"Compass heading (route)","control":"Compass"}',
+        '{"name":"Dock fees","kind":"read","skipped":"gave_up","why":"it failed every way twice","status":"failed","presses":0,"available":["click"],"text":"Dock fees (route)"}',
+        '{"name":"Follow aircraft","skillName":"Follow aircraft","kind":"read","status":"not_reached","notReached":"needs a selection","why":"needs a selection: no control on the main screen, it may appear after selecting an item","way":"click","presses":0,"available":["click"],"text":"Follow aircraft (route)"}',
+        '{"name":"Pilot notes","kind":"read","skipped":"left_alone","why":"you told me to leave it","status":"not_reached","notReached":"refused by the guard","presses":0,"available":["click"],"text":"Pilot notes (route)"}',
+        '{"name":"The \\"basemap\\" setting in the address","skillName":"Change the basemap setting","kind":"read","status":"not_reached","notReached":"not a control: a page address setting","why":"not a control: a page address setting","way":"address","presses":0,"available":["address","click"],"text":"basemap (read from the page address)"}',
+        '{"name":"Remembered theme","kind":"read","status":"not_reached","notReached":"it is a setting the page remembers, not an ability on its own","why":"it is a setting the page remembers, not an ability on its own","presses":0,"available":["click"],"text":"theme"}',
+        "{\"name\":\"Delete reports\",\"skillName\":\"Delete reports\",\"kind\":\"change\",\"status\":\"not_reached\",\"notReached\":\"refused by the guard\",\"why\":\"it would change something, so it needs your approval\",\"way\":\"tool\",\"presses\":0,\"earlier\":[{\"way\":\"tool\",\"why\":\"the app's tool gave no way\"}],\"available\":[\"tool\",\"click\"],\"text\":\"Delete reports (tool)\"}",
+      ],
+      message: "I saved 6 skills: List vessels, Count aircraft, Use Layers, Turn Rail on, Turn Grid on and off, Follow [item]. I updated one skill I already had (same objective, so no copy): Weather radar. One skill uses the app's own tools, not clicks: List vessels (\"List vessels\" (read): only looks, so it runs without asking). Already covered by a working skill, so I left them alone: Signal flags (by Raise flags); Show timeline (by Show timeline); Harbour charts (by Open harbour charts); Planner (by Open the route planner); Bridges (by an earlier run); Anchors (by Drop anchor). I tried 2 choices that change how the whole app looks or reads, once per kind, and put them back: theme (Dark mode: OFF); language (Deutsch DE). I kept no skill for them, because a test run would change the app again. I skipped Look around (\"Look around\" is too vague to be an objective), List ports (I called its tool read-only and nothing came back, and I found no control on the screen that reaches it), Delete reports (it would change something, so it needs your approval), Show depth soundings (I called it read-only and nothing came back), Follow aircraft (needs a selection: no control on the main screen, it may appear after selecting an item), Compass heading (pressing it changed nothing I could record), Remembered theme (it is a setting the page remembers, not an ability on its own), Dark mode: OFF (I pressed it once to see that it works and put it back; I did not keep a skill for it, because a test run of it would change the whole app again), English EN (it is the choice the app uses now, so pressing it changes nothing), Deutsch DE (I pressed it once to see that it works and put it back; I did not keep a skill for it, because a test run of it would change the whole app again), the other languages (Français FR) (they repeat Deutsch DE, so I did not press each one), the unit choices (Metric units) (they change how the whole app looks or reads and I could not tell how to put it back, so I did not press them), the app's saved settings (I could not put them back exactly as they were before exploring, so panels or layers may be as I left them; please check the app). Ask me to explore again to cover them.",
+    },
+    tries: [
+      '{"item":"Look around","outcome":"failed","presses":0,"ms":0}',
+      '{"item":"List vessels","way":"tool","outcome":"covered","presses":0,"ms":0}',
+      '{"item":"List ports","way":"click","outcome":"failed","presses":0,"ms":0}',
+      '{"item":"Delete reports","way":"tool","outcome":"left_alone","presses":0,"ms":0}',
+      '{"item":"Count aircraft","way":"read","outcome":"covered","presses":0,"ms":0}',
+      '{"item":"Show depth soundings","way":"read","outcome":"failed","presses":0,"ms":0}',
+      '{"item":"Weather radar","way":"click","outcome":"covered","presses":1,"ms":1}',
+      '{"item":"The \\"basemap\\" setting in the address","way":"address","outcome":"left_alone","presses":0,"ms":0}',
+      '{"item":"Follow aircraft","way":"click","outcome":"not_reached","presses":0,"ms":0}',
+      '{"item":"Compass heading","way":"click","outcome":"failed","presses":1,"ms":1}',
+      '{"item":"Remembered theme","outcome":"not_reached","presses":0,"ms":0}',
+      '{"item":"Layers","way":"click","outcome":"covered","presses":1,"ms":1}',
+      '{"item":"Rail","way":"click","outcome":"covered","presses":1,"ms":3}',
+      '{"item":"Grid","way":"click","outcome":"covered","presses":1,"ms":5}',
+      '{"item":"Dark mode","way":"click","outcome":"left_alone","presses":1,"ms":2}',
+      '{"item":"English EN","way":"click","outcome":"left_alone","presses":0,"ms":0}',
+      '{"item":"Deutsch DE","way":"click","outcome":"left_alone","presses":1,"ms":2}',
+      '{"item":"Français FR","way":"click","outcome":"left_alone","presses":0,"ms":0}',
+      '{"item":"Metric units","way":"click","outcome":"left_alone","presses":0,"ms":0}',
+    ],
+    acts: [
+      "navigate /map",
+      "click Weather radar",
+      "key Escape",
+      "click Compass",
+      "key Escape",
+      "click Layers",
+      "key Escape",
+      "click Layers",
+      "click Rail: OFF",
+      "click Rail: ON",
+      "key Escape",
+      "click Layers",
+      "click Grid",
+      "click Grid",
+      "click Grid",
+      "click Layers",
+      "key Escape",
+      "click Dark mode: OFF",
+      "click Dark mode: ON",
+      "navigate /map",
+      "navigate /map",
+      "click Deutsch DE",
+      "click English EN",
+      "navigate /map",
+      "navigate /map",
+      "click Alpha",
+      "navigate /map",
+      "click Alpha",
+      "click Follow",
+      "navigate /map",
+    ],
+    saves: [
+      '{"name":"List vessels","goal":{"objective":"List vessels","check":{"kind":"data","op":"List vessels","fields":["id","name"]},"tool":{"via":"mcp","endpoint":"/mcp","steps":[{"tool":"List vessels","kind":"read"}],"fields":["id","name"]}}}',
+      '{"name":"Count aircraft","goal":{"objective":"Count aircraft","check":{"kind":"data","op":"Count aircraft","fields":["total"]}}}',
+      '{"name":"Weather radar","goal":{"objective":"Weather radar","start":"http://map.test:8080/map","check":{"kind":"text","text":"Weather radar panel text"}}}',
+      '{"name":"Use Layers","goal":{"objective":"Use Layers","start":"http://map.test:8080/map","check":{"kind":"text","text":"Rail: OFF"}}}',
+      '{"name":"Turn Rail on","goal":{"objective":"Turn Rail on","start":"http://map.test:8080/map","check":{"kind":"switch","name":"Rail","state":"on"}}}',
+      '{"name":"Turn Grid on and off","goal":{"objective":"Turn Grid on and off","start":"http://map.test:8080/map"}}',
+      '{"name":"Follow [item]","goal":{"objective":"Follow [item]","check":{"kind":"address","key":"follow"},"inputs":[{"name":"item","example":"Alpha","source":"item"}]}}',
+    ],
+    short: {
+      saved: [
+        '"List vessels"',
+        '"Count aircraft"',
+      ],
+      updated: [
+        '"Weather radar"',
+      ],
+      viaTool: [
+        "{\"name\":\"List vessels\",\"words\":\"uses the app's own tool \\\"List vessels\\\" (read): only looks, so it runs without asking\"}",
+      ],
+      alreadyCovered: [
+        '{"name":"Signal flags","skill":"Raise flags"}',
+        '{"name":"Show timeline","skill":"Show timeline"}',
+        '{"name":"Harbour charts","skill":"Open harbour charts"}',
+      ],
+      rechecks: [
+        '{"name":"Signal flags","kind":"ability","skill":"Raise flags"}',
+        '{"name":"Show timeline","kind":"ability","skill":"Show timeline"}',
+      ],
+      appWide: [],
+      appChanged: [],
+      startViewMissing: [],
+      tried: 1,
+      untried: 12,
+      trail: [
+        '{"name":"Signal flags","kind":"ability","outcome":"covered","skipped":"covered","skill":"Raise flags","presses":0,"available":["click"],"text":"Signal flags (route)"}',
+        '{"name":"Look around","kind":"ability","outcome":"failed","why":"\\"Look around\\" is too vague to be an objective","presses":0,"available":["click"],"text":"look"}',
+        '{"name":"List vessels","kind":"ability","way":"tool","outcome":"covered","skill":"List vessels","presses":0,"available":["tool","read","click"],"text":"List vessels (tool)"}',
+        '{"name":"List ports","kind":"ability","way":"click","outcome":"failed","why":"I called its tool read-only and nothing came back, and I found no control on the screen that reaches it","presses":0,"available":["tool","read","click"],"text":"List ports (tool)","earlier":[{"way":"tool","why":"I called its tool read-only and nothing came back"},{"way":"read","why":"it gave no data"}]}',
+        "{\"name\":\"Delete reports\",\"kind\":\"ability\",\"way\":\"tool\",\"outcome\":\"left_alone\",\"why\":\"it would change something, so it needs your approval\",\"presses\":0,\"available\":[\"tool\",\"click\"],\"text\":\"Delete reports (tool)\",\"earlier\":[{\"way\":\"tool\",\"why\":\"the app's tool gave no way\"}]}",
+        '{"name":"Count aircraft","kind":"ability","way":"read","outcome":"covered","skill":"Count aircraft","presses":0,"available":["read","click"],"text":"Count aircraft (api)"}',
+        '{"name":"Show depth soundings","kind":"ability","way":"read","outcome":"failed","why":"I called it read-only and nothing came back","presses":0,"available":["read","click"],"text":"Show depth soundings (api)"}',
+        '{"name":"Weather radar","kind":"ability","way":"click","outcome":"covered","skill":"Weather radar","presses":1,"available":["click"],"text":"Weather radar (route)","control":"Weather radar"}',
+        '{"name":"The \\"basemap\\" setting in the address","kind":"ability","outcome":"not_reached","why":"the time was up","presses":0,"available":["address","click"],"text":"basemap (read from the page address)"}',
+        '{"name":"Show timeline","kind":"ability","outcome":"covered","skipped":"covered","skill":"Show timeline","presses":0,"available":["click"],"text":"Show timeline (route)"}',
+        '{"name":"Follow aircraft","kind":"ability","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Follow aircraft (route)"}',
+        '{"name":"Harbour charts","kind":"ability","outcome":"covered","skipped":"covered","skill":"Open harbour charts","presses":0,"available":["click"],"text":"Harbour charts (route)"}',
+        '{"name":"Pilot notes","kind":"ability","outcome":"left_alone","skipped":"left_alone","why":"you told me to leave it","presses":0,"available":["click"],"text":"Pilot notes (route)"}',
+        '{"name":"Compass heading","kind":"ability","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Compass heading (route)"}',
+        '{"name":"Remembered theme","kind":"ability","outcome":"not_reached","why":"it is a setting the page remembers, not an ability on its own","presses":0,"available":["click"],"text":"theme"}',
+        '{"name":"Dock fees","kind":"ability","outcome":"failed","skipped":"gave_up","why":"it failed every way twice","presses":0,"available":["click"],"text":"Dock fees (route)"}',
+        '{"name":"Compass","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Compass"}',
+        '{"name":"Planner","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Planner"}',
+        '{"name":"Bridges","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Bridges"}',
+        '{"name":"Tides","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Tides"}',
+        '{"name":"Buoys","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Buoys"}',
+        '{"name":"Anchors","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Anchors"}',
+        '{"name":"Layers","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Layers"}',
+        '{"name":"Dark mode","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Dark mode: OFF"}',
+        '{"name":"English EN","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"English EN"}',
+        '{"name":"Deutsch DE","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Deutsch DE"}',
+        '{"name":"Français FR","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Français FR"}',
+        '{"name":"Metric units","kind":"feature","outcome":"not_reached","why":"the time was up","presses":0,"available":["click"],"text":"Metric units"}',
+      ],
+      skipped: [
+        '{"name":"Look around","why":"\\"Look around\\" is too vague to be an objective"}',
+        '{"name":"List ports","why":"I called its tool read-only and nothing came back, and I found no control on the screen that reaches it"}',
+        '{"name":"Delete reports","why":"it would change something, so it needs your approval"}',
+        '{"name":"Show depth soundings","why":"I called it read-only and nothing came back"}',
+        '{"name":"Change the basemap setting","why":"the time was up"}',
+        '{"name":"Follow aircraft","why":"the time was up"}',
+        '{"name":"Compass heading","why":"the time was up"}',
+        '{"name":"Remembered theme","why":"it is a setting the page remembers, not an ability on its own"}',
+        '{"name":"Compass","why":"the time was up"}',
+        '{"name":"Planner","why":"the time was up"}',
+        '{"name":"Bridges","why":"the time was up"}',
+        '{"name":"Tides","why":"the time was up"}',
+        '{"name":"Buoys","why":"the time was up"}',
+        '{"name":"Anchors","why":"the time was up"}',
+        '{"name":"Layers","why":"the time was up"}',
+        '{"name":"Dark mode: OFF","why":"the time was up"}',
+        '{"name":"English EN","why":"the time was up"}',
+        '{"name":"Deutsch DE","why":"the time was up"}',
+        '{"name":"Français FR","why":"the time was up"}',
+        '{"name":"Metric units","why":"the time was up"}',
+        '{"name":"the items under \\"Items in view\\"","why":"the time was up"}',
+        "{\"name\":\"the app's saved settings\",\"why\":\"I could not put them back exactly as they were before exploring, so panels or layers may be as I left them; please check the app\"}",
+      ],
+      timeUp: true,
+      coverage: [
+        '{"name":"List vessels","skillName":"List vessels","kind":"read","status":"covered","via":"tool","way":"tool","presses":0,"available":["tool","read","click"],"text":"List vessels (tool)"}',
+        '{"name":"Count aircraft","skillName":"Count aircraft","kind":"read","status":"covered","via":"read","way":"read","presses":0,"available":["read","click"],"text":"Count aircraft (api)"}',
+        '{"name":"Signal flags","skillName":"Raise flags","kind":"read","status":"covered","via":"screen","skipped":"covered","presses":0,"available":["click"],"text":"Signal flags (route)"}',
+        '{"name":"Weather radar","skillName":"Weather radar","kind":"read","status":"covered","via":"screen","way":"click","presses":1,"available":["click"],"text":"Weather radar (route)","control":"Weather radar"}',
+        '{"name":"Show timeline","skillName":"Show timeline","kind":"read","status":"covered","via":"screen","skipped":"covered","presses":0,"available":["click"],"text":"Show timeline (route)"}',
+        '{"name":"Harbour charts","kind":"read","skipped":"covered","skillName":"Open harbour charts","status":"covered","via":"screen","presses":0,"available":["click"],"text":"Harbour charts (route)"}',
+        '{"name":"List ports","skillName":"List ports","kind":"read","status":"failed","why":"I called its tool read-only and nothing came back, and I found no control on the screen that reaches it","way":"click","presses":0,"earlier":[{"way":"tool","why":"I called its tool read-only and nothing came back"},{"way":"read","why":"it gave no data"}],"available":["tool","read","click"],"text":"List ports (tool)"}',
+        '{"name":"Show depth soundings","skillName":"Show depth soundings","kind":"read","status":"failed","why":"I called it read-only and nothing came back","way":"read","presses":0,"available":["read","click"],"text":"Show depth soundings (api)"}',
+        '{"name":"Look around","skillName":"Look around","kind":"read","status":"failed","why":"\\"Look around\\" is too vague to be an objective","presses":0,"available":["click"],"text":"look"}',
+        '{"name":"Dock fees","kind":"read","skipped":"gave_up","why":"it failed every way twice","status":"failed","presses":0,"available":["click"],"text":"Dock fees (route)"}',
+        '{"name":"Follow aircraft","skillName":"Follow aircraft","kind":"read","status":"not_reached","notReached":"time ran out","why":"the time was up","presses":0,"available":["click"],"text":"Follow aircraft (route)"}',
+        '{"name":"Pilot notes","kind":"read","skipped":"left_alone","why":"you told me to leave it","status":"not_reached","notReached":"refused by the guard","presses":0,"available":["click"],"text":"Pilot notes (route)"}',
+        '{"name":"Compass heading","skillName":"Compass heading","kind":"read","status":"not_reached","notReached":"time ran out","why":"the time was up","presses":0,"available":["click"],"text":"Compass heading (route)"}',
+        '{"name":"The \\"basemap\\" setting in the address","skillName":"Change the basemap setting","kind":"read","status":"not_reached","notReached":"time ran out","why":"the time was up","presses":0,"available":["address","click"],"text":"basemap (read from the page address)"}',
+        '{"name":"Remembered theme","kind":"read","status":"not_reached","notReached":"it is a setting the page remembers, not an ability on its own","why":"it is a setting the page remembers, not an ability on its own","presses":0,"available":["click"],"text":"theme"}',
+        "{\"name\":\"Delete reports\",\"skillName\":\"Delete reports\",\"kind\":\"change\",\"status\":\"not_reached\",\"notReached\":\"refused by the guard\",\"why\":\"it would change something, so it needs your approval\",\"way\":\"tool\",\"presses\":0,\"earlier\":[{\"way\":\"tool\",\"why\":\"the app's tool gave no way\"}],\"available\":[\"tool\",\"click\"],\"text\":\"Delete reports (tool)\"}",
+      ],
+      message: "I saved 2 skills: List vessels, Count aircraft. I updated one skill I already had (same objective, so no copy): Weather radar. One skill uses the app's own tools, not clicks: List vessels (\"List vessels\" (read): only looks, so it runs without asking). Already covered by a working skill, so I left them alone: Signal flags (by Raise flags); Show timeline (by Show timeline); Harbour charts (by Open harbour charts). The time was up before 16 features: Change the basemap setting, Follow aircraft, Compass heading, Compass, Planner, Bridges, Tides, Buoys, Anchors, Layers, Dark mode: OFF, English EN, Deutsch DE, Français FR, Metric units, the items under \"Items in view\". I skipped Look around (\"Look around\" is too vague to be an objective), List ports (I called its tool read-only and nothing came back, and I found no control on the screen that reaches it), Delete reports (it would change something, so it needs your approval), Show depth soundings (I called it read-only and nothing came back), Remembered theme (it is a setting the page remembers, not an ability on its own), the app's saved settings (I could not put them back exactly as they were before exploring, so panels or layers may be as I left them; please check the app). Ask me to explore again to cover them.",
+    },
+    noUpdateCoverage: [
+      '{"name":"List vessels","skillName":"List vessels","kind":"read","status":"covered","via":"tool","way":"tool","presses":0,"available":["tool","read","click"],"text":"List vessels (tool)"}',
+      '{"name":"Count aircraft","skillName":"Count aircraft","kind":"read","status":"covered","via":"read","way":"read","presses":0,"available":["read","click"],"text":"Count aircraft (api)"}',
+      '{"name":"Signal flags","skillName":"Raise flags","kind":"read","status":"covered","via":"screen","skipped":"covered","presses":0,"available":["click"],"text":"Signal flags (route)"}',
+      '{"name":"Weather radar","skillName":"Weather radar","kind":"read","status":"covered","via":"screen","way":"click","presses":1,"available":["click"],"text":"Weather radar (route)","control":"Weather radar"}',
+      '{"name":"Show timeline","skillName":"Show timeline","kind":"read","status":"covered","via":"screen","skipped":"covered","presses":0,"available":["click"],"text":"Show timeline (route)"}',
+      '{"name":"Follow aircraft","skillName":"Follow [item]","kind":"read","status":"covered","way":"click","presses":0,"available":["click"],"text":"Follow aircraft (route)","via":"screen"}',
+      '{"name":"Harbour charts","kind":"read","skipped":"covered","skillName":"Open harbour charts","status":"covered","via":"screen","presses":0,"available":["click"],"text":"Harbour charts (route)"}',
+      '{"name":"List ports","skillName":"List ports","kind":"read","status":"failed","why":"I called its tool read-only and nothing came back, and I found no control on the screen that reaches it","way":"click","presses":0,"earlier":[{"way":"tool","why":"I called its tool read-only and nothing came back"},{"way":"read","why":"it gave no data"}],"available":["tool","read","click"],"text":"List ports (tool)"}',
+      '{"name":"Show depth soundings","skillName":"Show depth soundings","kind":"read","status":"failed","why":"I called it read-only and nothing came back","way":"read","presses":0,"available":["read","click"],"text":"Show depth soundings (api)"}',
+      '{"name":"Look around","skillName":"Look around","kind":"read","status":"failed","why":"\\"Look around\\" is too vague to be an objective","presses":0,"available":["click"],"text":"look"}',
+      '{"name":"Compass heading","skillName":"Compass heading","kind":"read","status":"failed","why":"pressing it changed nothing I could record","way":"click","presses":1,"available":["click"],"text":"Compass heading (route)","control":"Compass"}',
+      '{"name":"Dock fees","kind":"read","skipped":"gave_up","why":"it failed every way twice","status":"failed","presses":0,"available":["click"],"text":"Dock fees (route)"}',
+      '{"name":"Pilot notes","kind":"read","skipped":"left_alone","why":"you told me to leave it","status":"not_reached","notReached":"refused by the guard","presses":0,"available":["click"],"text":"Pilot notes (route)"}',
+      '{"name":"The \\"basemap\\" setting in the address","skillName":"Change the basemap setting","kind":"read","status":"not_reached","notReached":"not a control: a page address setting","why":"not a control: a page address setting","way":"address","presses":0,"available":["address","click"],"text":"basemap (read from the page address)"}',
+      '{"name":"Remembered theme","kind":"read","status":"not_reached","notReached":"it is a setting the page remembers, not an ability on its own","why":"it is a setting the page remembers, not an ability on its own","presses":0,"available":["click"],"text":"theme"}',
+      "{\"name\":\"Delete reports\",\"skillName\":\"Delete reports\",\"kind\":\"change\",\"status\":\"not_reached\",\"notReached\":\"refused by the guard\",\"why\":\"it would change something, so it needs your approval\",\"way\":\"tool\",\"presses\":0,\"earlier\":[{\"way\":\"tool\",\"why\":\"the app's tool gave no way\"}],\"available\":[\"tool\",\"click\"],\"text\":\"Delete reports (tool)\"}",
+    ],
+  }));
 });
