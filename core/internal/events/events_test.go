@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/testkit"
 )
 
 type schemaEventsFile struct {
@@ -37,26 +38,6 @@ type schemaEnvelopeFile struct {
 	Required      []string                   `json:"required"`
 	Properties    map[string]json.RawMessage `json:"properties"`
 	OneOf         []json.RawMessage          `json:"oneOf"`
-}
-
-func diffKindSets(goItems, jsonItems []string) (missingInGo, extraInGo []string) {
-	goMap := make(map[string]struct{}, len(goItems))
-	for _, item := range goItems {
-		goMap[item] = struct{}{}
-	}
-	jsonMap := make(map[string]struct{}, len(jsonItems))
-	for _, item := range jsonItems {
-		jsonMap[item] = struct{}{}
-		if _, ok := goMap[item]; !ok {
-			missingInGo = append(missingInGo, item)
-		}
-	}
-	for _, item := range goItems {
-		if _, ok := jsonMap[item]; !ok {
-			extraInGo = append(extraInGo, item)
-		}
-	}
-	return missingInGo, extraInGo
 }
 
 func TestEventsSchemaConformance(t *testing.T) {
@@ -207,7 +188,7 @@ func TestEventsSchemaConformance(t *testing.T) {
 	}
 
 	goKinds := append([]string(nil), orderedKinds...)
-	if m, e := diffKindSets(goKinds, exportedConsts); len(m) > 0 || len(e) > 0 {
+	if m, e := testkit.DiffSets(goKinds, exportedConsts); len(m) > 0 || len(e) > 0 {
 		t.Fatalf("orderedKinds vs exported constants mismatch: missing=%v extra=%v", m, e)
 	}
 
@@ -216,7 +197,7 @@ func TestEventsSchemaConformance(t *testing.T) {
 		jsonKinds = append(jsonKinds, k)
 	}
 
-	missingInGo, extraInGo := diffKindSets(goKinds, jsonKinds)
+	missingInGo, extraInGo := testkit.DiffSets(goKinds, jsonKinds)
 	if len(missingInGo) > 0 {
 		t.Errorf("kinds in %s missing from Go events package: %v", schemaPath, missingInGo)
 	}
@@ -243,7 +224,7 @@ func TestEventsSchemaConformance(t *testing.T) {
 		for prop := range spec.Properties {
 			jsonProps = append(jsonProps, prop)
 		}
-		if m, e := diffKindSets(PayloadFields(k), jsonProps); len(m) > 0 || len(e) > 0 {
+		if m, e := testkit.DiffSets(PayloadFields(k), jsonProps); len(m) > 0 || len(e) > 0 {
 			t.Errorf("kind %q PayloadFields() vs schema properties mismatch: missing=%v extra=%v", k, m, e)
 		}
 		if !Valid(k) {
@@ -256,10 +237,10 @@ func TestEventsSchemaConformance(t *testing.T) {
 	}
 
 	// Verify two-way diff detects divergence in either direction.
-	if m, _ := diffKindSets(goKinds[:len(goKinds)-1], jsonKinds); len(m) != 1 {
+	if m, _ := testkit.DiffSets(goKinds[:len(goKinds)-1], jsonKinds); len(m) != 1 {
 		t.Errorf("diffKindSets failed to detect missing Go kind: got %v", m)
 	}
-	if _, e := diffKindSets(append(append([]string{}, goKinds...), "extra_kind"), jsonKinds); len(e) != 1 {
+	if _, e := testkit.DiffSets(append(append([]string{}, goKinds...), "extra_kind"), jsonKinds); len(e) != 1 {
 		t.Errorf("diffKindSets failed to detect extra Go kind: got %v", e)
 	}
 }
@@ -297,7 +278,7 @@ func TestEnvelopeSchemaConformance(t *testing.T) {
 	}
 
 	wantReq := []string{"v", "realm", "epoch", "msg_id", "sender", "seq", "ts", "kind", "origin", "sig"}
-	if m, e := diffKindSets(parsed.Required, wantReq); len(m) > 0 || len(e) > 0 {
+	if m, e := testkit.DiffSets(parsed.Required, wantReq); len(m) > 0 || len(e) > 0 {
 		t.Errorf("envelope.json required fields mismatch: missing=%v extra=%v", m, e)
 	}
 
@@ -323,7 +304,7 @@ func TestFastDecisionKind(t *testing.T) {
 	want := []string{"use", "decided", "confidence", "margin", "floor", "jev_model", "latency_ms", "input_tokens",
 		"cost_usd", "outcome", "fallback_reason", "state_sha256", "mission_id", "task_id", "job_id", "agree"}
 	got := PayloadFields(KindFastDecision)
-	if m, e := diffKindSets(got, want); len(m) > 0 || len(e) > 0 {
+	if m, e := testkit.DiffSets(got, want); len(m) > 0 || len(e) > 0 {
 		t.Fatalf("fast_decision fields: missing=%v extra=%v", m, e)
 	}
 	for _, f := range got {
@@ -359,7 +340,7 @@ func TestTurnOutcomeKind(t *testing.T) {
 		"tokens_in", "tokens_out", "cache_read", "cache_write", "cost_usd", "cache_hit", "recall_ids", "skills_used",
 		"owner_signal", "review", "ms", "update"}
 	got := PayloadFields(KindTurnOutcome)
-	if m, e := diffKindSets(got, want); len(m) > 0 || len(e) > 0 {
+	if m, e := testkit.DiffSets(got, want); len(m) > 0 || len(e) > 0 {
 		t.Fatalf("turn_outcome fields: missing=%v extra=%v", m, e)
 	}
 	for _, f := range got {
@@ -396,7 +377,7 @@ func TestBgJobKinds(t *testing.T) {
 	}
 	for kind, want := range cases {
 		got := PayloadFields(kind)
-		if m, e := diffKindSets(got, want); len(m) > 0 || len(e) > 0 {
+		if m, e := testkit.DiffSets(got, want); len(m) > 0 || len(e) > 0 {
 			t.Fatalf("%s fields: missing=%v extra=%v", kind, m, e)
 		}
 		for _, f := range got {
@@ -437,7 +418,7 @@ func TestSkillHealthKinds(t *testing.T) {
 			t.Fatalf("%s missing from orderedKinds", kind)
 		}
 		got := PayloadFields(kind)
-		if m, e := diffKindSets(got, want); len(m) > 0 || len(e) > 0 {
+		if m, e := testkit.DiffSets(got, want); len(m) > 0 || len(e) > 0 {
 			t.Fatalf("%s fields: missing=%v extra=%v", kind, m, e)
 		}
 		for _, f := range got {

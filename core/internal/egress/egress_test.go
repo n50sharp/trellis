@@ -31,6 +31,7 @@ import (
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/telemetry"
+	"trellis.dev/core/internal/testkit"
 	"trellis.dev/core/internal/version"
 )
 
@@ -80,15 +81,7 @@ func (v *fakeVault) NamedValues() map[string][]byte {
 
 func testEngine(t *testing.T) *policy.Engine {
 	t.Helper()
-	b, err := policy.LoadBundleFromDir(filepath.Join("..", "..", "..", "policy"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, err := policy.NewEngine(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e
+	return testkit.PolicyEngine(t)
 }
 
 type env struct {
@@ -135,7 +128,7 @@ func newEnv(t *testing.T, principal, toml string, upHandler http.HandlerFunc) *e
 	e.ledger = w
 	e.vault = &fakeVault{values: map[string]string{"node/anthropic": testSecret, "node/webkey": webSecret}}
 	e.rec = telemetry.NewRecorder(telemetry.Config{})
-	e.h = &egress.Handler{Profiles: profiles, Vault: e.vault, Policy: testEngine(t), Ledger: w, Recorder: e.rec, Client: client}
+	e.h = &egress.Handler{Profiles: profiles, Vault: e.vault, Policy: testkit.PolicyEngine(t), Ledger: w, Recorder: e.rec, Client: client}
 	e.h.Refresh()
 	e.proxy = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		e.h.ServeHTTP(rw, r.WithContext(api.WithPrincipal(r.Context(), principal, api.Peer{PID: 4242})))

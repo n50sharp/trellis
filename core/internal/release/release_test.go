@@ -17,6 +17,7 @@ import (
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/testkit"
 )
 
 type fakeClock struct {
@@ -110,14 +111,7 @@ func buildSignedBundle(t *testing.T, dir, version string, files map[string]strin
 
 func readLedgerEvents(t *testing.T, w *ledger.Writer) []ledger.Event {
 	t.Helper()
-	evs, err := w.Read(1, 0)
-	if err != nil {
-		t.Fatalf("ledger.Read: %v", err)
-	}
-	if err := w.Verify(1); err != nil {
-		t.Fatalf("ledger.Verify: %v", err)
-	}
-	return evs
+	return testkit.ReadLedgerEvents(t, w)
 }
 
 func TestStageVerifyCopyRehashAndActivateProbationPromoteLKG(t *testing.T) {
@@ -221,7 +215,7 @@ func TestStageVerifyCopyRehashAndActivateProbationPromoteLKG(t *testing.T) {
 	}
 
 	// Verify ledger events: staged, activated, promoted_lkg.
-	evs := readLedgerEvents(t, w)
+	evs := testkit.ReadLedgerEvents(t, w)
 	if len(evs) != 3 {
 		t.Fatalf("got %d ledger events, want 3", len(evs))
 	}
@@ -312,7 +306,7 @@ func TestStageRejectsTamperedUnknownMissingAndDowngrade(t *testing.T) {
 	}
 
 	// No events should have been appended yet.
-	if evs := readLedgerEvents(t, w); len(evs) != 0 {
+	if evs := testkit.ReadLedgerEvents(t, w); len(evs) != 0 {
 		t.Fatalf("expected 0 ledger events after failed Stages, got %d", len(evs))
 	}
 
@@ -436,7 +430,7 @@ func TestActivateThenFailedRollsBackToLKGInOneCallAndQuarantines(t *testing.T) {
 		t.Fatalf("Stage v0.2.1 after quarantine: %v", err)
 	}
 
-	evs := readLedgerEvents(t, w)
+	evs := testkit.ReadLedgerEvents(t, w)
 	var sawRolledBack, sawQuarantined bool
 	for _, ev := range evs {
 		if ev.Kind == EventRolledBack {

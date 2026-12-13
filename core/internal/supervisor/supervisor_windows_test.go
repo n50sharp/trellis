@@ -23,7 +23,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/testkit"
 )
 
 func currentUsername(t *testing.T) string {
@@ -33,18 +33,6 @@ func currentUsername(t *testing.T) string {
 		t.Fatalf("user.Current: %v", err)
 	}
 	return u.Username
-}
-
-func readLedgerEvents(t *testing.T, w *ledger.Writer) []ledger.Event {
-	t.Helper()
-	evs, err := w.Read(1, 0)
-	if err != nil {
-		t.Fatalf("ledger.Read: %v", err)
-	}
-	if err := w.Verify(1); err != nil {
-		t.Fatalf("ledger.Verify: %v", err)
-	}
-	return evs
 }
 
 type syncBuffer struct {
@@ -192,7 +180,7 @@ func TestWindowsLaunchFixedEnvLookupWatchAndLedger(t *testing.T) {
 		t.Fatalf("Lookup(%d) = true after exit, want false", launch.PID)
 	}
 
-	evs := readLedgerEvents(t, w)
+	evs := testkit.ReadLedgerEvents(t, w)
 	if len(evs) != 2 {
 		t.Fatalf("ledger events = %d, want 2: %+v", len(evs), evs)
 	}
@@ -831,7 +819,7 @@ func TestWindowsKeeperRestart(t *testing.T) {
 		}
 	}
 
-	evs := readLedgerEvents(t, w)
+	evs := testkit.ReadLedgerEvents(t, w)
 	restarts := 0
 	for _, ev := range evs {
 		if ev.Kind == EventProcRestarted {

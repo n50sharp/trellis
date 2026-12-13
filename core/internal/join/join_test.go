@@ -15,22 +15,10 @@ import (
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/registry"
 	"trellis.dev/core/internal/tailnet"
+	"trellis.dev/core/internal/testkit"
 )
 
 var t0 = time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
-
-func engine(t *testing.T) *policy.Engine {
-	t.Helper()
-	b, err := policy.LoadBundleFromDir(filepath.Join("..", "..", "..", "policy"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, err := policy.NewEngine(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e
-}
 
 func deps(t *testing.T) Deps {
 	t.Helper()
@@ -40,7 +28,7 @@ func deps(t *testing.T) Deps {
 	}
 	t.Cleanup(func() { reg.Close() })
 	reg.Now = func() time.Time { return t0 }
-	return Deps{Registry: reg, Policy: engine(t), Now: func() time.Time { return t0 }}
+	return Deps{Registry: reg, Policy: testkit.PolicyEngine(t), Now: func() time.Time { return t0 }}
 }
 
 type node struct {
@@ -340,7 +328,7 @@ func TestInviteRacedByTwoJoins(t *testing.T) {
 
 // The join golden cases drive the same engine Evaluate uses; Evaluate maps permit/forbid/ask to approve/deny/quarantine.
 func TestJoinGoldenCases(t *testing.T) {
-	e := engine(t)
+	e := testkit.PolicyEngine(t)
 	files, _ := filepath.Glob(filepath.Join("..", "..", "..", "policy", "golden", "*join*.json"))
 	if len(files) < 4 {
 		t.Fatalf("join golden files: %v", files)

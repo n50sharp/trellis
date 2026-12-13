@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"trellis.dev/core/internal/testkit/sets"
 )
 
 type schemaErrorsFile struct {
@@ -25,26 +27,6 @@ type schemaErrorsFile struct {
 			Enum []string `json:"enum"`
 		} `json:"ErrorCode"`
 	} `json:"$defs"`
-}
-
-func diffSets(goItems, jsonItems []string) (missingInGo, extraInGo []string) {
-	goMap := make(map[string]struct{}, len(goItems))
-	for _, item := range goItems {
-		goMap[item] = struct{}{}
-	}
-	jsonMap := make(map[string]struct{}, len(jsonItems))
-	for _, item := range jsonItems {
-		jsonMap[item] = struct{}{}
-		if _, ok := goMap[item]; !ok {
-			missingInGo = append(missingInGo, item)
-		}
-	}
-	for _, item := range goItems {
-		if _, ok := jsonMap[item]; !ok {
-			extraInGo = append(extraInGo, item)
-		}
-	}
-	return missingInGo, extraInGo
 }
 
 func TestErrorsSchemaConformance(t *testing.T) {
@@ -127,11 +109,11 @@ func TestErrorsSchemaConformance(t *testing.T) {
 	for i, s := range orderedSpecs {
 		goCodes[i] = s.Code
 	}
-	if m, e := diffSets(goCodes, exportedConsts); len(m) > 0 || len(e) > 0 {
+	if m, e := sets.DiffSets(goCodes, exportedConsts); len(m) > 0 || len(e) > 0 {
 		t.Fatalf("orderedSpecs vs exported constants mismatch: missing=%v extra=%v", m, e)
 	}
 
-	missingInGo, extraInGo := diffSets(goCodes, jsonCodes)
+	missingInGo, extraInGo := sets.DiffSets(goCodes, jsonCodes)
 	if len(missingInGo) > 0 {
 		t.Errorf("codes in %s missing from Go errs: %v", schemaPath, missingInGo)
 	}
@@ -171,10 +153,10 @@ func TestErrorsSchemaConformance(t *testing.T) {
 	}
 
 	// Verify two-way diff detects divergence in either direction.
-	if m, _ := diffSets(goCodes[:len(goCodes)-1], jsonCodes); len(m) != 1 {
+	if m, _ := sets.DiffSets(goCodes[:len(goCodes)-1], jsonCodes); len(m) != 1 {
 		t.Errorf("diffSets failed to detect missing Go code: got %v", m)
 	}
-	if _, e := diffSets(append(append([]string{}, goCodes...), "E_EXTRA"), jsonCodes); len(e) != 1 {
+	if _, e := sets.DiffSets(append(append([]string{}, goCodes...), "E_EXTRA"), jsonCodes); len(e) != 1 {
 		t.Errorf("diffSets failed to detect extra Go code: got %v", e)
 	}
 }
