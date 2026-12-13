@@ -29,9 +29,19 @@ export interface VersionResolverOptions {
 
 const DEFAULT_LINUX_CORE_SOCKET = "/run/trellis/core/aux.sock";
 const DEFAULT_WINDOWS_CORE_PIPE = "\\\\.\\pipe\\trellis-core-aux";
-const DEFAULT_AUX_MANIFEST = path.resolve(
-  fileURLToPath(new URL("../../../../manifest.json", import.meta.url)),
-);
+const AUX_MANIFEST_CANDIDATES = [
+  "../../../../manifest.json",
+  "../../../../../manifest.json",
+] as const;
+
+/** Resolves the aux bundle manifest.json from either repo (packages/) or bundle (node_modules/@trellis/) layout. */
+export function defaultAuxManifestPath(baseUrl: string | URL = import.meta.url): string {
+  for (const rel of AUX_MANIFEST_CANDIDATES) {
+    const candidate = path.resolve(fileURLToPath(new URL(rel, baseUrl)));
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return path.resolve(fileURLToPath(new URL(AUX_MANIFEST_CANDIDATES[0], baseUrl)));
+}
 
 function normalizeVersion(raw: unknown): string {
   if (typeof raw !== "string") return "";
@@ -127,7 +137,7 @@ export async function resolveReleaseVersion(opts: VersionResolverOptions = {}): 
     };
   }
 
-  const manifestVer = readAuxManifestVersion(opts.manifestPath ?? DEFAULT_AUX_MANIFEST);
+  const manifestVer = readAuxManifestVersion(opts.manifestPath ?? defaultAuxManifestPath());
   if (manifestVer) {
     return {
       version: manifestVer,

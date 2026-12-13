@@ -5,9 +5,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { mountMissionRoutes } from "./routes.ts";
-import { resolveReleaseVersion } from "./version.ts";
+import { defaultAuxManifestPath, resolveReleaseVersion } from "./version.ts";
 
 const tmpDirs: string[] = [];
 const servers: http.Server[] = [];
@@ -126,4 +127,30 @@ test("GET /mission/api/version serves {version, build} on overlord routes", asyn
 
   const postRes = await fetch(`http://127.0.0.1:${port}/mission/api/version`, { method: "POST" });
   assert.equal(postRes.status, 405);
+});
+
+test("defaultAuxManifestPath resolves manifest.json from both packages/ and node_modules/@trellis/mission layouts", () => {
+  const repoRoot = makeTmpDir();
+  const repoVersionFile = path.join(repoRoot, "packages", "mission", "src", "web", "version.ts");
+  fs.mkdirSync(path.dirname(repoVersionFile), { recursive: true });
+  fs.writeFileSync(repoVersionFile, "");
+  const repoManifest = path.join(repoRoot, "manifest.json");
+  fs.writeFileSync(repoManifest, JSON.stringify({ v: 1, kind: "aux", version: "1.2.0" }));
+  assert.equal(defaultAuxManifestPath(pathToFileURL(repoVersionFile)), repoManifest);
+
+  const bundleRoot = makeTmpDir();
+  const bundleVersionFile = path.join(
+    bundleRoot,
+    "node_modules",
+    "@trellis",
+    "mission",
+    "src",
+    "web",
+    "version.js",
+  );
+  fs.mkdirSync(path.dirname(bundleVersionFile), { recursive: true });
+  fs.writeFileSync(bundleVersionFile, "");
+  const bundleManifest = path.join(bundleRoot, "manifest.json");
+  fs.writeFileSync(bundleManifest, JSON.stringify({ v: 1, kind: "aux", version: "1.2.0" }));
+  assert.equal(defaultAuxManifestPath(pathToFileURL(bundleVersionFile)), bundleManifest);
 });

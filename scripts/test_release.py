@@ -206,6 +206,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual([p for p in paths if p.startswith("packages/")], [])
         self.assertIn("node_modules/@trellis/aux-node/src/main.js", paths)
         self.assertIn("node_modules/@trellis/agent-runtime/src/main.js", paths)
+        # M8b (v1.2.0): version API resolves manifest.json from node_modules/@trellis/mission/src/web/version.js
+        mission_version = ex / "node_modules/@trellis/mission/src/web/version.js"
+        self.assertTrue(mission_version.is_file(), "stripped mission web/version.js missing from bundle")
+        self.assertTrue((mission_version.parent / "../../../../../manifest.json").resolve().is_file())
         self.assertEqual([p for p in paths if p.startswith("node_modules/@trellis/") and p.endswith(".ts")], [])
         self.assertEqual([p for p in paths if "/node_modules/@trellis/" in p], [], "nested @trellis copies")
         # starter skills sit where aux-node/src/skills_home.ts looks from node_modules/@trellis/aux-node/src
