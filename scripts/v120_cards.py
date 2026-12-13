@@ -993,6 +993,22 @@ CARDS += [
          "400 and capping every body is an owner decision listed in the design file: do not change it here.", TESTS1ST],
   test="http.test.ts: empty body, bad JSON (both modes), over the cap, error -> status; each module's existing route tests green",
   out="the route-table helper; coerce helpers (n21)."),
+ TNC(key="m8b", who="t3-claude", pts=2, wave=12, after=["m8", "b1"],
+  title="v1.2.0 M8b version API finds the aux manifest from node_modules/@trellis/mission (M8 broke it)",
+  owns=[MI + "web/version.ts", MI + "web/version.test.ts", "scripts/test_release.py", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item M8 (found on the Ryzen install of v1.2.0, 13 Dec). After M8 the aux bundle has no packages/ dir: mission lives at "
+         "node_modules/@trellis/mission/src/web/version.js. DEFAULT_AUX_MANIFEST in web/version.ts is new URL('../../../../manifest.json') "
+         "= <bundle>/ when mission sat under packages/, but = <bundle>/node_modules/ now. So GET /mission/api/version answered version \"\" "
+         "(source none), the install smoke failed, and the release-deploy waited for a version that never came. "
+         "Fix: try both places (../../../../manifest.json for the repo layout, ../../../../../../manifest.json for the bundle), first one that exists wins; "
+         "no other path in the packages needs this (checked: every other import.meta.url path goes to a sibling package, which still works).",
+         "Test first, failing before: version.test.ts resolves the manifest from a fake bundle tree laid out as node_modules/@trellis/mission/src/web "
+         "and from the packages/ tree; and scripts/test_release.py (or the nearest release test) asserts the built bundle contains manifest.json at the "
+         "place the resolver reaches from node_modules/@trellis/mission/src/web. " + TR("trail grep 'DEFAULT_AUX_MANIFEST' aux/packages/mission/src"),
+         TESTS1ST],
+  test="version.test.ts: manifest found from both layouts; release test: bundle manifest reachable from the stripped mission package",
+  out="the install itself: the release-deploy smoke on Ryzen is the proof."),
  TNC(key="n30", who="t3-agy", pts=3, wave=7, after=["t4", "n15"],
   title="v1.2.0 N30 mission pages: one page-kit (DOM builder, CSS loader, navigate) instead of ~37 private copies",
   owns=[MS + "page-kit.mjs", MS + "page-kit.test.mjs", MI + "ui/page_kit.static.test.ts", MS + "audit-tab.mjs", MS + "chat-cards.mjs",
