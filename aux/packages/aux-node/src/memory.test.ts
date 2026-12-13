@@ -2042,3 +2042,222 @@ test("v1.1.2 M11: GET /mission/api/memory/workflows returns candidate/kept/retir
   assert.equal(postRes.status, 405);
   assert.equal(postRes.headers.get("allow"), "GET");
 });
+
+// Pins for splitting memory.ts into modules: every bus method, memory.list and the page's six lists reply as before.
+
+test("every memory bus method replies as before (pinned)", async (t) => {
+  const { ledger, mem, homes, dir } = await openMem(t);
+  const owner = peerBus(mem, "overlord", { extensions: true });
+  const bg = peerBus(mem, "background", { extensions: true });
+  const got: string[] = [];
+  const called = new Set<string>();
+  const rec = async <R = Record<string, unknown>>(label: string, fn: () => unknown): Promise<R> => {
+    let out: unknown;
+    try {
+      out = await fn();
+      got.push(`${label} ${JSON.stringify(out)}`);
+    } catch (e) {
+      const err = e as { code?: string; message: string };
+      got.push(`${label} ${JSON.stringify({ error: err.code, message: err.message })}`);
+    }
+    await mem.sync(); // the next call sees this one's writes, however far its kick got
+    return out as R;
+  };
+  type Bus = ReturnType<typeof peerBus>;
+  const call = <R = Record<string, unknown>>(bus: Bus, method: string, params: unknown, note = ""): Promise<R> => {
+    called.add(method);
+    return rec<R>(`${bus === bg ? "bg " : ""}${method}${note}`, () => bus(method, params));
+  };
+  const A = { agent: "overlord" };
+  const manage = <R = Record<string, unknown>>(action: string, params: object = {}, note = "") => call<R>(owner, "memory.manage", { action, ...params }, ` ${action}${note}`);
+
+  // skills on disk: a learned one, a workflow one, an archived workflow one, one to retire and restore
+  const skillsDir = path.join(homes, "overlord", "skills");
+  const skill = (rel: string, name: string, extra: string, body: string) => {
+    fs.mkdirSync(path.join(skillsDir, rel), { recursive: true });
+    fs.writeFileSync(path.join(skillsDir, rel, "SKILL.md"), `---\nname: ${name}\ndescription: Do the ${name} job.\n${extra}---\n${body}\n`);
+  };
+  skill("deploy", "deploy", "", '```json trellis-learned\n{"steps": [{"a": 1}, {"a": 2}]}\n```');
+  skill("report", "report", "metadata:\n  created_by: workflow\n", "1. Write the report.");
+  skill(".archive/oldflow-20261201T000000Z", "oldflow", "metadata:\n  created_by: workflow\n", "1. Old steps.");
+  skill("tidy", "tidy", "", "1. Tidy up.");
+
+  // turns, items, a fact with two values, a lesson and a pair that disagrees
+  const first = turn(ledger, "overlord", "s1", "t1", "I deploy the site with pnpm");
+  turn(ledger, "overlord", "s1", "t2", "thanks, that works");
+  await mem.sync();
+  const say = async (text: string, extra: Record<string, unknown> = {}) => {
+    called.add("memory.remember");
+    const src = ledger.userMsg(text, { agent_id: "overlord", session_id: "s1" });
+    const r = await rec<{ item_id: string }>("memory.remember", () => owner("memory.remember", { text, session_id: "s1", source_event_ids: [src.event_id], ...extra }));
+    return { src, id: r.item_id };
+  };
+  const pnpm = await say("Owner deploys with pnpm.");
+  await say("Owner timezone is Europe/Paris.", { subject: "owner", kind: "timezone" });
+  await say("Owner timezone is Asia/Tokyo.", { subject: "owner", kind: "timezone" });
+  await say("Lesson: lowercase the CSV headers before upload.", { subject: "lesson", kind: "fp:1" });
+  const dark = await say("Owner wants the editor theme dark.");
+  const light = await say("Owner wants the editor theme light.");
+
+  await call(owner, "memory.recall", { query: "editor theme", sources: ["item"] });
+  await call(owner, "history.search", { query: "pnpm", limit: 3 });
+  await call(owner, "history.grep", { pattern: "thanks", kinds: ["user_msg"] });
+  await call(bg, "history.turn", { ...A, turn_id: "t1" });
+  await call(bg, "capsule.append", { ...A, events: [{ kind: "capsule_created", session_id: "s1", payload: { capsule_id: "c1", level: "segment", covers: [first[0]!.event_id, first[3]!.event_id], text: "Deployed the site." } }] });
+  await call(bg, "capsule.list", A);
+  await call(owner, "history.expand", { capsule_id: "c1", limit: 2 });
+  await call(bg, "outcome.update", { ...A, payload: { turn_id: "t1", session_id: "s1", agent_id: "overlord", owner_signal: "thanks", update: true } });
+  await call(bg, "notes.write", { ...A, action: "add", file: "memory", text: "Deploys run at night." });
+  await call(bg, "notes.write", { ...A, action: "add", file: "memory", text: "The server is effi01." });
+  await call(bg, "skill.in_use", { skill: "deploy" });
+
+  // skill runs: two good, then the same failure twice
+  for (const [i, result] of ["worked", "worked", "failed", "failed"].entries()) {
+    const fail = result === "failed" ? { failed_step: { index: 1, text: "run pnpm build" }, error_code: "E_TIMEOUT", error_text: "build timed out" } : {};
+    ledger.push({ kind: "skill_run", agent_id: "overlord", session_id: "s1", payload: { skill: "deploy", run_id: `run-${i + 1}`, result, via: "agent", agent_id: "overlord", ...fail } });
+  }
+  await mem.sync();
+  await call(owner, "skill.health", { action: "status", skill: "deploy" }, " status");
+  const facts = await call<{ facts: Array<{ first_bad_run: string }> }>(bg, "skill.health_facts", {});
+  await call(bg, "skill.health_review", { skill: "deploy", first_bad_run: facts.facts[0]?.first_bad_run ?? "run-3", cause: "the build got slow", action: "repair", why: "timed out twice", by: "rules" });
+  await call(bg, "skill.health_review", { skill: "deploy", first_bad_run: "run-0", cause: "x", action: "wait", by: "rules" }, " stale");
+  await call(owner, "skill.health", { action: "status", skill: "skill:deploy" }, " status reviewed");
+  await call(owner, "skill.health", { action: "try_again", skill: "deploy" }, " try_again");
+
+  // queued owner changes: refused without a background service, queued with one
+  await manage("forget", { ref: "skill:deploy" }, " skill, no service");
+  attachBackground({ db: () => mem.db, sync: () => mem.sync(), append: ledger.append as never });
+  const queued = await manage<{ job_id: string }>("forget", { ref: "skill:deploy" }, " skill");
+  await call(owner, "skill.health", { action: "retire", skill: "tidy" }, " retire");
+  ledger.push({ kind: "bg_job_run", agent_id: "background", session_id: null, payload: { job_id: queued.job_id, status: "done", changes: [`retired skill deploy (from ${pnpm.src.event_id})`] } });
+  await mem.sync();
+  await manage("undo", { ref: `change:${queued.job_id}` }, " change");
+  await call(bg, "memory.owner_change", { ...A, ref: "skill:tidy retire", job_id: "j1" }, " retire");
+  await usageSettled();
+  await call(bg, "memory.owner_change", { ...A, ref: "skill:tidy restore", job_id: "j2" }, " restore");
+  await usageSettled();
+
+  // the save check and the conflict it flags
+  await call(bg, "memory.agents", {});
+  await call(bg, "memory.save_check_facts", { ...A, item_id: light.id });
+  await call(bg, "memory.flag_conflict", { ...A, a: dark.id, b: light.id, why: "dark or light" });
+  await call(bg, "memory.set_fact", { ...A, item_id: pnpm.id, subject: "owner", kind: "package manager" });
+  await call(bg, "memory.set_importance", { ...A, item_id: pnpm.id, importance: 0.3 });
+  await manage("conflicts");
+  await rec("memory.list", () => mem.list({ agent: "overlord", include_source: true }));
+  await manage("keep", { ref: `item:${light.id}` });
+
+  // forget, edit, restore, undo: by ref and by the two direct methods
+  const listed = await manage<{ rows: MemoryRow[] }>("list");
+  const notes = listed.rows.filter((r) => r.ref.startsWith("note:"));
+  await manage("edit", { ref: notes[0]?.ref, text: "Deploys run at 02:00." }, " note");
+  await manage("forget", { ref: notes[1]?.ref }, " note");
+  await manage("history", { subject: "Owner", kind: "timezone" });
+  await manage("lessons", { days: 30 });
+  await manage("forget", { ref: `item:${pnpm.id}` }, " item");
+  await manage("restore", { ref: `item:${pnpm.id}` }, " item");
+  const edited = await manage<{ item_id: string }>("edit", { ref: `item:${light.id}`, text: "Owner wants the editor theme solarized." }, " item");
+  await manage("forget", { ref: `item:${edited.item_id}` }, " edited");
+  await manage("undo", { ref: `item:${edited.item_id}` }, " item");
+  const npm = await call<{ item_id: string }>(owner, "memory.edit", { item_id: (await say("Owner builds with npm.")).id, text: "Owner builds with bun." });
+  await call(owner, "memory.forget", { item_id: npm.item_id, reason: "obsolete" });
+
+  // errors
+  await call(owner, "memory.agents", {}, " not background");
+  await call(owner, "notes.write", { ...A, action: "add", file: "memory", text: "x" }, " not background");
+  await manage("explode");
+  await manage("forget", { ref: "nonsense" }, " bad ref");
+  await call(owner, "memory.edit", { item_id: "no-such-item", text: "x" }, " missing");
+
+  // the Memory page's lists
+  const view = mem.readView();
+  await rec("view.items", () => view.items({ agent: "overlord", include_closed: true }));
+  await rec("view.notes", () => view.notes({ agent: "overlord" }));
+  await rec("view.skills", () => view.skills({ agent: "overlord" }));
+  await rec("view.changes", () => view.changes({}));
+  await rec("view.lessons", () => view.lessons({}));
+  await rec("view.workflows", () => view.workflows({}));
+
+  // D3 last: a month later, so that items are stale
+  ledger.clock += 31 * 24 * 3_600_000;
+  await call(bg, "memory.sleep_input", { ...A, since: "2026-12-09T00:00:00.000Z" });
+
+  assert.deepEqual([...MEMORY_BUS_METHODS, ...MEMORY_BACKGROUND_METHODS].filter((m) => !called.has(m)), [], "every method is called");
+  const ids = new Map<string, string>();
+  const replies = got.map((line) =>
+    line.replaceAll(JSON.stringify(dir).slice(1, -1), "<dir>").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => ids.get(id) ?? ids.set(id, `<id${ids.size + 1}>`).get(id)!),
+  );
+  assert.deepStrictEqual(replies, PINNED_REPLIES);
+});
+
+test("memory.ts stays under 1000 lines", () => {
+  const source = fs.readFileSync(fileURLToPath(new URL("./memory.ts", import.meta.url)), "utf8");
+  const lines = source.split("\n").length - 1;
+  assert.ok(lines < 1000, `memory.ts has ${lines} lines`);
+});
+
+// Recorded from memory.ts before the split.
+const PINNED_REPLIES: string[] = [
+  'memory.remember {"item_id":"<id1>","event_id":"<id2>"}',
+  'memory.remember {"item_id":"<id3>","event_id":"<id4>"}',
+  'memory.remember {"item_id":"<id5>","event_id":"<id6>","closed":"<id3>"}',
+  'memory.remember {"item_id":"<id7>","event_id":"<id8>"}',
+  'memory.remember {"item_id":"<id9>","event_id":"<id10>"}',
+  'memory.remember {"item_id":"<id11>","event_id":"<id12>"}',
+  'memory.recall {"hits":[{"ref":"<id9>","text":"Owner wants the editor theme dark.","provider":"builtin","score":0.01639344262295082,"scope":"node","sensitivity":"internal","valid_from":"2026-12-09T10:00:18.000Z","source_event_ids":["<id13>"],"source":"item","importance":0.5},{"ref":"<id11>","text":"Owner wants the editor theme light.","provider":"builtin","score":0.016129032258064516,"scope":"node","sensitivity":"internal","valid_from":"2026-12-09T10:00:20.000Z","source_event_ids":["<id14>"],"source":"item","importance":0.5}]}',
+  'history.search {"groups":[{"session_id":"s1","origin":"human","hits":[{"event_id":"<id15>","seq":9,"kind":"user_msg","ts":"2026-12-09T10:00:09.000Z","snippet":"Owner deploys with pnpm."},{"event_id":"<id16>","seq":1,"kind":"user_msg","ts":"2026-12-09T10:00:01.000Z","snippet":"I deploy the site with pnpm"}]}]}',
+  'history.grep {"matches":[{"event_id":"<id17>","seq":5,"session_id":"s1","kind":"user_msg","ts":"2026-12-09T10:00:05.000Z","line":"thanks, that works"}]}',
+  'bg history.turn {"events":[{"seq":1,"event_id":"<id16>","node_id":"node-test","ts":"2026-12-09T10:00:01.000Z","agent_id":"overlord","session_id":"s1","turn_id":"t1","kind":"user_msg","principal":"agent:a1","sensitivity":"internal","payload":{"content":[{"type":"text","text":"I deploy the site with pnpm"}]},"payload_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","prev_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000001"},{"seq":2,"event_id":"<id18>","node_id":"node-test","ts":"2026-12-09T10:00:02.000Z","agent_id":"overlord","session_id":"s1","turn_id":"t1","kind":"tool_call","principal":"agent:a1","sensitivity":"internal","payload":{"tool_call_id":"c1","tool":"shell","args":{}},"payload_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","prev_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000002"},{"seq":3,"event_id":"<id19>","node_id":"node-test","ts":"2026-12-09T10:00:03.000Z","agent_id":"overlord","session_id":"s1","turn_id":"t1","kind":"assistant_msg","principal":"agent:a1","sensitivity":"internal","payload":{"content":[{"type":"text","text":"Done."}],"model":"m"},"payload_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","prev_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000003"},{"seq":4,"event_id":"<id20>","node_id":"node-test","ts":"2026-12-09T10:00:04.000Z","agent_id":"overlord","session_id":"s1","turn_id":"t1","kind":"turn_outcome","principal":"agent:a1","sensitivity":"internal","payload":{"turn_id":"t1","session_id":"s1","agent_id":"overlord","goal":"I deploy the site with pnpm","result":"done","steps":1,"tools_failed":0,"owner_signal":"none","ms":1},"payload_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","prev_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000004"}],"next_user_text":"thanks, that works"}',
+  'bg capsule.append {"event_ids":["<id21>"]}',
+  'bg capsule.list {"events":[{"seq":22,"event_id":"<id21>","node_id":"node-test","ts":"2026-12-09T10:00:22.000Z","agent_id":"overlord","session_id":"s1","turn_id":null,"kind":"capsule_created","principal":"agent:a1","sensitivity":"internal","payload":{"capsule_id":"c1","level":"segment","covers":["<id16>","<id20>"],"text":"Deployed the site.","by":"background"},"payload_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","prev_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000022"}]}',
+  'history.expand {"events":[{"seq":1,"event_id":"<id16>","node_id":"node-test","ts":"2026-12-09T10:00:01.000Z","agent_id":"overlord","session_id":"s1","turn_id":"t1","kind":"user_msg","principal":"agent:a1","sensitivity":"internal","payload":{"content":[{"type":"text","text":"I deploy the site with pnpm"}]},"payload_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","prev_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000001"},{"seq":2,"event_id":"<id18>","node_id":"node-test","ts":"2026-12-09T10:00:02.000Z","agent_id":"overlord","session_id":"s1","turn_id":"t1","kind":"tool_call","principal":"agent:a1","sensitivity":"internal","payload":{"tool_call_id":"c1","tool":"shell","args":{}},"payload_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","prev_hash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","hash":"sha256:0000000000000000000000000000000000000000000000000000000000000002"}]}',
+  'bg outcome.update {"event_id":"<id22>"}',
+  'bg notes.write {"text":"added an entry to MEMORY.md (21/6600 chars). The change shows in your prompt from the next session.","changed":true}',
+  'bg notes.write {"text":"added an entry to MEMORY.md (45/6600 chars). The change shows in your prompt from the next session.","changed":true}',
+  'bg skill.in_use {"in_use":false}',
+  'skill.health status {"text":"deploy: broken_after_working, 2 of 4 runs worked, last run 2026-12-09T10:00:29.000Z, on hold since 2026-12-09T10:00:29.000Z (it failed the same way twice); say \\"try again\\" to lift the hold","skill":"deploy","health":{"skill":"deploy","state":"broken_after_working","wobbly":0,"runs":4,"good_runs":2,"good_test_runs":0,"bad_runs":2,"last_run_at":"2026-12-09T10:00:29.000Z","last_good_run":"run-2","first_bad_run":"run-3","fails_in_row":2,"same_fail_in_row":2,"held_since":"2026-12-09T10:00:29.000Z","hold_fp":"5752c0236798","hold_lifted_at":null,"last_working_hash":null,"retired":0,"cause":null,"action":null,"why":null,"review_by":null,"review_for":null,"reviewed_at":null,"needs_attention":0,"updated_at":"2026-12-09T10:00:29.000Z"}}',
+  'bg skill.health_facts {"facts":[{"skill":"deploy","state":"broken_after_working","first_bad_run":"run-3","first_bad_at":"2026-12-09T10:00:28.000Z","last_good_at":"2026-12-09T10:00:27.000Z","first_run_at":"2026-12-09T10:00:26.000Z","changes":[{"kind":"nothing","text":"Nothing Kheira can see changed: the skill, app version, model and machine are the same; the page or the data probably changed."}],"edit":null,"older_version":false,"steps_total":2,"steps_missing":0,"machines_failing":[],"machines_working":[],"repaired":false,"failures":[{"count":2,"error_text":"build timed out","failed_step":1,"failed_step_text":"run pnpm build","first_at":"2026-12-09T10:00:28.000Z","last_at":"2026-12-09T10:00:29.000Z"}],"good_error":null,"bad_error":"build timed out","skill_head":"---\\nname: deploy\\ndescription: Do the deploy job.\\n---\\n```json trellis-learned\\n{\\"steps\\": [{\\"a\\": 1}, {\\"a\\": 2}]}\\n```\\n"}]}',
+  'bg skill.health_review {"event_id":"<id23>"}',
+  'bg skill.health_review stale {"stale":true}',
+  'skill.health status reviewed {"text":"deploy: broken_after_working, 2 of 4 runs worked, last run 2026-12-09T10:00:29.000Z, on hold since 2026-12-09T10:00:29.000Z (it failed the same way twice); say \\"try again\\" to lift the hold, cause: the build got slow","skill":"deploy","health":{"skill":"deploy","state":"broken_after_working","wobbly":0,"runs":4,"good_runs":2,"good_test_runs":0,"bad_runs":2,"last_run_at":"2026-12-09T10:00:29.000Z","last_good_run":"run-2","first_bad_run":"run-3","fails_in_row":2,"same_fail_in_row":2,"held_since":"2026-12-09T10:00:29.000Z","hold_fp":"5752c0236798","hold_lifted_at":null,"last_working_hash":null,"retired":0,"cause":"the build got slow","action":"repair","why":"timed out twice","review_by":"rules","review_for":"run-3","reviewed_at":"2026-12-09T10:00:30.000Z","needs_attention":0,"updated_at":"2026-12-09T10:00:30.000Z"}}',
+  'skill.health try_again {"text":"The hold on deploy is lifted: it will be tried once more.","skill":"deploy","event_id":"<id24>"}',
+  'memory.manage forget skill, no service {"error":"E_UNAVAILABLE","message":"Background work is not running on this machine, so nothing was changed. Try again later."}',
+  'memory.manage forget skill {"text":"I will do it as soon as deploy is not in use; you will see it under Changes made in the background (change:owner:<id25>).","job_id":"owner:<id25>","queued":true}',
+  'skill.health retire {"text":"I will do it as soon as tidy is not in use; you will see it under Changes made in the background (change:owner:<id26>).","job_id":"owner:<id26>","queued":true}',
+  'memory.manage undo change {"text":"I will do it as soon as deploy is not in use; you will see it under Changes made in the background (change:owner:<id27>).","job_id":"owner:<id27>","queued":true}',
+  'bg memory.owner_change retire {"status":"applied","line":"retired skill tidy (moved to the archive; files kept)"}',
+  'bg memory.owner_change restore {"status":"applied","line":"restored skill tidy from the archive"}',
+  'bg memory.agents {"agents":["overlord"]}',
+  'bg memory.save_check_facts {"item":{"item_id":"<id11>","text":"Owner wants the editor theme light.","open":true,"sensitivity":"internal"},"similar":[{"item_id":"<id9>","text":"Owner wants the editor theme dark.","open":true,"sensitivity":"internal","score":0.016129032258064516},{"item_id":"<id1>","text":"Owner deploys with pnpm.","open":true,"sensitivity":"internal","score":0.015873015873015872},{"item_id":"<id5>","text":"Owner timezone is Asia/Tokyo.","open":true,"sensitivity":"internal","subject":"owner","kind":"timezone","score":0.015625}]}',
+  'bg memory.flag_conflict {"flagged":true,"event_id":"<id28>"}',
+  'bg memory.set_fact {"set":true,"event_id":"<id29>"}',
+  'bg memory.set_importance {"set":true,"from":0.5,"event_id":"<id30>"}',
+  'memory.manage conflicts {"text":"item:<id9> and item:<id11> disagree (dark or light):\\n  item:<id9>: Owner wants the editor theme dark.\\n  item:<id11>: Owner wants the editor theme light.\\nBoth are still used. To settle one, say which to keep, for example: keep item:<id11>.","conflicts":[{"a":"item:<id9>","b":"item:<id11>","why":"dark or light","flagged_at":"2026-12-09T10:00:38.000Z"}]}',
+  'memory.list {"items":[{"item_id":"<id11>","scope":"node","sensitivity":"internal","text":"Owner wants the editor theme light.","importance":0.5,"valid_from":"2026-12-09T10:00:20.000Z","source_event_ids":["<id14>"],"provider":"builtin","agent_id":"overlord","source":{"event_id":"<id14>","head":"Owner wants the editor theme light.","kind":"user_msg","ts":"2026-12-09T10:00:20.000Z"}},{"item_id":"<id9>","scope":"node","sensitivity":"internal","text":"Owner wants the editor theme dark.","importance":0.5,"valid_from":"2026-12-09T10:00:18.000Z","source_event_ids":["<id13>"],"provider":"builtin","agent_id":"overlord","source":{"event_id":"<id13>","head":"Owner wants the editor theme dark.","kind":"user_msg","ts":"2026-12-09T10:00:18.000Z"}},{"item_id":"<id7>","scope":"node","sensitivity":"internal","text":"Lesson: lowercase the CSV headers before upload.","importance":0.5,"valid_from":"2026-12-09T10:00:16.000Z","source_event_ids":["<id31>"],"provider":"builtin","agent_id":"overlord","source":{"event_id":"<id31>","head":"Lesson: lowercase the CSV headers before upload.","kind":"user_msg","ts":"2026-12-09T10:00:16.000Z"}},{"item_id":"<id5>","scope":"node","sensitivity":"internal","text":"Owner timezone is Asia/Tokyo.","importance":0.5,"valid_from":"2026-12-09T10:00:13.000Z","source_event_ids":["<id32>"],"provider":"builtin","supersedes":"<id3>","agent_id":"overlord","source":{"event_id":"<id32>","head":"Owner timezone is Asia/Tokyo.","kind":"user_msg","ts":"2026-12-09T10:00:13.000Z"}},{"item_id":"<id1>","scope":"node","sensitivity":"internal","text":"Owner deploys with pnpm.","importance":0.3,"valid_from":"2026-12-09T10:00:09.000Z","source_event_ids":["<id15>"],"provider":"builtin","agent_id":"overlord","source":{"event_id":"<id15>","head":"Owner deploys with pnpm.","kind":"user_msg","ts":"2026-12-09T10:00:09.000Z"}}]}',
+  'memory.manage keep {"text":"Kept item:<id11>. No longer used: item:<id9>. The record of the chat it came from is kept.","kept":"item:<id11>","closed":["item:<id9>"]}',
+  'memory.manage list {"text":"item:<id11>: Owner wants the editor theme light.\\nitem:<id7>: Lesson: lowercase the CSV headers before upload.\\nitem:<id5>: Owner timezone is Asia/Tokyo.\\nitem:<id1>: Owner deploys with pnpm.\\nnote:overlord:memory:0:d7c78bd99205: Deploys run at night.\\nnote:overlord:memory:1:7d47d260d3b1: The server is effi01.\\nskill:deploy: Do the deploy job.\\nskill:report: Do the report job.\\nskill:tidy: Do the tidy job.\\nskill:oldflow (archived): Do the oldflow job.","rows":[{"ref":"item:<id11>","text":"Owner wants the editor theme light.","source":"overlord · you said on 2026-12-09: \\"Owner wants the editor theme light.\\"","agent":"overlord","state":"open","since":"2026-12-09T10:00:20.000Z","scope":"node"},{"ref":"item:<id7>","text":"Lesson: lowercase the CSV headers before upload.","source":"overlord · you said on 2026-12-09: \\"Lesson: lowercase the CSV headers before upload.\\"","agent":"overlord","state":"open","since":"2026-12-09T10:00:16.000Z","scope":"node"},{"ref":"item:<id5>","text":"Owner timezone is Asia/Tokyo.","source":"overlord · you said on 2026-12-09: \\"Owner timezone is Asia/Tokyo.\\"","agent":"overlord","state":"open","since":"2026-12-09T10:00:13.000Z","scope":"node","supersedes":"item:<id3>"},{"ref":"item:<id1>","text":"Owner deploys with pnpm.","source":"overlord · you said on 2026-12-09: \\"Owner deploys with pnpm.\\"","agent":"overlord","state":"open","since":"2026-12-09T10:00:09.000Z","scope":"node"},{"ref":"note:overlord:memory:0:d7c78bd99205","text":"Deploys run at night.","source":"overlord · notes, entry 1","agent":"overlord","file":"memory","state":"open"},{"ref":"note:overlord:memory:1:7d47d260d3b1","text":"The server is effi01.","source":"overlord · notes, entry 2","agent":"overlord","file":"memory","state":"open"},{"ref":"skill:deploy","text":"Do the deploy job.","source":"overlord · skill, last run 2026-12-09","agent":"overlord","state":"active","name":"deploy","health":"broken_after_working"},{"ref":"skill:report","text":"Do the report job.","source":"overlord · skill","agent":"overlord","state":"active","name":"report"},{"ref":"skill:tidy","text":"Do the tidy job.","source":"overlord · skill","agent":"overlord","state":"active","name":"tidy","health":"untested"},{"ref":"skill:oldflow","text":"Do the oldflow job.","source":"overlord · archived skill","agent":"overlord","state":"archived","name":"oldflow"}]}',
+  'memory.manage edit note {"text":"Changed the note: replaced an entry in MEMORY.md (45/6600 chars). The change shows in your prompt from the next session."}',
+  'memory.manage forget note {"text":"Removed the note: removed an entry from MEMORY.md (21/6600 chars). The change shows in your prompt from the next session."}',
+  'memory.manage history {"text":"item:<id3> owner timezone, 2026-12-09 to 2026-12-09: Owner timezone is Europe/Paris.\\nitem:<id5> owner timezone, 2026-12-09 to now: Owner timezone is Asia/Tokyo.","facts":[{"item_id":"<id3>","subject":"owner","kind":"timezone","valid_from":"2026-12-09T10:00:11.000Z","valid_to":"2026-12-09T10:00:13.000Z","text":"Owner timezone is Europe/Paris.","close_reason":"superseded by <id5>","ref":"item:<id3>"},{"item_id":"<id5>","subject":"owner","kind":"timezone","valid_from":"2026-12-09T10:00:13.000Z","valid_to":null,"text":"Owner timezone is Asia/Tokyo.","close_reason":null,"ref":"item:<id5>"}]}',
+  'memory.manage lessons {"text":"item:<id7> (used 0, helped 0, hurt 0): Lesson: lowercase the CSV headers before upload.","lessons":[{"item_id":"<id7>","agent_id":"overlord","scope":"node","text":"Lesson: lowercase the CSV headers before upload.","valid_from":"2026-12-09T10:00:16.000Z","used":0,"helped":0,"hurt":0,"last_used":null,"source_event_ids":["<id31>"],"ref":"item:<id7>"}]}',
+  'memory.manage forget item {"text":"Forgotten: item:<id1> is no longer used. The record of the chat it came from is kept.","item_id":"<id1>","event_id":"<id33>"}',
+  'memory.manage restore item {"text":"Restored as item:<id34>.","item_id":"<id34>","event_id":"<id35>"}',
+  'memory.manage edit item {"text":"Changed: item:<id11> is now item:<id36>.","item_id":"<id36>","event_id":"<id37>","closed":"<id11>"}',
+  'memory.manage forget edited {"text":"Forgotten: item:<id36> is no longer used. The record of the chat it came from is kept.","item_id":"<id36>","event_id":"<id38>"}',
+  'memory.manage undo item {"text":"Restored as item:<id39>.","item_id":"<id39>","event_id":"<id40>"}',
+  'memory.remember {"item_id":"<id41>","event_id":"<id42>"}',
+  'memory.edit {"item_id":"<id43>","event_id":"<id44>","closed":"<id41>"}',
+  'memory.forget {"item_id":"<id43>","event_id":"<id45>"}',
+  'memory.agents not background {"error":"E_FORBIDDEN","message":"memory.agents is for the background agent only"}',
+  'notes.write not background {"error":"E_FORBIDDEN","message":"notes.write is for the background agent only"}',
+  'memory.manage explode {"error":"E_BAD_REQUEST","message":"memory.manage: action must be list, lessons, history, conflicts, keep, forget, edit, restore or undo"}',
+  'memory.manage forget bad ref {"error":"E_BAD_REQUEST","message":"memory.manage: ref must be one from the list or the Memory page (item:..., note:..., skill:..., change:...)"}',
+  'memory.edit missing {"error":"E_NOT_FOUND","message":"memory.edit: item no-such-item not found"}',
+  'view.items [{"ref":"item:<id43>","text":"Owner builds with bun.","source":"overlord · you said on 2026-12-09: \\"Owner builds with npm.\\"","agent":"overlord","state":"closed","since":"2026-12-09T10:00:51.000Z","scope":"node","close_reason":"obsolete","supersedes":"item:<id41>"},{"ref":"item:<id41>","text":"Owner builds with npm.","source":"overlord · you said on 2026-12-09: \\"Owner builds with npm.\\"","agent":"overlord","state":"closed","since":"2026-12-09T10:00:50.000Z","scope":"node","close_reason":"superseded by <id43>"},{"ref":"item:<id39>","text":"Owner wants the editor theme solarized.","source":"overlord · you said on 2026-12-09: \\"Owner wants the editor theme light.\\"","agent":"overlord","state":"open","since":"2026-12-09T10:00:48.000Z","scope":"node"},{"ref":"item:<id36>","text":"Owner wants the editor theme solarized.","source":"overlord · you said on 2026-12-09: \\"Owner wants the editor theme light.\\"","agent":"overlord","state":"closed","since":"2026-12-09T10:00:45.000Z","scope":"node","close_reason":"forgotten by the owner","supersedes":"item:<id11>"},{"ref":"item:<id34>","text":"Owner deploys with pnpm.","source":"overlord · you said on 2026-12-09: \\"Owner deploys with pnpm.\\"","agent":"overlord","state":"open","since":"2026-12-09T10:00:44.000Z","scope":"node"},{"ref":"item:<id11>","text":"Owner wants the editor theme light.","source":"overlord · you said on 2026-12-09: \\"Owner wants the editor theme light.\\"","agent":"overlord","state":"closed","since":"2026-12-09T10:00:20.000Z","scope":"node","close_reason":"superseded by <id36>"},{"ref":"item:<id9>","text":"Owner wants the editor theme dark.","source":"overlord · you said on 2026-12-09: \\"Owner wants the editor theme dark.\\"","agent":"overlord","state":"closed","since":"2026-12-09T10:00:18.000Z","scope":"node","close_reason":"the owner kept item:<id11> instead"},{"ref":"item:<id7>","text":"Lesson: lowercase the CSV headers before upload.","source":"overlord · you said on 2026-12-09: \\"Lesson: lowercase the CSV headers before upload.\\"","agent":"overlord","state":"open","since":"2026-12-09T10:00:16.000Z","scope":"node"},{"ref":"item:<id5>","text":"Owner timezone is Asia/Tokyo.","source":"overlord · you said on 2026-12-09: \\"Owner timezone is Asia/Tokyo.\\"","agent":"overlord","state":"open","since":"2026-12-09T10:00:13.000Z","scope":"node","supersedes":"item:<id3>"},{"ref":"item:<id3>","text":"Owner timezone is Europe/Paris.","source":"overlord · you said on 2026-12-09: \\"Owner timezone is Europe/Paris.\\"","agent":"overlord","state":"closed","since":"2026-12-09T10:00:11.000Z","scope":"node","close_reason":"superseded by <id5>"},{"ref":"item:<id1>","text":"Owner deploys with pnpm.","source":"overlord · you said on 2026-12-09: \\"Owner deploys with pnpm.\\"","agent":"overlord","state":"closed","since":"2026-12-09T10:00:09.000Z","scope":"node","close_reason":"forgotten by the owner"}]',
+  'view.notes [{"ref":"note:overlord:memory:0:7a2f808d24ce","text":"Deploys run at 02:00.","source":"overlord · notes, entry 1","agent":"overlord","file":"memory","state":"open"}]',
+  'view.skills [{"ref":"skill:deploy","text":"Do the deploy job.","source":"overlord · skill, last run 2026-12-09","agent":"overlord","state":"active","name":"deploy","health":"broken_after_working"},{"ref":"skill:report","text":"Do the report job.","source":"overlord · skill","agent":"overlord","state":"active","name":"report"},{"ref":"skill:tidy","text":"Do the tidy job.","source":"overlord · skill","agent":"overlord","state":"active","name":"tidy","health":"untested"},{"ref":"skill:oldflow","text":"Do the oldflow job.","source":"overlord · archived skill","agent":"overlord","state":"archived","name":"oldflow"}]',
+  'view.changes [{"ref":"change:owner:<id27>","text":"waiting: undo owner:<id25>","source":"asked in chat by overlord on 2026-12-09","state":"waiting","since":"2026-12-09T10:00:35.000Z","agent":"overlord"},{"ref":"change:owner:<id26>","text":"waiting: skill:tidy retire","source":"asked in chat by overlord on 2026-12-09","state":"waiting","since":"2026-12-09T10:00:33.000Z","agent":"overlord"},{"ref":"change:owner:<id25>","text":"retired skill deploy (from <id15>)","source":"background work · owner_change · done on 2026-12-09","state":"done","since":"2026-12-09T10:00:34.000Z","agent":"overlord","from":[{"event_id":"<id15>","words":"Owner deploys with pnpm."}]}]',
+  'view.lessons [{"ref":"item:<id7>","text":"Lesson: lowercase the CSV headers before upload.","source":"overlord · task \\"thanks, that works\\" (ok)","agent":"overlord","state":"open","since":"2026-12-09T10:00:16.000Z","scope":"node","used":0,"helped":0,"hurt":0,"task":"thanks, that works","result":"ok"}]',
+  'view.workflows [{"ref":"skill:report","name":"report","text":"Do the report job.","source":"overlord · workflow skill","agent":"overlord","state":"active","workflow_status":"kept","used_ok":0,"keep_target":2,"failed_runs":0},{"ref":"skill:oldflow","name":"oldflow","text":"Do the oldflow job.","source":"overlord · retired workflow skill","agent":"overlord","state":"archived","workflow_status":"retired","used_ok":0,"keep_target":2,"failed_runs":0}]',
+  'bg memory.sleep_input {"since":"2026-12-09T00:00:00.000Z","until":"2027-01-09T10:00:54.000Z","turns":[{"event_id":"<id16>","session_id":"s1","ts":"2026-12-09T10:00:01.000Z","text":"I deploy the site with pnpm","reply":"Done.","sensitivity":"internal"},{"event_id":"<id17>","session_id":"s1","ts":"2026-12-09T10:00:05.000Z","text":"thanks, that works","reply":"Done.","sensitivity":"internal"},{"event_id":"<id15>","session_id":"s1","ts":"2026-12-09T10:00:09.000Z","text":"Owner deploys with pnpm.","reply":"","sensitivity":"internal"},{"event_id":"<id46>","session_id":"s1","ts":"2026-12-09T10:00:11.000Z","text":"Owner timezone is Europe/Paris.","reply":"","sensitivity":"internal"},{"event_id":"<id32>","session_id":"s1","ts":"2026-12-09T10:00:13.000Z","text":"Owner timezone is Asia/Tokyo.","reply":"","sensitivity":"internal"},{"event_id":"<id31>","session_id":"s1","ts":"2026-12-09T10:00:16.000Z","text":"Lesson: lowercase the CSV headers before upload.","reply":"","sensitivity":"internal"},{"event_id":"<id13>","session_id":"s1","ts":"2026-12-09T10:00:18.000Z","text":"Owner wants the editor theme dark.","reply":"","sensitivity":"internal"},{"event_id":"<id14>","session_id":"s1","ts":"2026-12-09T10:00:20.000Z","text":"Owner wants the editor theme light.","reply":"","sensitivity":"internal"},{"event_id":"<id47>","session_id":"s1","ts":"2026-12-09T10:00:50.000Z","text":"Owner builds with npm.","reply":"","sensitivity":"internal"}],"stale":[{"item_id":"<id5>","text":"Owner timezone is Asia/Tokyo.","importance":0.5,"last_used":"2026-12-09T10:00:14.000Z"},{"item_id":"<id7>","text":"Lesson: lowercase the CSV headers before upload.","importance":0.5,"last_used":"2026-12-09T10:00:17.000Z"},{"item_id":"<id34>","text":"Owner deploys with pnpm.","importance":0.5,"last_used":"2026-12-09T10:00:45.000Z"},{"item_id":"<id39>","text":"Owner wants the editor theme solarized.","importance":0.5,"last_used":"2026-12-09T10:00:49.000Z"}]}',
+];
