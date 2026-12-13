@@ -65,12 +65,23 @@ function req(sock: string, method: string, p: string, body?: unknown): Promise<{
   });
 }
 
-test("overlord canvas server serves /mission/ routes; canvas routes keep their rules", async () => {
+/** The canvas server with the mission routes mounted, on a unix socket in a temp dir. */
+async function bootMissions() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mhttp-"));
   const sock = path.join(dir, "canvas.sock");
   const canvas = await startCanvasServer({ core: bridge, socketPath: sock });
   const missions = (await startMissions({ core: null, missionsCore: new FakeCore(), pollMs: 60_000 })) as MissionsHandle;
   mountMissionHttp(canvas, missions);
+  const close = async () => {
+    await missions.close();
+    await canvas.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  };
+  return { sock, close };
+}
+
+test("overlord canvas server serves /mission/ routes; canvas routes keep their rules", async () => {
+  const { sock, close } = await bootMissions();
   try {
     const created = await req(sock, "POST", "/mission/api/missions", { text: "watch the river" });
     assert.equal(created.status, 201, created.text);
@@ -86,8 +97,29 @@ test("overlord canvas server serves /mission/ routes; canvas routes keep their r
     assert.equal((await req(sock, "GET", "/canvas/")).status, 200);
     assert.equal((await req(sock, "POST", "/api/panes")).status, 405);
   } finally {
-    await missions.close();
-    await canvas.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    await close();
+  }
+});
+
+// T198 entry test: POST /mission/api/missions with the spec 015 fields, through startMissions and the canvas server.
+
+test("POST /mission/api/missions stores sub_objectives, roles and systems -> apps", async () => {
+  const { sock, close } = await bootMissions();
+  try {
+    const roles = [{ name: "Clerk", does: "enters invoices" }];
+    const created = await req(sock, "POST", "/mission/api/missions", {
+      text: "close the month",
+      fields: { sub_objectives: ["collect", "file"], roles, systems: ["https://ledger.example.test", "Ledger Pro"] },
+    });
+    assert.equal(created.status, 201, created.text);
+    const list = JSON.parse((await req(sock, "GET", "/mission/api/missions")).text) as { missions: Array<Record<string, unknown>> };
+    const m = list.missions[0]!;
+    assert.deepEqual(m.sub_objectives, ["collect", "file"]);
+    assert.deepEqual(m.roles, roles);
+    const apps = m.apps as unknown[];
+    assert.equal(apps[0], "https://ledger.example.test");
+    assert.equal((apps[1] as { source: string }).source, "desktop");
+  } finally {
+    await close();
   }
 });

@@ -2,14 +2,69 @@
 // Real frames: JPEGs of a real page rendered in headless Chrome at 1280x800 (browser-ext/test/fixtures, q60 = the live
 // screencast quality), a real http server and a real WebSocket as the extension; no network beyond loopback.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import fs, { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { createBrowserExt } from "./browser_ext.ts";
+import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
+import type { WsConn } from "../../mission/src/browserext/ws.ts";
+import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
+import { fakeCore as makeFakePaneCore } from "../../pane/src/controller/fake.ts";
+import { SerialPublisher } from "../../pane/src/live/publish.ts";
+import { createBrowserExt, edgeNotRunningText, nodeBrowserExt, setNodeBrowserExt, setPaneOpenGuard, startRealBrowser, wrapExtAct, type ExtActCall } from "./browser_ext.ts";
 import { capturePane, SHOT_MAX_CHARS } from "./fleet_panes.ts";
+import { LivePaneController, withDesktopPanes } from "./panes.ts";
+import { createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
+import { wireMinionPages } from "./wire_ui_minion.ts";
+
+// ---- shared rig: a loopback server for the wiring, and the add-on's side of it ----
+type Ext = ReturnType<typeof createBrowserExt>;
+const quietCore = { call: async () => [{ event_id: "e1" }] as never };
+const okPublisher = { publish: async () => ({}) } as never;
+const JPEG_B64 = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
+const GEV_TAB = { title: "God's Eye View", url: "http://127.0.0.1:42003/" };
+
+async function serve(ext: Ext) {
+  const server = http.createServer((req, res) => { void ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
+  server.on("upgrade", (req, socket, head) => { if (!ext.http.upgrade(req, socket, head)) socket.destroy(); });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { base, async stop() { server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())); } };
+}
+
+/** Takes a ticket from the page server and pairs with it; the add-on's session token. */
+async function pairToken(base: string): Promise<string> {
+  const post = async (p: string, body?: unknown) => (await fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
+  const t = await post("/mission/api/browser/ticket");
+  return (await post("/mission/api/browser/pair", { ticket: t.ticket })).session_token;
+}
+
+const addonSocket = (base: string, token: string): WebSocket => new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${token}`]);
+const wsOpen = (ws: WebSocket): Promise<void> => new Promise((res, rej) => { ws.onopen = () => res(); ws.onerror = () => rej(new Error("ws failed")); });
+
+/** A served wiring with a paired add-on whose socket is open. */
+async function pairedAddon(ext: Ext) {
+  const { base, stop } = await serve(ext);
+  const ws = addonSocket(base, await pairToken(base));
+  await wsOpen(ws);
+  return { ext, ws, async close() { ws.close(); ext.service.close(); await stop(); } };
+}
+
+/** hello and tab 7 from the add-on, then waits until the tab is listed; its pane id. */
+async function attachTab(ext: Ext, ws: WebSocket, o: { caps?: string[]; ext_version?: string; browser?: string; tab?: { title: string; url: string } } = {}): Promise<string> {
+  ws.send(JSON.stringify({ type: "hello", ext_version: o.ext_version ?? "0.1.0", browser: o.browser ?? "Chrome 140", caps: o.caps ?? [] }));
+  ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: 7, ...(o.tab ?? GEV_TAB) } }));
+  for (let i = 0; i < 100 && ext.service.list().length === 0; i++) await new Promise((x) => setTimeout(x, 10));
+  return ext.service.list()[0]!.pane_id;
+}
+
+const until = async (cond: () => boolean, ms: number): Promise<boolean> => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (cond()) return true; await new Promise((x) => setTimeout(x, 10)); }
+  return cond();
+};
 
 const fx = (q: number): Buffer => readFileSync(new URL(`../../browser-ext/test/fixtures/page-1280x800-q${q}.jpg`, import.meta.url));
 const b64len = (b: Uint8Array): number => Buffer.from(b).toString("base64").length;
@@ -18,27 +73,15 @@ async function rig(requestTimeoutMs = 2000) {
   const published: Array<{ kind: string; bytes: number }> = [];
   const publisher = { publish: async (h: { kind: string }, body: Uint8Array) => (published.push({ kind: h.kind, bytes: body.length }), {}) };
   const ext = createBrowserExt({ nodeId: () => "ryzen", core: { call: async () => [{ event_id: "e1" }] as never }, publisher: publisher as never, requestTimeoutMs });
-  const server = http.createServer((req, res) => {
-    void ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } });
-  });
-  server.on("upgrade", (req, socket, head) => { if (!ext.http.upgrade(req, socket, head)) socket.destroy(); });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = async (path: string, body?: unknown) => (await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
-  const t = await post("/mission/api/browser/ticket");
-  const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
-  const ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
-  await new Promise<void>((res, rej) => { ws.onopen = () => res(); ws.onerror = () => rej(new Error("ws failed")); });
+  const addon = await pairedAddon(ext);
+  const { ws } = addon;
   return {
     ext, ws, published,
     asked: [] as number[],
     async attach(caps: string[] = ["shot"]) {
-      ws.send(JSON.stringify({ type: "hello", ext_version: "0.1.0", browser: "Chrome 140", caps }));
-      ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: 7, title: "Web browser - Wikipedia", url: "https://en.wikipedia.org/wiki/Web_browser" } }));
-      for (let i = 0; i < 100 && ext.service.list().length === 0; i++) await new Promise((x) => setTimeout(x, 10));
-      return ext.service.list()[0]!.pane_id;
+      return attachTab(ext, ws, { caps, tab: { title: "Web browser - Wikipedia", url: "https://en.wikipedia.org/wiki/Web_browser" } });
     },
-    async close() { ws.close(); ext.service.close(); server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())); },
+    close: addon.close,
   };
 }
 
@@ -116,8 +159,6 @@ test("D36: an extension that says it can shot but does not answer in time: error
 });
 
 // ---- R99a (v0.11.4): openTab on the node: the machine's real browser is started through the desktop launcher ----
-import { nodeBrowserExt, setNodeBrowserExt, startRealBrowser } from "./browser_ext.ts";
-
 const uiaErr = (code: string, message: string) => Object.assign(new Error(message), { name: "UiaError", code });
 
 test("R99a: startRealBrowser tries Microsoft Edge, then Google Chrome; a started browser with a slow window counts", async () => {
@@ -160,18 +201,12 @@ test("R99a: wiring.openTab starts the browser through the desktop, waits for the
     desktop: () => ({ launch: async (n: string) => { launched.push(n); setTimeout(() => connect(), 30); return {}; } }),
     openTabWaitMs: 3000,
   });
-  const server = http.createServer((req, res) => { void ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
-  server.on("upgrade", (req, socket, head) => { if (!ext.http.upgrade(req, socket, head)) socket.destroy(); });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = async (path: string, body?: unknown) => (await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
+  const { base, stop } = await serve(ext);
   const opened: string[] = [];
   let ws: WebSocket | undefined;
   const connect = (): void => {
     void (async () => {
-      const t = await post("/mission/api/browser/ticket");
-      const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
-      ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+      ws = addonSocket(base, await pairToken(base));
       ws.onopen = () => ws!.send(JSON.stringify({ type: "hello", ext_version: "0.11.4", browser: "Chrome 140", caps: ["open_tab"] }));
       ws.onmessage = (e) => {
         const m = JSON.parse(String(e.data));
@@ -197,8 +232,7 @@ test("R99a: wiring.openTab starts the browser through the desktop, waits for the
     setNodeBrowserExt(null);
     ws?.close();
     ext.service.close();
-    server.closeAllConnections();
-    await new Promise<void>((r) => server.close(() => r()));
+    await stop();
   }
 });
 
@@ -260,14 +294,8 @@ test("R103: agent pane_open with real_browser true and a paired add-on that does
 
 test("R103 (D104: paired default is now the real tab): agent pane_open with a paired, connected add-on opens the real browser tab; real_browser false opens Kheira's own browser", async () => {
   const r = agentRig();
-  const server = http.createServer((req, res) => { void r.ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
-  server.on("upgrade", (req, socket, head) => { if (!r.ext.http.upgrade(req, socket, head)) socket.destroy(); });
-  await new Promise<void>((x) => server.listen(0, "127.0.0.1", x));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = async (path: string, body?: unknown) => (await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
-  const t = await post("/mission/api/browser/ticket");
-  const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
-  const ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+  const { base, stop } = await serve(r.ext);
+  const ws = addonSocket(base, await pairToken(base));
   const asked: string[] = [];
   ws.onopen = () => ws.send(JSON.stringify({ type: "hello", ext_version: "0.11.4", browser: "Chrome 140", caps: ["open_tab"] }));
   ws.onmessage = (e) => {
@@ -298,8 +326,7 @@ test("R103 (D104: paired default is now the real tab): agent pane_open with a pa
   } finally {
     ws.close();
     r.ext.service.close();
-    server.closeAllConnections();
-    await new Promise<void>((x) => server.close(() => x()));
+    await stop();
   }
 });
 
@@ -400,18 +427,12 @@ test("D67: wiring.openTab on Windows with no add-on: the browser is started on t
     launchEnv: { ...WIN, exists: (p: string) => p === EDGE_EXE },
     openTabWaitMs: 3000,
   } as never);
-  const server = http.createServer((req, res) => { void ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
-  server.on("upgrade", (req, socket, head) => { if (!ext.http.upgrade(req, socket, head)) socket.destroy(); });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = async (p: string, body?: unknown) => (await fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
+  const { base, stop } = await serve(ext);
   const asked: string[] = [];
   let ws: WebSocket | undefined;
   const connect = (): void => {
     void (async () => {
-      const t = await post("/mission/api/browser/ticket");
-      const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
-      ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+      ws = addonSocket(base, await pairToken(base));
       ws.onopen = () => ws!.send(JSON.stringify({ type: "hello", ext_version: "0.11.5", browser: "Edge", caps: ["open_tab", "attach_tab"] }));
       ws.onmessage = (e) => {
         const m = JSON.parse(String(e.data));
@@ -432,8 +453,7 @@ test("D67: wiring.openTab on Windows with no add-on: the browser is started on t
   } finally {
     ws?.close();
     ext.service.close();
-    server.closeAllConnections();
-    await new Promise<void>((r) => server.close(() => r()));
+    await stop();
   }
 });
 
@@ -496,19 +516,15 @@ test("D64: a state folder that cannot be written does not stop pairing (reported
 // ---- R107 (Kheira v1.0.1): attachApp asks the add-on to attach the app window opened since the launch ----
 async function appExtRig(o: { caps: string[]; reply?: (m: any) => { tab?: Record<string, unknown>; error?: { code: string; message: string } } }) {
   const ext = createBrowserExt({ nodeId: () => "minion", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => { throw new Error("attachApp must not start a browser"); }, requestTimeoutMs: 2000, openTabWaitMs: 400 });
-  const server = http.createServer((req, res) => { void ext.http.handle(req, res).then((done) => { if (!done) { res.writeHead(404); res.end(); } }); });
-  server.on("upgrade", (req, socket, head) => { if (!ext.http.upgrade(req, socket, head)) socket.destroy(); });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = async (p: string, body?: unknown) => (await fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
+  const { base, stop } = await serve(ext);
   const asked: Array<{ type: string; url: string }> = [];
   const detachAsked: number[] = [];
   let ws: WebSocket | undefined;
   return {
     ext, asked, detachAsked,
-    async pair() { return (await post("/mission/api/browser/pair", { ticket: (await post("/mission/api/browser/ticket")).ticket })).session_token as string; },
+    pair: () => pairToken(base),
     async connect(token: string) {
-      ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${token}`]);
+      ws = addonSocket(base, token);
       ws.onopen = () => ws!.send(JSON.stringify({ type: "hello", ext_version: "1.0.1", browser: "Edge", caps: o.caps }));
       ws.onmessage = (e) => {
         const m = JSON.parse(String(e.data));
@@ -521,7 +537,7 @@ async function appExtRig(o: { caps: string[]; reply?: (m: any) => { tab?: Record
       };
       await new Promise((x) => setTimeout(x, 120));
     },
-    async close() { ws?.close(); ext.service.close(); server.closeAllConnections(); await new Promise<void>((r) => server.close(() => r())); },
+    async close() { ws?.close(); ext.service.close(); await stop(); },
   };
 }
 
@@ -600,4 +616,1042 @@ test("R107: attachApp when the add-on finds no app window passes its answer on (
     await r.connect(await r.pair());
     await assert.rejects(r.ext.attachApp({ since: Date.now(), waitMs: 500 }), /no app window/);
   } finally { await r.close(); }
+});
+
+// ---- D103 (Kheira v1.0.4): a big add-on screen picture is shrunk, so the overlord still gets it ----
+// The node's last resort for a picture that still arrives too big: ask the add-on for a small one-off picture and send THAT to the core.
+const CORE_MAX = 480 * 1024;
+const SMALL_B64 = Buffer.alloc(20 * 1024, 5).toString("base64");
+
+async function bigFrameRig(opts: { caps: string[]; shotReply?: (quality: number) => { jpeg_b64: string; w: number; h: number } | "fail" }) {
+  const calls: Array<{ kind: string; w?: number; bytes: number }> = [];
+  const tapped: Array<{ w: number; bytes: number }> = [];
+  const shotsAsked: number[] = [];
+  const tap = (h: { kind: string; w?: number }, body: Uint8Array): void => { if (h.kind === "live.frame") tapped.push({ w: h.w ?? 0, bytes: body.length }); };
+  const publisher = {
+    tap,
+    publish: async (h: { kind: string; w?: number }, body: Uint8Array) => {
+      tap(h, body);
+      if (h.kind === "live.frame") calls.push({ kind: h.kind, ...(h.w !== undefined ? { w: h.w } : {}), bytes: body.length });
+      return { dropped: false };
+    },
+  };
+  let skew = 0;
+  const ext = createBrowserExt({
+    now: () => Date.now() + skew,
+    nodeId: () => "n-1",
+    core: { call: async () => [{ event_id: "e1" }] as never },
+    publisher: publisher as never,
+  });
+  const { ws, close } = await pairedAddon(ext);
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(String(ev.data)) as { type: string; req_id?: string; quality?: number };
+    if (m.type !== "shot") return;
+    shotsAsked.push(m.quality ?? 0);
+    const r = opts.shotReply?.(m.quality ?? 0) ?? "fail";
+    ws.send(JSON.stringify(r === "fail"
+      ? { type: "shot_result", req_id: m.req_id, ok: false, error: { code: "E_INTERNAL", message: "no picture" } }
+      : { type: "shot_result", req_id: m.req_id, ok: true, result: r }));
+  };
+  await attachTab(ext, ws, { caps: opts.caps, ext_version: "1.0.4", browser: "Edge" });
+  // one picture; the service's clock moves 600 ms first (it lets one picture of a tab through per 500 ms); waits until the page has it
+  const frame = async (w: number, b64: string): Promise<void> => {
+    skew += 600;
+    ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: b64, w, h: 80 }));
+    await until(() => tapped.some((t) => t.w === w), 3000);
+  };
+  return { calls, tapped, shotsAsked, frame, until, close };
+}
+
+test("D103: a 1.2 MB add-on picture that still arrives too big is re-asked small and PUBLISHED under 480 KiB: the overlord picture updates", async () => {
+  const big = Buffer.alloc(1_200_000, 7).toString("base64");
+  const r = await bigFrameRig({ caps: ["shot"], shotReply: () => ({ jpeg_b64: SMALL_B64, w: 1252, h: 846 }) });
+  try {
+    await r.frame(100, SMALL_B64);
+    r.frame(200, big);
+    assert.ok(await r.until(() => r.calls.some((c) => c.w === 1252), 3000), `core got ${JSON.stringify(r.calls)}`);
+    assert.ok(r.shotsAsked.length >= 1, "the add-on was asked for a small picture");
+    assert.ok(r.calls.every((c) => c.bytes <= CORE_MAX), "nothing over 480 KiB went to the core");
+    assert.ok(r.tapped.some((t) => t.w === 1252), "the page shows it too");
+    assert.ok(!r.tapped.some((t) => t.bytes > CORE_MAX), "the big original is not shown (the small one replaces it)");
+  } finally { await r.close(); }
+});
+
+test("D103: small pictures are unchanged: sent as they are, no extra ask of the add-on", async () => {
+  const r = await bigFrameRig({ caps: ["shot"], shotReply: () => ({ jpeg_b64: SMALL_B64, w: 1, h: 1 }) });
+  try {
+    await r.frame(11, SMALL_B64); await r.frame(12, SMALL_B64);
+    assert.ok(await r.until(() => r.calls.length >= 2, 3000));
+    assert.deepEqual(r.calls.map((c) => c.w), [11, 12]);
+    assert.deepEqual(r.calls.map((c) => c.bytes), [20 * 1024, 20 * 1024]);
+    assert.deepEqual(r.shotsAsked, []);
+  } finally { await r.close(); }
+});
+
+test("D103: if the add-on cannot give a small picture either, the page still gets the big one (and nothing over the cap goes to the core)", async () => {
+  const big = Buffer.alloc(1_200_000, 7).toString("base64");
+  const r = await bigFrameRig({ caps: ["shot"], shotReply: () => "fail" });
+  try {
+    await r.frame(300, big);
+    assert.ok(await r.until(() => r.tapped.some((t) => t.w === 300), 3000), "the page got the picture");
+    assert.ok(r.calls.every((c) => c.bytes <= CORE_MAX));
+  } finally { await r.close(); }
+});
+
+test("D103: an older add-on (no shot in its hello) cannot be asked: the big picture stays on the page, as in D98", async () => {
+  const big = Buffer.alloc(1_200_000, 7).toString("base64");
+  const r = await bigFrameRig({ caps: [] });
+  try {
+    await r.frame(400, big);
+    assert.ok(await r.until(() => r.tapped.some((t) => t.w === 400), 3000));
+    assert.deepEqual(r.calls, []);
+    assert.deepEqual(r.shotsAsked, []);
+  } finally { await r.close(); }
+});
+
+// ---- D104 (Kheira v1.0.4, B9): "open <url>" while the add-on is paired opens a NEW tab through it, never moves an attached tab ----
+// Real wiring and BrowserExtService; only the add-on's socket is a fake that answers like the add-on.
+const OWNER_URL = "https://owner.example/inbox";
+
+function fakeSocketRig(caps: string[], o: { openAnswer?: "ok" | "error"; offline?: boolean } = {}) {
+  const launched: Array<{ name: string; args?: string[] }> = [];
+  // offline: paired, but the add-on's socket never connects; Windows with Edge present, so the browser starts ON the address (D67)
+  const offlineOpts = o.offline
+    ? { desktop: () => ({ launch: async (name: string, opts?: { args?: string[] }) => (launched.push({ name, ...(opts?.args ? { args: opts.args } : {}) }), {}) }) as never, launchEnv: { platform: "win32", env: { ProgramFiles: "C:\\Program Files" }, exists: () => true } }
+    : { desktop: () => null };
+  const ext = createBrowserExt({ nodeId: () => "effibit01", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, ...offlineOpts, requestTimeoutMs: 1500, openTabWaitMs: 100, agentOpenWaitMs: 100 });
+  const { ticket } = ext.service.issueTicket();
+  const { session_token } = ext.service.pair(ticket);
+  const sent: Array<Record<string, unknown>> = [];
+  let onMsg: (text: string) => void = () => {};
+  let closed = false;
+  const ws: WsConn = {
+    send(text: string) {
+      if (closed) return false;
+      const m = JSON.parse(text) as Record<string, unknown>;
+      sent.push(m);
+      setImmediate(() => {
+        if (m["type"] === "open_tab") {
+          if (o.openAnswer === "error") return onMsg(JSON.stringify({ type: "open_tab_result", req_id: m["req_id"], ok: false, error: { code: "E_INTERNAL", message: "the browser did not open the tab" } }));
+          const tab = { tab_id: 88, title: "Example Domain", url: String(m["url"]) };
+          onMsg(JSON.stringify({ type: "tab_attached", tab }));
+          onMsg(JSON.stringify({ type: "open_tab_result", req_id: m["req_id"], ok: true, tab }));
+        } else if (m["type"] === "snapshot") {
+          onMsg(JSON.stringify({ type: "snapshot_result", req_id: m["req_id"], ok: true, result: { text: "Page: Example Domain\n[e1] link More information", url: "https://example.org/", title: "Example Domain" } }));
+        }
+      });
+      return true;
+    },
+    close() {
+      closed = true;
+    },
+    get closed() {
+      return closed;
+    },
+    onMessage(fn) {
+      onMsg = fn;
+    },
+    onClose() {},
+  };
+  if (o.offline) return { ext, sent, opened: [] as Array<Record<string, unknown>>, launched, panes: ext.panes<any>({ open: async () => ({}), list: () => [] } as never), close: () => ext.service.close() };
+  ext.service.connect(session_token, ws);
+  onMsg(JSON.stringify({ type: "hello", ext_version: "1.0.4", browser: "Edge 140", caps }));
+  onMsg(JSON.stringify({ type: "tab_attached", tab: { tab_id: 7, title: "Inbox", url: OWNER_URL } }));
+  const opened: Array<Record<string, unknown>> = [];
+  const base = { open: async (p: Record<string, unknown>) => (opened.push(p), { pane: { pane_id: "p-1", app: "example.org", url: String(p["url"]), lease: { state: "agent", holder: "ag" } } }), list: () => [] };
+  return { ext, sent, opened, launched, panes: ext.panes<any>(base as never), close: () => ext.service.close() };
+}
+
+test("D104 (B9): open <url> while paired opens ONE new tab through the add-on and attaches it; the owner's attached tab keeps its address", async () => {
+  const r = fakeSocketRig(["open_tab", "shot"]);
+  try {
+    const before = r.ext.service.list().map((p) => p.pane_id);
+    assert.equal(before.length, 1);
+    const out = await r.panes.open({ agentId: "ag", url: "https://example.org/" });
+    const asked = r.sent.filter((m) => m["type"] === "open_tab");
+    assert.equal(asked.length, 1, "the add-on was asked to open one tab");
+    assert.equal(asked[0]!["url"], "https://example.org/");
+    assert.equal(r.opened.length, 0, "no hidden Trellis pane instead");
+    assert.match(out.pane.pane_id, /^x-88-/);
+    const listed = r.panes.list("ag").map((p: { pane_id: string }) => p.pane_id);
+    assert.ok(listed.includes(out.pane.pane_id), "the new tab is listed");
+    assert.equal(r.ext.service.list().length, 2, "exactly one new tab");
+    const owner = r.ext.service.list().find((p) => p.pane_id === before[0])!;
+    assert.equal(owner.url, OWNER_URL, "the owner's attached tab was not navigated away");
+    assert.equal(r.sent.filter((m) => m["type"] === "act").length, 0, "nothing was done on any tab");
+  } finally {
+    r.close();
+  }
+});
+
+test("D104 (B9): real_browser false still means Kheira's own browser", async () => {
+  const r = fakeSocketRig(["open_tab"]);
+  try {
+    const out = await r.panes.open({ agentId: "ag", url: "https://example.org/", real_browser: false });
+    assert.equal(r.sent.filter((m) => m["type"] === "open_tab").length, 0);
+    assert.equal(r.opened.length, 1);
+    assert.equal(out.pane.pane_id, "p-1");
+    assert.equal(r.opened[0]!["real_browser"], undefined, "the marker is not handed on");
+  } finally {
+    r.close();
+  }
+});
+
+test("D104 (B9): an add-on that cannot open tabs -> a plain refusal that says nothing was opened (no pane, no success)", async () => {
+  const r = fakeSocketRig(["shot"]); // an older add-on: no open_tab in its hello
+  try {
+    await assert.rejects(
+      r.panes.open({ agentId: "ag", url: "https://example.org/" }),
+      (e: Error) => /could not open|cannot open|nothing was opened/i.test(e.message) && /add-on/i.test(e.message) && !/\bdone\b/i.test(e.message),
+    );
+    assert.equal(r.opened.length, 0, "no Trellis pane was opened in its place");
+    assert.equal(r.ext.service.list().length, 1, "no new tab");
+  } finally {
+    r.close();
+  }
+});
+
+test("D104 (B9): an add-on that answers the open with an error -> refusal in plain words, nothing listed", async () => {
+  const r = fakeSocketRig(["open_tab"], { openAnswer: "error" });
+  try {
+    await assert.rejects(r.panes.open({ agentId: "ag", url: "https://example.org/" }), /nothing was opened/i);
+    assert.equal(r.opened.length, 0);
+    assert.equal(r.ext.service.list().length, 1);
+  } finally {
+    r.close();
+  }
+});
+
+test("D104 (B9): a page that is not a web address is not an add-on job (goes to the pane controller as before)", async () => {
+  const r = fakeSocketRig(["open_tab"]);
+  try {
+    await r.panes.open({ agentId: "ag", url: "about:blank" });
+    assert.equal(r.sent.filter((m) => m["type"] === "open_tab").length, 0);
+    assert.equal(r.opened.length, 1);
+  } finally {
+    r.close();
+  }
+});
+
+test("D104 (B9): the open the pane.open RPC sends (canvas as stamp.in_canvas) still opens a new Edge tab and shows it in that slot", async () => {
+  for (const [slot, want] of [["main", "main"], ["second", "second"]] as const) {
+    const r = fakeSocketRig(["open_tab", "shot"]);
+    try {
+      // exactly what aux/packages/aux-node/src/panes.ts pane.open hands the controller
+      const out = await r.panes.open({ agentId: "ag", sessionId: "s1", url: "https://example.org/", stamp: { in_canvas: slot } });
+      assert.equal(r.sent.filter((m) => m["type"] === "open_tab").length, 1, "the add-on was asked to open one tab");
+      assert.equal(r.opened.length, 0, "no Trellis pane instead");
+      assert.match(out.pane.pane_id, /^x-88-/);
+      assert.equal(out.pane.in_canvas, want);
+      assert.equal(r.ext.service.list().find((p) => p.pane_id === out.pane.pane_id)?.in_canvas, want, "the tab is really in that canvas slot");
+    } finally {
+      r.close();
+    }
+  }
+});
+
+test("D104 (B9): an open that carries another caller's stamp (not just a canvas slot) is not the agent's page open", async () => {
+  const r = fakeSocketRig(["open_tab"]);
+  try {
+    await r.panes.open({ agentId: "ag", url: "https://example.org/", stamp: { source: "mission_task", in_canvas: "main" } });
+    assert.equal(r.sent.filter((m) => m["type"] === "open_tab").length, 0);
+    assert.equal(r.opened.length, 1);
+  } finally {
+    r.close();
+  }
+});
+
+test("D104 (B9): Edge started on the address but the add-on never connected -> says the page IS open and Kheira cannot use it; never 'nothing was opened'", async () => {
+  const r = fakeSocketRig(["open_tab"], { offline: true });
+  try {
+    await assert.rejects(
+      r.panes.open({ agentId: "ag", url: "https://example.org/" }),
+      (e: Error) => /Edge is not running on .+: open Edge and the app tab, then ask again/.test(e.message) && !/nothing was opened|no page to show|\bdone\b/i.test(e.message),
+    );
+    assert.equal(r.launched.length, 1, "Edge was started once, on the address");
+    assert.deepEqual(r.launched[0]!.args, ["https://example.org/"]);
+  } finally {
+    r.close();
+  }
+});
+
+// ---- D78 (Kheira v1.0.3): the pane proxy refuses an exploring agent's pane_open and wraps an attached tab's pane_act ----
+// The explore guard also hears the page text the agent reads.
+const plainExt = () => createBrowserExt({ nodeId: () => "minion", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => null });
+
+test("D78: the pane-open guard refuses an agent's pane_open (also trellisOnly) before base.open; null removes it", async () => {
+  const ext = plainExt();
+  const opened: unknown[] = [];
+  const base = { open: async (p: unknown) => (opened.push(p), { pane: { pane_id: "p-1" } }) };
+  const panes = ext.panes(base) as typeof base;
+  try {
+    setPaneOpenGuard((a) => (a === "a" ? "no" : undefined));
+    await assert.rejects(panes.open({ agentId: "a", url: "http://x" }), (e: { code?: string; message?: string }) => e.code === "E_FORBIDDEN" && e.message === "no");
+    await assert.rejects(panes.open({ agentId: "a", url: "http://x", trellisOnly: true }), (e: { code?: string }) => e.code === "E_FORBIDDEN");
+    assert.equal(opened.length, 0);
+    await panes.open({ agentId: "b", url: "http://x" });
+    assert.equal(opened.length, 1);
+    setPaneOpenGuard(null);
+    await panes.open({ agentId: "a", url: "http://x" });
+    assert.equal(opened.length, 2);
+  } finally {
+    setPaneOpenGuard(null);
+    ext.service.close();
+  }
+});
+
+test("D78: wrapExtAct wraps an attached tab's pane_act until disposed", async () => {
+  const ext = plainExt();
+  const panes = ext.panes(null) as { act(paneId: string, agentId: string, request: Record<string, unknown>, opts?: unknown): Promise<any> };
+  const calls: ExtActCall[] = [];
+  const off = wrapExtAct("x-1-abcdef", async (c) => {
+    calls.push(c);
+    return { ok: false, step: 0, kind: "click", summary: "refused by wrap", error: { code: "E_EXPLORE_REFUSED", message: "x" } };
+  });
+  try {
+    const out = await panes.act("x-1-abcdef", "agent", { kind: "click", ref: "e1" });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.paneId, "x-1-abcdef");
+    assert.equal(calls[0]!.agentId, "agent");
+    assert.deepEqual(calls[0]!.request, { kind: "click", ref: "e1" });
+    assert.equal(typeof calls[0]!.run, "function");
+    assert.equal(out.summary, "refused by wrap");
+    assert.equal(out.error.code, "E_EXPLORE_REFUSED");
+  } finally {
+    off();
+  }
+  // after the disposer: no wrap; the act goes to the (missing) tab and fails as before
+  await assert.rejects(panes.act("x-1-abcdef", "agent", { kind: "click", ref: "e1" }));
+  assert.equal(calls.length, 1);
+  ext.service.close();
+});
+
+test("D78: the snapshot tap hears the page text of an attached tab's pane_snapshot", async () => {
+  const ext = plainExt();
+  const { ws, close } = await pairedAddon(ext);
+  ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.type === "snapshot") ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: '[e1] link "Machines"', url: "http://127.0.0.1:42003/", title: "God's Eye View" } }));
+  };
+  let off: (() => void) | undefined;
+  try {
+    const paneId = await attachTab(ext, ws);
+    const heard: Array<[string, string]> = [];
+    off = wrapExtAct(paneId, async (c) => c.run(), (text, url) => heard.push([text, url]));
+    const panes = ext.panes(null) as { snapshot(paneId: string, agentId: string, opts?: unknown): Promise<{ text: string; url: string }> };
+    const snap = await panes.snapshot(paneId, "agent");
+    assert.match(snap.text, /Machines/);
+    assert.deepEqual(heard, [['[e1] link "Machines"', "http://127.0.0.1:42003/"]]);
+  } finally {
+    off?.();
+    await close();
+  }
+});
+
+// ---- D80 D83 D86 (Kheira v1.0.4): opening a page never loops (D80); a failing add-on call ends the step plainly (D83); ----
+// the link to the core logs one line when it goes down and one when it is back, never one per failed frame (D86).
+type OpenFn = (p: Record<string, unknown>) => Promise<unknown>;
+
+test("D80: wire_learn's guard (ctl.open = guarded(rawOpen)) set on the merged pane object opens exactly one pane and never recurses", async () => {
+  const ext = createBrowserExt({ nodeId: () => "minion", core: quietCore, publisher: okPublisher, desktop: () => null });
+  let opened = 0;
+  const base = { open: async () => (opened++, { pane: { pane_id: `p-${opened}` } }), list: () => [] };
+  // the same stack panes.ts builds for the node: extension proxy, then mission scope, then the desktop list
+  const ctl = withDesktopPanes(scopePanesToMission(ext.panes(base), { missionOfAgent: () => undefined, isExtId: () => false }), { known: () => [] } as never) as unknown as { open: OpenFn };
+  try {
+    const rawOpen = ctl.open;
+    let guarded = 0;
+    ctl.open = async function guardedOpen(params) {
+      guarded++;
+      return rawOpen.call(ctl, params);
+    };
+    const r = (await ctl.open({ agentId: "a", url: "https://example.com/" })) as { pane: { pane_id: string } };
+    assert.equal(r.pane.pane_id, "p-1");
+    assert.equal(opened, 1, "the real opener ran once");
+    assert.equal(guarded, 1, "the guard ran once");
+    // taking the guard off puts the plain open back
+    delete (ctl as { open?: unknown }).open;
+    await ctl.open({ agentId: "a", url: "https://example.com/" });
+    assert.equal(opened, 2);
+    assert.equal(guarded, 1);
+  } finally {
+    ext.service.close();
+  }
+});
+
+test("D80: even if something puts a function that calls the proxy's open straight on the base, one open opens one pane", async () => {
+  const ext = createBrowserExt({ nodeId: () => "minion", core: quietCore, publisher: okPublisher, desktop: () => null });
+  let opened = 0;
+  const base: { open: OpenFn; list: () => unknown[] } = { open: async () => (opened++, { pane: { pane_id: `p-${opened}` } }), list: () => [] };
+  const panes = ext.panes(base);
+  try {
+    const mine = (panes as unknown as { open: OpenFn }).open;
+    base.open = async (p) => mine(p); // the old bug: the base's open points back at the proxy's open
+    await panes.open({ agentId: "a", url: "https://example.com/" });
+    assert.equal(opened, 1, "the opener the base had when it was wrapped ran once; the loop is cut");
+  } catch (err) {
+    assert.fail(`must not loop or throw: ${String(err)}`);
+  } finally {
+    ext.service.close();
+  }
+});
+
+test("D80: wrapping the pane object twice still opens one pane", async () => {
+  const ext = createBrowserExt({ nodeId: () => "minion", core: quietCore, publisher: okPublisher, desktop: () => null });
+  let opened = 0;
+  const base = { open: async () => (opened++, { pane: { pane_id: `p-${opened}` } }), list: () => [] };
+  try {
+    const twice = ext.panes(ext.panes(base));
+    await twice.open({ agentId: "a", url: "https://example.com/" });
+    assert.equal(opened, 1);
+  } finally {
+    ext.service.close();
+  }
+});
+
+test("D80: pane_open of a real browser with the add-on paired but gone falls back to the Trellis pane within 10 s", async () => {
+  const ext = createBrowserExt({
+    nodeId: () => "minion",
+    core: quietCore,
+    publisher: okPublisher,
+    desktop: () => ({ launch: async () => ({}) }),
+    openTabWaitMs: 60_000, // the owner's Open app may wait long; the agent's open must not
+    requestTimeoutMs: 1000,
+  });
+  ext.service.pair(ext.service.issueTicket().ticket);
+  assert.equal(ext.paired(), true);
+  let opened = 0;
+  const base = { open: async () => (opened++, { pane: { pane_id: "p-1" }, snapshot: "[e1] link Home" }), list: () => [] };
+  const panes = ext.panes(base);
+  try {
+    const t0 = Date.now();
+    const r = (await panes.open({ agentId: "a", url: "https://example.com/", real_browser: true })) as { snapshot?: string };
+    assert.ok(Date.now() - t0 < 10_000, `took ${Date.now() - t0} ms`);
+    assert.equal(opened, 1);
+    assert.match(r.snapshot ?? "", /Home/);
+  } finally {
+    ext.service.close();
+  }
+});
+
+test("D80: pane_open with no add-on at all returns at once (also through a doubled wrap)", async () => {
+  const ext = createBrowserExt({ nodeId: () => "minion", core: quietCore, publisher: okPublisher, desktop: () => null });
+  let opened = 0;
+  const base = { open: async () => (opened++, { pane: { pane_id: "p-1" } }), list: () => [] };
+  try {
+    const t0 = Date.now();
+    await ext.panes(ext.panes(base)).open({ agentId: "a", url: "https://example.com/", real_browser: true });
+    assert.ok(Date.now() - t0 < 10_000);
+    assert.equal(opened, 1);
+  } finally {
+    ext.service.close();
+  }
+});
+
+// ---- D83: an add-on that closes in the middle of a call ----
+async function addonRig(over: Partial<Parameters<typeof createBrowserExt>[0]> = {}) {
+  const ext = createBrowserExt({ nodeId: () => "minion", core: quietCore, publisher: okPublisher, desktop: () => null, requestTimeoutMs: 3000, ...over });
+  const addon = await pairedAddon(ext);
+  return { ...addon, paneId: await attachTab(ext, addon.ws) };
+}
+
+test("D83: an add-on that closes in the middle of an act: the act ends at once with a plain error, never a raw socket message", async () => {
+  const r = await addonRig();
+  try {
+    r.ws.onmessage = (e) => {
+      if (JSON.parse(String(e.data)).type === "act") r.ws.close();
+    };
+    const panes = r.ext.panes(null) as { act(p: string, a: string, q: Record<string, unknown>): Promise<{ ok: boolean; error?: { message: string } }> };
+    const t0 = Date.now();
+    const out = await panes.act(r.paneId, "agent", { kind: "click", ref: "e1" });
+    assert.ok(Date.now() - t0 < 2500, `ended in ${Date.now() - t0} ms, well inside the 3 s timeout`);
+    assert.equal(out.ok, false);
+    assert.ok(out.error && !/EPIPE|ECONNRESET/.test(out.error.message), out.error?.message);
+    assert.match(out.error!.message, /browser|tab|detached/i);
+  } finally {
+    await r.close();
+  }
+});
+
+test("D83: an add-on that never answers: the act ends with a plain timeout inside the request timeout", async () => {
+  const r = await addonRig({ requestTimeoutMs: 400 });
+  try {
+    const panes = r.ext.panes(null) as { act(p: string, a: string, q: Record<string, unknown>): Promise<{ ok: boolean; error?: { code: string; message: string } }> };
+    const t0 = Date.now();
+    const out = await panes.act(r.paneId, "agent", { kind: "click", ref: "e1" });
+    assert.ok(Date.now() - t0 < 2000);
+    assert.equal(out.ok, false);
+    assert.equal(out.error?.code, "timeout");
+  } finally {
+    await r.close();
+  }
+});
+
+test("D83: a core that never answers the act's ledger row does not hold the act: it still returns, inside the ledger timeout", async () => {
+  const r = await addonRig({ core: { call: () => new Promise(() => {}) } as never, ledgerTimeoutMs: 300 });
+  try {
+    r.ws.onmessage = (e) => {
+      const m = JSON.parse(String(e.data));
+      if (m.type === "act") r.ws.send(JSON.stringify({ type: "act_result", req_id: m.req_id, ok: true, result: "clicked" }));
+    };
+    const panes = r.ext.panes(null) as { act(p: string, a: string, q: Record<string, unknown>): Promise<{ ok: boolean }> };
+    const t0 = Date.now();
+    const out = await panes.act(r.paneId, "agent", { kind: "click", ref: "e1" });
+    assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+    assert.equal(out.ok, true);
+  } finally {
+    await r.close();
+  }
+});
+
+// ---- D86: the link to the core logs once when it goes down and once when it is back ----
+test("D86: 30 failed frames and nav/action items log one line (link down), and the first good one logs one line (link back)", async () => {
+  const lines: string[] = [];
+  let down = true;
+  let calls = 0;
+  const publisher = {
+    publish: async () => {
+      calls++;
+      if (down) throw Object.assign(new Error("read EPIPE"), { code: "EPIPE" });
+      return {};
+    },
+  };
+  // D98: the service lets one picture of a tab through per 500 ms of its clock, and the link is down after 3 failures in a row
+  let skew = 0;
+  const r = await addonRig({ publisher: publisher as never, linkProbeMs: 50, now: () => Date.now() + skew, onError: (e: unknown) => { const m = e instanceof Error ? e.message : String(e); if (m.startsWith("browser extension:")) lines.push(m); } });
+  try {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
+    for (let i = 0; i < 30; i++) {
+      skew += 600;
+      r.ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: jpeg, w: 100, h: 100 }));
+      await new Promise((x) => setTimeout(x, 10));
+    }
+    for (let i = 0; i < 100 && calls < 3; i++) await new Promise((x) => setTimeout(x, 10));
+    await new Promise((x) => setTimeout(x, 100));
+    const downLines = lines.filter((l) => /link/i.test(l));
+    assert.equal(downLines.length, 1, lines.join(" | "));
+    assert.ok(!lines.some((l) => /frame: read EPIPE/.test(l) && !/link to Kheira/.test(l)), "no line per frame (the one link line may name the part that failed)");
+    assert.ok(!/EPIPE/.test(downLines[0]!) || /link/i.test(downLines[0]!));
+    down = false;
+    await new Promise((x) => setTimeout(x, 60)); // past the probe wait
+    skew += 600;
+    r.ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: jpeg, w: 100, h: 100 }));
+    for (let i = 0; i < 100 && !lines.some((l) => /back/i.test(l)); i++) await new Promise((x) => setTimeout(x, 10));
+    assert.equal(lines.filter((l) => /back/i.test(l)).length, 1, lines.join(" | "));
+    skew += 600;
+    r.ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: jpeg, w: 100, h: 100 }));
+    await new Promise((x) => setTimeout(x, 100));
+    assert.equal(lines.filter((l) => /back/i.test(l)).length, 1, "back is said once");
+    assert.equal(lines.length, 2, lines.join(" | "));
+  } finally {
+    await r.close();
+  }
+});
+
+// ---- D88: panes.close detaches an attached add-on tab via releasePane and forwards non-ext panes to base ----
+test("D88: panes.close releases an attached browser_ext tab (sends detach_tab and drops it) and forwards non-ext ids to base.close", async () => {
+  const r = await addonRig();
+  try {
+    const sent: Array<{ type?: string; tab_id?: unknown }> = [];
+    r.ws.onmessage = (e) => {
+      sent.push(JSON.parse(String(e.data)));
+    };
+    const baseClosed: Array<{ paneId: string; reason?: string }> = [];
+    const base = {
+      list: () => [],
+      close: async (paneId: string, reason?: string) => {
+        baseClosed.push({ paneId, reason });
+      },
+    };
+    const panes = r.ext.panes(base) as {
+      list(): unknown[];
+      close(paneId: string, reason?: string): Promise<void>;
+    };
+    assert.equal(panes.list().length, 1);
+
+    await panes.close(r.paneId, "owner_close");
+    assert.equal(panes.list().length, 0, "attached tab is dropped from panes.list()");
+    assert.equal(r.ext.service.list().length, 0, "attached tab is dropped from BrowserExtService");
+    assert.equal(baseClosed.length, 0, "base.close is not called for ext id");
+    for (let i = 0; i < 50 && !sent.some((m) => m.type === "detach_tab"); i++) {
+      await new Promise((x) => setTimeout(x, 10));
+    }
+    assert.ok(sent.some((m) => m.type === "detach_tab" && m.tab_id === 7), `expected detach_tab for tab 7, got ${JSON.stringify(sent)}`);
+
+    await panes.close("p-cdp-1", "owner_close");
+    assert.deepEqual(baseClosed, [{ paneId: "p-cdp-1", reason: "owner_close" }]);
+  } finally {
+    await r.close();
+  }
+});
+
+// ---- D98 (Kheira v1.0.4): one lost picture is not a link drop (3 in a row are); a picture over the core's cap, or ----
+// one the core answered with a 4xx, never counts.
+interface Core {
+  calls: Array<{ kind: string; w?: number; bytes: number }>;
+  /** return an error to fail this publish (call number n, 1-based), nothing to accept it */
+  fail: (n: number, kind: string, bytes: number) => Error | undefined;
+}
+
+async function linkRig(core: Partial<Core>, opts: { linkProbeMs?: number } = {}) {
+  const lines: string[] = [];
+  const calls: Core["calls"] = [];
+  const tapped: number[] = [];
+  let n = 0;
+  const tap = (h: { kind: string; w?: number }): void => { if (h.kind === "live.frame") tapped.push(h.w ?? 0); };
+  const publisher = {
+    tap,
+    publish: async (h: { kind: string; w?: number }, body: Uint8Array) => {
+      tap(h); // the real SerialPublisher shows every message to its tap (the page's canvas) right before it goes to the core
+      calls.push({ kind: h.kind, ...(h.w !== undefined ? { w: h.w } : {}), bytes: body.length });
+      const e = core.fail?.(++n, h.kind, body.length);
+      if (e) throw e;
+      return { dropped: false };
+    },
+  };
+  let skew = 0; // the service's clock: it lets one picture of a tab through per 500 ms, so the test moves its clock, not the wall clock
+  const ext = createBrowserExt({
+    now: () => Date.now() + skew,
+    nodeId: () => "n-1",
+    core: { call: async () => [{ event_id: "e1" }] as never },
+    publisher: publisher as never,
+    onError: (e: unknown) => lines.push(e instanceof Error ? e.message : String(e)),
+    ...opts,
+  });
+  const { ws, close } = await pairedAddon(ext);
+  await attachTab(ext, ws, { browser: "Edge" });
+  // one picture, then wait until it has been shown to the page (every picture ends at the tap, from the core's publish or locally)
+  const frame = async (w: number, b64 = JPEG_B64): Promise<void> => {
+    skew += 600;
+    const before = tapped.length;
+    ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: b64, w, h: 80 }));
+    await until(() => tapped.length > before, 2000);
+  };
+  return {
+    lines, calls, tapped, frame, until,
+    downLines: () => lines.filter((l) => l.includes("is down")),
+    backLines: () => lines.filter((l) => l.includes("is back")),
+    close,
+  };
+}
+
+const epipe = (): Error => Object.assign(new Error("read EPIPE"), { code: "EPIPE" });
+
+test("D98: a steady tab streams a long run (30 simulated minutes of pictures) while the core drops single pictures: no link drop, every picture reaches the page", async () => {
+  // 3000 pictures = 30 minutes at one picture per 600 ms; the core closes every 7th connection (a single lost picture, like effibit01's)
+  const r = await linkRig({ fail: (n, kind) => (kind === "live.frame" && n % 7 === 0 ? epipe() : undefined) });
+  try {
+    const N = 3000;
+    for (let i = 1; i <= N; i++) {
+      await r.frame(i);
+    }
+    assert.ok(await r.until(() => r.calls.length >= N / 2, 15000), `core got ${r.calls.length}`);
+    await new Promise((x) => setTimeout(x, 100));
+    assert.deepEqual(r.downLines(), [], "no 'link is down' line");
+    assert.deepEqual(r.backLines(), [], "no 'link is back' line");
+    assert.ok(r.tapped.includes(N), "the page got the newest picture");
+  } finally { await r.close(); }
+});
+
+test("D98: a picture over the core's 512 KiB cap never goes to the core (the core would answer early and close mid-body = EPIPE) and is no link drop; the page still gets it", async () => {
+  const CAP = 512 * 1024;
+  const big = Buffer.alloc(CAP + 4096, 7).toString("base64");
+  const r = await linkRig({ fail: (_n, _k, bytes) => (bytes > CAP ? epipe() : undefined) });
+  try {
+    await r.frame(1); await r.frame(2, big); await r.frame(3);
+    assert.ok(await r.until(() => r.tapped.includes(2) && r.tapped.includes(3), 3000), `page got ${r.tapped}`);
+    await new Promise((x) => setTimeout(x, 150));
+    assert.ok(r.calls.every((c) => c.bytes <= CAP), "nothing over the cap was sent to the core");
+    assert.deepEqual(r.downLines(), []);
+  } finally { await r.close(); }
+});
+
+test("D98: a core that ANSWERS with a 4xx is an answer, not a dead link", async () => {
+  const r = await linkRig({ fail: () => Object.assign(new Error("live.publish failed (400): body read failed"), { code: "E_UNAVAILABLE" }) });
+  try {
+    for (let i = 1; i <= 12; i++) { await r.frame(i); }
+    assert.ok(await r.until(() => r.calls.length >= 6, 3000));
+    assert.deepEqual(r.downLines(), []);
+  } finally { await r.close(); }
+});
+
+test("D98: a REAL drop (every publish fails) still says 'down' once, the page keeps its pictures, and 'back' once when the core answers again", async () => {
+  let dead = true;
+  const r = await linkRig({ fail: () => (dead ? epipe() : undefined) }, { linkProbeMs: 40 });
+  try {
+    for (let i = 1; i <= 30; i++) { await r.frame(i); }
+    assert.ok(await r.until(() => r.downLines().length === 1, 3000), `lines: ${r.lines.join(" | ")}`);
+    assert.match(r.downLines()[0]!, /the link to Kheira on this machine is down/);
+    assert.ok(r.tapped.includes(30), "the page still gets the pictures while the link is down");
+    dead = false;
+    for (let i = 31; i <= 60; i++) { await r.frame(i); }
+    assert.ok(await r.until(() => r.backLines().length === 1, 3000), `lines: ${r.lines.join(" | ")}`);
+    await new Promise((x) => setTimeout(x, 100));
+    assert.equal(r.downLines().length, 1);
+    assert.equal(r.backLines().length, 1);
+  } finally { await r.close(); }
+});
+
+// ---- R113j: a navigate the tab did not follow fails; the link down/back lines say Kheira, never Trellis ----
+async function inboxRig(opts: {
+  requestTimeoutMs?: number;
+  linkProbeMs?: number;
+  failPublish?: () => Error | undefined;
+  onError?: (e: unknown) => void;
+} = {}) {
+  let skew = 0;
+  const publisher = {
+    tap: () => {},
+    publish: async () => {
+      const err = opts.failPublish?.();
+      if (err) throw err;
+      return { dropped: false };
+    },
+  };
+  const ext = createBrowserExt({
+    now: () => Date.now() + skew,
+    nodeId: () => "ryzen",
+    core: { call: async () => [{ event_id: "e1" }] as never },
+    publisher: publisher as never,
+    desktop: () => null,
+    requestTimeoutMs: opts.requestTimeoutMs ?? 250,
+    ...(opts.linkProbeMs !== undefined ? { linkProbeMs: opts.linkProbeMs } : {}),
+    ...(opts.onError ? { onError: opts.onError } : {}),
+  });
+  const { ws, close } = await pairedAddon(ext);
+  const paneId = await attachTab(ext, ws, { tab: { title: "Inbox", url: "https://mail.example.com/inbox" } });
+  return {
+    ext,
+    ws,
+    paneId,
+    advanceClock(ms: number) {
+      skew += ms;
+    },
+    close,
+  };
+}
+
+test("R113j A: ctl.act navigate fails when fake add-on acks without changing tab URL", async () => {
+  const r = await inboxRig({ requestTimeoutMs: 250 });
+  try {
+    r.ws.onmessage = (e) => {
+      const m = JSON.parse(String(e.data));
+      if (m.type === "act") {
+        r.ws.send(
+          JSON.stringify({
+            type: "act_result",
+            req_id: m.req_id,
+            ok: true,
+            result: { ok: true, kind: "navigate", url: "https://news.example/home" },
+          }),
+        );
+      }
+    };
+    const ctl = r.ext.panes(null) as {
+      act(p: string, a: string, q: Record<string, unknown>): Promise<{ ok: boolean; error?: { message: string } }>;
+    };
+    const res = await ctl.act(r.paneId, "agent", { kind: "navigate", url: "https://news.example/home" });
+    assert.equal(res.ok, false);
+    assert.match(res.error?.message ?? "", /did not open/i);
+  } finally {
+    await r.close();
+  }
+});
+
+test("R113j B: link down/back messages say Kheira and never Trellis", async () => {
+  const lines: string[] = [];
+  let dead = true;
+  const r = await inboxRig({
+    linkProbeMs: 40,
+    failPublish: () => (dead ? Object.assign(new Error("read EPIPE"), { code: "EPIPE" }) : undefined),
+    onError: (e: unknown) => {
+      lines.push(e instanceof Error ? e.message : String(e));
+    },
+  });
+  try {
+    for (let i = 0; i < 6; i++) {
+      r.advanceClock(600);
+      r.ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: JPEG_B64, w: 100 + i, h: 100 }));
+      await new Promise((x) => setTimeout(x, 10));
+    }
+    assert.ok(await until(() => lines.some((l) => /is down/.test(l)), 3000), `expected link down message, got: ${lines.join(" | ")}`);
+    dead = false;
+    await new Promise((x) => setTimeout(x, 60));
+    for (let i = 0; i < 6; i++) {
+      r.advanceClock(600);
+      r.ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: JPEG_B64, w: 200 + i, h: 100 }));
+      await new Promise((x) => setTimeout(x, 10));
+    }
+    assert.ok(await until(() => lines.some((l) => /is back/.test(l)), 3000), `expected link back message, got: ${lines.join(" | ")}`);
+
+    const downLine = lines.find((l) => /is down/.test(l))!;
+    const backLine = lines.find((l) => /is back/.test(l))!;
+    assert.match(downLine, /link to Kheira on this machine is down/);
+    assert.match(backLine, /link to Kheira on this machine is back/);
+    for (const l of lines) {
+      assert.doesNotMatch(l, /Trellis/);
+    }
+  } finally {
+    await r.close();
+  }
+});
+
+// ---- D105 (Kheira v1.0.6): after a node restart an attached add-on tab gets live pictures again within 5 s ----
+// Real minion page server started twice on one state folder; the add-on sends no new frame, only the one-off "shot" works.
+/** One run of the node on `dir` (its state folder keeps the add-on's pairing, so a second run is a restart). */
+async function startNode(dir: string, ctl: { publishes: number }, liveQuietMs = 300) {
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const port = {
+    role: "minion",
+    hello: async () => ({ role: "minion" }),
+    call: async (method: string) => (method === "fleet.status" ? { state: "connected", overlord: "ov-1", node_id: "n-1" } : {}),
+    subscribe: () => () => {},
+    ledgerAppend: async () => [],
+    ledgerRead: async () => [],
+  };
+  const liveCore = {
+    call: async () => ({}),
+    subscribe: () => () => {},
+    publish: async () => {
+      ctl.publishes++;
+      return { dropped: false };
+    },
+  };
+  const publisher = new SerialPublisher(liveCore as never);
+  const controller = new LivePaneController({ api: makeFakePaneCore().api, minion: "n-1" }, liveCore as never, publisher as never);
+  const ext = createBrowserExt({
+    nodeId: () => "n-1",
+    core: { call: async () => [{ event_id: "e1" }] as never },
+    publisher,
+    stateDir: path.join(dir, "state"),
+    desktop: () => null,
+    liveQuietMs,
+    liveCheckMs: 100,
+  });
+  const w = await wireMinionPages({
+    port: port as never,
+    runner: null,
+    turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => ["worker"] }),
+    stateDir: path.join(dir, "state"),
+    configDir,
+    panes: ext.panes(controller) as never,
+    browserExt: ext.http,
+    onError() {},
+  } as never);
+  assert.ok(w);
+  const base = `http://127.0.0.1:${w.handle.port}`;
+  return {
+    base,
+    ext,
+    async stop() {
+      ext.service.close();
+      await controller.closeAll("stop");
+      await w.close();
+    },
+  };
+}
+
+/** The add-on: connects with `token`, says hello with the picture cap, lists tab 7, answers a picture request, sends NO frame by itself. */
+async function connectAddon(base: string, token: string, shots: { n: number }): Promise<WebSocket> {
+  const ws = addonSocket(base, token);
+  await wsOpen(ws);
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(String(ev.data)) as { type?: string; req_id?: string };
+    if (m.type === "shot") {
+      shots.n++;
+      ws.send(JSON.stringify({ type: "shot_result", req_id: m.req_id, ok: true, result: { jpeg_b64: JPEG_B64, w: 100, h: 80 } }));
+    }
+  };
+  ws.send(JSON.stringify({ type: "hello", ext_version: "0.1.0", browser: "Edge", caps: ["shot"] }));
+  ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: 7, ...GEV_TAB } }));
+  return ws;
+}
+
+test("D105: after a node restart an attached add-on tab gets new frames within 5 s (page stream and core), without the owner doing anything", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d105-"));
+  const ctl = { publishes: 0 };
+  const shots = { n: 0 };
+  let node = await startNode(dir, ctl);
+  const aborts: AbortController[] = [];
+  let ws: WebSocket | undefined;
+  try {
+    // first run: pair, attach, one frame arrives
+    const token = await pairToken(node.base);
+    ws = await connectAddon(node.base, token, shots);
+    assert.ok(await until(() => node.ext.service.list().length === 1, 2000), "tab listed on the first run");
+    ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: JPEG_B64, w: 100, h: 80 }));
+    assert.ok(await until(() => ctl.publishes >= 1, 2000), "first frame reached the core");
+
+    // the node restarts: the add-on's socket closes, the node starts again on the same state folder, the add-on comes back
+    ws.close();
+    await node.stop();
+    node = await startNode(dir, ctl);
+    ws = await connectAddon(node.base, token, shots);
+    assert.ok(await until(() => node.ext.service.list().length === 1, 2000), "tab listed again after the restart");
+    const paneId = node.ext.service.list()[0]!.pane_id;
+
+    // the page of the new node opens its stream and counts frames; the add-on sends nothing by itself
+    const ac = new AbortController();
+    aborts.push(ac);
+    const res = await fetch(`${node.base}/canvas/n-1/${paneId}/stream?profile=full`, { signal: ac.signal });
+    let got = "";
+    void (async () => {
+      const reader = res.body!.getReader();
+      try {
+        for (;;) {
+          const n = await reader.read();
+          if (n.done) break;
+          got += Buffer.from(n.value).toString("latin1");
+        }
+      } catch {
+        /* aborted */
+      }
+    })();
+    const frames = (): number => (got.match(/live\.frame/g) ?? []).length;
+    const before = ctl.publishes;
+    assert.ok(await until(() => frames() >= 2, 5000), `page frames within 5 s: ${frames()}`);
+    assert.ok(ctl.publishes - before >= 2, `core publishes within 5 s: ${ctl.publishes - before}`);
+    assert.ok(shots.n >= 1, "the add-on was asked for a one-off picture (no redraw of the owner's tab)");
+  } finally {
+    for (const a of aborts) a.abort();
+    ws?.close();
+    await node.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("D105: a tab whose screencast keeps sending is never asked for a one-off picture", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d105b-"));
+  const ctl = { publishes: 0 };
+  const shots = { n: 0 };
+  // the service lets a tab's picture through every 500 ms, so "quiet" has to be longer than that
+  const node = await startNode(dir, ctl, 1500);
+  let ws: WebSocket | undefined;
+  const pump = setInterval(() => ws?.readyState === 1 && ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: JPEG_B64, w: 100, h: 80 })), 100);
+  try {
+    const token = await pairToken(node.base);
+    ws = await connectAddon(node.base, token, shots);
+    await new Promise((x) => setTimeout(x, 3000));
+    assert.ok(ctl.publishes >= 2, `frames flow: ${ctl.publishes}`);
+    assert.equal(shots.n, 0, "no one-off picture was asked while frames arrive");
+  } finally {
+    clearInterval(pump);
+    ws?.close();
+    await node.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- X6 (Edge gone): paired but not connected -> open, attachApp and explore.start fail plainly with E_UNAVAILABLE ----
+// and edgeNotRunningText(...); never-paired still falls back with "not set up".
+function makeDisconnectedExt(paired: boolean) {
+  const ext = createBrowserExt({
+    nodeId: () => "effibit01",
+    core: { call: async () => [] as never },
+    publisher: { publish: async () => ({}) } as never,
+    desktop: () => null,
+    openTabWaitMs: 40,
+    agentOpenWaitMs: 40,
+    requestTimeoutMs: 40,
+  });
+  if (paired) {
+    const { ticket } = ext.service.issueTicket();
+    ext.service.pair(ticket);
+  }
+  return ext;
+}
+
+test("x6: edgeNotRunningText formats with and without app", () => {
+  assert.equal(
+    edgeNotRunningText("effibit01", "God's Eye View"),
+    "Edge is not running on effibit01: open Edge and the God's Eye View tab, then ask again",
+  );
+  assert.equal(
+    edgeNotRunningText("effibit01"),
+    "Edge is not running on effibit01: open Edge and the app tab, then ask again",
+  );
+});
+
+test("x6: paired add-on with no CDP base and no add-on connected -> panes.open rejects with E_UNAVAILABLE Edge-not-running text", async () => {
+  const ext = makeDisconnectedExt(true);
+  try {
+    const panes = ext.panes<{ open(p: Record<string, unknown>): Promise<unknown> }>(null);
+    await assert.rejects(
+      panes.open({ agentId: "ag", url: "https://example.com/" }),
+      (e: Error & { code?: string }) =>
+        e.code === "E_UNAVAILABLE" &&
+        /^Edge is not running on .+: open Edge and the app tab, then ask again$/.test(e.message),
+    );
+  } finally {
+    ext.service.close();
+  }
+});
+
+test("x6: paired add-on with no add-on connected -> attachApp rejects with E_UNAVAILABLE Edge-not-running text", async () => {
+  const ext = makeDisconnectedExt(true);
+  try {
+    await assert.rejects(
+      ext.attachApp({ since: Date.now(), waitMs: 60 }),
+      (e: Error & { code?: string }) =>
+        e.code === "E_UNAVAILABLE" &&
+        /^Edge is not running on .+: open Edge and the app tab, then ask again$/.test(e.message),
+    );
+  } finally {
+    ext.service.close();
+  }
+});
+
+test("x6: never-paired add-on with a CDP base -> panes.open(real_browser: true) still falls back with not set up", async () => {
+  const ext = makeDisconnectedExt(false);
+  try {
+    const base = {
+      open: async (p: Record<string, unknown>) => ({
+        pane: { pane_id: "p-1", app: "example.com", url: String(p["url"]) },
+        snapshot: "ok",
+      }),
+      list: () => [],
+    };
+    const panes = ext.panes(base);
+    const res = (await panes.open({ agentId: "ag", url: "https://example.com/", real_browser: true })) as { snapshot?: string };
+    assert.match(res.snapshot ?? "", /^The Kheira browser add-on is not set up on /);
+  } finally {
+    ext.service.close();
+  }
+});
+
+test("x6: createLearnWiring + nodeExploreSession().start with paired browserExt and no add-on connected -> rejects with E_UNAVAILABLE Edge-not-running text", async () => {
+  const ext = makeDisconnectedExt(true);
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "x6-edgegone-"));
+  const ctl: LearnPaneController = {
+    list: () => [],
+    get: () => undefined,
+  };
+  const approvals = createRunApprovals();
+  approvals.setMissionMode("m1", "advisor");
+  const wiring = createLearnWiring({
+    controller: ctl,
+    browserExt: ext.service,
+    stateDir,
+    approvals,
+    mode: () => "advisor",
+    append: async () => {},
+    settleMs: 0,
+  })!;
+  try {
+    assert.ok(wiring);
+    const explore = nodeExploreSession();
+    assert.ok(explore);
+    await assert.rejects(
+      explore.start({ pane_id: "x-1-1", agent: "ag" }),
+      (e: Error & { code?: string }) =>
+        e.code === "E_UNAVAILABLE" &&
+        /^Edge is not running on .+: open Edge and the .+ tab, then ask again$/.test(e.message),
+    );
+  } finally {
+    wiring.close();
+    ext.service.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
 });

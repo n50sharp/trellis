@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it, test } from "node:test";
 
 import { CoreClient } from "@trellis/aux-sdk";
 import { PaneController } from "../../pane/src/controller/pane.ts";
@@ -11,13 +12,18 @@ import { fakeCore } from "../../pane/src/controller/fake.ts";
 import { paneTools, type PaneToolHost } from "../../tools/src/pane.ts";
 import { bindBrowserTabMission } from "./wire_services.ts";
 import type { MissionsHandle } from "./missions.ts";
-import { desktopOpsFromSkills, learnedOpsFromSkills, startPaneSocket, startPanes, withDesktopPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
+import { ADDON_RECONNECTING_PANE_ID, createAddonLink, desktopOpsFromSkills, learnedOpsFromSkills, LivePaneController, SocketCoreApi, startPaneSocket, startPanes, withDesktopPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
 import { CorePaneHost, agentPaneTools, probePaneHost, type PaneCore } from "../../agent-runtime/src/pane-host.ts";
 import { FakeUia, fakeCalculator, fakeNotepad } from "../../pane/src/desktop/fake.ts";
 import { createNodeDesktop, desktopSupported, helperLayer, helperMode, type DesktopStep, type UiaOpLike } from "../../pane/src/desktop/index.ts";
 import { Registry } from "../../tools/src/registry.ts";
 import { ownOriginCheck } from "../../skills/src/driver.ts";
 import { OPS_DIR, serializeAppOp, validateAppOp } from "../../skills/src/ops.ts";
+import { createCanvasRoutes } from "../../canvas/src/server/index.ts";
+import { SerialPublisher } from "../../pane/src/live/publish.ts";
+import { createBrowserExt } from "./browser_ext.ts";
+import { startMinionPages } from "./minion_pages.ts";
+import { wireMinionPages } from "./wire_ui_minion.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1248,4 +1254,464 @@ describe("D71: the add-on pairing file is kept in the node's own state folder", 
     assert.equal(inState.length, 1, `the pairing file is in the folder given with --aux-state (found: ${fs.readdirSync(stateDir).join(", ") || "nothing"})`);
     assert.deepEqual(fs.readdirSync(defaultDir).filter((f) => /pairing/.test(f)), [], "nothing is written to the default aux state folder");
   });
+});
+
+// ---- D49 (v0.11.1): pane lists without duplicates (keep the browser_ext entry).
+
+test("D49: an attached tab held by both browserExt and panesHost comes back once, as browser_ext, from both minion routes", async () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "d49-"));
+  const canvas = createCanvasRoutes({ onError: () => {} });
+
+  const extRow = {
+    pane_id: "x-128649483-8be294",
+    source: "browser_ext" as const,
+    opened_by: "owner",
+    opened_at: "2026-11-30T10:00:00.000Z",
+    title: "God's Eye View",
+    url: "https://god.example.com/",
+    lease: { state: "agent" as const, holder: "agent" },
+  };
+  const localDup = {
+    pane_id: "x-128649483-8be294",
+    title: "God's Eye View",
+    url: "https://god.example.com/",
+    opened_by: "mission" as const,
+    opened_at: "2026-11-30T10:00:00.000Z",
+    lease: { state: "agent" as const, holder: "agent" },
+  };
+  const localOther = {
+    pane_id: "p-local-1",
+    title: "Orders console",
+    url: "http://127.0.0.1:51763/",
+    opened_by: "mission" as const,
+    opened_at: "2026-11-30T09:00:00.000Z",
+    lease: { state: "agent" as const, holder: "agent" },
+  };
+
+  const srv = await startMinionPages({
+    core: { call: async () => ({}) } as never,
+    stateDir,
+    port: 0,
+    nodeId: async () => "n-eff",
+    canvas,
+    panesHost: {
+      list: () => [localDup, localOther],
+      open: async () => { throw new Error("unused"); },
+      close: async () => {},
+      lease: async () => ({ ok: true }),
+      input: async () => ({ ok: true, events: 0 }),
+    },
+    browserExt: {
+      handle: async () => false,
+      list: () => [extRow as never],
+      canAttach: () => false,
+      attachUpgrade: () => false,
+      status: () => ({ paired: true, attached: 1 }),
+    } as never,
+    onError: () => {},
+  });
+  if (!srv) throw new Error("minion pages failed to start");
+
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const minionList = await (await fetch(`${base}/mission/api/minion/panes`)).json() as { panes: Array<Record<string, unknown>> };
+    assert.equal(minionList.panes.length, 2);
+    const extInMinion = minionList.panes.filter((p) => p.pane_id === "x-128649483-8be294");
+    assert.equal(extInMinion.length, 1);
+    assert.equal(extInMinion[0]!.source, "browser_ext");
+
+    const canvasList = await (await fetch(`${base}/canvas/api/panes`)).json() as { panes: Array<Record<string, unknown>> };
+    assert.equal(canvasList.panes.length, 2);
+    const extInCanvas = canvasList.panes.filter((p) => p.pane_id === "x-128649483-8be294");
+    assert.equal(extInCanvas.length, 1);
+    assert.equal(extInCanvas[0]!.source, "browser_ext");
+  } finally {
+    await srv.close();
+  }
+});
+
+// ---- D85 (Kheira v1.0.4 follow-up): the agent's pane list always includes the owner's add-on tabs; while the add-on link is down they show
+// as "reconnecting", never as gone. Fakes only.
+
+const TAB = { pane_id: "x-7-abcdef", app: "127.0.0.1", url: "http://127.0.0.1:42003/", title: "God's Eye View", source: "browser_ext", lease: { state: "human", holder: "owner" } };
+const CANVAS = { pane_id: "p1", app: "http://box", url: "http://box/", source: "owner_open_app", lease: { state: "agent", holder: "a" } };
+
+function addonRig(o: { mission?: string } = {}) {
+  const s = { clock: 1_000, connected: true, paired: true, rows: [TAB, CANVAS] as Array<Record<string, unknown>>, snapshots: 0 };
+  const base = {
+    list: (_a?: string) => s.rows.slice(),
+    snapshot: async (_id: string) => (s.snapshots++, { text: "ok" }),
+    act: async (_id: string) => ({ ok: true }),
+    other: () => "kept",
+  };
+  const link = createAddonLink({
+    isExtId: (id) => /^x-[A-Za-z0-9_-]+-[0-9a-f]{6}$/.test(id),
+    connected: () => s.connected,
+    paired: () => s.paired,
+    missionOfAgent: () => o.mission,
+    now: () => s.clock,
+    windowMs: 90_000,
+  });
+  return { s, ctl: link.wrap(base) };
+}
+const ids = (rows: unknown) => (rows as Array<{ pane_id: string }>).map((r) => r.pane_id);
+
+test("D85: connected add-on -> the list is the controller's own (tabs included, nothing marked)", () => {
+  const r = addonRig();
+  const rows = r.ctl.list("a") as Array<Record<string, unknown>>;
+  assert.deepEqual(ids(rows), ["x-7-abcdef", "p1"]);
+  assert.equal(rows.some((x) => x.link !== undefined), false);
+  assert.equal(r.ctl.other(), "kept");
+});
+
+test("D85: the add-on link drops -> the tabs it had are still listed, marked reconnecting; back again -> the live rows only", () => {
+  const r = addonRig();
+  r.ctl.list("a");
+  r.s.connected = false;
+  r.s.rows = [CANVAS];
+  r.s.clock += 30_000;
+  const rows = r.ctl.list("a") as Array<Record<string, unknown>>;
+  assert.deepEqual(ids(rows), ["p1", "x-7-abcdef"]);
+  assert.equal(rows[1]!.link, "reconnecting");
+  assert.equal(rows[0]!.link, undefined);
+  r.s.connected = true;
+  r.s.rows = [CANVAS, { ...TAB, pane_id: "x-7-123456" }];
+  assert.deepEqual(ids(r.ctl.list("a")), ["p1", "x-7-123456"]);
+  assert.equal(((r.ctl.list("a") as Array<Record<string, unknown>>)[1]!).link, undefined);
+});
+
+test("D85: right after a restart (nothing listed yet), a paired add-on that is not back shows one reconnecting row; unpaired shows none; it stops after the window", () => {
+  const r = addonRig();
+  r.s.connected = false;
+  r.s.rows = [CANVAS];
+  const rows = r.ctl.list("a") as Array<Record<string, unknown>>;
+  assert.deepEqual(ids(rows), ["p1", ADDON_RECONNECTING_PANE_ID]);
+  assert.equal(rows[1]!.source, "browser_ext");
+  assert.equal(rows[1]!.link, "reconnecting");
+  r.s.paired = false;
+  assert.deepEqual(ids(r.ctl.list("a")), ["p1"]);
+  r.s.paired = true;
+  r.s.clock += 91_000;
+  assert.deepEqual(ids(r.ctl.list("a")), ["p1"], "after the window it is not claimed to be reconnecting");
+});
+
+test("D85: remembered tabs are forgotten after the window", () => {
+  const r = addonRig();
+  r.ctl.list("a");
+  r.s.connected = false;
+  r.s.rows = [];
+  r.s.clock += 91_000;
+  assert.deepEqual(ids(r.ctl.list("a")), []);
+});
+
+test("D85: a mission's agent gets no placeholder row (it meets only its mission's tabs)", () => {
+  const r = addonRig({ mission: "m1" });
+  r.s.connected = false;
+  r.s.rows = [CANVAS];
+  assert.deepEqual(ids(r.ctl.list("a")), ["p1"]);
+});
+
+test("D85: snapshot or act on the reconnecting row says reconnecting (E_UNAVAILABLE), real panes pass through", async () => {
+  const r = addonRig();
+  await assert.rejects(() => r.ctl.snapshot(ADDON_RECONNECTING_PANE_ID), (e: Error & { code?: string }) => e.code === "E_UNAVAILABLE" && /reconnecting/.test(e.message) && !/gone/.test(e.message.replace("not gone", "")));
+  await assert.rejects(() => r.ctl.act(ADDON_RECONNECTING_PANE_ID), /reconnecting/);
+  await r.ctl.snapshot("p1");
+  assert.equal(r.s.snapshots, 1);
+});
+
+// ---- D86 + D98 (Kheira v1.0.4): a live.publish whose connection the core drops before it took the request ("read EPIPE") is tried up to three
+// times on fresh connections; a body over the core's 512 KiB cap is refused here without a connection. Real unix socket, no network.
+
+const overlayHeader = { kind: "live.overlay", pane_id: "x-1", body_type: "application/json" } as never;
+const frameHeader = { kind: "live.frame", pane_id: "x-1", body_type: "image/jpeg" } as never;
+
+/** A core socket that closes the first `drop` connections the moment they arrive, like a core that dropped the link. */
+async function droppingCore(drop: number) {
+  const dir = makeTempDir("d86-");
+  const sock = path.join(dir, "core.sock");
+  let seen = 0;
+  let served = 0;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      served++;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ dropped: false }));
+    });
+  });
+  server.on("connection", (c: net.Socket) => {
+    seen++;
+    if (seen <= drop) c.destroy();
+  });
+  await new Promise<void>((r) => server.listen(sock, r));
+  return {
+    sock,
+    served: () => served,
+    seen: () => seen,
+    async close() {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("D86: a publish whose first connection the core drops is sent again once and succeeds", async () => {
+  const c = await droppingCore(1);
+  const api = new SocketCoreApi(c.sock);
+  try {
+    const r = await api.publish(overlayHeader, Buffer.from("{}"));
+    assert.deepEqual(r, { dropped: false });
+    assert.equal(c.served(), 1);
+    assert.equal(c.seen(), 2);
+  } finally {
+    await c.close();
+  }
+});
+
+test("D86/D98: five dropped connections in a row fail the publish after three tries (not forever)", async () => {
+  const c = await droppingCore(5);
+  const api = new SocketCoreApi(c.sock);
+  try {
+    await assert.rejects(api.publish(overlayHeader, Buffer.from("{}")));
+    assert.equal(c.seen(), 3);
+  } finally {
+    await c.close();
+  }
+});
+
+test("D98: two dropped connections in a row cost nothing: the third try gets through", async () => {
+  const c = await droppingCore(2);
+  try {
+    assert.deepEqual(await new SocketCoreApi(c.sock).publish(frameHeader, Buffer.from("abc")), { dropped: false });
+    assert.equal(c.seen(), 3);
+  } finally { await c.close(); }
+});
+
+test("D98: a body over 512 KiB is refused before any connection, with a plain 'too big' error that is not a link failure", async () => {
+  const c = await droppingCore(0);
+  try {
+    await assert.rejects(new SocketCoreApi(c.sock).publish(frameHeader, Buffer.alloc(512 * 1024 + 1)), (e: Error) => /live\.publish failed \(400\)/.test(e.message) && /512 KiB/.test(e.message));
+    assert.equal(c.seen(), 0);
+  } finally { await c.close(); }
+});
+
+// ---- D92 (Kheira v1.0.4): the minion page canvas shows an add-on tab again after the link to the core drops and comes back. Real minion page
+// server, real pane controller (its canvas bridge), real add-on wiring over a real WebSocket, a core whose live.publish fails with EPIPE on demand.
+
+const JPEG_B64 = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
+
+async function canvasRig(o: { fleetStatus?: () => Promise<{ node_id?: string }> } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d92-"));
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const port = {
+    role: "minion",
+    hello: async () => ({ role: "minion" }),
+    call: async (method: string) => {
+      if (method === "fleet.status") return { state: "connected", overlord: "ov-1", ...(o.fleetStatus ? await o.fleetStatus() : { node_id: "n-1" }) };
+      return {};
+    },
+    subscribe: () => () => {},
+    ledgerAppend: async () => [],
+    ledgerRead: async () => [],
+  };
+  // a minion core takes live.publish but loops nothing back; `down` makes it close the connection the way effibit01's did
+  const ctl = { down: false, hang: false, publishes: 0 };
+  const liveCore = {
+    call: async () => ({}),
+    subscribe: () => () => {},
+    publish: async () => {
+      ctl.publishes++;
+      if (ctl.hang) return new Promise<never>(() => {});
+      if (ctl.down) throw Object.assign(new Error("read EPIPE"), { code: "EPIPE" });
+      return { dropped: false };
+    },
+  };
+  const publisher = new SerialPublisher(liveCore as never);
+  const paneCore = fakeCore();
+  const controller = new LivePaneController({ api: paneCore.api, minion: "n-1" }, liveCore as never, publisher as never);
+  const lines: string[] = [];
+  const ext = createBrowserExt({ nodeId: () => "n-1", core: { call: async () => [{ event_id: "e1" }] as never }, publisher, stateDir: path.join(dir, "state"), desktop: () => null, onError: (e: unknown) => lines.push(e instanceof Error ? e.message : String(e)) });
+  const w = await wireMinionPages({
+    port: port as never, runner: null, turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => ["worker"] }),
+    stateDir: path.join(dir, "state"), configDir, panes: ext.panes(controller) as never, browserExt: ext.http, onError() {},
+  } as never);
+  assert.ok(w);
+  const base = `http://127.0.0.1:${w.handle.port}`;
+  const post = async (p: string, body?: unknown) => (await fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) })).json() as Promise<any>;
+  const t = await post("/mission/api/browser/ticket");
+  const paired = await post("/mission/api/browser/pair", { ticket: t.ticket });
+  const ws = new WebSocket(`${base.replace("http", "ws")}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+  await new Promise<void>((res, rej) => { ws.onopen = () => res(); ws.onerror = () => rej(new Error("ws failed")); });
+  ws.send(JSON.stringify({ type: "hello", ext_version: "0.1.0", browser: "Edge", caps: [] }));
+  ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" } }));
+  for (let i = 0; i < 100 && ext.service.list().length === 0; i++) await new Promise((x) => setTimeout(x, 10));
+  const paneId = ext.service.list()[0]!.pane_id;
+  const sendFrame = (): void => ws.send(JSON.stringify({ type: "frame", tab_id: 7, jpeg_b64: JPEG_B64, w: 100, h: 80 }));
+  const aborts: AbortController[] = [];
+  /** A stream that collects what it gets; `text()` is everything so far. */
+  const watch = async (node: string) => {
+    const ac = new AbortController();
+    aborts.push(ac);
+    const res = await fetch(`${base}/canvas/${node}/${paneId}/stream?profile=full`, { signal: ac.signal });
+    let got = "";
+    void (async () => {
+      const reader = res.body!.getReader();
+      try {
+        for (;;) {
+          const n = await reader.read();
+          if (n.done) break;
+          got += Buffer.from(n.value).toString("latin1");
+        }
+      } catch {
+        /* aborted */
+      }
+    })();
+    return { status: res.status, text: () => got, frames: () => (got.match(/live\.frame/g) ?? []).length };
+  };
+  const until = async (cond: () => boolean, ms: number): Promise<boolean> => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (cond()) return true;
+      await new Promise((x) => setTimeout(x, 25));
+    }
+    return cond();
+  };
+  return {
+    base, paneId, ctl, lines, sendFrame, watch, until, listed: async () => ((await (await fetch(`${base}/canvas/api/panes`)).json()) as { panes: Array<{ pane_id: string; node_id: string }> }).panes,
+    async close() {
+      for (const a of aborts) a.abort();
+      ws.close();
+      ext.service.close();
+      await controller.closeAll("stop");
+      await w!.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("D92: the core drops the link (EPIPE) and comes back: frames of the add-on tab reach the page stream again within 5 s", async () => {
+  const r = await canvasRig();
+  const pump = setInterval(r.sendFrame, 40);
+  try {
+    const s = await r.watch("n-1");
+    assert.ok(await r.until(() => s.frames() >= 2, 3000), "frames flow before the drop");
+    r.ctl.down = true;
+    const before = s.frames();
+    await new Promise((x) => setTimeout(x, 2100)); // the add-on service passes at most 2 pictures a second
+    // the page's own canvas does not need the core: it keeps getting frames while the link is down
+    assert.ok(s.frames() - before >= 3, `frames during the drop: ${s.frames() - before}`);
+    r.ctl.down = false;
+    const mark = s.frames();
+    assert.ok(await r.until(() => s.frames() >= mark + 3, 5000), "new frames after the link is back");
+    // D98: "down" needs 3 failures in a row, and "back" is said at the next probe (every linkProbeMs, 2 s), so it may come after the frames
+    assert.ok(await r.until(() => r.lines.some((l) => /is back/.test(l)), 5000), r.lines.join(" | "));
+    assert.ok(r.lines.some((l) => /is down/.test(l)), r.lines.join(" | "));
+  } finally {
+    clearInterval(pump);
+    await r.close();
+  }
+});
+
+test("D92: a page that opens the stream after the drop gets the latest frame at once, with no new frame coming", async () => {
+  const r = await canvasRig();
+  try {
+    r.sendFrame();
+    r.ctl.down = true;
+    r.sendFrame();
+    await new Promise((x) => setTimeout(x, 200));
+    r.ctl.down = false;
+    const late = await r.watch("n-1");
+    assert.ok(await r.until(() => late.frames() >= 1, 2000), `late stream bytes: ${late.text().slice(0, 100)}`);
+  } finally {
+    await r.close();
+  }
+});
+
+test("D92: a core that stops answering the publish does not stop the page canvas (frames still reach the stream)", async () => {
+  const r = await canvasRig();
+  const pump = setInterval(r.sendFrame, 40);
+  try {
+    const s = await r.watch("n-1");
+    assert.ok(await r.until(() => s.frames() >= 1, 3000));
+    r.ctl.hang = true;
+    const before = s.frames();
+    await new Promise((x) => setTimeout(x, 2100)); // the add-on service passes at most 2 pictures a second
+    assert.ok(s.frames() - before >= 3, `frames while the core is silent: ${s.frames() - before}`);
+  } finally {
+    clearInterval(pump);
+    await r.close();
+  }
+});
+
+test("D92: when fleet.status fails during the drop the page still lists its panes under the real node id, and 'local' streams the same", async () => {
+  let fail = false;
+  const r = await canvasRig({ fleetStatus: async () => { if (fail) throw new Error("read EPIPE"); return { node_id: "n-1" }; } });
+  const pump = setInterval(r.sendFrame, 40);
+  try {
+    const first = await r.watch("n-1");
+    assert.ok(await r.until(() => first.frames() >= 1, 3000));
+    fail = true;
+    const listed = (await r.listed()).find((p) => p.pane_id === r.paneId);
+    assert.equal(listed?.node_id, "n-1", "the node id does not fall back to 'local' once it is known");
+    for (const node of [listed!.node_id, "local", "n-local"]) {
+      const s = await r.watch(node);
+      assert.ok(await r.until(() => s.frames() >= 2, 3000), `node ${node}: ${s.text().slice(0, 100)}`);
+    }
+  } finally {
+    clearInterval(pump);
+    await r.close();
+  }
+});
+
+test("D92: live.subscribe of the core socket is taken up again after a close even when the first tries fail", async () => {
+  const api = new SocketCoreApi("/nonexistent/core.sock") as unknown as {
+    connectLive(kinds: string[]): Promise<boolean>;
+    close(): void;
+    bridge: { subscribeLive(kinds: string[], on: unknown, onClose: (e?: Error) => void): Promise<{ close(): void }> };
+  };
+  let attempts = 0;
+  let closeFirst: ((e?: Error) => void) | null = null;
+  let live = false;
+  api.bridge.subscribeLive = async (_k, _on, onClose) => {
+    attempts++;
+    if (attempts === 1) {
+      closeFirst = onClose;
+      return { close() {} };
+    }
+    if (attempts <= 3) throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    live = true;
+    return { close() {} };
+  };
+  try {
+    assert.equal(await api.connectLive(["live.watch"]), true);
+    closeFirst!(new Error("read EPIPE"));
+    const end = Date.now() + 5000;
+    while (!live && Date.now() < end) await new Promise((x) => setTimeout(x, 50));
+    assert.ok(live, `subscribed again within 5 s (attempts: ${attempts})`);
+  } finally {
+    api.close();
+  }
+});
+
+test("D92: a live.publish the core never answers ends with an error instead of holding the line for ever", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d92s-"));
+  const sock = path.join(dir, "core.sock");
+  const sockets = new Set<net.Socket>();
+  const srv = http.createServer(() => { /* never answers */ });
+  srv.on("connection", (s) => { sockets.add(s); s.on("close", () => sockets.delete(s)); });
+  await new Promise<void>((r) => srv.listen(sock, r));
+  const api = new SocketCoreApi(sock, undefined, { publishTimeoutMs: 200 });
+  try {
+    const t0 = Date.now();
+    await assert.rejects(api.publish({ kind: "live.frame", pane_id: "x", body_type: "image/jpeg" } as never, new Uint8Array(3)), /timed out/);
+    assert.ok(Date.now() - t0 < 3000);
+  } finally {
+    api.close();
+    for (const s of sockets) s.destroy();
+    await new Promise<void>((r) => srv.close(() => r()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

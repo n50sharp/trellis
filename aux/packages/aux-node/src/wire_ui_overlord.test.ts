@@ -5,12 +5,17 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { createChatApprovals } from "../../mission/src/assist/approvals.ts";
+import { assistControlFromTurns } from "../../mission/src/assist/control.ts";
 import { CURRENT_EXT_VERSION } from "../../mission/src/browserext/service.ts";
+import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
+import type { AgentStep } from "../../mission/src/runner/index.ts";
 
 import type { FleetDelivery } from "./fleet.ts";
 import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
-import { wireUiOverlord } from "./wire_ui_overlord.ts";
+import { agentControlOf, createAuxTurns, missionAgentPort, overlordRunTurn, type AuxRpc, type AuxTurns } from "./wire_turns.ts";
+import { AGENT_TURN_WAIT_MS, createChatAgentTurns, EXPLORE_TURN_WAIT_MS, wireUiOverlord } from "./wire_ui_overlord.ts";
 
 class Core implements MissionsCorePort {
   calls: Array<{ method: string; params: any }> = [];
@@ -32,6 +37,101 @@ class Core implements MissionsCorePort {
   async ledgerReadImported() { return []; }
   async reply() {}
 }
+
+// ---- R110b review (Kheira v1.0.4 follow-up): the overlord waits for a minion's agent turn 20 minutes, but an explore turn waits the explore
+// maximum plus 5 minutes. Mock timers, no real waiting; kept first in the file, before any test leaves timers running.
+
+const MIN = 60_000;
+
+function rig() {
+  const sent: Array<{ node: string; payload: Record<string, unknown> }> = [];
+  const t = createChatAgentTurns({ sendRun: async (node, payload) => void sent.push({ node, payload }) });
+  return { t, sent };
+}
+const state = (p: Promise<unknown>) => {
+  const s = { settled: false, ok: false, msg: "" };
+  p.then(() => ((s.settled = true), (s.ok = true)), (e: Error) => ((s.settled = true), (s.msg = e.message)));
+  return s;
+};
+const flush = () => new Promise<void>((r) => setImmediate(r));
+
+test("the waits: 20 minutes for an ordinary turn, the explore maximum plus 5 minutes for an explore turn", () => {
+  assert.equal(AGENT_TURN_WAIT_MS, 20 * MIN);
+  assert.equal(EXPLORE_TURN_WAIT_MS, EXPLORE_MAX_MS + 5 * MIN);
+  assert.ok(EXPLORE_TURN_WAIT_MS > AGENT_TURN_WAIT_MS);
+});
+
+test("an ordinary turn to a minion gives up after 20 minutes", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { t } = rig();
+    const s = state(t.remote("n1", { prompt: "what is my disk space", session_id: "chat-1" }));
+    mock.timers.tick(20 * MIN - 1);
+    await flush();
+    assert.equal(s.settled, false);
+    mock.timers.tick(1);
+    await flush();
+    assert.equal(s.settled, true);
+    assert.match(s.msg, /did not answer in 1200 s/);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("an explore turn to a minion is still waited for after 20 minutes and gives up at the explore maximum plus 5 minutes", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { t, sent } = rig();
+    const s = state(t.remote("n1", { prompt: "use exploring skill to explore the god eye view", session_id: "chat-1" }));
+    await flush();
+    assert.equal(sent.length, 1);
+    mock.timers.tick(EXPLORE_TURN_WAIT_MS - 1);
+    await flush();
+    assert.equal(s.settled, false, "still waiting after 35 minutes less 1 ms");
+    mock.timers.tick(1);
+    await flush();
+    assert.equal(s.settled, true);
+    assert.match(s.msg, new RegExp(`did not answer in ${EXPLORE_TURN_WAIT_MS / 1000} s`));
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("an explore turn's answer from the minion reaches the waiting call (also when it comes late)", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { t, sent } = rig();
+    const p = t.remote("n1", { prompt: "explore this app for 25 minutes", session_id: "chat-1" });
+    await flush();
+    mock.timers.tick(25 * MIN);
+    const id = String(sent[0]!.payload.request_id);
+    assert.equal(t.onOut({ request_id: id, agent_turn_result: { text: "I mapped it." } }, "n1"), true);
+    assert.deepEqual(await p, { text: "I mapped it." });
+    // an ordinary turn's answer works as before
+    const q = t.remote("n1", { prompt: "hello", session_id: "chat-1" });
+    await flush();
+    assert.equal(t.onOut({ request_id: String(sent[1]!.payload.request_id), agent_turn_result: { text: "hi" } }, "n1"), true);
+    assert.deepEqual(await q, { text: "hi" });
+    assert.equal(t.onOut({ request_id: "x", something: 1 }, "n1"), false);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a work task's turn (session work:...) is never an explore turn, whatever it says", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { t } = rig();
+    const s = state(t.remote("n1", { prompt: "explore the app", session_id: "work:t1" }));
+    mock.timers.tick(20 * MIN);
+    await flush();
+    assert.equal(s.settled, true);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+// ---- T211: the spec 015 routes through startMissions / wireUiOverlord (and the cards below).
 
 test("ui routes answer through startMissions (overlord)", async () => {
   const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "t211-cfg-"));
@@ -1018,5 +1118,269 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
     ext.service.close();
     server.close();
     await ui();
+  }
+});
+
+// ---- R148a: the node's mission agent port names each tool call's action (from its arguments) and outcome (from its result) for the step's chat line.
+
+test("R148a: missionAgentPort gives io.step what the call did and what came of it, never the page text after it", async () => {
+  const steps: AgentStep[] = [];
+  const turns: Pick<AuxTurns, "turn" | "steer"> = {
+    async turn(_a, _t, opts) {
+      const on = (opts as { onEvent?: (ev: { type: string; data?: Record<string, unknown> }) => void }).onEvent!;
+      on({ type: "tool_execution_start", data: { tool_call_id: "c1", tool: "pane_act", args: { pane_id: "p", kind: "click", text: "Live Flights", intent: "switch the Live Flights layer on" } } });
+      on({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: true, summary: 'step 4 click: click "Live Flights" (result ok)\n\n<untrusted source="pane">[e1] switch "Live Flights: ON" ... 400 more lines</untrusted>' } });
+      on({ type: "tool_execution_start", data: { tool_call_id: "c2", tool: "app_op", args: { app: "http://127.0.0.1:42003", op: "Aircraft in area", args: { "area.place": "Changi", radius_km: 20 } } } });
+      on({ type: "tool_execution_end", data: { tool_call_id: "c2", ok: false, summary: "error E_TIMEOUT: the feed did not answer in 30 s" } });
+      return { stop_reason: "end", text: "done" };
+    },
+    async steer() {},
+  };
+  const port = missionAgentPort(turns);
+  await port.runTurn({ agent: "a", session_id: "s", turn_id: "t", text: "go", trigger: "fleet", tools: [], pane_id: "p", mission_id: "m", task_id: "k" } as never, { step: async (s) => (steps.push(s), []) });
+  assert.equal(steps.length, 2);
+  assert.equal(steps[0]!.action, 'switch the Live Flights layer on (clicked "Live Flights")');
+  assert.equal(steps[0]!.outcome, 'ok: click "Live Flights" (result ok)');
+  assert.equal(steps[0]!.ok, true);
+  assert.equal(steps[1]!.action, 'ran the app command "Aircraft in area" with area.place="Changi", radius_km=20');
+  assert.equal(steps[1]!.outcome, "failed: error E_TIMEOUT: the feed did not answer in 30 s");
+  assert.equal(steps[1]!.ok, false);
+});
+
+// ---- R123: the aux socket calls behind /steer, /stop and /btw (wire_turns.ts createAuxTurns + assistControlFromTurns).
+
+function rpc() {
+  const calls: Array<{ method: string; params: any }> = [];
+  const r: AuxRpc = {
+    async call(method: string, params?: unknown) {
+      calls.push({ method, params });
+      if (method === "chat.steer") return { ok: true, queued: (params as any).session_id === "idle" ? "follow_up" : "steer" } as never;
+      if (method === "chat.btw") return { ok: true, text: "side answer" } as never;
+      return {} as never;
+    },
+    onNotification() {},
+  };
+  return { r, calls };
+}
+
+test("AuxTurns.btw asks chat.btw and returns the answer; steer returns where the text went; cancel is chat.cancel", async () => {
+  const { r, calls } = rpc();
+  const t = await createAuxTurns(r);
+  assert.equal(await t.btw("overlord-assist", "s1", "what now?"), "side answer");
+  assert.deepEqual(calls.find((c) => c.method === "chat.btw")!.params, { agent: "overlord-assist", session_id: "s1", text: "what now?" });
+  assert.deepEqual(await t.steer("a", "s1", "go blue", "alice"), { ok: true, queued: "steer" });
+  await t.cancel("a", "s1");
+  assert.ok(calls.some((c) => c.method === "chat.cancel" && c.params.session_id === "s1"));
+});
+
+test("assistControlFromTurns: cancel/steer/btw go to the overlord-assist agent in the chat's own session; steer says steer or follow_up", async () => {
+  const { r, calls } = rpc();
+  const c = assistControlFromTurns(agentControlOf(await createAuxTurns(r)), "overlord-assist");
+  assert.equal(await c.cancel("s2"), true);
+  assert.equal(await c.steer("s2", "x", "alice"), "steer");
+  assert.equal(await c.steer("idle", "y", "alice"), "follow_up");
+  assert.equal(await c.btw("s2", "q"), "side answer");
+  for (const m of ["chat.cancel", "chat.steer", "chat.btw"]) assert.ok(calls.some((x) => x.method === m && x.params.agent === "overlord-assist"), m);
+});
+
+// ---- R123: Agent Chat /stop, /steer and /btw on the overlord page reach the real agent runtime through the wired chain:
+// wireUiOverlord({ runTurn: overlordRunTurn(turns), control }) -> POST /mission/api/assist/command.
+
+/** The core of a node with no machines: only core.hello and fleet.status say anything. */
+class NoFleetCore extends Core {
+  override async call<T>(method: string, params?: unknown): Promise<T> {
+    if (method === "core.hello") return super.call<T>(method, params);
+    return (method === "fleet.status" ? { nodes: [], health: [] } : {}) as T;
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** wireUiOverlord with its chat turns and /steer /stop /btw on `fakeTurns`, behind a real server. */
+async function turnsRig(fakeTurns: object, extra: object = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r12x-ov-"));
+  const port = new NoFleetCore();
+  const ui = wireUiOverlord({
+    port: port as never, append: async () => [], router: {}, ledger: port as never, fleetStatus: async () => ({ nodes: [], health: [] }),
+    config: {}, onError: (e: unknown) => { throw e; }, configDir: dir, stateDir: dir,
+    runTurn: overlordRunTurn(fakeTurns as never), control: assistControlFromTurns(agentControlOf(fakeTurns as never), "overlord-assist"), ...extra,
+  } as never);
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  return { dir, server, base, H };
+}
+
+async function setup(opts: { steerResult?: { queued?: string } | undefined } = {}) {
+  const turnCalls: Array<{ agent: string; prompt: string; session_id?: string }> = [];
+  const cancels: Array<[string, string]> = [];
+  const steers: Array<[string, string, string, string]> = [];
+  const btws: Array<[string, string, string]> = [];
+  let release!: (text: string) => void;
+  let gate = new Promise<string>((r) => { release = r; });
+  const fakeTurns = {
+    listAgents: async () => ["overlord-assist"],
+    async turn(agent: string, prompt: string, o?: { session_id?: string }) {
+      turnCalls.push({ agent, prompt, ...(o?.session_id ? { session_id: o.session_id } : {}) });
+      const text = await gate;
+      return { text, stop_reason: "end" };
+    },
+    async cancel(agent: string, sid: string) { cancels.push([agent, sid]); },
+    async steer(agent: string, sid: string, text: string, by: string) { steers.push([agent, sid, text, by]); return opts.steerResult as never; },
+    async btw(agent: string, sid: string, q: string) { btws.push([agent, sid, q]); return `side answer to ${q}`; },
+  };
+  const { dir, server, base, H } = await turnsRig(fakeTurns);
+  const history = async () => ((await (await fetch(`${base}/assist?screen=operate&mission_id=m1`, { headers: H })).json()) as { messages: Array<{ role: string; text: string; side?: boolean }> }).messages;
+  const ask = (text: string) => fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text, mission_id: "m1" }) }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+  const command = (body: Record<string, unknown>, headers: Record<string, string> = H) =>
+    fetch(`${base}/assist/command`, { method: "POST", headers, body: JSON.stringify({ screen: "operate", mission_id: "m1", ...body }) }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+  const blocked = async () => {
+    for (let i = 0; i < 300 && turnCalls.length === 0; i++) await sleep(10);
+    assert.ok(turnCalls.length > 0, "the ask never reached turns.turn");
+    return turnCalls[0]!;
+  };
+  const close = async () => { release(JSON.stringify({ say: "cleanup", patch: null })); server.close(); await sleep(20); fs.rmSync(dir, { recursive: true, force: true }); };
+  void gate;
+  return { turnCalls, cancels, steers, btws, release: (t: string) => release(t), history, ask, command, blocked, close };
+}
+
+test("R123 overlord: /steer while an ask runs reaches turns.steer in the SAME session as the blocked turn", async () => {
+  const t = await setup();
+  try {
+    const pending = t.ask("do the long thing");
+    const turn = await t.blocked();
+    assert.equal(turn.agent, "overlord-assist");
+    assert.ok(turn.session_id, "the turn runs in a session");
+    const r = await t.command({ command: "steer", text: "use the blue one" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.say, "steering: use the blue one");
+    assert.deepEqual(t.steers, [["overlord-assist", turn.session_id!, "use the blue one", "alice"]]);
+    t.release(JSON.stringify({ say: "done", patch: null }));
+    await pending;
+  } finally { await t.close(); }
+});
+
+test("R123 overlord: /steer answered with queued follow_up says it is kept for the next turn", async () => {
+  const t = await setup({ steerResult: { queued: "follow_up" } });
+  try {
+    const pending = t.ask("do the long thing");
+    const turn = await t.blocked();
+    const r = await t.command({ command: "steer", text: "later please" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(r.body.say, /steering: later please \(kept for the next turn\)/);
+    assert.equal(t.steers[0]![1], turn.session_id);
+    t.release(JSON.stringify({ say: "done", patch: null }));
+    await pending;
+  } finally { await t.close(); }
+});
+
+test("R123 overlord: /btw while the turn is blocked calls turns.btw, answer is a side note in history, never in the blocked turn", async () => {
+  const t = await setup();
+  try {
+    const pending = t.ask("do the long thing");
+    const turn = await t.blocked();
+    const r = await t.command({ command: "btw", text: "what colour is it?" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.say, "side answer to what colour is it?");
+    assert.equal(r.body.side, true);
+    assert.deepEqual(t.btws, [["overlord-assist", turn.session_id!, "what colour is it?"]]);
+    const h = await t.history();
+    const owner = h.find((m) => m.role === "owner" && m.text === "/btw what colour is it?");
+    const ans = h.find((m) => m.role === "agent" && m.text === "side answer to what colour is it?");
+    assert.ok(owner && owner.side === true, JSON.stringify(h));
+    assert.ok(ans && ans.side === true, JSON.stringify(h));
+    assert.ok(!t.turnCalls[0]!.prompt.includes("what colour is it?"), "the blocked turn's prompt never has the question");
+    assert.equal(t.turnCalls.length, 1, "no extra agent turn for the side question");
+    t.release(JSON.stringify({ say: "done", patch: null }));
+    await pending;
+  } finally { await t.close(); }
+});
+
+test("R123 overlord: /stop cancels the live turn; the late answer of the cancelled turn never lands in the chat", async () => {
+  const t = await setup();
+  try {
+    const pending = t.ask("do the long thing");
+    const turn = await t.blocked();
+    const r = await t.command({ command: "stop", text: "" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(t.cancels, [["overlord-assist", turn.session_id!]]);
+    assert.equal(r.body.kind, "stop");
+    t.release(JSON.stringify({ say: "LATE ANSWER FROM CANCELLED TURN", patch: null }));
+    const a = await pending;
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    assert.equal(a.body.say, "Stopped.");
+    const h = await t.history();
+    assert.ok(h.some((m) => m.role === "owner" && m.text === "/stop"), "history is read for the right chat: " + JSON.stringify(h));
+    assert.ok(!h.some((m) => m.text.includes("LATE ANSWER")), JSON.stringify(h));
+  } finally { await t.close(); }
+});
+
+test("R123 overlord: a bad command is 400 and no login is 401", async () => {
+  const t = await setup();
+  try {
+    const bad = await t.command({ command: "explode", text: "x" });
+    assert.equal(bad.status, 400, JSON.stringify(bad.body));
+    const none = await t.command({ command: "stop" }, { "content-type": "application/json" });
+    assert.equal(none.status, 401, JSON.stringify(none.body));
+    assert.equal(t.cancels.length, 0);
+  } finally { await t.close(); }
+});
+
+// ---- R124 (Kheira v1.0.7): the overlord page's Agent Chat shows what the agent does, step by step, on the chat's existing poll,
+// through wireUiOverlord({ runTurn, control, approvals }) -> GET/POST /mission/api/assist.
+
+type Ev = { type?: string; data?: Record<string, unknown> };
+
+test("R124 overlord: live lines on the poll in order, steer and approval too, folded onto the reply, password never shown", async () => {
+  const approvals = createChatApprovals({ decide: async () => undefined });
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let reached = false;
+  const fakeTurns = {
+    listAgents: async () => ["overlord-assist"],
+    async turn(_agent: string, _prompt: string, o?: { session_id?: string; onEvent?: (e: Ev) => void }) {
+      const ev = o?.onEvent ?? (() => undefined);
+      const call = (id: string, tool: string, args: unknown, ok: boolean, summary = ""): void => {
+        ev({ type: "tool_execution_start", data: { tool_call_id: id, tool, args } });
+        ev({ type: "tool_execution_end", data: { tool_call_id: id, ok, summary, duration_ms: 2 } });
+      };
+      call("1", "skill_view", { name: "Turn on live flight" }, true);
+      call("2", "pane_act", { pane_id: "p", kind: "click", text: "Live Flights" }, true);
+      approvals.notice({ request_id: "ap1", state: "pending", pane_id: "p", step: 3, kind: "click", label: "Book the flight", summary: "", wait_ms: 60_000, deadline: Date.now() + 60_000 });
+      reached = true;
+      await gate;
+      call("3", "pane_act", { pane_id: "p", kind: "type", ref: "e7", text: "hunter2-Secret!" }, false, "E_NOT_FOUND: no field e7");
+      return { text: JSON.stringify({ say: "All set.", patch: null }), stop_reason: "end" };
+    },
+    async cancel() {},
+    async steer() { return { ok: true, queued: "steer" } as never; },
+    async btw() { return ""; },
+  };
+  const { dir, server, base, H } = await turnsRig(fakeTurns, { approvals });
+  const poll = async () => (await (await fetch(`${base}/assist?screen=operate&mission_id=m1`, { headers: H })).json()) as { working?: boolean; steps?: Array<{ text: string }>; messages: Array<{ role: string; steps?: unknown[] }> };
+  try {
+    const asking = fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "turn on live flights", mission_id: "m1" }) }).then((r) => r.json() as Promise<{ say: string; steps?: Array<{ text: string }> }>);
+    for (let i = 0; i < 300 && !reached; i++) await sleep(10);
+    assert.ok(reached, "the turn never started");
+    const live = await poll();
+    assert.equal(live.working, true);
+    assert.deepEqual(live.steps!.map((s) => s.text), ["opened skill: Turn on live flight", "done", "clicked Live Flights", "done", "waiting for your approval: Book the flight"]);
+    const steer = await fetch(`${base}/assist/command`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", mission_id: "m1", command: "steer", text: "use the cheaper one" }) });
+    assert.equal(steer.status, 200);
+    assert.equal((await poll()).steps!.at(-1)!.text, "got your guidance: use the cheaper one");
+    release();
+    const done = await asking;
+    assert.match(done.say, /All set\./);
+    assert.deepEqual(done.steps!.slice(-2).map((s) => s.text), ["typed into item e7", "failed: no field e7"]);
+    assert.ok(!JSON.stringify(done).includes("hunter2"));
+    const after = await poll();
+    assert.equal(after.steps, undefined, "no live lines once the turn ended");
+    assert.equal(after.messages.find((m) => m.role === "agent" && m.steps)?.steps?.length, 8, "the reply keeps its steps for folding");
+  } finally {
+    release();
+    server.close();
+    await sleep(20);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

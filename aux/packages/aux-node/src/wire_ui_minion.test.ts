@@ -3,14 +3,28 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { ExplorePaneRow, ExploreSessionPort } from "../../mission/src/assist/explore_chat.ts";
+import { createChatApprovals } from "../../mission/src/assist/index.ts";
 import { CURRENT_EXT_VERSION } from "../../mission/src/browserext/service.ts";
+import { EXPLORE_DEFAULT_MS } from "../../mission/src/learn/explore.ts";
+import { isExploring } from "../../mission/src/learn/explore_stop.ts";
+import { buildSkillText } from "../../mission/src/learn/skillfile.ts";
+import type { LearnedSkillData, LearnStep } from "../../mission/src/learn/types.ts";
+import { createMinionUi } from "../../mission/src/minionui/index.ts";
+import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
+import { createBrowserExt, setNodeBrowserExt } from "./browser_ext.ts";
+import { FAST_SHADOW_FILE, readShadowCounts } from "./fast_route.ts";
 import type { FleetDelivery } from "./fleet.ts";
 import type { MissionsCorePort } from "./missions.ts";
+import { paneOpCarrier } from "./pane_route.ts";
 import { startServices } from "./wire_services.ts";
-import { createAuxTurns } from "./wire_turns.ts";
+import { attachedTabPane, createAddonContextSniffer, createMinionChat, wireUiMinion, type AddonMessageContext } from "./wire_ui_minion.ts";
+import { createAuxTurns, type TurnEvent } from "./wire_turns.ts";
 
 class FakeCore implements MissionsCorePort {
   role = "minion";
@@ -45,11 +59,11 @@ class FakeCore implements MissionsCorePort {
   }
 }
 
-async function until(cond: () => boolean, what: string, ms = 8000): Promise<void> {
+async function until(cond: () => boolean, what: string, ms = 8000, every = 20): Promise<void> {
   const t0 = Date.now();
   while (!cond()) {
     if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, every));
   }
 }
 
@@ -246,7 +260,6 @@ test("a busy port does not stop the node: wireMinionPages reports and answers nu
   }
 });
 
-import { wireUiMinion } from "./wire_ui_minion.ts";
 // Owner "Open app..." (card t_da4bf081): terminal.run with an open_app object is never run as a command; it opens a pane on the
 // node's controller (the dep fleet.ts hands over as `panes`) and answers terminal.out {open_app_result}.
 
@@ -677,9 +690,6 @@ test("R38 rework + R198-E: the real minion page has no Terminal card (terminal.m
 // ---- D34 (v0.10.14): the overlord sees an attached browser-extension tab of a minion, with or without a CDP controller ----
 // Real: the extension service + its HTTP/WebSocket door (a real WebSocket plays the extension), the minion's wireUiMinion
 // pane_op handler, the real carrier shape (terminal.run out, terminal.out back). Only the core port and publisher are fakes.
-import net from "node:net";
-import { createBrowserExt, setNodeBrowserExt } from "./browser_ext.ts";
-import { paneOpCarrier } from "./pane_route.ts";
 
 async function extRig(wrap: ((ext: ReturnType<typeof createBrowserExt>) => unknown) | null) {
   const sent: Array<{ kind: string; payload: any }> = [];
@@ -933,4 +943,690 @@ test("R149: a minion's own chat (and n-local's) says the agent's name once; \"Oo
   });
   for (const n of ["1", "2", "3", "4"]) assert.equal(await chat.ask(n), "Ooverlord: OK");
   assert.deepEqual(chat.history().filter((m) => m.role === "agent").map((m) => m.text), ["Ooverlord: OK", "Ooverlord: OK", "Ooverlord: OK", "Ooverlord: OK"]);
+});
+
+// ---- D101 (Kheira v1.0.4): New chat on the minion page and in the add-on really starts empty, through the real routes
+// of the wired minion page: messages, New chat, several polls -> nothing from before comes back. ----
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The wired minion page (wireMinionPages) with a fake agent, and its Agent Chat routes. */
+async function assistRig(dir: string, fake: object) {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const core = new FakeCore([]);
+  core.call = (async (method: string) => (method === "fleet.status" ? { state: "connected", overlord: "ov-1" } : method === "ledger.read" ? { events: [] } : {})) as never;
+  const approvals = createChatApprovals({ decide: async () => {}, runApprovals: null });
+  const w = await wireMinionPages({
+    port: core, runner: null, turns: async () => fake,
+    stateDir: path.join(dir, "state"), configDir,
+    onError: (e: unknown) => { throw e; },
+    control: { ownerTurns: { begin: () => ({ end() {}, reports: [] }) }, approvals },
+  } as never);
+  assert.ok(w);
+  const base = `http://127.0.0.1:${w.handle.port}/mission/api/assist`;
+  const raw = async (url: string, body: unknown) => {
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const post = async (url: string, body: unknown) => {
+    const r = await raw(url, body);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return r.body;
+  };
+  const get = async (qs = "") => {
+    const res = await fetch(`${base}${qs}`);
+    assert.equal(res.status, 200, await res.clone().text());
+    return (await res.json()) as { messages: any[]; session_id?: string };
+  };
+  return {
+    w, approvals, get,
+    ask: (text: string, extra: object = {}) => post(base, { text, ...extra }),
+    newChat: (body: object = {}) => post(`${base}/new`, body),
+    command: (body: object) => raw(`${base}/command`, body),
+  };
+}
+
+/** D101: an agent that answers at once; `release` holds back the answer to "slow question". */
+async function newChatRig(dir: string, release?: { answer: Promise<void> }) {
+  return assistRig(dir, {
+    turn: async (_agent: string, prompt: string) => {
+      if (release && /slow question/.test(prompt)) await release.answer;
+      return { stop_reason: "end", text: "Fine, thanks." };
+    },
+    listAgents: async () => ["worker"],
+  });
+}
+
+test("D101: page path: messages, New chat, 3 polls -> empty; an answered approval does not come back, a waiting one stays", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d101-wmp-"));
+  let r: Awaited<ReturnType<typeof newChatRig>> | undefined;
+  try {
+    r = await newChatRig(dir);
+    const note = (id: string, state: "pending" | "approved") => r!.approvals.notice({ request_id: id, state, pane_id: "p1", step: 1, kind: "click", label: "", summary: `action ${id}`, wait_ms: 60000, deadline: Date.now() + 60000 });
+    note("old-answered", "pending");
+    await r.approvals.decide("old-answered", "approve", "sam");
+    note("old-waiting", "pending");
+    await r.ask("how are you");
+    assert.ok((await r.get()).messages.length >= 4, "owner, agent and both approvals before New chat");
+
+    await sleep(5);
+    const nc = await r.newChat();
+    assert.match(nc.session_id, /^minion-page-1-/);
+    for (let i = 0; i < 3; i++) {
+      const g = await r.get();
+      assert.deepEqual(g.messages.map((m) => m.msg_id), ["ap-old-waiting"], `poll ${i + 1}`);
+      assert.equal(g.messages[0].approval.state, "pending");
+      assert.equal(g.session_id, nc.session_id);
+    }
+    // the next message works in the new chat and shows up next to the approval still waiting
+    await r.ask("hello again");
+    const after = await r.get();
+    assert.deepEqual(after.messages.map((m) => m.role + ":" + m.text.replace(/^Kheira: /, "").slice(0, 11)).sort(), ["agent:Fine, thank", "agent:I need your", "owner:hello again"]);
+  } finally {
+    await r?.w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("D101: add-on path: New chat from the side panel (screen browser, its own session id on every poll) starts empty and stays empty", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d101-wmp-"));
+  let r: Awaited<ReturnType<typeof newChatRig>> | undefined;
+  try {
+    r = await newChatRig(dir);
+    await r.ask("first question", { screen: "browser", session_id: "assist-browser-aaaa" });
+    assert.equal((await r.get("?screen=browser&session_id=assist-browser-aaaa")).messages.length, 2);
+    await sleep(5);
+    const nc = await r.newChat({ screen: "browser" });
+    assert.ok(nc.session_id);
+    // the add-on keeps asking with its old stored session id until it learns the new one, and the page's own poll too
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual((await r.get("?screen=browser&session_id=assist-browser-aaaa")).messages, [], `add-on poll ${i + 1}`);
+      assert.deepEqual((await r.get()).messages, [], `page poll ${i + 1}`);
+    }
+  } finally {
+    await r?.w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("D101: an answer still being written when New chat is pressed does not land in the new chat", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d101-wmp-"));
+  let open!: () => void;
+  const answer = new Promise<void>((res) => { open = res; });
+  let r: Awaited<ReturnType<typeof newChatRig>> | undefined;
+  try {
+    r = await newChatRig(dir, { answer });
+    const slow = r.ask("slow question");
+    await sleep(30);
+    await r.newChat();
+    open();
+    await slow;
+    assert.deepEqual((await r.get()).messages, [], "neither the old question nor its late answer come back");
+  } finally {
+    await r?.w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- D78 (Kheira v1.0.3): "explore" typed in the minion page chat or the add-on's side panel is run by Kheira (one approval, the
+// app the owner sees); the add-on's tab context is kept for the chat without changing the body the page route reads. ----
+
+const TAB: ExplorePaneRow = { pane_id: "x-7-abcdef", app: "127.0.0.1", title: "God's Eye View", url: "http://127.0.0.1:42003/", owner_opened: true, in_canvas: false, via_addon: true };
+const CANVAS: ExplorePaneRow = { pane_id: "p1", app: "http://box", title: "Mission Control", owner_opened: true, in_canvas: true };
+const CTX: AddonMessageContext = { active_tab: { tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }, attached_tabs: [{ tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }] };
+
+function exploreRig(o: { deny?: boolean; explore?: boolean; fast?: boolean } = {}) {
+  const log: string[] = [];
+  const starts: Array<{ pane_id: string; agent?: string }> = [];
+  let active = false;
+  let panesCalls = 0;
+  const port: ExploreSessionPort = {
+    panes: () => (panesCalls++, [TAB, CANVAS]),
+    async start(p) {
+      log.push("start");
+      starts.push({ pane_id: p.pane_id, ...(p.agent ? { agent: p.agent } : {}) });
+      if (o.deny) throw Object.assign(new Error("no"), { code: "E_DENIED" });
+      active = true;
+      return { session_id: "lr-1", pane_id: p.pane_id, app: "God's Eye View", ends_at: new Date(Date.now() + 600_000).toISOString(), minutes: p.minutes };
+    },
+    status: () => ({ active, steps: 3 }),
+    async finish() {
+      log.push("finish");
+      active = false;
+      return { saved: [{ title: "God's Eye View: Open machines", steps: 3 }], steps: 3, refused: 1 };
+    },
+  };
+  const prompts: Array<[string, string]> = [];
+  let begins = 0;
+  let ends = 0;
+  const watched: Array<{ prompt: string; session_id: string }> = [];
+  const chat = createMinionChat({
+    ...(o.fast
+      ? {
+          // O9 review: a stand-in for the node's JEV watch (the real one records one fast_decision per finished turn it wraps)
+          fast: {
+            wrap: (turn: (req: { prompt: string; session_id: string }) => Promise<string>) => async (req: { prompt: string; session_id: string }) => {
+              watched.push(req);
+              return turn(req);
+            },
+          },
+        }
+      : {}),
+    turns: async () => ({
+      turn: async (a: string, t: string) => {
+        log.push("turn");
+        prompts.push([a, t]);
+        active = false; // the agent stops the session itself
+        return { stop_reason: "end", text: "I mapped the machines page." };
+      },
+    }),
+    agent: async () => "missioner",
+    ownerTurns: { begin: () => (begins++, { reports: [], end: () => void ends++ }) } as never,
+    ...(o.explore === false
+      ? {}
+      : {
+          explore: {
+            session: () => port,
+            incoming: (_t: string) => CTX,
+            setTimer: () => () => undefined,
+          },
+        }),
+  });
+  return { chat, log, starts, prompts, watched, counts: () => ({ begins, ends, panesCalls }) };
+}
+
+const ASK = "use exploring skill to explore the god eye view";
+
+test("D78 minion chat: an explore sentence starts ONE session on the add-on tab for the chat's agent, then the turns run", async () => {
+  const r = exploreRig();
+  const out = await r.chat.ask(ASK);
+  assert.equal(r.starts.length, 1);
+  assert.deepEqual(r.starts[0], { pane_id: "x-7-abcdef", agent: "missioner" });
+  assert.equal(r.log[0], "start", "no normal turn before the session started");
+  assert.ok(r.prompts.length >= 1);
+  assert.equal(r.prompts[0]![0], "missioner");
+  assert.ok(r.prompts[0]![1].includes("[kheira-explore"), r.prompts[0]![1].slice(0, 200));
+  assert.equal(r.log.at(-1), "finish");
+  assert.ok(out.includes("God's Eye View: Open machines"), out);
+  assert.deepEqual(r.chat.history().map((m) => m.role), ["owner", "agent"]);
+  assert.equal(r.chat.history()[0]!.text, ASK);
+  assert.equal(r.chat.history()[1]!.text, out);
+  const c = r.counts();
+  assert.equal(c.begins, r.prompts.length);
+  assert.equal(c.ends, r.prompts.length);
+});
+
+test("D78 minion chat: a denied start is a plain line and no turn", async () => {
+  const r = exploreRig({ deny: true });
+  const out = await r.chat.ask(ASK);
+  assert.match(out, /did not approve/i);
+  assert.deepEqual(r.log, ["start"]);
+  assert.equal(r.prompts.length, 0);
+});
+
+test("D78 minion chat: a normal message never touches the session; without the explore dep an explore sentence takes the normal path", async () => {
+  const r = exploreRig();
+  const out = await r.chat.ask("what is my disk space");
+  assert.equal(out, "I mapped the machines page.");
+  assert.deepEqual(r.log, ["turn"]);
+  assert.equal(r.counts().panesCalls, 0);
+  const old = exploreRig({ explore: false });
+  await old.chat.ask(ASK);
+  assert.deepEqual(old.log, ["turn"]);
+  assert.equal(old.starts.length, 0);
+  assert.equal(old.prompts[0]![1].includes("[kheira-explore"), false);
+});
+
+test("D78 attachedTabPane: active tab by id, by url, the only attached tab, none; never a non-add-on row", () => {
+  const other: ExplorePaneRow = { pane_id: "x-9-123456", app: "example.com", title: "Example", url: "https://example.com/", owner_opened: true, via_addon: true };
+  const rows = [TAB, other, CANVAS];
+  assert.equal(attachedTabPane(rows, { active_tab: { tab_id: 7 } }), "x-7-abcdef");
+  assert.equal(attachedTabPane(rows, { active_tab: { tab_id: 99, url: "https://example.com/" } }), "x-9-123456");
+  assert.equal(attachedTabPane(rows, { attached_tabs: [{ tab_id: 9 }] }), "x-9-123456");
+  assert.equal(attachedTabPane(rows, {}), undefined);
+  assert.equal(attachedTabPane([CANVAS], { active_tab: { tab_id: 7, url: "http://box" } }), undefined);
+  assert.equal(attachedTabPane([{ ...CANVAS, pane_id: "x-7-aaaaaa" }], { active_tab: { tab_id: 7 } }), undefined);
+});
+
+async function sniffServer(sniffer: ReturnType<typeof createAddonContextSniffer>) {
+  const server = http.createServer(async (req, res) => {
+    if (await sniffer.handler(req, res)) return;
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c as string));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ got: Buffer.concat(chunks).toString("utf8") }));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+  const send = async (path: string, body?: string, method = "POST") => ((await (await fetch(base + path, { method, ...(body !== undefined ? { body, headers: { "content-type": "application/json" } } : {}) })).json()) as { got: string }).got;
+  const close = async () => {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+  };
+  return { send, close };
+}
+
+test("D78 add-on context sniffer: keeps the add-on's tabs for the chat, the route still reads the same body", async () => {
+  let clock = 1_000;
+  const sniffer = createAddonContextSniffer({ now: () => clock, maxAgeMs: 500 });
+  const s = await sniffServer(sniffer);
+  try {
+    const body = JSON.stringify({ screen: "browser", text: "explore this", context: { active_tab: { tab_id: 7 } } });
+    assert.equal(await s.send("/mission/api/assist", body), body);
+    assert.deepEqual(sniffer.take("explore this"), { active_tab: { tab_id: 7 } });
+    assert.equal(sniffer.take("explore this"), undefined, "once only");
+
+    await s.send("/mission/api/assist", body);
+    assert.equal(sniffer.take("something else"), undefined);
+
+    await s.send("/mission/api/assist", body);
+    clock += 501;
+    assert.equal(sniffer.take("explore this"), undefined, "expired");
+
+    assert.equal(await s.send("/mission/api/other", body), body);
+    assert.equal(sniffer.take("explore this"), undefined);
+    assert.equal(await s.send("/mission/api/assist", undefined, "GET"), "");
+    assert.equal(sniffer.take("explore this"), undefined);
+
+    assert.equal(await s.send("/mission/api/assist", "not json {"), "not json {");
+    assert.equal(sniffer.take("not json {"), undefined);
+
+    const op = JSON.stringify({ screen: "operate", text: "explore this", context: { active_tab: { tab_id: 7 } } });
+    assert.equal(await s.send("/mission/api/assist", op), op);
+    assert.equal(sniffer.take("explore this"), undefined);
+  } finally {
+    await s.close();
+  }
+});
+
+test("O9 review: every turn of an explore request in the minion chat goes through the JEV watch (once each), the answer is unchanged", async () => {
+  const plain = exploreRig();
+  const expected = await plain.chat.ask(ASK);
+  const r = exploreRig({ fast: true });
+  const out = await r.chat.ask(ASK);
+  assert.equal(out, expected, "watch only: the answer is the same");
+  assert.ok(r.prompts.length >= 1);
+  assert.equal(r.watched.length, r.prompts.length, "one watched turn per agent turn");
+  assert.ok(r.watched[0]!.prompt.includes("[kheira-explore"));
+  // R181 review fix: the exploring's turns run in their own agent session, so the chat's session stays free for questions
+  assert.equal(r.watched[0]!.session_id, "minion-page~explore");
+  assert.equal(r.counts().begins, r.prompts.length, "the owner's turn still counts as the owner's");
+  assert.equal(r.counts().ends, r.prompts.length);
+  // a normal message is still watched once
+  const n = exploreRig({ fast: true });
+  await n.chat.ask("what is my disk space");
+  assert.equal(n.watched.length, 1);
+});
+
+// ---- R123: Agent Chat /stop, /steer and /btw on the minion page (and the add-on side panel) reach the real agent runtime
+// through the wired page: POST /mission/api/assist/command. ----
+
+/** R123: a fake agent runtime that records cancel / steer / btw; "slow question" waits for open(). */
+async function commandRig(dir: string, opts: { steerResult?: { queued?: string } } = {}) {
+  const cancels: Array<[string, string]> = [];
+  const steers: Array<[string, string, string, string]> = [];
+  const btws: Array<[string, string, string]> = [];
+  let open!: () => void;
+  const gate = new Promise<void>((res) => { open = res; });
+  const fake = {
+    turn: async (_agent: string, prompt: string) => {
+      if (/slow question/.test(prompt)) await gate;
+      return { stop_reason: "end", text: "Fine, thanks." };
+    },
+    listAgents: async () => ["worker"],
+    cancel: async (a: string, s: string) => { cancels.push([a, s]); },
+    steer: async (a: string, s: string, t: string, by: string) => { steers.push([a, s, t, by]); return opts.steerResult as never; },
+    btw: async (a: string, s: string, q: string) => { btws.push([a, s, q]); return `side answer to ${q}`; },
+  };
+  return { ...(await assistRig(dir, fake)), cancels, steers, btws, open };
+}
+
+async function withRig<T>(fn: (r: Awaited<ReturnType<typeof commandRig>>) => Promise<T>, opts: { steerResult?: { queued?: string } } = {}): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r123-mn-"));
+  let r: Awaited<ReturnType<typeof commandRig>> | undefined;
+  try {
+    r = await commandRig(dir, opts);
+    return await fn(r);
+  } finally {
+    r?.open();
+    await r?.w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("R123 minion: /steer with a slow ask pending reaches turns.steer(worker, minion-page, text, by)", () => withRig(async (r) => {
+  const slow = r.ask("slow question");
+  await sleep(40);
+  const c = await r.command({ command: "steer", text: "take the short way" });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  assert.equal(c.body.say, "steering: take the short way");
+  assert.equal(r.steers.length, 1);
+  const [agent, sid, text, by] = r.steers[0]!;
+  assert.deepEqual([agent, sid, text], ["worker", "minion-page", "take the short way"]);
+  assert.ok(by, "the login is passed as by");
+  r.open();
+  await slow;
+}));
+
+test("R123 minion: /steer answered with follow_up says it is kept for the next turn", () => withRig(async (r) => {
+  const c = await r.command({ command: "steer", text: "later" });
+  assert.equal(c.status, 200);
+  assert.match(c.body.say, /steering: later \(kept for the next turn\)/);
+}, { steerResult: { queued: "follow_up" } }));
+
+test("R123 minion: /btw goes to turns.btw, answer is a side note, history has owner line + answer both side", () => withRig(async (r) => {
+  const slow = r.ask("slow question");
+  await sleep(40);
+  const c = await r.command({ command: "btw", text: "where are we?" });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  assert.equal(c.body.say, "side answer to where are we?");
+  assert.equal(c.body.side, true);
+  assert.deepEqual(r.btws, [["worker", "minion-page", "where are we?"]]);
+  const h = (await r.get()).messages;
+  const owner = h.find((m) => m.role === "owner" && m.text === "/btw where are we?");
+  const ans = h.find((m) => m.role === "agent" && m.text === "side answer to where are we?");
+  assert.ok(owner?.side === true, JSON.stringify(h));
+  assert.ok(ans?.side === true, JSON.stringify(h));
+  r.open();
+  await slow;
+}));
+
+test("R123 minion: /stop cancels the agent turn and closes the chat's pending approvals", () => withRig(async (r) => {
+  r.approvals.notice({ request_id: "ap1", state: "pending", pane_id: "p1", step: 1, kind: "click", label: "", summary: "action ap1", wait_ms: 60000, deadline: Date.now() + 60000 });
+  assert.equal((await r.get()).messages.find((m) => m.approval)?.approval.state, "pending");
+  const slow = r.ask("slow question");
+  await sleep(40);
+  const c = await r.command({ command: "stop", text: "" });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  assert.deepEqual(r.cancels, [["worker", "minion-page"]]);
+  assert.equal(c.body.kind, "stop");
+  const h = (await r.get()).messages;
+  const ap = h.find((m) => m.approval);
+  assert.notEqual(ap?.approval.state, "pending", JSON.stringify(h));
+  assert.equal(ap?.approval.state, "cancelled", JSON.stringify(h));
+  assert.ok(h.some((m) => m.role === "owner" && m.text === "/stop"));
+  r.open();
+  await slow;
+}));
+
+test("R123 minion: after New chat the commands use the NEW session id", () => withRig(async (r) => {
+  await sleep(5);
+  const nc = await r.newChat();
+  assert.match(nc.session_id, /^minion-page-1-/);
+  await r.command({ command: "steer", text: "x" });
+  await r.command({ command: "btw", text: "q" });
+  await r.command({ command: "stop", text: "" });
+  assert.equal(r.steers[0]![1], nc.session_id);
+  assert.equal(r.btws[0]![1], nc.session_id);
+  assert.equal(r.cancels[0]![1], nc.session_id);
+}));
+
+test("R123 minion: the add-on's request body (screen browser) works the same", () => withRig(async (r) => {
+  const s = await r.command({ screen: "browser", command: "steer", text: "from the panel" });
+  assert.equal(s.status, 200, JSON.stringify(s.body));
+  assert.equal(s.body.say, "steering: from the panel");
+  assert.equal(r.steers[0]![0], "worker");
+  assert.equal(r.steers[0]![1], "minion-page");
+  const b = await r.command({ screen: "browser", command: "btw", text: "panel q" });
+  assert.equal(b.body.side, true);
+  assert.deepEqual(r.btws, [["worker", "minion-page", "panel q"]]);
+  const c = await r.command({ screen: "browser", command: "stop" });
+  assert.equal(c.status, 200);
+  assert.deepEqual(r.cancels, [["worker", "minion-page"]]);
+}));
+
+test("R123 minion: /steer with no text is a usage line and turns.steer is NOT called; unknown command is 400", () => withRig(async (r) => {
+  const u = await r.command({ command: "steer", text: "   " });
+  assert.equal(u.status, 200, JSON.stringify(u.body));
+  assert.equal(u.body.kind, "usage");
+  assert.equal(r.steers.length, 0);
+  const bad = await r.command({ command: "explode", text: "x" });
+  assert.equal(bad.status, 400, JSON.stringify(bad.body));
+}));
+
+// ---- R124 (Kheira v1.0.7): the minion page's Agent Chat shows what the agent does, step by step, on the chat's existing poll.
+// A fake agent turn opens a skill, calls two tools (one fails), waits for an approval, gets a steer; real HTTP, real ChatApprovals. ----
+
+test("R124: live step lines come on the poll in order, then fold onto the reply; a typed password never shows", async (t) => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "r124-"));
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const ra = createRunApprovals();
+  const approvals = createChatApprovals({ runApprovals: ra, decide: async () => undefined });
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  let midReached: () => void = () => undefined;
+  const mid = new Promise<void>((r) => (midReached = r));
+  const chat = createMinionChat({
+    agent: async () => "agent-1",
+    approvals,
+    turns: async () => ({
+      steer: async () => ({ ok: true, queued: "steer" }),
+      cancel: async () => undefined,
+      btw: async () => "",
+      listAgents: async () => [],
+      turn: async (_agent: string, _text: string, opts?: { session_id?: string; onEvent?: (ev: { type?: string; data?: Record<string, unknown> }) => void }) => {
+        const ev = opts?.onEvent ?? (() => undefined);
+        const call = (id: string, tool: string, args: unknown, ok: boolean, summary = ""): void => {
+          ev({ type: "tool_execution_start", data: { tool_call_id: id, tool, args } });
+          ev({ type: "tool_execution_end", data: { tool_call_id: id, ok, summary, duration_ms: 3 } });
+        };
+        call("1", "skill_view", { name: "Turn on live flight" }, true);
+        call("2", "pane_act", { pane_id: "p", kind: "click", text: "Live Flights" }, true);
+        approvals.notice({ request_id: "ap1", state: "pending", pane_id: "p", step: 3, kind: "click", label: "Book the flight", summary: "", wait_ms: 60_000, deadline: Date.now() + 60_000 });
+        midReached();
+        await gate;
+        call("3", "pane_act", { pane_id: "p", kind: "type", ref: "e7", text: "hunter2-Secret!" }, false, "E_NOT_FOUND: no field e7");
+        return { stop_reason: "end", text: "All set." };
+      },
+    }),
+  });
+  const ui = createMinionUi({ stateDir, join: async () => ({ state: "joined", overlord: "o1" }), login: () => "sam", runApprovals: ra, chat });
+  const server = http.createServer((req, res) => void ui.handle(req, res).then((done) => done || res.writeHead(404).end()));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/assist`;
+  try {
+    const posting = fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "turn on live flights" }) });
+    await mid;
+    const live = (await (await fetch(base)).json()) as { working?: boolean; steps?: Array<{ text: string }> };
+    assert.equal(live.working, true);
+    assert.deepEqual(live.steps!.map((s) => s.text), ["opened skill: Turn on live flight", "done", "clicked Live Flights", "done", "waiting for your approval: Book the flight"]);
+    // the owner's steer shows as a line too
+    await chat.command!("steer", "use the cheaper one", "sam");
+    const live2 = (await (await fetch(base)).json()) as { steps?: Array<{ text: string }> };
+    assert.equal(live2.steps!.at(-1)!.text, "got your guidance: use the cheaper one");
+    release();
+    const done = (await (await posting).json()) as { say: string; steps?: Array<{ text: string }> };
+    assert.match(done.say, /All set/);
+    assert.deepEqual(done.steps!.slice(-2).map((s) => s.text), ["typed into item e7", "failed: no field e7"]);
+    assert.ok(!JSON.stringify(done).includes("hunter2"));
+    // after the turn: no live lines, the reply in the history keeps them (the page folds them into "N steps")
+    const after = (await (await fetch(base)).json()) as { working?: boolean; steps?: unknown; messages: Array<{ role: string; steps?: unknown[] }> };
+    assert.equal(after.working, undefined);
+    assert.equal(after.steps, undefined);
+    assert.equal(after.messages.find((m) => m.role === "agent" && m.steps)?.steps?.length, 8);
+  } finally {
+    release();
+    server.close();
+  }
+});
+
+// ---- v1.0.12 (card t_f0c00ad9): a bare "stop" typed in a minion's own Agent Chat while that chat explores ends the exploring
+// session (agent turn cancelled, ONE line posted). Without exploring, "stop" is an ordinary turn. ----
+
+const PANE: ExplorePaneRow = { pane_id: "p-gev", app: "http://127.0.0.1:42003", title: "God's Eye View", owner_opened: true, in_canvas: true };
+const STOP_ASK = "explore God's Eye View for 15 minutes";
+
+function stopRig() {
+  const log: string[] = [];
+  let active = false;
+  const port: ExploreSessionPort = {
+    panes: () => [PANE],
+    async start(p) {
+      log.push("start");
+      active = true;
+      return { session_id: "lr-1", pane_id: p.pane_id, app: "God's Eye View", ends_at: new Date(Date.now() + 15 * 60_000).toISOString(), minutes: 15 };
+    },
+    status: () => ({ active, steps: 1 }),
+    async finish(_id, o) {
+      log.push(`finish save=${o?.save !== false}`);
+      active = false;
+      return { saved: [], steps: 1, refused: 0 };
+    },
+  };
+  const chat = createMinionChat({
+    turns: async () =>
+      ({
+        // an exploring turn runs until it is cancelled; any other turn answers at once
+        turn: (_a: string, text: string, o: { session_id: string }) => {
+          log.push(`turn ${o.session_id}`);
+          return /safe exploring session/.test(text) ? new Promise(() => undefined) : Promise.resolve({ stop_reason: "end", text: "Nothing is running." });
+        },
+        cancel: async (a: string, s: string) => void log.push(`cancel ${a} ${s}`),
+      }) as never,
+    agent: async () => "missioner",
+    explore: { session: () => port, setTimer: () => () => undefined },
+  });
+  return { chat, log };
+}
+
+test("minion chat: 'stop' while exploring ends it, cancels the agent turn and posts one line", async () => {
+  const { chat, log } = stopRig();
+  const running = chat.ask(STOP_ASK);
+  const sid = chat.session();
+  // R181 review fix: the exploring's agent turn runs in its own agent session (`<chat>~explore`); the chat id still names the exploring
+  await until(() => isExploring(sid) && log.includes(`turn ${sid}~explore`), "the exploring turn", 3000, 5);
+
+  const said = await chat.ask("stop");
+  assert.match(said, /^Stopped exploring God's Eye View as you asked/);
+  assert.equal(isExploring(sid), false, "the exploring session ended");
+  assert.ok(log.includes(`cancel missioner ${sid}~explore`), `the agent turn was cancelled: ${log.join(" | ")}`);
+  assert.ok(log.includes("finish save=false"));
+  await running;
+  const h = chat.history().map((m) => `${m.role}: ${m.text}`);
+  assert.deepEqual(h, [`owner: ${STOP_ASK}`, "owner: stop", `agent: ${said}`], "one line after the stop, none from the explore request");
+  assert.equal(log.filter((l) => l.startsWith("turn ")).length, 1, "the stop never reached the agent");
+});
+
+test("minion chat: 'stop' with nothing exploring is an ordinary turn, as before", async () => {
+  const { chat, log } = stopRig();
+  const said = await chat.ask("stop");
+  assert.match(said, /Nothing is running\./);
+  assert.deepEqual(log, [`turn ${chat.session()}`]);
+});
+
+// ---- O9 (Kheira v1.0.4): JEV watch mode records the minion page chat and the add-on side panel chat. Real files in temp dirs,
+// the real page server, a fake JEV decider and a fake agent. No network. ----
+
+const APP = { name: "Maps", origin: "https://maps.example.test" };
+const click = (name: string): LearnStep => ({ kind: "click", target: { role: "button", name, point: { x: 1, y: 1 }, vw: 100, vh: 100 } });
+
+function shadowRig(mode: "off" | "shadow") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "o9-"));
+  const state = path.join(dir, "state");
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const skillDir = path.join(state, "skills", "learned-maps-cloud");
+  fs.mkdirSync(skillDir, { recursive: true });
+  const data: LearnedSkillData = { v: 1, app: APP, name: "show cloud layer", start_url: `${APP.origin}/`, steps: [click("Layers"), click("Cloud")] };
+  fs.writeFileSync(path.join(skillDir, "SKILL.md"), buildSkillText(data));
+  const ledger: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  const port = {
+    async hello() { return { role: "minion" }; },
+    async call(method: string, params?: any) {
+      if (method === "ledger.append") ledger.push(...(params?.events ?? []));
+      return method === "fleet.status" ? { state: "connected", overlord: "ov-1", node_id: "n-1" } : {};
+    },
+    subscribe() { return () => {}; },
+    async ledgerAppend(e: any[]) { ledger.push(...e); return []; },
+    async reply() {},
+  };
+  const turnCalls: Array<{ text: string; session_id?: string }> = [];
+  const turns = async () => ({
+    listAgents: async () => ["worker"],
+    turn: async (_agent: string, text: string, opts?: { session_id?: string; onEvent?: (e: TurnEvent) => void }) => {
+      turnCalls.push({ text, ...(opts?.session_id ? { session_id: opts.session_id } : {}) });
+      // the big model runs the learned skill the owner named: this is what the watch compares with JEV's pick
+      opts?.onEvent?.({ type: "tool_execution_start", data: { tool_call_id: "c1", tool: "run_skill", args: { pane_id: "p1", name: "show cloud layer" } } });
+      opts?.onEvent?.({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: true } });
+      return { stop_reason: "end", text: "The layer is on." };
+    },
+  });
+  const decider = { choose: async () => ({ pick: "", confidence: 0.9, margin: 0.8, model: "jev-1.14", ms: 1, mode: "shadow" as const }), yesno: async () => ({ p: 0.9, model: "jev-1.14", ms: 1, mode: "shadow" as const }) };
+  return { dir, state, configDir, port, turns, ledger, turnCalls, wiring: { port, runner: null, turns, stateDir: state, configDir, onError: (e: unknown) => { throw e; }, fast: { settings: () => ({ mode }), decider } } };
+}
+
+const postPage = (port: number, body: unknown) => fetch(`http://127.0.0.1:${port}/mission/api/assist`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+test("O9: a minion page chat turn and an add-on chat turn each record one fast_decision, and the answers are unchanged", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const r = shadowRig("shadow");
+  const w = await wireMinionPages(r.wiring as never);
+  assert.ok(w);
+  try {
+    const page = await postPage(w.handle.port, { text: "run show cloud layer" });
+    assert.match(await page.text(), /The layer is on\./);
+    for (let i = 0; i < 100 && r.ledger.filter((e) => e.kind === "fast_decision").length < 1; i++) await sleep(5);
+    assert.equal(r.ledger.filter((e) => e.kind === "fast_decision").length, 1);
+
+    // the browser add-on's side panel: the same route, with the tabs it has attached
+    const addon = await postPage(w.handle.port, { screen: "browser", text: "run show cloud layer please", context: { active_tab: { tab_id: 4, title: "Maps", url: `${APP.origin}/` }, attached_tabs: [] } });
+    assert.match(await addon.text(), /The layer is on\./);
+    for (let i = 0; i < 100 && r.ledger.filter((e) => e.kind === "fast_decision").length < 2; i++) await sleep(5);
+    const fds = r.ledger.filter((e) => e.kind === "fast_decision");
+    assert.equal(fds.length, 2);
+    for (const fd of fds) {
+      assert.equal(fd.payload["use"], "route");
+      assert.equal(fd.payload["decided"], "learned-maps-cloud");
+      assert.equal(fd.payload["agree"], true);
+    }
+    assert.equal(readShadowCounts(path.join(r.state, FAST_SHADOW_FILE))!.exact.cases, 1 + 1);
+    // the agent got the owner's words as before (no hint, no change to the session)
+    assert.equal(r.turnCalls.length, 2);
+    assert.match(r.turnCalls[0]!.text, /run show cloud layer/);
+    assert.equal(r.turnCalls[0]!.session_id, "minion-page");
+  } finally {
+    await w.close();
+    fs.rmSync(r.dir, { recursive: true, force: true });
+  }
+});
+
+test("O9: with JEV off the minion page chat records nothing and answers as before", async () => {
+  const { wireMinionPages } = await import("./wire_ui_minion.ts");
+  const r = shadowRig("off");
+  const w = await wireMinionPages(r.wiring as never);
+  assert.ok(w);
+  try {
+    const page = await postPage(w.handle.port, { text: "run show cloud layer" });
+    assert.match(await page.text(), /The layer is on\./);
+    await sleep(60);
+    assert.deepEqual(r.ledger.filter((e) => e.kind === "fast_decision"), []);
+    assert.equal(fs.existsSync(path.join(r.state, FAST_SHADOW_FILE)), false);
+  } finally {
+    await w.close();
+    fs.rmSync(r.dir, { recursive: true, force: true });
+  }
+});
+
+test("O9: wireUiMinion and wireMinionPages on one node share one fast route (one watch, one count)", async () => {
+  const { minionFastRoute } = await import("./wire_ui_minion.ts");
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "o9s-"));
+  const mk = () => minionFastRoute({ stateDir: state, append: async () => [], agent: async () => "a", panes: () => null, onError: (e) => { throw e; } });
+  const a = mk();
+  const b = mk();
+  assert.ok(a);
+  assert.equal(a, b);
+  fs.rmSync(state, { recursive: true, force: true });
+});
+
+// ---- R110b review (Kheira v1.0.4 follow-up): the add-on side panel's learning label names the real time limit: 15 minutes. ----
+
+test("R110b review: the side panel's cap label says 15 min (the limit an exploring session has by default)", () => {
+  const html = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../browser-ext/static/sidepanel.html"), "utf8");
+  assert.equal(EXPLORE_DEFAULT_MS, 15 * 60_000);
+  assert.match(html, /<span id="learn-cap" class="sp-learn-cap">15 min cap<\/span>/);
+  assert.doesNotMatch(html, /10 min cap/);
 });
