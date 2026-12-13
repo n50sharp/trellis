@@ -1,5 +1,5 @@
-// Egress wiring for trellisd serve (T023): net.request at /egress/<profile>/... on the core endpoint
-// (docs/spec/05-design.md sections 2.1, 2.3; architecture K6). Keys come from the core vault (T022);
+// Egress wiring for trellisd serve: net.request at /egress/<profile>/... on the core endpoint
+// (docs/spec/05-design.md sections 2.1, 2.3; architecture K6). Keys come from the core vault;
 // when the vault failed to open, profiles that inject a secret answer E_UNAVAILABLE.
 package main
 
@@ -52,8 +52,8 @@ func serveEgress(srv *api.Server, path, coreConfig string, rec *telemetry.Record
 	h.Refresh()
 	if v != nil {
 		b := providerBackend(v, h, path)
-		fleetd.SetProviderBackend(b)                          // T193 POST /ops/setup/provider
-		srv.Handle("provider.setup", providerSetupHandler(b)) // R30 minion Welcome via aux->core
+		fleetd.SetProviderBackend(b)                          // POST /ops/setup/provider
+		srv.Handle("provider.setup", providerSetupHandler(b)) // minion Welcome via aux->core
 	}
 	srv.HTTP = h
 	srv.Redact = egress.Redact
@@ -64,7 +64,7 @@ func serveEgress(srv *api.Server, path, coreConfig string, rec *telemetry.Record
 type noVault struct{}
 
 func (noVault) Use(_, name, _, _, _ string) ([]byte, error) {
-	return nil, errs.New(errs.EUnavailable, "vault is not available in this build; secret "+name+" cannot be injected")
+	return nil, errs.New(errs.E_UNAVAILABLE, "vault is not available in this build; secret "+name+" cannot be injected")
 }
 
 func (noVault) Values() [][]byte { return nil }
@@ -110,7 +110,7 @@ func providerSetupHandler(b *fleetd.ProviderBackend) api.MethodFunc {
 		var in fleetd.ProviderSetupInput
 		if len(params) > 0 && string(params) != "null" {
 			if err := json.Unmarshal(params, &in); err != nil {
-				return nil, errs.New(errs.EBadRequest, "provider.setup: invalid params: "+err.Error())
+				return nil, errs.New(errs.E_BAD_REQUEST, "provider.setup: invalid params: "+err.Error())
 			}
 		}
 		res, err := fleetd.SetupProvider(b, principal, in)
@@ -119,7 +119,7 @@ func providerSetupHandler(b *fleetd.ProviderBackend) api.MethodFunc {
 			if errors.As(err, &e) {
 				return nil, e
 			}
-			return nil, errs.New(errs.EInternal, err.Error())
+			return nil, errs.New(errs.E_INTERNAL, err.Error())
 		}
 		return res, nil
 	}

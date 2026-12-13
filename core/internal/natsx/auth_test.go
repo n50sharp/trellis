@@ -168,7 +168,7 @@ func TestShutdownClosesListener(t *testing.T) {
 	}
 }
 
-// Sprint 8 live subjects (spec 008 O8b): a minion publishes its own frame and overlay subjects and
+// Live subjects (spec 008): a minion publishes its own frame and overlay subjects and
 // subscribes its own watch, lease and input; nothing of another node, and never publishes input.
 func TestLiveSubjectPermissions(t *testing.T) {
 	f := newFakeNet()
@@ -220,7 +220,7 @@ func TestLiveSubjectPermissions(t *testing.T) {
 	wantViolation(t, aerrs, "subscribe B live.watch")
 }
 
-// Sprint 9 subjects (spec 009 O9a): a minion publishes its own mem.ledger and task events and
+// Mission subjects (spec 009): a minion publishes its own mem.ledger and task events and
 // subscribes its own task commands and req.log.tail; never another node's.
 func TestSprint9SubjectPermissions(t *testing.T) {
 	f := newFakeNet()

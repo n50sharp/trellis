@@ -1,6 +1,6 @@
 package budget
 
-// [fleet] table of the core config file (specs/006-m2-the-fleet/spec.md design decisions 1 and 7; T067).
+// [fleet] table of the core config file.
 // It lives beside the [budget] parser because both read the same file with the same TOML subset.
 
 import (
@@ -15,7 +15,7 @@ import (
 // FleetConfig is the [fleet] table of the core config file:
 //
 //	[fleet]
-//	enabled = true                 # default false: no fleet code runs (sprint-4/5 behaviour)
+//	enabled = true                 # default false: no fleet code runs
 //	heartbeat_s = 15               # minion heartbeat interval
 //	hostname = "box1"              # tsnet host part; default the OS hostname
 //	authkey_file = "/etc/trellis/authkey"  # optional tailnet auth key file (never logged)
@@ -105,7 +105,7 @@ func ParseFleetConfig(data []byte) (FleetConfig, error) {
 			}
 		}
 		if err != nil {
-			return FleetConfig{}, errs.New(errs.EBadRequest, fmt.Sprintf("core config line %d: [fleet] %v", i+1, err))
+			return FleetConfig{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("core config line %d: [fleet] %v", i+1, err))
 		}
 	}
 	return c, nil

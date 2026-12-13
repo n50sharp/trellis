@@ -1,4 +1,4 @@
-// Package install is the user-level vs system-level install of Trellis (R33 card 1, docs/spec/notes/r33-user-level-services.md,
+// Package install is the user-level vs system-level install of Trellis (docs/spec/notes/r33-user-level-services.md,
 // docs/spec/03-architecture.md "trellis-boot"). It computes the file layout for each mode, renders the systemd unit or the
 // Windows logon task, and registers them through an injectable Runner, so every path and unit file is testable as a
 // normal user on any OS.

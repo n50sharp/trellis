@@ -1,4 +1,4 @@
-// T215 entry test (spec 015 sprint 15): `trellisd serve` as an overlord on a temp state with a fake tailnet.
+// `trellisd serve` as an overlord on a temp state with a fake tailnet.
 // POST /ops/setup/provider through the front door stores the key in the vault; fleet.invites and term.run answer
 // through the real api server. term.run is proven routed to the term package (agent lookup answers, not a stub or
 // unknown method); the forbid decision needs an OS agent account (/etc/passwd trellis-a-*), which main.go gives no seam

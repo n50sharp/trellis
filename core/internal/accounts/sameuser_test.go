@@ -1,4 +1,4 @@
-// Same-user mode tests (R33 card 2, docs/spec/notes/r33-user-level-services.md). They run as a normal user.
+// Same-user mode tests (docs/spec/notes/r33-user-level-services.md). They run as a normal user.
 package accounts
 
 import (

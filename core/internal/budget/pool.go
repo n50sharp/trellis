@@ -4,7 +4,7 @@ package budget
 // robin, a credential that the provider rate-limits enters cooldown, recorded in a `fallback` event that
 // names the credential by its secret name only, never by value.
 //
-// K3 (v1.1.0 core patch, docs/80-hermes-v10-reuse-for-kheira.md section 4): the cooldown is sized by the
+// The cooldown (docs/80-hermes-v10-reuse-for-kheira.md section 4) is sized by the
 // kind of limit. Ported from Hermes Agent (MIT, Nous Research): agent/provider_error_resets.py
 // (set_reset_from_vendor_headers, _duration_string_seconds -> resetFromHeaders, DurationString),
 // agent/credential_pool_errors.py (bench_kind, next_transient_strike, transient_bench_seconds ->
@@ -33,7 +33,7 @@ import (
 //     reset field in the body) names when the limit lifts: until then, never above MaxCooldown;
 //   - KindQuota: a 402, or a 429 whose words say an allowance is spent (prepaid credits, quota): QuotaCooldown;
 //   - KindPlanWindow: a 402 that names a plan or usage window and gives its reset time (a subscription such
-//     as Nous, R190), kept apart from prepaid credits: until that reset, never above MaxPlanCooldown;
+//     as Nous), kept apart from prepaid credits: until that reset, never above MaxPlanCooldown;
 //   - KindTransient: a bare 429: TransientSteps on repeats, starting over after TransientQuiet.
 //
 // MaxCooldown stays the cap for what a rate-limit header says; a spent allowance (quota, plan window) is
@@ -49,7 +49,7 @@ const (
 // TransientSteps is the rest of the 1st, 2nd and 3rd-or-later bare 429 in a row on one key.
 var TransientSteps = []time.Duration{DefaultCooldown, 2 * time.Minute, 5 * time.Minute}
 
-// Kinds of a cooldown (hermes credential_pool_errors.py COOLDOWN_KIND_*, plus the plan window of R190).
+// Kinds of a cooldown (hermes credential_pool_errors.py COOLDOWN_KIND_*, plus the plan window).
 const (
 	KindWindow     = "window"
 	KindPlanWindow = "plan_window"
@@ -401,7 +401,7 @@ func DurationString(v string) (time.Duration, bool) {
 }
 
 // Word lists from hermes agent/error_classifier.py (lowercased substrings). planWindowWords is ours: a 402
-// that names an included-usage or plan window (Nous "usage_window_and_credits_exhausted", R190).
+// that names an included-usage or plan window (Nous "usage_window_and_credits_exhausted").
 var (
 	planWindowWords = []string{
 		"usage_window", "usage window", "included usage", "plan limit", "plan window", "subscription",

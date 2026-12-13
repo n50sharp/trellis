@@ -1595,7 +1595,7 @@ func stageAuxNodeFiles(t *testing.T, repoRoot, dstDir, version, overrideMainTS s
 // to strip TypeScript types for files under node_modules, and a signed bundle may
 // not contain the workspace symlink that avoids this in development. Uses Node's
 // own module.stripTypeScriptTypes, rewrites "./x.ts" specifiers and the exports map.
-// Used for any @trellis workspace package staged under node_modules (spec 003: aux-sdk, tools): it walks
+// Used for any @trellis workspace package staged under node_modules (aux-sdk, tools): it walks
 // src/ recursively, drops tests and declarations and rewrites every "./src/....ts" in package.json.
 func stripSDKTypes(t *testing.T, sdkDir string) {
 	t.Helper()

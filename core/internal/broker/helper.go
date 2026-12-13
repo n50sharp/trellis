@@ -1,6 +1,6 @@
 package broker
 
-// The privileged helper channel (T043; plan decision 4): the core runs each approved action in a child
+// The privileged helper channel (plan decision 4): the core runs each approved action in a child
 // process started from its own executable (`trellisd helper`), root on Linux, LocalSystem on Windows. The
 // child reads one HelperRequest as JSON on stdin, re-verifies everything with the platform runner
 // (`newPlatformRunner`) against the trust store file and its own used-grants table, and writes one
@@ -73,16 +73,16 @@ func LoadTrustStore(path string) (*TrustStore, error) {
 	var f trustFile
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, errs.New(errs.EUnavailable, fmt.Sprintf("broker helper: read trust store: %v", err))
+		return nil, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("broker helper: read trust store: %v", err))
 	}
 	if err := json.Unmarshal(b, &f); err != nil || len(f.Keys) == 0 {
-		return nil, errs.New(errs.EUnavailable, "broker helper: trust store is empty or corrupt")
+		return nil, errs.New(errs.E_UNAVAILABLE, "broker helper: trust store is empty or corrupt")
 	}
 	t := &TrustStore{keys: map[string]ed25519.PublicKey{}}
 	for id, s := range f.Keys {
 		k, err := base64.StdEncoding.DecodeString(s)
 		if err != nil || len(k) != ed25519.PublicKeySize {
-			return nil, errs.New(errs.EUnavailable, "broker helper: bad key "+id+" in trust store")
+			return nil, errs.New(errs.E_UNAVAILABLE, "broker helper: bad key "+id+" in trust store")
 		}
 		t.Add(id, k)
 	}
@@ -94,7 +94,7 @@ func asErr(err error) *errs.Error {
 	if errors.As(err, &e) {
 		return e
 	}
-	return errs.New(errs.EInternal, err.Error())
+	return errs.New(errs.E_INTERNAL, err.Error())
 }
 
 // ServeHelper is the body of `trellisd helper`: one request from in, one response to out. It returns the
@@ -123,13 +123,13 @@ func helperRunWith(ctx context.Context, in io.Reader, build func(*TrustStore, st
 	}
 	b, err := io.ReadAll(io.LimitReader(in, maxHelperRequest+1))
 	if err != nil || len(b) > maxHelperRequest {
-		return fail(errs.New(errs.EBadRequest, "broker helper: request unreadable or too large"))
+		return fail(errs.New(errs.E_BAD_REQUEST, "broker helper: request unreadable or too large"))
 	}
 	var req HelperRequest
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		return fail(errs.New(errs.EBadRequest, "broker helper: bad request: "+err.Error()))
+		return fail(errs.New(errs.E_BAD_REQUEST, "broker helper: bad request: "+err.Error()))
 	}
 	trust, err := LoadTrustStore(req.TrustStore)
 	if err != nil {
@@ -169,7 +169,7 @@ type HelperRunner struct {
 func (h *HelperRunner) PublishTrust(t *TrustStore) error {
 	dir := filepath.Join(h.StateDir, "broker")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("broker helper: mkdir: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("broker helper: mkdir: %v", err))
 	}
 	return WriteTrustStore(filepath.Join(dir, TrustStoreFile), t)
 }
@@ -180,7 +180,7 @@ func (h *HelperRunner) Run(ctx context.Context, g Grant, a Action) (Transcript, 
 	if exe == "" {
 		var err error
 		if exe, err = os.Executable(); err != nil {
-			return Transcript{ExitCode: -1}, errs.New(errs.EUnavailable, "broker helper: own executable: "+err.Error())
+			return Transcript{ExitCode: -1}, errs.New(errs.E_UNAVAILABLE, "broker helper: own executable: "+err.Error())
 		}
 	}
 	args := h.Args
@@ -191,7 +191,7 @@ func (h *HelperRunner) Run(ctx context.Context, g Grant, a Action) (Transcript, 
 	req, err := json.Marshal(HelperRequest{Grant: g, Action: a, TrustStore: filepath.Join(dir, TrustStoreFile), NodeID: h.NodeID,
 		UsedGrants: filepath.Join(dir, HelperUsedFile), DenyRoots: h.DenyRoots})
 	if err != nil {
-		return Transcript{ExitCode: -1}, errs.New(errs.EInternal, "broker helper: encode request")
+		return Transcript{ExitCode: -1}, errs.New(errs.E_INTERNAL, "broker helper: encode request")
 	}
 	timeout := h.Timeout
 	if timeout <= 0 {
@@ -209,12 +209,12 @@ func (h *HelperRunner) Run(ctx context.Context, g Grant, a Action) (Transcript, 
 	c.WaitDelay = 2 * time.Second
 	runErr := c.Run()
 	if cctx.Err() != nil {
-		return Transcript{ExitCode: -1}, errs.New(errs.ETimeout, "broker helper: did not answer within "+timeout.String())
+		return Transcript{ExitCode: -1}, errs.New(errs.E_TIMEOUT, "broker helper: did not answer within "+timeout.String())
 	}
 	var resp HelperResponse
 	if err := json.Unmarshal(stdout.buf.Bytes(), &resp); err != nil {
 		msg := fmt.Sprintf("broker helper: no valid response (%v): %v %s", runErr, err, strings.TrimSpace(stderr.buf.String()))
-		return Transcript{ExitCode: -1}, errs.New(errs.EInternal, msg)
+		return Transcript{ExitCode: -1}, errs.New(errs.E_INTERNAL, msg)
 	}
 	tr := resp.Transcript
 	tr.Stdout, tr.Stderr = resp.Stdout, resp.Stderr

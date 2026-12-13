@@ -167,7 +167,7 @@ func TestCredentialUnavailableOnLinux(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = mgr.Credential("coder")
-	if err == nil || !strings.Contains(err.Error(), errs.EUnavailable) {
-		t.Fatalf("Credential on Linux = %v, want %s", err, errs.EUnavailable)
+	if err == nil || !strings.Contains(err.Error(), errs.E_UNAVAILABLE) {
+		t.Fatalf("Credential on Linux = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
 }

@@ -35,7 +35,7 @@ import (
 	"trellis.dev/core/internal/tailnet"
 )
 
-// Sprint-7 overlord tests (T081): FakeNet, the in-process natsx server, real keys and SQLite.
+// Overlord join-and-trust tests: FakeNet, the in-process natsx server, real keys and SQLite.
 
 // s7Overlord starts an overlord with the repo's Cedar bundle and an audit recorder on its ledger.
 func s7Overlord(t *testing.T, fn *tailnet.FakeNet, more func(*Config)) *side {
@@ -279,7 +279,7 @@ func TestS7JoinOutcomesIdentityFromWhoIs(t *testing.T) {
 	if code, b, _ := front(t, m2, ov, http.MethodGet, "/v1/node", nil, nil); code != http.StatusOK || !strings.Contains(string(b), r2.NodeID) {
 		t.Fatalf("GET /v1/node after approve: %d %s", code, b)
 	}
-	if err := ov.rt.Approve(ctx, r2.NodeID, "human:test"); codeOf(err) != errs.EConflict {
+	if err := ov.rt.Approve(ctx, r2.NodeID, "human:test"); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("approve of an active node: %v", err)
 	}
 }
@@ -413,7 +413,7 @@ func TestS7RenewAndRotateWithGrace(t *testing.T) {
 	if err := ov.rt.reg.SetState(ctx, id, registry.StateQuarantined, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if ok, reason, _ := renew(); ok || reason != errs.EForbidden {
+	if ok, reason, _ := renew(); ok || reason != errs.E_FORBIDDEN {
 		t.Fatalf("renew of an inactive node: %v %q", ok, reason)
 	}
 	if err := ov.rt.reg.SetState(ctx, id, registry.StateActive, ""); err != nil {
@@ -578,7 +578,7 @@ func TestS7ScopesRefuseAndWiden(t *testing.T) {
 	if n := ov.count(t, events.KindScopeChange); n != 1 {
 		t.Fatalf("scope_change events: %d", n)
 	}
-	if _, err := ov.rt.Send(ctx, "admin", SendParams{Kind: "obj.done", To: id, Payload: done}); codeOf(err) == errs.EForbidden {
+	if _, err := ov.rt.Send(ctx, "admin", SendParams{Kind: "obj.done", To: id, Payload: done}); codeOf(err) == errs.E_FORBIDDEN {
 		t.Fatalf("obj.done after work granted: %v", err)
 	}
 	if err := mn.rt.Link().Send("obj.up.done", done); err != nil {

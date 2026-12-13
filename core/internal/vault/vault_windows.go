@@ -32,10 +32,10 @@ func defaultKeyScope() KeyScope {
 func ensureDir(dir string) error {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return errs.New(errs.EInternal, fmt.Sprintf("vault: mkdir: %v", err))
+			return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: mkdir: %v", err))
 		}
 		if err := applyACL(dir, true); err != nil {
-			return errs.New(errs.EInternal, fmt.Sprintf("vault: dir ACL: %v", err))
+			return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: dir ACL: %v", err))
 		}
 	}
 	return nil
@@ -45,12 +45,12 @@ func ensureDir(dir string) error {
 func lockFile(path string) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("vault: open lock: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: open lock: %v", err))
 	}
 	var ol windows.Overlapped
 	if err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &ol); err != nil {
 		_ = f.Close()
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("vault: lock: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: lock: %v", err))
 	}
 	return func() {
 		var ol windows.Overlapped
@@ -239,7 +239,7 @@ func platformUnprotectKey(blob []byte) ([]byte, KeyScope, error) {
 	}()
 	var scope KeyScope
 	if descrPtr == nil {
-		scope = KeyScopeMachine // legacy pre-R33 machine-scope DPAPI blob
+		scope = KeyScopeMachine // legacy machine-scope DPAPI blob
 	} else {
 		switch windows.UTF16PtrToString(descrPtr) {
 		case dpapiDescrPrefix + string(KeyScopeUser):
@@ -253,12 +253,12 @@ func platformUnprotectKey(blob []byte) ([]byte, KeyScope, error) {
 
 func ensureScopePerms(dir string, scope KeyScope, files ...string) error {
 	if err := applyACLForScope(dir, true, scope); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("vault: dir ACL: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: dir ACL: %v", err))
 	}
 	for _, f := range files {
 		if _, err := os.Stat(f); err == nil {
 			if err := applyACLForScope(f, false, scope); err != nil {
-				return errs.New(errs.EInternal, fmt.Sprintf("vault: file ACL: %v", err))
+				return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: file ACL: %v", err))
 			}
 		}
 	}

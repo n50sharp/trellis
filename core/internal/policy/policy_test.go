@@ -84,7 +84,7 @@ func TestGoldenCases(t *testing.T) {
 	}
 }
 
-// T193: every provider host is permitted for an agent at risk 1 to 3; an unlisted host still asks.
+// Every provider host is permitted for an agent at risk 1 to 3; an unlisted host still asks.
 func TestProviderHostsPermitted(t *testing.T) {
 	t.Parallel()
 	eng, _ := loadDefaultEngine(t)
@@ -105,7 +105,7 @@ func TestProviderHostsPermitted(t *testing.T) {
 	}
 }
 
-// v1.1.0 N1a (R190, docs/nous-subscription-assessment.md 2.1): the Nous Portal (device-code sign-in, token
+// The Nous Portal (docs/nous-subscription-assessment.md 2.1; device-code sign-in, token
 // refresh) is only for core's own token manager on the overlord. Agents and plugins never reach it (not through
 // core, not through a pane, no secret.use), a minion node gets no permit, plain http is refused for everyone,
 // and the inference host rules stay as they were.
@@ -952,7 +952,7 @@ func TestSensitivePathForbidOnUnsafeSpellings(t *testing.T) {
 	}
 }
 
-// Hard line (spec 007 design decision 13): Swap can never replace or drop it.
+// Hard line: Swap can never replace or drop it.
 func TestHardlineSurvivesSwap(t *testing.T) {
 	t.Parallel()
 	_, b := loadDefaultEngine(t)
@@ -1011,7 +1011,7 @@ func TestHardlineArgvSpellings(t *testing.T) {
 	}
 }
 
-// No bundle (spec 007 design decision 12, E26-S02): version "none", NoBundle true, hard line still applies.
+// No bundle (E26-S02): version "none", NoBundle true, hard line still applies.
 func TestNoBundleEngine(t *testing.T) {
 	t.Parallel()
 	eng := policy.NewNoBundleEngine()

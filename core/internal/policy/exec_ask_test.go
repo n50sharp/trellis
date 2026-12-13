@@ -8,7 +8,7 @@ func execReq(principal string) Request {
 		Context:  Context{Risk: 3, WorkspaceRoot: "/ws"}}
 }
 
-// D14: the no-bundle set permits exec.run in the workspace; ExecAsk makes every agent kind ask.
+// The no-bundle set permits exec.run in the workspace; ExecAsk makes every agent kind ask.
 func TestExecAskEveryAgentKind(t *testing.T) {
 	t.Setenv("TRELLIS_EXEC_ASK", "")
 	e := NewNoBundleEngine()
@@ -45,7 +45,7 @@ func TestExecAskOwnerSwitchOff(t *testing.T) {
 	}
 }
 
-// D16: unmatched net.request Ask (unlisted host with no policy match) is opened by default for agents,
+// Unmatched net.request Ask (unlisted host with no policy match) is opened by default for agents,
 // while explicit Ask rules, non-agent principals, and Forbid stay unchanged.
 func TestExecAskOpensNetRequestAsk(t *testing.T) {
 	req := Request{Principal: "agent:missioner", Action: "net.request", Resource: Resource{Host: "images.example.test"}, Context: Context{Risk: 2}}

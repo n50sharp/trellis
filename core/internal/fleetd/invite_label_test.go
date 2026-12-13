@@ -15,7 +15,7 @@ import (
 	"trellis.dev/core/internal/registry"
 )
 
-// Spec 015 entry test: an install line minted with a label lists as valid, then used by the node that joins.
+// An install line minted with a label lists as valid, then used by the node that joins.
 func TestInstallLineLabelThenNodeJoins(t *testing.T) {
 	ctx := context.Background()
 	getDir, _, _, _ := writeFakeGetDir(t)
@@ -64,7 +64,7 @@ func TestInstallLineLabelRejected(t *testing.T) {
 	for _, l := range []string{strings.Repeat("a", 65), "bad;label", "tab\tx"} {
 		_, _, err := BuildInstallLine(InviteInput{Label: l, TTL: time.Hour})
 		var e *errs.Error
-		if !asErr(err, &e) || e.Code != errs.EBadRequest {
+		if !asErr(err, &e) || e.Code != errs.E_BAD_REQUEST {
 			t.Errorf("label %q: err = %v, want E_BAD_REQUEST", l, err)
 		}
 	}

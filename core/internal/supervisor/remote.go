@@ -1,6 +1,6 @@
 package supervisor
 
-// Remote launch (R33 card 4b): with isolation on, agents are started by the admin helper `trellis-priv` as their own
+// Remote launch: with isolation on, agents are started by the admin helper `trellis-priv` as their own
 // OS account, not by this process. The helper builds the sandbox and drops to the account; here we only hand it the
 // plain argv (node, agent entry, args), watch the pid and stop it. priv.Client satisfies Remote.
 

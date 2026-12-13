@@ -76,7 +76,7 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("fleetd: front door listen: %w", err)
 	}
-	r.serveFrontDoor(ctx, front, r.frontDoor()) // https + http redirect when the tailnet has certificates (R35/R36)
+	r.serveFrontDoor(ctx, front, r.frontDoor()) // https + http redirect when the tailnet has certificates
 
 	r.probe(ctx) // probe before start (K12)
 	if _, err := r.ov.Start(ctx, r.cfg.ForceRealm); err != nil {
@@ -172,8 +172,8 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 	return nil
 }
 
-// startNousRefresh attaches the Nous token refresher (v1.1.0 card N1d, R190) to the overlord's sign-in manager
-// once the vault is up. It runs only on the overlord (minions get the current token from it, N1e) and only while
+// startNousRefresh attaches the Nous token refresher to the overlord's sign-in manager
+// once the vault is up. It runs only on the overlord (minions get the current token from it) and only while
 // signed in: a later sign-in starts it. One refresher per core; the claim file in the state dir keeps a second core
 // on the same state dir from refreshing at the same time (refresh tokens are single use).
 func (r *Runtime) startNousRefresh(ctx context.Context) bool {
@@ -289,21 +289,21 @@ func (r *Runtime) frontDoor() http.Handler {
 	mux.HandleFunc("GET /v1/node", func(w http.ResponseWriter, q *http.Request) {
 		p, err := r.node.WhoIs(q.Context(), q.RemoteAddr)
 		if err != nil {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.EForbidden})
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.E_FORBIDDEN})
 			return
 		}
 		n, err := r.reg.Get(q.Context(), p.NodeKey)
 		if err != nil {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": errs.ENotFound})
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": errs.E_NOT_FOUND})
 			return
 		}
 		if n.State != registry.StateActive { // quarantined, pending or revoked: tell the state and reason
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.EForbidden, "node_id": n.NodeID,
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.E_FORBIDDEN, "node_id": n.NodeID,
 				"state": n.State, "reason": n.StateReason})
 			return
 		}
 		if !r.ovd.ready.Load() {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errs.EUnavailable})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errs.E_UNAVAILABLE})
 			return
 		}
 		if err := r.ensureNode(q.Context(), n.NodeID); err != nil {
@@ -314,12 +314,12 @@ func (r *Runtime) frontDoor() http.Handler {
 	})
 	mux.HandleFunc("POST /v1/join", r.handleJoin)
 	mux.HandleFunc("GET /get/{file...}", r.handleGet)
-	r.canvasRoutes(mux)  // canvas.go (spec 008 O8e)
-	r.missionRoutes(mux) // mission.go (spec 009 O9e)
-	r.stopRoutes(mux)    // frontdoor_stop.go (spec 010 T122)
-	r.policyRoutes(mux)  // policy_push.go (spec 013 T179)
-	r.setupRoutes(mux)   // frontdoor_setup.go (spec 010 T123)
-	r.restartRoutes(mux) // frontdoor_restart.go (R34)
+	r.canvasRoutes(mux)  // canvas.go
+	r.missionRoutes(mux) // mission.go
+	r.stopRoutes(mux)    // frontdoor_stop.go
+	r.policyRoutes(mux)  // policy_push.go
+	r.setupRoutes(mux)   // frontdoor_setup.go
+	r.restartRoutes(mux) // frontdoor_restart.go
 	return mux
 }
 
@@ -406,7 +406,7 @@ func (r *Runtime) fetchRealm(ctx context.Context, p tailnet.Peer) (RealmStatus, 
 func (r *Runtime) getJSON(ctx context.Context, p tailnet.Peer, path string, out any) error {
 	addr, ok := p.Addr()
 	if !ok {
-		return errs.New(errs.EUnavailable, "fleetd: peer has no address")
+		return errs.New(errs.E_UNAVAILABLE, "fleetd: peer has no address")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -423,7 +423,7 @@ func (r *Runtime) getJSON(ctx context.Context, p tailnet.Peer, path string, out 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return errs.New(errs.EUnavailable, fmt.Sprintf("fleetd: %s %s: HTTP %d", p.Host, path, resp.StatusCode))
+		return errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("fleetd: %s %s: HTTP %d", p.Host, path, resp.StatusCode))
 	}
 	return json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 64<<10)).Decode(out)
 }
@@ -432,7 +432,7 @@ func (r *Runtime) getJSON(ctx context.Context, p tailnet.Peer, path string, out 
 // announce the new epoch on sys.realm.
 func (r *Runtime) Promote(ctx context.Context) (RealmStatus, error) {
 	if r.ov == nil {
-		return RealmStatus{}, errs.New(errs.EConflict, "fleetd: realm promote runs on an overlord")
+		return RealmStatus{}, errs.New(errs.E_CONFLICT, "fleetd: realm promote runs on an overlord")
 	}
 	epoch, err := r.ov.Promote(ctx)
 	if err != nil {

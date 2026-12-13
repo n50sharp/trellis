@@ -13,7 +13,7 @@ import (
 	"trellis.dev/core/internal/term"
 )
 
-// Spec 015 entry test: term.run and fleet.invites are registered with the aux permission and reach their
+// term.run and fleet.invites are registered with the aux permission and reach their
 // package through the real api server; a wrong principal is E_FORBIDDEN, the right one is never "unknown method".
 func TestUIMethodsRegisteredAndReach(t *testing.T) {
 	for _, m := range []string{"term.run", "fleet.invites"} {
@@ -65,7 +65,7 @@ func TestLedgerAppendRedactsTerminalPayload(t *testing.T) {
 	}
 }
 
-// R30: provider.setup is PermAux only; when no handler is registered it returns E_UNAVAILABLE.
+// provider.setup is PermAux only; when no handler is registered it returns E_UNAVAILABLE.
 func TestProviderSetupMethodRegisteredAndPermAux(t *testing.T) {
 	perms, ok := api.MethodPermissions["provider.setup"]
 	if !ok || len(perms) != 1 || perms[0] != api.PermAux {

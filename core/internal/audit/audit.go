@@ -106,7 +106,7 @@ type Approval struct {
 	Risk      string `json:"risk"`
 	Approver  string `json:"approver,omitempty"`
 	Reason    string `json:"reason"`
-	ExpiresAt string `json:"expires_at,omitempty"` // approval_requested only (RFC 3339, spec 010 T121)
+	ExpiresAt string `json:"expires_at,omitempty"` // approval_requested only (RFC 3339)
 }
 
 // Membership is the join / revoke / scope_change payload (K13, E12).
@@ -185,7 +185,7 @@ func WithPermitSampleN(n int) Option {
 // NewRecorder returns a Recorder appending to w.
 func NewRecorder(w *ledger.Writer, opts ...Option) (*Recorder, error) {
 	if w == nil {
-		return nil, errs.New(errs.EInternal, "audit: nil ledger writer")
+		return nil, errs.New(errs.E_INTERNAL, "audit: nil ledger writer")
 	}
 	r := &Recorder{w: w, sampleN: DefaultPermitSampleN}
 	for _, o := range opts {
@@ -214,7 +214,7 @@ func ActionDigest(action any) (string, error) {
 // encode builds the JCS payload bytes: the kind fields plus the "audit" object.
 func encode(meta Meta, payload any) ([]byte, error) {
 	if meta.Actor == "" {
-		return nil, errs.New(errs.EBadRequest, "audit: actor is required")
+		return nil, errs.New(errs.E_BAD_REQUEST, "audit: actor is required")
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -222,10 +222,10 @@ func encode(meta Meta, payload any) ([]byte, error) {
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
-		return nil, errs.New(errs.EInternal, "audit: payload must encode as a JSON object")
+		return nil, errs.New(errs.E_INTERNAL, "audit: payload must encode as a JSON object")
 	}
 	if _, clash := obj["audit"]; clash {
-		return nil, errs.New(errs.EInternal, `audit: payload must not define an "audit" field`)
+		return nil, errs.New(errs.E_INTERNAL, `audit: payload must not define an "audit" field`)
 	}
 
 	var digest string
@@ -235,7 +235,7 @@ func encode(meta Meta, payload any) ([]byte, error) {
 		digest, err = ActionDigest(json.RawMessage(body))
 	}
 	if err != nil {
-		return nil, errs.New(errs.EBadRequest, err.Error())
+		return nil, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 
 	a, err := json.Marshal(Audit{
@@ -259,10 +259,10 @@ func encode(meta Meta, payload any) ([]byte, error) {
 
 func (r *Recorder) record(ctx context.Context, kind string, meta Meta, payload any) (ledger.Receipt, error) {
 	if r == nil || r.w == nil {
-		return ledger.Receipt{}, errs.New(errs.EInternal, "audit: nil recorder")
+		return ledger.Receipt{}, errs.New(errs.E_INTERNAL, "audit: nil recorder")
 	}
 	if !events.Valid(kind) {
-		return ledger.Receipt{}, errs.New(errs.EInternal, "audit: unknown event kind "+kind)
+		return ledger.Receipt{}, errs.New(errs.E_INTERNAL, "audit: unknown event kind "+kind)
 	}
 	data, err := encode(meta, payload)
 	if err != nil {
@@ -281,7 +281,7 @@ func (r *Recorder) record(ctx context.Context, kind string, meta Meta, payload a
 		return ledger.Receipt{}, fmt.Errorf("audit: append %s: %w", kind, err)
 	}
 	if len(rs) != 1 {
-		return ledger.Receipt{}, errs.New(errs.EInternal, "audit: ledger returned no receipt")
+		return ledger.Receipt{}, errs.New(errs.E_INTERNAL, "audit: ledger returned no receipt")
 	}
 	return rs[0], nil
 }
@@ -443,7 +443,7 @@ func (r *Recorder) shouldRecordPermit() bool {
 // recorded reports whether a record was written.
 func (r *Recorder) RecordDecision(ctx context.Context, m Meta, req policy.Request, d policy.Decision) (rc ledger.Receipt, recorded bool, err error) {
 	if r == nil || r.w == nil {
-		return ledger.Receipt{}, false, errs.New(errs.EInternal, "audit: nil recorder")
+		return ledger.Receipt{}, false, errs.New(errs.E_INTERNAL, "audit: nil recorder")
 	}
 	p := PolicyDecision{
 		Action:        req.Action,

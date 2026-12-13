@@ -1,7 +1,7 @@
 // Package natsx runs the overlord's in-process NATS JetStream server (component K14).
 //
 // Implements: specs/006-m2-the-fleet/spec.md design decisions 3 and 4, scenarios 7 and 8;
-// docs/spec/03-architecture.md K14, ADR-002 (and its T060 addendum under ADR-009), 8.2 subject
+// docs/spec/03-architecture.md K14, ADR-002 (and its addendum under ADR-009), 8.2 subject
 // layout and per-minion permissions; story E12-S05.
 //
 // nats-server v2.15.3 has no option that accepts a net.Listener (its only listener comes from
@@ -116,9 +116,9 @@ func Start(cfg Config) (*Server, error) {
 		CustomClientAuthentication: auth,
 		MaxControlLine:             4096,
 		DisableShortFirstPing:      true,
-		MaxPending:                 8 << 20,         // R206 M4: cap per-client pending buffer (default 64 MiB)
-		WriteDeadline:              2 * time.Second, // R206 M4: cut stalled writers promptly
-		JetStreamMaxMemory:         64 << 20,        // R206 M4: cap JetStream memory storage (default 75% of RAM)
+		MaxPending:                 8 << 20,         // cap per-client pending buffer (default 64 MiB)
+		WriteDeadline:              2 * time.Second, // cut stalled writers promptly
+		JetStreamMaxMemory:         64 << 20,        // cap JetStream memory storage (default 75% of RAM)
 	}
 	ns, err := server.NewServer(opts)
 	if err != nil {

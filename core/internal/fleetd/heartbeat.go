@@ -1,7 +1,6 @@
 package fleetd
 
-// T069 heartbeat plug (specs/006-m2-the-fleet/spec.md scenario 10 and design decision 7;
-// architecture K10, K12): the minion runs heartbeat.Sender under its session ctx, the overlord a
+// Heartbeat plug (architecture K10, K12): the minion runs heartbeat.Sender under its session ctx, the overlord a
 // heartbeat.Tracker whose Snapshot is the health section of fleet.status. Beats go straight over
 // the link (Link.Request on a core NATS subject), never through the outbox or a JetStream stream.
 
@@ -76,7 +75,7 @@ func (r *Runtime) goRun(ctx context.Context, f func(context.Context)) {
 }
 
 // lease is the realm lease of heartbeat.reply: valid for lease_s while this overlord is active (spec 007
-// design decision 11; sprint 6 used Missed intervals).
+// design decision 11).
 func (r *Runtime) lease(now time.Time) heartbeat.Lease {
 	rs := r.RealmStatus()
 	l := heartbeat.Lease{Realm: rs.RealmID, Epoch: rs.Epoch}

@@ -93,17 +93,17 @@ func TestNewTSNetValidAndLogRedaction(t *testing.T) {
 
 	// Unstarted methods fail cleanly without calling tsnet.Up.
 	ctx := context.Background()
-	if _, err := node.Peers(ctx); !hasErrCode(err, errs.EUnavailable) {
-		t.Fatalf("Peers before Start err = %v, want %s", err, errs.EUnavailable)
+	if _, err := node.Peers(ctx); !hasErrCode(err, errs.E_UNAVAILABLE) {
+		t.Fatalf("Peers before Start err = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
-	if _, err := node.WhoIs(ctx, "100.64.0.1:4222"); !hasErrCode(err, errs.EUnavailable) {
-		t.Fatalf("WhoIs before Start err = %v, want %s", err, errs.EUnavailable)
+	if _, err := node.WhoIs(ctx, "100.64.0.1:4222"); !hasErrCode(err, errs.E_UNAVAILABLE) {
+		t.Fatalf("WhoIs before Start err = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
-	if _, err := node.Dial(ctx, "tcp", "100.64.0.1:4222"); !hasErrCode(err, errs.EUnavailable) {
-		t.Fatalf("Dial before Start err = %v, want %s", err, errs.EUnavailable)
+	if _, err := node.Dial(ctx, "tcp", "100.64.0.1:4222"); !hasErrCode(err, errs.E_UNAVAILABLE) {
+		t.Fatalf("Dial before Start err = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
-	if _, err := node.Listen("tcp", ":4222"); !hasErrCode(err, errs.EUnavailable) {
-		t.Fatalf("Listen before Start err = %v, want %s", err, errs.EUnavailable)
+	if _, err := node.Listen("tcp", ":4222"); !hasErrCode(err, errs.E_UNAVAILABLE) {
+		t.Fatalf("Listen before Start err = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
 
 	// Verify Logf and UserLogf scrub the fake auth key and keep ring bounded.
@@ -121,8 +121,8 @@ func TestNewTSNetValidAndLogRedaction(t *testing.T) {
 	if err := node.Close(); err != nil {
 		t.Fatalf("Close before Start: %v", err)
 	}
-	if _, err := node.Peers(ctx); !hasErrCode(err, errs.EStopped) {
-		t.Fatalf("Peers after Close err = %v, want %s", err, errs.EStopped)
+	if _, err := node.Peers(ctx); !hasErrCode(err, errs.E_STOPPED) {
+		t.Fatalf("Peers after Close err = %v, want %s", err, errs.E_STOPPED)
 	}
 }
 
@@ -253,16 +253,16 @@ func TestTSNetStartRetryAfterFailure(t *testing.T) {
 	if err := node.Start(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Start #1 err = %v, want DeadlineExceeded", err)
 	}
-	if _, err := node.Peers(ctx); !hasErrCode(err, errs.EUnavailable) {
-		t.Fatalf("Peers after failed Start #1 = %v, want %s", err, errs.EUnavailable)
+	if _, err := node.Peers(ctx); !hasErrCode(err, errs.E_UNAVAILABLE) {
+		t.Fatalf("Peers after failed Start #1 = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
 
 	// Attempt 2: Up succeeds, LocalClient fails.
 	if err := node.Start(ctx); err == nil {
 		t.Fatalf("expected Start #2 to fail on LocalClient")
 	}
-	if _, err := node.Peers(ctx); !hasErrCode(err, errs.EUnavailable) {
-		t.Fatalf("Peers after failed Start #2 = %v, want %s", err, errs.EUnavailable)
+	if _, err := node.Peers(ctx); !hasErrCode(err, errs.E_UNAVAILABLE) {
+		t.Fatalf("Peers after failed Start #2 = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
 
 	// Attempt 3: succeeds and populates Self.
@@ -315,8 +315,8 @@ func TestTSNetWhoIsLogin(t *testing.T) {
 		t.Fatalf("NewTSNet: %v", err)
 	}
 	ctx := context.Background()
-	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.EUnavailable) {
-		t.Fatalf("WhoIsLogin before Start err = %v, want %s", err, errs.EUnavailable)
+	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.E_UNAVAILABLE) {
+		t.Fatalf("WhoIsLogin before Start err = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
 
 	k := key.NewNode().Public()
@@ -370,17 +370,17 @@ func TestTSNetWhoIsLogin(t *testing.T) {
 		t.Fatalf("nil UserProfile: login=%q err=%v", login, err)
 	}
 	respDoc = apitype.WhoIsResponse{}
-	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.ENotFound) {
-		t.Fatalf("empty Node err = %v, want %s", err, errs.ENotFound)
+	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.E_NOT_FOUND) {
+		t.Fatalf("empty Node err = %v, want %s", err, errs.E_NOT_FOUND)
 	}
 
 	_ = node.Close()
-	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.EStopped) {
-		t.Fatalf("WhoIsLogin after Close err = %v, want %s", err, errs.EStopped)
+	if _, _, err := node.WhoIsLogin(ctx, "100.64.0.9:1234"); !hasErrCode(err, errs.E_STOPPED) {
+		t.Fatalf("WhoIsLogin after Close err = %v, want %s", err, errs.E_STOPPED)
 	}
 }
 
-// D87: the sealed rejoin key. A node whose control record is gone (ephemeral node dropped while the machine
+// The sealed rejoin key. A node whose control record is gone (ephemeral node dropped while the machine
 // was off the network) must log in again with the key it kept, after the pending key file is deleted.
 func TestTSNetKeepsRejoinKeyAndReusesItAfterPendingFileIsGone(t *testing.T) {
 	state := t.TempDir()

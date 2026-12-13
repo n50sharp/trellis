@@ -1,4 +1,4 @@
-// T189 entry test (spec 013 sprint 14 tail): backup, restore, ctl stage and doctor reached through main.go run() on one
+// Backup, restore, ctl stage and doctor reached through main.go run() on one
 // temp state. None of them answers a stub error; each does its real step.
 package main
 

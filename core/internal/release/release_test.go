@@ -760,7 +760,7 @@ func TestQuarantineLKGDuringProbationAndQuarantinedLKGRollbackRefused(t *testing
 		t.Fatal("expected Quarantine(a) to fail while a is LKG")
 	}
 	var eErr *errs.Error
-	if !errors.As(err, &eErr) || eErr.Code != errs.EConflict {
+	if !errors.As(err, &eErr) || eErr.Code != errs.E_CONFLICT {
 		t.Fatalf("expected EConflict from Quarantine(a), got %v", err)
 	}
 	st := mgr.Status()

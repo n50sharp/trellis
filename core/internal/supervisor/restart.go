@@ -1,4 +1,4 @@
-// R34 (v0.10.5): core-mediated restart through the OS service manager (systemd on Linux,
+// Core-mediated restart through the OS service manager (systemd on Linux,
 // Windows SCM service TrellisBoot + scheduled task TrellisAux on Windows).
 package supervisor
 
@@ -28,7 +28,7 @@ func ValidateRestartTarget(raw string) (RestartTarget, error) {
 	case RestartTargetAll:
 		return RestartTargetAll, nil
 	default:
-		return "", errs.New(errs.EBadRequest, fmt.Sprintf("invalid restart target %q (want aux or all)", raw))
+		return "", errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("invalid restart target %q (want aux or all)", raw))
 	}
 }
 
@@ -43,7 +43,7 @@ type ServiceManagerConfig struct {
 	AuxKeeper *Keeper
 	UnitBoot  string
 	UnitAux   string
-	// UserUnits: Linux user-level install (R33) - run systemctl --user.
+	// UserUnits: Linux user-level install - run systemctl --user.
 	UserUnits      bool
 	WinServiceBoot string
 	WinTaskAux     string
@@ -76,7 +76,7 @@ func NewServiceManager(cfg ServiceManagerConfig) ServiceManager {
 	return &osServiceManager{cfg: cfg}
 }
 
-// windowsRestartAllScript builds the cmd.exe line for "restart everything" on Windows (R113i, F5).
+// windowsRestartAllScript builds the cmd.exe line for "restart everything" on Windows (F5).
 // Aux is ended first and core stopped after it, so aux never keeps calling a core that is already gone
 // (that logged "read EPIPE" about ten times, test A23); then core starts, then aux. With a core-kept aux
 // (auxTask false) stopping the service ends aux with it, so only the service is touched.

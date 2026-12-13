@@ -137,7 +137,7 @@ func TestCtlSecretRefusesArgvAndEmptyValue(t *testing.T) {
 		t.Fatalf("--value flag accepted: %d", code)
 	}
 	for _, in := range []string{"", "\n"} {
-		if code, _, errOut = runSecret(t, in, append([]string{"put", "anthropic"}, sd...)...); code != 1 || !strings.Contains(errOut, errs.EBadRequest) {
+		if code, _, errOut = runSecret(t, in, append([]string{"put", "anthropic"}, sd...)...); code != 1 || !strings.Contains(errOut, errs.E_BAD_REQUEST) {
 			t.Fatalf("empty stdin %q: code=%d err=%q", in, code, errOut)
 		}
 	}
@@ -156,7 +156,7 @@ func TestCtlSecretRefusesArgvAndEmptyValue(t *testing.T) {
 	orig := currentIsAdmin
 	currentIsAdmin = func() bool { return false }
 	defer func() { currentIsAdmin = orig }()
-	if code, _, errOut = runSecret(t, "v", append([]string{"put", "anthropic"}, sd...)...); code != 1 || !strings.Contains(errOut, errs.EForbidden) {
+	if code, _, errOut = runSecret(t, "v", append([]string{"put", "anthropic"}, sd...)...); code != 1 || !strings.Contains(errOut, errs.E_FORBIDDEN) {
 		t.Fatalf("non-admin: %d %q", code, errOut)
 	}
 }
@@ -292,7 +292,7 @@ func TestSecretListAPI(t *testing.T) {
 	// Plugins have no secret.list permission (design 2.2).
 	principal.Store("plugin:x")
 	var e *errs.Error
-	if err := callCoreRPC(sock, pipe, "secret.list", nil, nil); !errors.As(err, &e) || e.Code != errs.EForbidden {
+	if err := callCoreRPC(sock, pipe, "secret.list", nil, nil); !errors.As(err, &e) || e.Code != errs.E_FORBIDDEN {
 		t.Errorf("plugin secret.list: %v", err)
 	}
 }
@@ -307,7 +307,7 @@ func TestSecretListUnavailableVault(t *testing.T) {
 		t.Fatal("serveVault opened a vault with a bad key")
 	}
 	_, e := secretListHandler(nil)(context.Background(), "aux", nil)
-	if e == nil || e.Code != errs.EUnavailable {
+	if e == nil || e.Code != errs.E_UNAVAILABLE {
 		t.Fatalf("nil vault: %v", e)
 	}
 }

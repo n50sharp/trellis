@@ -40,7 +40,7 @@ func removeOS() error {
 
 func lookupUserSIDOS(osUser string) (string, error) {
 	if strings.TrimSpace(osUser) == "" {
-		return "", errs.New(errs.EBadRequest, "fence: empty Windows account name")
+		return "", errs.New(errs.E_BAD_REQUEST, "fence: empty Windows account name")
 	}
 	sid, _, _, err := windows.LookupSID("", osUser)
 	if err != nil {

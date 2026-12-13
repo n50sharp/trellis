@@ -1,6 +1,6 @@
 package fleetd
 
-// Minion scopes, sys.revoke and the local stop (card T082): specs/007-m2-join-and-trust/spec.md design
+// Minion scopes, sys.revoke and the local stop: specs/007-m2-join-and-trust/spec.md design
 // decisions 6 and 9, scenarios 4 and 7. Scopes come from the join reply and scope.set, kept in
 // <state>/fleetd/scopes.json; a command kind outside them is refused (peer_rejected out_of_scope).
 

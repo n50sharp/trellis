@@ -724,7 +724,7 @@ func (l *slowListener) Close() error {
 }
 
 // TestReleaseAcquireRace: a launch of the same agent while its last launch's endpoint is
-// still closing waits for the close and opens a fresh endpoint (review finding on T024).
+// still closing waits for the close and opens a fresh endpoint.
 func TestReleaseAcquireRace(t *testing.T) {
 	f := newFixture(t)
 	var busy atomic.Int32

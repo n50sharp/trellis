@@ -49,7 +49,7 @@ var implementedMethods = map[string]methodBinding{
 	"ledger.verify": {params: api.LedgerVerifyParams{}, result: api.LedgerVerifyResult{}},
 	"policy.decide": {params: policy.Request{}, result: api.PolicyDecideResult{}},
 	"policy.status": {params: nil, result: api.PolicyStatusResult{}},
-	// Broker (T038, internal/api/broker.go).
+	// Broker (internal/api/broker.go).
 	"escalate":          {params: api.EscalateParams{}, result: api.EscalateResult{}},
 	"escalation.status": {params: api.EscalationStatusParams{}, result: api.EscalateResult{}},
 	"approvals.list":    {params: api.ApprovalsListParams{}, result: api.ApprovalsListResult{}},
@@ -57,11 +57,11 @@ var implementedMethods = map[string]methodBinding{
 	"approvals.decide":  {params: api.ApprovalsDecideParams{}, result: api.EscalateResult{}},
 	"budget.status":     {params: api.BudgetStatusParams{}, result: budget.Status{}},
 	"budget.set":        {params: budget.SetParams{}, result: budget.Status{}},
-	// Fleet (T067, internal/api/fleet.go; T084 node.*, fleet.send_object).
+	// Fleet (internal/api/fleet.go: node.*, fleet.send_object).
 	"fleet.status":      {params: nil, result: fleetd.Status{}},
-	"term.run":          {params: term.Params{}, result: term.Result{}},                              // spec 015
-	"fleet.invites":     {params: nil, result: fleetd.InvitesResult{}},                               // spec 015
-	"provider.setup":    {params: fleetd.ProviderSetupInput{}, result: fleetd.ProviderSetupResult{}}, // R30
+	"term.run":          {params: term.Params{}, result: term.Result{}},
+	"fleet.invites":     {params: nil, result: fleetd.InvitesResult{}},
+	"provider.setup":    {params: fleetd.ProviderSetupInput{}, result: fleetd.ProviderSetupResult{}},
 	"fleet.send":        {params: fleetd.SendParams{}, result: fleetd.SendResult{}},
 	"fleet.request":     {params: fleetd.SendParams{}, result: fleetd.RequestResult{}},
 	"fleet.subscribe":   {params: api.FleetSubscribeParams{}, result: api.FleetSubscribeResult{}},
@@ -83,7 +83,7 @@ var implementedMethods = map[string]methodBinding{
 	"pane.canvas_show": {params: api.PaneCanvasShowParams{}, result: api.PaneCanvasShowResult{}},
 }
 
-// plannedMethods stay "implemented": false but fix their params and result types (spec 008 O8c).
+// plannedMethods stay "implemented": false but fix their params and result types.
 var plannedMethods = map[string]methodBinding{
 	"proc.launch":        {params: proc.LaunchParams{}, result: proc.LaunchResult{}},
 	"escalation.consume": {params: api.EscalationConsumeParams{}, result: api.EscalateResult{}},

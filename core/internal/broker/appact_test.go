@@ -66,7 +66,7 @@ func TestAppActApproveConsumeOnceAndDoubleConsumeConflict(t *testing.T) {
 	if err != nil || tk.State != StatePending || tk.RequestID == "" {
 		t.Fatalf("escalate ask: tk=%+v err=%v", tk, err)
 	}
-	// Default TTL is 15 min (D42).
+	// Default TTL is 15 min.
 	r, _ := e.svc.store.Get(tk.RequestID)
 	if got := r.Expires.Sub(r.Created); got != 15*time.Minute {
 		t.Fatalf("ttl = %v, want 15m", got)
@@ -87,7 +87,7 @@ func TestAppActApproveConsumeOnceAndDoubleConsumeConflict(t *testing.T) {
 	}
 	// Consume twice -> E_CONFLICT.
 	_, err = e.svc.Consume(ctx(), "aux", tk.RequestID, digest)
-	wantCode(t, err, errs.EConflict)
+	wantCode(t, err, errs.E_CONFLICT)
 	// Outcome and conflict were ledgered.
 	evs, err := e.w.Read(1, 0)
 	if err != nil || len(evs) < 6 {
@@ -106,7 +106,7 @@ func TestAppActConsumeDigestMismatch(t *testing.T) {
 	}
 	// Wrong digest -> E_CONFLICT, request stays approved until valid digest or expiry.
 	_, err = e.svc.Consume(ctx(), "aux", tk.RequestID, "sha256:"+strings.Repeat("b", 64))
-	wantCode(t, err, errs.EConflict)
+	wantCode(t, err, errs.E_CONFLICT)
 	// Correct digest still works once.
 	ct, err := e.svc.Consume(ctx(), "aux", tk.RequestID, "sha256:"+strings.Repeat("a", 64))
 	if err != nil || ct.State != StateDone {
@@ -123,9 +123,9 @@ func TestAppActExpiryAndDenyAndPermit(t *testing.T) {
 	}
 	e.clk.Add(appActTTL)
 	_, err = e.svc.Decide(ctx(), "admin", tk.RequestID, true, "")
-	wantCode(t, err, errs.EExpired)
+	wantCode(t, err, errs.E_EXPIRED)
 	_, err = e.svc.Consume(ctx(), "aux", tk.RequestID, "sha256:"+strings.Repeat("a", 64))
-	wantCode(t, err, errs.EExpired)
+	wantCode(t, err, errs.E_EXPIRED)
 
 	// Approved then expired before consume -> E_EXPIRED.
 	tk2, err := e.svc.Escalate(ctx(), "aux", appActEscParams("accept_terms", 0))
@@ -137,7 +137,7 @@ func TestAppActExpiryAndDenyAndPermit(t *testing.T) {
 	}
 	e.clk.Add(appActTTL)
 	_, err = e.svc.Consume(ctx(), "aux", tk2.RequestID, "sha256:"+strings.Repeat("a", 64))
-	wantCode(t, err, errs.EExpired)
+	wantCode(t, err, errs.E_EXPIRED)
 
 	// 2. Deny -> E_CONFLICT on consume.
 	tk3, err := e.svc.Escalate(ctx(), "aux", appActEscParams("delete", 0))
@@ -149,7 +149,7 @@ func TestAppActExpiryAndDenyAndPermit(t *testing.T) {
 		t.Fatalf("deny: %+v %v", dt, err)
 	}
 	_, err = e.svc.Consume(ctx(), "aux", tk3.RequestID, "sha256:"+strings.Repeat("a", 64))
-	wantCode(t, err, errs.EConflict)
+	wantCode(t, err, errs.E_CONFLICT)
 
 	// 3. Permit path (class "none" in default Cedar policy) -> approved at once, no helper execution, consumable once.
 	ptk, err := e.svc.Escalate(ctx(), "aux", appActEscParams("none", 0))
@@ -164,12 +164,12 @@ func TestAppActExpiryAndDenyAndPermit(t *testing.T) {
 		t.Fatalf("consume permit: %+v %v", ct, err)
 	}
 	_, err = e.svc.Consume(ctx(), "aux", ptk.RequestID, "sha256:"+strings.Repeat("a", 64))
-	wantCode(t, err, errs.EConflict)
+	wantCode(t, err, errs.E_CONFLICT)
 
 	// 4. Forbid path -> E_POLICY_FORBID.
 	ef := newEnv(t, policy.Forbid)
 	_, err = ef.svc.Escalate(ctx(), "aux", appActEscParams("delete", 0))
-	wantCode(t, err, errs.EPolicyForbid)
+	wantCode(t, err, errs.E_POLICY_FORBID)
 }
 
 func TestAppActValidationAndGuards(t *testing.T) {
@@ -184,29 +184,29 @@ func TestAppActValidationAndGuards(t *testing.T) {
 			PaneID: "p1", Step: 1, Digest: "sha256:aa", Class: "delete", Label: badLabel, Origin: "https://shop.example",
 		}),
 	})
-	wantCode(t, err, errs.EBadRequest)
+	wantCode(t, err, errs.E_BAD_REQUEST)
 
 	// admin cannot escalate app.act; non-aux cannot consume; unknown id returns E_NOT_FOUND.
 	_, err = e.svc.Escalate(ctx(), "admin", appActEscParams("delete", 0))
-	wantCode(t, err, errs.EForbidden)
+	wantCode(t, err, errs.E_FORBIDDEN)
 	_, err = e.svc.Consume(ctx(), "agent:coder", "esc-1", "sha256:aa")
-	wantCode(t, err, errs.EForbidden)
+	wantCode(t, err, errs.E_FORBIDDEN)
 	_, err = e.svc.Consume(ctx(), "aux", "missing-id", "sha256:aa")
-	wantCode(t, err, errs.ENotFound)
+	wantCode(t, err, errs.E_NOT_FOUND)
 
 	// Untrusted-only provenance is refused and never parked.
 	p := appActEscParams("delete", 0)
 	p.Provenance = []Provenance{{ID: "web-1", Trust: "untrusted"}}
 	_, err = e.svc.Escalate(ctx(), "aux", p)
-	wantCode(t, err, errs.EForbidden)
+	wantCode(t, err, errs.E_FORBIDDEN)
 
 	// aux may escalate app.act only; ttl_s other than 900 (15 min) is refused.
 	_, err = e.svc.Escalate(ctx(), "aux", pkgParams(0))
-	wantCode(t, err, errs.EForbidden)
+	wantCode(t, err, errs.E_FORBIDDEN)
 	p = appActEscParams("delete", 0)
 	p.TTLS = 86400
 	_, err = e.svc.Escalate(ctx(), "aux", p)
-	wantCode(t, err, errs.EBadRequest)
+	wantCode(t, err, errs.E_BAD_REQUEST)
 	p.TTLS = int(appActTTL / time.Second)
 	if tk, err := e.svc.Escalate(ctx(), "aux", p); err != nil || tk.State != StatePending {
 		t.Fatalf("ttl_s 900: %+v %v", tk, err)
@@ -228,7 +228,7 @@ func TestAppActConsumeNeedsArgsDigest(t *testing.T) {
 	}
 	// The broker's own action digest is not the pane digest shown on the approval card.
 	_, err = e.svc.Consume(ctx(), "aux", tk.RequestID, r.Digest)
-	wantCode(t, err, errs.EConflict)
+	wantCode(t, err, errs.E_CONFLICT)
 }
 
 func TestAppActOrphanResumeApprovesWithoutRunning(t *testing.T) {
@@ -236,7 +236,7 @@ func TestAppActOrphanResumeApprovesWithoutRunning(t *testing.T) {
 	orphaned.Store(true)
 	e := realPolicyEnv(t, func() error {
 		if orphaned.Load() {
-			return errs.New(errs.EDegraded, "orphan mode")
+			return errs.New(errs.E_DEGRADED, "orphan mode")
 		}
 		return nil
 	})
@@ -284,7 +284,7 @@ func TestAppActModeConfirmParksEvenWhenPolicyPermits(t *testing.T) {
 	}
 }
 
-// D42 (v0.11.1): the core keeps an app.act request as long as the machine holds the action for the owner (15 min), so an
+// The core keeps an app.act request as long as the machine holds the action for the owner (15 min), so an
 // Approve on the overlord page at 14 min is accepted and one at 16 min is refused as expired.
 func TestAppActLateDecision(t *testing.T) {
 	if appActTTL != 15*time.Minute {
@@ -309,5 +309,5 @@ func TestAppActLateDecision(t *testing.T) {
 	}
 	e.clk.Add(16 * time.Minute)
 	_, err = e.svc.Decide(ctx(), "admin", tooLate.RequestID, true, "")
-	wantCode(t, err, errs.EExpired)
+	wantCode(t, err, errs.E_EXPIRED)
 }

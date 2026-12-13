@@ -1,5 +1,4 @@
-// `trellisd helper`: the privileged helper child of the core (T043; specs/005-m1-agent-works-unattended/plan.md
-// design decision 4; architecture K5). It reads one broker.HelperRequest as JSON on stdin, re-verifies the
+// `trellisd helper`: the privileged helper child of the core (architecture K5). It reads one broker.HelperRequest as JSON on stdin, re-verifies the
 // grant and runs the typed op with broker.ExecRunner, and writes one broker.HelperResponse on stdout. The core
 // starts it from its own executable (broker.HelperRunner) with a clean environment and a timeout.
 package main

@@ -1,4 +1,4 @@
-// Install-line builder shared between `trellisd node invite` and the setup front door (spec 010 design decision 2, T123).
+// Install-line builder shared between `trellisd node invite` and the setup front door.
 package fleetd
 
 import (
@@ -29,7 +29,7 @@ type InviteInput struct {
 	AuthKeyFile string             // path to pending.authkey (0600 on Unix)
 	TTL         time.Duration      // positive invite TTL
 	Registry    *registry.Registry // mints the single-use invite token
-	Label       string             // owner label for the invite (T194)
+	Label       string             // owner label for the invite
 }
 
 // ResolveGetDir picks the first existing directory from explicit, <releaseRoot>/get, or <parent of stateDir>/get.
@@ -64,28 +64,28 @@ func PendingAuthKeyPath(configPath string) string {
 func BuildInstallLine(in InviteInput) (string, time.Time, error) {
 	targetOS := cmp.Or(strings.TrimSpace(in.OS), "linux")
 	if targetOS != "linux" && targetOS != "windows" {
-		return "", time.Time{}, errs.New(errs.EBadRequest, "os must be linux or windows")
+		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, "os must be linux or windows")
 	}
 	label := strings.TrimSpace(in.Label)
 	if len(label) > 64 || strings.Trim(label, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._ -") != "" {
-		return "", time.Time{}, errs.New(errs.EBadRequest, "label must be at most 64 characters of letters, digits, . _ - and space")
+		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, "label must be at most 64 characters of letters, digits, . _ - and space")
 	}
 	if in.TTL <= 0 {
-		return "", time.Time{}, errs.New(errs.EBadRequest, "ttl must be positive")
+		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, "ttl must be positive")
 	}
 	if info, err := os.Stat(in.GetDir); err != nil || !info.IsDir() {
-		return "", time.Time{}, errs.New(errs.EBadRequest, fmt.Sprintf("fleet.get_dir %q is not a directory (build one with scripts/release.sh, or set fleet.get_dir)", in.GetDir))
+		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fleet.get_dir %q is not a directory (build one with scripts/release.sh, or set fleet.get_dir)", in.GetDir))
 	}
 	akPath := cmp.Or(strings.TrimSpace(in.AuthKeyFile), PendingAuthKeyPath(""))
 	info, err := os.Stat(akPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", time.Time{}, errs.New(errs.EConflict, fmt.Sprintf("authkey file %q not found", akPath))
+			return "", time.Time{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("authkey file %q not found", akPath))
 		}
 		return "", time.Time{}, err
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return "", time.Time{}, errs.New(errs.EForbidden, fmt.Sprintf("authkey file %q has mode %04o (must not be group- or world-readable)", akPath, info.Mode().Perm()))
+		return "", time.Time{}, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("authkey file %q has mode %04o (must not be group- or world-readable)", akPath, info.Mode().Perm()))
 	}
 	akBytes, err := os.ReadFile(akPath)
 	if err != nil {
@@ -93,13 +93,13 @@ func BuildInstallLine(in InviteInput) (string, time.Time, error) {
 	}
 	authKey := strings.TrimSpace(string(akBytes))
 	if authKey == "" {
-		return "", time.Time{}, errs.New(errs.EBadRequest, "authkey file is empty")
+		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, "authkey file is empty")
 	}
 	if in.Realm.Host == "" || in.Realm.NodeKey == "" || in.Realm.RealmID == "" || in.Realm.RealmPub == "" {
-		return "", time.Time{}, errs.New(errs.EUnavailable, "the overlord core must be running (realm.status unavailable)")
+		return "", time.Time{}, errs.New(errs.E_UNAVAILABLE, "the overlord core must be running (realm.status unavailable)")
 	}
 	if in.Registry == nil {
-		return "", time.Time{}, errs.New(errs.EUnavailable, "fleetd: registry unavailable")
+		return "", time.Time{}, errs.New(errs.E_UNAVAILABLE, "fleetd: registry unavailable")
 	}
 	sumsSHA, err := fileSHA256Hex(filepath.Join(in.GetDir, "SHA256SUMS"))
 	if err != nil {
@@ -150,7 +150,7 @@ func fileSHA256Hex(p string) (string, error) {
 }
 
 // getBase is the /get base URL printed in install lines: https on the MagicDNS name when the front door has a
-// certificate (R35/R36), else the plain http address.
+// certificate, else the plain http address.
 func getBase(rs RealmStatus) string {
 	if rs.FrontURL != "" {
 		return strings.TrimRight(rs.FrontURL, "/") + "/get"

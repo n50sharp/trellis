@@ -334,7 +334,7 @@ func TestWrapRejectsForbiddenPaths(t *testing.T) {
 				t.Fatalf("expected error for %s", tc.name)
 			}
 			var te *errs.Error
-			if !errors.As(err, &te) || (te.Code != errs.EForbidden && te.Code != errs.EBadRequest) {
+			if !errors.As(err, &te) || (te.Code != errs.E_FORBIDDEN && te.Code != errs.E_BAD_REQUEST) {
 				t.Fatalf("unexpected error type %v", err)
 			}
 		})

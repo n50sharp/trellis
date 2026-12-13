@@ -1,7 +1,6 @@
 package fleetd
 
-// T083 orphan mode (specs/007-m2-join-and-trust/spec.md design decision 11, scenario 9, story E26-S01;
-// architecture 8.6): a minion with no valid lease (its pin's realm, epoch >= the highest seen, until in the
+// Orphan mode (story E26-S01; architecture 8.6): a minion with no valid lease (its pin's realm, epoch >= the highest seen, until in the
 // future) for 2 x lease_s since the last valid lease or since start is orphaned.
 
 import (
@@ -24,7 +23,7 @@ func (r *Runtime) Orphan() bool {
 // DegradedErr is E_DEGRADED while orphaned (the broker runs no escalation then), nil otherwise.
 func (r *Runtime) DegradedErr() error {
 	if r.Orphan() {
-		return errs.New(errs.EDegraded, "fleetd: orphan mode: no valid overlord lease")
+		return errs.New(errs.E_DEGRADED, "fleetd: orphan mode: no valid overlord lease")
 	}
 	return nil
 }

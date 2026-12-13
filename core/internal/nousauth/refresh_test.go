@@ -1,6 +1,6 @@
 package nousauth
 
-// Tests for the overlord's Nous token refresher (v1.1.0 card N1d, R190): refresh ahead of expiry, single-use
+// Tests for the overlord's Nous token refresher: refresh ahead of expiry, single-use
 // refresh rotation, write-back before use, one refresh at a time (also across two refreshers), invalid_grant ->
 // expired, 5xx/checkpoint -> back-off with tokens kept, the egress secret holds the current JWT, nous_api_key kept.
 //
@@ -93,7 +93,7 @@ func newRotPortal(t *testing.T, clk *fakeClock, life time.Duration) *rotPortal {
 
 func (p *rotPortal) latest() int { p.mu.Lock(); defer p.mu.Unlock(); return p.n }
 
-// signedIn puts the first token pair in the vault the way the N1b sign-in does, expiring life from the clock.
+// signedIn puts the first token pair in the vault the way the sign-in does, expiring life from the clock.
 func signedIn(t *testing.T, v *vault.Vault, clk *fakeClock, life time.Duration) {
 	t.Helper()
 	if err := SaveTokens(v, "human:cheng", Token{AccessToken: access(0), RefreshToken: refresh(0), ExpiresAt: clk.Now().Add(life)}); err != nil {

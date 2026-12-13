@@ -41,7 +41,7 @@ const (
 
 type useCall struct{ scope, name, principal, purpose, profile string }
 
-// fakeVault holds secrets by "scope/name"; it is the process edge where T022's vault plugs in.
+// fakeVault holds secrets by "scope/name"; it is the process edge where the real vault plugs in.
 type fakeVault struct {
 	mu     sync.Mutex
 	values map[string]string
@@ -55,7 +55,7 @@ func (v *fakeVault) Use(scope, name, principal, purpose, profile string) ([]byte
 	if s, ok := v.values[scope+"/"+name]; ok {
 		return []byte(s), nil
 	}
-	return nil, errs.New(errs.ENotFound, "no secret "+name+" in scope "+scope)
+	return nil, errs.New(errs.E_NOT_FOUND, "no secret "+name+" in scope "+scope)
 }
 
 func (v *fakeVault) Values() [][]byte {
@@ -289,13 +289,13 @@ agents = ["coder"]
 		status int
 		code   string
 	}{
-		{"/egress/nope/v1", 404, errs.ENotFound},
-		{"/egress/unknownhost/x", 403, errs.EPolicyAsk},
-		{"/egress/metadata/x", 403, errs.EPolicyForbid},
-		{"/egress/lo1/x", 403, errs.EPolicyForbid},
-		{"/egress/lo2/x", 403, errs.EPolicyForbid},
-		{"/egress/lo3/x", 403, errs.EPolicyForbid},
-		{"/egress/anthropic/a/../../b", 400, errs.EBadRequest},
+		{"/egress/nope/v1", 404, errs.E_NOT_FOUND},
+		{"/egress/unknownhost/x", 403, errs.E_POLICY_ASK},
+		{"/egress/metadata/x", 403, errs.E_POLICY_FORBID},
+		{"/egress/lo1/x", 403, errs.E_POLICY_FORBID},
+		{"/egress/lo2/x", 403, errs.E_POLICY_FORBID},
+		{"/egress/lo3/x", 403, errs.E_POLICY_FORBID},
+		{"/egress/anthropic/a/../../b", 400, errs.E_BAD_REQUEST},
 	}
 	for _, c := range cases {
 		resp := e.do("GET", c.path, nil, "")
@@ -327,7 +327,7 @@ agents = ["coder"]
 	// An agent the profile does not list.
 	e2 := newEnv(t, "agent:stranger", anthropicProfile, func(w http.ResponseWriter, r *http.Request) {})
 	resp := e2.do("GET", "/egress/anthropic/v1/models", nil, "")
-	if resp.StatusCode != 403 || errorCode(t, resp) != errs.EForbidden {
+	if resp.StatusCode != 403 || errorCode(t, resp) != errs.E_FORBIDDEN {
 		t.Fatalf("agent not in profile: status %d", resp.StatusCode)
 	}
 	if e2.hits.Load() != 0 || len(e2.vault.calls) != 0 {
@@ -467,7 +467,7 @@ func TestUpstreamErrorTextRedacted(t *testing.T) {
 	resp := e.do("GET", "/egress/anthropic/v1/models", nil, "")
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 502 || !strings.Contains(string(raw), errs.EProvider) {
+	if resp.StatusCode != 502 || !strings.Contains(string(raw), errs.E_PROVIDER) {
 		t.Fatalf("status %d body %q", resp.StatusCode, raw)
 	}
 	if strings.Contains(string(raw), testSecret) || !strings.Contains(string(raw), "[redacted:anthropic]") {
@@ -479,7 +479,7 @@ func TestNoVaultIsUnavailable(t *testing.T) {
 	e := newEnv(t, "agent:coder", anthropicProfile, func(w http.ResponseWriter, r *http.Request) {})
 	e.h.Vault = nil
 	resp := e.do("GET", "/egress/anthropic/v1/models", nil, "")
-	if resp.StatusCode != 503 || errorCode(t, resp) != errs.EUnavailable || e.hits.Load() != 0 {
+	if resp.StatusCode != 503 || errorCode(t, resp) != errs.E_UNAVAILABLE || e.hits.Load() != 0 {
 		t.Fatalf("status %d hits %d", resp.StatusCode, e.hits.Load())
 	}
 }
@@ -514,7 +514,7 @@ func (b *trailingReadGateBody) Read(p []byte) (int, error) {
 	return b.ReadCloser.Read(p)
 }
 
-// TestStreamingResponseKeepsRequestBodyOpenForUpstream pins the T054 race: when upstream sends
+// TestStreamingResponseKeepsRequestBodyOpenForUpstream pins this race: when upstream sends
 // response headers before net/http's transport finishes its trailing body Read/Close, WriteHeader
 // on the proxy must not close r.Body under it (requires ResponseController.EnableFullDuplex).
 func TestStreamingResponseKeepsRequestBodyOpenForUpstream(t *testing.T) {
@@ -641,7 +641,7 @@ agents = ["missioner"]
 		{"GET", "/egress/nous/v1/chat/completions", map[string]string{"X-Trellis-Purpose": "model"}},
 	} {
 		r := e.do(tc.method, tc.path, tc.hdr, "")
-		if r.StatusCode != 403 || errorCode(t, r) != errs.EForbidden {
+		if r.StatusCode != 403 || errorCode(t, r) != errs.E_FORBIDDEN {
 			t.Errorf("%s %s %v: status %d, want 403 E_FORBIDDEN", tc.method, tc.path, tc.hdr, r.StatusCode)
 		}
 	}
@@ -649,12 +649,12 @@ agents = ["missioner"]
 	// Other non-listed agents are still forbidden even on GET .../v1/models with purpose=model.
 	eOther := newEnv(t, "agent:stranger", missionerOnly, func(w http.ResponseWriter, r *http.Request) {})
 	rOther := eOther.do("GET", "/egress/nous/v1/models", map[string]string{"X-Trellis-Purpose": "model"}, "")
-	if rOther.StatusCode != 403 || errorCode(t, rOther) != errs.EForbidden {
+	if rOther.StatusCode != 403 || errorCode(t, rOther) != errs.E_FORBIDDEN {
 		t.Fatalf("stranger model list: status %d, want 403 E_FORBIDDEN", rOther.StatusCode)
 	}
 }
 
-// D25: tool fetches (makeCoreFetch, profile "web", X-Trellis-Purpose: tool) work even when
+// Tool fetches (makeCoreFetch, profile "web", X-Trellis-Purpose: tool) work even when
 // [profile.web] is not in egress.toml, using X-Trellis-Target, forwarding Host/UA, and following
 // safe GET/HEAD redirects while still enforcing host policy on both initial and redirect targets.
 func TestD25ToolFetchImageAndRedirect(t *testing.T) {
@@ -719,14 +719,14 @@ func TestD25ToolFetchImageAndRedirect(t *testing.T) {
 		"X-Trellis-Purpose": "tool",
 		"X-Trellis-Target":  "http://169.254.169.254/latest",
 	}, "")
-	if forb.StatusCode != 403 || errorCode(t, forb) != errs.EPolicyForbid {
+	if forb.StatusCode != 403 || errorCode(t, forb) != errs.E_POLICY_FORBID {
 		t.Fatalf("metadata target: status %d, want 403 E_POLICY_FORBID", forb.StatusCode)
 	}
 	redirForb := e.do("GET", "/egress/web/redir-metadata", map[string]string{
 		"X-Trellis-Purpose": "tool",
 		"X-Trellis-Target":  "https://www.gstatic.com/redir-metadata",
 	}, "")
-	if redirForb.StatusCode != 403 || errorCode(t, redirForb) != errs.EPolicyForbid {
+	if redirForb.StatusCode != 403 || errorCode(t, redirForb) != errs.E_POLICY_FORBID {
 		t.Fatalf("redirect to metadata: status %d, want 403 E_POLICY_FORBID", redirForb.StatusCode)
 	}
 }

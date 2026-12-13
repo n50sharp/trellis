@@ -1,6 +1,6 @@
 package priv
 
-// launch.as policy (R33 card 4b): the helper starts the Trellis agent runtime and nothing else. argv[0] is the
+// launch.as policy: the helper starts the Trellis agent runtime and nothing else. argv[0] is the
 // configured node, argv[1] a script under the aux release root, the account a trellis-a-* one, cwd under the owner's
 // state dir, the environment an allow-list. The helper applies the agent sandbox itself.
 

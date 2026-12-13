@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Binds the shared e2e harness (core/e2e/e2ekit, v1.2.0 R207) under the names the e2e005 scenarios use. e2e005 keeps its own findRepoRoot, requirePrivileged, Windows makeTempRoot and its older fake upstream (see e2ekit keptCopies).
+// Binds the shared e2e harness (core/e2e/e2ekit) under the names the e2e005 scenarios use. e2e005 keeps its own findRepoRoot, requirePrivileged, Windows makeTempRoot and its older fake upstream (see e2ekit keptCopies).
 package e2e005_test
 
 import (

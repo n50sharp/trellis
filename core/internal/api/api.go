@@ -54,7 +54,7 @@ const (
 
 	// CodeInvalid is the errs code returned for invalid frames: a line over
 	// MaxLineBytes, malformed JSON, a wrong jsonrpc version or a missing method.
-	// The T008 card calls this "E_INVALID", but the shared error enum in
+	// The original contract called this "E_INVALID", but the shared error enum in
 	// docs/spec/05-design.md section 5.1 (mirrored by core/internal/errs) has no
 	// E_INVALID; its code for malformed input is E_BAD_REQUEST. We emit that
 	// canonical code instead of inventing one outside the enum. If the spec later
@@ -64,10 +64,10 @@ const (
 	// defaultIdempotencyCap is the most entries the in-memory request_id cache holds.
 	defaultIdempotencyCap = 1024
 
-	// defaultIdempotencyMaxBytes is the most result bytes the request_id cache holds (v1.2.0 M1, R206).
+	// defaultIdempotencyMaxBytes is the most result bytes the request_id cache holds.
 	defaultIdempotencyMaxBytes = 32 << 20
 
-	// idempotencyTTL is how long a cached result can be replayed (v1.2.0 M1, R206).
+	// idempotencyTTL is how long a cached result can be replayed.
 	idempotencyTTL = 10 * time.Minute
 )
 
@@ -76,7 +76,7 @@ const (
 // on these returns the first result instead of acting twice. Everything else (ledger.read, blob.get, *.status,
 // *.list, health.ping, audit.export, fleet.status ...) only reads, so a repeat is simply run again and its
 // result is never kept: ledger.read pages and blob.get bodies are big and the aux client sends a fresh
-// request_id on every call, so keeping them only used memory (v1.2.0 M1, R206). A new method that changes
+// request_id on every call, so keeping them only used memory. A new method that changes
 // something must be added here to keep its replay guarantee.
 var idempotentMethods = map[string]bool{
 	"ledger.append": true, "ledger.redact": true, "blob.put": true,
@@ -188,21 +188,21 @@ type Server struct {
 	Blobs     *blob.Store
 	OnStop    func(stop.Status)
 	Principal func(Peer) (string, error)
-	Budget    *budget.Budget // T041 budget.status, budget.set (budget.go); nil = E_UNAVAILABLE
-	Gate      GateService    // spec 011 gate.run / gate.report (gate.go); nil = E_UNAVAILABLE
+	Budget    *budget.Budget // budget.status, budget.set (budget.go); nil = E_UNAVAILABLE
+	Gate      GateService    // gate.run / gate.report (gate.go); nil = E_UNAVAILABLE
 	// CheckChange vets change_proposed / change_decided appends and change.propose sends; nil = allow.
 	CheckChange func(kind string, payload []byte) error
 	tailMu      sync.Mutex   // guards Tail.Release (built on the first release.apply)
-	Tail        TailConfig   // spec 013 policy.check, policy.versions, release.apply, backup.* (tail.go)
-	Term        *term.Runner // spec 015 term.run (ui.go); nil = E_UNAVAILABLE
-	Invites     InviteLister // spec 015 fleet.invites (ui.go); nil = E_UNAVAILABLE
-	Fleet       Fleet        // T067 fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
+	Tail        TailConfig   // policy.check, policy.versions, release.apply, backup.* (tail.go)
+	Term        *term.Runner // term.run (ui.go); nil = E_UNAVAILABLE
+	Invites     InviteLister // fleet.invites (ui.go); nil = E_UNAVAILABLE
+	Fleet       Fleet        // fleet.*, realm.status, realm.promote (fleet.go); nil = fleet disabled
 
-	// FleetStop runs stop.set / stop.clear with scope "fleet" (spec 010 T121/T122): set=false resumes;
+	// FleetStop runs stop.set / stop.clear with scope "fleet": set=false resumes;
 	// nil keeps the fleet scope E_UNAVAILABLE.
 	FleetStop func(ctx context.Context, principal string, set, killInflight bool) error
 
-	// Restart handles node.restart (R34). When nil, handleNodeRestart falls back to s.Handle("node.restart", ...).
+	// Restart handles node.restart. When nil, handleNodeRestart falls back to s.Handle("node.restart", ...).
 	Restart RestartFunc
 
 	// RemoteRestart forwards node.restart for a non-local node (overlord -> minion via fleetd);
@@ -234,7 +234,7 @@ type Server struct {
 	// Redact, if set, filters secret values out of log lines and flight recorder snapshots (E19-S04).
 	Redact func([]byte) []byte
 
-	// IdempotencyMaxBytes caps the result bytes the request_id cache holds; 0 means 32 MiB (v1.2.0 M1, R206).
+	// IdempotencyMaxBytes caps the result bytes the request_id cache holds; 0 means 32 MiB.
 	IdempotencyMaxBytes int64
 	// IdempotencyNow is the clock the request_id cache expiry reads; nil means time.Now (tests set it).
 	IdempotencyNow func() time.Time
@@ -376,7 +376,7 @@ func (s *Server) idemCache() *idempotencyCache {
 }
 
 // CacheStats reports the idempotency cache size: entries held and the total bytes of their cached results.
-// It is read by trellisd's periodic 'mem' line (v1.2.0 M0a, R206) and takes the same lock the cache uses.
+// It is read by trellisd's periodic 'mem' line and takes the same lock the cache uses.
 // Entries older than 10 minutes are dropped first, so the 'mem' line shows what is really held.
 func (s *Server) CacheStats() (entries int, bytes int64) {
 	s.mu.Lock()
@@ -1131,7 +1131,7 @@ func (s *Server) handleLedgerAppend(ctx context.Context, principal, _ string, ra
 		}
 
 		if strings.HasPrefix(in.Kind, "terminal_") && s.Redact != nil && len(in.Payload) > 0 {
-			payloadBytes = s.Redact(payloadBytes) // spec 015: a typed command may carry a vault value
+			payloadBytes = s.Redact(payloadBytes) // a typed command may carry a vault value
 		}
 
 		events[i] = ledger.Event{
@@ -1337,7 +1337,7 @@ type PolicyDecideResult struct {
 	PolicyIDs     []string      `json:"policy_ids"`
 	Reasons       []string      `json:"reasons,omitempty"`
 	BundleVersion string        `json:"bundle_version"`
-	Hardline      bool          `json:"hardline,omitempty"` // spec 007 design decision 13 (E_HARDLINE)
+	Hardline      bool          `json:"hardline,omitempty"` // E_HARDLINE
 }
 
 func (s *Server) handlePolicyDecide(callerPrincipal string, rawParams json.RawMessage) (any, int, *errs.Error) {
@@ -1365,7 +1365,7 @@ func (s *Server) handlePolicyDecide(callerPrincipal string, rawParams json.RawMe
 	} else {
 		dec = (&policy.Engine{}).Decide(req)
 	}
-	dec = policy.ExecAsk(req, dec) // D14: an agent terminal command always waits for the owner
+	dec = policy.ExecAsk(req, dec) // an agent terminal command always waits for the owner
 
 	policyIDs := dec.PolicyIDs
 	if policyIDs == nil {

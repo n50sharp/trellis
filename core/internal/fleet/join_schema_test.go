@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// schema/v1/fleet/join.json (spec 007 design decision 2): each $defs entry parses with the
+// schema/v1/fleet/join.json: each $defs entry parses with the
 // fleet schema subset and accepts or refuses sample bodies.
 func TestJoinSchema(t *testing.T) {
 	raw, err := fs.ReadFile(schemaFS, "schema/join.json")

@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Binds the shared e2e harness (core/e2e/e2ekit, v1.2.0 R207) under the names the e2e009 scenarios use.
+// Binds the shared e2e harness (core/e2e/e2ekit) under the names the e2e009 scenarios use.
 package e2e009_test
 
 import (

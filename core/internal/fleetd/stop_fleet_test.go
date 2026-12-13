@@ -176,8 +176,8 @@ func assertLaunchGated(t *testing.T, l *supervisor.Launcher, wantStopped bool) {
 	})
 	if wantStopped {
 		var e *errs.Error
-		if !errors.As(err, &e) || e.Code != errs.EStopped {
-			t.Fatalf("Launch = %v, want %s", err, errs.EStopped)
+		if !errors.As(err, &e) || e.Code != errs.E_STOPPED {
+			t.Fatalf("Launch = %v, want %s", err, errs.E_STOPPED)
 		}
 		return
 	}

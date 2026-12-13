@@ -1,4 +1,4 @@
-// v1.2.0 M2 (R206 "reduce the overall memory requirement"): a soft memory limit for trellisd.
+// A soft memory limit for trellisd.
 // With GOGC=100 and no limit the Go runtime may hold up to twice the live heap before it collects.
 // At serve start we set a soft limit of 1 GiB (or [core] memory_limit_mb in the core config), unless
 // the owner already set GOMEMLIMIT, which always wins. A soft limit never kills the process: above it

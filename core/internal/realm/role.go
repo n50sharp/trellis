@@ -1,6 +1,6 @@
 package realm
 
-// Role file and explicit role change (spec 006 scenario 4, story E11-S01).
+// Role file and explicit role change (story E11-S01).
 
 import (
 	"context"
@@ -36,14 +36,14 @@ func LoadRole(stateDir string) (Role, error) {
 	}
 	s, err := readTrim(filepath.Join(dir, RoleFile))
 	if isNotExist(err) {
-		return "", errs.New(errs.ENotFound, "realm: no role set (run trellisd role set)")
+		return "", errs.New(errs.E_NOT_FOUND, "realm: no role set (run trellisd role set)")
 	}
 	if err != nil {
-		return "", errs.New(errs.EInternal, fmt.Sprintf("realm: read role: %v", err))
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: read role: %v", err))
 	}
 	r := Role(s)
 	if !r.Valid() {
-		return "", errs.New(errs.EInternal, fmt.Sprintf("realm: role file holds unknown role %q", s))
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: role file holds unknown role %q", s))
 	}
 	return r, nil
 }
@@ -53,17 +53,17 @@ func LoadRole(stateDir string) (Role, error) {
 // Every stored change appends role_change {from, to, by, reason} with principal by.
 func SetRole(ctx context.Context, stateDir string, role Role, by, reason string, explicit bool, l Appender) error {
 	if !role.Valid() {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("realm: unknown role %q (want overlord or minion)", role))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("realm: unknown role %q (want overlord or minion)", role))
 	}
 	if strings.TrimSpace(by) == "" {
-		return errs.New(errs.EBadRequest, "realm: role change needs a principal (by)")
+		return errs.New(errs.E_BAD_REQUEST, "realm: role change needs a principal (by)")
 	}
 	cur, err := LoadRole(stateDir)
 	var from Role
 	switch {
 	case err == nil:
 		from = cur
-	case errCodeOf(err) == errs.ENotFound:
+	case errCodeOf(err) == errs.E_NOT_FOUND:
 		from = ""
 	default:
 		return err
@@ -72,7 +72,7 @@ func SetRole(ctx context.Context, stateDir string, role Role, by, reason string,
 		return nil
 	}
 	if from != "" && !explicit {
-		return errs.New(errs.EConflict, fmt.Sprintf("realm: role is %s; changing it to %s needs an explicit role set", from, role))
+		return errs.New(errs.E_CONFLICT, fmt.Sprintf("realm: role is %s; changing it to %s needs an explicit role set", from, role))
 	}
 	dir, err := prepareDir(stateDir)
 	if err != nil {
@@ -85,7 +85,7 @@ func SetRole(ctx context.Context, stateDir string, role Role, by, reason string,
 		return err
 	}
 	if err := writeAtomic(filepath.Join(dir, RoleFile), []byte(string(role)+"\n")); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("realm: write role: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: write role: %v", err))
 	}
 	return appendEvent(ctx, l, ev)
 }

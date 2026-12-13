@@ -35,7 +35,7 @@ type RestoreResult struct {
 func Restore(cfg RestoreConfig) (RestoreResult, error) {
 	var res RestoreResult
 	if !cfg.BumpEpoch {
-		return res, errs.New(errs.EBadRequest, "restore needs --bump-epoch: a restored overlord must not act with the epoch the old one may still use")
+		return res, errs.New(errs.E_BAD_REQUEST, "restore needs --bump-epoch: a restored overlord must not act with the epoch the old one may still use")
 	}
 	if cfg.Lock != nil {
 		l, err := cfg.Lock()
@@ -45,19 +45,19 @@ func Restore(cfg RestoreConfig) (RestoreResult, error) {
 		defer l.Close()
 	}
 	if err := Verify(cfg.Dir); err != nil {
-		return res, errs.New(errs.EBadRequest, err.Error())
+		return res, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	var m Manifest
 	if err := json.Unmarshal(mustRead(filepath.Join(cfg.Dir, "manifest.json")), &m); err != nil {
-		return res, errs.New(errs.EBadRequest, err.Error())
+		return res, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	pem, err := os.ReadFile(cfg.KeyFile)
 	if err != nil {
-		return res, errs.New(errs.EBadRequest, "owner key: "+err.Error())
+		return res, errs.New(errs.E_BAD_REQUEST, "owner key: "+err.Error())
 	}
 	priv, err := ParsePrivate(pem)
 	if err != nil {
-		return res, errs.New(errs.EBadRequest, "owner key: "+err.Error())
+		return res, errs.New(errs.E_BAD_REQUEST, "owner key: "+err.Error())
 	}
 	sealed, err := os.ReadFile(filepath.Join(cfg.Dir, filepath.FromSlash(m.RealmKey.File)))
 	if err != nil {
@@ -65,7 +65,7 @@ func Restore(cfg RestoreConfig) (RestoreResult, error) {
 	}
 	realmKey, err := Open(priv, sealed) // wrong owner key fails here, before anything is written
 	if err != nil {
-		return res, errs.New(errs.EBadRequest, "owner key does not open this backup")
+		return res, errs.New(errs.E_BAD_REQUEST, "owner key does not open this backup")
 	}
 	st := cfg.StateDir
 	rd := filepath.Join(st, realm.Dir)

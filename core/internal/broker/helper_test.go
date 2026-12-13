@@ -38,7 +38,7 @@ func TestTrustStoreFileRoundTrip(t *testing.T) {
 		t.Fatal("key lost in round trip")
 	}
 	os.WriteFile(p, []byte(`{"keys":{}}`), 0o600)
-	if _, err := LoadTrustStore(p); codeOf(err) != errs.EUnavailable {
+	if _, err := LoadTrustStore(p); codeOf(err) != errs.E_UNAVAILABLE {
 		t.Fatalf("empty trust store: %v", err)
 	}
 }
@@ -79,7 +79,7 @@ func TestHelperRunnerThroughBroker(t *testing.T) {
 	g, _ := s.Signer.Sign(Grant{GrantID: dt.GrantID, RequestID: tk.RequestID, ActionDigest: tk.Digest, NodeID: "n-test",
 		Expires: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano), SingleUse: true, Approver: "admin"})
 	os.Remove(target)
-	if _, err := h.Run(ctx(), g, r.Action()); codeOf(err) != errs.EConflict {
+	if _, err := h.Run(ctx(), g, r.Action()); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("helper replay: %v", err)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
@@ -102,7 +102,7 @@ func TestHelperRunnerThroughBroker(t *testing.T) {
 	a.Args = rawJSON(ExecRawArgs{Argv: []string{exe, fakeCmdArg, "exit=0"}})
 	g.GrantID = "g-raw2"
 	g, _ = s.Signer.Sign(g)
-	if _, err := h.Run(ctx(), g, a); codeOf(err) != errs.EForbidden {
+	if _, err := h.Run(ctx(), g, a); codeOf(err) != errs.E_FORBIDDEN {
 		t.Fatalf("changed arg: %v", err)
 	}
 }
@@ -111,17 +111,17 @@ func TestHelperRunnerFailures(t *testing.T) {
 	// no trust store published
 	h := newHelper(t, t.TempDir())
 	a := Action{Op: OpFSWriteOutside, Binary: "builtin:fs.write_outside", Args: rawJSON(FSWriteArgs{Path: abs(t, "f"), Content: "x"})}
-	if _, err := h.Run(ctx(), Grant{}, a); codeOf(err) != errs.EUnavailable {
+	if _, err := h.Run(ctx(), Grant{}, a); codeOf(err) != errs.E_UNAVAILABLE {
 		t.Fatalf("no trust store: %v", err)
 	}
 	// a helper binary that does not speak the protocol
 	h.Args = []string{fakeCmdArg}
-	if _, err := h.Run(ctx(), Grant{}, a); codeOf(err) != errs.EInternal {
+	if _, err := h.Run(ctx(), Grant{}, a); codeOf(err) != errs.E_INTERNAL {
 		t.Fatalf("bad helper: %v", err)
 	}
 	// a helper that hangs
 	h.Args, h.Timeout = []string{fakeCmdArg, "sleep=1500ms"}, 200*time.Millisecond
-	if _, err := h.Run(ctx(), Grant{}, a); codeOf(err) != errs.ETimeout {
+	if _, err := h.Run(ctx(), Grant{}, a); codeOf(err) != errs.E_TIMEOUT {
 		t.Fatalf("hung helper: %v", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestHelperRunnerDenyRoots(t *testing.T) {
 	}
 	target := filepath.Join(deny, "sub", "motd")
 	tk, err := s.Escalate(ctx(), "agent:coder", escParams(OpFSWriteOutside, FSWriteArgs{Path: target, Content: "nope"}, 0))
-	if err != nil || tk.State != StateFailed || tk.Result == nil || !strings.Contains(tk.Result.Error, errs.EForbidden) {
+	if err != nil || tk.State != StateFailed || tk.Result == nil || !strings.Contains(tk.Result.Error, errs.E_FORBIDDEN) {
 		t.Fatalf("deny root via helper: tk=%+v err=%v", tk, err)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {

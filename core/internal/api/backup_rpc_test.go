@@ -15,7 +15,7 @@ import (
 	"trellis.dev/core/internal/realm"
 )
 
-// Entry test: backup.run and backup.status over the real api server (spec 013 E23-S01).
+// Entry test: backup.run and backup.status over the real api server.
 func TestBackupRunAndStatusOverRPC(t *testing.T) {
 	st := t.TempDir()
 	w, err := ledger.Open(filepath.Join(st, "ledger.db"), "n-test01")

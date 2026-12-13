@@ -1,6 +1,6 @@
 package fleetd
 
-// v1.1.0 card N1e (R190): the overlord holds the Nous sign-in and refreshes it; every joined minion gets the current
+// The overlord holds the Nous sign-in and refreshes it; every joined minion gets the current
 // access token and its expiry over the cred.renew channel (a held request, answered on the next refresh), writes it
 // to its own vault, and never sees the refresh token or calls the portal.
 

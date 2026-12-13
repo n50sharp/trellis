@@ -1,4 +1,4 @@
-// trellisd setup: first-run setup on the overlord (specs/010-ops-setup/spec.md design decision 2; T123).
+// trellisd setup: first-run setup on the overlord.
 package main
 
 import (
@@ -39,7 +39,7 @@ func setupDataDir(goos string) string {
 
 func runSetup(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !currentIsAdmin() {
-		fmt.Fprintf(stderr, "trellisd setup: %s: admin command requires root or Administrator privileges\n", errs.EForbidden)
+		fmt.Fprintf(stderr, "trellisd setup: %s: admin command requires root or Administrator privileges\n", errs.E_FORBIDDEN)
 		return 1
 	}
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)

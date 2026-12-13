@@ -35,7 +35,7 @@ type Profile struct {
 	TimeoutS int      // whole-request timeout including the streamed body
 	Agents   []string // agent ids (or full principals) allowed to use the profile; "*" = any
 
-	// T041 (plan 005 decisions 6 and 7): a model profile is gated by the budget; Pool lists the
+	// A model profile is gated by the budget; Pool lists the
 	// credential labels of the provider, secrets named <secret>.<label> in the vault, used round robin.
 	Model    bool
 	Provider string   // pool key ("" = the profile name)
@@ -91,10 +91,10 @@ var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 func Parse(data []byte) (map[string]*Profile, error) {
 	doc, err := tomlsub.Parse(data, "egress.toml")
 	if err != nil {
-		return nil, errs.New(errs.EBadRequest, err.Error())
+		return nil, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	bad := func(n int, f string, a ...any) error {
-		return errs.New(errs.EBadRequest, doc.Errorf(n, f, a...).Error())
+		return errs.New(errs.E_BAD_REQUEST, doc.Errorf(n, f, a...).Error())
 	}
 	if root := doc.Tables[0].Entries; len(root) > 0 {
 		return nil, bad(root[0].Line, "key outside a [profile.<name>] table")
@@ -118,13 +118,13 @@ func Parse(data []byte) (map[string]*Profile, error) {
 	}
 	for name, p := range out {
 		if p.BaseURL == nil {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("egress.toml profile %q: base_url is required", name))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("egress.toml profile %q: base_url is required", name))
 		}
 		if len(p.Pool) > 0 && p.Secret == "" {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("egress.toml profile %q: pool needs a secret", name))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("egress.toml profile %q: pool needs a secret", name))
 		}
 		if p.Secret != "" && p.Header == "" {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("egress.toml profile %q: secret needs a header", name))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("egress.toml profile %q: secret needs a header", name))
 		}
 	}
 	return out, nil
@@ -176,7 +176,7 @@ func (cur *Profile) set(e tomlsub.Entry) error {
 }
 
 // UpsertProfile writes or replaces the [profile.<p.Name>] section of the file at path atomically (temp
-// file, rename) and keeps every other line byte for byte (T193). The file is created when missing.
+// file, rename) and keeps every other line byte for byte. The file is created when missing.
 func UpsertProfile(path string, p *Profile) error {
 	old, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {

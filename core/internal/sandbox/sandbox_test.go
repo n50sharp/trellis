@@ -65,8 +65,8 @@ func TestWrapRejectsUnavailableOrNonLinux(t *testing.T) {
 		t.Fatal("Wrap(ModeNone) succeeded, want E_UNAVAILABLE")
 	}
 	var te *errs.Error
-	if !errors.As(err, &te) || te.Code != errs.EUnavailable {
-		t.Fatalf("Wrap(ModeNone) err = %v, want %s", err, errs.EUnavailable)
+	if !errors.As(err, &te) || te.Code != errs.E_UNAVAILABLE {
+		t.Fatalf("Wrap(ModeNone) err = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
 }
 

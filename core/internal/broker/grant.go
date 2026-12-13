@@ -76,21 +76,21 @@ func LoadOrCreateNodeKey(stateDir string) (*Signer, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		seed := make([]byte, ed25519.SeedSize)
 		if _, err := rand.Read(seed); err != nil {
-			return nil, errs.New(errs.EInternal, "broker: generate approval key")
+			return nil, errs.New(errs.E_INTERNAL, "broker: generate approval key")
 		}
 		if err := fsx.CreateExclusive(path, []byte(hex.EncodeToString(seed))); err != nil {
 			if !errors.Is(err, os.ErrExist) {
-				return nil, errs.New(errs.EInternal, fmt.Sprintf("broker: write approval key: %v", err))
+				return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: write approval key: %v", err))
 			}
 		}
 		raw, err = os.ReadFile(path)
 	}
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("broker: read approval key: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: read approval key: %v", err))
 	}
 	seed, err := hex.DecodeString(string(trimSpace(raw)))
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, errs.New(errs.EInternal, "broker: approval key file is corrupt")
+		return nil, errs.New(errs.E_INTERNAL, "broker: approval key file is corrupt")
 	}
 	k := ed25519.NewKeyFromSeed(seed)
 	clear(seed)
@@ -109,7 +109,7 @@ func (s *Signer) Sign(g Grant) (Grant, error) {
 	g.V, g.Type, g.KeyID = 1, GrantType, s.KeyID
 	msg, err := g.signingBytes()
 	if err != nil {
-		return Grant{}, errs.New(errs.EInternal, "broker: canonicalize grant")
+		return Grant{}, errs.New(errs.E_INTERNAL, "broker: canonicalize grant")
 	}
 	g.Sig = base64.StdEncoding.EncodeToString(ed25519.Sign(s.key, msg))
 	return g, nil
@@ -150,34 +150,34 @@ func (t *TrustStore) key(id string) (ed25519.PublicKey, bool) {
 func (t *TrustStore) Verify(g Grant, nodeID, digest string, now time.Time) error {
 	pub, ok := t.key(g.KeyID)
 	if !ok {
-		return errs.New(errs.EBadSignature, "broker: grant signed by an untrusted key "+g.KeyID)
+		return errs.New(errs.E_BAD_SIGNATURE, "broker: grant signed by an untrusted key "+g.KeyID)
 	}
 	sig, err := base64.StdEncoding.DecodeString(g.Sig)
 	if err != nil || len(sig) != ed25519.SignatureSize {
-		return errs.New(errs.EBadSignature, "broker: grant signature is malformed")
+		return errs.New(errs.E_BAD_SIGNATURE, "broker: grant signature is malformed")
 	}
 	msg, err := g.signingBytes()
 	if err != nil || !ed25519.Verify(pub, msg, sig) {
-		return errs.New(errs.EBadSignature, "broker: grant signature does not verify")
+		return errs.New(errs.E_BAD_SIGNATURE, "broker: grant signature does not verify")
 	}
 	if g.V != 1 || g.Type != GrantType || g.GrantID == "" || g.RequestID == "" {
-		return errs.New(errs.EBadRequest, "broker: not a v1 ApprovalGrant")
+		return errs.New(errs.E_BAD_REQUEST, "broker: not a v1 ApprovalGrant")
 	}
 	if !g.SingleUse {
-		return errs.New(errs.EForbidden, "broker: grant is not single use")
+		return errs.New(errs.E_FORBIDDEN, "broker: grant is not single use")
 	}
 	if g.NodeID != nodeID {
-		return errs.New(errs.EForbidden, fmt.Sprintf("broker: grant is for node %q, not %q", g.NodeID, nodeID))
+		return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("broker: grant is for node %q, not %q", g.NodeID, nodeID))
 	}
 	exp, err := time.Parse(time.RFC3339Nano, g.Expires)
 	if err != nil {
-		return errs.New(errs.EBadRequest, "broker: grant expires is not RFC 3339")
+		return errs.New(errs.E_BAD_REQUEST, "broker: grant expires is not RFC 3339")
 	}
 	if !now.Before(exp) {
-		return errs.New(errs.EExpired, "broker: grant expired at "+g.Expires)
+		return errs.New(errs.E_EXPIRED, "broker: grant expired at "+g.Expires)
 	}
 	if g.ActionDigest != digest {
-		return errs.New(errs.EForbidden, "broker: grant action digest does not match the action")
+		return errs.New(errs.E_FORBIDDEN, "broker: grant action digest does not match the action")
 	}
 	return nil
 }
@@ -205,7 +205,7 @@ func (u *UsedGrants) Consume(g Grant, now time.Time) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if _, dup := u.used[g.GrantID]; dup {
-		return errs.New(errs.EConflict, "broker: grant "+g.GrantID+" was already used")
+		return errs.New(errs.E_CONFLICT, "broker: grant "+g.GrantID+" was already used")
 	}
 	next := make(map[string]string, len(u.used)+1)
 	for id, exp := range u.used {
@@ -236,10 +236,10 @@ func readJSON(path string, v any) error {
 		return nil
 	}
 	if err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("broker: read %s: %v", filepath.Base(path), err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: read %s: %v", filepath.Base(path), err))
 	}
 	if err := json.Unmarshal(b, v); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("broker: %s is corrupt: %v", filepath.Base(path), err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: %s is corrupt: %v", filepath.Base(path), err))
 	}
 	return nil
 }
@@ -248,11 +248,11 @@ func readJSON(path string, v any) error {
 func writeJSON(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", " ")
 	if err != nil {
-		return errs.New(errs.EInternal, "broker: encode "+filepath.Base(path))
+		return errs.New(errs.E_INTERNAL, "broker: encode "+filepath.Base(path))
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("broker: write %s: %v", filepath.Base(path), err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: write %s: %v", filepath.Base(path), err))
 	}
 	name := tmp.Name()
 	_, werr := tmp.Write(b)
@@ -267,7 +267,7 @@ func writeJSON(path string, v any) error {
 	}
 	if werr != nil {
 		os.Remove(name)
-		return errs.New(errs.EInternal, fmt.Sprintf("broker: write %s: %v", filepath.Base(path), werr))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: write %s: %v", filepath.Base(path), werr))
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-// D15 (CHANGELOG): a blank api in POST /ops/setup/provider must behave as the preset's api (openai-completions).
+// A blank api in POST /ops/setup/provider must behave as the preset's api (openai-completions).
 package fleetd
 
 import (

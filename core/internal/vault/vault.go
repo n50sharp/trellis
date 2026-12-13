@@ -5,7 +5,7 @@
 // <StateDir>/vault.json holds AES-256-GCM ciphertexts (random 96-bit nonce per value, AAD
 // "<scope>/<name>"); <StateDir>/vault.key holds the 32-byte data key (0600 on Linux in a 0700
 // user- or root-owned dir; DPAPI user scope with user ACL for normal-user Windows runs, or DPAPI
-// machine scope with a SYSTEM+Administrators ACL for elevated/system installs; R33 card 3). Writers
+// machine scope with a SYSTEM+Administrators ACL for elevated/system installs). Writers
 // take <StateDir>/vault.lock, re-read, and replace vault.json atomically, so `ctl secret` and a
 // running `trellisd serve` never lose an update. Values never appear in errors, logs, List results
 // or ledger events.
@@ -64,7 +64,7 @@ func ParseKeyScope(s string) (KeyScope, error) {
 	case KeyScopeMachine:
 		return KeyScopeMachine, nil
 	default:
-		return "", errs.New(errs.EBadRequest, fmt.Sprintf("vault: invalid key scope %q (want user or machine)", s))
+		return "", errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("vault: invalid key scope %q (want user or machine)", s))
 	}
 }
 
@@ -136,7 +136,7 @@ type Vault struct {
 // Open loads (or on first use creates) the data key and the vault file in stateDir.
 func Open(stateDir string) (*Vault, error) {
 	if strings.TrimSpace(stateDir) == "" {
-		return nil, errs.New(errs.EBadRequest, "vault: state dir must not be empty")
+		return nil, errs.New(errs.E_BAD_REQUEST, "vault: state dir must not be empty")
 	}
 	v := &Vault{dir: filepath.Clean(stateDir)}
 	if err := ensureDir(v.dir); err != nil {
@@ -154,10 +154,10 @@ func Open(stateDir string) (*Vault, error) {
 	defer clear(key)
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, errs.New(errs.EInternal, "vault: init cipher")
+		return nil, errs.New(errs.E_INTERNAL, "vault: init cipher")
 	}
 	if v.aead, err = cipher.NewGCM(block); err != nil {
-		return nil, errs.New(errs.EInternal, "vault: init cipher")
+		return nil, errs.New(errs.E_INTERNAL, "vault: init cipher")
 	}
 	return v, v.load()
 }
@@ -177,7 +177,7 @@ func (v *Vault) loadKey() ([]byte, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		key := make([]byte, keySize)
 		if _, err := rand.Read(key); err != nil {
-			return nil, errs.New(errs.EInternal, "vault: generate key")
+			return nil, errs.New(errs.E_INTERNAL, "vault: generate key")
 		}
 		blob, err := protectKeyFn(key, defaultScopeFn())
 		if err == nil {
@@ -186,12 +186,12 @@ func (v *Vault) loadKey() ([]byte, error) {
 		clear(blob)
 		if err != nil {
 			clear(key)
-			return nil, errs.New(errs.EInternal, fmt.Sprintf("vault: write key file: %v", err))
+			return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: write key file: %v", err))
 		}
 		return key, nil
 	}
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("vault: read key file: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: read key file: %v", err))
 	}
 	if err := checkKeyFile(p); err != nil {
 		return nil, err
@@ -199,7 +199,7 @@ func (v *Vault) loadKey() ([]byte, error) {
 	key, _, err := unprotectKeyFn(raw)
 	if err != nil || len(key) != keySize {
 		clear(key)
-		return nil, errs.New(errs.EInternal, "vault: key file "+p+" is invalid")
+		return nil, errs.New(errs.E_INTERNAL, "vault: key file "+p+" is invalid")
 	}
 	return key, nil
 }
@@ -210,7 +210,7 @@ func (v *Vault) loadKey() ([]byte, error) {
 // not rewrite vault.key or overwrite the backup. Never returns or logs key material.
 func Migrate(stateDir string, target KeyScope) (MigrateResult, error) {
 	if strings.TrimSpace(stateDir) == "" {
-		return MigrateResult{}, errs.New(errs.EBadRequest, "vault: state dir must not be empty")
+		return MigrateResult{}, errs.New(errs.E_BAD_REQUEST, "vault: state dir must not be empty")
 	}
 	scope, err := ParseKeyScope(string(target))
 	if err != nil {
@@ -219,7 +219,7 @@ func Migrate(stateDir string, target KeyScope) (MigrateResult, error) {
 	dir := filepath.Clean(stateDir)
 	p := filepath.Join(dir, KeyFile)
 	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-		return MigrateResult{}, errs.New(errs.ENotFound, "vault: no key file "+p)
+		return MigrateResult{}, errs.New(errs.E_NOT_FOUND, "vault: no key file "+p)
 	}
 	unlock, err := lockFile(filepath.Join(dir, LockFile))
 	if err != nil {
@@ -233,14 +233,14 @@ func Migrate(stateDir string, target KeyScope) (MigrateResult, error) {
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return MigrateResult{}, errs.New(errs.ENotFound, "vault: no key file "+p)
+			return MigrateResult{}, errs.New(errs.E_NOT_FOUND, "vault: no key file "+p)
 		}
-		return MigrateResult{}, errs.New(errs.EInternal, fmt.Sprintf("vault: read key file: %v", err))
+		return MigrateResult{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: read key file: %v", err))
 	}
 	key, curScope, err := unprotectKeyFn(raw)
 	defer clear(key)
 	if err != nil || len(key) != keySize {
-		return MigrateResult{}, errs.New(errs.EInternal, "vault: key file "+p+" is invalid")
+		return MigrateResult{}, errs.New(errs.E_INTERNAL, "vault: key file "+p+" is invalid")
 	}
 
 	vaultJSON := filepath.Join(dir, FileName)
@@ -253,7 +253,7 @@ func Migrate(stateDir string, target KeyScope) (MigrateResult, error) {
 
 	newBlob, err := protectKeyFn(key, scope)
 	if err != nil {
-		return MigrateResult{}, errs.New(errs.EInternal, fmt.Sprintf("vault: wrap key for %s: %v", scope, err))
+		return MigrateResult{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: wrap key for %s: %v", scope, err))
 	}
 	defer clear(newBlob)
 
@@ -266,10 +266,10 @@ func Migrate(stateDir string, target KeyScope) (MigrateResult, error) {
 
 	bakPath := filepath.Join(dir, KeyFile+".bak")
 	if err := writeAtomicForScope(bakPath, raw, scope); err != nil {
-		return MigrateResult{}, errs.New(errs.EInternal, fmt.Sprintf("vault: write key backup: %v", err))
+		return MigrateResult{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: write key backup: %v", err))
 	}
 	if err := writeAtomicForScope(p, newBlob, scope); err != nil {
-		return MigrateResult{}, errs.New(errs.EInternal, fmt.Sprintf("vault: write key file: %v", err))
+		return MigrateResult{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: write key file: %v", err))
 	}
 	if err := ensureScopePerms(dir, scope, p, vaultJSON); err != nil {
 		return MigrateResult{}, err
@@ -290,16 +290,16 @@ func (v *Vault) load() error {
 		return nil
 	}
 	if err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("vault: open: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: open: %v", err))
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("vault: stat: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: stat: %v", err))
 	}
 	var st state
 	if err := json.NewDecoder(f).Decode(&st); err != nil || st.Version != 1 {
-		return errs.New(errs.EInternal, "vault: "+FileName+" is corrupt or not version 1")
+		return errs.New(errs.E_INTERNAL, "vault: "+FileName+" is corrupt or not version 1")
 	}
 	if st.Secrets == nil {
 		st.Secrets = map[string]*record{}
@@ -320,7 +320,7 @@ func pin(fi os.FileInfo) os.FileInfo {
 func (v *Vault) refresh() error {
 	cur, err := os.Stat(v.path(FileName))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errs.New(errs.EInternal, fmt.Sprintf("vault: stat: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: stat: %v", err))
 	}
 	if (cur == nil && v.fi == nil) || (cur != nil && v.fi != nil && os.SameFile(cur, v.fi) &&
 		cur.Size() == v.fi.Size() && cur.ModTime().Equal(v.fi.ModTime())) {
@@ -350,12 +350,12 @@ func (v *Vault) mutate(fn func(st *state) error) error {
 	}
 	raw, err := json.MarshalIndent(v.st, "", "  ")
 	if err != nil {
-		return errs.New(errs.EInternal, "vault: encode")
+		return errs.New(errs.E_INTERNAL, "vault: encode")
 	}
 	p := v.path(FileName)
 	if err := writeAtomic(p, append(raw, '\n')); err != nil {
 		_ = v.load()
-		return errs.New(errs.EInternal, fmt.Sprintf("vault: write: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: write: %v", err))
 	}
 	if fi, err := os.Stat(p); err == nil {
 		v.fi = pin(fi)
@@ -365,10 +365,10 @@ func (v *Vault) mutate(fn func(st *state) error) error {
 
 func checkRef(scope, name string) error {
 	if !nameRE.MatchString(name) {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("vault: invalid secret name %q (want %s)", name, nameRE))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("vault: invalid secret name %q (want %s)", name, nameRE))
 	}
 	if id, ok := strings.CutPrefix(scope, "agent:"); scope != ScopeNode && (!ok || !nameRE.MatchString(id)) {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("vault: invalid scope %q (want node or agent:<id>)", scope))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("vault: invalid scope %q (want node or agent:<id>)", scope))
 	}
 	return nil
 }
@@ -394,11 +394,11 @@ func (v *Vault) change(scope, name string, value []byte, by, op string, agents [
 	}
 	for _, a := range agents {
 		if !nameRE.MatchString(a) {
-			return errs.New(errs.EBadRequest, fmt.Sprintf("vault: invalid agent id %q", a))
+			return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("vault: invalid agent id %q", a))
 		}
 	}
 	if op != "revoke" && (len(value) == 0 || len(value) > MaxValue) {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("vault: value must be 1..%d bytes", MaxValue))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("vault: value must be 1..%d bytes", MaxValue))
 	}
 	if strings.TrimSpace(by) == "" {
 		by = "admin"
@@ -410,11 +410,11 @@ func (v *Vault) change(scope, name string, value []byte, by, op string, agents [
 		r := st.Secrets[ref]
 		switch {
 		case op == "put" && r != nil && r.Revoked == nil:
-			return errs.New(errs.EConflict, "vault: secret "+ref+" exists; use rotate")
+			return errs.New(errs.E_CONFLICT, "vault: secret "+ref+" exists; use rotate")
 		case op == "put":
 			r = &record{Meta: Meta{Name: name, Scope: scope, Created: now, Agents: slices.Clone(agents)}}
 		case r == nil:
-			return errs.New(errs.ENotFound, "vault: no secret "+ref)
+			return errs.New(errs.E_NOT_FOUND, "vault: no secret "+ref)
 		case op == "rotate":
 			r.Rotated, r.Revoked = &now, nil
 		default:
@@ -423,7 +423,7 @@ func (v *Vault) change(scope, name string, value []byte, by, op string, agents [
 		if value != nil {
 			r.Nonce = make([]byte, v.aead.NonceSize())
 			if _, err := rand.Read(r.Nonce); err != nil {
-				return errs.New(errs.EInternal, "vault: nonce")
+				return errs.New(errs.E_INTERNAL, "vault: nonce")
 			}
 			r.CT = v.aead.Seal(nil, r.Nonce, value, []byte(ref))
 		}
@@ -459,7 +459,7 @@ func (v *Vault) Flush(ctx context.Context) error {
 		}
 		if len(evs) > 0 {
 			if _, err := v.Ledger.Append(ctx, evs); err != nil {
-				return errs.New(errs.EUnavailable, fmt.Sprintf("vault: ledger append: %v", err))
+				return errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("vault: ledger append: %v", err))
 			}
 		}
 		st.Pending = nil
@@ -493,11 +493,11 @@ func (v *Vault) Use(scope, name, principal, purpose, profile string) ([]byte, er
 		r := st.Secrets[ref]
 		switch {
 		case r == nil:
-			return errs.New(errs.ENotFound, "vault: no secret "+ref)
+			return errs.New(errs.E_NOT_FOUND, "vault: no secret "+ref)
 		case !Allowed(r.Meta, principal):
-			return errs.New(errs.EForbidden, fmt.Sprintf("vault: %s may not use secret %s", principal, ref))
+			return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("vault: %s may not use secret %s", principal, ref))
 		case r.Revoked != nil:
-			return errs.New(errs.EForbidden, "vault: secret "+ref+" is revoked")
+			return errs.New(errs.E_FORBIDDEN, "vault: secret "+ref+" is revoked")
 		}
 		pt, err := v.decrypt(ref, r)
 		if err != nil {
@@ -516,7 +516,7 @@ func (v *Vault) Use(scope, name, principal, purpose, profile string) ([]byte, er
 		var ev ledger.Event
 		if ev, err = event(events.KindSecretUsed, principal, payload); err == nil {
 			if _, aerr := v.Ledger.Append(context.Background(), []ledger.Event{ev}); aerr != nil {
-				err = errs.New(errs.EUnavailable, fmt.Sprintf("vault: audit append: %v", aerr))
+				err = errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("vault: audit append: %v", aerr))
 			}
 		}
 	}
@@ -533,7 +533,7 @@ func (v *Vault) decrypt(ref string, r *record) ([]byte, error) {
 			return pt, nil
 		}
 	}
-	return nil, errs.New(errs.EInternal, "vault: secret "+ref+" failed to decrypt (wrong key or tampered record)")
+	return nil, errs.New(errs.E_INTERNAL, "vault: secret "+ref+" failed to decrypt (wrong key or tampered record)")
 }
 
 // List returns metadata (never values) for scope, or for every scope when scope is "".
@@ -555,7 +555,7 @@ func (v *Vault) List(scope string) []Meta {
 	return out
 }
 
-// Values returns every live secret value, for the redaction filter (T023, E19-S04).
+// Values returns every live secret value, for the redaction filter (E19-S04).
 func (v *Vault) Values() [][]byte {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -577,7 +577,7 @@ func event(kind, principal string, payload any) (ledger.Event, error) {
 		raw, err = jcs.Transform(raw)
 	}
 	if err != nil {
-		return ledger.Event{}, errs.New(errs.EInternal, "vault: encode event")
+		return ledger.Event{}, errs.New(errs.E_INTERNAL, "vault: encode event")
 	}
 	ev := ledger.Event{Kind: kind, Principal: principal, Sensitivity: ledger.SensitivityInternal, Payload: raw}
 	if id, ok := strings.CutPrefix(principal, "agent:"); ok {
@@ -607,7 +607,7 @@ func ReadValue(in io.Reader, prompt io.Writer) ([]byte, error) {
 	}
 	if err != nil {
 		clear(buf)
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("vault: read value: %v", err))
+		return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("vault: read value: %v", err))
 	}
 	n := len(buf)
 	if bytes.HasSuffix(buf, []byte("\r\n")) {
@@ -617,7 +617,7 @@ func ReadValue(in io.Reader, prompt io.Writer) ([]byte, error) {
 	}
 	if n == 0 || n > MaxValue {
 		clear(buf)
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("vault: value must be 1..%d bytes on stdin", MaxValue))
+		return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("vault: value must be 1..%d bytes on stdin", MaxValue))
 	}
 	return buf[:n], nil
 }

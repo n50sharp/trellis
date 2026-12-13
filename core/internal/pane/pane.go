@@ -193,7 +193,7 @@ func buildArgvForOS(goos string, cfg Config, agent accounts.Agent, origin string
 		"--disable-default-apps",
 		"--disable-background-networking",
 		"--disable-gpu",
-		// v1.0.12: software WebGL. With --disable-gpu and no GPU, Chromium gives a WebGL page (God's Eye View's Cesium map)
+		// Software WebGL. With --disable-gpu and no GPU, Chromium gives a WebGL page (God's Eye View's Cesium map)
 		// no GL context, so the map never loads and ignores clicks. SwiftShader renders it on the CPU; recent Chromium needs
 		// --enable-unsafe-swiftshader for that fallback. Same flags as bench/explore-score/run-explore.mjs.
 		"--use-angle=swiftshader",

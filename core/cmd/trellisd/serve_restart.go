@@ -1,4 +1,4 @@
-// R34 (v0.10.5): core-mediated restart handler (node.restart) with probation guard and ledger audit.
+// Core-mediated restart handler (node.restart) with probation guard and ledger audit.
 package main
 
 import (
@@ -60,7 +60,7 @@ func newRestartHandler(srv *api.Server, stateDir string, w *ledger.Writer, mgr s
 	return func(ctx context.Context, principal string, p api.RestartParams) (api.RestartResult, error) {
 		target, err := supervisor.ValidateRestartTarget(p.Target)
 		if err != nil {
-			return api.RestartResult{}, errs.New(errs.EBadRequest, err.Error())
+			return api.RestartResult{}, errs.New(errs.E_BAD_REQUEST, err.Error())
 		}
 		node := strings.TrimSpace(p.Node)
 		if !isLocalRestartNode(srv, node) {
@@ -79,7 +79,7 @@ func newRestartHandler(srv *api.Server, stateDir string, w *ledger.Writer, mgr s
 					Reason:  p.Reason,
 					Detail:  msg,
 				})
-				return api.RestartResult{}, errs.New(errs.EUnavailable, msg)
+				return api.RestartResult{}, errs.New(errs.E_UNAVAILABLE, msg)
 			}
 			res, rerr := srv.RemoteRestart(ctx, node, string(target), principal, p.Reason)
 			if rerr != nil {
@@ -96,7 +96,7 @@ func newRestartHandler(srv *api.Server, stateDir string, w *ledger.Writer, mgr s
 		}
 
 		if until, active, rerr := activeProbationWindow(stateDir, now()); rerr != nil {
-			return api.RestartResult{}, errs.New(errs.EInternal, fmt.Sprintf("check probation state: %v", rerr))
+			return api.RestartResult{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("check probation state: %v", rerr))
 		} else if active {
 			msg := fmt.Sprintf("restart refused: upgrade probation is active until %s", until.UTC().Format(time.RFC3339))
 			auditRestart(ctx, w, principal, restartAuditPayload{
@@ -106,7 +106,7 @@ func newRestartHandler(srv *api.Server, stateDir string, w *ledger.Writer, mgr s
 				Reason:  p.Reason,
 				Detail:  msg,
 			})
-			return api.RestartResult{}, errs.New(errs.EConflict, msg)
+			return api.RestartResult{}, errs.New(errs.E_CONFLICT, msg)
 		}
 
 		auditRestart(ctx, w, principal, restartAuditPayload{
@@ -124,7 +124,7 @@ func newRestartHandler(srv *api.Server, stateDir string, w *ledger.Writer, mgr s
 				Reason:  p.Reason,
 				Detail:  err.Error(),
 			})
-			return api.RestartResult{}, errs.New(errs.EUnavailable, fmt.Sprintf("restart %s failed: %v", target, err))
+			return api.RestartResult{}, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("restart %s failed: %v", target, err))
 		}
 
 		msg := "Restarting agents (aux)."

@@ -1,4 +1,4 @@
-// The core.v1 route table (v1.2.0 N4): one row per method of docs/spec/05-design.md section 2.2 with its
+// The core.v1 route table: one row per method of docs/spec/05-design.md section 2.2 with its
 // callers, the ops open to more callers, and its handler. handleLine refuses a method without a row and a
 // caller outside it; dispatch runs the row's handler, or the one another package registered with Handle.
 package api
@@ -17,7 +17,7 @@ type handler func(s *Server, ctx context.Context, principal, method string, para
 
 type route struct {
 	perms []PrincipalType
-	ops   map[string][]PrincipalType // an op of the method open to more callers (spec 008 O8c)
+	ops   map[string][]PrincipalType // an op of the method open to more callers
 	run   handler                    // nil: the MethodFunc registered with Handle
 	// off is the E_UNAVAILABLE text when run is nil and nothing is registered; "" answers E_NOT_FOUND.
 	off string
@@ -53,9 +53,9 @@ var routes = map[string]route{
 	"blob.get":           {perms: pXGPA, run: routeBlobGet},
 	"policy.decide":      {perms: pXG, run: routePolicyDecide},
 	"policy.status":      {perms: pXGA, run: (*Server).handlePolicyStatus},
-	"escalate":           {perms: pG, ops: map[string][]PrincipalType{"app.act": pX}, off: brokerOff}, // broker.go (T038)
+	"escalate":           {perms: pG, ops: map[string][]PrincipalType{"app.act": pX}, off: brokerOff}, // broker.go
 	"escalation.status":  {perms: []PrincipalType{PermAgent, PermAux, PermAdmin}, off: brokerOff},
-	"escalation.consume": {perms: pX, off: brokerOff}, // spec 008 O8c: single use, bound to the action digest (T089)
+	"escalation.consume": {perms: pX, off: brokerOff}, // single use, bound to the action digest
 	"approvals.list":     {perms: pA, off: brokerOff},
 	"approvals.show":     {perms: pA, off: brokerOff},
 	"approvals.decide":   {perms: pA, off: brokerOff},
@@ -67,7 +67,7 @@ var routes = map[string]route{
 	"proc.launch":        {perms: pX},
 	"proc.signal":        {perms: pXA},
 	"proc.list":          {perms: pXA},
-	"pane.cdp":           {perms: pX},                               // spec 008 O8c: HTTP upgrade, CDP relay of one pane (T086)
+	"pane.cdp":           {perms: pX},                               // HTTP upgrade, CDP relay of one pane
 	"pane.open":          {perms: pGX, run: (*Server).dispatchPane}, // A10 agent pane tools, proxied to aux (pane_tools.go)
 	"pane.snapshot":      {perms: pGX, run: (*Server).dispatchPane},
 	"pane.act":           {perms: pGX, run: (*Server).dispatchPane},
@@ -79,19 +79,19 @@ var routes = map[string]route{
 	"profile.create":     {perms: pX},
 	"profile.delete":     {perms: pX},
 	"fleet.send":         {perms: pXA, run: routeFleetSend},
-	"fleet.request":      {perms: pXA, run: (*Server).dispatchFleet}, // fleet.go (T067)
+	"fleet.request":      {perms: pXA, run: (*Server).dispatchFleet}, // fleet.go
 	"fleet.subscribe":    {perms: pXA, run: (*Server).dispatchFleet},
 	"fleet.status":       {perms: pXGA, run: (*Server).dispatchFleet},
 	"fleet.doctor":       {perms: pA, run: (*Server).dispatchFleet},
 	"fleet.send_object":  {perms: pXA, run: (*Server).dispatchFleet},
 	"realm.status":       {perms: pXA, run: (*Server).dispatchFleet},
 	"realm.promote":      {perms: pA, run: (*Server).dispatchFleet},
-	"node.list":          {perms: pA, run: (*Server).dispatchFleet}, // spec 007 O7c: node.* run on the overlord only
+	"node.list":          {perms: pA, run: (*Server).dispatchFleet}, // node.* run on the overlord only
 	"node.approve":       {perms: pA, run: (*Server).dispatchFleet},
 	"node.revoke":        {perms: pA, run: (*Server).dispatchFleet},
 	"node.scope_set":     {perms: pA, run: (*Server).dispatchFleet},
-	"node.restart":       {perms: pXA, run: (*Server).handleNodeRestart}, // restart.go (R34)
-	"policy.check":       {perms: pXA, run: (*Server).handlePolicyCheck}, // spec 013 tail.go
+	"node.restart":       {perms: pXA, run: (*Server).handleNodeRestart}, // restart.go
+	"policy.check":       {perms: pXA, run: (*Server).handlePolicyCheck}, // tail.go
 	"policy.versions":    {perms: pXA, run: (*Server).handlePolicyVersions},
 	"release.apply":      {perms: pX, run: (*Server).handleReleaseApply},
 	"backup.run":         {perms: pXA, run: (*Server).handleBackupRun},
@@ -101,11 +101,11 @@ var routes = map[string]route{
 	"release.activate":   {perms: pA},
 	"release.rollback":   {perms: pA},
 	"release.quarantine": {perms: pA},
-	"term.run":           {perms: pX, run: routeUI}, // spec 015: one owner-approved terminal command (ui.go, term package)
-	"fleet.invites":      {perms: pX, run: routeUI}, // spec 015: invites with their node state (ui.go)
-	// R30: store/rotate provider key in vault & upsert egress profile (serve_egress.go)
+	"term.run":           {perms: pX, run: routeUI}, // one owner-approved terminal command (ui.go, term package)
+	"fleet.invites":      {perms: pX, run: routeUI}, // invites with their node state (ui.go)
+	// store/rotate provider key in vault & upsert egress profile (serve_egress.go)
 	"provider.setup":            {perms: pX, off: "provider setup is not configured on this node"},
-	"gate.run":                  {perms: pX, run: routeGate}, // gate.go (spec 011)
+	"gate.run":                  {perms: pX, run: routeGate}, // gate.go
 	"gate.report":               {perms: pX, run: routeGate},
 	"stop.status":               {perms: pXGA, run: (*Server).handleStopStatus}, // ops.go
 	"stop.set":                  {perms: pA, run: (*Server).handleStopSet},
@@ -116,7 +116,7 @@ var routes = map[string]route{
 	"live.publish":              {perms: pX}, // live.go
 	"live.subscribe":            {perms: pX},
 	"live.reply":                {perms: pX},
-	"budget.status":             {perms: pGA, run: (*Server).handleBudgetStatus}, // budget.go (T041)
+	"budget.status":             {perms: pGA, run: (*Server).handleBudgetStatus}, // budget.go
 	"budget.set":                {perms: pA, run: (*Server).handleBudgetSet},
 }
 
@@ -129,7 +129,7 @@ var MethodPermissions = func() map[string][]PrincipalType {
 	return m
 }()
 
-// OpPermissions allow one op of a method beyond its row (spec 008 O8c; read by internal/api/gen).
+// OpPermissions allow one op of a method beyond its row (read by internal/api/gen).
 var OpPermissions = func() map[string]map[string][]PrincipalType {
 	m := map[string]map[string][]PrincipalType{}
 	for name, r := range routes {
@@ -165,7 +165,7 @@ func routeUI(s *Server, ctx context.Context, _, method string, p json.RawMessage
 }
 
 func routeGate(s *Server, ctx context.Context, _, method string, p json.RawMessage) (any, int, *errs.Error) {
-	return s.dispatchGate(ctx, method, p) // stays "planned" in gen until T137
+	return s.dispatchGate(ctx, method, p) // stays "planned" in gen until a GateService is wired
 }
 
 // dispatch runs method's handler: its row's, else the one registered with Handle.

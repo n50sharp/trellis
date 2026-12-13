@@ -1,8 +1,8 @@
-// D12 (v0.10.4, card t_90fcca31): Agent Chat runs on its own agent "overlord-assist", not on the planner.
+// Agent Chat runs on its own agent "overlord-assist", not on the planner.
 // When the planner account "overlord" exists on this node (it is the overlord) and "overlord-assist" does not,
 // core creates the second account at serve start, the way the first one was made (accounts.Manager.Create).
-// Best effort: a failure is logged and the aux side falls back to the planner as a last resort (D4).
-// v1.1.0 C18 (docs/78-v110-design.md 6.2; gap left by C17): every node that has an agent (overlord AND minion) also gets
+// Best effort: a failure is logged and the aux side falls back to the planner as a last resort.
+// Every node that has an agent (overlord AND minion) also gets
 // the OS account "background", the background helper agent's own account; without it proc.launch answers "agent
 // background does not exist" and no background job ever runs.
 package main

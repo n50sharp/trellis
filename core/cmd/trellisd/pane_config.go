@@ -1,4 +1,4 @@
-// Sprint-8 core.toml fields, struct only (spec 008 O8e, decision A); card T096 parses and wires them.
+// Pane core.toml fields, struct only; pane.go parses and wires them.
 package main
 
 type paneConfig struct {

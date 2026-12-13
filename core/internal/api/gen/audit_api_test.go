@@ -1,5 +1,5 @@
 // Integration tests for ledger.query and audit.export over the real core.v1 JSON-RPC server
-// (T042, E22-S02, docs/spec/05-design.md section 2.2).
+// (E22-S02, docs/spec/05-design.md section 2.2).
 package main
 
 import (

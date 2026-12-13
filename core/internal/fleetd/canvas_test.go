@@ -80,7 +80,7 @@ type fakeApprovals struct {
 
 func (f *fakeApprovals) Show(_ context.Context, id string) (broker.View, error) {
 	if f.missing {
-		return broker.View{}, errs.New(errs.ENotFound, "broker: no request "+id)
+		return broker.View{}, errs.New(errs.E_NOT_FOUND, "broker: no request "+id)
 	}
 	return broker.View{Request: broker.Request{ID: id, Op: f.op}}, nil
 }
@@ -226,7 +226,7 @@ func TestCanvasOwnerOnlyAndProxyStripsForgedLogin(t *testing.T) {
 
 func TestCanvasLeaseTimeoutChangesNothingAndInputNeedsLease(t *testing.T) {
 	g := newCanvasRig(t)
-	g.lv.err = errs.New(errs.ETimeout, "live: request timed out")
+	g.lv.err = errs.New(errs.E_TIMEOUT, "live: request timed out")
 	resp, b := g.do(t, g.owner, "POST", "/canvas/m-1/p-1/lease", map[string]string{"op": "take_over"}, nil)
 	if resp.StatusCode != http.StatusGatewayTimeout || !strings.Contains(string(b), "not taken") {
 		t.Fatalf("timeout: %d %s", resp.StatusCode, b)

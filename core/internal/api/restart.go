@@ -1,4 +1,4 @@
-// R34 (v0.10.5): core.v1 node.restart method types and dispatch helper.
+// core.v1 node.restart method types and dispatch helper.
 package api
 
 import (

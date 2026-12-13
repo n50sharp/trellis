@@ -134,11 +134,11 @@ func TestE2E009MissionCore(t *testing.T) {
 			t.Fatalf("%s failed; later scenarios depend on it", sc.name)
 		}
 	}
-	// Spec 012 scenario 7: the trust modes on a second mission (trust_modes_test.go), after S6.
+	// The trust modes on a second mission (trust_modes_test.go), after S6.
 	t.Run("TrustModes", func(t *testing.T) { r.trustModes(t, ms.trust) })
-	// Spec 013 scenario 8: the fleet tail (fleet_tail_test.go), after the trust modes.
+	// The fleet tail (fleet_tail_test.go), after the trust modes.
 	t.Run("FleetTail", func(t *testing.T) { r.fleetTail(t, ms.tail) })
-	// Spec 015 scenarios 1 to 6 and 8: the UI flow (ui_flow_test.go), after the fleet tail.
+	// The UI flow (ui_flow_test.go), after the fleet tail.
 	t.Run("UIFlow", func(t *testing.T) { r.uiFlow(t) })
 }
 

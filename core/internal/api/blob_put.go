@@ -1,5 +1,5 @@
 // Core API handler for blob.put (HTTP POST streaming body into blob.Store.Put, 16 MiB cap;
-// spec 008 O8c, docs/spec/05-design.md section 2.2).
+// docs/spec/05-design.md section 2.2).
 package api
 
 import (

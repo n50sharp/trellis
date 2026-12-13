@@ -1,6 +1,6 @@
 package fleetd
 
-// Minion channel credential and node key rotation (card T082): specs/007-m2-join-and-trust/spec.md design
+// Minion channel credential and node key rotation: specs/007-m2-join-and-trust/spec.md design
 // decisions 7 and 8, scenarios 5 and 6. The credential is the NATS token when RequireCred is on and is
 // renewed at half life with cred.renew; key.rotate is sealed by the old key and proven by the new one.
 
@@ -112,7 +112,7 @@ func (r *Runtime) renewLoop(ctx context.Context, id string) {
 	}
 }
 
-// nousLoop is the minion side of the Nous push (v1.1.0 card N1e, R190): one Nous wait open per session. The first
+// nousLoop is the minion side of the Nous push: one Nous wait open per session. The first
 // asks with nous_have "" (joining or back: the current token at once); later ones send the expiry last received, so
 // the overlord answers on its next refresh. An adopted token goes to this minion's own vault and egress secret
 // (nousauth.SaveFromOverlord, newer only). The minion never refreshes and never calls the portal.
@@ -238,7 +238,7 @@ func (r *Runtime) sendRotate(l *fleet.Link, id string, rr cred.RotationRequest, 
 		err = json.Unmarshal(rep.Payload, &p)
 	}
 	if err == nil && !p.OK {
-		return errs.New(errs.EForbidden, "fleetd: key.rotate refused: "+p.Reason)
+		return errs.New(errs.E_FORBIDDEN, "fleetd: key.rotate refused: "+p.Reason)
 	}
 	return err
 }
@@ -269,7 +269,7 @@ func (r *Runtime) recoverPendingKey(ctx context.Context, id string) {
 	case err == nil:
 		r.mnx.key.Store(&newKey)
 		_ = cred.CommitKey(r.cfg.StateDir)
-	case errors.As(err, &e) && e.Code == errs.EForbidden:
+	case errors.As(err, &e) && e.Code == errs.E_FORBIDDEN:
 		_ = cred.RollbackKey(r.cfg.StateDir)
 		r.key = oldKey
 	default:
@@ -284,7 +284,7 @@ func (r *Runtime) RotateKey(ctx context.Context) error {
 	defer r.mnx.rotMu.Unlock()
 	l, id := r.Link(), r.selfIDStr()
 	if l == nil || !r.up.Load() || ctx.Err() != nil {
-		return errs.New(errs.EUnavailable, "fleetd: key rotation needs the link up")
+		return errs.New(errs.E_UNAVAILABLE, "fleetd: key rotation needs the link up")
 	}
 	_, nk, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

@@ -22,7 +22,7 @@ import (
 	"trellis.dev/core/internal/version"
 )
 
-// Spec 013 entry test: release.apply over the real api server, signed and unsigned core artifact.
+// release.apply over the real api server, signed and unsigned core artifact.
 func TestReleaseApplyOverAPI(t *testing.T) {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	bin := t.TempDir()
@@ -69,7 +69,7 @@ func TestReleaseApplyOverAPI(t *testing.T) {
 			"targets": []release.ApplyTarget{{Name: name, Kind: "core", Ref: put(art), SigRef: put(sig)}}}})
 	}
 	resp := call([]byte(`{"v":1}`), 1)
-	if resp.Error == nil || resp.Error.Data.Code != errs.EBadSignature {
+	if resp.Error == nil || resp.Error.Data.Code != errs.E_BAD_SIGNATURE {
 		t.Fatalf("unsigned: %+v", resp.Error)
 	}
 	if ents, _ := os.ReadDir(bin); len(ents) != 0 {

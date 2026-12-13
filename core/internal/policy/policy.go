@@ -151,7 +151,7 @@ var builtinHardlineBytes []byte
 //go:embed builtin/nobundle.cedar
 var builtinNoBundleBytes []byte
 
-// K6b (C17, docs/78-v110-design.md 6.2): the background agent never writes to a remote repository. Compiled into the
+// The background agent never writes to a remote repository (docs/78-v110-design.md 6.2). Compiled into the
 // hard line set, so a match is forbid with hardline=true whatever bundle is active.
 //
 //go:embed builtin/background.cedar
@@ -526,7 +526,7 @@ func mapPrincipalEntityType(kind string) cedar.EntityType {
 		return cedar.EntityType("Plugin")
 	case "human", "owner", "admin":
 		return cedar.EntityType("Human")
-	case "node": // fleet join principal node:<host> (spec 007 design decision 2)
+	case "node": // fleet join principal node:<host>
 		return cedar.EntityType("Node")
 	default:
 		return cedar.EntityType("Unknown")

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// R33 card 4b: the helper is built by CI and the release script, shipped in the .deb, and so listed in SHA256SUMS
+// The helper is built by CI and the release script, shipped in the .deb, and so listed in SHA256SUMS
 // (release.sh sums every file of the dist tree, so a built linux and windows-amd64 trellis-priv[.exe] is listed).
 func TestCIAndReleaseBuildAndShipThePrivHelper(t *testing.T) {
 	read := func(rel string) string {

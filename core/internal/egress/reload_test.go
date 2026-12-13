@@ -11,7 +11,7 @@ import (
 	"trellis.dev/core/internal/egress"
 )
 
-// T193: UpsertProfile keeps other sections and replaces its own; SetProfiles serves a new profile without a restart.
+// UpsertProfile keeps other sections and replaces its own; SetProfiles serves a new profile without a restart.
 func TestUpsertProfileAndHotReload(t *testing.T) {
 	var gotAuth atomic.Value
 	e := newEnv(t, "agent:coder", anthropicProfile, func(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// T188 (spec 013 scenario 7, PRD E24-S08): the overlord lives on a Windows host, installed with
+// PRD E24-S08: the overlord lives on a Windows host, installed with
 // `install.ps1 -Overlord` (service TrellisBoot); a Linux minion joins it from the pasted install line.
 // scripts/e2e-winov.sh runs this file on the Linux box with TRELLIS_E2E_WINOV=1 and
 // TRELLIS_E2E_COORD_URL pointing at a coordinator on the Windows host (TRELLIS_E2E_COORD_ATTACH_ADMIN set), so

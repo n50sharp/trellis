@@ -18,7 +18,7 @@ import (
 func ensureDir(dir string) error {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return errs.New(errs.EInternal, fmt.Sprintf("vault: mkdir: %v", err))
+			return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: mkdir: %v", err))
 		}
 		_ = os.Chmod(dir, 0o700)
 	}
@@ -29,7 +29,7 @@ func ensureDir(dir string) error {
 func lockFile(path string) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("vault: open lock: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: open lock: %v", err))
 	}
 	for {
 		err = unix.Flock(int(f.Fd()), unix.LOCK_EX)
@@ -39,7 +39,7 @@ func lockFile(path string) (func(), error) {
 	}
 	if err != nil {
 		_ = f.Close()
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("vault: lock: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: lock: %v", err))
 	}
 	return func() {
 		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
@@ -95,7 +95,7 @@ const unixKeyPrefix = "trellis-vault:"
 
 func platformProtectKey(key []byte, scope KeyScope) ([]byte, error) {
 	if scope != KeyScopeUser && scope != KeyScopeMachine {
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("vault: invalid key scope %q", scope))
+		return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("vault: invalid key scope %q", scope))
 	}
 	tag := unixKeyPrefix + string(scope) + ":"
 	out := make([]byte, len(tag)+len(key))
@@ -113,13 +113,13 @@ func platformUnprotectKey(blob []byte) ([]byte, KeyScope, error) {
 				return bytes.Clone(rest[len(tag):]), s, nil
 			}
 		}
-		return nil, "", errs.New(errs.EInternal, "vault: invalid unix key header")
+		return nil, "", errs.New(errs.E_INTERNAL, "vault: invalid unix key header")
 	}
 	// Legacy untagged 32-byte key file.
 	if len(blob) == keySize {
 		return bytes.Clone(blob), "", nil
 	}
-	return nil, "", errs.New(errs.EInternal, "vault: invalid unix key")
+	return nil, "", errs.New(errs.E_INTERNAL, "vault: invalid unix key")
 }
 
 func writeAtomicForScope(path string, data []byte, _ KeyScope) error {
@@ -128,12 +128,12 @@ func writeAtomicForScope(path string, data []byte, _ KeyScope) error {
 
 func ensureScopePerms(dir string, _ KeyScope, files ...string) error {
 	if err := os.Chmod(dir, 0o700); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("vault: chmod dir: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: chmod dir: %v", err))
 	}
 	for _, f := range files {
 		if _, err := os.Stat(f); err == nil {
 			if err := os.Chmod(f, 0o600); err != nil {
-				return errs.New(errs.EInternal, fmt.Sprintf("vault: chmod file: %v", err))
+				return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: chmod file: %v", err))
 			}
 		}
 	}
@@ -144,10 +144,10 @@ func ensureScopePerms(dir string, _ KeyScope, files ...string) error {
 func checkKeyFile(path string) error {
 	fi, err := os.Stat(path)
 	if err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("vault: stat key file: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: stat key file: %v", err))
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		return errs.New(errs.EInternal, fmt.Sprintf("vault: key file %s has mode %04o, want 0600", path, fi.Mode().Perm()))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("vault: key file %s has mode %04o, want 0600", path, fi.Mode().Perm()))
 	}
 	return nil
 }

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// R113i (F5): a restart of everything ends aux first, then stops core, then starts both, so aux never
+// A restart of everything ends aux first, then stops core, then starts both, so aux never
 // sits ~10 s with a dead core socket logging "read EPIPE" for every failed call. The script text is built
 // by a platform-neutral function so this order is tested on every OS.
 func TestWindowsRestartAllScriptEndsAuxBeforeCore(t *testing.T) {

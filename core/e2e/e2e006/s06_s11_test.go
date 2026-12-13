@@ -667,7 +667,7 @@ func TestS10_Heartbeat(t *testing.T) {
 	requirePrivileged(t)
 	env := resolveE6Env(t)
 
-	// Note: heartbeat wiring into trellisd is in card T069; this test exercises the real
+	// Note: this test exercises the real
 	// contract (core-only 15 s heartbeat while aux is stopped, 3 missed intervals -> node_health
 	// unhealthy, return -> node_health healthy) with no stubbing.
 	const hbSec = 15

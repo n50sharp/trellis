@@ -1,7 +1,6 @@
 package egress
 
-// T041 budget gate and credential pool on net.request (specs/005-m1-agent-works-unattended/plan.md
-// decisions 6 and 7; stories E20-S05, E20-S02). Only model profiles (`model = true`) are gated; a stop
+// Budget gate and credential pool on net.request. Only model profiles (`model = true`) are gated; a stop
 // refuses new calls with E_CAP_REACHED and details.budget, calls already forwarded are never cancelled.
 
 import (
@@ -53,13 +52,13 @@ func (h *Handler) budgetRefused(w http.ResponseWriter, r *http.Request, agentID 
 	ref, err := h.Budget.Check(r.Context(), agent)
 	if err != nil {
 		h.record("egress: budget gate: " + err.Error())
-		writeDetailed(w, http.StatusServiceUnavailable, errs.New(errs.EUnavailable, "budget gate unavailable"), 0, nil)
+		writeDetailed(w, http.StatusServiceUnavailable, errs.New(errs.E_UNAVAILABLE, "budget gate unavailable"), 0, nil)
 		return true
 	}
 	if ref == nil {
 		return false
 	}
-	writeDetailed(w, http.StatusPaymentRequired, errs.New(errs.ECapReached,
+	writeDetailed(w, http.StatusPaymentRequired, errs.New(errs.E_CAP_REACHED,
 		fmt.Sprintf("%s budget reached: spent %.4f of %.4f USD", ref.Period, ref.SpentUSD, ref.LimitUSD)), 0,
 		map[string]any{"budget": ref})
 	return true
@@ -81,7 +80,7 @@ func (h *Handler) pool() *budget.Pool {
 func (h *Handler) pickCredential(p *Profile) (string, time.Duration) {
 	names := p.Credentials()
 	if len(names) == 1 && len(p.Pool) == 0 && h.Pool == nil {
-		return names[0], 0 // a plain profile keeps the sprint-3 behaviour, with no pool state
+		return names[0], 0 // a plain profile keeps the original behaviour, with no pool state
 	}
 	name, wait, ok := h.pool().Pick(p.ProviderKey(), names)
 	if !ok {

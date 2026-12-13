@@ -96,7 +96,7 @@ func TestServeRestartRefusedDuringProbation(t *testing.T) {
 
 	_, err = srv.Restart(context.Background(), "aux", api.RestartParams{Target: "all"})
 	var e *errs.Error
-	if !errors.As(err, &e) || e.Code != errs.EConflict {
+	if !errors.As(err, &e) || e.Code != errs.E_CONFLICT {
 		t.Fatalf("Restart during probation err = %v, want E_CONFLICT", err)
 	}
 	if len(fake.targets) != 0 {
@@ -133,7 +133,7 @@ func TestServeRestartForwardsRemoteNodeAndNeverRestartsLocal(t *testing.T) {
 	serveRestart(srvNoRemote, stateDir, w, fake)
 	_, err = srvNoRemote.Restart(context.Background(), "aux", api.RestartParams{Target: "all", Node: "overlord"})
 	var e *errs.Error
-	if !errors.As(err, &e) || e.Code != errs.EUnavailable {
+	if !errors.As(err, &e) || e.Code != errs.E_UNAVAILABLE {
 		t.Fatalf("minion targeting overlord without RemoteRestart err = %v, want E_UNAVAILABLE", err)
 	}
 	if len(fake.targets) != 0 {

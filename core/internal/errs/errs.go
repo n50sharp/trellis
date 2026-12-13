@@ -29,30 +29,6 @@ const (
 	E_UNKNOWN         = "E_UNKNOWN"
 )
 
-// CamelCase aliases for callers preferring Go MixedCaps style.
-const (
-	EBadRequest      = E_BAD_REQUEST
-	EUnauthenticated = E_UNAUTHENTICATED
-	EForbidden       = E_FORBIDDEN
-	EPolicyForbid    = E_POLICY_FORBID
-	EPolicyAsk       = E_POLICY_ASK
-	EHardline        = E_HARDLINE
-	ENotFound        = E_NOT_FOUND
-	EConflict        = E_CONFLICT
-	EExpired         = E_EXPIRED
-	EStaleEpoch      = E_STALE_EPOCH
-	EBadSignature    = E_BAD_SIGNATURE
-	EUnavailable     = E_UNAVAILABLE
-	ETimeout         = E_TIMEOUT
-	ERateLimited     = E_RATE_LIMITED
-	ECapReached      = E_CAP_REACHED
-	EStopped         = E_STOPPED
-	EDegraded        = E_DEGRADED
-	EProvider        = E_PROVIDER
-	EInternal        = E_INTERNAL
-	EUnknown         = E_UNKNOWN
-)
-
 // Error is the structured error returned across core API, aux API and fleet replies.
 type Error struct {
 	Code      string `json:"code"`

@@ -151,7 +151,7 @@ func TestParseArgsValidation(t *testing.T) {
 		{"argv nul", OpExecRaw, j(ExecRawArgs{Argv: []string{good, "a\x00b"}})},
 	}
 	for _, c := range badCases {
-		if _, err := ParseArgs(c.op, c.raw); err == nil || codeOf(err) != errs.EBadRequest {
+		if _, err := ParseArgs(c.op, c.raw); err == nil || codeOf(err) != errs.E_BAD_REQUEST {
 			t.Fatalf("%s: want E_BAD_REQUEST, got %v", c.name, err)
 		}
 	}
@@ -180,7 +180,7 @@ func TestFileResolver(t *testing.T) {
 	if b, sha, _ = r.Resolve(OpFSWriteOutside, FSWriteArgs{}); b != "builtin:fs.write_outside" || sha != "" {
 		t.Fatalf("builtin: %s %s", b, sha)
 	}
-	if _, _, err = r.Resolve(OpExecRaw, ExecRawArgs{Argv: []string{bin + "-missing"}}); codeOf(err) != errs.ENotFound {
+	if _, _, err = r.Resolve(OpExecRaw, ExecRawArgs{Argv: []string{bin + "-missing"}}); codeOf(err) != errs.E_NOT_FOUND {
 		t.Fatalf("missing binary: %v", err)
 	}
 	if _, _, err = r.Resolve(OpExecRaw, ExecRawArgs{Argv: []string{filepath.Dir(bin)}}); err == nil {

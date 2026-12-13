@@ -1,4 +1,4 @@
-// Fleet stop (specs/010-ops-setup/spec.md design decision 3, scenario 5; tasks.md "HTTP shapes"; card T122):
+// Fleet stop:
 // stop.set / stop.clear scope "fleet" and /ops/stop fan-out on the overlord.
 package fleetd
 
@@ -72,10 +72,10 @@ func (r *Runtime) StopFleet(ctx context.Context, principal string, set, killInfl
 
 func (r *Runtime) stopFleet(ctx context.Context, principal string, set, killInflight bool) (FleetStopStatus, error, error) {
 	if (r.cfg.Role != "" && r.cfg.Role != realm.RoleOverlord) || r.reg == nil || r.Link() == nil {
-		return FleetStopStatus{}, errs.New(errs.EUnavailable, "fleetd: fleet stop requires an active overlord link"), nil
+		return FleetStopStatus{}, errs.New(errs.E_UNAVAILABLE, "fleetd: fleet stop requires an active overlord link"), nil
 	}
 	if r.ov != nil && !r.ov.Active() {
-		return FleetStopStatus{}, errs.New(errs.EConflict, errNotActive.Error()), nil
+		return FleetStopStatus{}, errs.New(errs.E_CONFLICT, errNotActive.Error()), nil
 	}
 	if strings.TrimSpace(principal) == "" {
 		principal = "admin"
@@ -128,7 +128,7 @@ func (r *Runtime) stopFleet(ctx context.Context, principal string, set, killInfl
 
 func (r *Runtime) sendStopToNode(ctx context.Context, n registry.Node, kind string, payload map[string]string) error {
 	if !slices.Contains(n.Scopes, "pause_kill") {
-		return errs.New(errs.EForbidden, "fleetd: node "+n.NodeID+" lacks scope pause_kill")
+		return errs.New(errs.E_FORBIDDEN, "fleetd: node "+n.NodeID+" lacks scope pause_kill")
 	}
 	if r.ovd != nil {
 		if err := r.ensureNode(ctx, n.NodeID); err != nil {
@@ -140,7 +140,7 @@ func (r *Runtime) sendStopToNode(ctx context.Context, n registry.Node, kind stri
 	}
 	if tr := r.tracker.Load(); tr != nil {
 		if st, ok := tr.State(n.NodeID); ok && st.State == heartbeat.StateUnhealthy {
-			return errs.New(errs.EUnavailable, "node "+n.NodeID+" is offline")
+			return errs.New(errs.E_UNAVAILABLE, "node "+n.NodeID+" is offline")
 		}
 	}
 	return nil

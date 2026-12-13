@@ -211,8 +211,8 @@ func TestWindowsChannelPerCallSIDAndPIDCheck(t *testing.T) {
 		"args":          map[string]string{"name": "jq"},
 		"justification": "after exit",
 		"wait_ms":       0,
-	}, nil); e == nil || e.Data.Code != errs.EUnauthenticated {
-		t.Fatalf("call 3 after pid invalidation: got %+v, want %s", e, errs.EUnauthenticated)
+	}, nil); e == nil || e.Data.Code != errs.E_UNAUTHENTICATED {
+		t.Fatalf("call 3 after pid invalidation: got %+v, want %s", e, errs.E_UNAUTHENTICATED)
 	}
 	if got := principalCalls.Load(); got != 3 {
 		t.Fatalf("principalCalls after call 3 = %d, want 3", got)
@@ -226,8 +226,8 @@ func TestWindowsChannelPerCallSIDAndPIDCheck(t *testing.T) {
 		"args":          map[string]string{"name": "jq"},
 		"justification": "wrong sid",
 		"wait_ms":       0,
-	}, nil); e == nil || e.Data.Code != errs.EUnauthenticated {
-		t.Fatalf("call 4 after sid invalidation: got %+v, want %s", e, errs.EUnauthenticated)
+	}, nil); e == nil || e.Data.Code != errs.E_UNAUTHENTICATED {
+		t.Fatalf("call 4 after sid invalidation: got %+v, want %s", e, errs.E_UNAUTHENTICATED)
 	}
 	if got := principalCalls.Load(); got != 4 {
 		t.Fatalf("principalCalls after call 4 = %d, want 4", got)
@@ -257,8 +257,8 @@ func TestWindowsChannelEscalateFromDifferentSIDRefused(t *testing.T) {
 		"args":          map[string]string{"name": "jq"},
 		"justification": "not an agent",
 		"wait_ms":       0,
-	}, nil); e == nil || e.Data.Code != errs.EForbidden {
-		t.Fatalf("escalate from non-agent SID: got %+v, want %s", e, errs.EForbidden)
+	}, nil); e == nil || e.Data.Code != errs.E_FORBIDDEN {
+		t.Fatalf("escalate from non-agent SID: got %+v, want %s", e, errs.E_FORBIDDEN)
 	}
 
 	// 2) A pipe whose DACL only admits a different SID rejects non-SYSTEM callers at CreateFile.
@@ -294,7 +294,7 @@ func TestWindowsChannelEscalateFromDifferentSIDRefused(t *testing.T) {
 	if e := memCl.call("escalate", map[string]any{
 		"op":   "pkg.install",
 		"args": map[string]string{"name": "jq"},
-	}, nil); e == nil || e.Data.Code != errs.EForbidden {
-		t.Fatalf("net.Pipe different SID escalate: got %+v, want %s", e, errs.EForbidden)
+	}, nil); e == nil || e.Data.Code != errs.E_FORBIDDEN {
+		t.Fatalf("net.Pipe different SID escalate: got %+v, want %s", e, errs.E_FORBIDDEN)
 	}
 }

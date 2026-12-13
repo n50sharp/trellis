@@ -123,12 +123,12 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 	if keyPath := strings.TrimSpace(cfg.AuthKey); keyPath != "" {
 		raw, err := os.ReadFile(keyPath)
 		if err != nil {
-			// The installed core deletes the auth key once tsnet has logged in (spec 007 decision 5). A node that
+			// The installed core deletes the auth key once tsnet has logged in. A node that
 			// already holds its tailnet state must therefore start without the key instead of failing.
 			if errors.Is(err, os.ErrNotExist) && loggedIn(dir) {
 				raw, err = nil, nil
 			} else if errors.Is(err, os.ErrNotExist) && keptKey(dir) != "" {
-				raw, err = nil, nil // D87: the node was dropped before the first login finished; the kept key logs it in again
+				raw, err = nil, nil // the node was dropped before the first login finished; the kept key logs it in again
 			} else {
 				return nil, fmt.Errorf("tailnet: read auth key file %q: %w", keyPath, err)
 			}
@@ -136,13 +136,13 @@ func NewTSNet(cfg Config) (*TSNetNode, error) {
 		if len(raw) > 0 {
 			authKey = strings.TrimSpace(string(raw))
 			if authKey == "" {
-				return nil, errs.New(errs.EBadRequest, "tailnet: auth key file is empty")
+				return nil, errs.New(errs.E_BAD_REQUEST, "tailnet: auth key file is empty")
 			}
 			fromPending = true
 		}
 	}
 	if authKey == "" {
-		// D87: the pending key file is gone (the core deletes it after the first login) but the tailnet may have
+		// The pending key file is gone (the core deletes it after the first login) but the tailnet may have
 		// dropped this node while the machine was off the network. tsnet only uses the key when it must log in
 		// again, so offering the kept one costs nothing when the saved login is still good.
 		authKey = keptKey(dir)
@@ -174,7 +174,7 @@ func (n *TSNetNode) Start(ctx context.Context) error {
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
-		return errs.New(errs.EStopped, "tailnet: node is closed")
+		return errs.New(errs.E_STOPPED, "tailnet: node is closed")
 	}
 	if n.started {
 		n.mu.Unlock()
@@ -201,7 +201,7 @@ func (n *TSNetNode) Start(ctx context.Context) error {
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
-		return errs.New(errs.EStopped, "tailnet: node is closed")
+		return errs.New(errs.E_STOPPED, "tailnet: node is closed")
 	}
 	n.lc, n.self, n.started = lc, self, true
 	keep := n.keepKey
@@ -258,7 +258,7 @@ func (n *TSNetNode) WhoIsLogin(ctx context.Context, remoteAddr string) (Peer, st
 		return Peer{}, "", fmt.Errorf("tailnet: whois %q: %w", remoteAddr, err)
 	}
 	if resp == nil || resp.Node == nil {
-		return Peer{}, "", errs.New(errs.ENotFound, "tailnet: whois returned empty node")
+		return Peer{}, "", errs.New(errs.E_NOT_FOUND, "tailnet: whois returned empty node")
 	}
 	var login string
 	if resp.UserProfile != nil {
@@ -311,10 +311,10 @@ func (n *TSNetNode) localClient() (*local.Client, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	if n.closed {
-		return nil, errs.New(errs.EStopped, "tailnet: node is closed")
+		return nil, errs.New(errs.E_STOPPED, "tailnet: node is closed")
 	}
 	if !n.started || n.lc == nil {
-		return nil, errs.New(errs.EUnavailable, "tailnet: node is not started")
+		return nil, errs.New(errs.E_UNAVAILABLE, "tailnet: node is not started")
 	}
 	return n.lc, nil
 }
@@ -381,7 +381,7 @@ func peerFromNode(n *tailcfg.Node) Peer {
 }
 
 // loggedIn reports whether the tsnet state dir already holds a logged-in node, so an auth key file that the
-// installer removed after login is not required again (spec 007 decision 5).
+// installer removed after login is not required again.
 func loggedIn(dir string) bool {
 	info, err := os.Stat(filepath.Join(dir, "tailscaled.state"))
 	return err == nil && info.Size() > 0

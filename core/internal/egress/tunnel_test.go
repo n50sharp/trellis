@@ -342,8 +342,8 @@ func TestTunnelPolicyDeniedForbidAndAskWithDecisionID(t *testing.T) {
 	if err := json.Unmarshal([]byte(body2), &errResp); err != nil {
 		t.Fatalf("decode forbid body: %v", err)
 	}
-	if errResp.Error.Code != errs.EPolicyForbid {
-		t.Fatalf("forbid code=%s, want %s", errResp.Error.Code, errs.EPolicyForbid)
+	if errResp.Error.Code != errs.E_POLICY_FORBID {
+		t.Fatalf("forbid code=%s, want %s", errResp.Error.Code, errs.E_POLICY_FORBID)
 	}
 	if h.hits.Load() != 0 {
 		t.Fatalf("denied requests reached upstream")
@@ -737,7 +737,7 @@ func TestTunnelAuditMatchesGuardRefusal(t *testing.T) {
 		var errResp struct {
 			Error errs.Error `json:"error"`
 		}
-		if err := json.Unmarshal([]byte(body), &errResp); err != nil || errResp.Error.Code != errs.EPolicyForbid {
+		if err := json.Unmarshal([]byte(body), &errResp); err != nil || errResp.Error.Code != errs.E_POLICY_FORBID {
 			t.Fatalf("%s body=%s, want E_POLICY_FORBID", target, body)
 		}
 		decs := h.ledgerDecisions()

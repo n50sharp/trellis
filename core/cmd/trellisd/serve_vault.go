@@ -15,7 +15,7 @@ import (
 
 // serveVault opens <stateDir>/vault.json for the running core, appends secret.changed events left
 // by `ctl secret` while the core held the ledger, and registers secret.list. If the vault cannot be
-// opened the core still serves; secret methods answer E_UNAVAILABLE. Egress (T023) uses the result.
+// opened the core still serves; secret methods answer E_UNAVAILABLE. Egress uses the result.
 func serveVault(ctx context.Context, srv *api.Server, stateDir string, w *ledger.Writer) *vault.Vault {
 	logf := srv.Logf
 	if logf == nil {
@@ -50,14 +50,14 @@ func serveVault(ctx context.Context, srv *api.Server, stateDir string, w *ledger
 func secretListHandler(v *vault.Vault) api.MethodFunc {
 	return func(_ context.Context, principal string, params json.RawMessage) (any, *errs.Error) {
 		if v == nil {
-			return nil, errs.New(errs.EUnavailable, "vault unavailable")
+			return nil, errs.New(errs.E_UNAVAILABLE, "vault unavailable")
 		}
 		var p struct {
 			Scope string `json:"scope"`
 		}
 		if len(params) > 0 && string(params) != "null" {
 			if err := json.Unmarshal(params, &p); err != nil {
-				return nil, errs.New(errs.EBadRequest, "secret.list: params must be {scope?}")
+				return nil, errs.New(errs.E_BAD_REQUEST, "secret.list: params must be {scope?}")
 			}
 		}
 		pt, _ := api.ClassifyPrincipal(principal)

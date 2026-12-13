@@ -118,7 +118,7 @@ var defaultKinds = func() *Kinds {
 	return k
 }()
 
-// DefaultKinds returns the embedded kind table (sprint 6 kinds plus the sprint-7 kinds of spec 007).
+// DefaultKinds returns the embedded kind table (the fleet kinds plus the join-and-trust kinds of spec 007).
 func DefaultKinds() *Kinds { return defaultKinds }
 
 // Lookup returns the spec of kind.

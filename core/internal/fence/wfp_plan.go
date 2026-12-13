@@ -150,26 +150,26 @@ func WFPUserMatchSDDL(sid string) string {
 // (the shared schema/v1/errors.json code for malformed input, mapped from E_INVALID).
 func ValidateSID(raw string) (string, error) {
 	if raw == "" || strings.TrimSpace(raw) != raw {
-		return "", errs.New(errs.EBadRequest, fmt.Sprintf("fence: invalid or empty Windows SID %q", raw))
+		return "", errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: invalid or empty Windows SID %q", raw))
 	}
 	parts := strings.Split(raw, "-")
 	// Minimum valid SID: S-1-<auth>-<sub1> (4 parts); max 15 subauthorities (18 parts).
 	if len(parts) < 4 || len(parts) > 18 {
-		return "", errs.New(errs.EBadRequest, fmt.Sprintf("fence: invalid Windows SID %q", raw))
+		return "", errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: invalid Windows SID %q", raw))
 	}
 	if !strings.EqualFold(parts[0], "S") || parts[1] != "1" {
-		return "", errs.New(errs.EBadRequest, fmt.Sprintf("fence: invalid Windows SID %q", raw))
+		return "", errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: invalid Windows SID %q", raw))
 	}
 	auth, err := parseSIDUint(parts[2], 48)
 	if err != nil {
-		return "", errs.New(errs.EBadRequest, fmt.Sprintf("fence: invalid Windows SID authority in %q: %v", raw, err))
+		return "", errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: invalid Windows SID authority in %q: %v", raw, err))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "S-1-%d", auth)
 	for _, subStr := range parts[3:] {
 		sub, err := parseSIDUint(subStr, 32)
 		if err != nil {
-			return "", errs.New(errs.EBadRequest, fmt.Sprintf("fence: invalid Windows SID subauthority in %q: %v", raw, err))
+			return "", errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: invalid Windows SID subauthority in %q: %v", raw, err))
 		}
 		fmt.Fprintf(&b, "-%d", sub)
 	}
@@ -223,16 +223,16 @@ func BuildWantedFilters(users []UserRange, base int) ([]WantedFilter, error) {
 			return nil, err
 		}
 		if _, dup := seen[sid]; dup {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("fence: duplicate Windows SID %q", sid))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: duplicate Windows SID %q", sid))
 		}
 		seen[sid] = struct{}{}
 
 		if u.Slot < 0 {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("fence: negative slot %d for SID %s", u.Slot, sid))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: negative slot %d for SID %s", u.Slot, sid))
 		}
 		start, end := u.PortRange(base)
 		if start < 1 || end > 65535 || start > end {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("fence: port range %d-%d out of 1..65535 for SID %s", start, end, sid))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: port range %d-%d out of 1..65535 for SID %s", start, end, sid))
 		}
 		norm = append(norm, normalizedUser{
 			user:  u,

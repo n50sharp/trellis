@@ -275,20 +275,20 @@ func prepareFilters(wanted []WantedFilter) ([]preparedFilter, error) {
 	sdCache := make(map[string]*windows.SECURITY_DESCRIPTOR)
 	for i, w := range wanted {
 		if _, err := windows.StringToSid(w.SID); err != nil {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("fence: invalid Windows SID %q: %v", w.SID, err))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: invalid Windows SID %q: %v", w.SID, err))
 		}
 		sd, ok := sdCache[w.SID]
 		if !ok {
 			var err error
 			sd, err = windows.SecurityDescriptorFromString(w.SDDL)
 			if err != nil {
-				return nil, errs.New(errs.EBadRequest, fmt.Sprintf("fence: build SD for SID %q: %v", w.SID, err))
+				return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: build SD for SID %q: %v", w.SID, err))
 			}
 			sdCache[w.SID] = sd
 		}
 		nameU16, err := windows.UTF16PtrFromString(w.Name)
 		if err != nil {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("fence: filter name %q: %v", w.Name, err))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fence: filter name %q: %v", w.Name, err))
 		}
 
 		pf := &out[i]

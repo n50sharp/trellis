@@ -30,7 +30,7 @@ type FlightRecorderResult struct {
 	BlobRef string `json:"blob_ref"`
 }
 
-// fleetStop forwards a scope "fleet" stop.set / stop.clear to the FleetStop hook (spec 010 T121).
+// fleetStop forwards a scope "fleet" stop.set / stop.clear to the FleetStop hook.
 func (s *Server) fleetStop(ctx context.Context, principal string, set, killInflight bool) (any, int, *errs.Error) {
 	if s.FleetStop == nil {
 		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "fleet stop is not available on this node")

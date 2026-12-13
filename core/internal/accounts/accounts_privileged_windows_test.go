@@ -199,8 +199,8 @@ func TestPrivilegedCredentialFileRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := mgr.Credential("coder"); err == nil || !strings.Contains(err.Error(), errs.ENotFound) {
-		t.Fatalf("Credential(missing) = %v, want %s", err, errs.ENotFound)
+	if _, err := mgr.Credential("coder"); err == nil || !strings.Contains(err.Error(), errs.E_NOT_FOUND) {
+		t.Fatalf("Credential(missing) = %v, want %s", err, errs.E_NOT_FOUND)
 	}
 
 	// Simulate an attacker/unhardened pre-existing credDir with permissive Everyone ACL.
@@ -500,11 +500,11 @@ func TestPrivilegedWindowsAgentLifecycleAnd20PathDenial(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, err := mgr.Remove(ctx, a1Name, false); err == nil || !strings.Contains(err.Error(), errs.EConflict) {
+	if _, err := mgr.Remove(ctx, a1Name, false); err == nil || !strings.Contains(err.Error(), errs.E_CONFLICT) {
 		_ = windows.TerminateProcess(holdProc.Process, 1)
 		_ = windows.CloseHandle(holdProc.Thread)
 		_ = windows.CloseHandle(holdProc.Process)
-		t.Fatalf("Remove while process running = %v, want %s", err, errs.EConflict)
+		t.Fatalf("Remove while process running = %v, want %s", err, errs.E_CONFLICT)
 	}
 	_ = windows.TerminateProcess(holdProc.Process, 0)
 	_, _ = windows.WaitForSingleObject(holdProc.Process, 5000)
@@ -530,8 +530,8 @@ func TestPrivilegedWindowsAgentLifecycleAnd20PathDenial(t *testing.T) {
 	if _, err := os.Stat(credPath); !os.IsNotExist(err) {
 		t.Fatalf("cred %q still exists after Remove", credPath)
 	}
-	if _, err := mgr.Credential(a1Name); err == nil || !strings.Contains(err.Error(), errs.ENotFound) {
-		t.Fatalf("Credential after Remove = %v, want %s", err, errs.ENotFound)
+	if _, err := mgr.Credential(a1Name); err == nil || !strings.Contains(err.Error(), errs.E_NOT_FOUND) {
+		t.Fatalf("Credential after Remove = %v, want %s", err, errs.E_NOT_FOUND)
 	}
 	if _, exists, err := netUserGetHome(u16); err != nil {
 		t.Fatal(err)

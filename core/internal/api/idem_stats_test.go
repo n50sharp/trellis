@@ -1,4 +1,4 @@
-// v1.2.0 M0a (R206): Server.CacheStats reports the idempotency cache size for the 'mem' line.
+// Server.CacheStats reports the idempotency cache size for the 'mem' line.
 package api_test
 
 import (

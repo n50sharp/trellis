@@ -1,6 +1,6 @@
 package fleetd
 
-// T082 minion tests (spec 007 scenarios 1, 3 to 7) on tailnet.FakeNet with the in-process natsx server.
+// Minion tests on tailnet.FakeNet with the in-process natsx server.
 // The overlord join endpoint is test-only (made with core/internal/join), served next to the real front door.
 
 import (
@@ -58,7 +58,7 @@ func (n *fdNode) Listen(network, addr string) (net.Listener, error) {
 	return &idleLn{Listener: ln, done: make(chan struct{})}, nil
 }
 
-// sniffNode records the NATS CONNECT auth_token of the minion and strips it, so the sprint-6 overlord
+// sniffNode records the NATS CONNECT auth_token of the minion and strips it, so an overlord
 // (which knows no credential tokens yet) admits the connection by WhoIs and registry.
 type sniffNode struct {
 	*reNode

@@ -12,7 +12,7 @@ import (
 	"trellis.dev/core/internal/cred"
 )
 
-// Credential admission (spec 007 design decision 7, T081 step 3) and Disconnect (revoke, sweep).
+// Credential admission and Disconnect (revoke, sweep).
 func TestCredAdmissionAndDisconnect(t *testing.T) {
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)
 	_, other, _ := ed25519.GenerateKey(rand.Reader)

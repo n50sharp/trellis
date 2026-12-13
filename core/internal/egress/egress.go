@@ -26,7 +26,7 @@ import (
 	"trellis.dev/core/internal/version"
 )
 
-// Secrets is the vault as the proxy sees it (T022 plugs in core/internal/vault). Use returns the value of
+// Secrets is the vault as the proxy sees it (core/internal/vault plugs in here). Use returns the value of
 // secret name in scope for principal and audits the use (secret.used); a secret missing from the scope
 // is an *errs.Error with code E_NOT_FOUND. Values lists every current value, for redaction.
 type Secrets interface {
@@ -56,8 +56,8 @@ type Handler struct {
 	Ledger   *ledger.Writer      // policy_decision events
 	Recorder *telemetry.Recorder // flight recorder lines (redacted)
 	Client   *http.Client        // nil = DefaultClient(); redirects are never followed
-	Budget   BudgetGate          // T041: stop gate for model profiles (nil = not gated)
-	Pool     *budget.Pool        // T041: credential pool (nil = one is made on first use)
+	Budget   BudgetGate          // stop gate for model profiles (nil = not gated)
+	Pool     *budget.Pool        // credential pool (nil = one is made on first use)
 	Proto    Prototype           // open mode and upstream proxy (zero value = normal rules, direct dials)
 
 	profMu    sync.RWMutex // guards Profiles after start (SetProfiles)
@@ -86,7 +86,7 @@ func (h *Handler) Refresh() {
 	std.Set(named)
 }
 
-// SetProfiles swaps the profile set without a restart (T193) and refreshes the redaction set.
+// SetProfiles swaps the profile set without a restart and refreshes the redaction set.
 func (h *Handler) SetProfiles(p map[string]*Profile) {
 	h.profMu.Lock()
 	h.Profiles = p
@@ -135,12 +135,12 @@ func (h *Handler) record(line string) {
 func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string) (int, *errs.Error) {
 	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/egress/")
 	if !ok {
-		return http.StatusNotFound, errs.New(errs.ENotFound, "not an egress path")
+		return http.StatusNotFound, errs.New(errs.E_NOT_FOUND, "not an egress path")
 	}
 	name, rest, _ := strings.Cut(rest, "/")
 	for _, seg := range strings.Split(rest, "/") {
 		if u, err := url.PathUnescape(seg); err != nil || u == "." || u == ".." || strings.ContainsAny(u, "/\\") {
-			return http.StatusBadRequest, errs.New(errs.EBadRequest, "egress path must not contain dot segments or encoded slashes")
+			return http.StatusBadRequest, errs.New(errs.E_BAD_REQUEST, "egress path must not contain dot segments or encoded slashes")
 		}
 	}
 
@@ -149,11 +149,11 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		if raw := strings.TrimSpace(r.Header.Get("X-Trellis-Target")); raw != "" {
 			u, err := url.Parse(raw)
 			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-				return http.StatusBadRequest, errs.New(errs.EBadRequest, "invalid X-Trellis-Target URL")
+				return http.StatusBadRequest, errs.New(errs.E_BAD_REQUEST, "invalid X-Trellis-Target URL")
 			}
 			for _, seg := range strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/") {
 				if pSeg, perr := url.PathUnescape(seg); perr != nil || pSeg == "." || pSeg == ".." || strings.ContainsAny(pSeg, "/\\") {
-					return http.StatusBadRequest, errs.New(errs.EBadRequest, "egress path must not contain dot segments or encoded slashes")
+					return http.StatusBadRequest, errs.New(errs.E_BAD_REQUEST, "egress path must not contain dot segments or encoded slashes")
 				}
 			}
 			toolTarget = u
@@ -165,7 +165,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	h.profMu.RUnlock()
 	if p == nil {
 		if toolTarget == nil {
-			return http.StatusNotFound, errs.New(errs.ENotFound, fmt.Sprintf("unknown egress profile %q", name))
+			return http.StatusNotFound, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("unknown egress profile %q", name))
 		}
 		p = &Profile{Name: name, BaseURL: toolTarget, TimeoutS: DefaultTimeoutS, Agents: []string{"*"}}
 	}
@@ -174,7 +174,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		agentID = principal
 	}
 	if !slices.Contains(p.Agents, agentID) && !slices.Contains(p.Agents, "*") && !auxModelListAllowed(principal, r, rest) {
-		return http.StatusForbidden, errs.New(errs.EForbidden, fmt.Sprintf("principal %q may not use egress profile %q", principal, name))
+		return http.StatusForbidden, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("principal %q may not use egress profile %q", principal, name))
 	}
 
 	var target url.URL
@@ -198,12 +198,12 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	switch dec.Effect {
 	case policy.Permit:
 	case policy.Forbid:
-		return http.StatusForbidden, errs.New(errs.EPolicyForbid, fmt.Sprintf("net.request to %s forbidden by policy %v", host, dec.PolicyIDs))
+		return http.StatusForbidden, errs.New(errs.E_POLICY_FORBID, fmt.Sprintf("net.request to %s forbidden by policy %v", host, dec.PolicyIDs))
 	default:
-		return http.StatusForbidden, errs.New(errs.EPolicyAsk, fmt.Sprintf("net.request to %s needs approval", host))
+		return http.StatusForbidden, errs.New(errs.E_POLICY_ASK, fmt.Sprintf("net.request to %s needs approval", host))
 	}
 	if p.Model && h.Budget != nil && h.budgetRefused(w, r, agentID, isAgent) {
-		return http.StatusPaymentRequired, nil // T041: the single budget gate call site
+		return http.StatusPaymentRequired, nil // the single budget gate call site
 	}
 
 	out := r.Header.Clone()
@@ -224,7 +224,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	if p.Secret != "" {
 		var wait time.Duration
 		if credential, wait = h.pickCredential(p); credential == "" {
-			writeDetailed(w, http.StatusTooManyRequests, errs.New(errs.ERateLimited,
+			writeDetailed(w, http.StatusTooManyRequests, errs.New(errs.E_RATE_LIMITED,
 				fmt.Sprintf("every credential of %s is cooling down", p.ProviderKey())), wait, h.coolingDetails(p))
 			return http.StatusTooManyRequests, nil
 		}
@@ -249,7 +249,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	defer cancel()
 	up, err := http.NewRequestWithContext(ctx, r.Method, target.String(), r.Body)
 	if err != nil {
-		return http.StatusBadRequest, errs.New(errs.EBadRequest, err.Error())
+		return http.StatusBadRequest, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	up.Header, up.ContentLength = out, r.ContentLength
 	if r.ContentLength == 0 {
@@ -266,7 +266,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 			}
 			rPreq := hostPolicyRequest(principal, name, req.URL)
 			if rDec := h.decide(rPreq); rDec.Effect == policy.Forbid {
-				return errs.New(errs.EPolicyForbid, fmt.Sprintf("net.request redirect to %s forbidden by policy %v", rPreq.Resource.Host, rDec.PolicyIDs))
+				return errs.New(errs.E_POLICY_FORBID, fmt.Sprintf("net.request redirect to %s forbidden by policy %v", rPreq.Resource.Host, rDec.PolicyIDs))
 			}
 			return nil
 		}
@@ -276,13 +276,13 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	resp, err := client.Do(up)
 	if err != nil {
 		var pe *errs.Error
-		if errors.As(err, &pe) && pe.Code == errs.EPolicyForbid {
+		if errors.As(err, &pe) && pe.Code == errs.E_POLICY_FORBID {
 			return http.StatusForbidden, pe
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return http.StatusGatewayTimeout, errs.New(errs.ETimeout, "upstream timed out: "+err.Error())
+			return http.StatusGatewayTimeout, errs.New(errs.E_TIMEOUT, "upstream timed out: "+err.Error())
 		}
-		return http.StatusBadGateway, errs.New(errs.EProvider, "upstream request failed: "+err.Error())
+		return http.StatusBadGateway, errs.New(errs.E_PROVIDER, "upstream request failed: "+err.Error())
 	}
 	defer resp.Body.Close()
 	var body io.Reader = resp.Body
@@ -352,7 +352,7 @@ func (h *Handler) credentialLimited(ctx context.Context, agentID string, isAgent
 }
 
 // coolingDetails names the kind and end of the cooldown that lifts first, for the refusal when every
-// credential is cooling down (the plan-limit message, card N1f, reads them).
+// credential is cooling down (the plan-limit message, reads them).
 func (h *Handler) coolingDetails(p *Profile) map[string]any {
 	c, ok := h.pool().Cooling(p.ProviderKey(), p.Credentials())
 	if !ok {
@@ -395,7 +395,7 @@ func (h *Handler) recordDecision(ctx context.Context, principal, agentID string,
 // useSecret injects the profile secret: the agent's own scope first, then the node scope.
 func (h *Handler) useSecret(principal string, isAgent bool, p *Profile, secret, purpose string) (string, *errs.Error) {
 	if h.Vault == nil {
-		return "", errs.New(errs.EUnavailable, "vault is not available")
+		return "", errs.New(errs.E_UNAVAILABLE, "vault is not available")
 	}
 	scopes := []string{NodeScope}
 	if isAgent {
@@ -408,7 +408,7 @@ func (h *Handler) useSecret(principal string, isAgent bool, p *Profile, secret, 
 			return string(v), nil
 		}
 		var e *errs.Error
-		if !errors.As(err, &e) || e.Code != errs.ENotFound {
+		if !errors.As(err, &e) || e.Code != errs.E_NOT_FOUND {
 			break
 		}
 	}
@@ -416,16 +416,16 @@ func (h *Handler) useSecret(principal string, isAgent bool, p *Profile, secret, 
 	if errors.As(err, &e) {
 		return "", errs.New(e.Code, fmt.Sprintf("secret %q for profile %q: %s", secret, p.Name, e.Message))
 	}
-	return "", errs.New(errs.EInternal, fmt.Sprintf("secret %q for profile %q: %v", secret, p.Name, err))
+	return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("secret %q for profile %q: %v", secret, p.Name, err))
 }
 
 func statusFor(code string) int {
 	switch code {
-	case errs.ENotFound:
+	case errs.E_NOT_FOUND:
 		return http.StatusNotFound
-	case errs.EForbidden, errs.EPolicyForbid, errs.EPolicyAsk:
+	case errs.E_FORBIDDEN, errs.E_POLICY_FORBID, errs.E_POLICY_ASK:
 		return http.StatusForbidden
-	case errs.EUnavailable:
+	case errs.E_UNAVAILABLE:
 		return http.StatusServiceUnavailable
 	}
 	return http.StatusInternalServerError

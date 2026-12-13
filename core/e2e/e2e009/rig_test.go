@@ -1,7 +1,7 @@
 //go:build e2e && privileged
 
 // LXD topology rig for e2e009 (specs/009-missions/spec.md "Environment"): one overlord container, two Linux minion
-// containers joined with the sprint-7 install line, the host's tailnet identity as the owner on :4443, a scripted
+// containers joined with the install line, the host's tailnet identity as the owner on :4443, a scripted
 // fake model upstream on the LXD bridge for the overlord planner and both minion agents, and the test app reached at
 // TRELLIS_E2E_APP_ORIGIN through each minion's pane tunnel. Nothing here names an app.
 package e2e009_test
@@ -228,7 +228,7 @@ wall_s = 240
 
 func (r *e9Rig) setupOverlord(t *testing.T, auxSlotLocal string, auxStateJSON []byte) {
 	t.Helper()
-	r.startNeighbour(t) // spec 013 scenario 6: the neighbour runs before Trellis is installed
+	r.startNeighbour(t) // the neighbour runs before Trellis is installed
 	deb := findLinuxDeb(t, r.env.releaseDir)
 	r.ov.PushFile(t, deb, "/tmp/trellis.deb")
 	r.ov.MustExec(t, "dpkg", "-i", "/tmp/trellis.deb")
@@ -275,7 +275,7 @@ require_cred = true
 
 	// The overlord planner is an ordinary agent turn (design decision 4) on the fake model.
 	r.ov.MustExec(t, "/opt/trellis/bin/trellisd", "ctl", "agent", "create", "--state-dir", e9StateDir, "--ledger", e9StateDir+"/ledger.db", e9PlannerAgent)
-	// Spec 012: the rig keeps scenarios 1 to 6 as they were by running every mission in supervisor with an allow-all SOP.
+	// The rig keeps scenarios 1 to 6 as they were by running every mission in supervisor with an allow-all SOP.
 	// Seeded only after `ctl agent create`: agent creation owns the agent home and refuses one that already exists.
 	sopMD, err := os.ReadFile(filepath.Join("testdata", "sop-e2e-all", "SKILL.md"))
 	if err != nil {
@@ -364,7 +364,7 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 			idx = i
 		}
 	}
-	// Spec 015 U3: with the UI flow on, the line is minted by the front door with the team member's label.
+	// With the UI flow on, the line is minted by the front door with the team member's label.
 	line := r.uiInstallLine(t, idx, strings.TrimSpace(string(keyRaw)))
 	if line == "" {
 		r.ov.WriteFile(t, "/tmp/e9-mn-authkey", keyRaw, 0o600)
@@ -540,7 +540,7 @@ func (r *e9Rig) ownerOK(t *testing.T, method, path string, body, out any) {
 	}
 }
 
-// openCanvasStream opens the sprint-8 canvas stream of a minion's pane through the front door (the owner's view).
+// openCanvasStream opens the canvas stream of a minion's pane through the front door (the owner's view).
 func (r *e9Rig) openCanvasStream(t *testing.T, ctx context.Context, nodeID, paneID string) (*http.Response, *canvasStreamReader) {
 	t.Helper()
 	u := r.canvasURL(fmt.Sprintf("/canvas/%s/%s/stream?profile=full", url.PathEscape(nodeID), url.PathEscape(paneID)))
@@ -560,7 +560,7 @@ func (r *e9Rig) openCanvasStream(t *testing.T, ctx context.Context, nodeID, pane
 	return resp, newCanvasStreamReader(resp.Body)
 }
 
-// --- spec 013 fleet tail rig parts: the coexistence neighbour and the releases dir -------------------------------------
+// --- fleet tail rig parts: the coexistence neighbour and the releases dir -------------------------------------
 
 // e9ReleasesDir is the overlord's [updates] dir: signed releases (scripts/release.sh output dirs) are dropped here.
 const e9ReleasesDir = "/var/lib/trellis/releases"

@@ -225,7 +225,7 @@ func writeTestReleaseState(t *testing.T, releaseRoot, current, verA, verB string
 	}
 }
 
-// T069: the minion heartbeat reports the core version, aux version (empty when aux is stopped),
+// The minion heartbeat reports the core version, aux version (empty when aux is stopped),
 // restart count from the supervisor/API server, and probation from the release state.
 func TestHeartbeatInfo(t *testing.T) {
 	root := t.TempDir()
@@ -291,7 +291,7 @@ func TestHeartbeatInfo(t *testing.T) {
 	}
 }
 
-// T069 rework: --release-root is honoured by both setupProc and serveFleet, and fleet.status on
+// --release-root is honoured by both setupProc and serveFleet, and fleet.status on
 // the overlord observes empty aux_version while aux is stopped and restarts/version when aux runs.
 func TestServeFleetReleaseRootAndHeartbeat(t *testing.T) {
 	newServeFS := func() (*flag.FlagSet, *procFlags, *string) {

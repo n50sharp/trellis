@@ -1,5 +1,5 @@
 // POST and GET /ops/setup/provider: the AI key goes into the vault, the provider profile into egress.toml,
-// and the running egress handler is reloaded (spec 015 design decision 2 and scenario 1; T193).
+// and the running egress handler is reloaded.
 package fleetd
 
 import (
@@ -74,16 +74,16 @@ type ProviderSetupResult struct {
 // and upserts the provider profile into egress.toml + the running egress handler.
 func SetupProvider(b *ProviderBackend, by string, in ProviderSetupInput) (ProviderSetupResult, error) {
 	if b == nil || b.Vault == nil || b.Upsert == nil {
-		return ProviderSetupResult{}, errs.New(errs.EUnavailable, "provider setup: vault or egress not running")
+		return ProviderSetupResult{}, errs.New(errs.E_UNAVAILABLE, "provider setup: vault or egress not running")
 	}
 	name := strings.TrimSpace(in.Provider)
 	u, err := url.Parse(strings.TrimSpace(in.BaseURL))
 	if !providerName.MatchString(name) || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return ProviderSetupResult{}, errs.New(errs.EBadRequest, "setup: provider name and an http(s)://host[/path] base_url are required")
+		return ProviderSetupResult{}, errs.New(errs.E_BAD_REQUEST, "setup: provider name and an http(s)://host[/path] base_url are required")
 	}
 	// The agent runtime always sends /v1/chat/completions for an openai-completions model and egress appends that path to
 	// the profile base, so a preset base that already ends in /v1 (Nous, OpenAI, OpenRouter) would hit /v1/v1/... (404).
-	// D15: a blank api means the preset's api (openai-completions for Nous/OpenAI/OpenRouter), so strip the same way.
+	// a blank api means the preset's api (openai-completions for Nous/OpenAI/OpenRouter), so strip the same way.
 	if cmp.Or(strings.TrimSpace(in.API), "openai-completions") == "openai-completions" && strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/v1") {
 		u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/v1")
 		u.RawPath = ""
@@ -139,7 +139,7 @@ func (r *Runtime) handleSetupProviderGet(w http.ResponseWriter, q *http.Request)
 	}
 	b := providerBackend.Load()
 	if b == nil || b.Vault == nil {
-		canvasErr(w, errs.New(errs.EUnavailable, "provider setup: vault or egress not running"))
+		canvasErr(w, errs.New(errs.E_UNAVAILABLE, "provider setup: vault or egress not running"))
 		return
 	}
 	name, base, err := b.Show(q.URL.Query().Get("provider"))

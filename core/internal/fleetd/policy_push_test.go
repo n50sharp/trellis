@@ -1,4 +1,4 @@
-// T179 entry test: the owner publishes at the overlord front door, a minion verifies, swaps and acks.
+// The owner publishes at the overlord front door, a minion verifies, swaps and acks.
 package fleetd
 
 import (

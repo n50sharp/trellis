@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Privileged end-to-end acceptance suite for spec 009 (sprint 10, mission core): scenarios 1 to 6.
+// Privileged end-to-end acceptance suite for spec 009 (mission core): scenarios 1 to 6.
 // Implements specs/009-missions/spec.md ("Environment", "Scenarios" 1-6, "Design decisions" 1-11) on the topology
 // of e2e008 (docs/e2e008.md): one LXD overlord, two LXD minions, and the host's own tailnet identity as the owner.
 //
@@ -506,7 +506,7 @@ func (r *e9Rig) boxLedgerAll(t *testing.T, box *lxdBox) []api.EventRecord {
 
 // boxLedgerImported reads every event a box imported by replication (filter.imported, from_seq = import_seq).
 // Since the replication change ledger.read returns a node's own events only; minion events reach the
-// overlord as imported events (specs/012-trust-modes/plan.md D6, ledger/import.go).
+// overlord as imported events (ledger/import.go).
 func (r *e9Rig) boxLedgerImported(t *testing.T, box *lxdBox) []api.EventRecord {
 	t.Helper()
 	var out []api.EventRecord

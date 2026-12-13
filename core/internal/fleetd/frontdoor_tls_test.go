@@ -1,4 +1,4 @@
-// R35/R36: front door https with a fake certificate source, the http->https redirect, and https links.
+// Front door https with a fake certificate source, the http->https redirect, and https links.
 package fleetd
 
 import (

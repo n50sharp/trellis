@@ -1,4 +1,4 @@
-// Admin-helper path tests (R33 card 4a). They run as a normal user with a fake helper and a real ledger.
+// Admin-helper path tests. They run as a normal user with a fake helper and a real ledger.
 package accounts
 
 import (

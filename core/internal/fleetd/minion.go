@@ -31,7 +31,7 @@ const (
 	StateConnecting = "connecting"
 	StateConnected  = "connected"
 	StateReadOnly   = "read-only"
-	// spec 007 (T082): join outcomes and revoke
+	// Join outcomes and revoke
 	StateQuarantined = "quarantined"
 	StateDenied      = "denied"
 	StateRevoked     = "revoked"
@@ -47,14 +47,14 @@ func (r *Runtime) startMinion(ctx context.Context) error {
 	}
 	r.mnx.key.Store(&r.key)
 	if r.sn.ready() {
-		r.removeAuthKey() // only after a login: a key that never logged in must stay for the next try (D87)
+		r.removeAuthKey() // only after a login: a key that never logged in must stay for the next try
 	}
 	r.loadScopes()
 	if c, err := cred.LoadCred(r.cfg.StateDir); err == nil {
 		r.mnx.cred.Store(&c)
 	}
 	r.minionHandlers()
-	r.policyMinion() // policy_apply.go (spec 013 T179)
+	r.policyMinion() // policy_apply.go
 	if r.outbox, err = fleet.OpenOutbox(r.cfg.StateDir); err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func (r *Runtime) startMinion(ctx context.Context) error {
 
 // minionLoop keeps this minion joined to its overlord: it joins the tailnet when that has not happened, runs
 // one session at a time, redials with growing waits, and rebuilds the tailnet node after RejoinAfter failed
-// sessions in a row (D87). It returns when ctx ends or the node is denied or revoked.
+// sessions in a row. It returns when ctx ends or the node is denied or revoked.
 func (r *Runtime) minionLoop(ctx context.Context) {
 	sleep := func(d time.Duration) {
 		select {

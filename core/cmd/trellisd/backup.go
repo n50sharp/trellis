@@ -1,4 +1,4 @@
-// Spec 013 (E23-S01): trellisd backup init-key|run|verify. `run` asks a running serve over the admin
+// trellisd backup init-key|run|verify. `run` asks a running serve over the admin
 // endpoint (it holds the ledger) and falls back to running in-process like ctl does.
 package main
 

@@ -1,5 +1,4 @@
-// Admin endpoint of `trellisd serve` (docs/spec/05-design.md section 2.1 "Admin CLI";
-// specs/005-m1-agent-works-unattended T050). A second listener on the same api.Server whose
+// Admin endpoint of `trellisd serve` (docs/spec/05-design.md section 2.1 "Admin CLI"). A second listener on the same api.Server whose
 // callers resolve to principal `admin`, so `trellis approvals|audit export|budget set` work
 // against a real core. The aux endpoint is untouched: the aux (or an agent) can never decide
 // an approval, because only root (Linux) or Administrators/SYSTEM (Windows) reach this one.

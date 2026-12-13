@@ -1,6 +1,6 @@
 package live_test
 
-// v1.2.0 M3 (R206): live.subscribe must not pin memory for a client that stopped reading.
+// live.subscribe must not pin memory for a client that stopped reading.
 // Per-subscriber queue: 8 deep for frame kinds (newest wins), 64 for the rest; a write that makes no
 // progress for 5 s ends the takeover; at most 64 subscribers.
 

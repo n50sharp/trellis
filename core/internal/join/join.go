@@ -112,11 +112,11 @@ func Verify(req Request, sig string) error {
 	pub, err := hex.DecodeString(req.NodePub)
 	s, err2 := base64.StdEncoding.DecodeString(sig)
 	if err != nil || err2 != nil || len(pub) != ed25519.PublicKeySize {
-		return errs.New(errs.EBadSignature, "join: malformed node key or signature")
+		return errs.New(errs.E_BAD_SIGNATURE, "join: malformed node key or signature")
 	}
 	b, err := envelope.Canonical(req)
 	if err != nil || !ed25519.Verify(pub, b, s) {
-		return errs.New(errs.EBadSignature, "join: signature does not verify")
+		return errs.New(errs.E_BAD_SIGNATURE, "join: signature does not verify")
 	}
 	return nil
 }
@@ -173,7 +173,7 @@ func Evaluate(ctx context.Context, d Deps, peer tailnet.Peer, sig string, req Re
 	row, err := d.Registry.Get(ctx, peer.NodeKey)
 	var e *errs.Error
 	found := err == nil
-	if err != nil && !(errors.As(err, &e) && e.Code == errs.ENotFound) {
+	if err != nil && !(errors.As(err, &e) && e.Code == errs.E_NOT_FOUND) {
 		return deny("", ReasonInternal)
 	}
 	if found {
@@ -229,7 +229,7 @@ func Evaluate(ctx context.Context, d Deps, peer tailnet.Peer, sig string, req Re
 	n, err := d.Registry.AddJoined(ctx, registry.JoinRow{NodeID: nodeID, TailnetNodeKey: peer.NodeKey, NodePub: pub,
 		Host: peer.Host, OS: req.OS, State: state, StateReason: reason, DuplicateOf: dupOf})
 	if err != nil {
-		if errors.As(err, &e) && e.Code == errs.EConflict {
+		if errors.As(err, &e) && e.Code == errs.E_CONFLICT {
 			return deny("", ReasonTailnetKeyBound)
 		}
 		return deny("", ReasonInternal)

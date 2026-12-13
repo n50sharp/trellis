@@ -20,7 +20,7 @@ import (
 
 var pinnedOwnerKeys string
 
-// installEnv and installRunner are seams for tests of `install --mode user` (R33 card 1, internal/install).
+// installEnv and installRunner are seams for tests of `install --mode user` (internal/install).
 var (
 	installRunner install.Runner = install.ExecRunner{}
 	installEnv                   = func() install.Env {

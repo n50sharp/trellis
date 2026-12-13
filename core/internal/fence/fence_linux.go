@@ -23,7 +23,7 @@ func lookupNFTBin() (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", errs.New(errs.EUnavailable, "fence: nft binary not found")
+	return "", errs.New(errs.E_UNAVAILABLE, "fence: nft binary not found")
 }
 
 func applyOS(users []UserRange, base int) error {
@@ -100,5 +100,5 @@ func isNFTNotFound(stderr string) bool {
 }
 
 func lookupUserSIDOS(_ string) (string, error) {
-	return "", errs.New(errs.EUnavailable, "fence: Windows SID lookup is only available on Windows")
+	return "", errs.New(errs.E_UNAVAILABLE, "fence: Windows SID lookup is only available on Windows")
 }

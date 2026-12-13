@@ -1,4 +1,4 @@
-// R35/R36 (CHANGELOG, docs/spec/03-architecture.md front door): the overlord front door speaks https with the node's
+// The overlord front door speaks https (docs/spec/03-architecture.md front door) with the node's
 // real <name>.<tailnet>.ts.net certificate on the same port as before (:4443) and on :443 when that is free.
 // One listener sniffs the first byte: a TLS handshake is served as https, anything else as plain http, and a browser
 // page request (Accept: text/html) over plain http is redirected to https. API calls over plain http still work, so an

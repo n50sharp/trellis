@@ -1,4 +1,4 @@
-// Spec 013 tasks.md 'Backup format': the manifest T174 writes and T180 reads.
+// The backup manifest that backup.go writes and restore.go reads (specs/013-fleet-safety-tail/tasks.md 'Backup format').
 package backup
 
 // ManifestFile is one file of a backup.

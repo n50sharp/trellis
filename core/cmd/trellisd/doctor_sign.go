@@ -1,5 +1,5 @@
-// T144 (spec 011 design decision 8, docs/spec/03-architecture.md 3.4): doctor checks that the running exe is
-// Authenticode-signed, so antivirus rules keyed to its path and signer stick.
+// Doctor checks that the running exe is Authenticode-signed, so antivirus rules keyed to its path and
+// signer stick (docs/spec/03-architecture.md 3.4).
 package main
 
 import (

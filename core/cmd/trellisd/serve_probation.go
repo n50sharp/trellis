@@ -1,4 +1,4 @@
-// Spec 013 / docs/spec/03-architecture.md section 5.1 K2: `trellisd serve` ends aux probation of a staged slot.
+// docs/spec/03-architecture.md section 5.1 K2: `trellisd serve` ends aux probation of a staged slot.
 package main
 
 import (

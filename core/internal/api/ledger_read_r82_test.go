@@ -1,4 +1,4 @@
-// R82-C2 (v0.11.1): ledger.read uses the event index for filtered reads.
+// ledger.read uses the event index for filtered reads.
 package api_test
 
 import (

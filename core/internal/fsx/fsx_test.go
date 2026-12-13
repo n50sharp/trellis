@@ -1,4 +1,4 @@
-// v1.2.0 N1 (research/v1.2/03-thermo-nuclear.md): one atomic write and one create-exclusive for the core.
+// One atomic write and one create-exclusive for the core.
 package fsx
 
 import (

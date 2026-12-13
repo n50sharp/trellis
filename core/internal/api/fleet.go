@@ -1,6 +1,6 @@
 package api
 
-// T067 fleet API (specs/006-m2-the-fleet/spec.md design decisions 5, 6, 8; docs/spec/05-design.md
+// Fleet API (docs/spec/05-design.md
 // section 2.2 rows fleet.*; architecture K12 realm.status, realm.promote): fleet.status,
 // fleet.send, fleet.request, fleet.subscribe, realm.status, realm.promote. Server.Fleet is nil
 // when [fleet] enabled = false: every method answers E_UNAVAILABLE and no fleet code runs.
@@ -90,7 +90,7 @@ type FleetSubscribeResult struct {
 
 func (s *Server) dispatchFleet(ctx context.Context, principal, method string, raw json.RawMessage) (any, int, *errs.Error) {
 	if s.Fleet == nil {
-		return nil, rpcCodeServerError, errs.New(errs.EUnavailable, "fleet is not enabled on this node ([fleet] enabled = false)")
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "fleet is not enabled on this node ([fleet] enabled = false)")
 	}
 	var (
 		out any
@@ -128,7 +128,7 @@ func (s *Server) dispatchFleet(ctx context.Context, principal, method string, ra
 		}
 		reg := s.Fleet.Registry()
 		if reg == nil {
-			return nil, rpcCodeServerError, errs.New(errs.EConflict, "fleetd: node commands run on a running overlord")
+			return nil, rpcCodeServerError, errs.New(errs.E_CONFLICT, "fleetd: node commands run on a running overlord")
 		}
 		var nodes []registry.Node
 		if nodes, err = reg.List(ctx); err == nil {
@@ -150,7 +150,7 @@ func (s *Server) dispatchFleet(ctx context.Context, principal, method string, ra
 			return nil, rpcCodeInvalidParams, e
 		}
 		if strings.TrimSpace(p.NodeID) == "" || (method == "node.scope_set" && p.Scopes == nil) {
-			return nil, rpcCodeInvalidParams, errs.New(errs.EBadRequest, "node_id (and scopes for scope_set) required")
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "node_id (and scopes for scope_set) required")
 		}
 		switch method {
 		case "node.approve":
@@ -170,11 +170,11 @@ func (s *Server) dispatchFleet(ctx context.Context, principal, method string, ra
 		}
 		h, herr := parseBlobRef(p.Ref)
 		if herr != nil {
-			return nil, rpcCodeInvalidParams, errs.New(errs.EBadRequest, "invalid ref: "+herr.Error())
+			return nil, rpcCodeInvalidParams, errs.New(errs.E_BAD_REQUEST, "invalid ref: "+herr.Error())
 		}
 		out, err = s.Fleet.SendObject(ctx, p.To, h)
 		if errors.Is(err, os.ErrNotExist) {
-			err = errs.New(errs.ENotFound, err.Error())
+			err = errs.New(errs.E_NOT_FOUND, err.Error())
 		}
 	case "fleet.subscribe":
 		var p FleetSubscribeParams
@@ -190,7 +190,7 @@ func (s *Server) dispatchFleet(ctx context.Context, principal, method string, ra
 			if ch, cancel, serr = c.SubscribeCapped(p.Kinds); serr != nil { // at most fleetd.MaxSubscribers streams
 				var e *errs.Error
 				if !errors.As(serr, &e) {
-					e = errs.New(errs.EUnavailable, serr.Error())
+					e = errs.New(errs.E_UNAVAILABLE, serr.Error())
 				}
 				return nil, rpcCodeServerError, e
 			}
@@ -218,14 +218,14 @@ func (s *Server) dispatchFleet(ctx context.Context, principal, method string, ra
 	if err != nil {
 		var e *errs.Error
 		if errors.As(err, &e) {
-			if e.Code == errs.EBadRequest {
+			if e.Code == errs.E_BAD_REQUEST {
 				return nil, rpcCodeInvalidParams, e
 			}
 			return nil, rpcCodeServerError, e
 		}
-		code := errs.EInternal
+		code := errs.E_INTERNAL
 		if strings.Contains(err.Error(), "link down") {
-			code = errs.EUnavailable
+			code = errs.E_UNAVAILABLE
 		}
 		return nil, rpcCodeServerError, errs.New(code, err.Error())
 	}

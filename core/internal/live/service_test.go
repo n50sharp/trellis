@@ -380,7 +380,7 @@ func TestRequestReplyTimeoutAndOrigin(t *testing.T) {
 	// Request timeout returns E_TIMEOUT.
 	_, err = ovSvc.Request(context.Background(), "m-1", "live.lease", []byte(`{"pane_id":"p-1"}`), 150*time.Millisecond)
 	var e *errs.Error
-	if !errors.As(err, &e) || e.Code != errs.ETimeout {
+	if !errors.As(err, &e) || e.Code != errs.E_TIMEOUT {
 		t.Fatalf("Request timeout err = %v, want E_TIMEOUT", err)
 	}
 

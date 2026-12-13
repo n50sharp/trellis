@@ -49,7 +49,7 @@ func (s *Store) info(v string) (VersionInfo, error) {
 		err = json.Unmarshal(data, &vi)
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return vi, errs.New(errs.ENotFound, "policy version "+v+" not found")
+		return vi, errs.New(errs.E_NOT_FOUND, "policy version "+v+" not found")
 	}
 	return vi, err
 }

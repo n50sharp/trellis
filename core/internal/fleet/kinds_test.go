@@ -76,14 +76,14 @@ func TestKindTable(t *testing.T) {
 		"obj.up.chunk": {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.chunk", "work", "payloads/obj.chunk.json"},
 		"obj.up.done":  {DirM2O, OriginC, "trellis.v1.m.<id>.evt.obj.done", "work", "payloads/obj.done.json"},
 		"obj.ready":    {DirLocal, OriginC, "local.obj.ready", "none", "payloads/obj.ready.json"},
-		// sprint 8 live kinds (design 4 and 10; spec 008 O8b): plain NATS, signed live header
+		// live kinds (design 4 and 10): plain NATS, signed live header
 		"live.frame":    {DirM2O, OriginX, "trellis.v1.m.<id>.live.frame.<pane>", "view", "payloads/live.frame.json"},
 		"live.overlay":  {DirM2O, OriginX, "trellis.v1.m.<id>.live.overlay.<pane>", "view", "payloads/live.overlay.json"},
 		"live.withheld": {DirM2O, OriginX, "trellis.v1.m.<id>.live.overlay.<pane>", "view", "payloads/live.withheld.json"},
 		"live.watch":    {DirO2M, OriginX, "trellis.v1.m.<id>.live.watch", "view", "payloads/live.watch.json"},
 		"live.lease":    {DirO2M, OriginC, "trellis.v1.m.<id>.live.lease", "work", "payloads/live.lease.json"},
 		"live.input":    {DirO2M, OriginC, "trellis.v1.m.<id>.live.input", "work", "payloads/live.input.json"},
-		// sprint 9 kinds (design 4; spec 009 O9a): ledger push (C), E31 task run (X, work scope), log.tail (X, view)
+		// mission kinds (design 4): ledger push (C), E31 task run (X, work scope), log.tail (X, view)
 		"ledger.batch":   {DirM2O, OriginC, "trellis.v1.m.<id>.mem.ledger", "none", "payloads/ledger.batch.json"},
 		"ledger.ack":     {DirO2M, OriginC, "_INBOX.<id>", "none", "payloads/ledger.ack.json"},
 		"task.assign":    {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.task.assign", "work", "payloads/task.assign.json"},
@@ -94,17 +94,17 @@ func TestKindTable(t *testing.T) {
 		"task.blocked":   {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.blocked", "work", "payloads/task.blocked.json"},
 		"log.tail":       {DirO2M, OriginX, "trellis.v1.m.<id>.req.log.tail", "view", "payloads/log.tail.json"},
 		"log.tail.reply": {DirM2O, OriginX, "_INBOX.<id>", "view", "payloads/log.tail.reply.json"},
-		// sprint 12 kinds (spec 011): fleet memory and T1 change proposals (X, work scope)
+		// fleet memory and T1 change proposals (X, work scope)
 		"memory.propose": {DirM2O, OriginX, "trellis.v1.m.<id>.req.memory.propose", "work", "payloads/memory.propose.json"},
 		"memory.pull":    {DirM2O, OriginX, "trellis.v1.m.<id>.req.memory.pull", "work", "payloads/memory.pull.json"},
 		"memory.items":   {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.memory.items", "work", "payloads/memory.items.json"},
 		"change.propose": {DirM2O, OriginX, "trellis.v1.m.<id>.req.change.propose", "work", "payloads/change.propose.json"},
 		"mission.mode":   {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.mission.mode", "work", "payloads/mission.mode.json"},
 		"task.steer":     {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.task.steer", "work", "payloads/task.steer.json"},
-		// sprint 14 kinds (spec 013)
+		// policy and update kinds
 		"policy.bundle": {DirO2M, OriginC, "trellis.v1.m.<id>.cmd.policy.bundle", "none", "payloads/policy.bundle.json"},
 		"update.offer":  {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.update.offer", "work", "payloads/update.offer.json"},
-		// sprint 15 kinds (spec 015)
+		// terminal kinds
 		"terminal.run": {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.terminal.run", "work", "payloads/terminal.run.json"},
 		"terminal.out": {DirM2O, OriginX, "trellis.v1.m.<id>.evt.terminal.out", "work", "payloads/terminal.out.json"},
 	}

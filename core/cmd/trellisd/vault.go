@@ -1,4 +1,4 @@
-// trellisd vault migrate --to user|machine (R33 card 3, docs/spec/notes/r33-user-level-services.md).
+// trellisd vault migrate --to user|machine (docs/spec/notes/r33-user-level-services.md).
 package main
 
 import (

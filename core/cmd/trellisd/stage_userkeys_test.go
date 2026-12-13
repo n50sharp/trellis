@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// R33: with no system owner-keys.json, serve's key read falls back to the user layout path the installer wrote.
+// With no system owner-keys.json, serve's key read falls back to the user layout path the installer wrote.
 func TestStageOwnerKeysFallsBackToUserLayout(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("linux layout")

@@ -1,6 +1,6 @@
 package main
 
-// R33: detect the optional admin helper `trellis-priv` from the user-level core. Present when its socket/pipe answers
+// Detect the optional admin helper `trellis-priv` from the user-level core. Present when its socket/pipe answers
 // the version handshake; then accounts and the supervisor use it (serve_proc.go wireAgentMode). Without it agents run as
 // your user (same-user mode), logged once. Not helper.go: `trellisd helper` is the broker's typed-op child.
 

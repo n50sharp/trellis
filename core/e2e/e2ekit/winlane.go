@@ -1,6 +1,6 @@
 //go:build e2e
 
-// Windows lane helpers of the shared e2e harness (spec 010 sprint 11, T133; e2e009 version): when
+// Windows lane helpers of the shared e2e harness (e2e009 version): when
 // TRELLIS_E2E_MINION_OS=windows the minion is the Windows host running the test binary and the overlord is a
 // Linux coordinator.
 package e2ekit

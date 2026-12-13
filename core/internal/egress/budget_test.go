@@ -1,6 +1,6 @@
 package egress_test
 
-// T041: budget stop gate and credential pool on net.request, with the fake TLS upstream of egress_test.go.
+// Budget stop gate and credential pool on net.request, with the fake TLS upstream of egress_test.go.
 
 import (
 	"context"

@@ -48,7 +48,7 @@ func (f *rpcLauncher) Watch(string) (<-chan supervisor.ExitEvent, error) {
 	return f.ch, nil
 }
 
-// Spec 015 T195 entry test: term.run over the real api server: permitted, forbidden, stopped, capped.
+// term.run over the real api server: permitted, forbidden, stopped, capped.
 func TestTermRunOverRPC(t *testing.T) {
 	w, err := ledger.Open(filepath.Join(t.TempDir(), "term.db"), "n-term")
 	if err != nil {

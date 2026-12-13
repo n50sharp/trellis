@@ -18,7 +18,7 @@ func (l regInvites) ListInvites(ctx context.Context) (fleetd.InvitesResult, erro
 	return fleetd.InvitesFrom(ctx, l.reg)
 }
 
-// Spec 015 entry test: fleet.invites over the real api server answers from the registry, newest first.
+// fleet.invites over the real api server answers from the registry, newest first.
 func TestFleetInvitesRPC(t *testing.T) {
 	ctx := context.Background()
 	reg, err := registry.Open(t.TempDir())

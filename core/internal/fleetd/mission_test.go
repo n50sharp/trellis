@@ -50,7 +50,7 @@ func missionDo(t *testing.T, g *canvasRig, from *tailnet.FakeNode, method, path 
 	return resp, string(b)
 }
 
-// spec 009 O9e: /mission/ is routed on the front door and does not shadow /canvas/ or /v1/realm; unconfigured it refuses.
+// /mission/ is routed on the front door and does not shadow /canvas/ or /v1/realm; unconfigured it refuses.
 func TestFrontDoorMissionPrefix(t *testing.T) {
 	rt := &Runtime{}
 	fd := rt.frontDoor()
@@ -64,7 +64,7 @@ func TestFrontDoorMissionPrefix(t *testing.T) {
 	canvases.Delete(rt)
 }
 
-// T114 (spec 009 design decision 7, scenario 8): /mission/ and /mission/api/* go to overlord aux like /canvas/,
+// /mission/ and /mission/api/* go to overlord aux like /canvas/,
 // owner-only, with the core's Trellis-Login; GET / sends the owner to /mission/.
 func TestMissionOwnerOnlyProxyAndHomeRedirect(t *testing.T) {
 	g := newCanvasRig(t)

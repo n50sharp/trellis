@@ -1,6 +1,6 @@
 package natsx
 
-// Durable per-minion command streams (spec 006 design decision 4; architecture 8.2 and 8.4).
+// Durable per-minion command streams (architecture 8.2 and 8.4).
 
 import (
 	"context"

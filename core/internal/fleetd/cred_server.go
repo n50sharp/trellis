@@ -1,6 +1,6 @@
 package fleetd
 
-// Overlord credential renewal and node key rotation over the channel (T081): specs/007-m2-join-and-trust
+// Overlord credential renewal and node key rotation over the channel: specs/007-m2-join-and-trust
 // design decisions 7 and 8, scenarios 5 and 6.
 
 import (
@@ -44,10 +44,10 @@ func (r *Runtime) onCredRenew(env envelope.Envelope, m fleet.Msg) error {
 	if json.Unmarshal(env.Payload, &rq) == nil && rq.NousHave != nil {
 		return r.onNousWait(env, m, *rq.NousHave)
 	}
-	reply := map[string]any{"ok": false, "reason": errs.EForbidden}
+	reply := map[string]any{"ok": false, "reason": errs.E_FORBIDDEN}
 	if n, ok := r.activeSender(env); ok {
 		if c, err := r.issueCred(n); err != nil {
-			reply["reason"] = errs.EInternal
+			reply["reason"] = errs.E_INTERNAL
 		} else {
 			r.ovd.srv.ExtendCred(n.NodeID, c.Expires)
 			reply = map[string]any{"ok": true, "credential": c}
@@ -56,7 +56,7 @@ func (r *Runtime) onCredRenew(env envelope.Envelope, m fleet.Msg) error {
 	return r.Link().Reply(env, m, "cred.renew.reply", withStamp(reply))
 }
 
-// Nous token push (v1.1.0 card N1e, R190; docs/78-v110-design.md section 6). Only the overlord holds and refreshes
+// Nous token push (docs/78-v110-design.md section 6). Only the overlord holds and refreshes
 // the Nous sign-in (refresh tokens are single use). A minion keeps one cred.renew request with nous_have open; the
 // overlord answers it at once with its current access token and expiry when the minion's differs (nous_have "" when
 // joining or back), else when the next refresh or sign-in lands (nousauth.WaitNewer), else empty after NousHold. The
@@ -99,7 +99,7 @@ func (r *Runtime) nousCtx() context.Context {
 // onNousWait answers a minion's Nous wait from its own goroutine (the link's delivery never blocks on it).
 func (r *Runtime) onNousWait(env envelope.Envelope, m fleet.Msg, have string) error {
 	if _, ok := r.activeSender(env); !ok {
-		return r.Link().Reply(env, m, "cred.renew.reply", withStamp(map[string]any{"ok": false, "reason": errs.EForbidden}))
+		return r.Link().Reply(env, m, "cred.renew.reply", withStamp(map[string]any{"ok": false, "reason": errs.E_FORBIDDEN}))
 	}
 	ctx := r.nousCtx()
 	go func() {
@@ -117,7 +117,7 @@ func (r *Runtime) onNousWait(env envelope.Envelope, m fleet.Msg, have string) er
 		}
 		reply := map[string]any{"ok": true}
 		if _, ok := r.activeSender(env); !ok { // removed or revoked while waiting
-			reply = map[string]any{"ok": false, "reason": errs.EForbidden}
+			reply = map[string]any{"ok": false, "reason": errs.E_FORBIDDEN}
 		} else if got {
 			n := map[string]any{"access_token": p.AccessToken}
 			if !p.ExpiresAt.IsZero() {
@@ -144,19 +144,19 @@ func (r *Runtime) onKeyRotate(env envelope.Envelope, m fleet.Msg) error {
 	n, ok := r.activeSender(env)
 	var rq cred.RotationRequest
 	if !ok || json.Unmarshal(env.Payload, &rq) != nil || rq.OldPub != n.NodePub {
-		return fail(errs.EForbidden)
+		return fail(errs.E_FORBIDDEN)
 	}
 	rq.NodeID = n.NodeID
 	oldPub, _ := hex.DecodeString(rq.OldPub)
 	pins := defaultPins(envelope.Pins{Realm: r.ident.RealmID(), Senders: map[string]ed25519.PublicKey{n.NodeID: oldPub}})
 	if _, err := envelope.Open(m.Data, pins, time.Now()); err != nil {
-		return fail(errs.EBadSignature) // sealed by a key other than the registered one
+		return fail(errs.E_BAD_SIGNATURE) // sealed by a key other than the registered one
 	}
 	if err := cred.VerifyRotation(rq, time.Now()); err != nil {
-		return fail(errs.EBadSignature)
+		return fail(errs.E_BAD_SIGNATURE)
 	}
 	if err := r.reg.RotateKey(ctx, n.NodeID, rq.NewPub, KeyGrace); err != nil {
-		return fail(errs.EInternal)
+		return fail(errs.E_INTERNAL)
 	}
 	r.syncNodes(ctx)
 	grace := time.Now().Add(KeyGrace).UTC().Format(time.RFC3339)

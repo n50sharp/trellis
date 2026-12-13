@@ -180,7 +180,7 @@ func TestMigrateUnixPermsAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Missing key file returns E_NOT_FOUND.
-	if _, err := Migrate(dir, KeyScopeUser); errCode(err) != errs.ENotFound {
+	if _, err := Migrate(dir, KeyScopeUser); errCode(err) != errs.E_NOT_FOUND {
 		t.Fatalf("Migrate missing key: %v, want E_NOT_FOUND", err)
 	}
 	// Create vault, then migrate: dir must be tightened to 0700.
@@ -198,7 +198,7 @@ func TestMigrateUnixPermsAndErrors(t *testing.T) {
 	if fi.Mode().Perm() != 0o700 {
 		t.Fatalf("dir mode = %04o, want 0700", fi.Mode().Perm())
 	}
-	if _, err := Migrate(dir, KeyScope("invalid")); errCode(err) != errs.EBadRequest {
+	if _, err := Migrate(dir, KeyScope("invalid")); errCode(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("invalid scope: %v, want E_BAD_REQUEST", err)
 	}
 }

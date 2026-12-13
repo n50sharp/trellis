@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Privileged end-to-end acceptance suite for spec 006 (M2, the fleet): scenarios 1 to 11.
+// Privileged end-to-end acceptance suite for spec 006 (the fleet): scenarios 1 to 11.
 // Implements specs/006-m2-the-fleet/spec.md ("Scenarios" 1-11, "Design decisions" 1-8),
 // docs/spec/03-architecture.md (K12, K13, K14), and docs/spec/05-design.md (sections 2.2, 4).
 //

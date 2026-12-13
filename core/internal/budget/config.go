@@ -35,7 +35,7 @@ import (
 //
 // Other tables of the file are ignored (they belong to other core components).
 //
-// The background agent (C17, CHANGELOG R189 "No need to set token limit for the helpers") always has its own
+// The background agent (owner: "No need to set token limit for the helpers") always has its own
 // entry: 0 (unlimited) unless [budget.agents] names it, so agent_daily_usd never applies to it. The node month
 // limit still covers its spend.
 type Config struct {
@@ -85,7 +85,7 @@ func ParseConfig(data []byte) (Config, error) {
 	c := Config{Location: time.UTC, Agents: map[string]float64{}}
 	section := ""
 	bad := func(n int, f string, a ...any) error {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("core config line %d: ", n)+fmt.Sprintf(f, a...))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("core config line %d: ", n)+fmt.Sprintf(f, a...))
 	}
 	for i, raw := range strings.Split(string(data), "\n") {
 		n := i + 1

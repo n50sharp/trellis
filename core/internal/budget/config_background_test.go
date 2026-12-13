@@ -1,4 +1,4 @@
-// H1 (Kheira v1.1.0 C17; CHANGELOG R189, Cheng 9 Dec: "No need to set token limit for the helpers"): the background
+// Owner, 9 Dec: "No need to set token limit for the helpers". The background
 // agent has no day budget. agent_daily_usd is the default for agents without their own entry; the background agent
 // always has its own entry (0 = unlimited) unless the owner names it in [budget.agents]. The node month limit stays.
 package budget

@@ -1,8 +1,8 @@
 package main
 
 // `trellisd serve` wiring for proc.launch / proc.signal / proc.list (kind agent) and the
-// core-brokered agent bus bus.attach / bus.connect: specs/003-m1-agent-thinks T024 and
-// T024b, docs/spec/05-design.md section 2.1 and 2.2.
+// core-brokered agent bus bus.attach / bus.connect (docs/spec/05-design.md
+// section 2.1 and 2.2).
 
 import (
 	"context"
@@ -100,7 +100,7 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 		return nil, fmt.Errorf("accounts: %w", err)
 	}
 	_ = mgr.RecordMode(ctx, why)
-	ensureAssistAccount(ctx, mgr, stderr) // D12: Agent Chat's own agent account
+	ensureAssistAccount(ctx, mgr, stderr) // Agent Chat's own agent account
 
 	mech := sandbox.Mechanism{Name: sandbox.ModeNone, Reason: "not Linux: ACLs, Job Object and WFP fence instead"}
 	if runtime.GOOS == "linux" {
@@ -127,7 +127,7 @@ func setupProc(ctx context.Context, fs *flag.FlagSet, pf *procFlags, srv *api.Se
 	return svc, nil
 }
 
-// wireAgentMode (R33) picks same-user or helper-isolated agents and configures the launcher to match: with the admin
+// wireAgentMode picks same-user or helper-isolated agents and configures the launcher to match: with the admin
 // helper and isolation on, agents start through priv.Client.LaunchAs as their own accounts; otherwise as this user.
 func wireAgentMode(launcher *supervisor.Launcher, pf *procFlags, helper *priv.Client) (sameUser bool, why string, err error) {
 	mode, why, err := resolveAgentMode(pf.isolation, helper != nil)

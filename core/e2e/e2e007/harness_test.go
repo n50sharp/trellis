@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Privileged end-to-end acceptance suite for spec 007 (M2, join and trust): scenarios 1 to 14.
+// Privileged end-to-end acceptance suite for spec 007 (join and trust): scenarios 1 to 14.
 // Implements specs/007-m2-join-and-trust/spec.md ("Scenarios" 1-14, "Design decisions" 1-17),
 // docs/spec/03-architecture.md (K4, K6, K12, K13, 8.6), and docs/spec/05-design.md (sections 2.2, 4, 7.1).
 //
@@ -538,7 +538,7 @@ func (n *fleetNode) mustCLI(t *testing.T, args ...string) string {
 func (n *fleetNode) nodeInvite(t *testing.T, osName string) string {
 	t.Helper()
 	args := append([]string{"node", "invite", "--os", osName}, n.commonCLIArgs(true)...)
-	// The install line embeds the pending tailnet auth key (spec 007 decision 4/5), read by path.
+	// The install line embeds the pending tailnet auth key, read by path.
 	if n.env.minionAuthFile != "" {
 		args = append(args, "--authkey-file", n.env.minionAuthFile)
 	}

@@ -1,4 +1,4 @@
-// Minions get the current Nous token from the overlord (v1.1.0 card N1e, R190; docs/nous-subscription-assessment.md
+// Minions get the current Nous token from the overlord (docs/nous-subscription-assessment.md
 // section 2 point 4 and section 3 card 4; design docs/78-v110-design.md section 6: no work inside a reply).
 //
 // Only ONE machine holds and refreshes the sign-in (refresh tokens are single use): the overlord. Each minion
@@ -147,7 +147,7 @@ func overlordVault(v *vault.Vault) bool { return live(v, SecretRefresh) }
 // overlord). It adopts only a newer, unexpired token; adopted is false otherwise.
 func SaveFromOverlord(v *vault.Vault, by string, p Pushed, now time.Time) (adopted bool, err error) {
 	if v == nil || p.AccessToken == "" {
-		return false, errs.New(errs.EBadRequest, "nous: vault and access token are required")
+		return false, errs.New(errs.E_BAD_REQUEST, "nous: vault and access token are required")
 	}
 	tokMu.Lock()
 	defer tokMu.Unlock()

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// v1.2.0 M2 (R206): the soft memory limit set at serve start.
+// The soft memory limit set at serve start.
 
 func TestApplyMemoryLimit(t *testing.T) {
 	cases := []struct {

@@ -135,7 +135,7 @@ type Manager struct {
 func NewManager(cfg Config) (*Manager, error) {
 	root := filepath.Clean(strings.TrimSpace(cfg.Root))
 	if root == "" || (root == "." && strings.TrimSpace(cfg.Root) == "") {
-		return nil, errs.New(errs.EBadRequest, "release: root must not be empty")
+		return nil, errs.New(errs.E_BAD_REQUEST, "release: root must not be empty")
 	}
 
 	auxDir := filepath.Join(root, "aux")
@@ -165,7 +165,7 @@ func NewManager(cfg Config) (*Manager, error) {
 	var pinnedCopy ed25519.PublicKey
 	if len(cfg.PinnedKey) > 0 {
 		if len(cfg.PinnedKey) != ed25519.PublicKeySize {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("release: invalid pinned ed25519 key length %d", len(cfg.PinnedKey)))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: invalid pinned ed25519 key length %d", len(cfg.PinnedKey)))
 		}
 		pinnedCopy = append(ed25519.PublicKey(nil), cfg.PinnedKey...)
 	}
@@ -194,7 +194,7 @@ func NewManager(cfg Config) (*Manager, error) {
 func ReadStatus(root string) (State, error) {
 	cleaned := filepath.Clean(strings.TrimSpace(root))
 	if cleaned == "" || (cleaned == "." && strings.TrimSpace(root) == "") {
-		return State{}, errs.New(errs.EBadRequest, "release: root must not be empty")
+		return State{}, errs.New(errs.E_BAD_REQUEST, "release: root must not be empty")
 	}
 	statePath := filepath.Join(cleaned, "aux", "state.json")
 	raw, err := os.ReadFile(statePath)
@@ -228,7 +228,7 @@ func (m *Manager) Probation() (bool, time.Time) {
 // SlotDir returns the filesystem directory for slot ("a" or "b").
 func (m *Manager) SlotDir(slot string) (string, error) {
 	if !isValidSlot(slot) {
-		return "", errs.New(errs.EBadRequest, fmt.Sprintf("release: invalid slot %q", slot))
+		return "", errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: invalid slot %q", slot))
 	}
 	return filepath.Join(m.auxDir, slot), nil
 }
@@ -247,25 +247,25 @@ func (m *Manager) Stage(bundleDir string, sig []byte) error {
 	defer m.mu.Unlock()
 
 	if m.ledger == nil {
-		return errs.New(errs.EInternal, "release: ledger writer is required")
+		return errs.New(errs.E_INTERNAL, "release: ledger writer is required")
 	}
 	targetSlot := m.idleSlotLocked()
 
 	dirInfo, err := os.Lstat(bundleDir)
 	if err != nil {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("release: stat bundle dir: %v", err))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: stat bundle dir: %v", err))
 	}
 	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
-		return errs.New(errs.EBadRequest, "release: bundleDir must be a real directory")
+		return errs.New(errs.E_BAD_REQUEST, "release: bundleDir must be a real directory")
 	}
 
 	manifestPath := filepath.Join(bundleDir, ManifestFileName)
 	mInfo, err := os.Lstat(manifestPath)
 	if err != nil {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("release: missing %s: %v", ManifestFileName, err))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: missing %s: %v", ManifestFileName, err))
 	}
 	if !mInfo.Mode().IsRegular() {
-		return errs.New(errs.EBadRequest, "release: manifest.json must be a regular file")
+		return errs.New(errs.E_BAD_REQUEST, "release: manifest.json must be a regular file")
 	}
 	manifestBytes, err := os.ReadFile(manifestPath)
 	if err != nil {
@@ -282,7 +282,7 @@ func (m *Manager) Stage(bundleDir string, sig []byte) error {
 		return mapEnvelopeError(err)
 	}
 	if sigMeta.Kind != BundleKindAux {
-		return errs.New(errs.EForbidden, fmt.Sprintf("release: unexpected artifact kind %q", sigMeta.Kind))
+		return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("release: unexpected artifact kind %q", sigMeta.Kind))
 	}
 
 	manifest, err := parseAndValidateManifest(manifestBytes)
@@ -290,12 +290,12 @@ func (m *Manager) Stage(bundleDir string, sig []byte) error {
 		return err
 	}
 	if manifest.Version != sigMeta.Version {
-		return errs.New(errs.EBadSignature, fmt.Sprintf("release: manifest version %q != signed version %q", manifest.Version, sigMeta.Version))
+		return errs.New(errs.E_BAD_SIGNATURE, fmt.Sprintf("release: manifest version %q != signed version %q", manifest.Version, sigMeta.Version))
 	}
 
 	// Probation is checked after the signature, so an artifact signed by another key is told apart from a busy slot.
 	if m.isInProbationLocked() {
-		return errs.New(errs.EConflict, "release: cannot stage while probation is active")
+		return errs.New(errs.E_CONFLICT, "release: cannot stage while probation is active")
 	}
 
 	// Only-up version check against current active version.
@@ -305,17 +305,17 @@ func (m *Manager) Stage(bundleDir string, sig []byte) error {
 		prevVersion = curSlot.Version
 		cmp, err := CompareVersions(manifest.Version, curSlot.Version)
 		if err != nil {
-			return errs.New(errs.EBadRequest, err.Error())
+			return errs.New(errs.E_BAD_REQUEST, err.Error())
 		}
 		if cmp <= 0 {
-			return errs.New(errs.EStaleEpoch, fmt.Sprintf("release: version %q is not greater than current %q", manifest.Version, curSlot.Version))
+			return errs.New(errs.E_STALE_EPOCH, fmt.Sprintf("release: version %q is not greater than current %q", manifest.Version, curSlot.Version))
 		}
 	}
 
 	// Reject re-staging an already quarantined bundle hash.
 	if (m.state.Slots.A.Status == SlotQuarantined && m.state.Slots.A.BundleHash == sigMeta.SHA256) ||
 		(m.state.Slots.B.Status == SlotQuarantined && m.state.Slots.B.BundleHash == sigMeta.SHA256) {
-		return errs.New(errs.EConflict, fmt.Sprintf("release: bundle %s is quarantined", sigMeta.SHA256))
+		return errs.New(errs.E_CONFLICT, fmt.Sprintf("release: bundle %s is quarantined", sigMeta.SHA256))
 	}
 
 	if err := verifyBundleTree(bundleDir, manifest); err != nil {
@@ -336,7 +336,7 @@ func (m *Manager) Stage(bundleDir string, sig []byte) error {
 	}
 	if sha256Prefixed(slotManifestBytes) != sigMeta.SHA256 {
 		_ = clearDir(slotDir)
-		return errs.New(errs.EBadSignature, "release: slot manifest hash mismatch after copy")
+		return errs.New(errs.E_BAD_SIGNATURE, "release: slot manifest hash mismatch after copy")
 	}
 	if err := verifyBundleTree(slotDir, manifest); err != nil {
 		_ = clearDir(slotDir)
@@ -370,10 +370,10 @@ func (m *Manager) Activate() error {
 	defer m.mu.Unlock()
 
 	if m.ledger == nil {
-		return errs.New(errs.EInternal, "release: ledger writer is required")
+		return errs.New(errs.E_INTERNAL, "release: ledger writer is required")
 	}
 	if m.isInProbationLocked() {
-		return errs.New(errs.EConflict, "release: probation already active")
+		return errs.New(errs.E_CONFLICT, "release: probation already active")
 	}
 
 	stagedSlot := ""
@@ -383,7 +383,7 @@ func (m *Manager) Activate() error {
 		stagedSlot = SlotB
 	}
 	if stagedSlot == "" {
-		return errs.New(errs.EConflict, "release: no staged slot to activate")
+		return errs.New(errs.E_CONFLICT, "release: no staged slot to activate")
 	}
 
 	stagedState := m.slotRefLocked(stagedSlot)
@@ -391,10 +391,10 @@ func (m *Manager) Activate() error {
 		curState := m.slotRefLocked(m.state.Current)
 		cmp, err := CompareVersions(stagedState.Version, curState.Version)
 		if err != nil {
-			return errs.New(errs.EBadRequest, err.Error())
+			return errs.New(errs.E_BAD_REQUEST, err.Error())
 		}
 		if cmp <= 0 {
-			return errs.New(errs.EStaleEpoch, fmt.Sprintf("release: staged version %q is not greater than current %q", stagedState.Version, curState.Version))
+			return errs.New(errs.E_STALE_EPOCH, fmt.Sprintf("release: staged version %q is not greater than current %q", stagedState.Version, curState.Version))
 		}
 	}
 
@@ -402,10 +402,10 @@ func (m *Manager) Activate() error {
 	slotDir := filepath.Join(m.auxDir, stagedSlot)
 	manifestBytes, err := os.ReadFile(filepath.Join(slotDir, ManifestFileName))
 	if err != nil {
-		return errs.New(errs.EBadSignature, fmt.Sprintf("release: read staged manifest: %v", err))
+		return errs.New(errs.E_BAD_SIGNATURE, fmt.Sprintf("release: read staged manifest: %v", err))
 	}
 	if sha256Prefixed(manifestBytes) != stagedState.BundleHash {
-		return errs.New(errs.EBadSignature, "release: staged manifest hash mismatch")
+		return errs.New(errs.E_BAD_SIGNATURE, "release: staged manifest hash mismatch")
 	}
 	manifest, err := parseAndValidateManifest(manifestBytes)
 	if err != nil {
@@ -453,7 +453,7 @@ func (m *Manager) Healthy() error {
 	defer m.mu.Unlock()
 
 	if m.ledger == nil {
-		return errs.New(errs.EInternal, "release: ledger writer is required")
+		return errs.New(errs.E_INTERNAL, "release: ledger writer is required")
 	}
 	if !m.isInProbationLocked() {
 		return nil
@@ -487,10 +487,10 @@ func (m *Manager) Failed(reason string) error {
 	defer m.mu.Unlock()
 
 	if m.ledger == nil {
-		return errs.New(errs.EInternal, "release: ledger writer is required")
+		return errs.New(errs.E_INTERNAL, "release: ledger writer is required")
 	}
 	if !m.isInProbationLocked() {
-		return errs.New(errs.EConflict, "release: not currently in probation")
+		return errs.New(errs.E_CONFLICT, "release: not currently in probation")
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -505,13 +505,13 @@ func (m *Manager) Rollback() error {
 	defer m.mu.Unlock()
 
 	if m.ledger == nil {
-		return errs.New(errs.EInternal, "release: ledger writer is required")
+		return errs.New(errs.E_INTERNAL, "release: ledger writer is required")
 	}
 	if m.state.LKG == "" || m.state.Current == "" || m.state.Current == m.state.LKG {
-		return errs.New(errs.EConflict, "release: no last-known-good slot to roll back to")
+		return errs.New(errs.E_CONFLICT, "release: no last-known-good slot to roll back to")
 	}
 	if m.slotRefLocked(m.state.LKG).Status == SlotQuarantined {
-		return errs.New(errs.EConflict, fmt.Sprintf("release: cannot roll back to quarantined last-known-good slot %q", m.state.LKG))
+		return errs.New(errs.E_CONFLICT, fmt.Sprintf("release: cannot roll back to quarantined last-known-good slot %q", m.state.LKG))
 	}
 	return m.rollbackFromProbationLocked("manual rollback", true)
 }
@@ -524,20 +524,20 @@ func (m *Manager) Quarantine(slot string) error {
 	defer m.mu.Unlock()
 
 	if m.ledger == nil {
-		return errs.New(errs.EInternal, "release: ledger writer is required")
+		return errs.New(errs.E_INTERNAL, "release: ledger writer is required")
 	}
 	if !isValidSlot(slot) {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("release: invalid slot %q", slot))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: invalid slot %q", slot))
 	}
 
 	if slot == m.state.Current {
 		if m.state.LKG != "" && m.state.LKG != slot && m.slotRefLocked(m.state.LKG).Status != SlotQuarantined {
 			return m.rollbackFromProbationLocked("quarantined active probation slot", true)
 		}
-		return errs.New(errs.EConflict, fmt.Sprintf("release: cannot quarantine active LKG slot %q without fallback", slot))
+		return errs.New(errs.E_CONFLICT, fmt.Sprintf("release: cannot quarantine active LKG slot %q without fallback", slot))
 	}
 	if slot == m.state.LKG {
-		return errs.New(errs.EConflict, fmt.Sprintf("release: cannot quarantine last-known-good slot %q", slot))
+		return errs.New(errs.E_CONFLICT, fmt.Sprintf("release: cannot quarantine last-known-good slot %q", slot))
 	}
 
 	target := m.slotRefLocked(slot)
@@ -564,7 +564,7 @@ func (m *Manager) rollbackFromProbationLocked(reason string, manual bool) error 
 
 	if lkgSlot != "" && m.slotRefLocked(lkgSlot).Status == SlotQuarantined {
 		if manual {
-			return errs.New(errs.EConflict, fmt.Sprintf("release: cannot roll back to quarantined last-known-good slot %q", lkgSlot))
+			return errs.New(errs.E_CONFLICT, fmt.Sprintf("release: cannot roll back to quarantined last-known-good slot %q", lkgSlot))
 		}
 		// Never reactivate a quarantined slot on failure; clear LKG and quarantine without fallback.
 		lkgSlot = ""
@@ -689,10 +689,10 @@ func (m *Manager) loadOrInitStateLocked() error {
 		st.Slots.B.Status = SlotIdle
 	}
 	if st.Current != "" && !isValidSlot(st.Current) {
-		return errs.New(errs.EInternal, fmt.Sprintf("release: invalid current slot %q in state.json", st.Current))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("release: invalid current slot %q in state.json", st.Current))
 	}
 	if st.LKG != "" && !isValidSlot(st.LKG) {
-		return errs.New(errs.EInternal, fmt.Sprintf("release: invalid lkg slot %q in state.json", st.LKG))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("release: invalid lkg slot %q in state.json", st.LKG))
 	}
 
 	ptr, err := readCurrentPointer(m.currentPath)
@@ -776,17 +776,17 @@ func (m *Manager) buildTrust(sigJSON []byte) (envelope.ArtifactTrust, error) {
 		return *m.trust, nil
 	}
 	if len(m.pinnedKey) != ed25519.PublicKeySize {
-		return envelope.ArtifactTrust{}, errs.New(errs.EUnauthenticated, "release: no pinned verification key configured")
+		return envelope.ArtifactTrust{}, errs.New(errs.E_UNAUTHENTICATED, "release: no pinned verification key configured")
 	}
 
 	keyID := m.pinnedKeyID
 	if keyID == "" {
 		var parsed envelope.ArtifactSig
 		if err := json.Unmarshal(sigJSON, &parsed); err != nil {
-			return envelope.ArtifactTrust{}, errs.New(errs.EBadRequest, fmt.Sprintf("release: parse signature: %v", err))
+			return envelope.ArtifactTrust{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: parse signature: %v", err))
 		}
 		if len(parsed.Signers) == 0 || parsed.Signers[0].KeyID == "" {
-			return envelope.ArtifactTrust{}, errs.New(errs.EBadSignature, "release: signature missing signer key_id")
+			return envelope.ArtifactTrust{}, errs.New(errs.E_BAD_SIGNATURE, "release: signature missing signer key_id")
 		}
 		keyID = parsed.Signers[0].KeyID
 	}
@@ -806,7 +806,7 @@ func mapEnvelopeError(err error) error {
 	if errors.As(err, &envErr) {
 		return errs.New(envErr.Code, envErr.Error())
 	}
-	return errs.New(errs.EBadSignature, err.Error())
+	return errs.New(errs.E_BAD_SIGNATURE, err.Error())
 }
 
 func parseAndValidateManifest(raw []byte) (Manifest, error) {
@@ -814,23 +814,23 @@ func parseAndValidateManifest(raw []byte) (Manifest, error) {
 	dec.DisallowUnknownFields()
 	var m Manifest
 	if err := dec.Decode(&m); err != nil {
-		return Manifest{}, errs.New(errs.EBadRequest, fmt.Sprintf("release: invalid manifest JSON: %v", err))
+		return Manifest{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: invalid manifest JSON: %v", err))
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); err != io.EOF {
-		return Manifest{}, errs.New(errs.EBadRequest, "release: trailing data in manifest JSON")
+		return Manifest{}, errs.New(errs.E_BAD_REQUEST, "release: trailing data in manifest JSON")
 	}
 	if m.V != 1 {
-		return Manifest{}, errs.New(errs.EBadRequest, fmt.Sprintf("release: unsupported manifest version v=%d", m.V))
+		return Manifest{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: unsupported manifest version v=%d", m.V))
 	}
 	if m.Kind != BundleKindAux {
-		return Manifest{}, errs.New(errs.EBadRequest, fmt.Sprintf("release: invalid manifest kind %q", m.Kind))
+		return Manifest{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: invalid manifest kind %q", m.Kind))
 	}
 	if _, err := parseVersion(m.Version); err != nil {
-		return Manifest{}, errs.New(errs.EBadRequest, err.Error())
+		return Manifest{}, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	if len(m.Files) == 0 {
-		return Manifest{}, errs.New(errs.EBadRequest, "release: manifest must list at least one file")
+		return Manifest{}, errs.New(errs.E_BAD_REQUEST, "release: manifest must list at least one file")
 	}
 
 	seen := make(map[string]struct{}, len(m.Files))
@@ -839,14 +839,14 @@ func parseAndValidateManifest(raw []byte) (Manifest, error) {
 			return Manifest{}, err
 		}
 		if _, dup := seen[f.Path]; dup {
-			return Manifest{}, errs.New(errs.EBadRequest, fmt.Sprintf("release: duplicate manifest file %q", f.Path))
+			return Manifest{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: duplicate manifest file %q", f.Path))
 		}
 		seen[f.Path] = struct{}{}
 		if !isValidSHA256(f.SHA256) {
-			return Manifest{}, errs.New(errs.EBadRequest, fmt.Sprintf("release: invalid sha256 %q for %q", f.SHA256, f.Path))
+			return Manifest{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: invalid sha256 %q for %q", f.SHA256, f.Path))
 		}
 		if f.Size < 0 {
-			return Manifest{}, errs.New(errs.EBadRequest, fmt.Sprintf("release: negative size for %q", f.Path))
+			return Manifest{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: negative size for %q", f.Path))
 		}
 	}
 	return m, nil
@@ -854,11 +854,11 @@ func parseAndValidateManifest(raw []byte) (Manifest, error) {
 
 func validateManifestRelPath(rel string) error {
 	if rel == "" || strings.Contains(rel, "\\") || strings.HasPrefix(rel, "/") {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("release: invalid manifest file path %q", rel))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: invalid manifest file path %q", rel))
 	}
 	cleaned := path.Clean(rel)
 	if cleaned != rel || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || cleaned == ManifestFileName {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("release: unsafe manifest file path %q", rel))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: unsafe manifest file path %q", rel))
 	}
 	return nil
 }
@@ -877,7 +877,7 @@ func verifyBundleTree(dir string, manifest Manifest) error {
 			return fmt.Errorf("release: read bundle dir %q: %w", curDir, err)
 		}
 		if relPrefix != "" && len(entries) == 0 {
-			return errs.New(errs.EBadRequest, fmt.Sprintf("release: unexpected empty directory %q in bundle", relPrefix))
+			return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: unexpected empty directory %q in bundle", relPrefix))
 		}
 		for _, entry := range entries {
 			name := entry.Name()
@@ -891,7 +891,7 @@ func verifyBundleTree(dir string, manifest Manifest) error {
 				return fmt.Errorf("release: lstat %q: %w", rel, err)
 			}
 			if info.Mode()&os.ModeSymlink != 0 {
-				return errs.New(errs.EBadRequest, fmt.Sprintf("release: symlink %q not allowed in bundle", rel))
+				return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: symlink %q not allowed in bundle", rel))
 			}
 			if info.IsDir() {
 				if err := walk(fullPath, rel); err != nil {
@@ -900,14 +900,14 @@ func verifyBundleTree(dir string, manifest Manifest) error {
 				continue
 			}
 			if !info.Mode().IsRegular() {
-				return errs.New(errs.EBadRequest, fmt.Sprintf("release: non-regular file %q not allowed in bundle", rel))
+				return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: non-regular file %q not allowed in bundle", rel))
 			}
 			if rel == ManifestFileName {
 				continue
 			}
 			spec, ok := expected[rel]
 			if !ok {
-				return errs.New(errs.EBadRequest, fmt.Sprintf("release: unknown file %q in bundle", rel))
+				return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: unknown file %q in bundle", rel))
 			}
 			seen[rel] = true
 			if err := verifyFileDigest(fullPath, spec); err != nil {
@@ -922,7 +922,7 @@ func verifyBundleTree(dir string, manifest Manifest) error {
 	}
 	for _, f := range manifest.Files {
 		if !seen[f.Path] {
-			return errs.New(errs.EBadRequest, fmt.Sprintf("release: missing file %q listed in manifest", f.Path))
+			return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("release: missing file %q listed in manifest", f.Path))
 		}
 	}
 	return nil
@@ -941,11 +941,11 @@ func verifyFileDigest(fullPath string, spec ManifestFile) error {
 		return fmt.Errorf("release: hash %q: %w", spec.Path, err)
 	}
 	if spec.Size > 0 && n != spec.Size {
-		return errs.New(errs.EBadSignature, fmt.Sprintf("release: size mismatch for %q: got %d, want %d", spec.Path, n, spec.Size))
+		return errs.New(errs.E_BAD_SIGNATURE, fmt.Sprintf("release: size mismatch for %q: got %d, want %d", spec.Path, n, spec.Size))
 	}
 	got := "sha256:" + hex.EncodeToString(h.Sum(nil))
 	if got != spec.SHA256 {
-		return errs.New(errs.EBadSignature, fmt.Sprintf("release: sha256 mismatch for %q: got %s, want %s", spec.Path, got, spec.SHA256))
+		return errs.New(errs.E_BAD_SIGNATURE, fmt.Sprintf("release: sha256 mismatch for %q: got %s, want %s", spec.Path, got, spec.SHA256))
 	}
 	return nil
 }
@@ -1055,7 +1055,7 @@ func readCurrentPointer(currentPath string) (string, error) {
 	}
 	slot := strings.TrimSpace(string(raw))
 	if !isValidSlot(slot) {
-		return "", errs.New(errs.EInternal, fmt.Sprintf("release: invalid current pointer value %q", slot))
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("release: invalid current pointer value %q", slot))
 	}
 	return slot, nil
 }

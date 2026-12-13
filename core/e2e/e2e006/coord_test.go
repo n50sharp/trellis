@@ -233,7 +233,7 @@ type coordNode struct {
 	heartbeatS int
 	forceRealm bool
 	proc       *managedProc
-	svc        string // set when attached to an installed overlord service (T188)
+	svc        string // set when attached to an installed overlord service
 }
 
 type coordServer struct {
@@ -972,7 +972,7 @@ func (cs *coordServer) handleSubHBWait(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Attach mode (T188, scripts/e2e-winov.sh): the coordinator runs on a Windows host whose overlord was installed
+// Attach mode (scripts/e2e-winov.sh): the coordinator runs on a Windows host whose overlord was installed
 // with install.ps1 -Overlord (service TrellisBoot). It drives that overlord's admin pipe and never owns its files.
 
 type attachCfg struct {

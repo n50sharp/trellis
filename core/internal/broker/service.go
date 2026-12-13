@@ -1,6 +1,6 @@
 package broker
 
-// Policy gate and broker service (architecture K5; spec 005 scenarios 1 to 3; E05-S06, E05-S07, E22-S01).
+// Policy gate and broker service (architecture K5, E05-S06, E05-S07, E22-S01).
 
 import (
 	"bytes"
@@ -42,7 +42,7 @@ type Transcript struct {
 	Finished time.Time `json:"finished"`
 }
 
-// Runner runs an approved action as its own copy (see doc.go for the contract; T043 implements it).
+// Runner runs an approved action as its own copy (see doc.go for the contract; the privileged helper implements it).
 type Runner interface {
 	Run(ctx context.Context, g Grant, a Action) (Transcript, error)
 }
@@ -82,7 +82,7 @@ type Service struct {
 // left approved by a crash mid-run are marked failed (outcome unknown); pending ones stay parked.
 func New(cfg Config) (*Service, error) {
 	if cfg.StateDir == "" || cfg.NodeID == "" || cfg.Recorder == nil || cfg.Runner == nil {
-		return nil, errs.New(errs.EInternal, "broker: StateDir, NodeID, Recorder and Runner are required")
+		return nil, errs.New(errs.E_INTERNAL, "broker: StateDir, NodeID, Recorder and Runner are required")
 	}
 	if cfg.Resolver == nil {
 		cfg.Resolver = FileResolver{Commands: DefaultCommands()}
@@ -96,7 +96,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	dir := filepath.Join(cfg.StateDir, "broker")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("broker: mkdir: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: mkdir: %v", err))
 	}
 	store, err := OpenStore(filepath.Join(dir, "requests.json"))
 	if err != nil {
@@ -175,7 +175,7 @@ func (s *Service) approvalPayload(r Request) audit.Approval {
 }
 
 func unavailable(err error) error {
-	return errs.New(errs.EUnavailable, "broker: ledger record failed: "+err.Error())
+	return errs.New(errs.E_UNAVAILABLE, "broker: ledger record failed: "+err.Error())
 }
 
 // untrustedOnly reports whether provenance is non-empty and every entry is untrusted (E10-S06).
@@ -195,9 +195,9 @@ func untrustedOnly(p []Provenance) bool {
 // runs now (permit), refuses (forbid, E_POLICY_FORBID) or parks the request and waits up to wait_ms for a
 // decision (ask). exec.raw always asks.
 func (s *Service) Escalate(ctx context.Context, principal string, p EscalateParams) (Ticket, error) {
-	appAct := p.Op == OpAppAct // approval-only (spec 008 decision 8): aux may raise it, nothing runs it
+	appAct := p.Op == OpAppAct // approval-only: aux may raise it, nothing runs it
 	if !(appAct && principal == "aux") && (!strings.HasPrefix(principal, "agent:") || agentOf(principal) == "") {
-		return Ticket{}, errs.New(errs.EForbidden, "broker: only an agent principal may escalate")
+		return Ticket{}, errs.New(errs.E_FORBIDDEN, "broker: only an agent principal may escalate")
 	}
 	typed, err := ParseArgs(p.Op, p.Args)
 	if err != nil {
@@ -262,7 +262,7 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 		if err := s.recordEscalation(ctx, meta, r); err != nil {
 			return Ticket{}, unavailable(err)
 		}
-		return Ticket{}, errs.New(errs.EForbidden, "broker: "+r.Reason+"; request "+r.ID+" not parked")
+		return Ticket{}, errs.New(errs.E_FORBIDDEN, "broker: "+r.Reason+"; request "+r.ID+" not parked")
 	}
 
 	preq := policyReq(principal, p.Op, typed, bin)
@@ -285,7 +285,7 @@ func (s *Service) Escalate(ctx context.Context, principal string, p EscalatePara
 		if err := s.recordEscalation(ctx, meta, r); err != nil {
 			return Ticket{}, unavailable(err)
 		}
-		return Ticket{}, errs.New(errs.EPolicyForbid, "broker: "+reason)
+		return Ticket{}, errs.New(errs.E_POLICY_FORBID, "broker: "+reason)
 	case d.Effect == policy.Permit && p.Op != OpExecRaw && !orphaned && !modeConfirm(typed):
 		r.State, r.Approver, r.Reason = StateApproved, "policy:"+d.BundleVersion, "permitted by policy"
 		if err := s.store.Put(r, now); err != nil {
@@ -358,7 +358,7 @@ func (s *Service) wait(ctx context.Context, id string, d time.Duration) (Ticket,
 	}
 	r, ok := s.store.Get(id)
 	if !ok {
-		return Ticket{}, errs.New(errs.ENotFound, "broker: no request "+id)
+		return Ticket{}, errs.New(errs.E_NOT_FOUND, "broker: no request "+id)
 	}
 	return ticketOf(r), nil
 }
@@ -370,7 +370,7 @@ func (s *Service) Status(ctx context.Context, principal, id string, wait time.Du
 	}
 	r, ok := s.store.Get(id)
 	if !ok || (strings.HasPrefix(principal, "agent:") && r.Principal != principal) {
-		return Ticket{}, errs.New(errs.ENotFound, "broker: no request "+id)
+		return Ticket{}, errs.New(errs.E_NOT_FOUND, "broker: no request "+id)
 	}
 	return s.wait(ctx, id, wait)
 }
@@ -408,7 +408,7 @@ func (s *Service) Show(ctx context.Context, id string) (View, error) {
 	}
 	r, ok := s.store.Get(id)
 	if !ok {
-		return View{}, errs.New(errs.ENotFound, "broker: no request "+id)
+		return View{}, errs.New(errs.E_NOT_FOUND, "broker: no request "+id)
 	}
 	return viewOf(r), nil
 }
@@ -418,7 +418,7 @@ func (s *Service) Show(ctx context.Context, id string) (View, error) {
 // decision is E_CONFLICT; a decision after the TTL is E_EXPIRED and records approval_expired.
 func (s *Service) Decide(ctx context.Context, approver, id string, approve bool, reason string) (Ticket, error) {
 	if strings.HasPrefix(approver, "agent:") || approver == "" {
-		return Ticket{}, errs.New(errs.EForbidden, "broker: an agent cannot decide approvals")
+		return Ticket{}, errs.New(errs.E_FORBIDDEN, "broker: an agent cannot decide approvals")
 	}
 	if approve && s.isOrphaned() {
 		return Ticket{}, s.cfg.Degraded()
@@ -428,7 +428,7 @@ func (s *Service) Decide(ctx context.Context, approver, id string, approve bool,
 	}
 	r, err := s.store.Decide(id, approve, approver, reason, s.cfg.Now())
 	if err != nil {
-		if e := (*errs.Error)(nil); errors.As(err, &e) && e.Code == errs.EExpired {
+		if e := (*errs.Error)(nil); errors.As(err, &e) && e.Code == errs.E_EXPIRED {
 			if rerr := s.recordExpired(ctx, r); rerr != nil {
 				return Ticket{}, unavailable(rerr)
 			}
@@ -495,7 +495,7 @@ func policyReq(principal string, op Op, typed any, bin string) policy.Request {
 
 func (s *Service) isOrphaned() bool {
 	var e *errs.Error
-	return s.cfg.Degraded != nil && errors.As(s.cfg.Degraded(), &e) && e.Code == errs.EDegraded
+	return s.cfg.Degraded != nil && errors.As(s.cfg.Degraded(), &e) && e.Code == errs.E_DEGRADED
 }
 
 func (s *Service) decidePolicy(preq policy.Request) policy.Decision {
@@ -575,10 +575,10 @@ func (s *Service) ApplyGrant(ctx context.Context, g Grant) (Ticket, error) {
 	}
 	r, ok := s.store.Get(g.RequestID)
 	if !ok {
-		return Ticket{}, errs.New(errs.ENotFound, "broker: no request "+g.RequestID)
+		return Ticket{}, errs.New(errs.E_NOT_FOUND, "broker: no request "+g.RequestID)
 	}
 	if s.used.Used(g.GrantID) {
-		return Ticket{}, errs.New(errs.EConflict, "broker: grant "+g.GrantID+" was already used")
+		return Ticket{}, errs.New(errs.E_CONFLICT, "broker: grant "+g.GrantID+" was already used")
 	}
 	if err := s.Trust.Verify(g, s.cfg.NodeID, r.Digest, s.cfg.Now()); err != nil {
 		return Ticket{}, err
@@ -611,10 +611,10 @@ func (s *Service) execute(ctx context.Context, r Request, g Grant) (Request, err
 		return Request{}, s.cfg.Degraded()
 	}
 	if r.State != StateApproved {
-		return Request{}, errs.New(errs.EConflict, "broker: request "+r.ID+" is "+r.State+", not approved")
+		return Request{}, errs.New(errs.E_CONFLICT, "broker: request "+r.ID+" is "+r.State+", not approved")
 	}
 	if g.RequestID != r.ID {
-		return Request{}, errs.New(errs.EForbidden, "broker: grant is for another request")
+		return Request{}, errs.New(errs.E_FORBIDDEN, "broker: grant is for another request")
 	}
 	now := s.cfg.Now()
 	if err := s.Trust.Verify(g, s.cfg.NodeID, r.Digest, now); err != nil {
@@ -623,7 +623,7 @@ func (s *Service) execute(ctx context.Context, r Request, g Grant) (Request, err
 	s.mu.Lock()
 	if s.running[r.ID] {
 		s.mu.Unlock()
-		return Request{}, errs.New(errs.EConflict, "broker: request "+r.ID+" is already running")
+		return Request{}, errs.New(errs.E_CONFLICT, "broker: request "+r.ID+" is already running")
 	}
 	s.running[r.ID] = true
 	s.mu.Unlock()
@@ -649,7 +649,7 @@ func (s *Service) execute(ctx context.Context, r Request, g Grant) (Request, err
 	}
 	bin, sha, err := s.cfg.Resolver.Resolve(r.Op, typed)
 	if err == nil && (bin != r.Binary || sha != r.BinarySHA256) {
-		err = errs.New(errs.EConflict, "broker: binary changed since the request was made")
+		err = errs.New(errs.E_CONFLICT, "broker: binary changed since the request was made")
 	}
 	if err != nil {
 		return finish(StateFailed, &Result{ExitCode: -1, Error: err.Error()})

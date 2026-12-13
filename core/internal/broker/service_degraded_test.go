@@ -21,7 +21,7 @@ func TestDegradedOrphanGate(t *testing.T) {
 				Recorder: e.rec, Blobs: e.blobs, Runner: e.runner, Resolver: FileResolver{}, Now: e.clk.Now,
 				Degraded: func() error {
 					if orphaned.Load() {
-						return errs.New(errs.EDegraded, "orphan mode")
+						return errs.New(errs.E_DEGRADED, "orphan mode")
 					}
 					return nil
 				},
@@ -47,7 +47,7 @@ func TestDegradedOrphanGate(t *testing.T) {
 			orphaned.Store(true)
 			runsBefore := e.runner.count()
 			if effect == policy.Ask {
-				if _, err := e.svc.Decide(ctx(), "human:owner", pre.RequestID, true, "ok"); !isCode(err, errs.EDegraded) {
+				if _, err := e.svc.Decide(ctx(), "human:owner", pre.RequestID, true, "ok"); !isCode(err, errs.E_DEGRADED) {
 					t.Fatalf("Decide while orphaned = %v, want E_DEGRADED", err)
 				}
 				if got, _ := e.svc.Status(ctx(), "agent:coder", pre.RequestID, 0); got.State != StatePending {
@@ -106,7 +106,7 @@ func TestNoBundleForbidsEscalate(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = e.svc.Escalate(ctx(), "agent:coder", pkgParams(0))
-	wantCode(t, err, errs.EPolicyForbid)
+	wantCode(t, err, errs.E_POLICY_FORBID)
 }
 
 func isCode(err error, code string) bool {

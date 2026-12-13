@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Fleet tail on the live rig (specs/013-fleet-safety-tail/spec.md scenario 8, tasks.md T187), run after TrustModes of
+// Fleet tail on the live rig, run after TrustModes of
 // TestE2E009MissionCore: F1 rules publish (a flipped golden case refused, both minions on the new hash, a forbidden
 // endpoint denied), F2 rollback, F3 traces with gap fill, F4 backup and restore with epoch bump, F5 signed aux rollout
 // and a refused foreign-key artifact, F6 coexistence with a neighbour. Everything goes through /mission/api/*,

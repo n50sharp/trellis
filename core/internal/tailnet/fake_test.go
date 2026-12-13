@@ -125,8 +125,8 @@ func TestFakeNetPeersListenDialWhoIsOfflineAndTags(t *testing.T) {
 	}
 
 	overlord.SetOnline(false)
-	if _, err := minion1.Dial(ctx, "tcp", ovAddr.String()+":4222"); !hasErrCode(err, errs.EUnavailable) {
-		t.Fatalf("Dial to offline overlord err = %v, want %s", err, errs.EUnavailable)
+	if _, err := minion1.Dial(ctx, "tcp", ovAddr.String()+":4222"); !hasErrCode(err, errs.E_UNAVAILABLE) {
+		t.Fatalf("Dial to offline overlord err = %v, want %s", err, errs.E_UNAVAILABLE)
 	}
 	peers, err = minion1.Peers(ctx)
 	if err != nil {
@@ -142,8 +142,8 @@ func TestFakeNetPeersListenDialWhoIsOfflineAndTags(t *testing.T) {
 	overlord.SetOnline(true)
 	newIP := netip.MustParseAddr("100.64.9.9")
 	overlord.SetAddrs(newIP)
-	if _, err := minion1.Dial(ctx, "tcp", ovAddr.String()+":4222"); !hasErrCode(err, errs.ENotFound) {
-		t.Fatalf("Dial old IP after SetAddrs err = %v, want %s", err, errs.ENotFound)
+	if _, err := minion1.Dial(ctx, "tcp", ovAddr.String()+":4222"); !hasErrCode(err, errs.E_NOT_FOUND) {
+		t.Fatalf("Dial old IP after SetAddrs err = %v, want %s", err, errs.E_NOT_FOUND)
 	}
 	c, err := minion1.Dial(ctx, "tcp", newIP.String()+":4222")
 	if err != nil {

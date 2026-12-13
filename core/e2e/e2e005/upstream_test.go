@@ -1,7 +1,7 @@
 //go:build e2e && privileged
 
 // Scripted fake model upstreams (anthropic-messages, openai-completions) and fake web server for e2e005.
-// Extends the sprint 3/4 fake upstream with per-reply token usage (for priced budget tests), HTTP 429/5xx
+// Extends the earlier suites' fake upstream with per-reply token usage (for priced budget tests), HTTP 429/5xx
 // responses, Retry-After headers, credential header capture (for pool rotation verification), and dynamic
 // per-marker handlers.
 // Spec: specs/005-m1-agent-works-unattended/spec.md scenarios 1 to 8.

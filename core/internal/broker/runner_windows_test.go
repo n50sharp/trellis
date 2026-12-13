@@ -181,10 +181,10 @@ func TestWindowsCommandTableExecutionInjected(t *testing.T) {
 	batAct := Action{Op: OpExecRaw, Binary: nonExe, BinarySHA256: batSha, Args: batArgs}
 	trust, g = signTestAction(t, stateDir, "n-win", batAct)
 	calls = nil
-	if _, err := runner.Run(context.Background(), g, batAct); codeOfWin(err) != errs.EBadRequest || len(calls) != 0 {
+	if _, err := runner.Run(context.Background(), g, batAct); codeOfWin(err) != errs.E_BAD_REQUEST || len(calls) != 0 {
 		t.Fatalf("non-.exe exec.raw: err=%v calls=%d", err, len(calls))
 	}
-	if err := validateWindowsExecRaw([]string{`\\server\share\tool.exe`}); codeOfWin(err) != errs.EBadRequest {
+	if err := validateWindowsExecRaw([]string{`\\server\share\tool.exe`}); codeOfWin(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("UNC path accepted: %v", err)
 	}
 }
@@ -229,7 +229,7 @@ func TestWindowsFSWriteOutsideAtomicAndReparseReject(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(junction) })
 
 	juncTarget := filepath.Join(junction, "escaped.txt")
-	if err := runWrite(juncTarget, "escape"); codeOfWin(err) != errs.EForbidden {
+	if err := runWrite(juncTarget, "escape"); codeOfWin(err) != errs.E_FORBIDDEN {
 		t.Fatalf("junction escape: err=%v, want E_FORBIDDEN", err)
 	}
 	if _, err := os.Stat(filepath.Join(realDest, "escaped.txt")); !os.IsNotExist(err) {
@@ -239,7 +239,7 @@ func TestWindowsFSWriteOutsideAtomicAndReparseReject(t *testing.T) {
 	// Reject symlink if this process is allowed to create symlinks.
 	symTarget := filepath.Join(base, "sym.txt")
 	if err := os.Symlink(target, symTarget); err == nil {
-		if err := runWrite(symTarget, "escape"); codeOfWin(err) != errs.EForbidden {
+		if err := runWrite(symTarget, "escape"); codeOfWin(err) != errs.E_FORBIDDEN {
 			t.Fatalf("symlink overwrite: err=%v, want E_FORBIDDEN", err)
 		}
 	}
@@ -256,17 +256,17 @@ func TestWindowsGrantReverificationInRunner(t *testing.T) {
 	// Tampered grant signature is refused.
 	badSig := g
 	badSig.Approver = "evil"
-	if _, err := runner.Run(context.Background(), badSig, act); codeOfWin(err) != errs.EBadSignature {
+	if _, err := runner.Run(context.Background(), badSig, act); codeOfWin(err) != errs.E_BAD_SIGNATURE {
 		t.Fatalf("tampered grant: %v", err)
 	}
 	// Wrong node id is refused.
 	runnerOther := &WindowsRunner{Trust: trust, NodeID: "n-other"}
-	if _, err := runnerOther.Run(context.Background(), g, act); codeOfWin(err) != errs.EForbidden {
+	if _, err := runnerOther.Run(context.Background(), g, act); codeOfWin(err) != errs.E_FORBIDDEN {
 		t.Fatalf("wrong node id: %v", err)
 	}
 	// Expired grant is refused.
 	runnerExp := &WindowsRunner{Trust: trust, NodeID: "n-win", Now: func() time.Time { return time.Now().Add(time.Hour) }}
-	if _, err := runnerExp.Run(context.Background(), g, act); codeOfWin(err) != errs.EExpired {
+	if _, err := runnerExp.Run(context.Background(), g, act); codeOfWin(err) != errs.E_EXPIRED {
 		t.Fatalf("expired grant: %v", err)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
@@ -356,7 +356,7 @@ func TestWindowsTranscriptIdentityFakeTokenSource(t *testing.T) {
 			return 0, 0, nil
 		},
 	}
-	if _, err := failRunner.Run(context.Background(), g, act); codeOfWin(err) != errs.EInternal || called {
+	if _, err := failRunner.Run(context.Background(), g, act); codeOfWin(err) != errs.E_INTERNAL || called {
 		t.Fatalf("token error: err=%v called=%v", err, called)
 	}
 }
@@ -391,7 +391,7 @@ func TestWindowsRunnerUsedGrantsAndDenyRoots(t *testing.T) {
 	if err != nil || tr.ExitCode != 0 || calls != 1 {
 		t.Fatalf("first run: tr=%+v err=%v calls=%d", tr, err, calls)
 	}
-	if tr, err := runner.Run(context.Background(), g, pkgAct); codeOfWin(err) != errs.EConflict || tr.ExitCode != -1 || calls != 1 {
+	if tr, err := runner.Run(context.Background(), g, pkgAct); codeOfWin(err) != errs.E_CONFLICT || tr.ExitCode != -1 || calls != 1 {
 		t.Fatalf("replay run: tr=%+v err=%v calls=%d, want E_CONFLICT and no exec", tr, err, calls)
 	}
 	// Reloading the durable table from disk still refuses the replayed grant.
@@ -406,7 +406,7 @@ func TestWindowsRunnerUsedGrantsAndDenyRoots(t *testing.T) {
 		Tokens: fakeTokenSource{user: `NT AUTHORITY\SYSTEM`},
 		Exec:   fakeExec,
 	}
-	if _, err := runner2.Run(context.Background(), g, pkgAct); codeOfWin(err) != errs.EConflict || calls != 1 {
+	if _, err := runner2.Run(context.Background(), g, pkgAct); codeOfWin(err) != errs.E_CONFLICT || calls != 1 {
 		t.Fatalf("reloaded replay: err=%v calls=%d, want E_CONFLICT", err, calls)
 	}
 
@@ -442,7 +442,7 @@ func TestWindowsRunnerUsedGrantsAndDenyRoots(t *testing.T) {
 		{name: "case insensitive", path: deniedSub, deny: []string{strings.ToUpper(ws)}},
 	} {
 		tr, err := runWrite(tc.path, tc.deny)
-		if codeOfWin(err) != errs.EForbidden || tr.ExitCode != -1 {
+		if codeOfWin(err) != errs.E_FORBIDDEN || tr.ExitCode != -1 {
 			t.Fatalf("%s: tr=%+v err=%v, want E_FORBIDDEN and ExitCode -1", tc.name, tr, err)
 		}
 		if !strings.Contains(err.Error(), "inside an agent workspace or home") {
@@ -575,7 +575,7 @@ func TestWindowsHelperDispatchesToWindowsRunner(t *testing.T) {
 	// 3. Replaying the same grant ID through the helper is refused with E_CONFLICT before Exec.
 	calls = nil
 	replayResp := runHelper("g-pkg-1", pkgAct)
-	if replayResp.Error == nil || replayResp.Error.Code != errs.EConflict || len(calls) != 0 {
+	if replayResp.Error == nil || replayResp.Error.Code != errs.E_CONFLICT || len(calls) != 0 {
 		t.Fatalf("replay helper: resp=%+v calls=%+v, want E_CONFLICT", replayResp, calls)
 	}
 
@@ -583,7 +583,7 @@ func TestWindowsHelperDispatchesToWindowsRunner(t *testing.T) {
 	deniedPath := filepath.Join(denyRoot, "sub", "out.txt")
 	fsArgs, _ := json.Marshal(FSWriteArgs{Path: deniedPath, Content: "nope"})
 	fsResp := runHelper("g-fs-1", Action{Op: OpFSWriteOutside, Binary: "builtin:fs.write_outside", Args: fsArgs})
-	if fsResp.Error == nil || fsResp.Error.Code != errs.EForbidden {
+	if fsResp.Error == nil || fsResp.Error.Code != errs.E_FORBIDDEN {
 		t.Fatalf("deny root helper: resp=%+v, want E_FORBIDDEN", fsResp)
 	}
 	if _, err := os.Stat(deniedPath); !os.IsNotExist(err) {

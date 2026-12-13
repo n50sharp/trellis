@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// changeHalfOn is true unless TRELLIS_E2E_CHANGE_HALF=0 (T152: default on).
+// changeHalfOn is true unless TRELLIS_E2E_CHANGE_HALF=0 (default on).
 func changeHalfOn() bool { return strings.TrimSpace(os.Getenv("TRELLIS_E2E_CHANGE_HALF")) != "0" }
 
 // skillPresentOn reports whether skill <name> (a SKILL.md under a skills directory) exists on the Linux box.

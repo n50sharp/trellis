@@ -1,4 +1,4 @@
-// R34 (v0.10.5): Overlord front door /ops/restart (main machine or chosen minion).
+// Overlord front door /ops/restart (main machine or chosen minion).
 package fleetd
 
 import (
@@ -67,7 +67,7 @@ func (r *Runtime) handleMinionRestart(env envelope.Envelope, _ fleet.Msg) error 
 	}
 	target := strings.TrimSpace(strings.ToLower(p.Target))
 	if target != "aux" && target != "all" {
-		return errs.New(errs.EBadRequest, "node.restart: target must be aux or all")
+		return errs.New(errs.E_BAD_REQUEST, "node.restart: target must be aux or all")
 	}
 	v, exists := frontdoorRestarts.Load(r)
 	if !exists {
@@ -97,19 +97,19 @@ func RegisterMinionRestartSender(r *Runtime, fn MinionRestartSender) {
 func (r *Runtime) RestartNode(ctx context.Context, node, target, principal, reason string) (RestartResponse, error) {
 	target = strings.TrimSpace(strings.ToLower(target))
 	if target != "aux" && target != "all" {
-		return RestartResponse{}, errs.New(errs.EBadRequest, "restart: target must be aux or all")
+		return RestartResponse{}, errs.New(errs.E_BAD_REQUEST, "restart: target must be aux or all")
 	}
 	node = strings.TrimSpace(node)
 	if node == "" || node == "overlord" || (r.node != nil && node == r.node.Self().NodeKey) {
 		v, exists := frontdoorRestarts.Load(r)
 		if !exists {
-			return RestartResponse{}, errs.New(errs.EUnavailable, "restart is not configured on this node")
+			return RestartResponse{}, errs.New(errs.E_UNAVAILABLE, "restart is not configured on this node")
 		}
 		return v.(RestartHandler)(ctx, target, principal, reason)
 	}
 
 	if r.reg == nil {
-		return RestartResponse{}, errs.New(errs.EUnavailable, "fleet registry is not available")
+		return RestartResponse{}, errs.New(errs.E_UNAVAILABLE, "fleet registry is not available")
 	}
 	list, err := r.reg.List(ctx)
 	if err != nil {
@@ -123,10 +123,10 @@ func (r *Runtime) RestartNode(ctx context.Context, node, target, principal, reas
 		}
 	}
 	if found == nil {
-		return RestartResponse{}, errs.New(errs.ENotFound, "unknown minion "+node)
+		return RestartResponse{}, errs.New(errs.E_NOT_FOUND, "unknown minion "+node)
 	}
 	if found.State != registry.StateActive {
-		return RestartResponse{}, errs.New(errs.EConflict, "minion "+node+" is "+found.State+", not active")
+		return RestartResponse{}, errs.New(errs.E_CONFLICT, "minion "+node+" is "+found.State+", not active")
 	}
 
 	if v, exists := minionRestartSenders.Load(r); exists {
@@ -134,7 +134,7 @@ func (r *Runtime) RestartNode(ctx context.Context, node, target, principal, reas
 			return RestartResponse{}, err
 		}
 	} else if r.Link() == nil {
-		return RestartResponse{}, errs.New(errs.EUnavailable, "fleet link is not active")
+		return RestartResponse{}, errs.New(errs.E_UNAVAILABLE, "fleet link is not active")
 	} else if err := r.Link().SendTo("node.restart", found.NodeID, map[string]string{
 		"target": target,
 		"reason": reason,
@@ -192,7 +192,7 @@ func (r *Runtime) restartRoutes(mux *http.ServeMux) {
 			Reason string `json:"reason,omitempty"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, q.Body, 4<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-			canvasErr(w, errs.New(errs.EBadRequest, "restart: bad JSON body"))
+			canvasErr(w, errs.New(errs.E_BAD_REQUEST, "restart: bad JSON body"))
 			return
 		}
 		res, err := r.RestartNode(q.Context(), in.Node, in.Target, "human:"+login, in.Reason)

@@ -1,4 +1,4 @@
-// R82-C2 (v0.11.1): Writer.ReadIndexed finds filtered events through the sidecar index.
+// Writer.ReadIndexed finds filtered events through the sidecar index.
 package ledger_test
 
 import (

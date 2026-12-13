@@ -1,5 +1,4 @@
-// Fleet wiring and commands of trellisd (T067, T069 heartbeat; specs/006-m2-the-fleet/spec.md
-// scenarios 1 to 11, design decisions 1, 2, 7, 8; docs/spec/03-architecture.md K12, K13). The runtime itself lives in
+// Fleet wiring and commands of trellisd (docs/spec/03-architecture.md K12, K13). The runtime itself lives in
 // core/internal/fleetd; this file starts it from `trellisd serve` when [fleet] enabled = true and
 // implements the admin commands `trellisd role|realm|node`.
 package main
@@ -43,7 +42,7 @@ import (
 var newFleetNode func(tailnet.Config) (tailnet.Node, error)
 
 // serveFleet starts the fleet runtime when the core config enables it. It returns nil, nil when
-// the fleet is off, so no fleet code runs (sprint-4/5 behaviour).
+// the fleet is off, so no fleet code runs.
 func serveFleet(ctx context.Context, srv *api.Server, launcher *supervisor.Launcher, w *ledger.Writer,
 	configPath, stateDir, releaseRoot, nodeID, roleFlag string, forceRealm bool) (*fleetd.Runtime, error) {
 	fc, err := budget.LoadFleetConfig(configPath)
@@ -52,7 +51,7 @@ func serveFleet(ctx context.Context, srv *api.Server, launcher *supervisor.Launc
 	}
 	role, err := realm.LoadRole(stateDir)
 	var e *errs.Error
-	if errors.As(err, &e) && e.Code == errs.ENotFound {
+	if errors.As(err, &e) && e.Code == errs.E_NOT_FOUND {
 		role = realm.Role(roleFlag)
 		err = realm.SetRole(ctx, stateDir, role, "core", "first fleet start", false, w)
 	}
@@ -167,7 +166,7 @@ type fleetCmd struct {
 // runFleetCmd implements `trellisd role|realm|node <sub>`: admin-only, like ctl.
 func runFleetCmd(ctx context.Context, group string, args []string, stdout, stderr io.Writer) int {
 	if !currentIsAdmin() {
-		fmt.Fprintf(stderr, "trellisd %s: %s: admin command requires root or Administrator privileges\n", group, errs.EForbidden)
+		fmt.Fprintf(stderr, "trellisd %s: %s: admin command requires root or Administrator privileges\n", group, errs.E_FORBIDDEN)
 		return 1
 	}
 	if len(args) == 0 {
@@ -272,7 +271,7 @@ func dialProbe(sock, pipe string) (bool, error) {
 
 func (c *fleetCmd) roleSet(ctx context.Context, role realm.Role, reason string) error {
 	if !role.Valid() {
-		return errs.New(errs.EBadRequest, "role must be overlord or minion")
+		return errs.New(errs.E_BAD_REQUEST, "role must be overlord or minion")
 	}
 	w, lock, err := openCtlLedger(c.ledgerPath, c.nodeID, false)
 	if err != nil {
@@ -298,7 +297,7 @@ func (c *fleetCmd) exportPin(file string) error {
 		return err
 	}
 	if !up || st.NodeKey == "" {
-		return errs.New(errs.EUnavailable, "the overlord core must be running (its tailnet node key goes into the pin)")
+		return errs.New(errs.E_UNAVAILABLE, "the overlord core must be running (its tailnet node key goes into the pin)")
 	}
 	if err := realm.Export(file, id, st.NodeKey, st.Addr, st.Host); err != nil {
 		return err
@@ -369,7 +368,7 @@ func (c *fleetCmd) node(ctx context.Context, pos []string, host, osName, reason 
 			return err
 		}
 		if !up {
-			return errs.New(errs.EUnavailable, "the minion core must be running (key rotation needs the link up)")
+			return errs.New(errs.E_UNAVAILABLE, "the minion core must be running (key rotation needs the link up)")
 		}
 		fmt.Fprintln(c.stdout, "rotated node key")
 		return nil
@@ -386,7 +385,7 @@ func (c *fleetCmd) node(ctx context.Context, pos []string, host, osName, reason 
 				return err
 			}
 			if n.State != registry.StateQuarantined && n.State != registry.StatePending {
-				return errs.New(errs.EConflict, "node "+pos[0]+" is "+n.State+", not quarantined")
+				return errs.New(errs.E_CONFLICT, "node "+pos[0]+" is "+n.State+", not quarantined")
 			}
 			if err := reg.SetState(ctx, pos[0], registry.StateActive, "approved by admin"); err != nil {
 				return err
@@ -411,17 +410,17 @@ func (c *fleetCmd) node(ctx context.Context, pos []string, host, osName, reason 
 	case "node scope":
 		op, sc := pos[1], pos[2]
 		if (op != "add" && op != "remove") || (sc != "view" && sc != "pause_kill" && sc != "work") {
-			return errs.New(errs.EBadRequest, "usage: node scope <id> add|remove <view|pause_kill|work>")
+			return errs.New(errs.E_BAD_REQUEST, "usage: node scope <id> add|remove <view|pause_kill|work>")
 		}
 		var lr api.NodeListResult
 		if up, err := c.rpcCall("node.list", nil, &lr); err != nil {
 			return err
 		} else if !up {
-			return errs.New(errs.EUnavailable, "the overlord core must be running")
+			return errs.New(errs.E_UNAVAILABLE, "the overlord core must be running")
 		}
 		idx := slices.IndexFunc(lr.Nodes, func(n registry.Node) bool { return n.NodeID == pos[0] })
 		if idx < 0 {
-			return errs.New(errs.ENotFound, "no such node "+pos[0])
+			return errs.New(errs.E_NOT_FOUND, "no such node "+pos[0])
 		}
 		cur := append([]string(nil), lr.Nodes[idx].Scopes...)
 		if op == "add" && !slices.Contains(cur, sc) {
@@ -467,10 +466,10 @@ func (c *fleetCmd) node(ctx context.Context, pos []string, host, osName, reason 
 func (c *fleetCmd) nodeInvite(ctx context.Context, osName string) error {
 	targetOS := cmp.Or(strings.TrimSpace(osName), "linux")
 	if targetOS != "linux" && targetOS != "windows" {
-		return errs.New(errs.EBadRequest, "os must be linux or windows")
+		return errs.New(errs.E_BAD_REQUEST, "os must be linux or windows")
 	}
 	if c.ttl <= 0 {
-		return errs.New(errs.EBadRequest, "ttl must be positive")
+		return errs.New(errs.E_BAD_REQUEST, "ttl must be positive")
 	}
 	fc, err := budget.LoadFleetConfig(c.cfgPath)
 	if err != nil {
@@ -482,7 +481,7 @@ func (c *fleetCmd) nodeInvite(ctx context.Context, osName string) error {
 	if up, err := c.rpc("realm.status", &st); err != nil {
 		return err
 	} else if !up || st.NodeKey == "" || st.Host == "" {
-		return errs.New(errs.EUnavailable, "the overlord core must be running (realm.status unavailable)")
+		return errs.New(errs.E_UNAVAILABLE, "the overlord core must be running (realm.status unavailable)")
 	}
 	if st.RealmID == "" || st.RealmPub == "" {
 		id, err := realm.LoadIdentity(c.stateDir)

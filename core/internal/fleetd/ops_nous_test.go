@@ -1,6 +1,6 @@
 package fleetd
 
-// v1.1.0 card N1f (R190): fleet.status carries the Nous lines (minion "waiting for the overlord", the API key
+// fleet.status carries the Nous lines (minion "waiting for the overlord", the API key
 // fallback, the plan limit) as degraded entries, read from a cache the background watch fills.
 
 import (
@@ -105,7 +105,7 @@ func TestOverlordSwitchToAPIKeyReachesMinionsAndStatus(t *testing.T) {
 	noPortal(t, a.rt)
 	waitToken(t, va, "nous-access-ops-1")
 
-	// As N1d leaves it: the subscription token in egress, the owner's key kept as nous_api_key.
+	// As the sign-in leaves it: the subscription token in egress, the owner's key kept as nous_api_key.
 	if err := vOv.Rotate(vault.ScopeNode, nousauth.EgressSecret, []byte("nous-access-ops-1"), "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestOverlordSwitchToAPIKeyReachesMinionsAndStatus(t *testing.T) {
 			n.State == nousauth.StateFallback && n.Mode == nousauth.ModeAPIKey &&
 			hasDegraded(st, "nous", nousauth.FallbackMessage)
 	})
-	// The N1e push carries the key to the minion's own vault secret; its status says fallback.
+	// The push carries the key to the minion's own vault secret; its status says fallback.
 	waitToken(t, va, opsNousKey)
 	waitFor(t, "minion status on the API key", func() bool {
 		st, n := statusOf(t, a.rt), nousOf(t, a.rt)

@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Privileged end-to-end acceptance suite for spec 008 (sprint 8, app control slice): scenarios 1 to 8.
+// Privileged end-to-end acceptance suite for spec 008 (app control slice): scenarios 1 to 8.
 // Implements specs/008-app-control-slice/spec.md ("Environment", "Scenarios" 1-8, "Design decisions" 1-11)
 // and docs/spec/05-design.md (sections 10.1-10.7).
 //
@@ -650,7 +650,7 @@ func setupE8Rig(t *testing.T) *e8Rig {
 	}()
 	prepWg.Wait()
 
-	// Join minion to overlord via sprint-7 pasted install line and start minion aux + agent.
+	// Join minion to overlord via the pasted install line and start minion aux + agent.
 	rig.joinAndStartMinion(t)
 
 	t.Cleanup(func() {

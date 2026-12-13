@@ -3,7 +3,7 @@ package fleet
 // Signed fleet Link (specs/006-m2-the-fleet design decision 5, docs/spec/03-architecture.md
 // sections 8.3 and 8.4, docs/spec/05-design.md section 4): every message is an envelope sealed
 // with the sender's key; every received message passes Checker.Check; refusals go to the
-// Rejector so the caller appends peer_rejected. The real Transport is natsx (card T064).
+// Rejector so the caller appends peer_rejected. The real Transport is natsx.
 
 import (
 	"crypto/ed25519"

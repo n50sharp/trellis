@@ -1,6 +1,6 @@
 //go:build windows
 
-// Windows side of the privileged broker runner (T043b):
+// Windows side of the privileged broker runner:
 //   - Fixed Windows command table (sc.exe stop/start, winget.exe, exec.raw .exe check)
 //   - Fixed minimal environment (SystemRoot, PATH=C:\Windows\System32 only; no inherited vars)
 //   - Atomic fs.write_outside with Lstat + FILE_ATTRIBUTE_REPARSE_POINT rejection on every component
@@ -188,7 +188,7 @@ type WindowsRunner struct {
 // with a fixed environment and handle-isolated child process, and returns the Transcript.
 func (r *WindowsRunner) Run(ctx context.Context, g Grant, a Action) (Transcript, error) {
 	if r.Trust == nil || r.NodeID == "" {
-		return Transcript{}, errs.New(errs.EInternal, "broker: runner trust store and node id are required")
+		return Transcript{}, errs.New(errs.E_INTERNAL, "broker: runner trust store and node id are required")
 	}
 	nowFn := r.Now
 	if nowFn == nil {
@@ -224,7 +224,7 @@ func (r *WindowsRunner) Run(ctx context.Context, g Grant, a Action) (Transcript,
 		return Transcript{}, err
 	}
 	if bin != a.Binary || sha != a.BinarySHA256 {
-		return Transcript{}, errs.New(errs.EConflict, "broker: binary changed before helper run")
+		return Transcript{}, errs.New(errs.E_CONFLICT, "broker: binary changed before helper run")
 	}
 
 	cmds := r.commands()
@@ -238,7 +238,7 @@ func (r *WindowsRunner) Run(ctx context.Context, g Grant, a Action) (Transcript,
 		if err == nil {
 			err = errors.New("empty account name")
 		}
-		return Transcript{}, errs.New(errs.EInternal, fmt.Sprintf("broker: resolve process token user: %v", err))
+		return Transcript{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: resolve process token user: %v", err))
 	}
 	execFn := r.Exec
 	if execFn == nil {
@@ -280,7 +280,7 @@ func (r *WindowsRunner) Run(ctx context.Context, g Grant, a Action) (Transcript,
 		exe = r.selfExe()
 		for _, root := range r.DenyRoots {
 			if root != "" && under(v.Path, filepath.Clean(root)) {
-				err := errs.New(errs.EForbidden, "broker runner: "+v.Path+" is inside an agent workspace or home ("+root+"); that is not an escalation")
+				err := errs.New(errs.E_FORBIDDEN, "broker runner: "+v.Path+" is inside an agent workspace or home ("+root+"); that is not an escalation")
 				return Transcript{
 					OSUser: osUser, PID: os.Getpid(), Exe: exe, ExitCode: -1,
 					Stderr: []byte(err.Error() + "\n"), Started: started, Finished: nowFn(),
@@ -302,7 +302,7 @@ func (r *WindowsRunner) Run(ctx context.Context, g Grant, a Action) (Transcript,
 			return Transcript{}, err
 		}
 		if len(steps) != 2 {
-			return Transcript{}, errs.New(errs.EInternal, "broker: service.restart requires stop and start steps")
+			return Transcript{}, errs.New(errs.E_INTERNAL, "broker: service.restart requires stop and start steps")
 		}
 		pid, exitCode, err = execServiceRestartSteps(runCtx, execFn, steps, env, a.Cwd, outBuf, errBuf, r.serviceWait())
 		exe = steps[1].Binary
@@ -514,7 +514,7 @@ func writeOutsideAtomicWindows(path string, data []byte) error {
 
 	tmp, err := os.CreateTemp(dir, ".trellis-write-*")
 	if err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("broker: create temp in %s: %v", dir, err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: create temp in %s: %v", dir, err))
 	}
 	tmpName := tmp.Name()
 	_, werr := tmp.Write(data)
@@ -538,7 +538,7 @@ func writeOutsideAtomicWindows(path string, data []byte) error {
 		if errors.As(werr, &e) {
 			return werr
 		}
-		return errs.New(errs.EInternal, fmt.Sprintf("broker: write %s: %v", path, werr))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: write %s: %v", path, werr))
 	}
 	return nil
 }
@@ -562,15 +562,15 @@ func checkNoReparsePath(path string, mustExist bool) error {
 		info, err := os.Lstat(cur)
 		if err != nil {
 			if os.IsNotExist(err) && !isLast {
-				return errs.New(errs.ENotFound, fmt.Sprintf("broker: parent directory %q does not exist", cur))
+				return errs.New(errs.E_NOT_FOUND, fmt.Sprintf("broker: parent directory %q does not exist", cur))
 			}
 			if os.IsNotExist(err) && isLast && !mustExist {
 				return nil
 			}
-			return errs.New(errs.ENotFound, fmt.Sprintf("broker: lstat %q: %v", cur, err))
+			return errs.New(errs.E_NOT_FOUND, fmt.Sprintf("broker: lstat %q: %v", cur, err))
 		}
 		if isReparseOrSymlinkWin(cur, info.Mode()) {
-			return errs.New(errs.EForbidden, fmt.Sprintf("broker: path component %q is a symlink or reparse point", cur))
+			return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("broker: path component %q is a symlink or reparse point", cur))
 		}
 		if !isLast && !info.IsDir() {
 			return bad("parent component %q is not a directory", cur)
@@ -588,10 +588,10 @@ func checkLeafNotReparseOrDir(path string) error {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return errs.New(errs.EInternal, fmt.Sprintf("broker: lstat %q: %v", path, err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: lstat %q: %v", path, err))
 	}
 	if isReparseOrSymlinkWin(path, info.Mode()) {
-		return errs.New(errs.EForbidden, fmt.Sprintf("broker: target %q is a symlink or reparse point", path))
+		return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("broker: target %q is a symlink or reparse point", path))
 	}
 	if info.IsDir() {
 		return bad("target %q is a directory", path)
@@ -629,16 +629,16 @@ func verifyRealDirHandle(dir string) error {
 		0,
 	)
 	if err != nil {
-		return errs.New(errs.ENotFound, fmt.Sprintf("broker: open parent %q: %v", dir, err))
+		return errs.New(errs.E_NOT_FOUND, fmt.Sprintf("broker: open parent %q: %v", dir, err))
 	}
 	defer windows.CloseHandle(h)
 
 	var fi windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &fi); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("broker: stat parent %q: %v", dir, err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: stat parent %q: %v", dir, err))
 	}
 	if fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return errs.New(errs.EForbidden, fmt.Sprintf("broker: parent %q is a reparse point", dir))
+		return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("broker: parent %q is a reparse point", dir))
 	}
 	if fi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
 		return bad("parent %q is not a directory", dir)
@@ -682,7 +682,7 @@ func (b *cappedBuffer) Bytes() []byte {
 func platformCommands() Commands {
 	w := winCommands()
 	unavailable := func(any) ([]string, error) {
-		return nil, errs.New(errs.EUnavailable, "this op runs through WindowsRunner on Windows")
+		return nil, errs.New(errs.E_UNAVAILABLE, "this op runs through WindowsRunner on Windows")
 	}
 	return Commands{
 		OpFSWriteOutside: {Timeout: 10 * time.Second},

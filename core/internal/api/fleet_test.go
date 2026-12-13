@@ -33,7 +33,7 @@ func (f *fakeFleet) Promote(context.Context) (fleetd.RealmStatus, error) {
 func (f *fakeFleet) Send(_ context.Context, principal string, p fleetd.SendParams) (fleetd.SendResult, error) {
 	f.principal = principal
 	if principal != "admin" {
-		return fleetd.SendResult{}, errs.New(errs.EForbidden, "core-only")
+		return fleetd.SendResult{}, errs.New(errs.E_FORBIDDEN, "core-only")
 	}
 	return fleetd.SendResult{MsgID: "m1"}, nil
 }
@@ -60,7 +60,7 @@ func TestFleetMethodsDisabled(t *testing.T) {
 	for _, m := range []string{"fleet.status", "fleet.send", "fleet.request", "fleet.subscribe", "realm.status", "realm.promote", "fleet.doctor",
 		"node.list", "node.approve", "node.revoke", "node.scope_set", "fleet.send_object"} {
 		_, _, e := s.dispatch(context.Background(), "admin", m, nil)
-		if e == nil || e.Code != errs.EUnavailable {
+		if e == nil || e.Code != errs.E_UNAVAILABLE {
 			t.Fatalf("%s: %v", m, e)
 		}
 	}
@@ -80,7 +80,7 @@ func TestNodeAndSendObjectMethods(t *testing.T) {
 	}
 	// On a minion (Registry == nil), node.list returns E_CONFLICT.
 	f.reg = nil
-	if _, _, e := s.dispatch(context.Background(), "admin", "node.list", nil); e == nil || e.Code != errs.EConflict {
+	if _, _, e := s.dispatch(context.Background(), "admin", "node.list", nil); e == nil || e.Code != errs.E_CONFLICT {
 		t.Fatalf("minion node.list: %v", e)
 	}
 	f.reg = reg
@@ -117,7 +117,7 @@ func TestFleetMethodsEnabled(t *testing.T) {
 	if e != nil || out.(fleetd.Status).State != "active" {
 		t.Fatalf("%v %v", out, e)
 	}
-	if _, _, e := s.dispatch(context.Background(), "aux", "fleet.send", json.RawMessage(`{"kind":"node.ping","to":"n_x","payload":{}}`)); e == nil || e.Code != errs.EForbidden {
+	if _, _, e := s.dispatch(context.Background(), "aux", "fleet.send", json.RawMessage(`{"kind":"node.ping","to":"n_x","payload":{}}`)); e == nil || e.Code != errs.E_FORBIDDEN {
 		t.Fatalf("aux send: %v", e)
 	}
 	out, _, e = s.dispatch(context.Background(), "admin", "fleet.send", json.RawMessage(`{"kind":"node.ping","to":"n_x","payload":{}}`))

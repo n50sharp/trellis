@@ -1,5 +1,4 @@
-// Overlord front door: Nous subscription sign-in with the device-code flow (v1.1.0 card N1b, R190;
-// docs/nous-subscription-assessment.md sections 1-3). Owner-only like /ops/setup/provider:
+// Overlord front door: Nous subscription sign-in with the device-code flow (docs/nous-subscription-assessment.md sections 1-3). Owner-only like /ops/setup/provider:
 //
 //	POST /ops/setup/nous/start    -> {user_code, verification_url, expires_at}
 //	GET  /ops/setup/nous/status   -> {state: pending|signed_in|expired|signed_out|not_configured, message?, ...}
@@ -19,7 +18,7 @@ import (
 	"trellis.dev/core/internal/vault"
 )
 
-// nousOnOverlord is the plain line a minion answers: tokens live on the overlord only (R190).
+// nousOnOverlord is the plain line a minion answers: tokens live on the overlord only.
 const nousOnOverlord = "Nous sign-in happens on the overlord; sign in on the overlord"
 
 var nousManagers sync.Map // *Runtime -> *nousauth.Manager (tests store one pointed at a fake portal)
@@ -38,7 +37,7 @@ func (r *Runtime) nousManager() *nousauth.Manager {
 // nousGuard: overlord only, then owner only; returns the owner login, the vault and the configured client id.
 func (r *Runtime) nousGuard(w http.ResponseWriter, q *http.Request) (string, *vault.Vault, string, bool) {
 	if r.cfg.Role == realm.RoleMinion {
-		canvasErr(w, errs.New(errs.EForbidden, nousOnOverlord))
+		canvasErr(w, errs.New(errs.E_FORBIDDEN, nousOnOverlord))
 		return "", nil, "", false
 	}
 	login, ok := r.missionOwner(w, q)

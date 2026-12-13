@@ -1,5 +1,4 @@
-// Broker and budget wiring for `trellisd serve` (T043; architecture K5, K6; specs/005-m1-agent-works-unattended
-// plan decisions 2 to 4 and 6; stories E05-S06, E05-S07, E20-S05). The broker keeps its files in
+// Broker and budget wiring for `trellisd serve` (architecture K5, K6). The broker keeps its files in
 // <state-dir>/broker and the node approval key in the vault directory (<state-dir>/approval.key); approved
 // actions run in the `trellisd helper` child. The budget reads [budget] from the core config file and
 // persists budget.set overrides to <state-dir>/budget.json; the egress proxy refuses model calls when stopped.

@@ -1,5 +1,5 @@
 // Kind pane of proc.launch: pinned headless Chromium as the agent user, profile per app
-// origin, CDP pipe fds 3/4, and pane.cdp session wiring (spec 008 T086, design 2.2).
+// origin, CDP pipe fds 3/4, and pane.cdp session wiring (design 2.2).
 package proc
 
 import (
@@ -201,7 +201,7 @@ func (s *Service) launchPane(plan *launchPlan) (_ *LaunchResult, rerr *errs.Erro
 		}
 		return nil, asErr(err)
 	}
-	// Windows starts the browser as the agent user via LogonUser, which needs its password (T130 review): the
+	// Windows starts the browser as the agent user via LogonUser, which needs its password: the
 	// same credential the agent launch uses. Linux needs none (paneCredential returns "").
 	spec.SameUser = s.SameUser
 	if s.SameUser {

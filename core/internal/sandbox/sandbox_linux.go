@@ -190,7 +190,7 @@ func wrapOS(mech Mechanism, view View, exe string, args []string) (string, []str
 
 func wrapOSWithSeccompFD(mech Mechanism, view View, seccompFD int, selfExe, exe string, args []string) (string, []string, error) {
 	if strings.TrimSpace(exe) == "" {
-		return "", nil, errs.New(errs.EBadRequest, "sandbox: target executable must not be empty")
+		return "", nil, errs.New(errs.E_BAD_REQUEST, "sandbox: target executable must not be empty")
 	}
 	if err := ValidateView(view); err != nil {
 		return "", nil, err
@@ -207,12 +207,12 @@ func wrapOSWithSeccompFD(mech Mechanism, view View, seccompFD int, selfExe, exe 
 		if msg == "" {
 			msg = "no sandbox mechanism available"
 		}
-		return "", nil, errs.New(errs.EUnavailable, "sandbox: "+msg)
+		return "", nil, errs.New(errs.E_UNAVAILABLE, "sandbox: "+msg)
 
 	case ModeBwrap:
 		bwrapExe := resolveBwrapExe()
 		if bwrapExe == "" {
-			return "", nil, errs.New(errs.EUnavailable, "sandbox: bwrap binary not found")
+			return "", nil, errs.New(errs.E_UNAVAILABLE, "sandbox: bwrap binary not found")
 		}
 		// No --new-session: the agent must stay in the launch's process group so
 		// pause/resume/stop reach it (proc.signal). TIOCSTI, the attack --new-session
@@ -253,7 +253,7 @@ func wrapOSWithSeccompFD(mech Mechanism, view View, seccompFD int, selfExe, exe 
 			var err error
 			selfExe, err = resolveSelfExe()
 			if err != nil {
-				return "", nil, errs.New(errs.EInternal, fmt.Sprintf("sandbox: resolve self executable: %v", err))
+				return "", nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("sandbox: resolve self executable: %v", err))
 			}
 		}
 		outArgs := []string{
@@ -276,7 +276,7 @@ func wrapOSWithSeccompFD(mech Mechanism, view View, seccompFD int, selfExe, exe 
 		return selfExe, outArgs, nil
 
 	default:
-		return "", nil, errs.New(errs.EBadRequest, fmt.Sprintf("sandbox: unknown mechanism %q", mech.Name))
+		return "", nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("sandbox: unknown mechanism %q", mech.Name))
 	}
 }
 
@@ -307,7 +307,7 @@ func expectedAuditArch() (uint32, error) {
 	case "arm64":
 		return unix.AUDIT_ARCH_AARCH64, nil
 	default:
-		return 0, errs.New(errs.EUnavailable, fmt.Sprintf("sandbox: seccomp unsupported GOARCH %q", runtime.GOARCH))
+		return 0, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("sandbox: seccomp unsupported GOARCH %q", runtime.GOARCH))
 	}
 }
 
@@ -393,7 +393,7 @@ func SeccompFilters() ([]unix.SockFilter, error) {
 		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
 	)
 	if len(insns) != denyErrnoIdx+1 {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("sandbox: seccomp layout has %d instructions, want %d", len(insns), denyErrnoIdx+1))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("sandbox: seccomp layout has %d instructions, want %d", len(insns), denyErrnoIdx+1))
 	}
 	return insns, nil
 }
@@ -464,7 +464,7 @@ func ApplyLandlock(view View) error {
 	}
 	abi, err := LandlockABI()
 	if err != nil || abi < 1 {
-		return errs.New(errs.EUnavailable, fmt.Sprintf("sandbox: landlock unavailable: %v", err))
+		return errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("sandbox: landlock unavailable: %v", err))
 	}
 
 	handledFS := uint64(unix.LANDLOCK_ACCESS_FS_EXECUTE |
@@ -622,14 +622,14 @@ func ExecLandlock(args []string) error {
 	fs.Var(&bindList, "bind", "extra read-write path (repeatable)")
 
 	if err := fs.Parse(args); err != nil {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("sandbox-exec: %v", err))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("sandbox-exec: %v", err))
 	}
 	if !landlock {
-		return errs.New(errs.EBadRequest, "sandbox-exec: --landlock is required")
+		return errs.New(errs.E_BAD_REQUEST, "sandbox-exec: --landlock is required")
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return errs.New(errs.EBadRequest, "sandbox-exec: missing target command after --")
+		return errs.New(errs.E_BAD_REQUEST, "sandbox-exec: missing target command after --")
 	}
 
 	targetExe := rest[0]
@@ -663,7 +663,7 @@ func execBwrapSeccomp(args []string) error {
 		args = args[1:]
 	}
 	if len(args) == 0 || !filepath.IsAbs(args[0]) {
-		return errs.New(errs.EBadRequest, "sandbox-exec: --bwrap-seccomp needs an absolute bwrap path after --")
+		return errs.New(errs.E_BAD_REQUEST, "sandbox-exec: --bwrap-seccomp needs an absolute bwrap path after --")
 	}
 	seccompAt := -1
 	for i := 1; i < len(args)-1; i++ {
@@ -676,7 +676,7 @@ func execBwrapSeccomp(args []string) error {
 		}
 	}
 	if seccompAt < 0 {
-		return errs.New(errs.EBadRequest, "sandbox-exec: --bwrap-seccomp: bwrap arguments carry no --seccomp option")
+		return errs.New(errs.E_BAD_REQUEST, "sandbox-exec: --bwrap-seccomp: bwrap arguments carry no --seccomp option")
 	}
 	raw, err := SeccompBPF()
 	if err != nil {

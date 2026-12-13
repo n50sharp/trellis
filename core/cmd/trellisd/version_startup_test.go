@@ -1,4 +1,4 @@
-// T079 (spec 007 design decision 16, scenario 14): the version is baked in through -ldflags, so
+// The version is baked in through -ldflags, so
 // `trellisd version` needs neither git (empty PATH) nor the network (proxies point at a closed loopback port).
 package main
 

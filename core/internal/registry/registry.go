@@ -1,8 +1,8 @@
 // Package registry is the overlord's node registry in <state>/registry.db (architecture K13 and the
 // core/registry.db row of the store table, docs/spec/03-architecture.md; design 3.3 registry.nodes,
-// docs/spec/05-design.md). Sprint 6 keeps manual registration (`trellisd node add`, spec 006 decision 2)
-// and NATS admission (decision 3). Sprint 7 (T074, specs/007-m2-join-and-trust decisions 1, 2, 3, 6, 9)
-// adds pending|quarantined states, scopes, invites, join nonces and key history in user_version 2.
+// docs/spec/05-design.md). It keeps manual registration (`trellisd node add`) and NATS admission (decision 3),
+// and the join protocol (spec 007 decisions 2, 3, 6, 9) adds pending|quarantined states, scopes, invites, join
+// nonces and key history in user_version 2.
 package registry
 
 import (
@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS invites (
 );
 CREATE TABLE IF NOT EXISTS join_nonces (nonce TEXT PRIMARY KEY, seen_at TEXT NOT NULL);`
 
-// migrate brings db to schemaVersion; a sprint-6 nodes table is rebuilt because its state CHECK changes.
+// migrate brings db to schemaVersion; an older nodes table is rebuilt because its state CHECK changes.
 func migrate(db *sql.DB) error {
 	var v, old int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v >= schemaVersion {
@@ -85,7 +85,7 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	if v == 2 { // user_version 3 (spec 015) only adds invites.label
+	if v == 2 { // user_version 3 only adds invites.label
 		for _, q := range []string{`ALTER TABLE invites ADD COLUMN label TEXT NOT NULL DEFAULT ''`, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)} {
 			if _, err := tx.Exec(q); err != nil {
 				return err
@@ -125,7 +125,7 @@ type Node struct {
 	State          string    `json:"state"`
 	AddedAt        time.Time `json:"added_at"`
 	LastSeen       time.Time `json:"last_seen"`
-	Scopes         []string  `json:"scopes,omitempty"`       // spec 007: view|pause_kill|work granted to the node (T074)
+	Scopes         []string  `json:"scopes,omitempty"`       // view|pause_kill|work granted to the node
 	StateReason    string    `json:"state_reason,omitempty"` // why the row is in its state, e.g. revoked by whom
 	DuplicateOf    string    `json:"duplicate_of,omitempty"` // node id of an older row with the same WhoIs host
 }
@@ -139,23 +139,23 @@ type Registry struct {
 // Open opens (creating if needed) <stateDir>/registry.db in the vault-prepared state dir.
 func Open(stateDir string) (*Registry, error) {
 	if strings.TrimSpace(stateDir) == "" {
-		return nil, errs.New(errs.EBadRequest, "registry: state dir must not be empty")
+		return nil, errs.New(errs.E_BAD_REQUEST, "registry: state dir must not be empty")
 	}
 	if _, err := vault.Open(stateDir); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", filepath.Join(stateDir, DBFile))
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: open sqlite: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: open sqlite: %v", err))
 	}
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;`); err != nil {
 		db.Close()
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: set pragmas: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: set pragmas: %v", err))
 	}
 	if err := migrate(db); err != nil {
 		db.Close()
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: init schema: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: init schema: %v", err))
 	}
 	return &Registry{db: db, Now: time.Now}, nil
 }
@@ -178,7 +178,7 @@ func NewNodeID() string {
 
 func checkPub(pub string) (string, error) {
 	if b, err := hex.DecodeString(pub); err != nil || len(b) != ed25519.PublicKeySize {
-		return "", errs.New(errs.EBadRequest, "registry: node pubkey must be a hex Ed25519 public key")
+		return "", errs.New(errs.E_BAD_REQUEST, "registry: node pubkey must be a hex Ed25519 public key")
 	}
 	return strings.ToLower(pub), nil
 }
@@ -189,7 +189,7 @@ func (r *Registry) Add(ctx context.Context, tailnetNodeKey, nodePub, host, osNam
 	return r.insert(ctx, JoinRow{NodeID: NewNodeID(), TailnetNodeKey: tailnetNodeKey, NodePub: nodePub, Host: host, OS: osName, State: StateActive}, false)
 }
 
-// JoinRow describes a node created by the join service (spec 007 design decision 2).
+// JoinRow describes a node created by the join service.
 type JoinRow struct {
 	NodeID, TailnetNodeKey, NodePub, Host, OS, State, StateReason, DuplicateOf string
 }
@@ -202,17 +202,17 @@ func (r *Registry) AddJoined(ctx context.Context, j JoinRow) (Node, error) {
 func (r *Registry) insert(ctx context.Context, j JoinRow, joined bool) (Node, error) {
 	tailnetNodeKey, host, osName := strings.TrimSpace(j.TailnetNodeKey), strings.TrimSpace(j.Host), j.OS
 	if j.State != StateActive && j.State != StateQuarantined && j.State != StatePending {
-		return Node{}, errs.New(errs.EBadRequest, fmt.Sprintf("registry: bad join state %q", j.State))
+		return Node{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("registry: bad join state %q", j.State))
 	}
 	if tailnetNodeKey == "" {
-		return Node{}, errs.New(errs.EBadRequest, "registry: tailnet node key must not be empty")
+		return Node{}, errs.New(errs.E_BAD_REQUEST, "registry: tailnet node key must not be empty")
 	}
 	pub, err := checkPub(j.NodePub)
 	if err != nil {
 		return Node{}, err
 	}
 	if osName != "linux" && osName != "windows" {
-		return Node{}, errs.New(errs.EBadRequest, fmt.Sprintf("registry: os %q not supported (linux or windows)", osName))
+		return Node{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("registry: os %q not supported (linux or windows)", osName))
 	}
 	if j.NodeID == "" {
 		j.NodeID = NewNodeID()
@@ -233,7 +233,7 @@ func (r *Registry) insert(ctx context.Context, j JoinRow, joined bool) (Node, er
 			return err
 		}
 		if c, _ := res.RowsAffected(); c == 0 {
-			return errs.New(errs.EConflict, "registry: tailnet node key already registered")
+			return errs.New(errs.E_CONFLICT, "registry: tailnet node key already registered")
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO node_keys (node_id, pub, added_at) VALUES (?, ?, ?)`, n.NodeID, n.NodePub, fmtTime(n.AddedAt))
 		return err
@@ -255,7 +255,7 @@ func (r *Registry) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	}
 	var e *errs.Error
 	if err != nil && !errors.As(err, &e) {
-		return errs.New(errs.EInternal, fmt.Sprintf("registry: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: %v", err))
 	}
 	return err
 }
@@ -265,7 +265,7 @@ func (r *Registry) SetState(ctx context.Context, id, state, reason string) error
 	switch state {
 	case StatePending, StateActive, StateQuarantined, StateRevoked:
 	default:
-		return errs.New(errs.EBadRequest, fmt.Sprintf("registry: bad state %q", state))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("registry: bad state %q", state))
 	}
 	return r.update(ctx, `UPDATE nodes SET state = ?, state_reason = ? WHERE node_id = ?`, state, reason, id)
 }
@@ -274,7 +274,7 @@ func (r *Registry) SetState(ctx context.Context, id, state, reason string) error
 func (r *Registry) SetScopes(ctx context.Context, id string, scopes []string) error {
 	for _, s := range scopes {
 		if !validScopes[s] {
-			return errs.New(errs.EBadRequest, fmt.Sprintf("registry: unknown scope %q", s))
+			return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("registry: unknown scope %q", s))
 		}
 	}
 	if scopes == nil {
@@ -299,7 +299,7 @@ func (r *Registry) RotateKey(ctx context.Context, id, newPub string, grace time.
 	return r.tx(ctx, func(tx *sql.Tx) error {
 		var old string
 		if err := tx.QueryRowContext(ctx, `SELECT node_pub FROM nodes WHERE node_id = ?`, id).Scan(&old); errors.Is(err, sql.ErrNoRows) {
-			return errs.New(errs.ENotFound, "registry: no such node")
+			return errs.New(errs.E_NOT_FOUND, "registry: no such node")
 		} else if err != nil {
 			return err
 		}
@@ -319,14 +319,14 @@ func (r *Registry) ActiveKeys(ctx context.Context, id string) ([]string, error) 
 	rows, err := r.db.QueryContext(ctx, `SELECT pub FROM node_keys WHERE node_id = ? AND (retired_at = '' OR retired_at > ?)
 		ORDER BY retired_at = '' DESC, added_at DESC`, id, fmtTime(r.now()))
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: keys: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: keys: %v", err))
 	}
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p); err != nil {
-			return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: keys: %v", err))
+			return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: keys: %v", err))
 		}
 		out = append(out, p)
 	}
@@ -339,7 +339,7 @@ func (r *Registry) KeyRevoked(ctx context.Context, pub string) (bool, error) {
 	err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM node_keys k JOIN nodes n ON n.node_id = k.node_id
 		WHERE k.pub = ? AND n.state = 'revoked'`, strings.ToLower(pub)).Scan(&n)
 	if err != nil {
-		return false, errs.New(errs.EInternal, fmt.Sprintf("registry: key revoked: %v", err))
+		return false, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: key revoked: %v", err))
 	}
 	return n > 0, nil
 }
@@ -349,16 +349,16 @@ func (r *Registry) MintInvite(ctx context.Context, ttl time.Duration) (string, e
 	return r.MintInviteLabeled(ctx, ttl, "")
 }
 
-// MintInviteLabeled is MintInvite with an owner label stored next to the invite (spec 015).
+// MintInviteLabeled is MintInvite with an owner label stored next to the invite.
 func (r *Registry) MintInviteLabeled(ctx context.Context, ttl time.Duration, label string) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", errs.New(errs.EInternal, "registry: crypto/rand failed")
+		return "", errs.New(errs.E_INTERNAL, "registry: crypto/rand failed")
 	}
 	tok, now := base64.RawURLEncoding.EncodeToString(b), r.now()
 	if _, err := r.db.ExecContext(ctx, `INSERT INTO invites (token_hash, created_at, expires_at, label) VALUES (?, ?, ?, ?)`,
 		tokenHash(tok), fmtTime(now), fmtTime(now.Add(ttl)), label); err != nil {
-		return "", errs.New(errs.EInternal, fmt.Sprintf("registry: mint invite: %v", err))
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: mint invite: %v", err))
 	}
 	return tok, nil
 }
@@ -376,14 +376,14 @@ type InviteInfo struct {
 func (r *Registry) Invites(ctx context.Context) ([]InviteInfo, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT label, created_at, expires_at, used_by FROM invites ORDER BY created_at DESC, rowid DESC`)
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: list invites: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: list invites: %v", err))
 	}
 	defer rows.Close()
 	now, out := fmtTime(r.now()), []InviteInfo{}
 	for rows.Next() {
 		var i InviteInfo
 		if err := rows.Scan(&i.Label, &i.CreatedAt, &i.ExpiresAt, &i.UsedBy); err != nil {
-			return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: list invites: %v", err))
+			return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: list invites: %v", err))
 		}
 		switch i.State = "valid"; {
 		case i.UsedBy != "":
@@ -403,7 +403,7 @@ func (r *Registry) ConsumeInvite(ctx context.Context, token, nodeID string) (str
 	now, h := fmtTime(r.now()), tokenHash(token)
 	res, err := r.db.ExecContext(ctx, `UPDATE invites SET used_by = ?, used_at = ? WHERE token_hash = ? AND used_by = '' AND expires_at > ?`, nodeID, now, h, now)
 	if err != nil {
-		return "", errs.New(errs.EInternal, fmt.Sprintf("registry: consume invite: %v", err))
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: consume invite: %v", err))
 	}
 	if c, _ := res.RowsAffected(); c == 1 {
 		return InviteValid, nil
@@ -413,7 +413,7 @@ func (r *Registry) ConsumeInvite(ctx context.Context, token, nodeID string) (str
 	case errors.Is(err, sql.ErrNoRows):
 		return InviteUnknown, nil
 	case err != nil:
-		return "", errs.New(errs.EInternal, fmt.Sprintf("registry: consume invite: %v", err))
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: consume invite: %v", err))
 	case usedBy != "":
 		return InviteUsed, nil
 	}
@@ -455,7 +455,7 @@ func (r *Registry) Active(ctx context.Context, key string) (bool, error) {
 	n, err := r.Get(ctx, key)
 	if err != nil {
 		var e *errs.Error
-		if errors.As(err, &e) && e.Code == errs.ENotFound {
+		if errors.As(err, &e) && e.Code == errs.E_NOT_FOUND {
 			return false, nil
 		}
 		return false, err
@@ -471,7 +471,7 @@ func (r *Registry) List(ctx context.Context) ([]Node, error) {
 func (r *Registry) many(ctx context.Context, q string, args ...any) ([]Node, error) {
 	rows, err := r.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: list nodes: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: list nodes: %v", err))
 	}
 	defer rows.Close()
 	var out []Node
@@ -483,7 +483,7 @@ func (r *Registry) many(ctx context.Context, q string, args ...any) ([]Node, err
 		out = append(out, n)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("registry: list nodes: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: list nodes: %v", err))
 	}
 	return out, nil
 }
@@ -501,10 +501,10 @@ func (r *Registry) Touch(ctx context.Context, nodeID string, at time.Time) error
 func (r *Registry) update(ctx context.Context, q string, args ...any) error {
 	res, err := r.db.ExecContext(ctx, q, args...)
 	if err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("registry: update node: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: update node: %v", err))
 	}
 	if c, _ := res.RowsAffected(); c == 0 {
-		return errs.New(errs.ENotFound, "registry: no such node")
+		return errs.New(errs.E_NOT_FOUND, "registry: no such node")
 	}
 	return nil
 }
@@ -512,7 +512,7 @@ func (r *Registry) update(ctx context.Context, q string, args ...any) error {
 func (r *Registry) one(ctx context.Context, q string, arg string) (Node, error) {
 	n, err := scan(r.db.QueryRowContext(ctx, q, arg))
 	if errors.Is(err, sql.ErrNoRows) {
-		return Node{}, errs.New(errs.ENotFound, "registry: no such node")
+		return Node{}, errs.New(errs.E_NOT_FOUND, "registry: no such node")
 	}
 	return n, err
 }
@@ -526,10 +526,10 @@ func scan(s scanner) (Node, error) {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Node{}, err
 		}
-		return Node{}, errs.New(errs.EInternal, fmt.Sprintf("registry: read node: %v", err))
+		return Node{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: read node: %v", err))
 	}
 	if err := json.Unmarshal([]byte(scopes), &n.Scopes); err != nil {
-		return Node{}, errs.New(errs.EInternal, fmt.Sprintf("registry: bad scopes %q", scopes))
+		return Node{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: bad scopes %q", scopes))
 	}
 	var err error
 	if n.AddedAt, err = parseTime(added); err != nil {
@@ -550,7 +550,7 @@ func parseTime(s string) (time.Time, error) {
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
-		return time.Time{}, errs.New(errs.EInternal, fmt.Sprintf("registry: bad timestamp %q", s))
+		return time.Time{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: bad timestamp %q", s))
 	}
 	return t, nil
 }

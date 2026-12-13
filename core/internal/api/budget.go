@@ -1,6 +1,6 @@
 package api
 
-// T041 budget API (specs/005-m1-agent-works-unattended/plan.md decision 6; story E20-S05):
+// Budget API (story E20-S05):
 // budget.status (admin; an agent only for itself) and budget.set (admin).
 
 import (
@@ -19,7 +19,7 @@ type BudgetStatusParams struct {
 
 func (s *Server) handleBudgetStatus(ctx context.Context, principal, method string, raw json.RawMessage) (any, int, *errs.Error) {
 	if s.Budget == nil {
-		return nil, rpcCodeServerError, errs.New(errs.EUnavailable, "budget is not available")
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "budget is not available")
 	}
 	var p BudgetStatusParams
 	if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
@@ -27,20 +27,20 @@ func (s *Server) handleBudgetStatus(ctx context.Context, principal, method strin
 	}
 	if self, isAgent := strings.CutPrefix(principal, "agent:"); isAgent {
 		if p.AgentID != "" && budget.AgentID(p.AgentID) != self {
-			return nil, rpcCodeServerError, errs.New(errs.EForbidden, "an agent may read only its own budget")
+			return nil, rpcCodeServerError, errs.New(errs.E_FORBIDDEN, "an agent may read only its own budget")
 		}
 		p.AgentID = self
 	}
 	st, err := s.Budget.Status(ctx, p.AgentID)
 	if err != nil {
-		return nil, rpcCodeServerError, errs.New(errs.EInternal, err.Error())
+		return nil, rpcCodeServerError, errs.New(errs.E_INTERNAL, err.Error())
 	}
 	return st, 0, nil
 }
 
 func (s *Server) handleBudgetSet(ctx context.Context, _, method string, raw json.RawMessage) (any, int, *errs.Error) {
 	if s.Budget == nil {
-		return nil, rpcCodeServerError, errs.New(errs.EUnavailable, "budget is not available")
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "budget is not available")
 	}
 	var p budget.SetParams
 	if e := decodeParams(method, raw, &p, paramsStrict); e != nil {
@@ -49,12 +49,12 @@ func (s *Server) handleBudgetSet(ctx context.Context, _, method string, raw json
 	st, err := s.Budget.Set(ctx, p)
 	if err != nil {
 		if e, ok := err.(*errs.Error); ok {
-			if e.Code == errs.EBadRequest {
+			if e.Code == errs.E_BAD_REQUEST {
 				return nil, rpcCodeInvalidParams, e
 			}
 			return nil, rpcCodeServerError, e
 		}
-		return nil, rpcCodeServerError, errs.New(errs.EInternal, err.Error())
+		return nil, rpcCodeServerError, errs.New(errs.E_INTERNAL, err.Error())
 	}
 	return st, 0, nil
 }

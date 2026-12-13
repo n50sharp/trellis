@@ -1,6 +1,6 @@
 // Tests for trellisd doctor aux, config, and warning-group checks
 // (docs/spec/01-prd.md E05-S05, docs/spec/03-architecture.md section 3.3,
-// docs/spec/05-design.md section 8, v1.1.1 D9 V5).
+// docs/spec/05-design.md section 8).
 package main
 
 import (

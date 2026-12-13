@@ -1,4 +1,4 @@
-// R35/R36 (CHANGELOG): the front door serves https with the node's real MagicDNS certificate.
+// The front door serves https with the node's real MagicDNS certificate.
 // CertSource is an optional capability of a Node: tsnet gets it from LocalClient.GetCertificate, the fake from a
 // self-signed test certificate, so the front door TLS code is tested without a tailnet.
 package tailnet

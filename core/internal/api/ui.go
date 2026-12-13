@@ -1,4 +1,4 @@
-// Sprint 15 core methods term.run and fleet.invites (spec 015, specs/015-ui-flow/tasks.md Contracts):
+// Core methods term.run and fleet.invites (specs/015-ui-flow/tasks.md Contracts):
 // one call each into their package.
 package api
 

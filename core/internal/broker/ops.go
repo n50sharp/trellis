@@ -37,7 +37,7 @@ const (
 )
 
 // Ops lists every helper-executed op in a stable order. ApprovalOnlyOps are escalated and decided like
-// them but never run: no helper command exists for them (spec 008 decision 8).
+// them but never run: no helper command exists for them.
 var (
 	Ops             = []Op{OpFSWriteOutside, OpServiceRestart, OpPkgInstall, OpExecRaw}
 	ApprovalOnlyOps = []Op{OpAppAct}
@@ -97,7 +97,7 @@ var (
 )
 
 func bad(format string, a ...any) error {
-	return errs.New(errs.EBadRequest, "broker: "+fmt.Sprintf(format, a...))
+	return errs.New(errs.E_BAD_REQUEST, "broker: "+fmt.Sprintf(format, a...))
 }
 
 func hasCtl(s string) bool {

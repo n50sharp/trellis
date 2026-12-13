@@ -1,6 +1,6 @@
 package fleetd
 
-// v1.2.0 M3 (R206): fleet.subscribe must not pin memory for a client that stopped reading: at most 64
+// fleet.subscribe must not pin memory for a client that stopped reading: at most 64
 // subscribers, out channel 64 deep.
 
 import (

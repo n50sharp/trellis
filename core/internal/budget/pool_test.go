@@ -1,6 +1,6 @@
 package budget
 
-// K3 (v1.1.0 core patch, docs/80 section 4): a failing model key rests by the kind of limit, not a flat
+// A failing model key rests by the kind of limit, not a flat
 // minute. Table tests for the classifier and the pool's bare-429 ladder.
 
 import (

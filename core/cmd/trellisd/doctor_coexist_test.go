@@ -1,4 +1,4 @@
-// Spec 013 T177: the coexist doctor check, driven through run(["doctor", ...]).
+// The coexist doctor check, driven through run(["doctor", ...]).
 package main
 
 import (

@@ -1,6 +1,6 @@
 package fleetd
 
-// Minion join client (card T082): specs/007-m2-join-and-trust/spec.md design decisions 2, 5 and 9,
+// Minion join client: specs/007-m2-join-and-trust/spec.md design decisions 2, 5 and 9,
 // scenarios 1, 3 and 7. POST /v1/join signed by the node key (join.Sign); approve stores the node id,
 // scopes and credential; quarantine waits on GET /v1/node with no NATS; deny and sys.revoke stop the
 // session loop until restart (revoke: until the state is wiped).
@@ -31,7 +31,7 @@ import (
 	"trellis.dev/core/internal/tailnet"
 )
 
-// minionExt is the sprint-7 minion state.
+// minionExt is the minion join state.
 type minionExt struct {
 	st      atomic.Pointer[[2]string] // {StateQuarantined|StateDenied|StateRevoked or "", reason}
 	key     atomic.Pointer[ed25519.PrivateKey]
@@ -113,7 +113,7 @@ func (r *Runtime) joinIfNeeded(ctx context.Context, peer tailnet.Peer) (string, 
 	switch resp.Outcome {
 	case join.Approve:
 		if !natsx.ValidNodeID(resp.NodeID) {
-			return "", errs.New(errs.EBadRequest, "fleetd: join approve without a node id")
+			return "", errs.New(errs.E_BAD_REQUEST, "fleetd: join approve without a node id")
 		}
 		_ = os.Remove(r.fpath(inviteFile))
 		_ = cred.CommitKey(r.cfg.StateDir)
@@ -185,7 +185,7 @@ func (r *Runtime) postJSON(ctx context.Context, p tailnet.Peer, path string, bod
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusForbidden {
-		return errs.New(errs.EUnavailable, "fleetd: POST "+path+": "+resp.Status)
+		return errs.New(errs.E_UNAVAILABLE, "fleetd: POST "+path+": "+resp.Status)
 	}
 	return json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 64<<10)).Decode(out)
 }

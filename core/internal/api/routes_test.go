@@ -1,4 +1,4 @@
-// Golden route list (v1.2.0 N4): every core.v1 method with its permissions (docs/spec/05-design.md
+// Golden route list: every core.v1 method with its permissions (docs/spec/05-design.md
 // section 2.2), the answer it gives to absent, null, empty and unknown-field params, and the error for an
 // unknown method. Written against the four-layer dispatch and kept unchanged when the route table replaced it.
 package api

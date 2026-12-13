@@ -1,7 +1,7 @@
 package main
 
-// R33 card 2 (docs/spec/notes/r33-user-level-services.md): the agent isolation mode is chosen once at serve start.
-// serve_proc.go (not part of this card) feeds the result into accounts.Config.SameUser, supervisor.WithSameUser and
+// The agent isolation mode is chosen once at serve start (docs/spec/notes/r33-user-level-services.md).
+// serve_proc.go feeds the result into accounts.Config.SameUser, supervisor.WithSameUser and
 // proc.Service.SameUser, and calls Manager.RecordMode so the ledger holds the choice.
 
 import (

@@ -1,4 +1,4 @@
-// v1.2.0 M0a (R206): the 'mem' line trellisd writes at start and every 5 minutes.
+// The 'mem' line trellisd writes at start and every 5 minutes.
 package main
 
 import (

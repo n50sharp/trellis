@@ -17,7 +17,7 @@ import (
 	"trellis.dev/core/internal/vault"
 )
 
-// R30 regression test: both the overlord front-door path (fleetd.SetupProvider) and the minion core RPC
+// Regression test: both the overlord front-door path (fleetd.SetupProvider) and the minion core RPC
 // (provider.setup) store/rotate a new key in the node vault so the live egress.Handler uses it immediately
 // for the next model call and live model list refresh with no restart, while an empty key keeps the old
 // key (including legacy "<provider>" secrets). Keys never appear in any response.

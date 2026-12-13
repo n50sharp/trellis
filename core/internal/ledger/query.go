@@ -710,7 +710,7 @@ type IndexedRead struct {
 }
 
 // ReadIndexed returns up to limit events with seq >= fromSeq that match f, found through the
-// sidecar filter index instead of scanning every row (R82 finding 9, docs/v0111-plan.md).
+// sidecar filter index instead of scanning every row (docs/v0111-plan.md).
 // f uses the same fields as Query (Types, AgentIDs, SessionID, ...). Unlike Query it never
 // rebuilds or catches up the index: ok is false when there is no index, when its head is not
 // the ledger head, or when f has no equality field to look up, and the caller then scans

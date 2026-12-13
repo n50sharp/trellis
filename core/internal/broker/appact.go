@@ -16,12 +16,12 @@ import (
 const (
 	OpAppAct Op = "app.act"
 	// appActTTL is how long an app.act request stays open. It equals the machine's approval hold (pane controller
-	// APPROVAL_HOLD_MS, 15 min), so an Approve on the overlord page is still accepted for as long as the action waits (D42).
+	// APPROVAL_HOLD_MS, 15 min), so an Approve on the overlord page is still accepted for as long as the action waits.
 	appActTTL           = 15 * time.Minute
 	MaxAppActLabelChars = 120
 )
 
-// AppActArgs are the arguments of app.act (spec 008 decision 8).
+// AppActArgs are the arguments of app.act.
 type AppActArgs struct {
 	PaneID string `json:"pane_id"`
 	Step   int    `json:"step"`
@@ -69,7 +69,7 @@ func ParseAppActArgs(raw json.RawMessage) (AppActArgs, error) {
 // Consume atomically consumes an approved, unexpired app.act escalation once, bound to digest.
 func (s *Service) Consume(ctx context.Context, principal, escalationID, digest string) (Ticket, error) {
 	if principal != "aux" {
-		return Ticket{}, errs.New(errs.EForbidden, "broker: only aux may consume escalations")
+		return Ticket{}, errs.New(errs.E_FORBIDDEN, "broker: only aux may consume escalations")
 	}
 	if escalationID == "" || digest == "" {
 		return Ticket{}, bad("escalation_id and digest are required")
@@ -80,7 +80,7 @@ func (s *Service) Consume(ctx context.Context, principal, escalationID, digest s
 	err := s.store.update(func(m map[string]*Request) error {
 		r, ok := m[escalationID]
 		if !ok {
-			return errs.New(errs.ENotFound, "broker: no request "+escalationID)
+			return errs.New(errs.E_NOT_FOUND, "broker: no request "+escalationID)
 		}
 		out = *r
 		if r.Op != OpAppAct {
@@ -123,7 +123,7 @@ func (s *Service) Consume(ctx context.Context, principal, escalationID, digest s
 				return Ticket{}, unavailable(rerr)
 			}
 		}
-		return Ticket{}, errs.New(errs.EExpired, "broker: request "+escalationID+" expired")
+		return Ticket{}, errs.New(errs.E_EXPIRED, "broker: request "+escalationID+" expired")
 	}
 	if conflictMsg != "" {
 		if _, rerr := s.cfg.Recorder.Escalation(ctx, s.metaFor(out, principal), audit.Escalation{
@@ -131,7 +131,7 @@ func (s *Service) Consume(ctx context.Context, principal, escalationID, digest s
 		}); rerr != nil {
 			return Ticket{}, unavailable(rerr)
 		}
-		return Ticket{}, errs.New(errs.EConflict, "broker: "+conflictMsg)
+		return Ticket{}, errs.New(errs.E_CONFLICT, "broker: "+conflictMsg)
 	}
 	if err := s.recordEscalation(ctx, s.metaFor(out, principal), out); err != nil {
 		return Ticket{}, unavailable(err)

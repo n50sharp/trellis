@@ -1,4 +1,4 @@
-// Overlord front door /setup/claim and /ops/setup (specs/010-ops-setup/tasks.md "HTTP shapes", design decision 2; T123).
+// Overlord front door /setup/claim and /ops/setup (specs/010-ops-setup/tasks.md "HTTP shapes", design decision 2).
 package fleetd
 
 import (
@@ -45,11 +45,11 @@ var setupClaimMu sync.Mutex
 // MintSetupClaim generates a 32-byte one-time claim token and stores its SHA-256 hash in <stateDir>/setup-claim.
 func MintSetupClaim(stateDir string, ttl time.Duration) (string, time.Time, error) {
 	if strings.TrimSpace(stateDir) == "" || ttl <= 0 {
-		return "", time.Time{}, errs.New(errs.EBadRequest, "setup: state dir and positive ttl are required")
+		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, "setup: state dir and positive ttl are required")
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", time.Time{}, errs.New(errs.EInternal, "setup: crypto/rand failed")
+		return "", time.Time{}, errs.New(errs.E_INTERNAL, "setup: crypto/rand failed")
 	}
 	tok, exp := base64.RawURLEncoding.EncodeToString(b), time.Now().UTC().Add(ttl)
 	raw, _ := json.Marshal(setupClaimRecord{TokenHash: tokenHashHex(tok), ExpiresAt: exp.Format(time.RFC3339Nano)})
@@ -89,7 +89,7 @@ func (r *Runtime) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ops/setup/approve/{node_id}", r.handleSetupApprove)
 	mux.HandleFunc("POST /ops/setup/provider", r.handleSetupProvider)
 	mux.HandleFunc("GET /ops/setup/provider", r.handleSetupProviderGet)
-	r.nousRoutes(mux) // frontdoor_nous.go (v1.1.0 N1b): POST start, GET status, POST signout under /ops/setup/nous/
+	r.nousRoutes(mux) // frontdoor_nous.go: POST start, GET status, POST signout under /ops/setup/nous/
 }
 
 func (r *Runtime) handleSetupClaim(w http.ResponseWriter, q *http.Request) {
@@ -97,13 +97,13 @@ func (r *Runtime) handleSetupClaim(w http.ResponseWriter, q *http.Request) {
 	ln, lok := r.node.(LoginWhoIs)
 	if st.mux == nil || !lok || !r.canvasOwnHost(q.Host) {
 		st.denied.Add(1)
-		canvasErr(w, errs.New(errs.EForbidden, "setup: not configured"))
+		canvasErr(w, errs.New(errs.E_FORBIDDEN, "setup: not configured"))
 		return
 	}
 	p, login, err := ln.WhoIsLogin(q.Context(), q.RemoteAddr)
 	if err != nil || len(p.Tags) > 0 || strings.TrimSpace(login) == "" {
 		st.denied.Add(1)
-		canvasErr(w, errs.New(errs.EForbidden, "setup: untagged tailnet device required"))
+		canvasErr(w, errs.New(errs.E_FORBIDDEN, "setup: untagged tailnet device required"))
 		return
 	}
 	tok := q.URL.Query().Get("t")
@@ -111,7 +111,7 @@ func (r *Runtime) handleSetupClaim(w http.ResponseWriter, q *http.Request) {
 	defer setupClaimMu.Unlock()
 	if tok == "" || r.cfg.StateDir == "" {
 		st.denied.Add(1)
-		canvasErr(w, errs.New(errs.EForbidden, "setup: invalid claim token"))
+		canvasErr(w, errs.New(errs.E_FORBIDDEN, "setup: invalid claim token"))
 		return
 	}
 	if err := consumeSetupClaim(r.cfg.StateDir, tok); err != nil {
@@ -150,7 +150,7 @@ func (r *Runtime) handleSetupAuthKey(w http.ResponseWriter, q *http.Request) {
 	}
 	key := strings.TrimSpace(in.AuthKey)
 	if key == "" {
-		canvasErr(w, errs.New(errs.EBadRequest, "setup: authkey is required"))
+		canvasErr(w, errs.New(errs.E_BAD_REQUEST, "setup: authkey is required"))
 		return
 	}
 	akPath := PendingAuthKeyPath(r.canvas().ConfigPath)
@@ -161,7 +161,7 @@ func (r *Runtime) handleSetupAuthKey(w http.ResponseWriter, q *http.Request) {
 	f, err := os.OpenFile(akPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if os.IsExist(err) {
-			err = errs.New(errs.EConflict, "setup: authkey already present")
+			err = errs.New(errs.E_CONFLICT, "setup: authkey already present")
 		}
 		canvasErr(w, err)
 		return
@@ -206,7 +206,7 @@ func (r *Runtime) handleSetupApprove(w http.ResponseWriter, q *http.Request) {
 	}
 	id := strings.TrimSpace(q.PathValue("node_id"))
 	if id == "" {
-		canvasErr(w, errs.New(errs.EBadRequest, "setup: node_id is required"))
+		canvasErr(w, errs.New(errs.E_BAD_REQUEST, "setup: node_id is required"))
 		return
 	}
 	if err := r.Approve(q.Context(), id, "human:"+login); err != nil {
@@ -220,22 +220,22 @@ func consumeSetupClaim(stateDir, tok string) error {
 	path := filepath.Join(stateDir, setupClaimFile)
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return errs.New(errs.EForbidden, "setup: invalid or used claim token")
+		return errs.New(errs.E_FORBIDDEN, "setup: invalid or used claim token")
 	}
 	var rec setupClaimRecord
 	if err := json.Unmarshal(raw, &rec); err != nil {
-		return errs.New(errs.EForbidden, "setup: invalid claim token")
+		return errs.New(errs.E_FORBIDDEN, "setup: invalid claim token")
 	}
 	exp, err := time.Parse(time.RFC3339Nano, rec.ExpiresAt)
 	if err != nil || !time.Now().UTC().Before(exp) {
-		return errs.New(errs.EForbidden, "setup: claim token expired")
+		return errs.New(errs.E_FORBIDDEN, "setup: claim token expired")
 	}
 	got := tokenHashHex(tok)
 	if len(got) != len(rec.TokenHash) || subtle.ConstantTimeCompare([]byte(got), []byte(rec.TokenHash)) != 1 {
-		return errs.New(errs.EForbidden, "setup: invalid claim token")
+		return errs.New(errs.E_FORBIDDEN, "setup: invalid claim token")
 	}
 	if err := os.Remove(path); err != nil {
-		return errs.New(errs.EForbidden, "setup: claim token already used")
+		return errs.New(errs.E_FORBIDDEN, "setup: claim token already used")
 	}
 	return nil
 }
@@ -247,7 +247,7 @@ func tokenHashHex(tok string) string {
 
 func writeOwnerLogin(cfgPath, login string) error {
 	if strings.TrimSpace(cfgPath) == "" {
-		return errs.New(errs.EConflict, "setup: core config path is not set")
+		return errs.New(errs.E_CONFLICT, "setup: core config path is not set")
 	}
 	data, err := os.ReadFile(cfgPath)
 	if err != nil && !os.IsNotExist(err) {

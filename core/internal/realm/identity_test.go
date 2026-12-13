@@ -99,7 +99,7 @@ func TestCreateOnceConcurrent(t *testing.T) {
 }
 
 func TestLoadIdentityMissing(t *testing.T) {
-	if _, err := LoadIdentity(t.TempDir()); errCode(err) != errs.ENotFound {
+	if _, err := LoadIdentity(t.TempDir()); errCode(err) != errs.E_NOT_FOUND {
 		t.Fatalf("LoadIdentity on empty state: %v", err)
 	}
 }

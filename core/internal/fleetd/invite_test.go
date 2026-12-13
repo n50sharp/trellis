@@ -112,16 +112,16 @@ func TestBuildInstallLineValidation(t *testing.T) {
 	defer reg.Close()
 	st := RealmStatus{Host: "trellis-overlord-o", NodeKey: "nk-ov", RealmID: "realm-1", RealmPub: "pub-1", Epoch: 1}
 
-	if _, _, err := BuildInstallLine(InviteInput{OS: "darwin", GetDir: getDir, Realm: st, AuthKeyFile: akFile, TTL: time.Hour, Registry: reg}); codeOf(err) != errs.EBadRequest {
+	if _, _, err := BuildInstallLine(InviteInput{OS: "darwin", GetDir: getDir, Realm: st, AuthKeyFile: akFile, TTL: time.Hour, Registry: reg}); codeOf(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("bad os err = %v", err)
 	}
-	if _, _, err := BuildInstallLine(InviteInput{OS: "linux", GetDir: getDir, Realm: st, AuthKeyFile: akFile, TTL: 0, Registry: reg}); codeOf(err) != errs.EBadRequest {
+	if _, _, err := BuildInstallLine(InviteInput{OS: "linux", GetDir: getDir, Realm: st, AuthKeyFile: akFile, TTL: 0, Registry: reg}); codeOf(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("zero ttl err = %v", err)
 	}
 	if runtime.GOOS != "windows" {
 		badAK := filepath.Join(t.TempDir(), "bad.authkey")
 		_ = os.WriteFile(badAK, []byte("tskey-bad\n"), 0o644)
-		if _, _, err := BuildInstallLine(InviteInput{OS: "linux", GetDir: getDir, Realm: st, AuthKeyFile: badAK, TTL: time.Hour, Registry: reg}); codeOf(err) != errs.EForbidden {
+		if _, _, err := BuildInstallLine(InviteInput{OS: "linux", GetDir: getDir, Realm: st, AuthKeyFile: badAK, TTL: time.Hour, Registry: reg}); codeOf(err) != errs.E_FORBIDDEN {
 			t.Fatalf("bad perm err = %v", err)
 		}
 	}

@@ -111,7 +111,7 @@ func TTL(ttlS int) (time.Duration, error) {
 	case ttlS == 0:
 		return DefaultTTL, nil
 	case ttlS < 0 || time.Duration(ttlS)*time.Second > MaxTTL:
-		return 0, errs.New(errs.EBadRequest, "broker: ttl_s must be between 1 and 86400")
+		return 0, errs.New(errs.E_BAD_REQUEST, "broker: ttl_s must be between 1 and 86400")
 	}
 	return time.Duration(ttlS) * time.Second, nil
 }
@@ -158,7 +158,7 @@ func (s *Store) Park(r Request) error {
 	r.State = StatePending
 	return s.update(func(m map[string]*Request) error {
 		if _, dup := m[r.ID]; dup {
-			return errs.New(errs.EConflict, "broker: request "+r.ID+" exists")
+			return errs.New(errs.E_CONFLICT, "broker: request "+r.ID+" exists")
 		}
 		c := r
 		m[r.ID] = &c
@@ -205,9 +205,9 @@ func (s *Store) Decide(id string, approve bool, approver, reason string, now tim
 		r, ok := m[id]
 		switch {
 		case !ok:
-			return errs.New(errs.ENotFound, "broker: no request "+id)
+			return errs.New(errs.E_NOT_FOUND, "broker: no request "+id)
 		case r.State != StatePending:
-			return errs.New(errs.EConflict, "broker: request "+id+" is already "+r.State)
+			return errs.New(errs.E_CONFLICT, "broker: request "+id+" is already "+r.State)
 		}
 		t := now
 		r.DecidedAt = &t
@@ -229,7 +229,7 @@ func (s *Store) Decide(id string, approve bool, approver, reason string, now tim
 		return Request{}, err
 	}
 	if expired {
-		return out, errs.New(errs.EExpired, "broker: request "+id+" expired at "+out.Expires.UTC().Format(time.RFC3339))
+		return out, errs.New(errs.E_EXPIRED, "broker: request "+id+" expired at "+out.Expires.UTC().Format(time.RFC3339))
 	}
 	return out, nil
 }
@@ -263,10 +263,10 @@ func (s *Store) Finish(id, state, grantID string, res *Result, now time.Time) (R
 	err := s.update(func(m map[string]*Request) error {
 		r, ok := m[id]
 		if !ok {
-			return errs.New(errs.ENotFound, "broker: no request "+id)
+			return errs.New(errs.E_NOT_FOUND, "broker: no request "+id)
 		}
 		if Terminal(r.State) {
-			return errs.New(errs.EConflict, "broker: request "+id+" is already "+r.State)
+			return errs.New(errs.E_CONFLICT, "broker: request "+id+" is already "+r.State)
 		}
 		t := now
 		r.State, r.GrantID, r.Result, r.DecidedAt = state, grantID, res, &t
@@ -276,4 +276,4 @@ func (s *Store) Finish(id, state, grantID string, res *Result, now time.Time) (R
 	return out, err
 }
 
-var errNoChange = errs.New(errs.EInternal, "broker: no change")
+var errNoChange = errs.New(errs.E_INTERNAL, "broker: no change")

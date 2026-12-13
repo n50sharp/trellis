@@ -121,8 +121,8 @@ func TestDPAPIRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := mgr.Credential("coder"); err == nil || !strings.Contains(err.Error(), errs.ENotFound) {
-		t.Fatalf("Credential(missing) = %v, want %s", err, errs.ENotFound)
+	if _, err := mgr.Credential("coder"); err == nil || !strings.Contains(err.Error(), errs.E_NOT_FOUND) {
+		t.Fatalf("Credential(missing) = %v, want %s", err, errs.E_NOT_FOUND)
 	}
 }
 

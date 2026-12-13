@@ -1,4 +1,4 @@
-// Spec 013 (T179): the active bundle directory (<state>/policy/current names the version).
+// The active bundle directory (<state>/policy/current names the version).
 package policy
 
 import (

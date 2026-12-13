@@ -36,7 +36,7 @@ func (m *osServiceManager) Restart(ctx context.Context, target RestartTarget) er
 	}
 }
 
-// systemctlArgs adds --user for an R33 user-level install (systemd --user units).
+// systemctlArgs adds --user for a user-level install (systemd --user units).
 func (m *osServiceManager) systemctlArgs(args ...string) []string {
 	if m.cfg.UserUnits {
 		return append([]string{"--user"}, args...)

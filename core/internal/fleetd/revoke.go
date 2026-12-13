@@ -1,6 +1,6 @@
 package fleetd
 
-// Overlord console acts on the running core (T081): revoke, the 15 s sweep, approve, scopes.
+// Overlord console acts on the running core: revoke, the 15 s sweep, approve, scopes.
 // specs/007-m2-join-and-trust design decisions 6, 7 and 9, scenarios 3, 4, 5 and 7.
 
 import (
@@ -23,7 +23,7 @@ var sweepEvery = 15 * time.Second
 
 func (r *Runtime) consoleRow(ctx context.Context, id string) (registry.Node, error) {
 	if r.reg == nil || r.Link() == nil {
-		return registry.Node{}, errs.New(errs.EConflict, "fleetd: node commands run on a running overlord")
+		return registry.Node{}, errs.New(errs.E_CONFLICT, "fleetd: node commands run on a running overlord")
 	}
 	return r.reg.GetByID(ctx, id)
 }
@@ -76,7 +76,7 @@ func (r *Runtime) Approve(ctx context.Context, id, by string) error {
 		return err
 	}
 	if n.State != registry.StateQuarantined && n.State != registry.StatePending {
-		return errs.New(errs.EConflict, "fleetd: node "+id+" is "+n.State+", not quarantined")
+		return errs.New(errs.E_CONFLICT, "fleetd: node "+id+" is "+n.State+", not quarantined")
 	}
 	if err := r.reg.SetState(ctx, id, registry.StateActive, "approved by "+by); err != nil {
 		return err
@@ -112,7 +112,7 @@ func (r *Runtime) checkScope(to, scope string) error {
 		return err
 	}
 	if !slices.Contains(n.Scopes, scope) { // a broadcast (no node) of a scoped kind is refused too
-		return errs.New(errs.EForbidden, "fleetd: node "+to+" lacks scope "+scope)
+		return errs.New(errs.E_FORBIDDEN, "fleetd: node "+to+" lacks scope "+scope)
 	}
 	return nil
 }

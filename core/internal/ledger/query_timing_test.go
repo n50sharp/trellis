@@ -1,4 +1,4 @@
-// Timing test for 100,000 synthetic ledger records filtered by type and actor (T042, E22-S02).
+// Timing test for 100,000 synthetic ledger records filtered by type and actor (E22-S02).
 package ledger_test
 
 import (

@@ -471,7 +471,7 @@ type SetParams struct {
 // limit above the spend clears a stop at once).
 func (b *Budget) Set(ctx context.Context, p SetParams) (Status, error) {
 	if p.LimitUSD < 0 || math.IsNaN(p.LimitUSD) || math.IsInf(p.LimitUSD, 0) {
-		return Status{}, errs.New(errs.EBadRequest, "limit_usd must be a non-negative number")
+		return Status{}, errs.New(errs.E_BAD_REQUEST, "limit_usd must be a non-negative number")
 	}
 	agent := AgentID(p.AgentID)
 	b.mu.Lock()
@@ -491,11 +491,11 @@ func (b *Budget) Set(ctx context.Context, p SetParams) (Status, error) {
 		next.NodeMonthlyUSD = &v
 	default:
 		b.mu.Unlock()
-		return Status{}, errs.New(errs.EBadRequest, `period must be "day" (optionally with agent_id) or "month" (node, no agent_id)`)
+		return Status{}, errs.New(errs.E_BAD_REQUEST, `period must be "day" (optionally with agent_id) or "month" (node, no agent_id)`)
 	}
 	if err := b.persist(next); err != nil {
 		b.mu.Unlock()
-		return Status{}, errs.New(errs.EInternal, err.Error())
+		return Status{}, errs.New(errs.E_INTERNAL, err.Error())
 	}
 	b.overrides = next
 	b.mu.Unlock()

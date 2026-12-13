@@ -1,4 +1,4 @@
-// Spec 013 T179 (docs/spec/03-architecture.md 6.8, E10-S03/S04): the minion side of policy.bundle. It fetches the
+// The minion side of policy.bundle (docs/spec/03-architecture.md 6.8, E10-S03/S04). It fetches the
 // bundle object, verifies the realm signature and that the version is newer, compiles, swaps, stores and acks
 // with policy_applied (applied, or refused with the error).
 package fleetd

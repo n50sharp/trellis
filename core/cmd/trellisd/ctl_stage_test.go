@@ -14,7 +14,7 @@ import (
 	"trellis.dev/core/internal/release"
 )
 
-// T178: `trellisd ctl stage <tar> <sig> --activate` through run() on a temp release root with a test key.
+// `trellisd ctl stage <tar> <sig> --activate` through run() on a temp release root with a test key.
 func TestCtlStageStagesAndActivates(t *testing.T) {
 	origAdmin := currentIsAdmin
 	currentIsAdmin = func() bool { return true }

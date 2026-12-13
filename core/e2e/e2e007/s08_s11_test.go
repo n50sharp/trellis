@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Privileged scenarios S08 to S11 of e2e007 (specs/007-m2-join-and-trust/spec.md):
+// Privileged scenarios S08 to S11 of e2e007:
 //   - TestS08_LargeObject: 64 MiB blob both ways in 128 KiB chunks, mid-transfer overlord kill/restart, admin obj.done bad_hash
 //   - TestS09_OrphanMode: lease_s=10 (20 s orphan window), workspace work, escalation parked, outbox queueing & in-order drain, single degraded/recovered
 //   - TestS10_NoPolicyBundle: start without --policy and with broken bundle, policy.status source=="none", degraded {what: policy}, workspace permit + net/secret/escalate/hardline forbid
@@ -124,7 +124,7 @@ func TestS08_LargeObject(t *testing.T) {
 		t.Fatalf("overlord ref=%s, want %s", gotRef, expectedRef)
 	}
 
-	// obj.ready is delivered to fleet.subscribe (spec 007 scenario 8), not written to the ledger.
+	// obj.ready is delivered to fleet.subscribe, not written to the ledger.
 	ready := time.After(120 * time.Second)
 waitReady:
 	for {

@@ -1,4 +1,4 @@
-// Overlord front door /ops/stop (specs/010-ops-setup/tasks.md "HTTP shapes", design decision 3, card T122).
+// Overlord front door /ops/stop (specs/010-ops-setup/tasks.md "HTTP shapes", design decision 3).
 package fleetd
 
 import (
@@ -26,7 +26,7 @@ func (r *Runtime) stopRoutes(mux *http.ServeMux) {
 			KillInflight *bool `json:"kill_inflight"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, q.Body, 4<<10)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-			canvasErr(w, errs.New(errs.EBadRequest, "stop: bad JSON body"))
+			canvasErr(w, errs.New(errs.E_BAD_REQUEST, "stop: bad JSON body"))
 			return
 		}
 		killInflight := true

@@ -146,35 +146,35 @@ func TestRunnerRefusesChangedAction(t *testing.T) {
 		{"fs content", OpFSWriteOutside, FSWriteArgs{Path: target, Content: "hi"}, func(a Action) Action {
 			a.Args = rawJSON(FSWriteArgs{Path: target, Content: "pwned"})
 			return a
-		}, errs.EForbidden},
+		}, errs.E_FORBIDDEN},
 		{"fs path", OpFSWriteOutside, FSWriteArgs{Path: target, Content: "hi"}, func(a Action) Action {
 			a.Args = rawJSON(FSWriteArgs{Path: filepath.Join(dir, "other"), Content: "hi"})
 			return a
-		}, errs.EForbidden},
+		}, errs.E_FORBIDDEN},
 		{"service name", OpServiceRestart, ServiceRestartArgs{Name: "nginx"}, func(a Action) Action {
 			a.Args = rawJSON(ServiceRestartArgs{Name: "sshd"})
 			return a
-		}, errs.EForbidden},
+		}, errs.E_FORBIDDEN},
 		{"pkg version", OpPkgInstall, PkgInstallArgs{Name: "jq"}, func(a Action) Action {
 			a.Args = rawJSON(PkgInstallArgs{Name: "jq", Version: "1.0"})
 			return a
-		}, errs.EForbidden},
+		}, errs.E_FORBIDDEN},
 		{"exec argv", OpExecRaw, ExecRawArgs{Argv: []string{exe, fakeCmdArg, "a"}}, func(a Action) Action {
 			a.Args = rawJSON(ExecRawArgs{Argv: []string{exe, fakeCmdArg, "b"}})
 			return a
-		}, errs.EForbidden},
+		}, errs.E_FORBIDDEN},
 		{"exec cwd", OpExecRaw, ExecRawArgs{Argv: []string{exe, fakeCmdArg}}, func(a Action) Action {
 			a.Cwd = dir
 			return a
-		}, errs.EForbidden},
+		}, errs.E_FORBIDDEN},
 		{"claimed binary", OpServiceRestart, ServiceRestartArgs{Name: "nginx"}, func(a Action) Action {
 			a.Binary = filepath.Join(dir, "systemctl")
 			return a
-		}, errs.EConflict},
+		}, errs.E_CONFLICT},
 		{"claimed hash", OpServiceRestart, ServiceRestartArgs{Name: "nginx"}, func(a Action) Action {
 			a.BinarySHA256 = "sha256:00"
 			return a
-		}, errs.EConflict},
+		}, errs.E_CONFLICT},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -214,7 +214,7 @@ func TestRunnerRefusesReplacedBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := e.runner.Run(ctx(), g, a)
-	wantCode(t, err, errs.EConflict)
+	wantCode(t, err, errs.E_CONFLICT)
 }
 
 func TestRunnerGrantChecks(t *testing.T) {
@@ -226,7 +226,7 @@ func TestRunnerGrantChecks(t *testing.T) {
 	g := e.grant(t, a, time.Minute)
 	e.clk.Add(2 * time.Minute)
 	_, err := e.runner.Run(ctx(), g, a)
-	wantCode(t, err, errs.EExpired)
+	wantCode(t, err, errs.E_EXPIRED)
 
 	// untrusted key
 	other, err := LoadOrCreateNodeKey(t.TempDir())
@@ -236,12 +236,12 @@ func TestRunnerGrantChecks(t *testing.T) {
 	g = e.grant(t, a, time.Minute)
 	forged, _ := other.Sign(g)
 	_, err = e.runner.Run(ctx(), forged, a)
-	wantCode(t, err, errs.EBadSignature)
+	wantCode(t, err, errs.E_BAD_SIGNATURE)
 
 	// other node
 	e.runner.NodeID = "n-other"
 	_, err = e.runner.Run(ctx(), g, a)
-	wantCode(t, err, errs.EForbidden)
+	wantCode(t, err, errs.E_FORBIDDEN)
 	e.runner.NodeID = "n-test"
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatal("a refused grant wrote the file")
@@ -265,11 +265,11 @@ func TestRunnerGrantChecks(t *testing.T) {
 		}
 	}
 	_, err = e.runner.Run(ctx(), g, a)
-	wantCode(t, err, errs.EConflict)
+	wantCode(t, err, errs.E_CONFLICT)
 
 	// no trust store configured
 	_, err = (&ExecRunner{}).Run(ctx(), g, a)
-	wantCode(t, err, errs.EUnavailable)
+	wantCode(t, err, errs.E_UNAVAILABLE)
 }
 
 func TestRunnerWriteOutsideRefusals(t *testing.T) {
@@ -282,11 +282,11 @@ func TestRunnerWriteOutsideRefusals(t *testing.T) {
 		return err
 	}
 	// inside the agent workspace: not an escalation
-	wantCode(t, run(filepath.Join(ws, "sub", "f")), errs.EForbidden)
-	wantCode(t, run(ws), errs.EForbidden)
+	wantCode(t, run(filepath.Join(ws, "sub", "f")), errs.E_FORBIDDEN)
+	wantCode(t, run(ws), errs.E_FORBIDDEN)
 	// a directory target
 	dir := t.TempDir()
-	wantCode(t, run(dir), errs.EForbidden)
+	wantCode(t, run(dir), errs.E_FORBIDDEN)
 	// a sibling with a shared prefix is fine
 	sib := ws + "-other"
 	if err := os.MkdirAll(sib, 0o700); err != nil {
@@ -303,12 +303,12 @@ func TestRunnerWriteOutsideRefusals(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	wantCode(t, run(link), errs.EForbidden)
+	wantCode(t, run(link), errs.E_FORBIDDEN)
 	linkDir := filepath.Join(t.TempDir(), "ldir")
 	if err := os.Symlink(filepath.Dir(real), linkDir); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, run(filepath.Join(linkDir, "secret")), errs.EForbidden)
+	wantCode(t, run(filepath.Join(linkDir, "secret")), errs.E_FORBIDDEN)
 	if b, _ := os.ReadFile(real); string(b) != "orig" {
 		t.Fatalf("symlink target overwritten: %q", b)
 	}
@@ -361,7 +361,7 @@ func TestRunnerTimeout(t *testing.T) {
 	a := e.action(t, OpExecRaw, ExecRawArgs{Argv: []string{testExe(t), fakeCmdArg, "sleep=1500ms"}}, "")
 	start := time.Now()
 	tr, err := e.runner.Run(ctx(), e.grant(t, a, time.Minute), a)
-	wantCode(t, err, errs.ETimeout)
+	wantCode(t, err, errs.E_TIMEOUT)
 	if tr.PID <= 0 || time.Since(start) > 1400*time.Millisecond {
 		t.Fatalf("timeout: %+v after %v", tr, time.Since(start))
 	}
@@ -371,7 +371,7 @@ func TestRunnerUnavailableOp(t *testing.T) {
 	e := newRunnerEnv(t, Commands{})
 	a := Action{Op: OpServiceRestart, Binary: "/usr/bin/systemctl", Args: rawJSON(ServiceRestartArgs{Name: "x"})}
 	_, err := e.runner.Run(ctx(), e.grant(t, a, time.Minute), a)
-	wantCode(t, err, errs.EUnavailable)
+	wantCode(t, err, errs.E_UNAVAILABLE)
 }
 
 // The runner's platform table and the broker's resolver agree, so digests computed on both sides match.

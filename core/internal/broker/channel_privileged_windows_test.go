@@ -57,7 +57,7 @@ func TestPrivilegedWindowsBrokerChannelPipeDACLAndSIDPlumbing(t *testing.T) {
 			return "admin", nil // non-agent SID -> escalate must be refused E_FORBIDDEN
 		}
 		if !pidValid.Load() || p.PID <= 0 {
-			return "", errs.New(errs.EUnauthenticated, "pid is not in active agent job")
+			return "", errs.New(errs.E_UNAUTHENTICATED, "pid is not in active agent job")
 		}
 		return "agent:coder", nil
 	})
@@ -107,8 +107,8 @@ func TestPrivilegedWindowsBrokerChannelPipeDACLAndSIDPlumbing(t *testing.T) {
 		"args":          map[string]string{"name": "jq"},
 		"justification": "after exit",
 		"wait_ms":       0,
-	}, nil); e == nil || e.Data.Code != errs.EUnauthenticated {
-		t.Fatalf("call 2 (pid invalid): got %+v, want %s", e, errs.EUnauthenticated)
+	}, nil); e == nil || e.Data.Code != errs.E_UNAUTHENTICATED {
+		t.Fatalf("call 2 (pid invalid): got %+v, want %s", e, errs.E_UNAUTHENTICATED)
 	}
 
 	// 3. Real LocalSystem SID (not fakeAgentSID) calling escalate -> refused E_FORBIDDEN.
@@ -119,8 +119,8 @@ func TestPrivilegedWindowsBrokerChannelPipeDACLAndSIDPlumbing(t *testing.T) {
 		"args":          map[string]string{"name": "jq"},
 		"justification": "system calling agent escalate",
 		"wait_ms":       0,
-	}, nil); e == nil || e.Data.Code != errs.EForbidden {
-		t.Fatalf("call 3 (real SY SID vs agent): got %+v, want %s", e, errs.EForbidden)
+	}, nil); e == nil || e.Data.Code != errs.E_FORBIDDEN {
+		t.Fatalf("call 3 (real SY SID vs agent): got %+v, want %s", e, errs.E_FORBIDDEN)
 	}
 
 	if got := calls.Load(); got != 3 {

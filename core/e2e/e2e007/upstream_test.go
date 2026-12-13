@@ -1,7 +1,7 @@
 //go:build e2e && privileged
 
 // Scripted fake model upstreams (anthropic-messages, openai-completions) and fake web server for e2e007.
-// Replicates the sprint 5/6 HTTP + SSE fake upstream harness so scenarios S12 and S13 run against
+// Replicates the e2e005/e2e006 HTTP + SSE fake upstream harness so scenarios S12 and S13 run against
 // real trellisd egress proxy, Vault secrets, Cedar policy, trellis-aux, and trellis-agent without network.
 package e2e007_test
 

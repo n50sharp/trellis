@@ -8,7 +8,7 @@ import (
 	"trellis.dev/core/internal/errs"
 )
 
-// Spec 013 entry test: each tail method is registered with its permissions and reaches its package
+// Each tail method is registered with its permissions and reaches its package
 // through the real server. Stays green once the stubs are filled (only the unknown-method code is checked).
 func TestTailMethodsRegisteredAndReachPackages(t *testing.T) {
 	want := map[string][]api.PrincipalType{

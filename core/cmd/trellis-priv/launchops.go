@@ -1,6 +1,6 @@
 package main
 
-// launch.as for the helper (R33 card 4b). Linux wraps the agent runtime in the same bwrap/Landlock view the system
+// launch.as for the helper. Linux wraps the agent runtime in the same bwrap/Landlock view the system
 // install uses, then drops to the account's uid/gid (supervisor.Launcher). Windows logs the account on with a fresh password the helper
 // sets for each launch (never stored) and runs it in a Job Object.
 

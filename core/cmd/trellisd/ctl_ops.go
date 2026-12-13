@@ -454,7 +454,7 @@ func dialCoreEndpoint(socketPath, pipeName string) (io.ReadWriteCloser, error) {
 	}
 	ep := strings.TrimSpace(socketPath)
 	if ep == "" {
-		return nil, errs.New(errs.EUnavailable, "socket path is empty")
+		return nil, errs.New(errs.E_UNAVAILABLE, "socket path is empty")
 	}
 	return net.DialTimeout("unix", ep, 2*time.Second)
 }

@@ -78,7 +78,7 @@ func (o *Overlord) Start(ctx context.Context, forceRealm bool) (State, error) {
 		}
 	}
 	if o.state == StateRefused {
-		return o.state, errs.New(errs.EConflict, "realm: another realm's overlord is on this tailnet; start with --force-realm to override")
+		return o.state, errs.New(errs.E_CONFLICT, "realm: another realm's overlord is on this tailnet; start with --force-realm to override")
 	}
 	if o.state == "" {
 		o.state = StateActive
@@ -169,7 +169,7 @@ func (o *Overlord) Promote(ctx context.Context) (int64, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.state == StateRefused {
-		return 0, errs.New(errs.EConflict, "realm: a foreign realm overlord is present; promote refused")
+		return 0, errs.New(errs.E_CONFLICT, "realm: a foreign realm overlord is present; promote refused")
 	}
 	ep, err := o.id.bumpPast(o.maxEpoch)
 	if err != nil {

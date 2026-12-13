@@ -1,4 +1,4 @@
-// K6b (Kheira v1.1.0 C17, docs/78-v110-design.md 6.2): the built-in forbid of remote repository writes for the
+// The built-in forbid (docs/78-v110-design.md 6.2) of remote repository writes for the
 // background agent (builtin/background.cedar, compiled into the hard line). One case per spelling; other agents and
 // read-only commands are not touched.
 package policy_test

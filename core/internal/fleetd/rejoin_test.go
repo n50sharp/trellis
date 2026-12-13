@@ -1,6 +1,6 @@
 package fleetd
 
-// D87 (Kheira v1.0.4): a minion rejoins the overlord by itself after sleep or network loss.
+// A minion rejoins the overlord by itself after sleep or network loss.
 // Tests on tailnet.FakeNet: a node the tailnet dropped is replaced by a fresh join without the used-up
 // auth key, and a core that cannot join still starts its local side and says it is not connected.
 

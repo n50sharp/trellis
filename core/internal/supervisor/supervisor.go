@@ -100,7 +100,7 @@ type Spec struct {
 	Caps       Caps
 	Stdout     io.Writer
 	Stderr     io.Writer
-	ExtraFiles []*os.File `json:"-"` // fds 3+ like exec.Cmd.ExtraFiles: pane CDP pipes (spec 008 O8e, T086)
+	ExtraFiles []*os.File `json:"-"` // fds 3+ like exec.Cmd.ExtraFiles: pane CDP pipes
 }
 
 // Launch is the immutable/tracked launch record for a process.
@@ -167,7 +167,7 @@ func WithCgroupRoot(root string) LauncherOption {
 	}
 }
 
-// WithSameUser makes every launch run as the user running core (R33 card 2): no setuid/Credential on Linux, no
+// WithSameUser makes every launch run as the user running core: no setuid/Credential on Linux, no
 // CreateProcessAsUser on Windows. Caps, process group, Job Object and the sandbox wrapper are unchanged.
 func WithSameUser() LauncherOption {
 	return func(l *Launcher) { l.sameUser = true }

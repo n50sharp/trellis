@@ -1,4 +1,4 @@
-// serveGate installs the core gate service on srv (spec 011 T137; docs/spec/03-architecture.md K11).
+// serveGate installs the core gate service on srv (docs/spec/03-architecture.md K11).
 // Files live in <stateDir>/gate; the state dir is not reachable by agents (Windows: the state-dir DACL).
 package main
 

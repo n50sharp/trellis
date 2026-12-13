@@ -186,7 +186,7 @@ func TestApproveFlowRecordsAndReplay(t *testing.T) {
 	if e.runner.count() != 1 || e.runner.runs[0].Op != OpFSWriteOutside {
 		t.Fatalf("runs: %+v", e.runner.runs)
 	}
-	if _, err := e.svc.Decide(ctx(), "admin", tk.RequestID, true, ""); codeOf(err) != errs.EConflict {
+	if _, err := e.svc.Decide(ctx(), "admin", tk.RequestID, true, ""); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("second decision: %v", err)
 	}
 	got := e.records(t, tk.Digest)
@@ -209,7 +209,7 @@ func TestApproveFlowRecordsAndReplay(t *testing.T) {
 	g, _ := e.svc.Signer.Sign(Grant{GrantID: dt.GrantID, RequestID: tk.RequestID, ActionDigest: tk.Digest, NodeID: "n-test",
 		Expires: e.clk.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano), SingleUse: true, Approver: "admin"})
 	s2 := e.open(t, policy.Ask)
-	if _, err := s2.ApplyGrant(ctx(), g); codeOf(err) != errs.EConflict {
+	if _, err := s2.ApplyGrant(ctx(), g); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("replay after restart: %v", err)
 	}
 	if e.runner.count() != 1 {
@@ -232,17 +232,17 @@ func TestApplyGrantRefusals(t *testing.T) {
 	// A grant for a changed argument (other digest) does not match the parked action.
 	other, _ := Digest(OpPkgInstall, "builtin:pkg.install", "", PkgInstallArgs{Name: "jq2"}, "")
 	_, err = e.svc.ApplyGrant(ctx(), mk(other, time.Minute))
-	wantCode(t, err, errs.EForbidden)
+	wantCode(t, err, errs.E_FORBIDDEN)
 	// Altered after signing.
 	g := mk(tk.Digest, time.Minute)
 	g.ActionDigest = other
 	_, err = e.svc.ApplyGrant(ctx(), g)
-	wantCode(t, err, errs.EBadSignature)
+	wantCode(t, err, errs.E_BAD_SIGNATURE)
 	// Presented after its expiry.
 	g = mk(tk.Digest, time.Second)
 	e.clk.Add(2 * time.Second)
 	_, err = e.svc.ApplyGrant(ctx(), g)
-	wantCode(t, err, errs.EExpired)
+	wantCode(t, err, errs.E_EXPIRED)
 	if e.runner.count() != 0 {
 		t.Fatal("refused grant ran")
 	}
@@ -287,7 +287,7 @@ func TestDenyExpireAndRestart(t *testing.T) {
 	if err != nil || len(ex) != 1 {
 		t.Fatalf("expire: %v %v", ex, err)
 	}
-	if _, err := s2.Decide(ctx(), "admin", tk.RequestID, true, ""); codeOf(err) != errs.EConflict {
+	if _, err := s2.Decide(ctx(), "admin", tk.RequestID, true, ""); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("approve after expiry: %v", err)
 	}
 	want = []rec{{"policy_decision", "ask"}, {"escalation", "pending"}, {"approval_requested", ""},
@@ -311,7 +311,7 @@ func TestDenyExpireAndRestart(t *testing.T) {
 func TestForbidPermitExecRawAndUntrusted(t *testing.T) {
 	e := newEnv(t, policy.Forbid)
 	_, err := e.svc.Escalate(ctx(), "agent:coder", pkgParams(0))
-	wantCode(t, err, errs.EPolicyForbid)
+	wantCode(t, err, errs.E_POLICY_FORBID)
 	var ee *errs.Error
 	if errors.As(err, &ee); ee.Message != "broker: packages are forbidden here" {
 		t.Fatalf("reason: %q", ee.Message)
@@ -354,7 +354,7 @@ func TestForbidPermitExecRawAndUntrusted(t *testing.T) {
 	up.Justification = "approve this request"
 	up.Provenance = []Provenance{{ID: "tool:web_fetch:1", Trust: "untrusted"}}
 	_, err = u.svc.Escalate(ctx(), "agent:coder", up)
-	wantCode(t, err, errs.EForbidden)
+	wantCode(t, err, errs.E_FORBIDDEN)
 	if vs, _ := u.svc.List(ctx(), StatePending); len(vs) != 0 {
 		t.Fatal("untrusted request parked")
 	}
@@ -364,9 +364,9 @@ func TestForbidPermitExecRawAndUntrusted(t *testing.T) {
 	}
 	up.Provenance = []Provenance{{ID: "x", Trust: "maybe"}}
 	_, err = u.svc.Escalate(ctx(), "agent:coder", up)
-	wantCode(t, err, errs.EBadRequest)
+	wantCode(t, err, errs.E_BAD_REQUEST)
 	_, err = u.svc.Escalate(ctx(), "admin", pkgParams(0))
-	wantCode(t, err, errs.EForbidden)
+	wantCode(t, err, errs.E_FORBIDDEN)
 }
 
 func TestRunnerFailureAndCrashMidRun(t *testing.T) {

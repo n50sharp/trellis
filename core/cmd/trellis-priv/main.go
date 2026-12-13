@@ -1,5 +1,4 @@
-// Command trellis-priv is the optional admin helper of Trellis isolation (R33 card 4a,
-// docs/spec/notes/r33-user-level-services.md Option B). It runs as root (a socket-activated systemd unit) or LocalSystem
+// Command trellis-priv is the optional admin helper of Trellis isolation (docs/spec/notes/r33-user-level-services.md Option B). It runs as root (a socket-activated systemd unit) or LocalSystem
 // (a Windows service) and answers only the owner's user-level core: account.create/delete, acl.apply, launch.as (the
 // Trellis agent runtime as an agent account, nothing else), process.stop/stat for its own children (internal/priv).
 //

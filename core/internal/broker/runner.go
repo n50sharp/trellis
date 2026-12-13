@@ -1,7 +1,6 @@
 package broker
 
-// ExecRunner: the privileged helper's own copy of the four typed escalation ops (T043; architecture K5;
-// specs/005-m1-agent-works-unattended/plan.md design decision 4; stories E05-S06, E05-S07 runner side).
+// ExecRunner: the privileged helper's own copy of the four typed escalation ops (architecture K5).
 //
 // The runner trusts nothing it is handed: it parses the typed args again, re-resolves the binary from its own
 // command table, recomputes the action digest, re-verifies the grant against its trust store (and consumes it
@@ -108,7 +107,7 @@ func (c Command) resolve(op Op, typed any) (string, string, error) {
 // recomputed digest and the grant. It returns the parsed args and the command to run.
 func (r *ExecRunner) Verify(g Grant, a Action) (any, Command, error) {
 	if r.Trust == nil || r.NodeID == "" {
-		return nil, Command{}, errs.New(errs.EUnavailable, "broker runner: no trust store or node id configured")
+		return nil, Command{}, errs.New(errs.E_UNAVAILABLE, "broker runner: no trust store or node id configured")
 	}
 	typed, err := ParseArgs(a.Op, a.Args)
 	if err != nil {
@@ -119,14 +118,14 @@ func (r *ExecRunner) Verify(g Grant, a Action) (any, Command, error) {
 	}
 	cmd, ok := r.commands()[a.Op]
 	if !ok {
-		return nil, Command{}, errs.New(errs.EUnavailable, fmt.Sprintf("broker runner: op %s is not available on %s", a.Op, runtime.GOOS))
+		return nil, Command{}, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("broker runner: op %s is not available on %s", a.Op, runtime.GOOS))
 	}
 	bin, sha, err := cmd.resolve(a.Op, typed)
 	if err != nil {
 		return nil, Command{}, err
 	}
 	if bin != a.Binary || sha != a.BinarySHA256 {
-		return nil, Command{}, errs.New(errs.EConflict, fmt.Sprintf("broker runner: binary %s (%s) is not the approved %s (%s)", bin, sha, a.Binary, a.BinarySHA256))
+		return nil, Command{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("broker runner: binary %s (%s) is not the approved %s (%s)", bin, sha, a.Binary, a.BinarySHA256))
 	}
 	digest, err := Action{Op: a.Op, Binary: bin, BinarySHA256: sha, Args: a.Args, Cwd: a.Cwd}.Digest()
 	if err != nil {
@@ -152,7 +151,7 @@ func (r *ExecRunner) Run(ctx context.Context, g Grant, a Action) (Transcript, er
 		argv = typed.(ExecRawArgs).Argv[1:]
 	default:
 		if cmd.Argv == nil {
-			return Transcript{ExitCode: -1}, errs.New(errs.EUnavailable, "broker runner: no argv for op "+string(a.Op))
+			return Transcript{ExitCode: -1}, errs.New(errs.E_UNAVAILABLE, "broker runner: no argv for op "+string(a.Op))
 		}
 		if argv, err = cmd.Argv(typed); err != nil {
 			return Transcript{ExitCode: -1}, err
@@ -237,11 +236,11 @@ func (r *ExecRunner) exec(ctx context.Context, bin string, argv []string, cwd st
 		tr.ExitCode = c.ProcessState.ExitCode()
 	}
 	if ctx.Err() != nil {
-		return tr, errs.New(errs.ETimeout, fmt.Sprintf("broker runner: %s did not finish in time: %v", bin, ctx.Err()))
+		return tr, errs.New(errs.E_TIMEOUT, fmt.Sprintf("broker runner: %s did not finish in time: %v", bin, ctx.Err()))
 	}
 	var ee *exec.ExitError
 	if err != nil && !errors.As(err, &ee) {
-		return tr, errs.New(errs.EInternal, fmt.Sprintf("broker runner: run %s: %v", bin, err))
+		return tr, errs.New(errs.E_INTERNAL, fmt.Sprintf("broker runner: run %s: %v", bin, err))
 	}
 	return tr, nil // a non-zero exit is a result, not a runner error
 }
@@ -267,7 +266,7 @@ func checkNoSymlinks(p string) error {
 	cur := p
 	for {
 		if fi, err := os.Lstat(cur); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-			return errs.New(errs.EForbidden, "broker runner: "+cur+" is a symlink; refusing to write through it")
+			return errs.New(errs.E_FORBIDDEN, "broker runner: "+cur+" is a symlink; refusing to write through it")
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -288,19 +287,19 @@ func (r *ExecRunner) writeOutside(a FSWriteArgs) (Transcript, error) {
 	}
 	for _, root := range r.DenyRoots {
 		if root != "" && under(a.Path, filepath.Clean(root)) {
-			return fail(errs.New(errs.EForbidden, "broker runner: "+a.Path+" is inside an agent workspace or home ("+root+"); that is not an escalation"))
+			return fail(errs.New(errs.E_FORBIDDEN, "broker runner: "+a.Path+" is inside an agent workspace or home ("+root+"); that is not an escalation"))
 		}
 	}
 	if err := checkNoSymlinks(a.Path); err != nil {
 		return fail(err)
 	}
 	if fi, err := os.Lstat(a.Path); err == nil && !fi.Mode().IsRegular() {
-		return fail(errs.New(errs.EForbidden, "broker runner: "+a.Path+" exists and is not a regular file"))
+		return fail(errs.New(errs.E_FORBIDDEN, "broker runner: "+a.Path+" exists and is not a regular file"))
 	}
 	dir := filepath.Dir(a.Path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(a.Path)+".trellis-*")
 	if err != nil {
-		return fail(errs.New(errs.EInternal, fmt.Sprintf("broker runner: create temp in %s: %v", dir, err)))
+		return fail(errs.New(errs.E_INTERNAL, fmt.Sprintf("broker runner: create temp in %s: %v", dir, err)))
 	}
 	name := tmp.Name()
 	werr := tmp.Chmod(0o600)
@@ -321,7 +320,7 @@ func (r *ExecRunner) writeOutside(a FSWriteArgs) (Transcript, error) {
 	}
 	if werr != nil {
 		os.Remove(name)
-		return fail(errs.New(errs.EInternal, fmt.Sprintf("broker runner: write %s: %v", a.Path, werr)))
+		return fail(errs.New(errs.E_INTERNAL, fmt.Sprintf("broker runner: write %s: %v", a.Path, werr)))
 	}
 	tr.ExitCode = 0
 	tr.Finished = time.Now().UTC()

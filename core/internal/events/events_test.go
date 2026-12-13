@@ -306,7 +306,7 @@ func TestEnvelopeSchemaConformance(t *testing.T) {
 	}
 }
 
-// R76: fast_decision is a closed kind with a fixed field list and no free-text field.
+// fast_decision is a closed kind with a fixed field list and no free-text field.
 func TestFastDecisionKind(t *testing.T) {
 	if KindFastDecision != "fast_decision" {
 		t.Fatalf("KindFastDecision = %q", KindFastDecision)
@@ -334,7 +334,7 @@ func TestFastDecisionKind(t *testing.T) {
 	}
 }
 
-// C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): turn_outcome is one record per turn with a fixed field list;
+// turn_outcome (docs/78-v110-design.md section 1 M2) is one record per turn with a fixed field list;
 // goal is the only text and it is masked and cut to 300 chars by the writer (agent-runtime/src/outcome.ts).
 func TestTurnOutcomeKind(t *testing.T) {
 	if KindTurnOutcome != "turn_outcome" {
@@ -370,7 +370,7 @@ func TestTurnOutcomeKind(t *testing.T) {
 	}
 }
 
-// C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue kinds. bg_job_run carries no free text but a
+// The background job queue kinds (docs/78-v110-design.md 6.2). bg_job_run carries no free text but a
 // masked error (300 chars); neither carries prompt or reply text.
 func TestBgJobKinds(t *testing.T) {
 	if BgJob != KindBgJob || BgJobRun != KindBgJobRun || KindBgJob != "bg_job" || KindBgJobRun != "bg_job_run" {
@@ -408,9 +408,9 @@ func TestBgJobKinds(t *testing.T) {
 	}
 }
 
-// C12 (v1.1.0 M13, docs/78-v110-design.md 5.1-5.4): skill_run, skill_health_review and skill_hold_lifted are valid kinds
+// skill_run, skill_health_review and skill_hold_lifted are valid kinds
 // with the design's payload fields, and they land in a real ledger. The old learn_replayed (never registered) is appended
-// beside them: the ledger takes any non-empty kind, so the unregistered kinds aux wrote before C12 did reach it.
+// beside them: the ledger takes any non-empty kind, so the unregistered kinds aux wrote before they were registered did reach it.
 func TestSkillHealthKinds(t *testing.T) {
 	if SkillRun != KindSkillRun || SkillHealthReview != KindSkillHealthReview || SkillHoldLifted != KindSkillHoldLifted {
 		t.Fatal("skill health aliases")

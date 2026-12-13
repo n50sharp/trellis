@@ -61,9 +61,9 @@ type Config struct {
 	StateDir      string
 	Ledger        *ledger.Writer
 	Principal     string
-	// SameUser: create no OS account; agents run as the user running core (R33 card 2).
+	// SameUser: create no OS account; agents run as the user running core.
 	SameUser bool
-	// Helper: the optional admin helper `trellis-priv` (R33 card 4a). When set and SameUser is false, accounts and
+	// Helper: the optional admin helper `trellis-priv`. When set and SameUser is false, accounts and
 	// ACLs go through it instead of useradd/net user in this process. Nil means core must be privileged itself.
 	Helper PrivHelper
 	Now    func() time.Time
@@ -138,7 +138,7 @@ func NewManager(cfg Config) (*Manager, error) {
 // ValidateName enforces the agent slug rule ^[a-z][a-z0-9-]{0,23}$.
 func ValidateName(name string) error {
 	if !namePattern.MatchString(name) {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("accounts: invalid agent name %q (must match ^[a-z][a-z0-9-]{0,23}$)", name))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("accounts: invalid agent name %q (must match ^[a-z][a-z0-9-]{0,23}$)", name))
 	}
 	return nil
 }
@@ -153,7 +153,7 @@ func OSUserName(name string) string {
 const winUserMax = 20
 
 // windowsUserName is prefix+name when that fits the Windows limit; otherwise the prefix, the first letters of the
-// name, "-" and 5 hex digits of the name's sha1 (20 characters). D13: "overlord-assist" is 25 with the prefix, so core
+// name, "-" and 5 hex digits of the name's sha1 (20 characters). "overlord-assist" is 25 with the prefix, so core
 // could never create that account on Windows and Agent Chat silently ran on the main agent.
 func windowsUserName(name string) string {
 	u := OSUserPrefix + name
@@ -192,7 +192,7 @@ func (m *Manager) Credential(name string) (string, error) {
 		return "", err
 	}
 	if m.cfg.SameUser {
-		return "", errs.New(errs.EUnavailable, "accounts: same-user mode has no agent credential")
+		return "", errs.New(errs.E_UNAVAILABLE, "accounts: same-user mode has no agent credential")
 	}
 	if m.cfg.Helper != nil {
 		return "", nil // the helper logs the account on itself (launch.as); no stored password
@@ -232,7 +232,7 @@ func ParseGroups(output string) []string {
 func CheckForbiddenGroups(groups []string) error {
 	for _, g := range groups {
 		if _, bad := forbiddenGroupSet[g]; bad {
-			return errs.New(errs.EForbidden, fmt.Sprintf("accounts: agent user belongs to forbidden group %q", g))
+			return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("accounts: agent user belongs to forbidden group %q", g))
 		}
 	}
 	return nil
@@ -523,7 +523,7 @@ func openUniqueArchiveFile(archiveDir, name string, ts time.Time) (*os.File, str
 			return nil, "", fmt.Errorf("accounts: create archive %q: %w", p, err)
 		}
 	}
-	return nil, "", errs.New(errs.EConflict, "accounts: exhausted unique archive filenames")
+	return nil, "", errs.New(errs.E_CONFLICT, "accounts: exhausted unique archive filenames")
 }
 
 func writeDirToTar(tw *tar.Writer, rootDir, prefix string) error {

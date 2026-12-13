@@ -15,8 +15,8 @@ const (
 
 // Sentinel errors a Verify callback may return to select the rejection reason.
 var (
-	ErrForeignRealm = errs.New(errs.EStaleEpoch, "tailnet: candidate belongs to a foreign realm")
-	ErrImpostor     = errs.New(errs.EBadSignature, "tailnet: candidate failed overlord verification")
+	ErrForeignRealm = errs.New(errs.E_STALE_EPOCH, "tailnet: candidate belongs to a foreign realm")
+	ErrImpostor     = errs.New(errs.E_BAD_SIGNATURE, "tailnet: candidate failed overlord verification")
 )
 
 // OverlordPin identifies the expected overlord for discovery and reconnection.
@@ -41,10 +41,10 @@ type Rejected struct {
 // the accepted overlord along with every rejected candidate.
 func FindOverlord(ctx context.Context, node Node, pin OverlordPin) (Peer, []Rejected, error) {
 	if node == nil {
-		return Peer{}, nil, errs.New(errs.EBadRequest, "tailnet: node is required")
+		return Peer{}, nil, errs.New(errs.E_BAD_REQUEST, "tailnet: node is required")
 	}
 	if pin.OverlordNodeKey == "" && pin.Verify == nil {
-		return Peer{}, nil, errs.New(errs.EBadRequest, "tailnet: overlord pin requires OverlordNodeKey or Verify")
+		return Peer{}, nil, errs.New(errs.E_BAD_REQUEST, "tailnet: overlord pin requires OverlordNodeKey or Verify")
 	}
 	peers, err := node.Peers(ctx)
 	if err != nil {
@@ -76,7 +76,7 @@ func findOverlordInPeers(ctx context.Context, peers []Peer, pin OverlordPin) (Pe
 	}
 
 	if !hasChosen {
-		return Peer{}, rejected, errs.New(errs.ENotFound, "tailnet: no valid overlord found")
+		return Peer{}, rejected, errs.New(errs.E_NOT_FOUND, "tailnet: no valid overlord found")
 	}
 	return chosen, rejected, nil
 }
@@ -110,7 +110,7 @@ func classifyVerifyErr(err error, p Peer, pin OverlordPin) string {
 		return ReasonForeignRealm
 	}
 	var e *errs.Error
-	if errors.As(err, &e) && e.Code == errs.EStaleEpoch {
+	if errors.As(err, &e) && e.Code == errs.E_STALE_EPOCH {
 		return ReasonForeignRealm
 	}
 	if errors.Is(err, ErrImpostor) {

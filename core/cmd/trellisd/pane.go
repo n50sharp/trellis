@@ -99,16 +99,16 @@ func parsePaneConfig(data []byte) (paneConfig, error) {
 			}
 		}
 		if err != nil {
-			return paneConfig{}, errs.New(errs.EBadRequest, fmt.Sprintf("core config line %d: [pane] %v", i+1, err))
+			return paneConfig{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("core config line %d: [pane] %v", i+1, err))
 		}
 	}
 	if c.Enabled {
 		if strings.TrimSpace(c.Browser) == "" {
-			return paneConfig{}, errs.New(errs.EBadRequest, "core config: [pane] enabled requires chromium_path")
+			return paneConfig{}, errs.New(errs.E_BAD_REQUEST, "core config: [pane] enabled requires chromium_path")
 		}
 		h := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(c.BrowserSHA256)), "sha256:")
 		if raw, err := hex.DecodeString(h); err != nil || len(raw) != sha256.Size {
-			return paneConfig{}, errs.New(errs.EBadRequest, "core config: [pane] enabled requires valid chromium_sha256")
+			return paneConfig{}, errs.New(errs.E_BAD_REQUEST, "core config: [pane] enabled requires valid chromium_sha256")
 		}
 	}
 	return c, nil
@@ -213,7 +213,7 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 			liveCfg.Approve = func(ctx context.Context, approver, id string, approve bool, reason string) ([]byte, error) {
 				v, err := brokerSvc.Show(ctx, id)
 				if err == nil && v.Op != broker.OpAppAct {
-					err = errs.New(errs.EForbidden, "canvas: only app.act approvals")
+					err = errs.New(errs.E_FORBIDDEN, "canvas: only app.act approvals")
 				}
 				if err != nil {
 					return nil, err
@@ -233,7 +233,7 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 			fleetRT.OnNATS(lv.SetConn)
 		}
 	}
-	// Every overlord mounts the canvas state, owner or not (spec 010 T121): the first-run setup page needs the
+	// Every overlord mounts the canvas state, owner or not: the first-run setup page needs the
 	// config path and get dir before an owner exists; the canvas gates already refuse an empty owner.
 	if fleetRT != nil && srv != nil && strings.EqualFold(srv.Role, "overlord") {
 		if strings.TrimSpace(auxSocket) == "" {

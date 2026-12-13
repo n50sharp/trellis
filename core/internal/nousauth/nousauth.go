@@ -1,5 +1,5 @@
 // Package nousauth signs the overlord in to a Nous subscription with the OAuth device-code flow
-// (R190; docs/nous-subscription-assessment.md sections 1-3; v1.1.0 card N1b).
+// (docs/nous-subscription-assessment.md sections 1-3).
 //
 // Ported from Hermes Agent (MIT License, Copyright (c) Nous Research; https://github.com/NousResearch/hermes-agent):
 //   - hermes_cli/auth_device_flow.py: _request_device_code (form POST, required fields), _poll_device_token_generic
@@ -13,8 +13,8 @@
 // still runs its own device-code sign-in and keeps its own tokens in its vault, so Kheira and Hermes never share a
 // refresh token (refresh tokens are single use: two users of one would end the session). The poll waits the interval the portal returns and slow_down adds 5s (RFC 8628 3.5) instead of Hermes's
 // fixed 1s poll; tokens go only to the vault (node scope), never to a file in clear and never to an agent. Core
-// calls the portal with its own HTTP client, never through the egress proxy (N1a: Cedar net.request governs only
-// agent/plugin/human requests). Refresh and rotation (card N1d) are in refresh.go.
+// calls the portal with its own HTTP client, never through the egress proxy (Cedar net.request governs only
+// agent/plugin/human requests). Refresh and rotation are in refresh.go.
 package nousauth
 
 import (
@@ -58,11 +58,11 @@ const (
 
 var (
 	// ErrNotConfigured: the client id is still the placeholder; no network call is made.
-	ErrNotConfigured = errs.New(errs.EConflict, NotConfiguredMessage)
+	ErrNotConfigured = errs.New(errs.E_CONFLICT, NotConfiguredMessage)
 	// ErrExpired: the sign-in code ran out before the owner approved it.
-	ErrExpired = errs.New(errs.EExpired, "The Nous sign-in code expired before it was approved; start the sign-in again")
+	ErrExpired = errs.New(errs.E_EXPIRED, "The Nous sign-in code expired before it was approved; start the sign-in again")
 	// ErrDenied: the owner (or Nous) refused the sign-in.
-	ErrDenied = errs.New(errs.EForbidden, "The Nous sign-in was refused; start the sign-in again or use an API key")
+	ErrDenied = errs.New(errs.E_FORBIDDEN, "The Nous sign-in was refused; start the sign-in again or use an API key")
 )
 
 // Configured reports whether id is a real client id (not empty, not the placeholder).
@@ -157,7 +157,7 @@ type Token struct {
 	ExpiresAt    time.Time `json:"-"`
 }
 
-// directHTTP has no proxy: core's own calls never go through the egress proxy (N1a).
+// directHTTP has no proxy: core's own calls never go through the egress proxy.
 var directHTTP = func() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
@@ -276,10 +276,10 @@ func (c *Client) RequestDeviceCode(ctx context.Context) (DeviceCode, error) {
 			return parseDeviceCode(r)
 		}
 		if ctx.Err() != nil || (err != nil && !temporary(err)) {
-			return DeviceCode{}, errs.New(errs.EUnavailable, fmt.Sprintf("Kheira could not reach the Nous portal (%v); try again in a minute", cmpErr(ctx.Err(), err)))
+			return DeviceCode{}, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("Kheira could not reach the Nous portal (%v); try again in a minute", cmpErr(ctx.Err(), err)))
 		}
 		if attempt >= codeAttempts {
-			return DeviceCode{}, errs.New(errs.EUnavailable, "The Nous portal is busy or asked for a browser check; try again in a minute")
+			return DeviceCode{}, errs.New(errs.E_UNAVAILABLE, "The Nous portal is busy or asked for a browser check; try again in a minute")
 		}
 		backoff = nextBackoff(backoff, 5*time.Second, r)
 		if err := c.sleep(ctx, backoff); err != nil {
@@ -311,14 +311,14 @@ func parseDeviceCode(r *reply) (DeviceCode, error) {
 		if code == "" {
 			code = "HTTP " + strconv.Itoa(r.status)
 		}
-		return DeviceCode{}, errs.New(errs.EUnavailable, "The Nous portal refused the sign-in request ("+code+")")
+		return DeviceCode{}, errs.New(errs.E_UNAVAILABLE, "The Nous portal refused the sign-in request ("+code+")")
 	}
 	var dc DeviceCode
 	if err := json.Unmarshal(r.body, &dc); err != nil || dc.DeviceCode == "" || dc.UserCode == "" || dc.VerificationURL() == "" || dc.ExpiresIn <= 0 {
-		return DeviceCode{}, errs.New(errs.EUnavailable, "The Nous portal sent an incomplete sign-in code")
+		return DeviceCode{}, errs.New(errs.E_UNAVAILABLE, "The Nous portal sent an incomplete sign-in code")
 	}
 	if u, err := url.Parse(dc.VerificationURL()); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return DeviceCode{}, errs.New(errs.EUnavailable, "The Nous portal sent an unusable sign-in page address")
+		return DeviceCode{}, errs.New(errs.E_UNAVAILABLE, "The Nous portal sent an unusable sign-in page address")
 	}
 	dc.Interval = max(1, dc.Interval)
 	return dc, nil
@@ -359,7 +359,7 @@ func (c *Client) PollToken(ctx context.Context, dc DeviceCode) (Token, error) {
 			}
 			continue
 		case !r.isJSON:
-			return Token{}, errs.New(errs.EUnavailable, fmt.Sprintf("The Nous portal answered the sign-in with HTTP %d", r.status))
+			return Token{}, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("The Nous portal answered the sign-in with HTTP %d", r.status))
 		}
 		edge = 0
 		switch r.oauth.Error {
@@ -375,7 +375,7 @@ func (c *Client) PollToken(ctx context.Context, dc DeviceCode) (Token, error) {
 			if r.oauth.Description != "" {
 				msg += ": " + r.oauth.Description
 			}
-			return Token{}, errs.New(errs.EUnavailable, "The Nous sign-in failed ("+msg+")")
+			return Token{}, errs.New(errs.E_UNAVAILABLE, "The Nous sign-in failed ("+msg+")")
 		}
 		if err := wait(interval); err != nil {
 			return Token{}, err
@@ -387,7 +387,7 @@ func (c *Client) PollToken(ctx context.Context, dc DeviceCode) (Token, error) {
 func (c *Client) parseToken(r *reply) (Token, error) {
 	var t Token
 	if err := json.Unmarshal(r.body, &t); err != nil || t.AccessToken == "" {
-		return Token{}, errs.New(errs.EUnavailable, "The Nous portal sent no access token")
+		return Token{}, errs.New(errs.E_UNAVAILABLE, "The Nous portal sent no access token")
 	}
 	if t.ExpiresIn > 0 {
 		t.ExpiresAt = c.now().Add(time.Duration(t.ExpiresIn) * time.Second).UTC()

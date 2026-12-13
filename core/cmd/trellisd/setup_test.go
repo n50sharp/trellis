@@ -122,7 +122,7 @@ func TestSetupCommand(t *testing.T) {
 	}
 }
 
-// T181: Windows wording and paths (no sudo, ProgramData), goos injected.
+// Windows wording and paths (no sudo, ProgramData), goos injected.
 func TestSetupWindowsWording(t *testing.T) {
 	if h := setupHint("windows"); !strings.Contains(h, "Administrator") || strings.Contains(h, "sudo") {
 		t.Fatalf("windows hint %q", h)

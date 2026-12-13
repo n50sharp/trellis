@@ -941,7 +941,7 @@ func TestKeeperOnCrashloopSynchronousStopAndRelaunch(t *testing.T) {
 			restartedCh <- ev
 		},
 		OnCrashloop: func(ev CrashloopEvent) {
-			// T016 rollback pattern: synchronously Stop and Start the rolled-back slot.
+			// Rollback pattern: synchronously Stop and Start the rolled-back slot.
 			if err := keeper.Stop(context.Background(), ev.Principal); err != nil {
 				t.Errorf("Stop inside OnCrashloop: %v", err)
 				return

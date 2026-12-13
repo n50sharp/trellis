@@ -1,4 +1,4 @@
-// Spec 013: release.apply, owner-signed aux and core artifacts.
+// release.apply, owner-signed aux and core artifacts.
 package release
 
 import (
@@ -62,7 +62,7 @@ func Apply(m *Manager, blobs *blob.Store, owner []ed25519.PublicKey, targets []A
 		switch t.Kind {
 		case BundleKindAux:
 			if m == nil {
-				return res, errs.New(errs.EUnavailable, "release.apply: no aux release manager on this node")
+				return res, errs.New(errs.E_UNAVAILABLE, "release.apply: no aux release manager on this node")
 			}
 			dir, err := os.MkdirTemp("", "trellis-aux-")
 			if err != nil {
@@ -95,7 +95,7 @@ func Apply(m *Manager, blobs *blob.Store, owner []ed25519.PublicKey, targets []A
 			}
 			res.Staged, res.Restart = append(res.Staged, StagedTarget{Name: t.Name, Kind: t.Kind, Version: meta.Version}), true
 		default:
-			return res, errs.New(errs.EBadRequest, "release.apply: unknown kind "+t.Kind)
+			return res, errs.New(errs.E_BAD_REQUEST, "release.apply: unknown kind "+t.Kind)
 		}
 	}
 	return res, nil
@@ -105,11 +105,11 @@ func readTarget(blobs *blob.Store, t ApplyTarget) (art, sig []byte, err error) {
 	read := func(ref string) ([]byte, error) {
 		h, e := blob.ParseHash(ref)
 		if e != nil {
-			return nil, errs.New(errs.EBadRequest, "release.apply: bad blob ref "+ref)
+			return nil, errs.New(errs.E_BAD_REQUEST, "release.apply: bad blob ref "+ref)
 		}
 		rc, e := blobs.Get(h)
 		if e != nil {
-			return nil, errs.New(errs.EBadRequest, "release.apply: blob not delivered: "+ref)
+			return nil, errs.New(errs.E_BAD_REQUEST, "release.apply: blob not delivered: "+ref)
 		}
 		defer rc.Close()
 		return io.ReadAll(rc)
@@ -117,7 +117,7 @@ func readTarget(blobs *blob.Store, t ApplyTarget) (art, sig []byte, err error) {
 	if len(t.Parts) > 0 {
 		whole, e := blob.ParseHash(t.Ref)
 		if e != nil {
-			return nil, nil, errs.New(errs.EBadRequest, "release.apply: bad blob ref "+t.Ref)
+			return nil, nil, errs.New(errs.E_BAD_REQUEST, "release.apply: bad blob ref "+t.Ref)
 		}
 		for _, p := range t.Parts {
 			b, e := read(p)
@@ -127,7 +127,7 @@ func readTarget(blobs *blob.Store, t ApplyTarget) (art, sig []byte, err error) {
 			art = append(art, b...)
 		}
 		if blob.Sum256(art) != whole {
-			return nil, nil, errs.New(errs.EBadRequest, "release.apply: the parts do not join to "+t.Ref)
+			return nil, nil, errs.New(errs.E_BAD_REQUEST, "release.apply: the parts do not join to "+t.Ref)
 		}
 	} else if art, err = read(t.Ref); err != nil {
 		return nil, nil, err
@@ -142,7 +142,7 @@ func readTarget(blobs *blob.Store, t ApplyTarget) (art, sig []byte, err error) {
 func verifyCore(art, sig []byte, owner []ed25519.PublicKey) (envelope.ArtifactSig, error) {
 	var head envelope.ArtifactSig
 	if err := json.Unmarshal(sig, &head); err != nil || len(head.Signers) == 0 {
-		return head, errs.New(errs.EBadSignature, "release.apply: unsigned core artifact")
+		return head, errs.New(errs.E_BAD_SIGNATURE, "release.apply: unsigned core artifact")
 	}
 	id := head.Signers[0].KeyID
 	var meta envelope.ArtifactSig
@@ -154,13 +154,13 @@ func verifyCore(art, sig []byte, owner []ed25519.PublicKey) (envelope.ArtifactSi
 		}
 	}
 	if err != nil {
-		return meta, errs.New(errs.EBadSignature, "release.apply: "+err.Error())
+		return meta, errs.New(errs.E_BAD_SIGNATURE, "release.apply: "+err.Error())
 	}
 	if want := "trellisd-" + runtime.GOOS + "-" + runtime.GOARCH; meta.Kind != "core" || meta.Name != want {
-		return meta, errs.New(errs.EBadRequest, "release.apply: not a core artifact for "+want)
+		return meta, errs.New(errs.E_BAD_REQUEST, "release.apply: not a core artifact for "+want)
 	}
 	if c, err := CompareVersions(meta.Version, version.Version); err != nil || c <= 0 {
-		return meta, errs.New(errs.EBadRequest, "release.apply: version "+meta.Version+" is not newer than "+version.Version)
+		return meta, errs.New(errs.E_BAD_REQUEST, "release.apply: version "+meta.Version+" is not newer than "+version.Version)
 	}
 	return meta, nil
 }
@@ -172,14 +172,14 @@ func untar(b []byte, dir string) error {
 		if err == io.EOF {
 			return nil
 		} else if err != nil {
-			return errs.New(errs.EBadRequest, "release.apply: bad tar: "+err.Error())
+			return errs.New(errs.E_BAD_REQUEST, "release.apply: bad tar: "+err.Error())
 		}
 		if h.Typeflag != tar.TypeReg {
 			continue
 		}
 		rel := filepath.FromSlash(h.Name)
 		if filepath.IsAbs(rel) || strings.HasPrefix(filepath.Clean(rel), "..") {
-			return errs.New(errs.EBadRequest, "release.apply: bad tar path "+h.Name)
+			return errs.New(errs.E_BAD_REQUEST, "release.apply: bad tar path "+h.Name)
 		}
 		dst := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {

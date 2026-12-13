@@ -42,23 +42,23 @@ type Pin struct {
 func (p Pin) PublicKey() (ed25519.PublicKey, error) {
 	b, err := hex.DecodeString(p.RealmPub)
 	if err != nil || len(b) != ed25519.PublicKeySize {
-		return nil, errs.New(errs.EBadRequest, "realm: pin realm_pub is not a hex Ed25519 public key")
+		return nil, errs.New(errs.E_BAD_REQUEST, "realm: pin realm_pub is not a hex Ed25519 public key")
 	}
 	return ed25519.PublicKey(b), nil
 }
 
 func (p Pin) validate() error {
 	if !validRealmID(p.RealmID) {
-		return errs.New(errs.EBadRequest, "realm: pin realm_id missing or not r_...")
+		return errs.New(errs.E_BAD_REQUEST, "realm: pin realm_id missing or not r_...")
 	}
 	if _, err := p.PublicKey(); err != nil {
 		return err
 	}
 	if p.Epoch < 1 {
-		return errs.New(errs.EBadRequest, "realm: pin epoch must be >= 1")
+		return errs.New(errs.E_BAD_REQUEST, "realm: pin epoch must be >= 1")
 	}
 	if strings.TrimSpace(p.OverlordNodeKey) == "" {
-		return errs.New(errs.EBadRequest, "realm: pin overlord_node_key missing")
+		return errs.New(errs.E_BAD_REQUEST, "realm: pin overlord_node_key missing")
 	}
 	return nil
 }
@@ -79,10 +79,10 @@ func Export(file string, id *Identity, nodeKey, addr, host string) error {
 	}
 	b, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("realm: encode pin: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: encode pin: %v", err))
 	}
 	if err := writeAtomic(file, append(b, '\n')); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("realm: write pin: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: write pin: %v", err))
 	}
 	return nil
 }
@@ -93,7 +93,7 @@ func ParsePin(b []byte) (Pin, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
-		return Pin{}, errs.New(errs.EBadRequest, fmt.Sprintf("realm: pin is not valid JSON: %v", err))
+		return Pin{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("realm: pin is not valid JSON: %v", err))
 	}
 	if err := p.validate(); err != nil {
 		return Pin{}, err
@@ -117,7 +117,7 @@ type PinStore struct {
 func Install(stateDir, file string, force bool) (*PinStore, error) {
 	b, err := os.ReadFile(file)
 	if err != nil {
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("realm: read pin file: %v", err))
+		return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("realm: read pin file: %v", err))
 	}
 	p, err := ParsePin(b)
 	if err != nil {
@@ -133,12 +133,12 @@ func Install(stateDir, file string, force bool) (*PinStore, error) {
 	case err == nil:
 		if old.pin.RealmID != p.RealmID || old.pin.RealmPub != p.RealmPub {
 			if !force {
-				return nil, errs.New(errs.EConflict, fmt.Sprintf("realm: already pinned to realm %s; installing realm %s needs force", old.pin.RealmID, p.RealmID))
+				return nil, errs.New(errs.E_CONFLICT, fmt.Sprintf("realm: already pinned to realm %s; installing realm %s needs force", old.pin.RealmID, p.RealmID))
 			}
 		} else if old.highest > highest {
 			highest = old.highest
 		}
-	case errCodeOf(err) == errs.ENotFound:
+	case errCodeOf(err) == errs.E_NOT_FOUND:
 	default:
 		return nil, err
 	}
@@ -161,14 +161,14 @@ func OpenPinStore(stateDir string) (*PinStore, error) {
 	}
 	b, err := os.ReadFile(filepath.Join(dir, PinFile))
 	if isNotExist(err) {
-		return nil, errs.New(errs.ENotFound, "realm: no pin installed (run trellisd realm pin <file>)")
+		return nil, errs.New(errs.E_NOT_FOUND, "realm: no pin installed (run trellisd realm pin <file>)")
 	}
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("realm: read pin: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: read pin: %v", err))
 	}
 	p, err := ParsePin(b)
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("realm: stored pin is corrupt: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: stored pin is corrupt: %v", err))
 	}
 	pub, _ := p.PublicKey()
 	s := &PinStore{dir: dir, pin: p, pub: pub, highest: p.Epoch}
@@ -176,13 +176,13 @@ func OpenPinStore(stateDir string) (*PinStore, error) {
 	case err == nil:
 		n, perr := strconv.ParseInt(v, 10, 64)
 		if perr != nil || n < 1 {
-			return nil, errs.New(errs.EInternal, fmt.Sprintf("realm: highest epoch file holds %q", v))
+			return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: highest epoch file holds %q", v))
 		}
 		if n > s.highest {
 			s.highest = n
 		}
 	case !isNotExist(err):
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("realm: read highest epoch: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: read highest epoch: %v", err))
 	}
 	return s, nil
 }
@@ -190,17 +190,17 @@ func OpenPinStore(stateDir string) (*PinStore, error) {
 func (s *PinStore) writePin(p Pin) error {
 	b, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("realm: encode pin: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: encode pin: %v", err))
 	}
 	if err := writeAtomic(filepath.Join(s.dir, PinFile), append(b, '\n')); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("realm: write pin: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: write pin: %v", err))
 	}
 	return nil
 }
 
 func (s *PinStore) writeHighest(n int64) error {
 	if err := writeAtomic(filepath.Join(s.dir, HighestFile), []byte(strconv.FormatInt(n, 10)+"\n")); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("realm: write highest epoch: %v", err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: write highest epoch: %v", err))
 	}
 	return nil
 }

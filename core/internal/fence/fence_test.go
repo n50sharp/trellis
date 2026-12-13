@@ -131,8 +131,8 @@ func TestNonLinuxReturnsUnavailable(t *testing.T) {
 	}
 	for _, err := range []error{Apply(nil), Remove()} {
 		var te *errs.Error
-		if !errors.As(err, &te) || te.Code != errs.EUnavailable {
-			t.Fatalf("err = %v, want %s", err, errs.EUnavailable)
+		if !errors.As(err, &te) || te.Code != errs.E_UNAVAILABLE {
+			t.Fatalf("err = %v, want %s", err, errs.E_UNAVAILABLE)
 		}
 	}
 	if _, err := Check(); err == nil {
@@ -173,8 +173,8 @@ func TestBuildWantedFilters(t *testing.T) {
 				t.Fatalf("BuildWantedFilters(%+v) succeeded, want error", u)
 			}
 			var te *errs.Error
-			if !errors.As(err, &te) || te.Code != errs.EBadRequest {
-				t.Fatalf("BuildWantedFilters(%+v) err = %v, want %s", u, err, errs.EBadRequest)
+			if !errors.As(err, &te) || te.Code != errs.E_BAD_REQUEST {
+				t.Fatalf("BuildWantedFilters(%+v) err = %v, want %s", u, err, errs.E_BAD_REQUEST)
 			}
 		}
 	})
@@ -185,8 +185,8 @@ func TestBuildWantedFilters(t *testing.T) {
 			{Name: "b", SID: "s-1-5-21-1000-2000-3000-1001", Slot: 1},
 		}, 20000)
 		var te *errs.Error
-		if !errors.As(err, &te) || te.Code != errs.EBadRequest {
-			t.Fatalf("duplicate SID err = %v, want %s", err, errs.EBadRequest)
+		if !errors.As(err, &te) || te.Code != errs.E_BAD_REQUEST {
+			t.Fatalf("duplicate SID err = %v, want %s", err, errs.E_BAD_REQUEST)
 		}
 	})
 
@@ -400,8 +400,8 @@ func TestEvaluateWFPStateDrift(t *testing.T) {
 		obs := toObserved(wanted)
 		_, err := EvaluateWFPState(obs, []UserRange{{Name: "bad", SID: "", Slot: 0}}, 20000, true)
 		var te *errs.Error
-		if !errors.As(err, &te) || te.Code != errs.EBadRequest {
-			t.Fatalf("err = %v, want %s", err, errs.EBadRequest)
+		if !errors.As(err, &te) || te.Code != errs.E_BAD_REQUEST {
+			t.Fatalf("err = %v, want %s", err, errs.E_BAD_REQUEST)
 		}
 	})
 }

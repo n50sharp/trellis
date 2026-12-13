@@ -58,7 +58,7 @@ type Store struct {
 func NewStore(cfg Config) (*Store, error) {
 	dir := filepath.Clean(strings.TrimSpace(cfg.StateDir))
 	if dir == "" || (dir == "." && strings.TrimSpace(cfg.StateDir) == "") {
-		return nil, errs.New(errs.EBadRequest, "stop: state_dir must not be empty")
+		return nil, errs.New(errs.E_BAD_REQUEST, "stop: state_dir must not be empty")
 	}
 	nowFn := cfg.Now
 	if nowFn == nil {
@@ -96,10 +96,10 @@ func (s *Store) Guard() error {
 	}
 	st, err := s.Status()
 	if err != nil {
-		return errs.New(errs.EStopped, fmt.Sprintf("stop: state unreadable: %v", err))
+		return errs.New(errs.E_STOPPED, fmt.Sprintf("stop: state unreadable: %v", err))
 	}
 	if st.Local || st.Fleet {
-		return errs.New(errs.EStopped, fmt.Sprintf("emergency stop active (scope=%s by=%s)", st.Scope, st.By))
+		return errs.New(errs.E_STOPPED, fmt.Sprintf("emergency stop active (scope=%s by=%s)", st.Scope, st.By))
 	}
 	return nil
 }

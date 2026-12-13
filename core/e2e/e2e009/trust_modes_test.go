@@ -1,7 +1,7 @@
 //go:build e2e && privileged
 
-// Trust modes on the live rig (specs/012-trust-modes/spec.md scenario 7's automated companion, tasks.md T167), as Cheng
-// defined the three modes (R73, 30 Nov): approval is per RUN, never per act. One subtest per mode and the audit view, run
+// Trust modes on the live rig (specs/012-trust-modes/spec.md scenario 7's automated companion), as Cheng
+// defined the three modes (30 Nov): approval is per RUN, never per act. One subtest per mode and the audit view, run
 // after S6 of TestE2E009MissionCore. Each mode gets its own mission, created and planned, then the owner CHOOSES the mode
 // on the overlord, then Start (so the mode is chosen before any task row exists: it reaches the minions on the task
 // body). M1 Apprentice: every task waits for the owner's approval ON ITS minion's page before it acts, and the overlord
@@ -555,7 +555,7 @@ func m4Audit(t *testing.T, tr *run, _ *trustScript) {
 			}
 		}
 	}
-	for _, c := range []string{"observations", "overrides", "executions"} { // no "orders": R73 has no per-act order cards
+	for _, c := range []string{"observations", "overrides", "executions"} { // no "orders": the trust modes have no per-act order cards
 		if cats[c] == 0 {
 			t.Fatalf("audit has no %s rows: %v", c, cats)
 		}

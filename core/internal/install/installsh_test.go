@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// R33 card 1: packaging/get/install.sh --mode user, run as the normal user against a temp HOME. No root, no network.
+// packaging/get/install.sh --mode user, run as the normal user against a temp HOME. No root, no network.
 
 func installSh(t *testing.T) string {
 	t.Helper()
@@ -154,7 +154,7 @@ func TestInstallShUserUninstallRemovesUserFilesOnly(t *testing.T) {
 	}
 }
 
-// R33 card 4a: --isolation belongs to a user install only; a system install already has per-agent accounts.
+// --isolation belongs to a user install only; a system install already has per-agent accounts.
 func TestInstallShIsolationOnlyWithUserMode(t *testing.T) {
 	home := t.TempDir()
 	out, code := runSh(t, home, "", "--mode", "system", "--isolation", "--check")

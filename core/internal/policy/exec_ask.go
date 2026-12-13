@@ -1,4 +1,4 @@
-// D14 (v0.10.5): every terminal command an agent asks the policy for waits for the owner, whatever the bundle says.
+// Every terminal command an agent asks the policy for waits for the owner, whatever the bundle says.
 // The one gate the prototype keeps (Cheng, 28 Nov): bundles and the no-bundle set permit exec.run inside the
 // workspace, so without this a command ran at once on a minion. The hard line still forbids first. The owner turns
 // the gate off on purpose with TRELLIS_EXEC_ASK=off (also 0, false, no) in the core's environment.
@@ -13,7 +13,7 @@ import (
 // ExecAskID is the policy id reported for a permit turned into an ask.
 const ExecAskID = "exec-owner-ok"
 
-// NetOpenID is the policy id reported when a net.request Ask is opened by default (D16 prototype rule).
+// NetOpenID is the policy id reported when a net.request Ask is opened by default (prototype rule).
 const NetOpenID = "prototype-net-open"
 
 // ExecAskEnabled reports whether agent terminal commands ask the owner (default true).
@@ -25,7 +25,7 @@ func ExecAskEnabled() bool {
 	return true
 }
 
-// ExecAsk turns a permit for an agent's exec.run into an ask, and (D16) turns an unmatched
+// ExecAsk turns a permit for an agent's exec.run into an ask, and turns an unmatched
 // default-deny ask for an agent's net.request into a permit so web/image fetches to unlisted hosts
 // are not held for approval when no policy rule matched. Explicit ask rules (non-empty PolicyIDs/Reasons),
 // Forbid (and the hard line), non-agent principals, and every other action pass through unchanged.

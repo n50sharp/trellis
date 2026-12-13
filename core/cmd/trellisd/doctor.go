@@ -23,9 +23,9 @@ type DoctorReport struct {
 	OK      bool                `json:"ok"`
 	Sandbox doctorSandbox       `json:"sandbox"`
 	Fence   fence.Status        `json:"fence"`
-	Fleet   *doctorFleet        `json:"fleet,omitempty"`  // T067 scenario 11 (fleet.go)
-	Config  *doctorConfigReport `json:"config,omitempty"` // V5 (doctor_aux.go)
-	Aux     *doctorAuxReport    `json:"aux,omitempty"`    // V5 (doctor_aux.go)
+	Fleet   *doctorFleet        `json:"fleet,omitempty"`  // fleet.go
+	Config  *doctorConfigReport `json:"config,omitempty"` // doctor_aux.go
+	Aux     *doctorAuxReport    `json:"aux,omitempty"`    // doctor_aux.go
 	Checks  []doctorCheck       `json:"checks"`
 }
 
@@ -201,7 +201,7 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 		rep.Checks = append(rep.Checks, sc)
 	}
 	if cc, shown := checkCoexist(*coreConfig); shown {
-		rep.Checks = append(rep.Checks, cc) // spec 013 coexist.json neighbours
+		rep.Checks = append(rep.Checks, cc) // coexist.json neighbours
 	}
 	auxRes := runDoctorAux(ctx, doctorAuxInput{
 		goos:           deps.goos,

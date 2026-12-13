@@ -1,4 +1,4 @@
-// Spec 013 design decision 8, PRD E34-S01: doctor check for neighbour services (coexist.json next to
+// PRD E34-S01: doctor check for neighbour services (coexist.json next to
 // core.toml) and the audit that every Trellis identifier carries the trellis prefix.
 package main
 

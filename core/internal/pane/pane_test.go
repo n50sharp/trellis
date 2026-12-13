@@ -220,7 +220,7 @@ func TestVerifyBinary(t *testing.T) {
 	}
 }
 
-// v1.0.12 (card t_13f3b8df item 1): God's Eye View's WebGL map (Cesium) never finished loading in Kheira's pane on Ryzen,
+// God's Eye View's WebGL map (Cesium) never finished loading in Kheira's pane on Ryzen,
 // so clicks on the map did nothing. Headless Chromium with --disable-gpu needs the software GL flags (as
 // bench/explore-score/run-explore.mjs already uses) or WebGL never gets a context.
 func TestBuildArgvSoftwareWebGL(t *testing.T) {

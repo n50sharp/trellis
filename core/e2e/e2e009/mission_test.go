@@ -43,14 +43,14 @@ type missionSpec struct {
 	FindingText string `json:"finding_text"`
 	SteerText   string `json:"steer_text"`
 	AskNote     string `json:"ask_note"`
-	// Trust is the second mission the trust-mode subtests run (spec 012 scenario 7): its steps wait on gates in the
+	// Trust is the second mission the trust-mode subtests run: its steps wait on gates in the
 	// scripted model until the subtest that needs them has set the mode.
 	Trust struct {
 		Text      string        `json:"text"`
 		Objective string        `json:"objective"`
 		Steps     []missionStep `json:"steps"`
 	} `json:"trust"`
-	// Tail is the third mission, run by the fleet tail subtests (spec 013 scenario 8, fleet_tail_test.go): E9[f1] on
+	// Tail is the third mission, run by the fleet tail subtests (fleet_tail_test.go): E9[f1] on
 	// minion 1 fetches the address the rules forbid, E9[f3] on minion 2 runs while the overlord is stopped.
 	Tail struct {
 		Text      string        `json:"text"`

@@ -1,7 +1,6 @@
 //go:build privileged && linux
 
-// Privileged test for the admin endpoint (docs/spec/05-design.md section 2.1 "Admin CLI";
-// specs/005 T050): run as root (scripts/priv-linux.sh ./cmd/trellisd), a root peer on the
+// Privileged test for the admin endpoint (docs/spec/05-design.md section 2.1 "Admin CLI"): run as root (scripts/priv-linux.sh ./cmd/trellisd), a root peer on the
 // admin socket is principal `admin` and reaches approvals.list. Built without runServe so it
 // needs no policy directory inside the test container.
 package main

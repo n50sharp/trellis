@@ -1,6 +1,6 @@
 //go:build linux
 
-// Same-user launch (R33 card 2): no OS user named, no syscall.Credential, runs unprivileged.
+// Same-user launch: no OS user named, no syscall.Credential, runs unprivileged.
 package supervisor
 
 import (

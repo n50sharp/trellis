@@ -22,7 +22,7 @@
 // trust store of approver keys (M1: the node key; M2 adds the overlord realm key). A durable used-grants table
 // refuses a replay after restart (E_CONFLICT).
 //
-// Runner contract (implemented by T043, the privileged helper; fakes in tests):
+// Runner contract (implemented by the privileged helper; fakes in tests):
 //
 //	type Runner interface {
 //	    Run(ctx context.Context, g Grant, a Action) (Transcript, error)

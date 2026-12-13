@@ -1,4 +1,4 @@
-// Tests for the broker, budget and helper wiring of trellisd serve (T043).
+// Tests for the broker, budget and helper wiring of trellisd serve.
 package main
 
 import (
@@ -47,7 +47,7 @@ func TestHelperSubcommand(t *testing.T) {
 		t.Fatalf("helper exit %d: %s", code, errb.String())
 	}
 	var resp broker.HelperResponse
-	if err := json.Unmarshal(out.Bytes(), &resp); err != nil || resp.Error == nil || resp.Error.Code != errs.EUnavailable {
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil || resp.Error == nil || resp.Error.Code != errs.E_UNAVAILABLE {
 		t.Fatalf("response %s: %v", out.String(), err)
 	}
 }
@@ -128,7 +128,7 @@ func testServeBroker(t *testing.T, effect policy.Effect) {
 	}
 	want := broker.StateDone
 	if runtime.GOOS == "windows" {
-		want = broker.StateFailed // the Windows helper table is a stub until T043b
+		want = broker.StateFailed // the Windows helper table is a stub
 	}
 	if tk.State != want || tk.Result == nil || tk.GrantID == "" {
 		t.Fatalf("final ticket: %+v", tk)
@@ -137,7 +137,7 @@ func testServeBroker(t *testing.T, effect policy.Effect) {
 		if got, _ := os.ReadFile(target); string(got) != "hello\n" {
 			t.Fatalf("helper did not write: %q", got)
 		}
-	} else if !strings.Contains(tk.Result.Error, errs.EUnavailable) && !strings.Contains(tk.Result.Error, "not available") {
+	} else if !strings.Contains(tk.Result.Error, errs.E_UNAVAILABLE) && !strings.Contains(tk.Result.Error, "not available") {
 		t.Fatalf("windows error: %+v", tk.Result)
 	}
 

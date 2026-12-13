@@ -88,7 +88,7 @@ const (
 	KindRealmConflict             = "realm_conflict"
 	KindPeerRejected              = "peer_rejected"
 	KindNodeHealth                = "node_health"
-	// spec 009 O9b (overlord aux A9 mission store)
+	// overlord aux A9 mission store
 	KindMissionCreated     = "mission_created"
 	KindMissionPlanned     = "mission_planned"
 	KindMissionStateChange = "mission_state_change"
@@ -102,29 +102,29 @@ const (
 	KindTerminalRequested  = "terminal_requested"
 	KindTerminalDecided    = "terminal_decided"
 	KindTerminalResult     = "terminal_result"
-	// R75-2 Learn API (Apprentice only): counts and hashes, never a request or response body.
+	// Learn API (Apprentice only): counts and hashes, never a request or response body.
 	KindLearnAPIStarted = "learn_api_started"
 	KindLearnAPICapture = "learn_api_capture"
 	KindLearnAPIStopped = "learn_api_stopped"
-	// R75-3: the ops a Learn API session proposed, how each check replay went, and which ones the owner kept. Counts, names and
+	// The ops a Learn API session proposed, how each check replay went, and which ones the owner kept. Counts, names and
 	// hashes only: never an address, a value the owner typed, or an answer.
 	KindOpProposed = "op_proposed"
 	KindOpVerified = "op_verified"
 	KindOpSaved    = "op_saved"
-	// R76: one JEV fast-path decision (route, monitor or slot). Ids, numbers and hashes only: never the words sent to JEV.
+	// One JEV fast-path decision (route, monitor or slot). Ids, numbers and hashes only: never the words sent to JEV.
 	KindFastDecision = "fast_decision"
 
-	// C4 (v1.1.0 M2, docs/78-v110-design.md section 1 M2): one outcome record per agent turn, appended after turn_end.
+	// One outcome record per agent turn, appended after turn_end (docs/78-v110-design.md section 1 M2).
 	KindTurnOutcome = "turn_outcome"
 
-	// C17 (v1.1.0, docs/78-v110-design.md 6.2): the background job queue. bg_job is written only for jobs no
+	// The background job queue (docs/78-v110-design.md 6.2). bg_job is written only for jobs no
 	// other record implies (owner_change); bg_job_run is one record per try of a job (error masked, 300 chars).
 	KindBgJob    = "bg_job"
 	KindBgJobRun = "bg_job_run"
 
-	// C12 (v1.1.0 M13, docs/78-v110-design.md 5.1-5.4): one skill_run per run of a skill (error text masked, 300
-	// chars, input values never stored: inputs_hash only); skill_health_review is the background review's verdict
-	// (C15); skill_hold_lifted lifts a same-failure hold (C14: owner "Try again" or the 7-day reopen).
+	// One skill_run per run of a skill (error text masked, 300
+	// chars, input values never stored: inputs_hash only); skill_health_review is the background review's verdict;
+	// skill_hold_lifted lifts a same-failure hold (owner "Try again" or the 7-day reopen).
 	KindSkillRun          = "skill_run"
 	KindSkillHealthReview = "skill_health_review"
 	KindSkillHoldLifted   = "skill_hold_lifted"

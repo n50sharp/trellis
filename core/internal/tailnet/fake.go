@@ -151,10 +151,10 @@ type FakeNode struct {
 
 func (n *FakeNode) checkReadyLocked() error {
 	if n.closed {
-		return errs.New(errs.EStopped, "tailnet: fake node is closed")
+		return errs.New(errs.E_STOPPED, "tailnet: fake node is closed")
 	}
 	if !n.peer.Online {
-		return errs.New(errs.EUnavailable, "tailnet: fake node is offline")
+		return errs.New(errs.E_UNAVAILABLE, "tailnet: fake node is offline")
 	}
 	return nil
 }
@@ -164,7 +164,7 @@ func (n *FakeNode) Start(_ context.Context) error {
 	n.net.mu.Lock()
 	defer n.net.mu.Unlock()
 	if n.closed {
-		return errs.New(errs.EStopped, "tailnet: fake node is closed")
+		return errs.New(errs.E_STOPPED, "tailnet: fake node is closed")
 	}
 	n.peer.Online = true
 	return nil
@@ -251,7 +251,7 @@ func (n *FakeNode) WhoIs(ctx context.Context, remoteAddr string) (Peer, error) {
 			return q[0].peer.Clone(), nil
 		}
 	}
-	return Peer{}, errs.New(errs.ENotFound, fmt.Sprintf("tailnet: whois unknown addr %q", remoteAddr))
+	return Peer{}, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("tailnet: whois unknown addr %q", remoteAddr))
 }
 
 // Listen opens a virtual tailnet listener backed by an ephemeral loopback TCP socket.
@@ -268,19 +268,19 @@ func (n *FakeNode) Listen(network, addr string) (net.Listener, error) {
 	listenIP, ok := n.peer.Addr()
 	if !ok {
 		n.net.mu.Unlock()
-		return nil, errs.New(errs.EInternal, "tailnet: fake node has no address")
+		return nil, errs.New(errs.E_INTERNAL, "tailnet: fake node has no address")
 	}
 	if host != "" && host != "0.0.0.0" && host != "::" {
 		ip, err := netip.ParseAddr(host)
 		if err != nil || !n.hasAddrLocked(ip) {
 			n.net.mu.Unlock()
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: listen host %q does not belong to node", host))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("tailnet: listen host %q does not belong to node", host))
 		}
 		listenIP = ip
 	}
 	if port != 0 && n.listeners[port] != nil {
 		n.net.mu.Unlock()
-		return nil, errs.New(errs.EConflict, fmt.Sprintf("tailnet: port %d already listening", port))
+		return nil, errs.New(errs.E_CONFLICT, fmt.Sprintf("tailnet: port %d already listening", port))
 	}
 	n.net.mu.Unlock()
 
@@ -299,9 +299,9 @@ func (n *FakeNode) Listen(network, addr string) (net.Listener, error) {
 		n.net.mu.Unlock()
 		_ = raw.Close()
 		if closed {
-			return nil, errs.New(errs.EStopped, "tailnet: fake node is closed")
+			return nil, errs.New(errs.E_STOPPED, "tailnet: fake node is closed")
 		}
-		return nil, errs.New(errs.EConflict, fmt.Sprintf("tailnet: port %d already listening", port))
+		return nil, errs.New(errs.E_CONFLICT, fmt.Sprintf("tailnet: port %d already listening", port))
 	}
 	n.listeners[port] = fl
 	n.net.mu.Unlock()
@@ -331,16 +331,16 @@ func (n *FakeNode) Dial(ctx context.Context, network, addr string) (net.Conn, er
 	target, targetIP, ok := n.net.findByAddrOrHostLocked(host)
 	if !ok {
 		n.net.mu.Unlock()
-		return nil, errs.New(errs.ENotFound, fmt.Sprintf("tailnet: peer %q not found", host))
+		return nil, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("tailnet: peer %q not found", host))
 	}
 	if target.closed || !target.peer.Online {
 		n.net.mu.Unlock()
-		return nil, errs.New(errs.EUnavailable, fmt.Sprintf("tailnet: peer %q is offline", host))
+		return nil, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("tailnet: peer %q is offline", host))
 	}
 	fl := target.listeners[port]
 	if fl == nil {
 		n.net.mu.Unlock()
-		return nil, errs.New(errs.EUnavailable, fmt.Sprintf("tailnet: peer %q not listening on port %d", host, port))
+		return nil, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("tailnet: peer %q not listening on port %d", host, port))
 	}
 	loopbackAddr := fl.loopbackAddr
 	n.net.mu.Unlock()
@@ -396,11 +396,11 @@ func parseFakeTCPAddr(network, addr string, allowZeroPort bool) (string, int, er
 	switch network {
 	case "", "tcp", "tcp4", "tcp6":
 	default:
-		return "", 0, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: unsupported network %q", network))
+		return "", 0, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("tailnet: unsupported network %q", network))
 	}
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
-		return "", 0, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: invalid addr %q: %v", addr, err))
+		return "", 0, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("tailnet: invalid addr %q: %v", addr, err))
 	}
 	port, err := strconv.Atoi(portStr)
 	minPort := 1
@@ -408,7 +408,7 @@ func parseFakeTCPAddr(network, addr string, allowZeroPort bool) (string, int, er
 		minPort = 0
 	}
 	if err != nil || port < minPort || port > 65535 {
-		return "", 0, errs.New(errs.EBadRequest, fmt.Sprintf("tailnet: invalid port %q", portStr))
+		return "", 0, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("tailnet: invalid port %q", portStr))
 	}
 	return host, port, nil
 }

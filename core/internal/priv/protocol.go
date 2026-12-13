@@ -1,5 +1,5 @@
 // Package priv is the narrow protocol between the user-level core and the optional admin helper `trellis-priv`
-// (R33 card 4a, docs/spec/notes/r33-user-level-services.md Option B; architecture 3.3). The helper runs as root or
+// (docs/spec/notes/r33-user-level-services.md Option B, architecture 3.3). The helper runs as root or
 // LocalSystem and does exactly three things for the owner: create/delete an agent OS account and apply a folder ACL.
 // Launch-as (card 4b) is reserved: OpLaunchAs is always refused here.
 //

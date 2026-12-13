@@ -1,6 +1,6 @@
 package egress_test
 
-// K3 (v1.1.0 core patch): egress hands the status, headers and the start of the body of a failed model
+// Egress hands the status, headers and the start of the body of a failed model
 // call to the credential pool, which rests the key by the kind of limit. The client still gets the
 // provider's whole error body.
 

@@ -53,7 +53,7 @@ func errCode(err error) string {
 
 func TestRoleMissingIsNotFound(t *testing.T) {
 	_, err := LoadRole(t.TempDir())
-	if errCode(err) != errs.ENotFound {
+	if errCode(err) != errs.E_NOT_FOUND {
 		t.Fatalf("LoadRole on empty state: got %v, want E_NOT_FOUND", err)
 	}
 }
@@ -66,7 +66,7 @@ func TestRoleCorruptIsInternal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, Dir, RoleFile), []byte("emperor\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadRole(dir); errCode(err) != errs.EInternal {
+	if _, err := LoadRole(dir); errCode(err) != errs.E_INTERNAL {
 		t.Fatalf("corrupt role: got %v, want E_INTERNAL", err)
 	}
 }
@@ -91,7 +91,7 @@ func TestRoleSetFirstThenExplicitChange(t *testing.T) {
 
 	// A change without explicit is refused and leaves the role alone.
 	err = SetRole(ctx, dir, RoleMinion, "owner:cli", "oops", false, l)
-	if errCode(err) != errs.EConflict {
+	if errCode(err) != errs.E_CONFLICT {
 		t.Fatalf("implicit change: got %v, want E_CONFLICT", err)
 	}
 	if r, _ := LoadRole(dir); r != RoleOverlord {
@@ -120,10 +120,10 @@ func TestRoleSetFirstThenExplicitChange(t *testing.T) {
 func TestRoleSetRejectsBadInput(t *testing.T) {
 	ctx := context.Background()
 	l := testLedger(t)
-	if err := SetRole(ctx, t.TempDir(), Role("emperor"), "owner", "", true, l); errCode(err) != errs.EBadRequest {
+	if err := SetRole(ctx, t.TempDir(), Role("emperor"), "owner", "", true, l); errCode(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("bad role: got %v", err)
 	}
-	if err := SetRole(ctx, t.TempDir(), RoleMinion, "", "", true, l); errCode(err) != errs.EBadRequest {
+	if err := SetRole(ctx, t.TempDir(), RoleMinion, "", "", true, l); errCode(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("empty by: got %v", err)
 	}
 }

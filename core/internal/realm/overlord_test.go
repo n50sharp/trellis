@@ -47,7 +47,7 @@ func TestOverlordTransitions(t *testing.T) {
 		}, []string{"standby"}},
 		{"foreign realm refuses start", []step{
 			{peer: peer("r_FOREIGN", 1, true), want: ""},
-			{start: no(), want: StateRefused, wantCode: errs.EConflict},
+			{start: no(), want: StateRefused, wantCode: errs.E_CONFLICT},
 		}, []string{"refused"}},
 		{"foreign realm forced", []step{
 			{peer: peer("r_FOREIGN", 1, true), want: ""},

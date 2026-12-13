@@ -14,7 +14,7 @@ import (
 var ErrSystemInstallRunning = errors.New("a system-level Trellis install is already running on this machine")
 
 // CheckNoRunningSystemInstall refuses to go on while the system unit or service is running. Upgrading from a system
-// install to a user install is a scripted migration (R42), not this installer.
+// install to a user install is a scripted migration, not this installer.
 func CheckNoRunningSystemInstall(e Env, r Runner) error {
 	running := false
 	if e.GOOS == "windows" {

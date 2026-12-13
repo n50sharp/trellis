@@ -15,7 +15,7 @@ import (
 	"trellis.dev/core/internal/tailnet"
 )
 
-// T083 (spec 007 decision 11, scenario 9): lease of lease_s; with no valid lease for 2 x lease_s the
+// Lease of lease_s; with no valid lease for 2 x lease_s the
 // minion is orphaned (exactly one degraded), the next valid lease recovers it (exactly one recovered);
 // a foreign-realm, lower-epoch or expired lease does not count; fleet.status shows it all.
 func TestOrphanEnterRecover(t *testing.T) {

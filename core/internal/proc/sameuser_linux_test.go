@@ -1,6 +1,6 @@
 //go:build linux
 
-// Same-user mode in proc (R33 card 2): no sandbox mechanism does not refuse, and the Spec carries SameUser.
+// Same-user mode in proc: no sandbox mechanism does not refuse, and the Spec carries SameUser.
 package proc
 
 import (

@@ -5,7 +5,7 @@
 // (LocalSystem), driven through the real `trellis` CLI against a real `trellisd serve` under `trellis-boot`, a
 // real trellis-aux from a signed aux bundle, a real trellis-agent launched by the core as the agent OS user,
 // the real vault, egress proxy and Cedar policy, and fake model upstreams reached only by the core.
-// Pattern: the sprint-2 suite (e2e_test.go, helpers_linux_test.go, helpers_windows_test.go).
+// Pattern: the first suite (e2e_test.go, helpers_linux_test.go, helpers_windows_test.go).
 package e2e_test
 
 import (
@@ -193,7 +193,7 @@ func setupE3(t *testing.T, env e2eEnv) *e3Suite {
 	_ = os.Chmod(s.stateDir, 0o700)
 	leftovers.root = s.root
 
-	// The agent and its OS account (sprint 2), created while the core is stopped.
+	// The agent and its OS account, created while the core is stopped.
 	s.agent = "e3" + randHex4(t)
 	leftovers.agent = s.agent
 	leftovers.osUser = accounts.OSUserName(s.agent)
@@ -293,7 +293,7 @@ func setupE3(t *testing.T, env e2eEnv) *e3Suite {
 
 	s.writeConfigs(t)
 
-	// The fence (sprint 2) for the agent user: no direct network.
+	// The fence for the agent user: no direct network.
 	tgt := agentUserRange(t, s.ag, 0)
 	if err := fence.Apply([]fence.UserRange{{Name: tgt.Name, UID: tgt.UID, SID: tgt.SID, Slot: tgt.Slot}}); err != nil {
 		t.Fatalf("fence.Apply for %s: %v", s.ag.OSUser, err)
@@ -305,7 +305,7 @@ func setupE3(t *testing.T, env e2eEnv) *e3Suite {
 	})
 	e3PrepareCoreRunDir(t, leftovers)
 
-	// Real trellisd serve under trellis-boot (sprint 2 S2 part A, S7).
+	// Real trellisd serve under trellis-boot (S2 part A, S7).
 	copyBinaryFile(t, env.trellisdExe, filepath.Join(s.bootBin, "trellisd"+exeSuffix()), 0o755)
 	s.coreEP = endpointFor(t, s.root, "e3-core")
 	s.auxEP = endpointFor(t, s.root, "e3-aux")
@@ -1209,7 +1209,7 @@ func (s *e3Suite) testS2(t *testing.T) {
 	t.Logf("agent launch %s pid %d os_user %s: %d processes checked (%s)", launches[0].LaunchID, launches[0].PID,
 		launches[0].OSUser, checked, note)
 
-	// A direct connect from the agent user still fails (sprint-2 fence), while the core reaches the upstream.
+	// A direct connect from the agent user still fails (the fence), while the core reaches the upstream.
 	out := s.runChild(t, "dial-upstream", "TRELLIS_E2E_UPSTREAM_ADDRS="+s.anth.addr()+","+s.oai.addr())
 	var dial map[string]string
 	parseChildJSONLine(t, out, &dial)
@@ -1706,7 +1706,7 @@ func (s *e3Suite) testS8(t *testing.T) {
 	control("kill")
 	s.waitNoRunningAgent(t, "after agent kill")
 
-	// Emergency stop file (sprint 2): a new chat turn is refused with E_STOPPED.
+	// Emergency stop file: a new chat turn is refused with E_STOPPED.
 	if out, err := exec.Command(s.env.trellisdExe, "ctl", "stop", "--state-dir", s.stateDir).CombinedOutput(); err != nil {
 		t.Fatalf("trellisd ctl stop: %v\n%s", err, out)
 	}

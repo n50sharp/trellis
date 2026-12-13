@@ -63,7 +63,7 @@ func ParseConfig(data []byte) (Config, error) {
 	cfg := DefaultConfig()
 	doc, err := tomlsub.Parse(data, "sandbox.toml")
 	if err != nil {
-		return Config{}, errs.New(errs.EBadRequest, err.Error())
+		return Config{}, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	for _, t := range doc.Tables {
 		for _, e := range t.Entries {
@@ -95,7 +95,7 @@ func ParseConfig(data []byte) (Config, error) {
 				cfg.Linux.LoopbackPortBase = n
 			}
 			if err != nil {
-				return Config{}, errs.New(errs.EBadRequest, doc.Errorf(e.Line, "%v", err).Error())
+				return Config{}, errs.New(errs.E_BAD_REQUEST, doc.Errorf(e.Line, "%v", err).Error())
 			}
 		}
 	}
@@ -166,8 +166,8 @@ func WrapCommand(mech Mechanism, view View, exe string, args []string) (*exec.Cm
 }
 
 // WrapExec returns a command line for mech and view that needs no inherited file
-// descriptors, so a supervisor that takes only exe, args and env can start it
-// (specs/003-m1-agent-thinks T024). Landlock re-executes selfExe (trellisd)
+// descriptors, so a supervisor that takes only exe, args and env can start it.
+// Landlock re-executes selfExe (trellisd)
 // `sandbox-exec --landlock ...`; bwrap is started through
 // `selfExe sandbox-exec --bwrap-seccomp -- bwrap ...`, which creates the seccomp
 // filter pipe itself and hands its descriptor to bwrap --seccomp. An empty selfExe
@@ -183,7 +183,7 @@ func WrapExec(mech Mechanism, view View, selfExe, exe string, args []string) (st
 	if strings.TrimSpace(selfExe) == "" {
 		self, err := os.Executable()
 		if err != nil {
-			return "", nil, errs.New(errs.EInternal, fmt.Sprintf("sandbox: resolve self executable: %v", err))
+			return "", nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("sandbox: resolve self executable: %v", err))
 		}
 		selfExe = self
 	}
@@ -194,7 +194,7 @@ func WrapExec(mech Mechanism, view View, selfExe, exe string, args []string) (st
 	case ModeLandlock:
 		return selfExe, args2, nil
 	default:
-		return "", nil, errs.New(errs.EBadRequest, fmt.Sprintf("sandbox: unknown mechanism %q", mech.Name))
+		return "", nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("sandbox: unknown mechanism %q", mech.Name))
 	}
 }
 
@@ -243,27 +243,27 @@ func validateBindPath(raw string) error {
 func validateMountPath(field, raw string, isAgentSocket bool) error {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("sandbox: %s path must not be empty", field))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("sandbox: %s path must not be empty", field))
 	}
 	clean := filepath.ToSlash(filepath.Clean(trimmed))
 	if !strings.HasPrefix(clean, "/") {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("sandbox: %s path %q must be absolute", field, raw))
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("sandbox: %s path %q must be absolute", field, raw))
 	}
 	if clean == "/" {
-		return errs.New(errs.EForbidden, fmt.Sprintf("sandbox: %s cannot mount root /", field))
+		return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("sandbox: %s cannot mount root /", field))
 	}
 	if filepath.Base(clean) == "tailscaled.sock" || strings.Contains(clean, "/tailscaled.sock") {
-		return errs.New(errs.EForbidden, fmt.Sprintf("sandbox: %s cannot mount tailscaled.sock (%q)", field, raw))
+		return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("sandbox: %s cannot mount tailscaled.sock (%q)", field, raw))
 	}
 	if clean == "/run" || clean == "/var/run" || clean == "/run/tailscale" || clean == "/var/run/tailscale" {
-		return errs.New(errs.EForbidden, fmt.Sprintf("sandbox: %s cannot mount runtime socket directory %q", field, raw))
+		return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("sandbox: %s cannot mount runtime socket directory %q", field, raw))
 	}
 	if clean == "/run/trellis" || clean == "/var/run/trellis" {
-		return errs.New(errs.EForbidden, fmt.Sprintf("sandbox: %s cannot mount %q directory", field, raw))
+		return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("sandbox: %s cannot mount %q directory", field, raw))
 	}
 	if !isAgentSocket {
 		if strings.HasPrefix(clean, "/run/trellis/") || strings.HasPrefix(clean, "/var/run/trellis/") {
-			return errs.New(errs.EForbidden, fmt.Sprintf("sandbox: %s cannot mount /run/trellis path %q; use AgentSocket for the agent's own socket", field, raw))
+			return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("sandbox: %s cannot mount /run/trellis path %q; use AgentSocket for the agent's own socket", field, raw))
 		}
 	}
 	return nil

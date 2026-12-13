@@ -1,4 +1,4 @@
-// Prototype open mode and the optional upstream proxy (card t_281b2e99; owner order 2026-11-26:
+// Prototype open mode and the optional upstream proxy (owner order 2026-11-26:
 // "disable all rules, it is a prototype"). Demo fleets only: see docs "Prototype open mode".
 package egress
 

@@ -1,11 +1,11 @@
 // Package proc implements the core.v1 methods proc.launch, proc.signal and proc.list
-// for kind "agent" (specs/003-m1-agent-thinks T024; stories E05-S01, E27-S01, E18-S03).
+// for kind "agent" (stories E05-S01, E27-S01, E18-S03).
 //
 // Specification references:
 //   - docs/spec/05-design.md section 2.1 (endpoint per caller, caller identity checked
 //     against the launch record) and section 2.2 rows proc.launch, proc.signal, proc.list
 //   - docs/spec/03-architecture.md K1 (process supervisor) and K3 (sandbox)
-//   - schema/v1/aux-api.json transport.agent_bus (T024b: the core brokers the bus over
+//   - schema/v1/aux-api.json transport.agent_bus (the core brokers the bus over
 //     the agent endpoint, internal/bus; launches carry no bus path)
 //   - schema/v1/events.json proc.signaled
 //
@@ -108,7 +108,7 @@ type Service struct {
 	// used for `sandbox-exec` (empty: the running executable). ExtraReadOnly paths are
 	// added to the view. Unused on Windows (ACLs, Job Object and WFP fence instead).
 	Sandbox sandbox.Mechanism
-	// SameUser (R33 card 2): agents run as the user running core. No account, no Credential/CreateProcessAsUser,
+	// SameUser: agents run as the user running core. No account, no Credential/CreateProcessAsUser,
 	// no chown of the agent socket; Linux launches unwrapped (and logs once) when no sandbox mechanism works.
 	SameUser bool
 	ACL      interface {
@@ -171,7 +171,7 @@ type LaunchParams struct {
 	Argv        []string          `json:"argv"`
 	Env         map[string]string `json:"env,omitempty"`
 	Caps        supervisor.Caps   `json:"caps,omitempty"`
-	AppOrigin   string            `json:"app_origin,omitempty"` // kind pane (spec 008 O8c)
+	AppOrigin   string            `json:"app_origin,omitempty"` // kind pane
 	Viewport    *Viewport         `json:"viewport,omitempty"`   // kind pane
 	ProxyPort   int               `json:"proxy_port,omitempty"` // kind pane: the pane's CONNECT tunnel port
 }
@@ -303,7 +303,7 @@ type launchPlan struct {
 // validate applies every proc.launch rule that does not need the OS.
 func (s *Service) validate(ctx context.Context, p LaunchParams) (*launchPlan, *errs.Error) {
 	if p.Kind == KindPane {
-		return s.validatePane(p) // pane.go (spec 008 O8e)
+		return s.validatePane(p) // pane.go
 	}
 	if p.Kind != KindAgent {
 		return nil, badRequest("kind %q is not in M1 (only %q)", p.Kind, KindAgent)

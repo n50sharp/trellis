@@ -1,6 +1,6 @@
 package fleetd
 
-// Overlord join service on tsnet :4443 (T081): specs/007-m2-join-and-trust design decisions 2 to 4 and 7,
+// Overlord join service on tsnet :4443: specs/007-m2-join-and-trust design decisions 2 to 4 and 7,
 // scenarios 1 and 3; docs/spec/03-architecture.md K13. Identity comes from WhoIs, never from the body.
 
 import (
@@ -34,11 +34,11 @@ func (r *Runtime) loadRealmKey() error {
 	b, err := os.ReadFile(filepath.Join(r.cfg.StateDir, realm.Dir, realm.RealmKeyFile))
 	seed, herr := hex.DecodeString(strings.TrimSpace(string(b)))
 	if err != nil || herr != nil || len(seed) != ed25519.SeedSize {
-		return errs.New(errs.EInternal, "fleetd: realm key unreadable")
+		return errs.New(errs.E_INTERNAL, "fleetd: realm key unreadable")
 	}
 	r.ovx.key = ed25519.NewKeyFromSeed(seed)
 	if !r.ovx.key.Public().(ed25519.PublicKey).Equal(r.ident.PublicKey()) {
-		return errs.New(errs.EInternal, "fleetd: realm key does not match the realm identity")
+		return errs.New(errs.E_INTERNAL, "fleetd: realm key does not match the realm identity")
 	}
 	return nil
 }
@@ -74,7 +74,7 @@ func (r *Runtime) handleJoin(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	if !r.ovd.ready.Load() || r.cfg.Policy == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errs.EUnavailable})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errs.E_UNAVAILABLE})
 		return
 	}
 	var req join.Request
@@ -118,7 +118,7 @@ func (r *Runtime) handleGet(w http.ResponseWriter, q *http.Request) {
 	name, h := q.PathValue("file"), sha256.New()
 	var f *os.File
 	var st os.FileInfo
-	var err error = errs.New(errs.ENotFound, name)
+	var err error = errs.New(errs.E_NOT_FOUND, name)
 	if r.cfg.GetDir != "" && getPathOK(name) {
 		full := filepath.Join(r.cfg.GetDir, filepath.FromSlash(name))
 		if li, lerr := os.Lstat(full); lerr != nil || !li.Mode().IsRegular() {
@@ -130,7 +130,7 @@ func (r *Runtime) handleGet(w http.ResponseWriter, q *http.Request) {
 			if st, err = f.Stat(); err == nil && st.Mode().IsRegular() {
 				_, err = io.Copy(h, f)
 			} else if err == nil {
-				err = errs.New(errs.ENotFound, name)
+				err = errs.New(errs.E_NOT_FOUND, name)
 			}
 		}
 	}

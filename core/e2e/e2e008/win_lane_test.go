@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Windows lane for e2e008 (spec 010 sprint 11, T133; spec 010 Environment and scenario 9). When
+// Windows lane for e2e008 (spec 010 Environment and scenario 9). When
 // TRELLIS_E2E_MINION_OS=windows the minion is the Windows host running this test binary and the overlord is a
 // Linux coordinator (scripts/e2e008-win.sh starts it as root in a throwaway LXD container). The Linux scenarios
 // are unchanged; Linux-only assertions (bwrap, cgroup, ss) are skipped on the Windows minion with the reason.

@@ -28,7 +28,7 @@ func TestStoreParkReloadDecide(t *testing.T) {
 	if err := s.Park(parked("r2", now.Add(time.Second), time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Park(parked("r1", now, DefaultTTL)); codeOf(err) != errs.EConflict {
+	if err := s.Park(parked("r1", now, DefaultTTL)); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("duplicate park: %v", err)
 	}
 
@@ -46,14 +46,14 @@ func TestStoreParkReloadDecide(t *testing.T) {
 	if err != nil || r.State != StateApproved || r.Approver != "admin" {
 		t.Fatalf("approve: %+v %v", r, err)
 	}
-	if _, err := s2.Decide("r1", false, "admin", "no", now.Add(time.Minute)); codeOf(err) != errs.EConflict {
+	if _, err := s2.Decide("r1", false, "admin", "no", now.Add(time.Minute)); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("second decision: %v", err)
 	}
-	if _, err := s2.Decide("nope", true, "admin", "", now); codeOf(err) != errs.ENotFound {
+	if _, err := s2.Decide("nope", true, "admin", "", now); codeOf(err) != errs.E_NOT_FOUND {
 		t.Fatalf("unknown: %v", err)
 	}
 	// r2 has a one-minute TTL: deciding after it is refused and marks it expired.
-	if r, err := s2.Decide("r2", true, "admin", "", now.Add(2*time.Minute)); codeOf(err) != errs.EExpired || r.State != StateExpired {
+	if r, err := s2.Decide("r2", true, "admin", "", now.Add(2*time.Minute)); codeOf(err) != errs.E_EXPIRED || r.State != StateExpired {
 		t.Fatalf("late decision: %+v %v", r, err)
 	}
 	if got, _ := s2.Get("r2"); got.State != StateExpired {
@@ -83,7 +83,7 @@ func TestStoreExpire(t *testing.T) {
 	if ex, _ := s.Expire(now.Add(time.Minute)); len(ex) != 0 {
 		t.Fatal("expired twice")
 	}
-	if _, err := s.Decide("a", true, "admin", "", now); codeOf(err) != errs.EConflict {
+	if _, err := s.Decide("a", true, "admin", "", now); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("decide expired: %v", err)
 	}
 }
@@ -96,7 +96,7 @@ func TestTTLBounds(t *testing.T) {
 		t.Fatal(d)
 	}
 	for _, v := range []int{-1, 86401} {
-		if _, err := TTL(v); codeOf(err) != errs.EBadRequest {
+		if _, err := TTL(v); codeOf(err) != errs.E_BAD_REQUEST {
 			t.Fatalf("ttl %d: %v", v, err)
 		}
 	}

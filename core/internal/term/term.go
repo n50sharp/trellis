@@ -1,6 +1,6 @@
-// Package term runs one owner-approved terminal command on this machine (spec 015, sprint 15;
+// Package term runs one owner-approved terminal command on this machine (spec 015;
 // docs/spec/05-design.md section 2.2 term.run). The Runner's dependencies are fixed here so the api
-// server and trellisd wire them once; T195 (docs/spec/05-design.md 2.2, specs/015-ui-flow design decision 7) builds Run.
+// server and trellisd wire them once; Run is built from them (docs/spec/05-design.md 2.2).
 package term
 
 import (

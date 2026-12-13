@@ -11,7 +11,7 @@ import (
 	"trellis.dev/core/internal/vault"
 )
 
-// T193 entry test: the real front door mux, a fake owner login, the vault and the profile writer behind the route.
+// The real front door mux, a fake owner login, the vault and the profile writer behind the route.
 func TestFrontDoorProviderSetup(t *testing.T) {
 	fn := tailnet.NewFakeNet()
 	logins := map[string]string{"laptop": "cheng@example.com", "guest": "guest@example.com"}

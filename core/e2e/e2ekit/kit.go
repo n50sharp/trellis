@@ -1,7 +1,6 @@
 //go:build e2e
 
-// Package e2ekit is the one shared harness of the privileged e2e suites core/e2e/e2e005 to e2e009 (v1.2.0 R207,
-// research/v1.2/01-housekeeping.md section 2 group 1: the suites used to re-copy these helpers per spec). It holds
+// Package e2ekit is the one shared harness of the privileged e2e suites core/e2e/e2e005 to e2e009 (the suites used to re-copy these helpers per spec). It holds
 // the e2e009 versions of the generic helpers (specs/009-missions/spec.md "Environment"): polling, ledger payloads,
 // repo/release/LXD image discovery, join-argument parsing, raw tailnet nodes, the aux SDK type stripper, the canvas
 // stream parser, the LXD box (lxd_linux.go, Windows stubs in lxd_windows.go), the scripted fake model upstream

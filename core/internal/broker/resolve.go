@@ -26,7 +26,7 @@ type FileResolver struct {
 }
 
 // DefaultCommands returns the fixed command for each typed op on this OS (plan decision 4). The runner
-// (T043) maps the same ops to the same commands; winget lives per user, so pkg.install on Windows is a
+// maps the same ops to the same commands; winget lives per user, so pkg.install on Windows is a
 // builtin of the helper.
 func DefaultCommands() map[Op]string {
 	if runtime.GOOS == "windows" {
@@ -56,16 +56,16 @@ func (r FileResolver) Resolve(op Op, args any) (string, string, error) {
 func HashFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", errs.New(errs.ENotFound, fmt.Sprintf("broker: resolve binary %s: %v", path, err))
+		return "", errs.New(errs.E_NOT_FOUND, fmt.Sprintf("broker: resolve binary %s: %v", path, err))
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
-		return "", errs.New(errs.EBadRequest, "broker: binary "+path+" is not a regular file")
+		return "", errs.New(errs.E_BAD_REQUEST, "broker: binary "+path+" is not a regular file")
 	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return "", errs.New(errs.EInternal, fmt.Sprintf("broker: hash %s: %v", path, err))
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("broker: hash %s: %v", path, err))
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }

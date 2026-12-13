@@ -1,7 +1,6 @@
 package fleetd
 
-// T083 large objects over the signed link (specs/007-m2-join-and-trust/spec.md design decision 10,
-// scenario 8, story E12-S07): obj.chunk/obj.done on the overlord's durable command stream, obj.up.chunk/
+// Large objects over the signed link (story E12-S07): obj.chunk/obj.done on the overlord's durable command stream, obj.up.chunk/
 // obj.up.done through the minion's outbox; the receiver assembles with fleetobj and delivers obj.ready.
 
 import (
@@ -19,7 +18,7 @@ import (
 	"trellis.dev/core/internal/realm"
 )
 
-// Peer rejection reasons of object transfer (spec 007 scenarios 4 and 8).
+// Peer rejection reasons of object transfer.
 const (
 	ReasonOutOfScope = "out_of_scope"
 	ReasonBadHash    = "bad_hash"
@@ -41,7 +40,7 @@ func (r *Runtime) SendObject(ctx context.Context, to string, ref blob.Hash) (fle
 		return fleetobj.Manifest{}, err
 	}
 	if r.cfg.Blobs == nil {
-		return fleetobj.Manifest{}, errs.New(errs.EUnavailable, "fleetd: no blob store")
+		return fleetobj.Manifest{}, errs.New(errs.E_UNAVAILABLE, "fleetd: no blob store")
 	}
 	send := func(kind string, p any) error {
 		_, err := r.Link().Queue(r.outbox, kind, p)
@@ -77,7 +76,7 @@ func (r *Runtime) workScope(ctx context.Context, id, kind string) error {
 		return nil
 	}
 	r.rejected(&fleet.Rejection{Reason: ReasonOutOfScope, Sender: id, Kind: kind, Detail: "node lacks scope work"})
-	return errs.New(errs.EForbidden, "fleetd: node "+id+" lacks scope work")
+	return errs.New(errs.E_FORBIDDEN, "fleetd: node "+id+" lacks scope work")
 }
 
 func (r *Runtime) assembler() (*fleetobj.Assembler, error) {

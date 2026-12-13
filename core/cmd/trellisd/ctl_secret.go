@@ -77,7 +77,7 @@ func runCtlSecret(_ context.Context, args []string, stdout, stderr io.Writer) in
 	}
 	if len(pos) != want {
 		if want == 1 && len(pos) > 1 && sub != "revoke" {
-			fmt.Fprintf(stderr, "trellisd %s: %s: the value is read from stdin, never from an argument\n", cmd, errs.EBadRequest)
+			fmt.Fprintf(stderr, "trellisd %s: %s: the value is read from stdin, never from an argument\n", cmd, errs.E_BAD_REQUEST)
 		} else {
 			fmt.Fprintln(stderr, ctlSecretUsage)
 		}
@@ -105,7 +105,7 @@ func runCtlSecret(_ context.Context, args []string, stdout, stderr io.Writer) in
 	w, lock, err := openCtlLedger(ledgerPath, nodeID, flagVisited(fs, "node-id"))
 	var e *errs.Error
 	switch {
-	case errors.As(err, &e) && e.Code == errs.EConflict && !flagVisited(fs, "node-id"):
+	case errors.As(err, &e) && e.Code == errs.E_CONFLICT && !flagVisited(fs, "node-id"):
 		fmt.Fprintf(stderr, "trellisd %s: core is running; it records the ledger event\n", cmd)
 	case err != nil:
 		fmt.Fprintf(stderr, "trellisd %s: %v\n", cmd, err)

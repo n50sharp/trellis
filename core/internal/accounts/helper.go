@@ -1,6 +1,6 @@
 package accounts
 
-// Admin-helper path (R33 card 4a, docs/spec/notes/r33-user-level-services.md Option B). When the optional helper
+// Admin-helper path (docs/spec/notes/r33-user-level-services.md Option B). When the optional helper
 // `trellis-priv` is installed, a user-level core makes agent OS accounts and folder ACLs through it. The helper only
 // creates/deletes `trellis-a-*` accounts and applies ACLs under the owner's Trellis state dir, so the core makes the
 // home and workspace folders itself (as the owner) and then asks for the agent account to be granted access.
@@ -74,7 +74,7 @@ func (m *Manager) createViaHelper(ctx context.Context, name string) (Agent, erro
 	osUser := OSUserName(name)
 	home, ws := m.HomePath(name), m.WorkspacePath(name)
 	if _, err := os.Stat(home); err == nil {
-		return Agent{}, errs.New(errs.EConflict, fmt.Sprintf("accounts: agent %q already exists", name))
+		return Agent{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: agent %q already exists", name))
 	}
 	var resp priv.Response
 	err := m.helperCall(ctx, name, privPayload{Op: priv.OpAccountCreate, Name: osUser}, func() error {
@@ -147,7 +147,7 @@ func (m *Manager) helperAgent(name string) Agent {
 func (m *Manager) removeViaHelper(ctx context.Context, name string, archive bool) (Agent, string, bool, error) {
 	ag := m.helperAgent(name)
 	if _, err := os.Stat(ag.Home); err != nil {
-		return ag, "", false, errs.New(errs.ENotFound, fmt.Sprintf("accounts: agent %q not found", name))
+		return ag, "", false, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("accounts: agent %q not found", name))
 	}
 	var archivePath string
 	if archive {

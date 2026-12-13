@@ -22,7 +22,7 @@ func (c *fakeClock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// T069: minion beats reach the overlord tracker; a stopped minion yields exactly one
+// Minion beats reach the overlord tracker; a stopped minion yields exactly one
 // node_health unhealthy after 3 intervals, a restart exactly one healthy; fleet.status shows it.
 func TestHeartbeatTrackerHealth(t *testing.T) {
 	clk := &fakeClock{t: time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)}

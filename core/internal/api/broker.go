@@ -32,7 +32,7 @@ type EscalationStatusParams struct {
 	WaitMS       int    `json:"wait_ms,omitempty"`
 }
 
-// EscalationConsumeParams: the approved escalation and the action digest it is bound to (spec 008 O8c).
+// EscalationConsumeParams: the approved escalation and the action digest it is bound to.
 type EscalationConsumeParams struct {
 	EscalationID string `json:"escalation_id"`
 	Digest       string `json:"digest"`
@@ -73,7 +73,7 @@ func brokerErr(err error) *errs.Error {
 	if errors.As(err, &e) {
 		return e
 	}
-	return errs.New(errs.EInternal, err.Error())
+	return errs.New(errs.E_INTERNAL, err.Error())
 }
 
 // RegisterBroker serves the broker methods from b. Call before Serve.
@@ -95,7 +95,7 @@ func (s *Server) RegisterBroker(b *broker.Service) {
 			return nil, e
 		}
 		if p.WaitMS < 0 || time.Duration(p.WaitMS)*time.Millisecond > broker.MaxWait {
-			return nil, errs.New(errs.EBadRequest, "escalation.status: wait_ms must be between 0 and 120000")
+			return nil, errs.New(errs.E_BAD_REQUEST, "escalation.status: wait_ms must be between 0 and 120000")
 		}
 		t, err := b.Status(ctx, principal, p.EscalationID, time.Duration(p.WaitMS)*time.Millisecond)
 		if err != nil {
@@ -142,7 +142,7 @@ func (s *Server) RegisterBroker(b *broker.Service) {
 			return nil, e
 		}
 		if p.Decision != "approve" && p.Decision != "deny" {
-			return nil, errs.New(errs.EBadRequest, `approvals.decide: decision must be "approve" or "deny"`)
+			return nil, errs.New(errs.E_BAD_REQUEST, `approvals.decide: decision must be "approve" or "deny"`)
 		}
 		t, err := b.Decide(ctx, principal, p.ID, p.Decision == "approve", p.Reason)
 		if err != nil {

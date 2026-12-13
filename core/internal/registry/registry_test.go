@@ -65,7 +65,7 @@ func TestAddGetListReopen(t *testing.T) {
 	if a.NodeID == b.NodeID {
 		t.Fatal("node ids must be unique")
 	}
-	if _, err := r.Add(ctx, "nodekey:aaaa", pubHex(t), "x", "linux"); code(err) != errs.EConflict {
+	if _, err := r.Add(ctx, "nodekey:aaaa", pubHex(t), "x", "linux"); code(err) != errs.E_CONFLICT {
 		t.Fatalf("duplicate tailnet key: %v", err)
 	}
 
@@ -73,7 +73,7 @@ func TestAddGetListReopen(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, a) {
 		t.Fatalf("Get = %+v, %v; want %+v", got, err, a)
 	}
-	if _, err := r.Get(ctx, "nodekey:none"); code(err) != errs.ENotFound {
+	if _, err := r.Get(ctx, "nodekey:none"); code(err) != errs.E_NOT_FOUND {
 		t.Fatalf("Get missing: %v", err)
 	}
 	byID, err := r.GetByID(ctx, b.NodeID)
@@ -85,13 +85,13 @@ func TestAddGetListReopen(t *testing.T) {
 	if err := r.Touch(ctx, a.NodeID, clock); err != nil {
 		t.Fatalf("Touch: %v", err)
 	}
-	if err := r.Touch(ctx, "n_missing", clock); code(err) != errs.ENotFound {
+	if err := r.Touch(ctx, "n_missing", clock); code(err) != errs.E_NOT_FOUND {
 		t.Fatalf("Touch missing: %v", err)
 	}
 	if err := r.Revoke(ctx, b.NodeID); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
-	if err := r.Revoke(ctx, "n_missing"); code(err) != errs.ENotFound {
+	if err := r.Revoke(ctx, "n_missing"); code(err) != errs.E_NOT_FOUND {
 		t.Fatalf("Revoke missing: %v", err)
 	}
 	if ok, _ := r.Active(ctx, "nodekey:bbbb"); ok {
@@ -104,7 +104,7 @@ func TestAddGetListReopen(t *testing.T) {
 		t.Fatalf("unknown key Active = %v, %v", ok, err)
 	}
 	// A revoked tailnet key cannot be added again.
-	if _, err := r.Add(ctx, "nodekey:bbbb", pb, "trellis-m-lxd", "linux"); code(err) != errs.EConflict {
+	if _, err := r.Add(ctx, "nodekey:bbbb", pb, "trellis-m-lxd", "linux"); code(err) != errs.E_CONFLICT {
 		t.Fatalf("re-add revoked: %v", err)
 	}
 	r.Close()
@@ -138,14 +138,14 @@ func TestAddValidates(t *testing.T) {
 		{"nodekey:x", pubHex(t), "h", "plan9"},
 	}
 	for i, c := range cases {
-		if _, err := r.Add(ctx, c.key, c.pub, c.host, c.os); code(err) != errs.EBadRequest {
+		if _, err := r.Add(ctx, c.key, c.pub, c.host, c.os); code(err) != errs.E_BAD_REQUEST {
 			t.Errorf("case %d: got %v, want E_BAD_REQUEST", i, err)
 		}
 	}
 }
 
 func TestOpenEmptyDir(t *testing.T) {
-	if _, err := Open(""); code(err) != errs.EBadRequest {
+	if _, err := Open(""); code(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("Open(\"\") = %v", err)
 	}
 }

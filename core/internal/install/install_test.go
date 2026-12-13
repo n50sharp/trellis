@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// R33 card 1: user-level install (docs/spec/notes/r33-user-level-services.md). Pure path/unit rendering plus a
+// user-level install (docs/spec/notes/r33-user-level-services.md). Pure path/unit rendering plus a
 // fake Runner, so everything here runs as a normal user on any OS.
 
 func TestParseModeDefaultsToUser(t *testing.T) {

@@ -1,6 +1,6 @@
 package fleetd
 
-// T098 (specs/009-missions/tasks.md wave 1, E13-S01; docs/spec/05-design.md section 4 ledger.batch and
+// Ledger replication (E13-S01; docs/spec/05-design.md section 4 ledger.batch and
 // ledger.ack, sections 3.1 hash rule and 3.5 fleet_events; architecture 6.2, storage principle 1): the
 // overlord verifies every batch (epoch, node id, hash chain from the last accepted head), acks the highest
 // contiguous seq, ignores duplicates, refuses a gap with no ack, hands verified events to aux and reports

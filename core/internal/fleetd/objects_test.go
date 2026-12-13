@@ -109,7 +109,7 @@ func haveCount(dir string, ref blob.Hash) int {
 	return bytes.Count(b, []byte{1})
 }
 
-// T083 (spec 007 decision 10, scenario 8): 64 MiB overlord to minion and back over FakeNet and natsx,
+// 64 MiB overlord to minion and back over FakeNet and natsx,
 // the overlord restarted mid-transfer each way; same SHA-256, obj.ready on fleet.subscribe, every chunk once.
 func TestObject64MiBBothWaysOverlordRestart(t *testing.T) {
 	ov, mn := fleetPair(t, tailnet.NewFakeNet(), objMod(0))
@@ -196,7 +196,7 @@ func rejectedReasons(t *testing.T, s *side) string {
 	return strings.Join(out, "\n")
 }
 
-// T083: no work scope refuses both ways (out_of_scope), an object over max_object_mb is refused, and a
+// No work scope refuses both ways (out_of_scope), an object over max_object_mb is refused, and a
 // tampered obj.done from the admin console is peer_rejected {bad_hash} with nothing stored.
 func TestObjectScopeLimitBadHash(t *testing.T) {
 	ov, mn := fleetPair(t, tailnet.NewFakeNet(), objMod(1<<20))

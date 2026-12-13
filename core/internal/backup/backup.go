@@ -103,7 +103,7 @@ func ownerPubPath(stateDir string) string { return filepath.Join(stateDir, "back
 func InitKey(stateDir, out string, force bool) (fp string, err error) {
 	pubPath := ownerPubPath(stateDir)
 	if _, e := os.Stat(pubPath); e == nil && !force {
-		return "", errs.New(errs.EConflict, "owner key exists: pass --force to replace it")
+		return "", errs.New(errs.E_CONFLICT, "owner key exists: pass --force to replace it")
 	}
 	priv, pub, err := GenerateOwnerKey()
 	if err != nil {
@@ -127,10 +127,10 @@ func Run(stateDir string, p RunParams) (RunResult, error) {
 	start := now()
 	pubPEM, err := os.ReadFile(ownerPubPath(stateDir))
 	if err != nil {
-		return RunResult{}, errs.New(errs.EBadRequest, NoKeyMsg)
+		return RunResult{}, errs.New(errs.E_BAD_REQUEST, NoKeyMsg)
 	}
 	if _, err := ParsePublic(pubPEM); err != nil {
-		return RunResult{}, errs.New(errs.EBadRequest, NoKeyMsg)
+		return RunResult{}, errs.New(errs.E_BAD_REQUEST, NoKeyMsg)
 	}
 	if p.Keep <= 0 {
 		p.Keep = 7
@@ -139,7 +139,7 @@ func Run(stateDir string, p RunParams) (RunResult, error) {
 	id := prefix + start.UTC().Format("20060102T150405Z")
 	dir := filepath.Join(target, id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return RunResult{}, errs.New(errs.EInternal, err.Error())
+		return RunResult{}, errs.New(errs.E_INTERNAL, err.Error())
 	}
 	res := RunResult{BackupID: id, Dir: dir, Integrity: "failed"}
 	m, err := write(stateDir, dir, id, start)

@@ -1,4 +1,4 @@
-// Raw CDP pipe relay for pane.cdp {pane_id} (spec 008 design decision 1, takeover.go pattern).
+// Raw CDP pipe relay for pane.cdp {pane_id} (takeover.go pattern).
 package api
 
 import (

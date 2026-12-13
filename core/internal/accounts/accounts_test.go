@@ -52,8 +52,8 @@ func TestValidateName(t *testing.T) {
 			t.Errorf("ValidateName(%q) = nil, want error", name)
 			continue
 		}
-		if !strings.Contains(err.Error(), errs.EBadRequest) {
-			t.Errorf("ValidateName(%q) error = %q, want %s", name, err.Error(), errs.EBadRequest)
+		if !strings.Contains(err.Error(), errs.E_BAD_REQUEST) {
+			t.Errorf("ValidateName(%q) error = %q, want %s", name, err.Error(), errs.E_BAD_REQUEST)
 		}
 	}
 }
@@ -342,7 +342,7 @@ func TestSDDLBuilders(t *testing.T) {
 	}
 }
 
-// D13: the Windows local user name limit is 20; "overlord-assist" (the Agent Chat account) did not fit with the prefix.
+// The Windows local user name limit is 20; "overlord-assist" (the Agent Chat account) did not fit with the prefix.
 func TestWindowsUserNameFitsTheLimit(t *testing.T) {
 	for _, name := range []string{"overlord", "missioner", "worker", "overlord-assist", "a-very-long-agent-name-23"} {
 		u := windowsUserName(name)

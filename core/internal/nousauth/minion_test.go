@@ -1,6 +1,6 @@
 package nousauth
 
-// Tests for the minion side of the Nous subscription (v1.1.0 card N1e, R190): the overlord holds and refreshes the
+// Tests for the minion side of the Nous subscription: the overlord holds and refreshes the
 // sign-in; minions get each new access token (never the refresh token), adopt only a newer one, never call the
 // portal, and stop with "waiting for the overlord" once their token is past expiry with no newer one.
 // The transport here is a goroutine per minion calling WaitNewer on the overlord vault, the same primitive the fleet

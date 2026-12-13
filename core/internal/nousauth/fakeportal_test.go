@@ -1,4 +1,4 @@
-// Fake Nous portal for the accelerated soak test (v1.1.0 card N1g, R190).
+// Fake Nous portal for the accelerated soak test.
 //
 // Issues 2 s access tokens and single-use rotating refresh tokens, revokes the session on any refresh-token reuse
 // (matching the real portal), injects random 5xx and Vercel checkpoint answers, and can stop for good to trigger

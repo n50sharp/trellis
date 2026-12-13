@@ -1,4 +1,4 @@
-// Nous tokens in the vault and the one running sign-in on the overlord (v1.1.0 card N1b, R190).
+// Nous tokens in the vault and the one running sign-in on the overlord.
 // Shapes follow Hermes hermes_cli/auth_nous.py (access_token, refresh_token, expires_at); unlike Hermes, which
 // keeps them in ~/.hermes/auth.json, Kheira keeps them only in the encrypted vault (node scope).
 package nousauth
@@ -15,7 +15,7 @@ import (
 	"trellis.dev/core/internal/vault"
 )
 
-// Vault secret names (node scope). No egress profile names them, so no agent ever gets them (N1f wires use).
+// Vault secret names (node scope). No egress profile names them, so no agent ever gets them (fallback.go wires their use).
 const (
 	SecretAccess    = "nous_access"
 	SecretRefresh   = "nous_refresh"
@@ -51,13 +51,13 @@ func store(v *vault.Vault, name string, value []byte, by string) error {
 // or expiry revokes the old one so the three never disagree.
 func SaveTokens(v *vault.Vault, by string, t Token) error {
 	if v == nil || t.AccessToken == "" {
-		return errs.New(errs.EBadRequest, "nous: vault and access token are required")
+		return errs.New(errs.E_BAD_REQUEST, "nous: vault and access token are required")
 	}
 	tokMu.Lock()
 	defer tokMu.Unlock()
-	defer notify(v) // minions waiting in WaitNewer get the new token (N1e)
+	defer notify(v) // minions waiting in WaitNewer get the new token
 	// The refresh token first (single use: once redeemed, the new one is the only way back), then the expiry, then
-	// the access token; nothing uses the access token before all three are stored (N1d).
+	// the access token; nothing uses the access token before all three are stored.
 	for _, kv := range [][2]string{{SecretRefresh, t.RefreshToken}, {SecretExpiresAt, expiry(t)}} {
 		var err error
 		switch {
@@ -86,7 +86,7 @@ func SignedIn(v *vault.Vault) bool { return v != nil && live(v, SecretAccess) }
 // ClearTokens revokes every Nous secret (sign out). Revoking drops the ciphertext; the record stays (vault rule).
 func ClearTokens(v *vault.Vault, by string) error {
 	if v == nil {
-		return errs.New(errs.EUnavailable, "nous: the vault is not running")
+		return errs.New(errs.E_UNAVAILABLE, "nous: the vault is not running")
 	}
 	tokMu.Lock()
 	defer tokMu.Unlock()
@@ -160,7 +160,7 @@ func (m *Manager) Start(ctx context.Context, clientID string, v *vault.Vault, by
 		return Pending{}, ErrNotConfigured
 	}
 	if v == nil {
-		return Pending{}, errs.New(errs.EUnavailable, "nous: the vault is not running")
+		return Pending{}, errs.New(errs.E_UNAVAILABLE, "nous: the vault is not running")
 	}
 	m.startMu.Lock()
 	defer m.startMu.Unlock()

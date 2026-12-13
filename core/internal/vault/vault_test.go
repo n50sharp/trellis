@@ -81,10 +81,10 @@ func TestRotateRevokeAndPutConflict(t *testing.T) {
 	if err := v.Put(ScopeNode, "k", []byte("one"), "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.Put(ScopeNode, "k", []byte("two"), "admin"); errCode(err) != errs.EConflict {
+	if err := v.Put(ScopeNode, "k", []byte("two"), "admin"); errCode(err) != errs.E_CONFLICT {
 		t.Fatalf("Put existing: %v", err)
 	}
-	if err := v.Rotate(ScopeNode, "missing", []byte("x"), "admin"); errCode(err) != errs.ENotFound {
+	if err := v.Rotate(ScopeNode, "missing", []byte("x"), "admin"); errCode(err) != errs.E_NOT_FOUND {
 		t.Fatalf("Rotate missing: %v", err)
 	}
 	if err := v.Rotate(ScopeNode, "k", []byte("two"), "admin"); err != nil {
@@ -100,7 +100,7 @@ func TestRotateRevokeAndPutConflict(t *testing.T) {
 	if err := v.Revoke(ScopeNode, "k", "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Use(ScopeNode, "k", "aux", "t", ""); errCode(err) != errs.EForbidden {
+	if _, err := v.Use(ScopeNode, "k", "aux", "t", ""); errCode(err) != errs.E_FORBIDDEN {
 		t.Fatalf("Use revoked: %v", err)
 	}
 	m := v.List("")
@@ -128,14 +128,14 @@ func TestValidation(t *testing.T) {
 		{ScopeNode, "Upper"}, {ScopeNode, "-lead"}, {ScopeNode, ""}, {ScopeNode, strings.Repeat("a", 64)},
 		{ScopeNode, "a/b"}, {"plugin:x", "ok"}, {"agent:", "ok"}, {"agent:Bad", "ok"}, {"", "ok"},
 	} {
-		if err := v.Put(c.scope, c.name, []byte("x"), "admin"); errCode(err) != errs.EBadRequest {
+		if err := v.Put(c.scope, c.name, []byte("x"), "admin"); errCode(err) != errs.E_BAD_REQUEST {
 			t.Errorf("Put(%q,%q) = %v, want E_BAD_REQUEST", c.scope, c.name, err)
 		}
 	}
-	if err := v.Put(ScopeNode, "ok", nil, "admin"); errCode(err) != errs.EBadRequest {
+	if err := v.Put(ScopeNode, "ok", nil, "admin"); errCode(err) != errs.E_BAD_REQUEST {
 		t.Errorf("empty value: %v", err)
 	}
-	if err := v.Put(ScopeNode, "ok", []byte("x"), "admin", "Bad Agent"); errCode(err) != errs.EBadRequest {
+	if err := v.Put(ScopeNode, "ok", []byte("x"), "admin", "Bad Agent"); errCode(err) != errs.E_BAD_REQUEST {
 		t.Errorf("bad agent allow-list: %v", err)
 	}
 	if err := v.Put("agent:coder", "a.b_c-9", []byte("x"), "admin"); err != nil {
@@ -159,7 +159,7 @@ func TestWrongKeyFailsClosed(t *testing.T) {
 	}
 	v2 := openT(t, dir)
 	got, err := v2.Use(ScopeNode, "k", "aux", "t", "")
-	if got != nil || errCode(err) != errs.EInternal {
+	if got != nil || errCode(err) != errs.E_INTERNAL {
 		t.Fatalf("wrong key Use = %q, %v; want nil, E_INTERNAL", got, err)
 	}
 	if strings.Contains(err.Error(), string(secretVal)) {
@@ -173,7 +173,7 @@ func TestWrongKeyFailsClosed(t *testing.T) {
 	if err := writeAtomic(filepath.Join(dir, KeyFile), blob); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(dir); errCode(err) != errs.EInternal {
+	if _, err := Open(dir); errCode(err) != errs.E_INTERNAL {
 		t.Fatalf("short key Open: %v", err)
 	}
 }
@@ -202,7 +202,7 @@ func TestAADSwapDetected(t *testing.T) {
 	}
 	v2 := openT(t, dir)
 	got, err := v2.Use(ScopeNode, "b", "aux", "t", "")
-	if got != nil || errCode(err) != errs.EInternal {
+	if got != nil || errCode(err) != errs.E_INTERNAL {
 		t.Fatalf("swapped record Use = %q, %v", got, err)
 	}
 	if got, err := v2.Use(ScopeNode, "a", "aux", "t", ""); err != nil || string(got) != "value-a" {
@@ -298,11 +298,11 @@ func TestScopeRules(t *testing.T) {
 		if c.ok && err != nil {
 			t.Errorf("Use(%s/%s) as %s: %v", c.scope, c.name, c.principal, err)
 		}
-		if !c.ok && errCode(err) != errs.EForbidden {
+		if !c.ok && errCode(err) != errs.E_FORBIDDEN {
 			t.Errorf("Use(%s/%s) as %s = %v, want E_FORBIDDEN", c.scope, c.name, c.principal, err)
 		}
 	}
-	if _, err := v.Use(ScopeNode, "nope", "aux", "t", ""); errCode(err) != errs.ENotFound {
+	if _, err := v.Use(ScopeNode, "nope", "aux", "t", ""); errCode(err) != errs.E_NOT_FOUND {
 		t.Errorf("missing: %v", err)
 	}
 	var seen []string
@@ -397,7 +397,7 @@ func TestReadValue(t *testing.T) {
 		}
 	}
 	for _, in := range []string{"", "\n", "\r\n", strings.Repeat("x", MaxValue+1)} {
-		if _, err := ReadValue(strings.NewReader(in), &bytes.Buffer{}); errCode(err) != errs.EBadRequest {
+		if _, err := ReadValue(strings.NewReader(in), &bytes.Buffer{}); errCode(err) != errs.E_BAD_REQUEST {
 			t.Errorf("ReadValue(len %d) = %v, want E_BAD_REQUEST", len(in), err)
 		}
 	}

@@ -7,7 +7,7 @@ import (
 	"trellis.dev/core/internal/registry"
 )
 
-// InviteRow is one fleet.invites row (spec 015); never a token or a hash.
+// InviteRow is one fleet.invites row; never a token or a hash.
 type InviteRow struct {
 	Label     string `json:"label"`
 	State     string `json:"state"` // valid | used | expired
@@ -31,7 +31,7 @@ func (r *Runtime) ListInvites(ctx context.Context) (InvitesResult, error) {
 func InvitesFrom(ctx context.Context, reg *registry.Registry) (InvitesResult, error) {
 	res := InvitesResult{Invites: []InviteRow{}}
 	if reg == nil {
-		return res, errs.New(errs.EUnavailable, "fleetd: registry unavailable")
+		return res, errs.New(errs.E_UNAVAILABLE, "fleetd: registry unavailable")
 	}
 	list, err := reg.Invites(ctx)
 	if err != nil {

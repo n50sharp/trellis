@@ -1,4 +1,4 @@
-// The overlord's Nous token refresher (v1.1.0 card N1d, R190; docs/nous-subscription-assessment.md sections 1, 2
+// The overlord's Nous token refresher (docs/nous-subscription-assessment.md sections 1, 2
 // point 3 and 3 card 3; design docs/78-v110-design.md section 6: background work, never inside a reply).
 //
 // Ported from Hermes Agent (MIT License, Copyright (c) Nous Research; https://github.com/NousResearch/hermes-agent):
@@ -17,7 +17,7 @@
 // the state dir means one refresh at a time even across two core processes (Hermes uses a process lock on
 // auth.json). Order per refresh: the new refresh, expiry and access tokens go to the vault first, then the egress
 // secret (provider.nous, or the legacy nous) is rotated to the new JWT, so egress injects it unchanged. The owner's
-// API key is copied once to nous_api_key and never overwritten (the fallback, N1f).
+// API key is copied once to nous_api_key and never overwritten (the fallback).
 package nousauth
 
 import (
@@ -60,7 +60,7 @@ const (
 )
 
 // ErrSessionEnded: the portal refused the refresh token for good (invalid_grant or reuse). The owner signs in again.
-var ErrSessionEnded = errs.New(errs.EExpired, "The Nous sign-in ended; sign in again on the overlord")
+var ErrSessionEnded = errs.New(errs.E_EXPIRED, "The Nous sign-in ended; sign in again on the overlord")
 
 // Refresher keeps the overlord's Nous tokens fresh in the background. Zero fields get defaults.
 type Refresher struct {
@@ -373,7 +373,7 @@ func (r *Refresher) publish(access string) error {
 }
 
 // publishEgress rotates egress secret name to access, keeping the owner's API key (copied once to nous_api_key, never
-// overwritten). Shared by the overlord's refresher and a minion adopting a pushed token (N1e).
+// overwritten). Shared by the overlord's refresher and a minion adopting a pushed token.
 func publishEgress(v *vault.Vault, name, access, by string) error {
 	if !live(v, name) {
 		return v.Put(vault.ScopeNode, name, []byte(access), by)

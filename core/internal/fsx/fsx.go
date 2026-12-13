@@ -1,5 +1,4 @@
-// Package fsx holds the two small file writers every core package shares (v1.2.0 N1,
-// research/v1.2/03-thermo-nuclear.md): replace a file atomically, and create a file only if it is new.
+// Package fsx holds the two small file writers every core package shares: replace a file atomically, and create a file only if it is new.
 package fsx
 
 import (

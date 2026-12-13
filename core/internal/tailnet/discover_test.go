@@ -129,18 +129,18 @@ func TestFindOverlordWithVerifyCallback(t *testing.T) {
 
 func TestFindOverlordErrors(t *testing.T) {
 	ctx := context.Background()
-	if _, _, err := FindOverlord(ctx, nil, OverlordPin{OverlordNodeKey: "k"}); !hasErrCode(err, errs.EBadRequest) {
-		t.Fatalf("nil node err = %v, want %s", err, errs.EBadRequest)
+	if _, _, err := FindOverlord(ctx, nil, OverlordPin{OverlordNodeKey: "k"}); !hasErrCode(err, errs.E_BAD_REQUEST) {
+		t.Fatalf("nil node err = %v, want %s", err, errs.E_BAD_REQUEST)
 	}
 
 	fn := NewFakeNet()
 	minion := fn.AddNode(Peer{Host: "m1", Online: true})
-	if _, _, err := FindOverlord(ctx, minion, OverlordPin{}); !hasErrCode(err, errs.EBadRequest) {
-		t.Fatalf("empty pin err = %v, want %s", err, errs.EBadRequest)
+	if _, _, err := FindOverlord(ctx, minion, OverlordPin{}); !hasErrCode(err, errs.E_BAD_REQUEST) {
+		t.Fatalf("empty pin err = %v, want %s", err, errs.E_BAD_REQUEST)
 	}
 
-	if _, _, err := FindOverlord(ctx, minion, OverlordPin{OverlordNodeKey: "missing"}); !hasErrCode(err, errs.ENotFound) {
-		t.Fatalf("no overlord err = %v, want %s", err, errs.ENotFound)
+	if _, _, err := FindOverlord(ctx, minion, OverlordPin{OverlordNodeKey: "missing"}); !hasErrCode(err, errs.E_NOT_FOUND) {
+		t.Fatalf("no overlord err = %v, want %s", err, errs.E_NOT_FOUND)
 	}
 
 	wantErr := errors.New("peers unavailable")

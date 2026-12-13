@@ -56,19 +56,19 @@ func TestPrivilegedHelperLinux(t *testing.T) {
 	os.Remove(target)
 
 	// replay
-	if _, err := h.Run(ctx(), g, write); codeOf(err) != errs.EConflict {
+	if _, err := h.Run(ctx(), g, write); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("replay: %v", err)
 	}
 	// one argument changed under a fresh grant for the original
 	g = grant(write, time.Minute)
 	changed := write
 	changed.Args = rawJSON(FSWriteArgs{Path: target, Content: "something else\n"})
-	if _, err := h.Run(ctx(), g, changed); codeOf(err) != errs.EForbidden {
+	if _, err := h.Run(ctx(), g, changed); codeOf(err) != errs.E_FORBIDDEN {
 		t.Fatalf("changed arg: %v", err)
 	}
 	// expired
 	g = grant(write, -time.Second)
-	if _, err := h.Run(ctx(), g, write); codeOf(err) != errs.EExpired {
+	if _, err := h.Run(ctx(), g, write); codeOf(err) != errs.E_EXPIRED {
 		t.Fatalf("expired: %v", err)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {

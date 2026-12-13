@@ -1,7 +1,7 @@
 //go:build e2e && privileged
 
 // Privileged harness for core/e2e/e2e005 (spec 005 acceptance suite, scenarios 1 to 8).
-// Reuses the sprint 3/4 pattern: real trellis-boot + trellisd serve, real OS agent account and
+// Reuses the earlier suites' pattern: real trellis-boot + trellisd serve, real OS agent account and
 // sandbox/fence, real vault + Cedar policy + egress proxy, real trellis-aux + node.db + ledger.db,
 // real trellis-agent + trellis CLI, scripted fake upstreams, and a settable test clock.
 // Spec: specs/005-m1-agent-works-unattended/spec.md, plan.md.

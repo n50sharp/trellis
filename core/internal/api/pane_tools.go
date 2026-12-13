@@ -1,5 +1,4 @@
-// Agent pane tools proxy: pane.open, pane.snapshot, pane.act, pane.lease, pane.list (architecture A10 "Provides";
-// spec 008 card T093 item 4, design decisions 7 to 9; defect card t_5ed8bddd). The A10 PaneController lives in
+// Agent pane tools proxy: pane.open, pane.snapshot, pane.act, pane.lease, pane.list (architecture A10 "Provides"). The A10 PaneController lives in
 // aux-node; the core forwards each call over the node-local aux pane socket (newline JSON-RPC 2.0, the aux.v1
 // envelope) and returns the controller's result unchanged. The core stamps agent_id from the caller's principal,
 // so an agent can only ever name itself; the controller then enforces per-agent pane ownership.
@@ -38,7 +37,7 @@ type PaneOpenParams struct {
 	SessionID string        `json:"session_id,omitempty"`
 	URL       string        `json:"url"`
 	Viewport  *PaneViewport `json:"viewport,omitempty"`
-	// Canvas opens the pane straight into an Operation canvas slot: "main" or "canvas2" (D17). Empty: no slot.
+	// Canvas opens the pane straight into an Operation canvas slot: "main" or "canvas2". Empty: no slot.
 	Canvas string `json:"canvas,omitempty"`
 }
 

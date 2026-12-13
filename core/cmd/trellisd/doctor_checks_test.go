@@ -1,4 +1,4 @@
-// Tests for trellisd doctor host/environment checks (specs/010-ops-setup/spec.md scenario 7, design decision 9).
+// Tests for trellisd doctor host/environment checks.
 package main
 
 import (

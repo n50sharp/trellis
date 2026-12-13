@@ -153,13 +153,13 @@ type ReconnectResult struct {
 // node key in the peer list, then tag:trellis-overlord discovery.
 func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, error) {
 	if req.Node == nil {
-		return ReconnectResult{}, errs.New(errs.EBadRequest, "tailnet: node is required")
+		return ReconnectResult{}, errs.New(errs.E_BAD_REQUEST, "tailnet: node is required")
 	}
 	dialFn := req.DialAddr
 	if dialFn == nil {
 		port := strings.TrimSpace(req.Port)
 		if port == "" {
-			return ReconnectResult{}, errs.New(errs.EBadRequest, "tailnet: Port or DialAddr is required")
+			return ReconnectResult{}, errs.New(errs.E_BAD_REQUEST, "tailnet: Port or DialAddr is required")
 		}
 		dialFn = func(ctx context.Context, addr string) (net.Conn, error) {
 			return req.Node.Dial(ctx, "tcp", net.JoinHostPort(addr, port))
@@ -183,7 +183,7 @@ func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, erro
 
 	expectedKey := firstNonEmpty(req.Pin.OverlordNodeKey, cached.NodeKey)
 	if expectedKey == "" && req.Pin.Verify == nil {
-		return ReconnectResult{}, errs.New(errs.EBadRequest, "tailnet: overlord pin requires OverlordNodeKey or Verify")
+		return ReconnectResult{}, errs.New(errs.E_BAD_REQUEST, "tailnet: overlord pin requires OverlordNodeKey or Verify")
 	}
 
 	var step1Rejected []Rejected
@@ -247,7 +247,7 @@ func Reconnect(ctx context.Context, req ReconnectRequest) (ReconnectResult, erro
 	}
 	addr, ok := ov.Addr()
 	if !ok {
-		return ReconnectResult{Rejected: allRejected}, errs.New(errs.EUnavailable, "tailnet: discovered overlord has no address")
+		return ReconnectResult{Rejected: allRejected}, errs.New(errs.E_UNAVAILABLE, "tailnet: discovered overlord has no address")
 	}
 	conn, err := dialFn(ctx, addr.String())
 	if err != nil {
@@ -303,12 +303,12 @@ func lookupConnPeer(ctx context.Context, node Node, conn net.Conn, cachedAddr st
 			return p, nil
 		}
 		var e *errs.Error
-		if !customDial || cachedAddr == "" || primary == cachedAddr || !errors.As(err, &e) || e.Code != errs.ENotFound {
+		if !customDial || cachedAddr == "" || primary == cachedAddr || !errors.As(err, &e) || e.Code != errs.E_NOT_FOUND {
 			return Peer{}, err
 		}
 	}
 	if cachedAddr == "" {
-		return Peer{}, errs.New(errs.ENotFound, "tailnet: cannot resolve remote peer address")
+		return Peer{}, errs.New(errs.E_NOT_FOUND, "tailnet: cannot resolve remote peer address")
 	}
 	return node.WhoIs(ctx, cachedAddr)
 }

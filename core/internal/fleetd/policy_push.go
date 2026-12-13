@@ -1,4 +1,4 @@
-// Spec 013 T179 (docs/spec/03-architecture.md 6.8, principle 10; E10-S03): the overlord's policy publish front door
+// The overlord's policy publish front door (docs/spec/03-architecture.md 6.8, principle 10; E10-S03)
 // POST /canvas/policy/publish. The owner publishes; the core checks, signs with the realm key, versions, swaps its
 // own engine and pushes the bundle object and policy.bundle to every active minion.
 package fleetd
@@ -45,7 +45,7 @@ func (r *Runtime) policyRoutes(mux *http.ServeMux) {
 			RollbackOf string              `json:"rollback_of"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, q.Body, 4<<20)).Decode(&in); err != nil {
-			canvasErr(w, errs.New(errs.EBadRequest, "policy: bad JSON body"))
+			canvasErr(w, errs.New(errs.E_BAD_REQUEST, "policy: bad JSON body"))
 			return
 		}
 		code, out := r.publishPolicy(q.Context(), "human:"+login, in.Schema, in.Policies, in.Golden, in.Note, in.RollbackOf)
@@ -61,7 +61,7 @@ func (r *Runtime) publishPolicy(ctx context.Context, by, schema, pol string, gol
 	if rollbackOf != "" {
 		_, files, err := store.Get(rollbackOf)
 		if err != nil {
-			return fail(http.StatusNotFound, errs.ENotFound, err.Error())
+			return fail(http.StatusNotFound, errs.E_NOT_FOUND, err.Error())
 		}
 		schema, pol = files["schema"], files["policies"]
 		golden = nil
@@ -74,24 +74,24 @@ func (r *Runtime) publishPolicy(ctx context.Context, by, schema, pol string, gol
 	}
 	res, err := policy.CheckIn(policy.CheckRequest{Schema: schema, Policies: pol, Golden: golden}, policy.PackagedDir)
 	if err != nil {
-		return fail(http.StatusInternalServerError, errs.EUnavailable, err.Error())
+		return fail(http.StatusInternalServerError, errs.E_UNAVAILABLE, err.Error())
 	}
 	if len(res.Errors) > 0 {
-		return http.StatusBadRequest, map[string]any{"ok": false, "error": errs.EBadRequest, "errors": res.Errors}
+		return http.StatusBadRequest, map[string]any{"ok": false, "error": errs.E_BAD_REQUEST, "errors": res.Errors}
 	}
 	if !res.OK {
-		return http.StatusConflict, map[string]any{"ok": false, "error": errs.EConflict, "golden": res.Golden}
+		return http.StatusConflict, map[string]any{"ok": false, "error": errs.E_CONFLICT, "golden": res.Golden}
 	}
 	list, err := store.List()
 	if err != nil {
-		return fail(http.StatusInternalServerError, errs.EUnavailable, err.Error())
+		return fail(http.StatusInternalServerError, errs.E_UNAVAILABLE, err.Error())
 	}
 	last, _ := strconv.Atoi(list[len(list)-1].Version)
 	version := strconv.Itoa(last + 1)
 	raw, _ := envelope.Canonical(policyDoc{Schema: schema, Policies: pol, Golden: golden})
 	sig, err := r.signPolicy(version, raw)
 	if err != nil {
-		return fail(http.StatusInternalServerError, errs.EUnavailable, err.Error())
+		return fail(http.StatusInternalServerError, errs.E_UNAVAILABLE, err.Error())
 	}
 	parent := store.Current().Version
 	vi, err := store.Save(policy.SaveInput{Schema: []byte(schema), Policies: []byte(pol), Golden: golden, By: by, Note: note,
@@ -103,7 +103,7 @@ func (r *Runtime) publishPolicy(ctx context.Context, by, schema, pol string, gol
 		err = store.SetCurrent(vi.Version)
 	}
 	if err != nil {
-		return fail(http.StatusInternalServerError, errs.EUnavailable, err.Error())
+		return fail(http.StatusInternalServerError, errs.E_UNAVAILABLE, err.Error())
 	}
 	g := map[string]any{"passed": res.Golden.Passed, "total": res.Golden.Total}
 	sha := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
@@ -157,7 +157,7 @@ func (r *Runtime) signPolicy(version string, raw []byte) (json.RawMessage, error
 	}
 	b, err := hex.DecodeString(strings.TrimSpace(string(seed)))
 	if err != nil || len(b) != ed25519.SeedSize {
-		return nil, errs.New(errs.EUnavailable, "policy: realm key unreadable")
+		return nil, errs.New(errs.E_UNAVAILABLE, "policy: realm key unreadable")
 	}
 	key := ed25519.NewKeyFromSeed(b)
 	meta, err := envelope.SignArtifact(envelope.ArtifactSig{V: 1, Kind: "policy", Name: "policy", Version: version,

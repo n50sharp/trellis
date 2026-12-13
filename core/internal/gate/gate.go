@@ -1,4 +1,4 @@
-// Package gate is the core-owned gate service (spec 011 design decision 3, docs/spec/03-architecture.md K11/6.4):
+// Package gate is the core-owned gate service (docs/spec/03-architecture.md K11/6.4):
 // it serves the gate files for gate.run and records gate.report as a gate_report ledger event.
 package gate
 
@@ -67,13 +67,13 @@ func (s *Service) seed() error {
 // Run returns the gate files and remembers the run for one hour.
 func (s *Service) Run(_ context.Context, kind, _ string) (api.GateRunResult, error) {
 	if err := s.seed(); err != nil {
-		return api.GateRunResult{}, errs.New(errs.EInternal, "gate: "+err.Error())
+		return api.GateRunResult{}, errs.New(errs.E_INTERNAL, "gate: "+err.Error())
 	}
 	res := api.GateRunResult{RunID: envelope.NewULID(), Kind: kind}
 	for _, n := range names {
 		b, err := os.ReadFile(filepath.Join(s.Dir, n))
 		if err != nil {
-			return res, errs.New(errs.EInternal, "gate: "+err.Error())
+			return res, errs.New(errs.E_INTERNAL, "gate: "+err.Error())
 		}
 		h := sha256.Sum256(b)
 		res.Files = append(res.Files, api.GateFile{Name: n, Content: string(b), SHA256: hex.EncodeToString(h[:])})
@@ -92,29 +92,29 @@ func (s *Service) Run(_ context.Context, kind, _ string) (api.GateRunResult, err
 // Report records the verdict of a known run once.
 func (s *Service) Report(ctx context.Context, r api.GateReport) error {
 	if r.Result != "pass" && r.Result != "fail" {
-		return errs.New(errs.EBadRequest, "gate: result must be pass or fail")
+		return errs.New(errs.E_BAD_REQUEST, "gate: result must be pass or fail")
 	}
 	if len(r.CandidateHash) != 64 {
-		return errs.New(errs.EBadRequest, "gate: candidate_hash must be sha256 hex")
+		return errs.New(errs.E_BAD_REQUEST, "gate: candidate_hash must be sha256 hex")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	run, ok := s.runs[r.RunID]
 	if !ok || time.Since(run.at) > time.Hour {
-		return errs.New(errs.ENotFound, "gate: unknown run")
+		return errs.New(errs.E_NOT_FOUND, "gate: unknown run")
 	}
 	if run.done {
-		return errs.New(errs.EConflict, "gate: run already reported")
+		return errs.New(errs.E_CONFLICT, "gate: run already reported")
 	}
 	raw, err := json.Marshal(map[string]any{"run_id": r.RunID, "kind": run.kind, "candidate_hash": r.CandidateHash, "result": r.Result, "checks": r.Checks})
 	if err == nil {
 		raw, err = jcs.Transform(raw)
 	}
 	if err != nil {
-		return errs.New(errs.EInternal, "gate: encode report")
+		return errs.New(errs.E_INTERNAL, "gate: encode report")
 	}
 	if s.Ledger == nil {
-		return errs.New(errs.EUnavailable, "gate: no ledger")
+		return errs.New(errs.E_UNAVAILABLE, "gate: no ledger")
 	}
 	if _, err := s.Ledger.Append(ctx, []ledger.Event{{Kind: events.KindGateReport, Principal: "core", Sensitivity: ledger.SensitivityInternal, Payload: raw}}); err != nil {
 		return err

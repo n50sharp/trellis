@@ -1,4 +1,4 @@
-// T079 (spec 007 design decision 16): envelope.VerifyArtifact accepts the design 7.1 signatures written by
+// envelope.VerifyArtifact accepts the design 7.1 signatures written by
 // aux/scripts/sign-artifact.mts (Node, no dependency) and refuses them after one flipped byte.
 package envelope
 

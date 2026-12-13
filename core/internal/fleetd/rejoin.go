@@ -1,6 +1,6 @@
 package fleetd
 
-// D87 (Kheira v1.0.4): a minion rejoins the overlord by itself after sleep or network loss.
+// A minion rejoins the overlord by itself after sleep or network loss.
 //
 //   - The tailnet node of a minion sits behind swapNode, so a node the tailnet dropped can be rebuilt
 //     (logging in again with the kept key, never the used-up pending file) without touching the link code.
@@ -33,7 +33,7 @@ const (
 	maxRedialWait      = 30 * time.Second
 )
 
-var errNotJoined = errs.New(errs.EUnavailable, "fleetd: not connected to the overlord: this machine has not joined the tailnet")
+var errNotJoined = errs.New(errs.E_UNAVAILABLE, "fleetd: not connected to the overlord: this machine has not joined the tailnet")
 
 // swapNode is a tailnet.Node whose real node can be replaced; with none it answers errNotJoined.
 type swapNode struct {

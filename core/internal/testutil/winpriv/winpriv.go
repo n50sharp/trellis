@@ -2,7 +2,7 @@
 
 // Package winpriv holds the Windows throwaway-account helpers of the privileged tests (fence and supervisor):
 // create a local non-admin user with service-logon rights, give it a private work dir, delete it again.
-// v1.2.0 R207 (research/v1.2/01-housekeeping.md section 2): the two test files used to carry identical copies.
+// The two test files used to carry identical copies.
 // Only built with the privileged tag on Windows, so it never reaches a product binary.
 package winpriv
 

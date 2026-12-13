@@ -203,7 +203,7 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if !t.authorized(r.Header.Get("Proxy-Authorization")) {
 		w.Header().Set("Proxy-Authenticate", `Basic realm="trellis"`)
-		api.WriteHTTPError(w, http.StatusProxyAuthRequired, errs.New(errs.EUnauthenticated, "proxy authentication required"))
+		api.WriteHTTPError(w, http.StatusProxyAuthRequired, errs.New(errs.E_UNAUTHENTICATED, "proxy authentication required"))
 		return
 	}
 	start := time.Now()
@@ -229,7 +229,7 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		api.WriteHTTPError(w, status, errs.New(code, msg))
 	}
 	if err != nil {
-		fail(http.StatusForbidden, errs.EPolicyForbid, "forbid", "", err.Error())
+		fail(http.StatusForbidden, errs.E_POLICY_FORBID, "forbid", "", err.Error())
 		return
 	}
 
@@ -250,7 +250,7 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if dec.Effect == policy.Forbid {
 		decID := t.Audit.decide(r.Context(), principal, agentID, preq, dec)
-		fail(http.StatusForbidden, errs.EPolicyForbid, "forbid", decID, fmt.Sprintf("net.request to %s:%s forbidden", tgt.host, tgt.port))
+		fail(http.StatusForbidden, errs.E_POLICY_FORBID, "forbid", decID, fmt.Sprintf("net.request to %s:%s forbidden", tgt.host, tgt.port))
 		return
 	}
 	if dec.Effect != policy.Permit {
@@ -260,7 +260,7 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Trellis-Decision-Id", decID)
 			msg += " (decision_id=" + decID + ")"
 		}
-		fail(http.StatusForbidden, errs.EPolicyAsk, "ask", decID, msg)
+		fail(http.StatusForbidden, errs.E_POLICY_ASK, "ask", decID, msg)
 		return
 	}
 
@@ -278,14 +278,14 @@ func (t *Tunnel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		addrs, err := lookup(r.Context(), tgt.host)
 		if err != nil || len(addrs) == 0 {
 			decID := t.Audit.decide(r.Context(), principal, agentID, preq, dec)
-			fail(http.StatusBadGateway, errs.EProvider, "permit", decID, fmt.Sprintf("resolve %s: %v", tgt.host, err))
+			fail(http.StatusBadGateway, errs.E_PROVIDER, "permit", decID, fmt.Sprintf("resolve %s: %v", tgt.host, err))
 			return
 		}
 		for _, a := range addrs {
 			if refusedIP(a, open) {
 				dec = policy.Decision{Effect: policy.Forbid, PolicyIDs: []string{"url-guard"}}
 				decID := t.Audit.decide(r.Context(), principal, agentID, preq, dec)
-				fail(http.StatusForbidden, errs.EPolicyForbid, "forbid", decID, fmt.Sprintf("resolved address for %s is forbidden", tgt.host))
+				fail(http.StatusForbidden, errs.E_POLICY_FORBID, "forbid", decID, fmt.Sprintf("resolved address for %s is forbidden", tgt.host))
 				return
 			}
 		}
@@ -306,7 +306,7 @@ func (t *Tunnel) serveConnect(w http.ResponseWriter, r *http.Request, principal,
 	upConn, err := t.dialUpstream(r.Context(), dialAddr)
 	if err != nil {
 		t.Audit.record(t.paneID(), principal, host, port, "permit", decID, 0, 0, time.Since(start))
-		api.WriteHTTPError(w, http.StatusBadGateway, errs.New(errs.EProvider, "connect upstream: "+err.Error()))
+		api.WriteHTTPError(w, http.StatusBadGateway, errs.New(errs.E_PROVIDER, "connect upstream: "+err.Error()))
 		return
 	}
 	if !t.trackConn(upConn) {
@@ -316,7 +316,7 @@ func (t *Tunnel) serveConnect(w http.ResponseWriter, r *http.Request, principal,
 
 	hj, ok := w.(http.Hijacker)
 	if !ok {
-		api.WriteHTTPError(w, http.StatusInternalServerError, errs.New(errs.EInternal, "hijack unsupported"))
+		api.WriteHTTPError(w, http.StatusInternalServerError, errs.New(errs.E_INTERNAL, "hijack unsupported"))
 		return
 	}
 	clientConn, brw, err := hj.Hijack()
@@ -369,7 +369,7 @@ func (t *Tunnel) serveHTTPProxy(w http.ResponseWriter, r *http.Request, principa
 	target.Scheme, target.Host = "http", net.JoinHostPort(host, port)
 	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), r.Body)
 	if err != nil {
-		api.WriteHTTPError(w, http.StatusBadRequest, errs.New(errs.EBadRequest, err.Error()))
+		api.WriteHTTPError(w, http.StatusBadRequest, errs.New(errs.E_BAD_REQUEST, err.Error()))
 		return
 	}
 	outReq.Header = r.Header.Clone()
@@ -380,7 +380,7 @@ func (t *Tunnel) serveHTTPProxy(w http.ResponseWriter, r *http.Request, principa
 	resp, err := tr.RoundTrip(outReq)
 	if err != nil {
 		t.Audit.record(t.paneID(), principal, host, port, "permit", decID, bytesUp.Load(), bytesDown.Load(), time.Since(start))
-		api.WriteHTTPError(w, http.StatusBadGateway, errs.New(errs.EProvider, "upstream request failed: "+err.Error()))
+		api.WriteHTTPError(w, http.StatusBadGateway, errs.New(errs.E_PROVIDER, "upstream request failed: "+err.Error()))
 		return
 	}
 	defer resp.Body.Close()

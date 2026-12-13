@@ -56,7 +56,7 @@ func TestExportInstallRoundTrip(t *testing.T) {
 }
 
 func TestOpenPinStoreMissing(t *testing.T) {
-	if _, err := OpenPinStore(t.TempDir()); errCode(err) != errs.ENotFound {
+	if _, err := OpenPinStore(t.TempDir()); errCode(err) != errs.E_NOT_FOUND {
 		t.Fatalf("got %v, want E_NOT_FOUND", err)
 	}
 }
@@ -76,7 +76,7 @@ func TestInstallRejectsBadPin(t *testing.T) {
 		if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Install(t.TempDir(), f, false); errCode(err) != errs.EBadRequest {
+		if _, err := Install(t.TempDir(), f, false); errCode(err) != errs.E_BAD_REQUEST {
 			t.Errorf("%s: got %v, want E_BAD_REQUEST", name, err)
 		}
 	}
@@ -100,7 +100,7 @@ func TestInstallForeignRealmNeedsForce(t *testing.T) {
 	if err := Export(f, other, "nodekey:other", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Install(minion, f, false); errCode(err) != errs.EConflict {
+	if _, err := Install(minion, f, false); errCode(err) != errs.E_CONFLICT {
 		t.Fatalf("foreign realm install without force: %v", err)
 	}
 	ps2, err := Install(minion, f, true)

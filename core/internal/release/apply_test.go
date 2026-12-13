@@ -114,7 +114,7 @@ func TestApplyAux(t *testing.T) {
 	if _, err := Apply(m, blobs, nil, []ApplyTarget{tg}); err == nil {
 		t.Fatal("want refusal")
 	}
-	_ = errs.EBadSignature
+	_ = errs.E_BAD_SIGNATURE
 }
 
 // A target larger than fleet.send_object's cap arrives as parts: Ref is the hash of the whole, Parts the delivered

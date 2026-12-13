@@ -1,6 +1,6 @@
 package fleetd
 
-// T098 (specs/009-missions/tasks.md wave 1, E13-S01; docs/spec/05-design.md section 4 ledger.batch and
+// Ledger replication (E13-S01; docs/spec/05-design.md section 4 ledger.batch and
 // ledger.ack, section 3.1 repl_cursor; architecture 6.2): the minion pushes its ledger after the last acked
 // seq in batches of at most 256 events or 1 MiB; a secret event goes as header plus payload_hash only; a
 // failed push is retried after the outbox backoff; the acked seq is kept in repl_cursor of ledger.db.

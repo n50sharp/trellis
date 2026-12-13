@@ -49,7 +49,7 @@ func TestReportOnceAndUnknown(t *testing.T) {
 	s, w := newSvc(t)
 	ctx := context.Background()
 	rep := api.GateReport{RunID: "nope", Result: "pass", CandidateHash: strings.Repeat("a", 64)}
-	if err := s.Report(ctx, rep); code(err) != errs.ENotFound {
+	if err := s.Report(ctx, rep); code(err) != errs.E_NOT_FOUND {
 		t.Fatalf("unknown: %v", err)
 	}
 	r, _ := s.Run(ctx, "t1", "")
@@ -58,7 +58,7 @@ func TestReportOnceAndUnknown(t *testing.T) {
 	if err := s.Report(ctx, rep); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Report(ctx, rep); code(err) != errs.EConflict {
+	if err := s.Report(ctx, rep); code(err) != errs.E_CONFLICT {
 		t.Fatalf("second: %v", err)
 	}
 	q, err := w.Query(ctx, ledger.QueryFilter{Types: []string{events.KindGateReport}})

@@ -2,7 +2,7 @@
 // identity (realm id, realm key, epoch), the minion's pin with the highest epoch seen, the epoch and realm
 // fence, the second-overlord state machine and the two-signer detector.
 //
-// Implements spec 006 scenarios 4, 5 and 6 and design decisions 2 and 8 (specs/006-m2-the-fleet/spec.md),
+// Implements spec 006 scenarios 4, 5 and 6 and design decisions 2 and 8,
 // architecture K12 and the failure row "Two overlords, same realm" (docs/spec/03-architecture.md), stories
 // E11-S01..E11-S04 (docs/spec/01-prd.md).
 //
@@ -40,14 +40,14 @@ type Appender interface {
 // prepareDir makes sure <state>/realm exists inside a vault-prepared state dir and returns its path.
 func prepareDir(stateDir string) (string, error) {
 	if strings.TrimSpace(stateDir) == "" {
-		return "", errs.New(errs.EBadRequest, "realm: state dir must not be empty")
+		return "", errs.New(errs.E_BAD_REQUEST, "realm: state dir must not be empty")
 	}
 	if _, err := vault.Open(stateDir); err != nil {
 		return "", err
 	}
 	dir := filepath.Join(stateDir, Dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", errs.New(errs.EInternal, fmt.Sprintf("realm: create state dir: %v", err))
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: create state dir: %v", err))
 	}
 	return dir, nil
 }
@@ -55,7 +55,7 @@ func prepareDir(stateDir string) (string, error) {
 // realmDir returns <state>/realm without creating anything.
 func realmDir(stateDir string) (string, error) {
 	if strings.TrimSpace(stateDir) == "" {
-		return "", errs.New(errs.EBadRequest, "realm: state dir must not be empty")
+		return "", errs.New(errs.E_BAD_REQUEST, "realm: state dir must not be empty")
 	}
 	return filepath.Join(stateDir, Dir), nil
 }
@@ -81,7 +81,7 @@ func isNotExist(err error) bool { return errors.Is(err, os.ErrNotExist) }
 func newEvent(kind, principal string, payload map[string]any) (ledger.Event, error) {
 	canon, err := envelope.Canonical(payload)
 	if err != nil {
-		return ledger.Event{}, errs.New(errs.EInternal, fmt.Sprintf("realm: encode %s: %v", kind, err))
+		return ledger.Event{}, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: encode %s: %v", kind, err))
 	}
 	return ledger.Event{Kind: kind, Principal: principal, Sensitivity: ledger.SensitivityInternal, Payload: canon}, nil
 }
@@ -89,10 +89,10 @@ func newEvent(kind, principal string, payload map[string]any) (ledger.Event, err
 // appendEvent appends one event; a nil appender is a programming error.
 func appendEvent(ctx context.Context, l Appender, ev ledger.Event) error {
 	if l == nil {
-		return errs.New(errs.EInternal, "realm: no ledger to append "+ev.Kind)
+		return errs.New(errs.E_INTERNAL, "realm: no ledger to append "+ev.Kind)
 	}
 	if _, err := l.Append(ctx, []ledger.Event{ev}); err != nil {
-		return errs.New(errs.EInternal, fmt.Sprintf("realm: ledger append %s: %v", ev.Kind, err))
+		return errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: ledger append %s: %v", ev.Kind, err))
 	}
 	return nil
 }

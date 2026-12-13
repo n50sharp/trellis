@@ -29,7 +29,7 @@ func TestFrontdoorRestartLocalAndProbationAndMinion(t *testing.T) {
 	var localCalls []string
 	RegisterRestart(g.ov, func(_ context.Context, target, principal, _ string) (RestartResponse, error) {
 		if probation {
-			return RestartResponse{}, errs.New(errs.EConflict, "restart refused: upgrade probation is active")
+			return RestartResponse{}, errs.New(errs.E_CONFLICT, "restart refused: upgrade probation is active")
 		}
 		localCalls = append(localCalls, target+"@"+principal)
 		return RestartResponse{OK: true, Target: target, Message: "Restarting " + target + "."}, nil

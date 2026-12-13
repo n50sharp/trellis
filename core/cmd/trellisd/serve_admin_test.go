@@ -1,5 +1,4 @@
-// Tests for the admin endpoint of `trellisd serve` (docs/spec/05-design.md section 2.1 "Admin CLI";
-// specs/005-m1-agent-works-unattended T050).
+// Tests for the admin endpoint of `trellisd serve` (docs/spec/05-design.md section 2.1 "Admin CLI").
 package main
 
 import (

@@ -1,4 +1,4 @@
-// Spec 013 (E23-S02): trellisd restore <backup-dir> --owner-key <file> --bump-epoch.
+// trellisd restore <backup-dir> --owner-key <file> --bump-epoch.
 package main
 
 import (

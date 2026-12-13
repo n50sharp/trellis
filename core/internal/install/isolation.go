@@ -1,6 +1,6 @@
 package install
 
-// Isolation = the optional admin helper `trellis-priv` (R33 card 4a, docs/spec/notes/r33-user-level-services.md
+// Isolation = the optional admin helper `trellis-priv` (docs/spec/notes/r33-user-level-services.md
 // Option B). `trellis-boot install --isolation` / `install.sh --isolation` / `install.ps1 -Isolation` run ONE admin step:
 // a root-owned copy of the helper and a socket-activated systemd unit (Linux) or a LocalSystem service (Windows).
 // Nothing here is rendered or run unless isolation was asked for.

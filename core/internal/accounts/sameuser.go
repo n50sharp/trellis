@@ -1,6 +1,6 @@
 package accounts
 
-// Same-user mode (R33 card 2, docs/spec/notes/r33-user-level-services.md, Option B): when core runs as a normal
+// Same-user mode (docs/spec/notes/r33-user-level-services.md, Option B): when core runs as a normal
 // user, or the owner switched isolation off, no OS account is created. An agent's home is a subfolder of the
 // user's Trellis state and it runs as that same user. The ledger records which mode was chosen at start.
 
@@ -84,7 +84,7 @@ func (m *Manager) sameUserAgent(name string) Agent {
 func (m *Manager) createSameUser(name string) (Agent, error) {
 	ag := m.sameUserAgent(name)
 	if _, err := os.Stat(ag.Home); err == nil {
-		return Agent{}, errs.New(errs.EConflict, fmt.Sprintf("accounts: agent %q already exists", name))
+		return Agent{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: agent %q already exists", name))
 	}
 	for _, d := range []string{ag.Home, ag.Workspace} {
 		if err := os.MkdirAll(d, 0o700); err != nil {

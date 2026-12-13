@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Spec 008 O8c permission rows: contract entries the sprint-8 cards build on.
+// Permission rows of the app-control methods: contract entries later methods build on.
 func TestSprint8PermissionRows(t *testing.T) {
 	want := map[string][]PrincipalType{
 		"proc.launch":        {PermAux},

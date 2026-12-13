@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Binds the shared e2e harness (core/e2e/e2ekit, v1.2.0 R207) under the names the e2e006 scenarios use. e2e006 keeps its own LXD box (pushFile sets a mode), opt-in lxdEnabled, requirePrivileged and Windows makeTempRoot (see e2ekit keptCopies).
+// Binds the shared e2e harness (core/e2e/e2ekit) under the names the e2e006 scenarios use. e2e006 keeps its own LXD box (pushFile sets a mode), opt-in lxdEnabled, requirePrivileged and Windows makeTempRoot (see e2ekit keptCopies).
 package e2e006_test
 
 import (

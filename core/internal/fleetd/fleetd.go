@@ -1,4 +1,4 @@
-// Package fleetd is the fleet runtime of trellisd (T067): it wires the sprint-6 packages realm,
+// Package fleetd is the fleet runtime of trellisd: it wires the fleet packages realm,
 // registry, tailnet, natsx, fleet and netpolicy into one object per core, for both roles.
 //
 // Implements specs/006-m2-the-fleet/spec.md scenarios 1 to 9 and 11 and design decisions 1 to 8;
@@ -16,7 +16,7 @@
 // and Outbox in fleet.db; the outbox drains on every (re)connect; every overlord message is fenced
 // (PinStore.Fence), its epoch persisted (PinStore.Observe) and fed to the two-signer detector.
 //
-// Heartbeat (card T066) plugs in through Config.Heartbeat; see HeartbeatHook.
+// Heartbeat plugs in through Config.Heartbeat; see HeartbeatHook.
 package fleetd
 
 import (
@@ -58,7 +58,7 @@ const (
 	Principal = "core:fleet"
 )
 
-// HeartbeatHook is the plug for the heartbeat card (T066). It is called once per link: on the
+// HeartbeatHook is the plug for the heartbeat card. It is called once per link: on the
 // overlord after the link is up (register the tracker with r.OnKind("heartbeat", ...)), on a
 // minion after every (re)connect (start the sender; it must stop when ctx is done, which happens
 // when that session ends). Use r.Link() to send and r.Registry() on the overlord.
@@ -81,7 +81,7 @@ type Config struct {
 	OS             string
 	Heartbeat      HeartbeatHook
 	Logf           func(format string, args ...any)
-	Policy         *policy.Engine  // sprint 7 (spec 007 O7e), unused until wave 2: overlord node.join decisions
+	Policy         *policy.Engine  // overlord node.join decisions
 	Recorder       *audit.Recorder // join, revoke, scope_change, key_rotated, degraded events
 	PolicySource   string          // as api.Server.PolicySource; "none" is the no-bundle mode
 	GetDir         string          // overlord: directory served at /get/ on :4443
@@ -93,14 +93,14 @@ type Config struct {
 	Stop           *stop.Store     // minion: local stop for node.pause and node.kill
 	MaxObjectBytes int64           // largest object over the link; default 64 MiB
 	ReplEvery      time.Duration   // minion: ledger push interval; default 1 s
-	TailnetWait    time.Duration   // minion: longest wait for the tailnet node at start; default 15 s (D87)
-	RejoinEvery    time.Duration   // minion: least time between two tailnet node rebuilds; default 60 s (D87)
+	TailnetWait    time.Duration   // minion: longest wait for the tailnet node at start; default 15 s
+	RejoinEvery    time.Duration   // minion: least time between two tailnet node rebuilds; default 60 s
 	RejoinAfter    int             // minion: failed sessions in a row before the tailnet node is rebuilt; default 5
 }
 
 // Runtime is one core's fleet runtime.
 type Runtime struct {
-	ftls  frontTLS // R35/R36 https state of the overlord front door
+	ftls  frontTLS // https state of the overlord front door
 	cfg   Config
 	node  tailnet.Node
 	linkp atomic.Pointer[fleet.Link]
@@ -110,7 +110,7 @@ type Runtime struct {
 	ov      *realm.Overlord
 	reg     *registry.Registry
 	ovd     *overlordSide
-	tracker atomic.Pointer[heartbeat.Tracker] // set by Heartbeats (T069)
+	tracker atomic.Pointer[heartbeat.Tracker] // set by Heartbeats
 
 	// minion
 	pins    atomic.Pointer[realm.PinStore]
@@ -118,7 +118,7 @@ type Runtime struct {
 	key     ed25519.PrivateKey
 	selfID  atomic.Value // fleet node id (string)
 	swap    *swapTransport
-	leasep  atomic.Pointer[heartbeat.Lease] // last heartbeat.reply lease (T069)
+	leasep  atomic.Pointer[heartbeat.Lease] // last heartbeat.reply lease
 	outbox  *fleet.Outbox
 	kick    chan struct{}
 	peer    atomic.Value // tailnet.Peer of the overlord
@@ -130,9 +130,9 @@ type Runtime struct {
 
 	dedupe *fleet.Dedupe
 	repl   *ReplServer // overlord: ledger.batch receiver (replicate_wire.go)
-	ovx    overlordExt // sprint 7 overlord state (join_server.go)
-	mnx    minionExt   // sprint 7 minion state (join_client.go)
-	ext    extState    // sprint 7 state of both roles (hooks.go)
+	ovx    overlordExt // overlord join state (join_server.go)
+	mnx    minionExt   // minion join state (join_client.go)
+	ext    extState    // state of both roles (hooks.go)
 	nh     natsHooks   // live NATS connection hand-off (natshook.go)
 
 	mu       sync.Mutex
@@ -169,7 +169,7 @@ func Hostname(role realm.Role, host string) string {
 // New validates cfg; Start brings the runtime up.
 func New(cfg Config) (*Runtime, error) {
 	if !cfg.Role.Valid() || cfg.StateDir == "" || cfg.Ledger == nil {
-		return nil, errs.New(errs.EBadRequest, "fleetd: role, state dir and ledger are required")
+		return nil, errs.New(errs.E_BAD_REQUEST, "fleetd: role, state dir and ledger are required")
 	}
 	if cfg.ProbeEvery <= 0 {
 		cfg.ProbeEvery = 30 * time.Second
@@ -207,7 +207,7 @@ func (r *Runtime) Start(ctx context.Context) error {
 	ctx, r.cancel = context.WithCancel(ctx)
 	var err error
 	if r.cfg.Role == realm.RoleMinion {
-		// D87: a minion that cannot join the tailnet still starts its local side; startMinion keeps trying.
+		// A minion that cannot join the tailnet still starts its local side; startMinion keeps trying.
 		r.sn = &swapNode{}
 		r.node = r.sn
 		r.onClose(func() { _ = r.sn.Close() })
@@ -350,7 +350,7 @@ func loadNodeKey(stateDir string) (ed25519.PrivateKey, error) {
 	if b, err := os.ReadFile(p); err == nil {
 		seed, err := hex.DecodeString(strings.TrimSpace(string(b)))
 		if err != nil || len(seed) != ed25519.SeedSize {
-			return nil, errs.New(errs.EInternal, "fleetd: node.key is corrupt")
+			return nil, errs.New(errs.E_INTERNAL, "fleetd: node.key is corrupt")
 		}
 		return ed25519.NewKeyFromSeed(seed), nil
 	}

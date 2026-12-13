@@ -906,7 +906,7 @@ func (f *failFirstPeersNode) Peers(ctx context.Context) ([]tailnet.Peer, error) 
 	return f.Node.Peers(ctx)
 }
 
-// T073: trellisd doctor reports peerapi_compiled_in (with the exact rebuild fix) when the binary still
+// trellisd doctor reports peerapi_compiled_in (with the exact rebuild fix) when the binary still
 // has Tailscale's PeerAPI server, on either role; the flag is injected so both build settings run here.
 func TestDoctorPeerAPICompiledInFinding(t *testing.T) {
 	setCompiled := func(t *testing.T, v bool) {

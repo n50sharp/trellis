@@ -1,6 +1,6 @@
 //go:build linux
 
-// Isolation mode on Linux (R33 card 4b): a normal-user core cannot chown the agent socket, so the admin helper
+// Isolation mode on Linux: a normal-user core cannot chown the agent socket, so the admin helper
 // grants the agent account access (acl.apply) instead.
 package proc
 

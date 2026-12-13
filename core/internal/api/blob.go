@@ -26,11 +26,11 @@ const MaxBlobGetBytes = 8 * 1024 * 1024
 // Ref accepts "sha256:<64 lowercase hex>" or bare 64-character lowercase hex.
 type BlobGetParams struct {
 	Ref    string `json:"ref"`
-	Offset int64  `json:"offset,omitempty"` // byte range (spec 007 decision 10); contract only, not read yet
+	Offset int64  `json:"offset,omitempty"` // byte range; contract only, not read yet
 	Length int64  `json:"length,omitempty"`
 }
 
-// BlobPutParams and BlobPutResult: blob.put over JSON-RPC, base64 like blob.get (spec 008 O8c, design 2.2).
+// BlobPutParams and BlobPutResult: blob.put over JSON-RPC, base64 like blob.get (design 2.2).
 type BlobPutParams struct {
 	Data        string `json:"data"`
 	ContentType string `json:"content_type"`

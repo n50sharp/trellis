@@ -240,7 +240,7 @@ func TestPaneProxyErrorsAndAvailability(t *testing.T) {
 	}
 }
 
-// D17: pane.open forwards an optional canvas slot, pane.canvas_show shows an open pane in a slot; bad slots never reach aux.
+// pane.open forwards an optional canvas slot, pane.canvas_show shows an open pane in a slot; bad slots never reach aux.
 func TestPaneProxyCanvasSlot(t *testing.T) {
 	aux := startFakePaneAux(t, func(method string, params map[string]any) string {
 		if method == "pane.canvas_show" {

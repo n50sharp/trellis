@@ -7,7 +7,7 @@ import (
 	"trellis.dev/core/internal/policy"
 )
 
-// D14: policy.decide for an agent's exec.run answers ask, even though the no-bundle set permits it.
+// policy.decide for an agent's exec.run answers ask, even though the no-bundle set permits it.
 func TestPolicyDecideExecAsks(t *testing.T) {
 	t.Setenv("TRELLIS_EXEC_ASK", "")
 	s := &Server{Policy: policy.NewNoBundleEngine()}

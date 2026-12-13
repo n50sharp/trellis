@@ -75,11 +75,11 @@ type pendingReply struct {
 	local           chan []byte // in-process request (requestLocal): the reply goes here, not onto NATS
 }
 
-// MaxSubscribers is the most live.subscribe streams one service serves at once (R206): the 65th is refused
+// MaxSubscribers is the most live.subscribe streams one service serves at once: the 65th is refused
 // with E_UNAVAILABLE instead of growing memory without bound.
 const MaxSubscribers = 64
 
-// Per-subscriber queue depths (R206). Only the newest frame matters, so frames keep 8 and drop the oldest;
+// Per-subscriber queue depths. Only the newest frame matters, so frames keep 8 and drop the oldest;
 // every other kind keeps 64 and drops the newest when full (a lease or input must not be lost to a later one).
 const (
 	frameQueueDepth = 8
@@ -200,7 +200,7 @@ type Service struct {
 // New constructs a live Service.
 func New(cfg Config) (*Service, error) {
 	if cfg.Realm == "" || cfg.Epoch == nil || cfg.Pins == nil {
-		return nil, errs.New(errs.EBadRequest, "live: realm, epoch and pins are required")
+		return nil, errs.New(errs.E_BAD_REQUEST, "live: realm, epoch and pins are required")
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -292,13 +292,13 @@ func (s *Service) Close() {
 func (s *Service) Publish(_ context.Context, targetNode string, h Header, body []byte) (bool, error) {
 	spec, ok := s.kinds.Lookup(h.Kind)
 	if !ok || !strings.HasPrefix(h.Kind, "live.") {
-		return false, errs.New(errs.EBadRequest, "live: unknown kind "+h.Kind)
+		return false, errs.New(errs.E_BAD_REQUEST, "live: unknown kind "+h.Kind)
 	}
 	want := map[string]string{fleet.OriginC: envelope.OriginCore, fleet.OriginX: envelope.OriginAux}[spec.Origin]
 	if h.Origin == "" {
 		h.Origin = want
 	} else if h.Origin != want {
-		return false, errs.New(errs.EForbidden, fmt.Sprintf("live: kind %s requires origin %s", h.Kind, want))
+		return false, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("live: kind %s requires origin %s", h.Kind, want))
 	}
 	if s.cfg.Role == "overlord" {
 		if self, _ := s.self(); self != "" && (spec.Direction == fleet.DirM2O || targetNode == self) {
@@ -315,7 +315,7 @@ func (s *Service) Publish(_ context.Context, targetNode string, h Header, body [
 	}
 	subj, err := SubjectFor(h.Kind, nodeID, h.PaneID)
 	if err != nil {
-		return false, errs.New(errs.EBadRequest, err.Error())
+		return false, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	b := s.getBus()
 	if b == nil || !b.Connected() {
@@ -338,16 +338,16 @@ func (s *Service) publishLocal(self string, h Header, body []byte) (bool, error)
 	if h.BodyType == "application/json" && len(body) > 0 {
 		canon, err := envelope.Canonical(body)
 		if err != nil {
-			return false, errs.New(errs.EBadRequest, fmt.Sprintf("live: invalid JSON body: %v", err))
+			return false, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("live: invalid JSON body: %v", err))
 		}
 		body = canon
 	}
 	if len(body) > MaxBodyBytes {
-		return false, errs.New(errs.EBadRequest, fmt.Sprintf("live: body %d bytes exceeds %d", len(body), MaxBodyBytes))
+		return false, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("live: body %d bytes exceeds %d", len(body), MaxBodyBytes))
 	}
 	subj, err := SubjectFor(h.Kind, self, h.PaneID)
 	if err != nil {
-		return false, errs.New(errs.EBadRequest, err.Error())
+		return false, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	h.V, h.Realm, h.Epoch, h.Sender = Version, s.cfg.Realm, s.cfg.Epoch(), self
 	if h.TS == "" {
@@ -381,26 +381,26 @@ func (s *Service) self() (string, ed25519.PrivateKey) {
 func (s *Service) signerFor(origin, direction string) (ed25519.PrivateKey, string, error) {
 	if origin == envelope.OriginCore || direction == fleet.DirO2M {
 		if len(s.cfg.RealmKey) != ed25519.PrivateKeySize {
-			return nil, "", errs.New(errs.EForbidden, "live: realm key required")
+			return nil, "", errs.New(errs.E_FORBIDDEN, "live: realm key required")
 		}
 		return s.cfg.RealmKey, realm.KeyFingerprint(s.cfg.RealmKey.Public().(ed25519.PublicKey)), nil
 	}
 	if id, nk := s.self(); len(nk) == ed25519.PrivateKeySize && id != "" && !strings.HasPrefix(id, "realm:") {
 		return nk, id, nil
 	}
-	return nil, "", errs.New(errs.EUnavailable, "live: node signing key not configured")
+	return nil, "", errs.New(errs.E_UNAVAILABLE, "live: node signing key not configured")
 }
 
 func (s *Service) buildMsg(subj string, h Header, body []byte, key ed25519.PrivateKey, sender string) (*nats.Msg, error) {
 	if h.BodyType == "application/json" && len(body) > 0 {
 		canon, err := envelope.Canonical(body)
 		if err != nil {
-			return nil, errs.New(errs.EBadRequest, fmt.Sprintf("live: invalid JSON body: %v", err))
+			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("live: invalid JSON body: %v", err))
 		}
 		body = canon
 	}
 	if len(body) > MaxBodyBytes {
-		return nil, errs.New(errs.EBadRequest, fmt.Sprintf("live: body %d bytes exceeds %d", len(body), MaxBodyBytes))
+		return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("live: body %d bytes exceeds %d", len(body), MaxBodyBytes))
 	}
 	h.V, h.Realm, h.Epoch, h.Sender = Version, s.cfg.Realm, s.cfg.Epoch(), sender
 	if h.TS == "" {
@@ -427,7 +427,7 @@ func (s *Service) buildMsg(subj string, h Header, body []byte, key ed25519.Priva
 	s.mu.Unlock()
 	liveB64, sigB64, err := Sign(h, key)
 	if err != nil {
-		return nil, errs.New(errs.EInternal, err.Error())
+		return nil, errs.New(errs.E_INTERNAL, err.Error())
 	}
 	return &nats.Msg{Subject: subj, Header: nats.Header{HeaderLive: {liveB64}, HeaderSig: {sigB64}}, Data: body}, nil
 }
@@ -545,18 +545,18 @@ func (s *Service) Subscribe(kinds []string) (<-chan Message, func(), error) {
 	for _, raw := range kinds {
 		k := NormalizeKind(raw)
 		if _, ok := s.kinds.Lookup(k); !ok || !strings.HasPrefix(k, "live.") || (len(allowed) > 0 && !slices.Contains(allowed, k)) {
-			return nil, nil, errs.New(errs.EBadRequest, "live: invalid subscribe kind "+raw)
+			return nil, nil, errs.New(errs.E_BAD_REQUEST, "live: invalid subscribe kind "+raw)
 		}
 		want[k] = true
 	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return nil, nil, errs.New(errs.EUnavailable, "live: service closed")
+		return nil, nil, errs.New(errs.E_UNAVAILABLE, "live: service closed")
 	}
 	if len(s.subs) >= MaxSubscribers {
 		s.mu.Unlock()
-		return nil, nil, errs.New(errs.EUnavailable, fmt.Sprintf("live: %d live streams are already open; close one and try again", MaxSubscribers))
+		return nil, nil, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("live: %d live streams are already open; close one and try again", MaxSubscribers))
 	}
 	sub := newSubscriber(want)
 	id := s.nextSub
@@ -669,17 +669,17 @@ func (s *Service) onNATSMsg(m *nats.Msg) {
 // Reply sends a signed live.lease reply for corrID to the requester's NATS reply inbox.
 func (s *Service) Reply(_ context.Context, corrID string, payload []byte) error {
 	if corrID == "" {
-		return errs.New(errs.EBadRequest, "live.reply: corr_id is required")
+		return errs.New(errs.E_BAD_REQUEST, "live.reply: corr_id is required")
 	}
 	s.mu.Lock()
 	p, ok := s.pending[corrID]
 	delete(s.pending, corrID)
 	s.mu.Unlock()
 	if !ok {
-		return errs.New(errs.ENotFound, "live.reply: unknown or expired corr_id")
+		return errs.New(errs.E_NOT_FOUND, "live.reply: unknown or expired corr_id")
 	}
 	if s.cfg.Now().After(p.expires) {
-		return errs.New(errs.EExpired, "live.reply: corr_id expired")
+		return errs.New(errs.E_EXPIRED, "live.reply: corr_id expired")
 	}
 	if p.local != nil {
 		p.local <- append([]byte(nil), payload...) // buffered 1, entry already removed: one reply only
@@ -687,11 +687,11 @@ func (s *Service) Reply(_ context.Context, corrID string, payload []byte) error 
 	}
 	selfID, selfKey := s.self()
 	if len(selfKey) != ed25519.PrivateKeySize || selfID == "" || strings.HasPrefix(selfID, "realm:") {
-		return errs.New(errs.EUnavailable, "live.reply: node key not configured")
+		return errs.New(errs.E_UNAVAILABLE, "live.reply: node key not configured")
 	}
 	b := s.getBus()
 	if b == nil || !b.Connected() {
-		return errs.New(errs.EUnavailable, "live.reply: link down")
+		return errs.New(errs.E_UNAVAILABLE, "live.reply: link down")
 	}
 	msg, err := s.buildMsg(p.replyTo, Header{
 		Kind: "live.lease", Origin: envelope.OriginAux, PaneID: p.paneID, CorrID: &corrID, BodyType: "application/json",
@@ -700,7 +700,7 @@ func (s *Service) Reply(_ context.Context, corrID string, payload []byte) error 
 		return err
 	}
 	if err := b.PublishMsg(msg); err != nil {
-		return errs.New(errs.EUnavailable, err.Error())
+		return errs.New(errs.E_UNAVAILABLE, err.Error())
 	}
 	return b.FlushTimeout(2 * time.Second)
 }
@@ -709,10 +709,10 @@ func (s *Service) Reply(_ context.Context, corrID string, payload []byte) error 
 func (s *Service) Request(ctx context.Context, nodeID, kind string, body []byte, timeout time.Duration) (Message, error) {
 	spec, ok := s.kinds.Lookup(kind)
 	if !ok || spec.Direction != fleet.DirO2M {
-		return Message{}, errs.New(errs.EBadRequest, "live: invalid request kind "+kind)
+		return Message{}, errs.New(errs.E_BAD_REQUEST, "live: invalid request kind "+kind)
 	}
 	if spec.Origin != fleet.OriginC {
-		return Message{}, errs.New(errs.EForbidden, "live: Request requires origin core kind")
+		return Message{}, errs.New(errs.E_FORBIDDEN, "live: Request requires origin core kind")
 	}
 	if s.cfg.Role == "overlord" {
 		if self, _ := s.self(); self != "" && nodeID == self {
@@ -729,7 +729,7 @@ func (s *Service) Request(ctx context.Context, nodeID, kind string, body []byte,
 	_ = json.Unmarshal(body, &pane)
 	subj, err := SubjectFor(kind, nodeID, pane.PaneID)
 	if err != nil {
-		return Message{}, errs.New(errs.EBadRequest, err.Error())
+		return Message{}, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	corrID := envelope.NewULID()
 	hdr := Header{Kind: kind, Origin: envelope.OriginCore, PaneID: pane.PaneID, CorrID: &corrID, BodyType: "application/json"}
@@ -743,7 +743,7 @@ func (s *Service) Request(ctx context.Context, nodeID, kind string, body []byte,
 	}
 	b := s.getBus()
 	if b == nil || !b.Connected() {
-		return Message{}, errs.New(errs.EUnavailable, "live: link down")
+		return Message{}, errs.New(errs.E_UNAVAILABLE, "live: link down")
 	}
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -753,16 +753,16 @@ func (s *Service) Request(ctx context.Context, nodeID, kind string, body []byte,
 	rep, err := b.RequestMsg(rctx, msg)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) {
-			return Message{}, errs.New(errs.ETimeout, "live: request timed out")
+			return Message{}, errs.New(errs.E_TIMEOUT, "live: request timed out")
 		}
-		return Message{}, errs.New(errs.EUnavailable, err.Error())
+		return Message{}, errs.New(errs.E_UNAVAILABLE, err.Error())
 	}
 	repHdr, err := s.verifier.VerifyReply(rep.Header.Get(HeaderLive), rep.Header.Get(HeaderSig), rep.Data, nodeID)
 	if err != nil {
 		return Message{}, err
 	}
 	if repHdr.CorrID == nil || *repHdr.CorrID != corrID {
-		return Message{}, errs.New(errs.EBadSignature, "live: reply corr_id mismatch")
+		return Message{}, errs.New(errs.E_BAD_SIGNATURE, "live: reply corr_id mismatch")
 	}
 	return Message{Subject: rep.Subject, From: repHdr.Sender, Header: repHdr, Body: rep.Data}, nil
 }
@@ -777,10 +777,10 @@ func (s *Service) requestLocal(ctx context.Context, self, kind string, body []by
 	_ = json.Unmarshal(body, &pane)
 	subj, err := SubjectFor(kind, self, pane.PaneID)
 	if err != nil {
-		return Message{}, errs.New(errs.EBadRequest, err.Error())
+		return Message{}, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	if len(body) > MaxBodyBytes {
-		return Message{}, errs.New(errs.EBadRequest, fmt.Sprintf("live: body %d bytes exceeds %d", len(body), MaxBodyBytes))
+		return Message{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("live: body %d bytes exceeds %d", len(body), MaxBodyBytes))
 	}
 	corrID := envelope.NewULID()
 	now := s.cfg.Now()
@@ -796,7 +796,7 @@ func (s *Service) requestLocal(ctx context.Context, self, kind string, body []by
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return Message{}, errs.New(errs.EUnavailable, "live: service closed")
+		return Message{}, errs.New(errs.E_UNAVAILABLE, "live: service closed")
 	}
 	for id, p := range s.pending {
 		if now.After(p.expires) {
@@ -823,7 +823,7 @@ func (s *Service) requestLocal(ctx context.Context, self, kind string, body []by
 	if !delivered {
 		delete(s.pending, corrID)
 		s.mu.Unlock()
-		return Message{}, errs.New(errs.EUnavailable, "live: no local subscriber for "+kind)
+		return Message{}, errs.New(errs.E_UNAVAILABLE, "live: no local subscriber for "+kind)
 	}
 	s.mu.Unlock()
 	return s.awaitLocal(ctx, corrID, reply, self, subj, h, timeout)
@@ -847,7 +847,7 @@ func (s *Service) awaitLocal(ctx context.Context, corrID string, reply <-chan []
 	s.mu.Lock()
 	delete(s.pending, corrID)
 	s.mu.Unlock()
-	return Message{}, errs.New(errs.ETimeout, "live: request timed out")
+	return Message{}, errs.New(errs.E_TIMEOUT, "live: request timed out")
 }
 
 // decideApproval answers a live.lease decide_approval request: the broker ticket, or {ok:false,error,message}.
@@ -856,7 +856,7 @@ func (s *Service) decideApproval(corrID, login, id string, approve bool, reason 
 	if err != nil {
 		e := (*errs.Error)(nil)
 		if !errors.As(err, &e) {
-			e = errs.New(errs.EUnavailable, err.Error())
+			e = errs.New(errs.E_UNAVAILABLE, err.Error())
 		}
 		out, _ = json.Marshal(map[string]any{"ok": false, "error": e.Code, "message": e.Message})
 	}

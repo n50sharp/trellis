@@ -1,4 +1,4 @@
-// Doctor host/environment checks (specs/010-ops-setup/spec.md scenario 7, design decision 9).
+// Doctor host/environment checks.
 package main
 
 import (
@@ -106,7 +106,7 @@ func checkClock(ctx context.Context, stateDir, adminSock, adminPipe string, deps
 	ps, err := realm.OpenPinStore(stateDir)
 	if err != nil {
 		var e *errs.Error
-		if errors.As(err, &e) && e.Code == errs.ENotFound {
+		if errors.As(err, &e) && e.Code == errs.E_NOT_FOUND {
 			return skip("no overlord pinned")
 		}
 		return skip(err.Error())

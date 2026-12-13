@@ -1,4 +1,4 @@
-// Overlord /mission/ front door on :4443 (spec 009 design decision 7, scenario 8; tasks.md O9e, card T114, E36-S09).
+// Overlord /mission/ front door on :4443 (E36-S09).
 // /mission/ and /mission/api/* go to the overlord aux canvas server exactly like /canvas/: owner-only WhoIs, the
 // same-origin rule, Trellis-Login set by the core. GET / sends the owner to /mission/, the mission home.
 package fleetd
@@ -36,13 +36,13 @@ func (r *Runtime) missionOwner(w http.ResponseWriter, q *http.Request) (string, 
 	ln, lok := r.node.(LoginWhoIs)
 	var p tailnet.Peer
 	var login string
-	var err error = errs.New(errs.EForbidden, "mission: not configured")
+	var err error = errs.New(errs.E_FORBIDDEN, "mission: not configured")
 	if st.mux != nil && lok {
 		p, login, err = ln.WhoIsLogin(q.Context(), q.RemoteAddr)
 	}
 	if err != nil || len(p.Tags) > 0 || st.OwnerLogin == "" || login != st.OwnerLogin || !r.canvasSameOrigin(q) {
 		st.denied.Add(1)
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.EForbidden})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.E_FORBIDDEN})
 		return "", false
 	}
 	return login, true

@@ -11,7 +11,7 @@ import (
 	"trellis.dev/core/internal/policy"
 )
 
-// Entry test (spec 013): policy.check and policy.versions over the real api server.
+// Entry test: policy.check and policy.versions over the real api server.
 func TestPolicyCheckAndVersionsOverAPI(t *testing.T) {
 	pol := filepath.Join("..", "..", "..", "policy")
 	policy.PackagedDir = pol

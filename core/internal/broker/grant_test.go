@@ -59,38 +59,38 @@ func TestGrantVerify(t *testing.T) {
 	if err := trust.Verify(g, "n-test", "sha256:aa", now); err != nil {
 		t.Fatalf("valid grant: %v", err)
 	}
-	if err := trust.Verify(g, "n-test", "sha256:aa", now.Add(6*time.Minute)); codeOf(err) != errs.EExpired {
+	if err := trust.Verify(g, "n-test", "sha256:aa", now.Add(6*time.Minute)); codeOf(err) != errs.E_EXPIRED {
 		t.Fatalf("expired: %v", err)
 	}
 	alt := g
 	alt.ActionDigest = "sha256:ab"
-	if err := trust.Verify(alt, "n-test", "sha256:ab", now); codeOf(err) != errs.EBadSignature {
+	if err := trust.Verify(alt, "n-test", "sha256:ab", now); codeOf(err) != errs.E_BAD_SIGNATURE {
 		t.Fatalf("altered digest: %v", err)
 	}
 	alt = g
 	alt.Expires = now.Add(time.Hour).UTC().Format(time.RFC3339Nano)
-	if err := trust.Verify(alt, "n-test", "sha256:aa", now); codeOf(err) != errs.EBadSignature {
+	if err := trust.Verify(alt, "n-test", "sha256:aa", now); codeOf(err) != errs.E_BAD_SIGNATURE {
 		t.Fatalf("altered expiry: %v", err)
 	}
-	if err := trust.Verify(g, "n-test", "sha256:other", now); codeOf(err) != errs.EForbidden {
+	if err := trust.Verify(g, "n-test", "sha256:other", now); codeOf(err) != errs.E_FORBIDDEN {
 		t.Fatalf("other action: %v", err)
 	}
-	if err := trust.Verify(g, "n-other", "sha256:aa", now); codeOf(err) != errs.EForbidden {
+	if err := trust.Verify(g, "n-other", "sha256:aa", now); codeOf(err) != errs.E_FORBIDDEN {
 		t.Fatalf("other node: %v", err)
 	}
 	// Wrong key: signed by a key not in the trust store, and a forged key id.
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	rogue := &Signer{KeyID: "node:rogue", key: priv}
 	rg, _ := rogue.Sign(testGrant(now))
-	if err := trust.Verify(rg, "n-test", "sha256:aa", now); codeOf(err) != errs.EBadSignature {
+	if err := trust.Verify(rg, "n-test", "sha256:aa", now); codeOf(err) != errs.E_BAD_SIGNATURE {
 		t.Fatalf("wrong key: %v", err)
 	}
 	forged := &Signer{KeyID: s.KeyID, key: priv}
 	fg, _ := forged.Sign(testGrant(now))
-	if err := trust.Verify(fg, "n-test", "sha256:aa", now); codeOf(err) != errs.EBadSignature {
+	if err := trust.Verify(fg, "n-test", "sha256:aa", now); codeOf(err) != errs.E_BAD_SIGNATURE {
 		t.Fatalf("forged key id: %v", err)
 	}
-	// M2: a second approver key in the trust store verifies.
+	// A second approver key in the trust store verifies.
 	trust.Add(rogue.KeyID, rogue.Public())
 	if err := trust.Verify(rg, "n-test", "sha256:aa", now); err != nil {
 		t.Fatalf("added key: %v", err)
@@ -108,7 +108,7 @@ func TestUsedGrantsReplayAfterRestart(t *testing.T) {
 	if err := u.Consume(g, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := u.Consume(g, now); codeOf(err) != errs.EConflict {
+	if err := u.Consume(g, now); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("replay: %v", err)
 	}
 	u2, err := OpenUsedGrants(path)
@@ -118,7 +118,7 @@ func TestUsedGrantsReplayAfterRestart(t *testing.T) {
 	if !u2.Used("g1") {
 		t.Fatal("used grant lost on reopen")
 	}
-	if err := u2.Consume(g, now); codeOf(err) != errs.EConflict {
+	if err := u2.Consume(g, now); codeOf(err) != errs.E_CONFLICT {
 		t.Fatalf("replay after restart: %v", err)
 	}
 	// Entries long past expiry are pruned on the next write.

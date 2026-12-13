@@ -8,7 +8,7 @@ import (
 )
 
 // MethodFunc handles one core.v1 method that lives in another core package
-// (vault, egress, proc; specs/003-m1-agent-thinks/plan.md). The method permission
+// (vault, egress, proc). The method permission
 // check (MethodPermissions) has already passed when it is called; principal is the
 // resolved caller ("aux", "agent:<id>", "admin", ...). A returned *errs.Error is sent
 // as a JSON-RPC application error.

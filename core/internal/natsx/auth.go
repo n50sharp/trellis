@@ -1,6 +1,6 @@
 package natsx
 
-// Tailnet-identity authentication (spec 006 design decision 3; architecture K14 and 8.2).
+// Tailnet-identity authentication (architecture K14 and 8.2).
 
 import (
 	"crypto/ed25519"
@@ -33,7 +33,7 @@ const (
 	RejectBadNodeID   = "bad_node_id"   // registry returned an id unusable in subjects
 	RejectNotAClient  = "not_a_client"  // route, gateway or leaf connection
 	RejectNoRemoteAdr = "no_remote_addr"
-	// Credential admission (spec 007 design decision 7), only with Config.RequireCred.
+	// Credential admission, only with Config.RequireCred.
 	RejectCredMissing = "cred_missing" // no tc1. connect token
 	RejectCredInvalid = "cred_invalid" // bad signature, malformed, or another node's credential
 	RejectCredExpired = "cred_expired"
@@ -128,7 +128,7 @@ func (a *authenticator) Check(c server.ClientAuthentication) bool {
 		}
 		cr, err := cred.Verify(tok, a.realmPub, time.Now())
 		var e *errs.Error
-		if errors.As(err, &e) && e.Code == errs.EExpired {
+		if errors.As(err, &e) && e.Code == errs.E_EXPIRED {
 			return a.reject(orig, RejectCredExpired)
 		}
 		if err != nil || cr.NodeID != id || cr.TailnetKey != key {
@@ -143,8 +143,8 @@ func (a *authenticator) Check(c server.ClientAuthentication) bool {
 // NodePermissions are the subject permissions of node id (architecture 8.2): its own evt and req
 // subjects, replies to requests it received, and the JetStream API calls needed to pull and ack
 // from its own CMD stream consumer; subscribe to its own cmd subjects, broadcasts, sys and its
-// own inbox. A node must use nats.CustomInboxPrefix(InboxPrefix(id)). Live subjects: spec 008 O8b.
-// Sprint 9 (spec 009 O9a): publish its own mem.ledger (ledger.batch); subscribe its own
+// own inbox. A node must use nats.CustomInboxPrefix(InboxPrefix(id)). Live subjects: spec 008.
+// Missions (spec 009): publish its own mem.ledger (ledger.batch); subscribe its own
 // req.log.tail (an overlord request to the minion; task.* ride the existing cmd.> and evt.>).
 func NodePermissions(id string) *server.Permissions {
 	stream := StreamName(id)

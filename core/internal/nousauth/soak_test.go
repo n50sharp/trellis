@@ -1,4 +1,4 @@
-// Accelerated soak test for the Nous subscription token lifecycle (v1.1.0 card N1g, R190).
+// Accelerated soak test for the Nous subscription token lifecycle.
 //
 // Runs the overlord Manager + Refresher through 500 rotations with 2 s access tokens, single-use rotating
 // refresh tokens, random core restarts between write-back and use, random 5xx and Vercel checkpoint answers,

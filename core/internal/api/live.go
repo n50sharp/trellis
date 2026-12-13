@@ -90,7 +90,7 @@ func (s *Server) RegisterLive(svc LiveService) {
 	})
 }
 
-// StreamWriteDeadline is how long one write to a live.subscribe or fleet.subscribe client may block (R206): a
+// StreamWriteDeadline is how long one write to a live.subscribe or fleet.subscribe client may block: a
 // client that stopped reading loses its stream after this, instead of pinning its queued frames until the pipe closes.
 const StreamWriteDeadline = 5 * time.Second
 

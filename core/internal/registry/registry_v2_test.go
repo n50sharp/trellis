@@ -12,7 +12,7 @@ import (
 	"trellis.dev/core/internal/errs"
 )
 
-// sprint6DDL is the registry.db schema as sprint 6 shipped it (no user_version).
+// sprint6DDL is the registry.db schema as the first release shipped it (no user_version).
 const sprint6DDL = `
 CREATE TABLE nodes (
   node_id          TEXT PRIMARY KEY,
@@ -87,10 +87,10 @@ func TestJoinedStatesScopesHost(t *testing.T) {
 	if ok, _ := r.Active(ctx, "nodekey:j"); ok {
 		t.Fatal("quarantined is not active")
 	}
-	if _, err := r.AddJoined(ctx, JoinRow{NodeID: NewNodeID(), TailnetNodeKey: "nodekey:j", NodePub: p, Host: "h1", OS: "linux", State: StateActive}); code(err) != errs.EConflict {
+	if _, err := r.AddJoined(ctx, JoinRow{NodeID: NewNodeID(), TailnetNodeKey: "nodekey:j", NodePub: p, Host: "h1", OS: "linux", State: StateActive}); code(err) != errs.E_CONFLICT {
 		t.Fatalf("duplicate tailnet key: %v", err)
 	}
-	if _, err := r.AddJoined(ctx, JoinRow{NodeID: NewNodeID(), TailnetNodeKey: "nodekey:x", NodePub: p, Host: "h1", OS: "linux", State: "bogus"}); code(err) != errs.EBadRequest {
+	if _, err := r.AddJoined(ctx, JoinRow{NodeID: NewNodeID(), TailnetNodeKey: "nodekey:x", NodePub: p, Host: "h1", OS: "linux", State: "bogus"}); code(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("bad state: %v", err)
 	}
 	if err := r.SetState(ctx, n.NodeID, StateActive, "approved by owner"); err != nil {
@@ -99,16 +99,16 @@ func TestJoinedStatesScopesHost(t *testing.T) {
 	if ok, _ := r.Active(ctx, "nodekey:j"); !ok {
 		t.Fatal("approved row must be active")
 	}
-	if err := r.SetState(ctx, n.NodeID, "nope", ""); code(err) != errs.EBadRequest {
+	if err := r.SetState(ctx, n.NodeID, "nope", ""); code(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("SetState bad: %v", err)
 	}
 	if err := r.SetScopes(ctx, n.NodeID, []string{"view", "pause_kill", "work"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.SetScopes(ctx, n.NodeID, []string{"root"}); code(err) != errs.EBadRequest {
+	if err := r.SetScopes(ctx, n.NodeID, []string{"root"}); code(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("bad scope: %v", err)
 	}
-	if err := r.SetScopes(ctx, "n_missing", []string{"view"}); code(err) != errs.ENotFound {
+	if err := r.SetScopes(ctx, "n_missing", []string{"view"}); code(err) != errs.E_NOT_FOUND {
 		t.Fatalf("missing scope node: %v", err)
 	}
 	m, _ := r.Add(ctx, "nodekey:m", pubHex(t), "h1", "windows")
@@ -145,10 +145,10 @@ func TestRotateKey(t *testing.T) {
 	if keys, _ := r.ActiveKeys(ctx, n.NodeID); !reflect.DeepEqual(keys, []string{nw}) {
 		t.Fatalf("keys after grace = %v", keys)
 	}
-	if err := r.RotateKey(ctx, n.NodeID, "zz", time.Minute); code(err) != errs.EBadRequest {
+	if err := r.RotateKey(ctx, n.NodeID, "zz", time.Minute); code(err) != errs.E_BAD_REQUEST {
 		t.Fatalf("bad key: %v", err)
 	}
-	if err := r.RotateKey(ctx, "n_missing", pubHex(t), time.Minute); code(err) != errs.ENotFound {
+	if err := r.RotateKey(ctx, "n_missing", pubHex(t), time.Minute); code(err) != errs.E_NOT_FOUND {
 		t.Fatalf("missing node: %v", err)
 	}
 	if rev, _ := r.KeyRevoked(ctx, old); rev {

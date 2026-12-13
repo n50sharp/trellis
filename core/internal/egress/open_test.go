@@ -1,6 +1,6 @@
 package egress_test
 
-// Prototype open mode and upstream_proxy (card t_281b2e99).
+// Prototype open mode and upstream_proxy.
 
 import (
 	"bufio"
@@ -280,7 +280,7 @@ func TestHandlerUpstreamProxy(t *testing.T) {
 	}
 }
 
-// D16: tool fetches (X-Trellis-Purpose: tool, e.g. vision_analyze / web_fetch) are permitted in closed mode
+// Tool fetches (X-Trellis-Purpose: tool, e.g. vision_analyze / web_fetch) are permitted in closed mode
 // when no forbid rule matched, and still recorded in the ledger as prototype_open.
 func TestToolFetchPermittedWithoutApprovalAndRecorded(t *testing.T) {
 	e := newEnv(t, "agent:coder", unlistedProfile, func(w http.ResponseWriter, r *http.Request) {

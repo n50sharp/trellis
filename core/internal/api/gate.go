@@ -1,5 +1,5 @@
-// Gate hooks (spec 011 T135): gate.run / gate.report for the aux T1 gate, and the change guard.
-// Both answer E_UNAVAILABLE until T137 wires a GateService. Shapes: specs/011-mission-changes-code/tasks.md 'Contracts'.
+// Gate hooks: gate.run / gate.report for the aux T1 gate, and the change guard.
+// Both answer E_UNAVAILABLE until a GateService is wired. Shapes: specs/011-mission-changes-code/tasks.md 'Contracts'.
 package api
 
 import (
@@ -44,7 +44,7 @@ type GateReport struct {
 	CandidateHash string      `json:"candidate_hash"`
 }
 
-// GateService is implemented by the core gate (T137).
+// GateService is implemented by the core gate.
 type GateService interface {
 	Run(ctx context.Context, kind, candidateRef string) (GateRunResult, error)
 	Report(ctx context.Context, r GateReport) error
@@ -52,7 +52,7 @@ type GateService interface {
 
 func (s *Server) dispatchGate(ctx context.Context, method string, raw json.RawMessage) (any, int, *errs.Error) {
 	if s.Gate == nil {
-		return nil, rpcCodeServerError, errs.New(errs.EUnavailable, "gate is not configured on this node")
+		return nil, rpcCodeServerError, errs.New(errs.E_UNAVAILABLE, "gate is not configured on this node")
 	}
 	var err error
 	var out any

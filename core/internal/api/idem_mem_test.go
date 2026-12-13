@@ -1,4 +1,4 @@
-// v1.2.0 M1 (R206): the request_id cache holds only results of methods that change something, at most
+// The request_id cache holds only results of methods that change something, at most
 // 32 MiB of results, each for at most 10 minutes. Before this card the cache kept every successful result
 // of every method (1024 entries, no byte limit), so 1024 big ledger.read pages stayed in memory.
 package api_test

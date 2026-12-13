@@ -1,6 +1,6 @@
 //go:build windows
 
-// R33 card 4b: with the admin helper on Windows, proc.buildSpec must not demand a stored password (the helper sets it
+// With the admin helper on Windows, proc.buildSpec must not demand a stored password (the helper sets it
 // per launch) and the real pipe endpoint shape must reach the supervisor spec.
 package proc
 

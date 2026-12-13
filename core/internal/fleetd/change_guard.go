@@ -1,4 +1,4 @@
-// Change guard (spec 011 T136, E14-S01, architecture 6.4): the core refuses T3 (and, this release, T2) changes.
+// Change guard (E14-S01, architecture 6.4): the core refuses T3 (and, this release, T2) changes.
 package fleetd
 
 import (

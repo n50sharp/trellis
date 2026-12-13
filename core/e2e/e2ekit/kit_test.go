@@ -1,6 +1,6 @@
 //go:build e2e
 
-// Unit tests of the shared e2e harness (v1.2.0 R207, research/v1.2/01-housekeeping.md section 2 group 1). They run
+// Unit tests of the shared e2e harness (research/v1.2/01-housekeeping.md section 2 group 1). They run
 // in each lane's dry check (`go test -tags e2e,privileged -run '^TestUnit_'`): no root, no LXD, no network.
 package e2ekit
 

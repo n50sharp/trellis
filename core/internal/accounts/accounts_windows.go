@@ -102,7 +102,7 @@ func (m *Manager) createOS(ctx context.Context, name string) (Agent, error) {
 	}
 	osUser := OSUserName(name)
 	if len(osUser) > maxWindowsLocalUsernameLen {
-		return Agent{}, errs.New(errs.EBadRequest, fmt.Sprintf("accounts: OS user %q exceeds Windows %d-character local username limit", osUser, maxWindowsLocalUsernameLen))
+		return Agent{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("accounts: OS user %q exceeds Windows %d-character local username limit", osUser, maxWindowsLocalUsernameLen))
 	}
 
 	home := m.HomePath(name)
@@ -116,15 +116,15 @@ func (m *Manager) createOS(ctx context.Context, name string) (Agent, error) {
 	if _, exists, err := netUserGetHome(u16); err != nil {
 		return Agent{}, err
 	} else if exists {
-		return Agent{}, errs.New(errs.EConflict, fmt.Sprintf("accounts: OS user %q already exists", osUser))
+		return Agent{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: OS user %q already exists", osUser))
 	}
 	if _, err := os.Lstat(home); err == nil {
-		return Agent{}, errs.New(errs.EConflict, fmt.Sprintf("accounts: directory %q already exists", home))
+		return Agent{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: directory %q already exists", home))
 	} else if !os.IsNotExist(err) {
 		return Agent{}, fmt.Errorf("accounts: stat home %q: %w", home, err)
 	}
 	if _, err := os.Lstat(workspace); err == nil {
-		return Agent{}, errs.New(errs.EConflict, fmt.Sprintf("accounts: directory %q already exists", workspace))
+		return Agent{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: directory %q already exists", workspace))
 	} else if !os.IsNotExist(err) {
 		return Agent{}, fmt.Errorf("accounts: stat workspace %q: %w", workspace, err)
 	}
@@ -170,7 +170,7 @@ func (m *Manager) createOS(ctx context.Context, name string) (Agent, error) {
 	runtime.KeepAlive(comment16)
 	runtime.KeepAlive(&ui)
 	if r0 == nerrUserExists {
-		return Agent{}, errs.New(errs.EConflict, fmt.Sprintf("accounts: OS user %q already exists", osUser))
+		return Agent{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: OS user %q already exists", osUser))
 	}
 	if r0 != nerrSuccess {
 		return Agent{}, fmt.Errorf("accounts: NetUserAdd(%s) failed: neterr=%d (parmErr=%d): %w",
@@ -328,7 +328,7 @@ func (m *Manager) removeOS(ctx context.Context, name string, archive bool) (Agen
 		return Agent{}, "", false, err
 	}
 	if !exists {
-		return Agent{}, "", false, errs.New(errs.ENotFound, fmt.Sprintf("accounts: agent %q (%s) not found", name, osUser))
+		return Agent{}, "", false, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("accounts: agent %q (%s) not found", name, osUser))
 	}
 
 	ag := Agent{
@@ -348,7 +348,7 @@ func (m *Manager) removeOS(ctx context.Context, name string, archive bool) (Agen
 	if pid, running, err := findRunningProcessForSID(sid); err != nil {
 		return Agent{}, "", false, err
 	} else if running {
-		return Agent{}, "", false, errs.New(errs.EConflict, fmt.Sprintf("accounts: agent %q (%s) has running process pid %d; stop agent processes before removal", name, osUser, pid))
+		return Agent{}, "", false, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: agent %q (%s) has running process pid %d; stop agent processes before removal", name, osUser, pid))
 	}
 
 	var archivePath string
@@ -399,7 +399,7 @@ func (m *Manager) credentialOS(name string) (string, error) {
 	raw, err := os.ReadFile(m.CredPath(name))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", errs.New(errs.ENotFound, fmt.Sprintf("accounts: credential for agent %q not found", name))
+			return "", errs.New(errs.E_NOT_FOUND, fmt.Sprintf("accounts: credential for agent %q not found", name))
 		}
 		return "", fmt.Errorf("accounts: read credential %q: %w", m.CredPath(name), err)
 	}
@@ -462,7 +462,7 @@ func checkUserLocalGroups(username *uint16, osUser string) error {
 		if strings.EqualFold(g, usersName) || strings.EqualFold(g, "Users") {
 			continue
 		}
-		return errs.New(errs.EForbidden, fmt.Sprintf("accounts: OS user %q belongs to forbidden local group %q", osUser, g))
+		return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("accounts: OS user %q belongs to forbidden local group %q", osUser, g))
 	}
 	return nil
 }
@@ -577,7 +577,7 @@ func lsaStatusErr(op string, status uintptr) error {
 func createSecuredAgentDir(dir string, agentSID *windows.SID) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		if os.IsExist(err) {
-			return errs.New(errs.EConflict, fmt.Sprintf("accounts: directory %q already exists", dir))
+			return errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: directory %q already exists", dir))
 		}
 		return fmt.Errorf("accounts: mkdir %q: %w", dir, err)
 	}
@@ -643,14 +643,14 @@ func setProtectedObjectSecurity(path, sddl string, expectDir bool) error {
 			return fmt.Errorf("accounts: GetFileInformationByHandle(%s): %w", path, err)
 		}
 		if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return errs.New(errs.EForbidden, fmt.Sprintf("accounts: %q is a reparse point/symlink", path))
+			return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("accounts: %q is a reparse point/symlink", path))
 		}
 		isDir := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
 		if expectDir && !isDir {
-			return errs.New(errs.EForbidden, fmt.Sprintf("accounts: %q is not a directory", path))
+			return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("accounts: %q is not a directory", path))
 		}
 		if !expectDir && isDir {
-			return errs.New(errs.EForbidden, fmt.Sprintf("accounts: %q is unexpectedly a directory", path))
+			return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("accounts: %q is unexpectedly a directory", path))
 		}
 
 		if err := windows.SetSecurityInfo(
@@ -679,7 +679,7 @@ func ensureParentDirWindows(dir, leafSDDL string) error {
 		info, err := os.Lstat(cur)
 		if err == nil {
 			if !info.IsDir() || isReparseOrSymlink(cur, info.Mode()) {
-				return errs.New(errs.EForbidden, fmt.Sprintf("accounts: parent %q is not a real directory", cur))
+				return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("accounts: parent %q is not a real directory", cur))
 			}
 			break
 		}
@@ -703,7 +703,7 @@ func ensureParentDirWindows(dir, leafSDDL string) error {
 					return fmt.Errorf("accounts: lstat parent %q: %w", p, lErr)
 				}
 				if !info.IsDir() || isReparseOrSymlink(p, info.Mode()) {
-					return errs.New(errs.EForbidden, fmt.Sprintf("accounts: parent %q is not a real directory", p))
+					return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("accounts: parent %q is not a real directory", p))
 				}
 				continue
 			}
@@ -1042,7 +1042,7 @@ func dpapiProtect(plaintext []byte) ([]byte, error) {
 
 func dpapiUnprotect(ciphertext []byte) ([]byte, error) {
 	if len(ciphertext) == 0 {
-		return nil, errs.New(errs.EBadRequest, "accounts: empty credential ciphertext")
+		return nil, errs.New(errs.E_BAD_REQUEST, "accounts: empty credential ciphertext")
 	}
 	inBlob := windows.DataBlob{
 		Size: uint32(len(ciphertext)),

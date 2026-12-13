@@ -17,7 +17,7 @@ import (
 	"trellis.dev/core/internal/errs"
 )
 
-// Standard tailnet ACL tags for Trellis nodes (specs/006-m2-the-fleet/spec.md).
+// Standard tailnet ACL tags for Trellis nodes.
 const (
 	TagOverlord = "tag:trellis-overlord"
 	TagMinion   = "tag:trellis-minion"
@@ -96,7 +96,7 @@ type Config struct {
 func (c Config) TailnetDir() (string, error) {
 	dir := strings.TrimSpace(c.StateDir)
 	if dir == "" {
-		return "", errs.New(errs.EBadRequest, "tailnet: state dir is required")
+		return "", errs.New(errs.E_BAD_REQUEST, "tailnet: state dir is required")
 	}
 	return filepath.Join(filepath.Clean(dir), "tailnet"), nil
 }

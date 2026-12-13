@@ -1,4 +1,4 @@
-// Prototype open mode config (card t_281b2e99): core.toml `[prototype] open = true` and
+// Prototype open mode config: core.toml `[prototype] open = true` and
 // `[egress] upstream_proxy = "http://host:port"`. Open mode is for demo fleets only; default false.
 package main
 
@@ -58,7 +58,7 @@ func parsePrototype(data []byte) (egress.Prototype, error) {
 			err = fmt.Errorf("unknown key %q", k)
 		}
 		if err != nil {
-			return egress.Prototype{}, errs.New(errs.EBadRequest, fmt.Sprintf("core config line %d: [%s] %v", i+1, sec, err))
+			return egress.Prototype{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("core config line %d: [%s] %v", i+1, sec, err))
 		}
 	}
 	return p, nil

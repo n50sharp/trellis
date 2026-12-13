@@ -43,7 +43,7 @@ func TestNodeRestartPermissionsAndDispatch(t *testing.T) {
 		Restart: func(_ context.Context, p string, params api.RestartParams) (api.RestartResult, error) {
 			called = append(called, params)
 			if params.Reason == "probation" {
-				return api.RestartResult{}, errs.New(errs.EConflict, "restart refused: upgrade probation is active")
+				return api.RestartResult{}, errs.New(errs.E_CONFLICT, "restart refused: upgrade probation is active")
 			}
 			return api.RestartResult{OK: true, Target: params.Target, Node: params.Node, Message: "restarting " + params.Target}, nil
 		},
@@ -91,18 +91,18 @@ func TestNodeRestartPermissionsAndDispatch(t *testing.T) {
 			if resp.Error.Data != nil {
 				return nil, resp.Error.Data
 			}
-			return nil, errs.New(errs.EInternal, resp.Error.Message)
+			return nil, errs.New(errs.E_INTERNAL, resp.Error.Message)
 		}
 		return resp.Result, nil
 	}
 
 	// 1. Forbidden for agent.
-	if _, e := call(1, "agent:coder", map[string]any{"target": "aux"}); e == nil || e.Code != errs.EForbidden {
+	if _, e := call(1, "agent:coder", map[string]any{"target": "aux"}); e == nil || e.Code != errs.E_FORBIDDEN {
 		t.Fatalf("agent call got err=%+v, want E_FORBIDDEN", e)
 	}
 
 	// 2. Bad target -> E_BAD_REQUEST.
-	if _, e := call(2, "aux", map[string]any{"target": "bogus"}); e == nil || e.Code != errs.EBadRequest {
+	if _, e := call(2, "aux", map[string]any{"target": "bogus"}); e == nil || e.Code != errs.E_BAD_REQUEST {
 		t.Fatalf("bad target got err=%+v, want E_BAD_REQUEST", e)
 	}
 
@@ -120,7 +120,7 @@ func TestNodeRestartPermissionsAndDispatch(t *testing.T) {
 	}
 
 	// 4. Probation conflict propagates E_CONFLICT.
-	if _, e := call(4, "admin", map[string]any{"target": "all", "reason": "probation"}); e == nil || e.Code != errs.EConflict {
+	if _, e := call(4, "admin", map[string]any{"target": "all", "reason": "probation"}); e == nil || e.Code != errs.E_CONFLICT {
 		t.Fatalf("probation got err=%+v, want E_CONFLICT", e)
 	}
 	if len(called) != 2 || called[0].Target != "aux" || called[1].Target != "all" {

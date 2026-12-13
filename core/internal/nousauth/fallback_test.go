@@ -1,6 +1,6 @@
 package nousauth
 
-// v1.1.0 card N1f (R190): the API key fallback, the owner's switch, and the plain status lines.
+// The API key fallback, the owner's switch, and the plain status lines.
 
 import (
 	"context"
@@ -35,7 +35,7 @@ func fbSecret(v *vault.Vault, name string) string {
 }
 
 // fbSignedIn is an overlord signed in with the subscription; with a key, the owner's API key was in the egress
-// secret before the sign-in (N1d kept it as nous_api_key).
+// secret before the sign-in (the sign-in kept it as nous_api_key).
 func fbSignedIn(t *testing.T, withKey bool) *vault.Vault {
 	t.Helper()
 	v, _ := openVault(t)
@@ -107,7 +107,7 @@ func TestFallbackExpiredLoginUsesStoredKeyOnOverlordAndMinions(t *testing.T) {
 		t.Fatal("a healthy subscription lost its egress token")
 	}
 
-	// The login dies (N1d state): the overlord goes onto the key at once.
+	// The login dies: the overlord goes onto the key at once.
 	_ = rf.end("the Nous portal refused the saved sign-in (invalid_grant)")
 	pushed := Changed(v)
 	st, err := fb.Check()
@@ -127,7 +127,7 @@ func TestFallbackExpiredLoginUsesStoredKeyOnOverlordAndMinions(t *testing.T) {
 		t.Fatal("minions were not woken to receive the key")
 	}
 
-	// The N1e push hands the key to the minion unchanged.
+	// The push hands the key to the minion unchanged.
 	p, ok := Current(v)
 	if !ok || p.AccessToken != fbKey || !p.ExpiresAt.IsZero() {
 		t.Fatalf("overlord push %v %v, want the key with no expiry", ok, p.ExpiresAt)

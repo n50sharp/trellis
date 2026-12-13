@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Privileged scenarios S12 to S14 of e2e007 (specs/007-m2-join-and-trust/spec.md):
+// Privileged scenarios S12 to S14 of e2e007:
 //   - TestS12_PolicyHardLineBreaker: workspace-outside ask->escalate, 3 hardlines under broad permit (E_HARDLINE), 3-denial circuit breaker + ledger guard_notice, p99 <= 5 ms over 10,000 decisions
 //   - TestS13_UntrustedContent: shell & fleet <untrusted> fences + memory write injection refusal + untrusted-only escalate E_FORBIDDEN
 //   - TestS14_ArtifactsAndVersion: release SHA256SUMS + sig.json verification with release key, empty PATH + no internet version check, live minion heartbeat version, trellis-boot signed swap & tamper refusal

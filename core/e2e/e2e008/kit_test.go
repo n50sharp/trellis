@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// Binds the shared e2e harness (core/e2e/e2ekit, v1.2.0 R207) under the names the e2e008 scenarios use; the fake upstream takes the marker of the latest turn (e2e008 S04-S06).
+// Binds the shared e2e harness (core/e2e/e2ekit) under the names the e2e008 scenarios use; the fake upstream takes the marker of the latest turn (e2e008 S04-S06).
 package e2e008_test
 
 import (

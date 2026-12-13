@@ -1,8 +1,8 @@
 package api
 
 // ServeWith: one Server, several endpoints with different caller identities
-// (docs/spec/05-design.md section 2.1 "Endpoint per caller"; specs/003-m1-agent-thinks
-// T024: the per-agent core endpoint is served by the same methods as the aux endpoint,
+// (docs/spec/05-design.md section 2.1 "Endpoint per caller"):
+// the per-agent core endpoint is served by the same methods as the aux endpoint,
 // only the Principal resolver differs).
 
 import (

@@ -162,7 +162,7 @@ func decodeJoinArg(t *testing.T, arg string) testJoinArg {
 	return j
 }
 
-// TestFleetS7Integration exercises the full sprint-7 flow through trellisd serve + CLI on FakeNet:
+// TestFleetS7Integration exercises the full join-and-trust flow through trellisd serve + CLI on FakeNet:
 // invite, /get/, join approve, credential admission on, link up, scope set, rotate-key, revoke,
 // disconnected, reinstall with same host giving duplicate_of, orphan keeping an escalation pending,
 // and recovery running it.
@@ -252,7 +252,7 @@ func TestFleetS7Integration(t *testing.T) {
 		badAK := filepath.Join(t.TempDir(), "bad.authkey")
 		_ = os.WriteFile(badAK, []byte("tskey-bad\n"), 0o644)
 		if code, _, errOut := runCmd(t, append([]string{"node", "invite", "--state-dir", ovDir,
-			"--core-config", ovCfg, "--authkey-file", badAK}, testAdminArgs(ovAdmin)...)...); code == 0 || !strings.Contains(errOut, errs.EForbidden) {
+			"--core-config", ovCfg, "--authkey-file", badAK}, testAdminArgs(ovAdmin)...)...); code == 0 || !strings.Contains(errOut, errs.E_FORBIDDEN) {
 			t.Fatalf("bad authkey perm code=%d stderr=%q", code, errOut)
 		}
 	}
@@ -660,7 +660,7 @@ func TestServeNoBundleModeAndBrokerOrphan(t *testing.T) {
 			var eErr *errs.Error
 			if err := callCoreRPC(sock, pipe, "escalate", broker.EscalateParams{
 				Op: broker.OpFSWriteOutside, Args: escArgs, Justification: "test", SessionID: "s1",
-			}, nil); !errors.As(err, &eErr) || eErr.Code != errs.EPolicyForbid {
+			}, nil); !errors.As(err, &eErr) || eErr.Code != errs.E_POLICY_FORBID {
 				t.Fatalf("no-bundle escalate = %v, want E_POLICY_FORBID", err)
 			}
 
@@ -675,7 +675,7 @@ func TestServeNoBundleModeAndBrokerOrphan(t *testing.T) {
 			body, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
 			curPrincipal.Store("aux")
-			if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), errs.EPolicyForbid) {
+			if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), errs.E_POLICY_FORBID) {
 				t.Fatalf("egress status=%d body=%s, want 403 E_POLICY_FORBID", resp.StatusCode, string(body))
 			}
 		})

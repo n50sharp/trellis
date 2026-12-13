@@ -34,7 +34,7 @@ const (
 )
 
 func (m *Manager) credentialOS(_ string) (string, error) {
-	return "", errs.New(errs.EUnavailable, "accounts: agent credentials are only stored on Windows")
+	return "", errs.New(errs.E_UNAVAILABLE, "accounts: agent credentials are only stored on Windows")
 }
 
 func (m *Manager) createOS(ctx context.Context, name string) (Agent, error) {
@@ -45,7 +45,7 @@ func (m *Manager) createOS(ctx context.Context, name string) (Agent, error) {
 	if _, found, err := lookupPasswdUser(osUser); err != nil {
 		return Agent{}, err
 	} else if found {
-		return Agent{}, errs.New(errs.EConflict, fmt.Sprintf("accounts: OS user %q already exists", osUser))
+		return Agent{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: OS user %q already exists", osUser))
 	}
 
 	useraddBin, err := lookupSystemBin("useradd", "/usr/sbin/useradd", "/sbin/useradd")
@@ -61,7 +61,7 @@ func (m *Manager) createOS(ctx context.Context, name string) (Agent, error) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 9 {
-			return Agent{}, errs.New(errs.EConflict, fmt.Sprintf("accounts: OS user %q already exists", osUser))
+			return Agent{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: OS user %q already exists", osUser))
 		}
 		return Agent{}, fmt.Errorf("accounts: useradd %q: %w (%s)", osUser, err, strings.TrimSpace(string(out)))
 	}
@@ -141,7 +141,7 @@ func (m *Manager) removeOS(ctx context.Context, name string, archive bool) (Agen
 		return Agent{}, "", false, err
 	}
 	if !found {
-		return Agent{}, "", false, errs.New(errs.ENotFound, fmt.Sprintf("accounts: agent %q (%s) not found", name, osUser))
+		return Agent{}, "", false, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("accounts: agent %q (%s) not found", name, osUser))
 	}
 	ag.Name = name
 	ag.Home = m.HomePath(name)
@@ -150,7 +150,7 @@ func (m *Manager) removeOS(ctx context.Context, name string, archive bool) (Agen
 	if pid, running, err := findRunningProcessForUID(procDir, ag.UID); err != nil {
 		return Agent{}, "", false, err
 	} else if running {
-		return Agent{}, "", false, errs.New(errs.EConflict, fmt.Sprintf("accounts: agent %q (%s, uid %d) has running process pid %d; stop agent processes before removal", name, osUser, ag.UID, pid))
+		return Agent{}, "", false, errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: agent %q (%s, uid %d) has running process pid %d; stop agent processes before removal", name, osUser, ag.UID, pid))
 	}
 
 	userdelBin, err := lookupSystemBin("userdel", "/usr/sbin/userdel", "/sbin/userdel")
@@ -196,7 +196,7 @@ func lookupSystemBin(name string, fallbacks ...string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", errs.New(errs.EUnavailable, fmt.Sprintf("accounts: %s binary not found", name))
+	return "", errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("accounts: %s binary not found", name))
 }
 
 func lookupPasswdUser(osUser string) (Agent, bool, error) {
@@ -311,7 +311,7 @@ func verifyAncestorsTraversable(dir string) error {
 			return fmt.Errorf("accounts: ancestor %q is not a directory", cur)
 		}
 		if fi.Mode().Perm()&0o001 == 0 {
-			return errs.New(errs.EForbidden, fmt.Sprintf("accounts: parent directory %q has mode %04o and blocks traversal to agent directory", cur, fi.Mode().Perm()))
+			return errs.New(errs.E_FORBIDDEN, fmt.Sprintf("accounts: parent directory %q has mode %04o and blocks traversal to agent directory", cur, fi.Mode().Perm()))
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -327,7 +327,7 @@ func createAgentDir0700(dir string, uid, gid int) error {
 		if !os.IsExist(err) {
 			return fmt.Errorf("accounts: mkdir %q: %w", dir, err)
 		}
-		return errs.New(errs.EConflict, fmt.Sprintf("accounts: directory %q already exists", dir))
+		return errs.New(errs.E_CONFLICT, fmt.Sprintf("accounts: directory %q already exists", dir))
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		_ = os.RemoveAll(dir)

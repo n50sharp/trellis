@@ -1,6 +1,6 @@
 package realm
 
-// Realm identity, created once on an overlord (spec 006 scenario 4, story E11-S01, architecture K12):
+// Realm identity, created once on an overlord (story E11-S01, architecture K12):
 // realm id, Ed25519 realm key and epoch 1 on first start only; later starts load the same values.
 
 import (
@@ -53,16 +53,16 @@ func CreateOnce(ctx context.Context, stateDir, nodeID string, l Appender) (*Iden
 	if _, err := os.Stat(keyPath); isNotExist(err) {
 		seed := make([]byte, ed25519.SeedSize)
 		if _, err := rand.Read(seed); err != nil {
-			return nil, errs.New(errs.EInternal, "realm: generate realm key")
+			return nil, errs.New(errs.E_INTERNAL, "realm: generate realm key")
 		}
 		err := createExclusive(keyPath, []byte(hex.EncodeToString(seed)))
 		clear(seed)
 		if err != nil && !errors.Is(err, os.ErrExist) {
-			return nil, errs.New(errs.EInternal, fmt.Sprintf("realm: write realm key: %v", err))
+			return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: write realm key: %v", err))
 		}
 	}
 	if err := createExclusive(filepath.Join(dir, EpochFile), []byte("1\n")); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("realm: write epoch: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: write epoch: %v", err))
 	}
 	created := false
 	rid := "r_" + envelope.NewULID()
@@ -70,7 +70,7 @@ func CreateOnce(ctx context.Context, stateDir, nodeID string, l Appender) (*Iden
 	case err == nil:
 		created = true
 	case !errors.Is(err, os.ErrExist):
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("realm: write realm id: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: write realm id: %v", err))
 	}
 	id, err := loadIdentity(dir)
 	if err != nil {
@@ -97,7 +97,7 @@ func LoadIdentity(stateDir string) (*Identity, error) {
 		return nil, err
 	}
 	if _, err := os.Stat(filepath.Join(dir, RealmIDFile)); isNotExist(err) {
-		return nil, errs.New(errs.ENotFound, "realm: no realm identity in this state dir")
+		return nil, errs.New(errs.E_NOT_FOUND, "realm: no realm identity in this state dir")
 	}
 	return loadIdentity(dir)
 }
@@ -105,15 +105,15 @@ func LoadIdentity(stateDir string) (*Identity, error) {
 func loadIdentity(dir string) (*Identity, error) {
 	rid, err := readCreated(filepath.Join(dir, RealmIDFile), validRealmID)
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("realm: read realm id: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: read realm id: %v", err))
 	}
 	seedHex, err := readCreated(filepath.Join(dir, RealmKeyFile), func(s string) bool { return len(s) == 2*ed25519.SeedSize })
 	if err != nil {
-		return nil, errs.New(errs.EInternal, fmt.Sprintf("realm: read realm key: %v", err))
+		return nil, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: read realm key: %v", err))
 	}
 	seed, err := hex.DecodeString(seedHex)
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, errs.New(errs.EInternal, "realm: realm key file is corrupt")
+		return nil, errs.New(errs.E_INTERNAL, "realm: realm key file is corrupt")
 	}
 	key := ed25519.NewKeyFromSeed(seed)
 	clear(seed)
@@ -145,11 +145,11 @@ func readCreated(path string, valid func(string) bool) (string, error) {
 func readEpoch(path string) (int64, error) {
 	s, err := readCreated(path, func(s string) bool { return s != "" })
 	if err != nil {
-		return 0, errs.New(errs.EInternal, fmt.Sprintf("realm: read epoch: %v", err))
+		return 0, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: read epoch: %v", err))
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || n < 1 {
-		return 0, errs.New(errs.EInternal, fmt.Sprintf("realm: epoch file holds %q", s))
+		return 0, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: epoch file holds %q", s))
 	}
 	return n, nil
 }
@@ -199,7 +199,7 @@ func (i *Identity) bumpPast(seen int64) (int64, error) {
 	}
 	next := cur + 1
 	if err := writeAtomic(path, []byte(strconv.FormatInt(next, 10)+"\n")); err != nil {
-		return 0, errs.New(errs.EInternal, fmt.Sprintf("realm: write epoch: %v", err))
+		return 0, errs.New(errs.E_INTERNAL, fmt.Sprintf("realm: write epoch: %v", err))
 	}
 	i.epoch = next
 	return next, nil

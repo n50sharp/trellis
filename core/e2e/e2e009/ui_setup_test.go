@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// UI flow, setup gate (specs/015-ui-flow/spec.md, owner 26 Nov; tasks.md T219), run after U5 of the same live rig:
+// UI flow, setup gate (owner 26 Nov), run after U5 of the same live rig:
 // U6 the setup gate (first visit starts at Welcome, Operation only after Finish), U7 the saved setup survives a restart of
 // core and aux and holds no secret, U8 a new mission and Reset (Reset asks for the confirm word and keeps missions,
 // machines and the vault key), U9 the minion's own pages on 127.0.0.1:4480 (loopback only, welcome -> join -> operate,

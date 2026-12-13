@@ -1,6 +1,6 @@
 //go:build e2e && privileged
 
-// UI flow on the live rig (specs/015-ui-flow/spec.md scenarios 1 to 6 and 8, tasks.md T214), run after the fleet tail of
+// UI flow on the live rig, run after the fleet tail of
 // TestE2E009MissionCore: U1 Welcome (provider and key), U2 Mission setup (assist patch, mission with sub objectives and
 // roles, planned), U3 Team (members, labelled install lines, request_sent -> pending -> joined), U4 Operate (stage and
 // mode), U5 Terminal (approve, deny, forbid, stop; ledgered without output text). Everything goes through the front

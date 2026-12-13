@@ -102,15 +102,15 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	case "helper":
 		return runHelper(ctx, args[1:], stdout, stderr)
 	case "setup":
-		return runSetup(ctx, args[1:], stdout, stderr) // setup.go (spec 010 T123)
+		return runSetup(ctx, args[1:], stdout, stderr) // setup.go
 	case "backup":
-		return runBackup(ctx, args[1:], stdout, stderr) // backup.go (spec 013 T174)
+		return runBackup(ctx, args[1:], stdout, stderr) // backup.go
 	case "restore":
-		return runRestore(ctx, args[1:], stdout, stderr) // restore.go (spec 013 T180)
+		return runRestore(ctx, args[1:], stdout, stderr) // restore.go
 	case "vault":
-		return runVault(ctx, args[1:], stdout, stderr) // vault.go (R33 card 3)
+		return runVault(ctx, args[1:], stdout, stderr) // vault.go
 	case "role", "realm", "node":
-		return runFleetCmd(ctx, args[0], args[1:], stdout, stderr) // fleet.go (T067)
+		return runFleetCmd(ctx, args[0], args[1:], stdout, stderr) // fleet.go
 	default:
 		fmt.Fprintln(stderr, usageText)
 		return 2
@@ -119,7 +119,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 
 func runCtl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if !currentIsAdmin() {
-		fmt.Fprintf(stderr, "trellisd ctl: %s: admin command requires root or Administrator privileges\n", errs.EForbidden)
+		fmt.Fprintf(stderr, "trellisd ctl: %s: admin command requires root or Administrator privileges\n", errs.E_FORBIDDEN)
 		return 1
 	}
 	if len(args) == 0 {
@@ -142,7 +142,7 @@ func runCtl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "secret":
 		return runCtlSecret(ctx, args[1:], stdout, stderr)
 	case "stage":
-		return runCtlStage(ctx, args[1:], stdout, stderr) // ctl_stage.go (spec 013 T178)
+		return runCtlStage(ctx, args[1:], stdout, stderr) // ctl_stage.go
 	default:
 		fmt.Fprintln(stderr, ctlUsageText)
 		return 2
@@ -388,7 +388,7 @@ func openCtlLedger(ledgerPath, nodeID string, nodeIDExplicit bool) (*ledger.Writ
 		_ = w.Close()
 		if nodeIDExplicit {
 			_ = lock.Close()
-			return nil, nil, errs.New(errs.EConflict, fmt.Sprintf("ledger %q uses node_id %q, cannot append with --node-id %q", p, existingNodeID, nodeID))
+			return nil, nil, errs.New(errs.E_CONFLICT, fmt.Sprintf("ledger %q uses node_id %q, cannot append with --node-id %q", p, existingNodeID, nodeID))
 		}
 		w, err = ledger.Open(p, existingNodeID)
 		if err != nil {
@@ -400,7 +400,7 @@ func openCtlLedger(ledgerPath, nodeID string, nodeIDExplicit bool) (*ledger.Writ
 }
 
 func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	ctx, restartServe := context.WithCancel(ctx) // spec 013: release.apply restart = clean serve exit, trellis-boot restarts us
+	ctx, restartServe := context.WithCancel(ctx) // release.apply restart = clean serve exit, trellis-boot restarts us
 	defer restartServe()
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -456,7 +456,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 2
 	}
 
-	// v1.2.0 M2 (R206): soft memory limit before any heavy work (memlimit.go); GOMEMLIMIT wins when set.
+	// Soft memory limit before any heavy work (memlimit.go); GOMEMLIMIT wins when set.
 	setServeMemoryLimit(*coreConfig, func(f string, a ...any) { fmt.Fprintf(stderr, "trellisd serve: "+f+"\n", a...) })
 
 	var (
@@ -503,7 +503,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 1
 	}
 	defer w.Close()
-	setBackupLedger(w) // backup.go: RPC and scheduled backups append their backup_run through this writer (T174)
+	setBackupLedger(w) // backup.go: RPC and scheduled backups append their backup_run through this writer
 
 	ln, err := api.Listen(endpoint)
 	if err != nil {
@@ -604,7 +604,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "trellisd serve: %v\n", err)
 		return 1
 	}
-	srv.CheckChange = fleetd.CheckChange // spec 011: T1 change guard (overlord and minion alike)
+	srv.CheckChange = fleetd.CheckChange // T1 change guard (overlord and minion alike)
 	if err := serveGate(srv, stateDir); err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: gate: %v\n", err)
 		return 1
@@ -623,7 +623,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 1
 	}
 	releaseRoot := resolveReleaseRoot(fs, procOpts, stateDir)
-	serveRestart(srv, stateDir, w, nil) // R34: node.restart with probation guard and ledger audit
+	serveRestart(srv, stateDir, w, nil) // node.restart with probation guard and ledger audit
 	fleetRT, err := serveFleet(ctx, srv, launcher, w, *coreConfig, stateDir, releaseRoot, nodeID, role, *forceRealm)
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: fleet: %v\n", err)
@@ -634,14 +634,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		termAccounts = procSvc.Accounts
 	}
 	srv.Term = term.New(term.Config{Policy: eng, Launcher: launcher, Accounts: termAccounts, Stop: stopStore,
-		Ledger: w, Redact: srv.Redact, NodeID: nodeID}) // spec 015 term.run
+		Ledger: w, Redact: srv.Redact, NodeID: nodeID}) // term.run
 	var degradedFn func() error
 	if fleetRT != nil {
 		defer fleetRT.Close()
 		degradedFn = fleetRT.DegradedErr
-		srv.Invites = fleetRT // spec 015 fleet.invites
+		srv.Invites = fleetRT // fleet.invites
 		if strings.EqualFold(srv.Role, "overlord") {
-			srv.FleetStop = fleetRT.StopFleet // spec 010 T121: stop.set / stop.clear scope "fleet"
+			srv.FleetStop = fleetRT.StopFleet // stop.set / stop.clear scope "fleet"
 			srv.RemoteRestart = func(ctx context.Context, node, target, principal, reason string) (api.RestartResult, error) {
 				res, err := fleetRT.RestartNode(ctx, node, target, principal, reason)
 				if err != nil {
@@ -663,7 +663,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		srv.Logf("broker unavailable: %v", err)
 	}
-	// App-control slice (spec 008, design 10): pane.cdp, pane config, live service, canvas.
+	// App-control slice (design 10): pane.cdp, pane config, live service, canvas.
 	lv, _, err := servePane(srv, procSvc, egressH, fleetRT, brokerSvc, paneLiveConfig(fleetRT, role, nodeID, stateDir), *coreConfig, "")
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: pane: %v\n", err)
@@ -674,7 +674,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if lv != nil {
 		defer lv.Close()
 	}
-	// v1.2.0 M0a (R206): one 'mem' line now and every 5 minutes, until serve stops.
+	// One 'mem' line now and every 5 minutes, until serve stops.
 	meterSrc := memSources{CacheStats: srv.CacheStats}
 	if lv != nil {
 		meterSrc.LiveSubs = lv.SubscriberCount

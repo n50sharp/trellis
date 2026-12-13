@@ -1,4 +1,4 @@
-// Tests for core/internal/ledger query engine and filter index (T042, E22-S02).
+// Tests for core/internal/ledger query engine and filter index (E22-S02).
 package ledger_test
 
 import (

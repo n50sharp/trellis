@@ -1,6 +1,6 @@
 package tailnet
 
-// T073 (spec 006 scenario 8 "Minion never listens", docs/spec/03-architecture.md tailnet section): every tsnet
+// A minion never listens (docs/spec/03-architecture.md tailnet section): every tsnet
 // node starts Tailscale's built-in PeerAPI server (Taildrop, peer DNS) on a random tailnet port unless the
 // binary is built with -tags ts_omit_peerapiserver. Trellis uses none of it, so release builds omit it
 // (scripts/go-tags.sh) and a build that still has it warns at Start and in `trellisd doctor`.

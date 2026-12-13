@@ -1,4 +1,4 @@
-// Package bus brokers the agent bus inside the core (specs/003-m1-agent-thinks T024b).
+// Package bus brokers the agent bus inside the core (specs/003-m1-agent-thinks).
 //
 // Specification references:
 //   - specs/003-m1-agent-thinks/plan.md "Agent bus (changed 2026-11-21, brokered by the core)"

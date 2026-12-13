@@ -24,7 +24,7 @@ func TestReleaseApplyWithoutManagerAndLazyInit(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, _ := bs.Put(strings.NewReader("x"))
-	if _, err := release.Apply(nil, bs, nil, []release.ApplyTarget{{Name: "aux", Kind: "aux", Ref: h.String(), SigRef: h.String()}}); err == nil || err.(*errs.Error).Code != errs.EUnavailable {
+	if _, err := release.Apply(nil, bs, nil, []release.ApplyTarget{{Name: "aux", Kind: "aux", Ref: h.String(), SigRef: h.String()}}); err == nil || err.(*errs.Error).Code != errs.E_UNAVAILABLE {
 		t.Fatalf("aux apply without a manager: %v", err)
 	}
 	calls := 0

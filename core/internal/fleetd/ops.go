@@ -36,15 +36,15 @@ type Status struct {
 	Rejected     map[string]uint64     `json:"rejected,omitempty"`
 	Peers        []RealmStatus         `json:"overlord_peers,omitempty"` // overlord: last probe
 	Nodes        []registry.Node       `json:"nodes,omitempty"`          // overlord: registry
-	Health       []heartbeat.NodeState `json:"health,omitempty"`         // overlord: heartbeat tracker (T069)
-	LeaseExpires time.Time             `json:"lease_expires,omitzero"`   // minion: end of the current lease (spec 007 decision 11)
+	Health       []heartbeat.NodeState `json:"health,omitempty"`         // overlord: heartbeat tracker
+	LeaseExpires time.Time             `json:"lease_expires,omitzero"`   // minion: end of the current lease
 	Orphan       bool                  `json:"orphan,omitempty"`         // minion: no valid lease for 2 x lease_s
 	Degraded     []audit.Health        `json:"degraded,omitempty"`       // conditions in force {what, since, detail}: lease, policy
-	NotConnected string                `json:"not_connected,omitempty"`  // minion: plain-words reason it has not joined the tailnet (D87)
-	Nous         *NousStatus           `json:"nous,omitempty"`           // R191: cached Nous state + owner-facing line, never a token
+	NotConnected string                `json:"not_connected,omitempty"`  // minion: plain-words reason it has not joined the tailnet
+	Nous         *NousStatus           `json:"nous,omitempty"`           // cached Nous state + owner-facing line, never a token
 }
 
-// NousStatus is the plain Nous status on fleet.status (R191): state + owner-facing line, never a token.
+// NousStatus is the plain Nous status on fleet.status: state + owner-facing line, never a token.
 type NousStatus struct {
 	State string `json:"state"`
 	Line  string `json:"line"`
@@ -54,8 +54,8 @@ type NousStatus struct {
 func (r *Runtime) Status(ctx context.Context) (Status, error) {
 	rs := r.RealmStatus()
 	st := Status{Role: rs.Role, RealmID: rs.RealmID, Epoch: rs.Epoch, State: rs.State, NodeKey: rs.NodeKey, Link: "down"}
-	r.fillStatus(&st) // sprint-7 fields (hooks.go); sets only lease_expires, orphan, degraded
-	r.fillNous(&st)   // N1f: Nous lines into degraded[]; memory only, the background watch fills it
+	r.fillStatus(&st) // fields from hooks.go; sets only lease_expires, orphan, degraded
+	r.fillNous(&st)   // Nous lines into degraded[]; memory only, the background watch fills it
 	if r.Link() != nil {
 		st.Rejected = r.Link().Checker().Counters()
 	}
@@ -123,20 +123,20 @@ type RequestResult struct {
 }
 
 // checkSend enforces origin (the aux may send only origin X kinds; admin any kind) and, on the
-// overlord, the target node's scopes for every principal (spec 007 design decision 6).
+// overlord, the target node's scopes for every principal.
 func (r *Runtime) checkSend(principal string, p SendParams) (fleet.KindSpec, error) {
 	spec, ok := fleet.DefaultKinds().Lookup(p.Kind)
 	if !ok {
-		return spec, errs.New(errs.EBadRequest, "fleetd: unknown kind "+p.Kind)
+		return spec, errs.New(errs.E_BAD_REQUEST, "fleetd: unknown kind "+p.Kind)
 	}
 	if principal != "admin" && spec.Origin != fleet.OriginX {
-		return spec, errs.New(errs.EForbidden, "fleetd: kind "+p.Kind+" is core-only (origin C)")
+		return spec, errs.New(errs.E_FORBIDDEN, "fleetd: kind "+p.Kind+" is core-only (origin C)")
 	}
 	if r.Link() == nil {
-		return spec, errs.New(errs.EUnavailable, "fleetd: link not ready")
+		return spec, errs.New(errs.E_UNAVAILABLE, "fleetd: link not ready")
 	}
 	if r.ov != nil && !r.ov.Active() {
-		return spec, errs.New(errs.EConflict, errNotActive.Error())
+		return spec, errs.New(errs.E_CONFLICT, errNotActive.Error())
 	}
 	return spec, r.checkScope(p.To, spec.Scope)
 }
@@ -149,11 +149,11 @@ func (r *Runtime) Send(ctx context.Context, principal string, p SendParams) (Sen
 	}
 	if r.ov == nil {
 		if spec.Direction != fleet.DirM2O {
-			return SendResult{}, errs.New(errs.EForbidden, "fleetd: a minion sends only M2O kinds")
+			return SendResult{}, errs.New(errs.E_FORBIDDEN, "fleetd: a minion sends only M2O kinds")
 		}
 		seq, err := r.Link().Queue(r.outbox, p.Kind, p.Payload)
 		if err != nil {
-			return SendResult{}, errs.New(errs.EBadRequest, err.Error())
+			return SendResult{}, errs.New(errs.E_BAD_REQUEST, err.Error())
 		}
 		select {
 		case r.kick <- struct{}{}:
@@ -175,17 +175,17 @@ func (r *Runtime) Send(ctx context.Context, principal string, p SendParams) (Sen
 	case fleet.DirO2ALL, fleet.DirSYS:
 		subject, err = r.Link().BroadcastSubject(p.Kind)
 	default:
-		err = errs.New(errs.EForbidden, "fleetd: the overlord does not send "+spec.Direction+" kinds")
+		err = errs.New(errs.E_FORBIDDEN, "fleetd: the overlord does not send "+spec.Direction+" kinds")
 	}
 	if err != nil {
 		return SendResult{}, err
 	}
 	env, err := r.Link().Seal(p.Kind, p.Payload, "")
 	if err != nil {
-		return SendResult{}, errs.New(errs.EBadRequest, err.Error())
+		return SendResult{}, errs.New(errs.E_BAD_REQUEST, err.Error())
 	}
 	if err := r.Link().PublishEnvelope(subject, env); err != nil {
-		return SendResult{}, errs.New(errs.EUnavailable, err.Error())
+		return SendResult{}, errs.New(errs.E_UNAVAILABLE, err.Error())
 	}
 	return SendResult{MsgID: env.MsgID}, nil
 }
@@ -205,9 +205,9 @@ func (r *Runtime) Request(_ context.Context, principal string, p SendParams) (Re
 	}
 	rep, err := r.Link().Request(p.Kind, to, p.Payload, timeout)
 	if err != nil {
-		code := errs.EUnavailable
+		code := errs.E_UNAVAILABLE
 		if err == fleet.ErrTimeout {
-			code = errs.ETimeout
+			code = errs.E_TIMEOUT
 		}
 		return RequestResult{}, errs.New(code, err.Error())
 	}
@@ -228,11 +228,11 @@ func (r *Runtime) SubscriberCount() int {
 	return len(r.subs)
 }
 
-// MaxSubscribers is the most fleet.subscribe streams one runtime serves at once (R206): the 65th is refused
+// MaxSubscribers is the most fleet.subscribe streams one runtime serves at once: the 65th is refused
 // with E_UNAVAILABLE instead of growing memory without bound.
 const MaxSubscribers = 64
 
-// Queue depths of one fleet.subscribe stream (R206): in is only the hand-off from the link's fan-out (which never
+// Queue depths of one fleet.subscribe stream: in is only the hand-off from the link's fan-out (which never
 // blocks), out is what the client can fall behind by before it loses the newest messages.
 const (
 	subInDepth  = 16
@@ -263,7 +263,7 @@ func (r *Runtime) SubscribeCapped(kinds []string) (<-chan Delivery, func(), erro
 	r.mu.Lock()
 	if len(r.subs) >= MaxSubscribers {
 		r.mu.Unlock()
-		return nil, nil, errs.New(errs.EUnavailable, fmt.Sprintf("fleet: %d fleet streams are already open; close one and try again", MaxSubscribers))
+		return nil, nil, errs.New(errs.E_UNAVAILABLE, fmt.Sprintf("fleet: %d fleet streams are already open; close one and try again", MaxSubscribers))
 	}
 	id := r.nextSub
 	r.nextSub++
@@ -298,8 +298,7 @@ func (r *Runtime) SubscribeCapped(kinds []string) (<-chan Delivery, func(), erro
 	}, nil
 }
 
-// CodePeerAPICompiledIn is the doctor finding for a trellisd built with Tailscale's PeerAPI server
-// (T073, spec 006 scenario 8): tsnet then listens on a random tailnet port.
+// CodePeerAPICompiledIn is the doctor finding for a trellisd built with Tailscale's PeerAPI server: tsnet then listens on a random tailnet port.
 const CodePeerAPICompiledIn = "peerapi_compiled_in"
 
 // peerAPICompiled reports whether the PeerAPI server is compiled in; tests swap it.
@@ -328,7 +327,7 @@ func (r *Runtime) Doctor(ctx context.Context) ([]netpolicy.Finding, error) {
 	}
 	peer, ok := r.peer.Load().(tailnet.Peer)
 	if !ok {
-		return nil, errs.New(errs.EUnavailable, "fleetd: no overlord found yet; nothing to probe")
+		return nil, errs.New(errs.E_UNAVAILABLE, "fleetd: no overlord found yet; nothing to probe")
 	}
 	t := netpolicy.ProbeTargets{OverlordAddr: addrOf(peer), OtherOverlordPort: 8080, DialTimeout: 2 * time.Second}
 	peers, err := r.node.Peers(ctx)
@@ -350,13 +349,13 @@ func (r *Runtime) Doctor(ctx context.Context) ([]netpolicy.Finding, error) {
 	return append(found, probed...), nil
 }
 
-// Nous lines of fleet.status (v1.1.0 card N1f, R190; design docs/78-v110-design.md section 6: nothing slows a
+// Nous lines of fleet.status (design docs/78-v110-design.md section 6: nothing slows a
 // reply). fillNous reads only the cache; the watch, started once per runtime on the first fleet.status read and
 // ended at Close, runs every nousStatusEvery and at each Nous token change:
 //   - overlord: nousauth.Fallback.Check (dead sign-in or the owner's core.toml [nous] auth = "api_key" -> the owner's
-//     key into the egress secret and the N1e push, or agents stopped without one), then nousauth.OverlordReport;
-//   - minion: nousauth.MinionReport (the pushed key, signed in, or "waiting for the overlord", N1e review);
-//   - both: K3's Nous plan window from this node's ledger (nousauth.PlanWatch).
+//     key into the egress secret and the push to minions, or agents stopped without one), then nousauth.OverlordReport;
+//   - minion: nousauth.MinionReport (the pushed key, signed in, or "waiting for the overlord");
+//   - both: the Nous plan window from this node's ledger (nousauth.PlanWatch).
 // The plain lines go to degraded[] (what "nous" / "nous_plan"), which the Machines page, trellisd status and the
 // Welcome page show. fleet.status keeps its shape: a typed nous field would change schema/v1/core-api.json.
 

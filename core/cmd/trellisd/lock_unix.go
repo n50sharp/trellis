@@ -37,7 +37,7 @@ func acquireLedgerLock(ledgerPath string) (io.Closer, error) {
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
-			return nil, errs.New(errs.EConflict, fmt.Sprintf("ledger %q is held by a running trellisd serve; stop trellisd serve before running ctl", ledgerPath))
+			return nil, errs.New(errs.E_CONFLICT, fmt.Sprintf("ledger %q is held by a running trellisd serve; stop trellisd serve before running ctl", ledgerPath))
 		}
 		return nil, fmt.Errorf("lock %q: %w", lockPath, err)
 	}

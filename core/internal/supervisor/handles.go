@@ -1,5 +1,5 @@
 // Package supervisor pure-Go handle-placeholder helpers for Windows ExtraFiles
-// inheritance (specs/010-ops-setup/spec.md design decision 5, scenario 6).
+// inheritance.
 package supervisor
 
 import (

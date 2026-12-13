@@ -1,7 +1,6 @@
 package fleetd
 
-// T083 (specs/007-m2-join-and-trust/spec.md design decisions 10 and 11, scenarios 8 and 9;
-// architecture 8.6 "Lease and orphan mode"): sprint-7 state of both roles.
+// State of both roles (architecture 8.6 "Lease and orphan mode").
 
 import (
 	"context"

@@ -1,8 +1,8 @@
-// v1.2.0 M0a (R206 "reduce the overall memory requirement"): the 'mem' line. trellisd writes one info
-// line at start and every 5 minutes so every later memory card has a number to compare with: the Go
+// The 'mem' line. trellisd writes one info
+// line at start and every 5 minutes so every memory change has a number to compare with: the Go
 // heap against the process size, the idempotency cache, and the subscriber counts. The aux processes
 // write the same line shape (proc, rss_mb, heap_mb, sys_mb, cpu_pct) from their own side.
-// It reads counters only: no owner text, no secret, nothing on the request path (R200).
+// It reads counters only: no owner text, no secret, nothing on the request path.
 package main
 
 import (

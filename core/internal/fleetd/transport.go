@@ -13,7 +13,7 @@ import (
 	"trellis.dev/core/internal/fleet"
 )
 
-// natsTransport is a fleet.Transport over one NATS connection (spec 006 design decisions 3, 4, 6).
+// natsTransport is a fleet.Transport over one NATS connection.
 // Publish to a durable subject (a .cmd. or .evt. subject, captured by CMD_<id> / EVT_<id>) is a
 // JetStream publish with Nats-Msg-Id and returns nil only after the stream ack; other subjects
 // (inboxes, all., sys.) are a core publish followed by a flush. Subscribe on a subject for which

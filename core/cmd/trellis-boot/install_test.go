@@ -12,7 +12,7 @@ import (
 	"trellis.dev/core/internal/install"
 )
 
-// R33 card 1: `trellis-boot install --mode user|system`; user is the default and needs no admin.
+// `trellis-boot install --mode user|system`; user is the default and needs no admin.
 
 type recRunner struct {
 	calls []string

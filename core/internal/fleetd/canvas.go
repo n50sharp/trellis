@@ -1,5 +1,4 @@
-// Overlord /canvas/ routes on :4443 (spec 008 design decisions 4 and 5, scenarios 5 to 7; design 10.5 to 10.7;
-// card T092). Only an untagged device of the tailnet owner passes WhoIs; GET is proxied to overlord aux on its
+// Overlord /canvas/ routes on :4443 (design 10.5 to 10.7). Only an untagged device of the tailnet owner passes WhoIs; GET is proxied to overlord aux on its
 // canvas socket with the login the core sets; lease, input and approvals are handled by the core itself.
 package fleetd
 
@@ -58,7 +57,7 @@ type Canvas struct {
 	Live       CanvasLive
 	Approvals  CanvasApprovals
 	Nodes      func(ctx context.Context) []string // active node ids to ask when an approval is not on this core; nil = the registry
-	ConfigPath string                             // core config file the setup page writes [fleet] owner_login to (spec 010 T121/T123)
+	ConfigPath string                             // core config file the setup page writes [fleet] owner_login to
 	GetDir     string                             // resolved get dir (install lines); "" = Config.GetDir, else <parent of state dir>/get
 }
 
@@ -122,13 +121,13 @@ func (r *Runtime) canvasRoutes(mux *http.ServeMux) {
 		ln, lok := r.node.(LoginWhoIs)
 		var p tailnet.Peer
 		var login string
-		var err error = errs.New(errs.EForbidden, "canvas: not configured")
+		var err error = errs.New(errs.E_FORBIDDEN, "canvas: not configured")
 		if st.mux != nil && lok {
 			p, login, err = ln.WhoIsLogin(q.Context(), q.RemoteAddr)
 		}
 		if err != nil || len(p.Tags) > 0 || st.OwnerLogin == "" || login != st.OwnerLogin || !r.canvasSameOrigin(q) {
 			st.denied.Add(1)
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.EForbidden})
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.E_FORBIDDEN})
 			return
 		}
 		q.Header.Set(HeaderLogin, login) // replaces every client copy
@@ -208,7 +207,7 @@ func (st *canvasState) lease(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	if !leaseOps[in.Op] || len([]rune(in.Note)) > 2000 || (in.Note != "" && in.Op != "hand_back") {
-		canvasErr(w, errs.New(errs.EBadRequest, "canvas: bad lease op or note"))
+		canvasErr(w, errs.New(errs.E_BAD_REQUEST, "canvas: bad lease op or note"))
 		return
 	}
 	login, node, pane := q.Header.Get(HeaderLogin), q.PathValue("node"), q.PathValue("pane")
@@ -224,12 +223,12 @@ func (st *canvasState) lease(w http.ResponseWriter, q *http.Request) {
 	st.mu.Unlock()
 	body, _ := json.Marshal(req)
 	if st.Live == nil {
-		canvasErr(w, errs.New(errs.EUnavailable, "canvas: live service not running on this core"))
+		canvasErr(w, errs.New(errs.E_UNAVAILABLE, "canvas: live service not running on this core"))
 		return
 	}
 	msg, err := st.Live.Request(q.Context(), node, "live.lease", body, canvasLeaseTimeout)
-	if e := (*errs.Error)(nil); errors.As(err, &e) && e.Code == errs.ETimeout {
-		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": errs.ETimeout, "message": "not taken"})
+	if e := (*errs.Error)(nil); errors.As(err, &e) && e.Code == errs.E_TIMEOUT {
+		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": errs.E_TIMEOUT, "message": "not taken"})
 		return
 	} else if err != nil {
 		canvasErr(w, err)
@@ -242,7 +241,7 @@ func (st *canvasState) lease(w http.ResponseWriter, q *http.Request) {
 		LeaseID string `json:"lease_id"`
 	}
 	if json.Unmarshal(msg.Body, &rep) != nil {
-		canvasErr(w, errs.New(errs.EUnavailable, "canvas: bad lease reply"))
+		canvasErr(w, errs.New(errs.E_UNAVAILABLE, "canvas: bad lease reply"))
 		return
 	}
 	if rep.OK {
@@ -267,7 +266,7 @@ func (st *canvasState) input(w http.ResponseWriter, q *http.Request) {
 	st.mu.Unlock()
 	if !held {
 		st.inputRefused.Add(1)
-		canvasErr(w, errs.New(errs.EConflict, "canvas: lease_id is not this login's current lease"))
+		canvasErr(w, errs.New(errs.E_CONFLICT, "canvas: lease_id is not this login's current lease"))
 		return
 	}
 	var in struct {
@@ -278,7 +277,7 @@ func (st *canvasState) input(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	if len(in.Events) == 0 || len(in.Events) > 64 {
-		canvasErr(w, errs.New(errs.EBadRequest, "canvas: 1 to 64 events per batch"))
+		canvasErr(w, errs.New(errs.E_BAD_REQUEST, "canvas: 1 to 64 events per batch"))
 		return
 	}
 	st.mu.Lock()
@@ -289,7 +288,7 @@ func (st *canvasState) input(w http.ResponseWriter, q *http.Request) {
 	body, _ := json.Marshal(map[string]any{"pane_id": pane, "lease_id": lid, "login": login, "seq": seq,
 		"sent_at": in.SentAt, "events": in.Events})
 	if st.Live == nil {
-		canvasErr(w, errs.New(errs.EUnavailable, "canvas: live service not running on this core"))
+		canvasErr(w, errs.New(errs.E_UNAVAILABLE, "canvas: live service not running on this core"))
 		return
 	}
 	dropped, err := st.Live.Publish(q.Context(), node, live.Header{Kind: "live.input", PaneID: pane,
@@ -312,16 +311,16 @@ func (st *canvasState) approve(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	if in.Decision != "approve" && in.Decision != "deny" {
-		canvasErr(w, errs.New(errs.EBadRequest, "canvas: decision is approve or deny"))
+		canvasErr(w, errs.New(errs.E_BAD_REQUEST, "canvas: decision is approve or deny"))
 		return
 	}
 	id := q.PathValue("id")
 	login := q.Header.Get(HeaderLogin)
 	v, err := st.Approvals.Show(q.Context(), id)
 	if err == nil && v.Op != broker.OpAppAct {
-		err = errs.New(errs.EForbidden, "canvas: only app.act approvals")
+		err = errs.New(errs.E_FORBIDDEN, "canvas: only app.act approvals")
 	}
-	if e := (*errs.Error)(nil); errors.As(err, &e) && e.Code == errs.ENotFound {
+	if e := (*errs.Error)(nil); errors.As(err, &e) && e.Code == errs.E_NOT_FOUND {
 		if code, body, ok := st.decideRemote(q.Context(), in.Node, login, id, in.Decision, in.Reason); ok {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(code)
@@ -366,7 +365,7 @@ func (st *canvasState) decideRemote(ctx context.Context, node, login, id, decisi
 			OK    *bool  `json:"ok"`
 			Error string `json:"error"`
 		}
-		if json.Unmarshal(msg.Body, &rep) != nil || (rep.OK != nil && !*rep.OK && rep.Error == errs.ENotFound) {
+		if json.Unmarshal(msg.Body, &rep) != nil || (rep.OK != nil && !*rep.OK && rep.Error == errs.E_NOT_FOUND) {
 			continue
 		}
 		code := http.StatusOK
@@ -382,19 +381,19 @@ func (st *canvasState) decideRemote(ctx context.Context, node, login, id, decisi
 
 func decodeCanvas(w http.ResponseWriter, q *http.Request, limit int64, v any) bool {
 	if err := json.NewDecoder(http.MaxBytesReader(w, q.Body, limit)).Decode(v); err != nil {
-		canvasErr(w, errs.New(errs.EBadRequest, "canvas: bad JSON body"))
+		canvasErr(w, errs.New(errs.E_BAD_REQUEST, "canvas: bad JSON body"))
 		return false
 	}
 	return true
 }
 
-var canvasStatus = map[string]int{errs.EBadRequest: 400, errs.EForbidden: 403, errs.ENotFound: 404,
-	errs.EConflict: 409, errs.EExpired: 410, errs.ETimeout: 504}
+var canvasStatus = map[string]int{errs.E_BAD_REQUEST: 400, errs.E_FORBIDDEN: 403, errs.E_NOT_FOUND: 404,
+	errs.E_CONFLICT: 409, errs.E_EXPIRED: 410, errs.E_TIMEOUT: 504}
 
 func canvasErr(w http.ResponseWriter, err error) {
 	e := (*errs.Error)(nil)
 	if !errors.As(err, &e) {
-		e = errs.New(errs.EUnavailable, err.Error())
+		e = errs.New(errs.E_UNAVAILABLE, err.Error())
 	}
 	code := canvasStatus[e.Code]
 	if code == 0 {

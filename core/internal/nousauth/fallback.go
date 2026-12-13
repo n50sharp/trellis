@@ -1,5 +1,4 @@
-// The Nous API key fallback, the owner's switch, and the plain Nous status lines (v1.1.0 card N1f, R190;
-// docs/nous-subscription-assessment.md section 2 point 5 and section 3 card 5; design docs/78-v110-design.md
+// The Nous API key fallback, the owner's switch, and the plain Nous status lines (docs/nous-subscription-assessment.md section 2 point 5 and section 3 card 5; design docs/78-v110-design.md
 // section 6: everything here runs in the background; a status reply only reads the cached Report).
 //
 // Design taken from Hermes Agent (MIT License, Copyright (c) Nous Research; https://github.com/NousResearch/hermes-agent):
@@ -9,8 +8,8 @@
 //   - agent/plan_limits.py: the plan-limit line comes from cached data only (here K3's pool, through the fallback
 //     events it writes to the ledger, read in the background) and a failure means no line, never an error.
 //
-// Kheira differences: one machine holds the sign-in (the overlord, N1d). Falling back writes the owner's API key
-// (nous_api_key, kept by N1d) into the egress secret and into nous_access with no expiry, so the N1e push hands it to
+// Kheira differences: one machine holds the sign-in (the overlord). Falling back writes the owner's API key
+// (nous_api_key, kept by the sign-in) into the egress secret and into nous_access with no expiry, so the push to minions hands it to
 // every minion unchanged; nothing new travels on the wire and the minion code is untouched. Without a key the dead
 // token is revoked everywhere egress could send it, so agents stop with a plain line instead of looping on 401s.
 // Config (core.toml [nous] auth) picks "subscription" or "api_key"; switching back needs a new sign-in.
@@ -111,7 +110,7 @@ type Fallback struct {
 	Mode      func() string     // ModeSubscription or ModeAPIKey (core.toml)
 }
 
-// Check runs one pass: when the sign-in has ended (N1d) or the owner picked the API key, it puts the owner's key in
+// Check runs one pass: when the sign-in has ended or the owner picked the API key, it puts the owner's key in
 // use (StateFallback) or, with no key stored, stops model calls (StateStopped). "" means nothing changed. Run it in the
 // background only: it reads and writes the vault.
 func (f *Fallback) Check() (string, error) {
@@ -148,7 +147,7 @@ func (f *Fallback) Check() (string, error) {
 	st, err := fallBack(v)
 	tokMu.Unlock()
 	if st != "" {
-		notify(v) // the N1e push wakes and hands minions the key (or nothing)
+		notify(v) // the push to minions wakes and hands minions the key (or nothing)
 	}
 	if rf != nil && mode == ModeAPIKey && (st != "" || onKey(v) || stoppedNoKey(v)) {
 		rf.smu.Lock()

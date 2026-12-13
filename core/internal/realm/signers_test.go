@@ -85,7 +85,7 @@ func TestTwoSignersWindowSlides(t *testing.T) {
 }
 
 // A stale, reordered message from a signer must not evict its record of the highest epoch: two signers on
-// the same highest epoch keep the minion read-only (spec 006 scenario 6).
+// the same highest epoch keep the minion read-only.
 func TestTwoSignersStaleMessageKeepsReadOnly(t *testing.T) {
 	d := NewTwoSigners("r_test", 0)
 	t0 := time.Unix(1_700_000_000, 0)

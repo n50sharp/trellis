@@ -66,7 +66,7 @@ func noClearToken(t *testing.T, dirs ...string) {
 	}
 }
 
-// N1b entry test: the real front door, a fake owner login, the vault and a fake Nous portal.
+// The real front door, a fake owner login, the vault and a fake Nous portal.
 func TestFrontDoorNousSignIn(t *testing.T) {
 	fn := tailnet.NewFakeNet()
 	logins := map[string]string{"laptop": "cheng@example.com", "guest": "guest@example.com"}
@@ -111,7 +111,7 @@ func TestFrontDoorNousSignIn(t *testing.T) {
 	}
 
 	// The placeholder written in core.toml turns sign-in off: refused with the plain line and no network call.
-	// (With no [nous] client_id at all the default is Hermes's own id, owner change N1d, Cheng 9 Dec.)
+	// (With no [nous] client_id at all the default is Hermes's own id, owner change of 9 Dec.)
 	if err := os.WriteFile(cfgPath, []byte("[nous]\nclient_id = \""+nousauth.PlaceholderClientID+"\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
