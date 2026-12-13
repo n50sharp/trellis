@@ -237,3 +237,168 @@ test("R142: the tool tells the agent to give the owner a way forward when learni
   assert.match(said, /neither needs a mode/);
   assert.match(said, /Never answer only that learning needs Apprentice mode/);
 });
+
+// app_learn action "checkup" is the agent's skill check-up ("check my skills", "tidy my skills"). It rides the
+// existing app_learn request of the pane socket (the node reads the "wl1:" hint), asks nothing of the owner, and hands the node's
+// plain summary to the agent word for word.
+test("D102: checkup sends one request with the app and merge choice, and returns the node's summary", async () => {
+  const seen: Array<Record<string, unknown>> = [];
+  const host = {
+    async start(p: Record<string, unknown>) {
+      seen.push(p);
+      return { checkup: true, summary: "Skill check-up for World map: I looked at 3 skills and 2 are left.\nNothing was deleted." };
+    },
+  } as unknown as AppLearnHost;
+  const reg = new Registry();
+  for (const t of appLearnTools(() => host)) reg.register(t);
+  const ws = tempDir();
+  try {
+    const r = await reg.runTool("app_learn", { action: "checkup", app_name: "World map", merge: false }, { ...makeCtx(ws), toolCallId: "tc-1" });
+    assert.ok(!r.isError, text(r));
+    assert.match(text(r), /Skill check-up for World map: I looked at 3 skills/);
+    assert.match(text(r), /Tell the owner/);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]!["pane_id"], "*");
+    const hint = String(seen[0]!["app_name"]);
+    assert.ok(hint.startsWith("wl1:"));
+    assert.deepEqual(JSON.parse(hint.slice(4)), { checkup: true, app: "World map", merge: false });
+    // all apps, default merge: nothing extra is sent
+    await reg.runTool("app_learn", { action: "checkup" }, { ...makeCtx(ws), toolCallId: "tc-2" });
+    assert.deepEqual(JSON.parse(String(seen[1]!["app_name"]).slice(4)), { checkup: true });
+  } finally {
+    rmrf(ws);
+  }
+});
+
+test("D102: the tool's own words tell the agent when to use the check-up and that nothing is deleted without the owner's yes", () => {
+  const spec = appLearnTools(() => undefined)[0]!;
+  assert.match(spec.description, /check my skills/i);
+  assert.match(spec.description, /tidy my skills/i);
+  assert.match(spec.description, /never deletes/i);
+});
+
+test("D102: a node that answers without a summary is an error the agent can read, not an empty answer", async () => {
+  const host = { async start() { return {}; } } as unknown as AppLearnHost;
+  const reg = new Registry();
+  for (const t of appLearnTools(() => host)) reg.register(t);
+  const ws = tempDir();
+  try {
+    const r = await reg.runTool("app_learn", { action: "checkup" }, { ...makeCtx(ws), toolCallId: "tc-3" });
+    assert.ok(r.isError);
+    assert.match(text(r), /could not check/i);
+  } finally {
+    rmrf(ws);
+  }
+});
+
+// An agent start that gets Kheira's already running exploring session back is told not to start another one.
+const session_d77 = (o: Partial<AppLearnSessionView> = {}): AppLearnSessionView => ({ id: "la-9", pane_id: "p-1", app: { name: "God's Eye View", origin: "http://127.0.0.1:42003" }, state: "learning", started_at: "2026-12-03T10:00:00.000Z", ends_at: "2026-12-03T10:10:00.000Z", seen: 0, calls: 0, writes: 0, ...o });
+
+function rig(already: boolean) {
+  const host: AppLearnHost = {
+    async start(p) {
+      return { ...session({ pane_id: p.pane_id, ...(already ? { already_running: true } : {}) }), watch: { id: "lr-9", explore: true, ends_at: "2026-12-03T10:05:00.000Z", steps: 0, refused: 0 } };
+    },
+    async stop() {
+      throw new Error("unused");
+    },
+    async status() {
+      return { learning: true, sessions: [session_d77()] };
+    },
+  };
+  const reg = new Registry();
+  for (const t of appLearnTools(() => host)) reg.register(t);
+  const ws = tempDir();
+  const ctx = makeCtx(ws);
+  return { call: (a: unknown) => reg.runTool("app_learn", a, { ...ctx, toolCallId: "tc-1" }), done: () => rmrf(ws) };
+}
+
+test("D77: already_running -> Kheira started it, do not start another, use save and stop", async () => {
+  const t = rig(true);
+  const r = await t.call({ action: "start", pane_id: "p-1", explore: true });
+  const txt = text(r);
+  assert.ok(!r.isError, txt);
+  assert.match(txt, /Kheira already started the exploring session/);
+  assert.match(txt, /Do not start another/i);
+  assert.match(txt, /app_learn save/);
+  assert.match(txt, /app_learn stop/);
+  assert.match(txt, /2026-12-03T10:05:00/);
+  t.done();
+});
+
+test("D77: a normal start keeps its old text", async () => {
+  const t = rig(false);
+  const txt = text(await t.call({ action: "start", pane_id: "p-1", explore: true }));
+  assert.doesNotMatch(txt, /Kheira already started/);
+  assert.match(txt, /exploring/i);
+  t.done();
+});
+
+// The agent's app_learn stop answers ok even when the node's answer is the short one of a Kheira explore (no endpoints, no session).
+test("D93: a short stop answer (no endpoints, no session) is a normal stop, not an internal error", async () => {
+  const host = {
+    async stop() {
+      return { stopped: true, watch: { saved: [{ title: "Gods: Flights", name: "Flights", steps: 2 }], steps: 2, explore: true, refused: 0 }, message: "Thank you. Kheira now goes through every clickable feature you found." };
+    },
+  } as unknown as AppLearnHost;
+  const reg = new Registry();
+  for (const t of appLearnTools(() => host)) reg.register(t);
+  const ws = tempDir();
+  try {
+    const r = await reg.runTool("app_learn", { action: "stop" }, { ...makeCtx(ws), toolCallId: "tc-1" });
+    assert.ok(!r.isError, text(r));
+    assert.match(text(r), /Kheira now goes through/);
+    assert.match(text(r), /Flights/);
+  } finally {
+    rmrf(ws);
+  }
+});
+
+// app_learn action "delete_all" is how the owner deletes every learned skill from Agent Chat (no page button). It rides the app_learn
+// request of the pane socket like checkup (the node reads the "wl1:" hint, asks the owner on a card and writes a backup first) and hands
+// the node's plain answer, with where the backup is, to the agent.
+test("R141: delete_all sends one request with the scope (default every machine) and returns the node's answer", async () => {
+  const seen: Array<Record<string, unknown>> = [];
+  const host = {
+    async start(p: Record<string, unknown>) {
+      seen.push(p);
+      return { delete_all: true, deleted: ["learned-a"], backup: "/state/learned-skills-backup/t1", message: "I deleted 1 learned skill. A backup of every one was written first, to /state/learned-skills-backup/t1." };
+    },
+  } as unknown as AppLearnHost;
+  const reg = new Registry();
+  for (const t of appLearnTools(() => host)) reg.register(t);
+  const ws = tempDir();
+  try {
+    const r = await reg.runTool("app_learn", { action: "delete_all" }, { ...makeCtx(ws), toolCallId: "tc-1" });
+    assert.ok(!r.isError, text(r));
+    assert.match(text(r), /I deleted 1 learned skill/);
+    assert.match(text(r), /backup/);
+    assert.equal(seen[0]!["pane_id"], "*");
+    assert.deepEqual(JSON.parse(String(seen[0]!["app_name"]).slice(4)), { delete_all: true, scope: "all" });
+    await reg.runTool("app_learn", { action: "delete_all", scope: "here" }, { ...makeCtx(ws), toolCallId: "tc-2" });
+    assert.deepEqual(JSON.parse(String(seen[1]!["app_name"]).slice(4)), { delete_all: true, scope: "here" });
+  } finally {
+    rmrf(ws);
+  }
+});
+
+test("R141: the tool's words say delete_all is only for the owner's ask, needs the owner's yes on a card, and backs up first", () => {
+  const spec = appLearnTools(() => undefined)[0]!;
+  assert.match(spec.description, /delete_all deletes EVERY learned skill: use it only when the owner asks/);
+  assert.match(spec.description, /approves it on a card first/);
+  assert.match(spec.description, /backup of every skill is written before anything is deleted/);
+});
+
+test("R141: a node that gives no answer about deleting is an error the agent can read", async () => {
+  const host = { async start() { return {}; } } as unknown as AppLearnHost;
+  const reg = new Registry();
+  for (const t of appLearnTools(() => host)) reg.register(t);
+  const ws = tempDir();
+  try {
+    const r = await reg.runTool("app_learn", { action: "delete_all" }, { ...makeCtx(ws), toolCallId: "tc-3" });
+    assert.ok(r.isError);
+    assert.match(text(r), /no answer about deleting/);
+  } finally {
+    rmrf(ws);
+  }
+});

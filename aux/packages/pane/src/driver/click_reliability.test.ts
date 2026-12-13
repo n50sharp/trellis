@@ -315,3 +315,16 @@ describe("R25: x/y click and screenshot size", () => {
     assert.match(r.summary, /1280x720 CSS px/);
   });
 });
+
+// PaneDriver.backendNodeOf gives the page node a ref is bound to (the hit test finds the click target by node, never by its text).
+test("R154: backendNodeOf gives the node a snapshot ref is bound to; an unknown ref and a malformed one give none", async () => {
+  const m = mock({ ax: [ax(1, "button", "Layers", 201), ax(2, "textbox", "Search flights", 202)], boxes: { 201: quad(10, 10, 100, 20), 202: quad(10, 50, 100, 20) } });
+  const driver = driverFor(m);
+  const snap = await driver.snapshot();
+  const layers = snap.refs.find((r) => r.name === "Layers")!.ref;
+  const search = snap.refs.find((r) => r.name === "Search flights")!.ref;
+  assert.equal(driver.backendNodeOf(layers), 201);
+  assert.equal(driver.backendNodeOf(`@${search}`), 202);
+  assert.equal(driver.backendNodeOf("e9999"), undefined);
+  assert.equal(driver.backendNodeOf("layers"), undefined);
+});
