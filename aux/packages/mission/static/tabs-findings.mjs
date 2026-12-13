@@ -15,19 +15,9 @@ import {
 import "./tabs-builtin.mjs";
 import { replaceTab as sharedReplaceTab } from "./tabs.mjs";
 import { pageEventSource } from "./shared-es.mjs";
+import { node, navigate as pageNavigate } from "./page-kit.mjs";
 
 const API_BASE = "/mission/api";
-
-function node(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
-  return e;
-}
-
-function defaultNavigate(href) {
-  if (typeof window !== "undefined") window.location.assign(href);
-}
 
 /** Return only messages with type === "finding", ordered newest first. */
 export function selectFindings(messages) {
@@ -55,7 +45,7 @@ export function evidenceHref(ref, opts = {}) {
 export function renderFindingsList(container, findings, opts = {}) {
   const doc = opts.doc ?? container.ownerDocument;
   const boardCtx = opts.boardCtx ?? { taskPanes: new Map(), minionPanes: new Map() };
-  const navigate = opts.navigate ?? defaultNavigate;
+  const navigate = opts.navigate ?? pageNavigate;
   const openPane =
     opts.openPane ??
     ((paneId) => {
@@ -133,7 +123,7 @@ export function renderFindings(el, ctx = {}) {
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const ES = pageEventSource(ctx.EventSource);
-  const navigate = ctx.navigate ?? defaultNavigate;
+  const navigate = ctx.navigate ?? pageNavigate;
 
   const wrap = node(doc, "div", "findings-panel");
   const head = node(doc, "div", "panel-header findings-head-bar");

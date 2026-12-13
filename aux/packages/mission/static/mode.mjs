@@ -9,6 +9,7 @@
 
 import { bareMinionId, canvasHref, parseStreamEvent } from "./chat.mjs";
 import { pageEventSource } from "./shared-es.mjs";
+import { node, ensureCss } from "./page-kit.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -42,13 +43,6 @@ export const MINION_MODE_RULES = {
 
 const RAW_NODE_ID_RE = /^n_[a-z0-9]{8,}$/i;
 
-function node(doc, tag, cls, text) {
-  const el = doc.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined && text !== null && text !== "") el.textContent = String(text);
-  return el;
-}
-
 export function normalizeMode(raw) {
   return MODES.includes(raw) ? raw : "operator";
 }
@@ -81,15 +75,7 @@ export function formatMachineLabel(machine) {
 }
 
 export function ensureModeCss(doc) {
-  if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (doc.querySelector?.('link[data-trellis-mode-css="1"]')) return;
-  const href = import.meta?.url ? new URL("./mode.css", import.meta.url).href : "/mission/static/mode.css";
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute("data-trellis-mode-css", "1");
-  doc.head.append(link);
+  ensureCss(doc, "mode.css", "data-trellis-mode-css");
 }
 
 function isContainedIn(target, root) {

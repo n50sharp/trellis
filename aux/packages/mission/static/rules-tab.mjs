@@ -9,6 +9,7 @@
 import { parseStreamEvent } from "./chat.mjs";
 import { registerTab as sharedRegisterTab } from "./tabs.mjs";
 import { pageEventSource } from "./shared-es.mjs";
+import { node as el, ensureCss } from "./page-kit.mjs";
 
 export const RULES_TAB_ID = "rules";
 
@@ -25,30 +26,6 @@ export const RULE_KINDS = [
 ];
 
 const FS_ACTIONS = ["fs.read", "fs.write", "fs.delete"];
-
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text !== undefined && text !== null && text !== "") n.textContent = String(text);
-  return n;
-}
-
-function ensureStylesheet(doc) {
-  if (!doc?.head || typeof doc.querySelector !== "function") return;
-  if (doc.querySelector('link[data-rules-css="1"]')) return;
-  let href = "./rules.css";
-  try {
-    href = new URL("./rules.css", import.meta.url).href;
-  } catch {
-    href = "./rules.css";
-  }
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/") && !href.startsWith("./")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute("data-rules-css", "1");
-  doc.head.append(link);
-}
 
 function joinWords(items, conj) {
   if (items.length === 0) return "";
@@ -257,7 +234,7 @@ function makeSelect(doc, options, value, cls = "rules-input") {
 /** Render the Rules tab inside `container`. */
 export function renderRules(container, ctx = {}) {
   const doc = container.ownerDocument;
-  ensureStylesheet(doc);
+  ensureCss(doc, "rules.css", "data-rules-css");
 
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const publishUrl = ctx.publishUrl ?? PUBLISH_URL;

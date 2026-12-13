@@ -1,6 +1,8 @@
 // Trellis startup / loading screen (design A, war-room map table).
 // Plain ES module, no build step. Uses textContent only; never writes HTML strings.
 
+import { ensureCss } from "./page-kit.mjs";
+
 export const STARTUP_STORAGE_KEY = "trellis.startup.shown";
 
 const MIN_DISPLAY_MS = 1500;
@@ -46,17 +48,6 @@ function extractJoinedTeamMachines(data) {
   return names;
 }
 
-function ensureCss(doc) {
-  if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (doc.querySelector?.('link[href*="startup.css"]')) return;
-  const href = import.meta?.url ? new URL("./startup.css", import.meta.url).href : "/mission/static/startup.css";
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  doc.head.append(link);
-}
-
 /**
  * Mount the full-screen startup overlay once per browser session.
  * Returns a controller handle, or null when already shown in this session.
@@ -91,7 +82,7 @@ export function initStartupScreen(opts = {}) {
     clearTimeout: (id) => clearTimeout(id),
   };
 
-  ensureCss(doc);
+  ensureCss(doc, "startup.css");
 
   const reducedMotion = Boolean(
     win?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,

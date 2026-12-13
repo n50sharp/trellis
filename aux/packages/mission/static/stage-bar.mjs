@@ -18,6 +18,7 @@ import {
 import { parseStreamEvent } from "./chat.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { pageEventSource } from "./shared-es.mjs";
+import { node, ensureCss } from "./page-kit.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -37,28 +38,6 @@ const SAMPLE_FIXTURE = {
   state: "running",
   mode: "operator",
 };
-
-function node(doc, tag, cls, text) {
-  const el = doc.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined && text !== null && text !== "") el.textContent = String(text);
-  return el;
-}
-
-function ensureCss(doc) {
-  if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (!doc.querySelector?.('link[data-trellis-stage-bar-css="1"]')) {
-    const href = import.meta?.url ? new URL("./stage-bar.css", import.meta.url).href : "/mission/static/stage-bar.css";
-    if (href.startsWith("http:") || href.startsWith("https:") || href.startsWith("/")) {
-      const link = doc.createElement("link");
-      link.rel = "stylesheet";
-      link.href = href;
-      link.setAttribute("data-trellis-stage-bar-css", "1");
-      doc.head.append(link);
-    }
-  }
-  ensureModeCss(doc);
-}
 
 async function readErrorEnvelope(res) {
   try {
@@ -81,7 +60,8 @@ export function stageOf(_mission, mode) {
 export function mountStageBar(el, opts = {}) {
   const doc = opts.doc ?? el?.ownerDocument;
   if (!el || !doc) throw new Error("mountStageBar requires a target element and document");
-  ensureCss(doc);
+  ensureCss(doc, "stage-bar.css", "data-trellis-stage-bar-css");
+  ensureModeCss(doc);
 
   const win = opts.window ?? doc.defaultView ?? (typeof window !== "undefined" ? window : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);

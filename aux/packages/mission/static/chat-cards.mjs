@@ -15,13 +15,9 @@
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
-/** One element with a class and plain text. */
-export function node(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
-  return e;
-}
+import { node } from "./page-kit.mjs";
+
+export { node }; // talk-to.mjs imports it from here
 
 function clock(at) {
   const d = new Date(at);

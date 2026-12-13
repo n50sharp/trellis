@@ -6,6 +6,8 @@
 // Plain ES module, no build step. All text goes in through textContent; errors read body.error.code and show the
 // machine's own message plainly (a Windows pane defect is shown, never hidden).
 
+import { node as el } from "./page-kit.mjs";
+
 const API_BASE = "/mission/api";
 const DEFAULT_PORT = { "http:": 80, "https:": 443 };
 
@@ -152,13 +154,6 @@ export async function postCloseApp(doFetch, apiBase, missionId, input) {
   });
   if (!res.ok) throw await errorOf(res);
   return res.json();
-}
-
-function el(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
-  return e;
 }
 
 /**

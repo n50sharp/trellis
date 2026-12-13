@@ -1,17 +1,7 @@
 // Shared loading indicator for Trellis pages.
 // Plain ES module, no build step. Uses textContent only; never writes HTML strings.
 
-function ensureCss(doc) {
-  if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (doc.querySelector?.('link[data-trellis-loading-css="1"]')) return;
-  const href = import.meta?.url ? new URL("./loading.css", import.meta.url).href : "/mission/static/loading.css";
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute("data-trellis-loading-css", "1");
-  doc.head.append(link);
-}
+import { ensureCss } from "./page-kit.mjs";
 
 /** Toggle a spinner + disabled + aria-busy state on a button element. */
 export function setButtonLoading(btn, loading) {
@@ -59,7 +49,7 @@ export function createPageLoader(doc, host) {
       destroy() {},
     };
   }
-  ensureCss(doc);
+  ensureCss(doc, "loading.css", "data-trellis-loading-css");
 
   const target = host ?? doc.body ?? doc.documentElement;
   let state = sharedByDoc.get(doc);

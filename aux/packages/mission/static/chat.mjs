@@ -7,6 +7,7 @@
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 import { pageEventSource } from "./shared-es.mjs";
+import { node, navigate as pageNavigate } from "./page-kit.mjs";
 
 export const MSG_TYPES = ["text", "instruction", "report", "finding", "alert", "approval", "judgement"];
 export const CHAT_ACTION_NAMES = ["approve", "deny", "redirect", "ask", "dismiss"];
@@ -127,17 +128,6 @@ export function messageActions(msg, missionState = "") {
   return [];
 }
 
-function node(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
-  return e;
-}
-
-function defaultNavigate(href) {
-  if (typeof window !== "undefined") window.location.assign(href);
-}
-
 function formatTime(at) {
   if (!at) return "";
   const ms = Date.parse(at);
@@ -167,7 +157,7 @@ function renderSenderOrRecipient(doc, who, cls, boardCtx, openPane) {
 export function renderChatMessages(feedEl, messages, opts = {}) {
   const doc = opts.doc ?? feedEl.ownerDocument;
   const boardCtx = opts.boardCtx ?? { taskPanes: new Map(), minionPanes: new Map() };
-  const navigate = opts.navigate ?? defaultNavigate;
+  const navigate = opts.navigate ?? pageNavigate;
   const openPane =
     opts.openPane ??
     ((paneId) => {
@@ -310,7 +300,7 @@ export function mountChat(el, ctx = {}) {
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const ES = pageEventSource(ctx.EventSource);
-  const navigate = ctx.navigate ?? defaultNavigate;
+  const navigate = ctx.navigate ?? pageNavigate;
 
   let missionId = ctx.missionId ?? "";
   const minionId = bareMinionId(ctx.minionId ?? "");

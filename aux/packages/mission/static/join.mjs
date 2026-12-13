@@ -2,6 +2,8 @@
 // Reads GET /mission/api/join and /mission/api/flow, saves the pasted line with POST /mission/api/join, and
 // POST /mission/api/flow/finish once the minion has joined. All text goes in through textContent.
 
+import { navigate as pageNavigate } from "./page-kit.mjs";
+
 const TEXT = {
   none: "Not joined yet. Paste the join line from your overlord's Team page below.",
   pending: "Waiting for the overlord. Run the join line on this machine; this page updates when it is approved.",
@@ -27,17 +29,11 @@ async function readJson(res) {
   }
 }
 
-function defaultNavigate(url) {
-  if (typeof globalThis.location === "undefined") return;
-  if (typeof globalThis.location.assign === "function") globalThis.location.assign(url);
-  else globalThis.location.href = url;
-}
-
 /** Mount the join controller; opts = { doc, fetch, navigate, pollMs }. pollMs 0 turns the refresh timer off. */
 export function mountJoin(opts = {}) {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const navigate = opts.navigate ?? defaultNavigate;
+  const navigate = opts.navigate ?? pageNavigate;
   const byId = (id) => doc?.getElementById?.(id) ?? null;
   const dom = {
     overlord: byId("overlord-name"),

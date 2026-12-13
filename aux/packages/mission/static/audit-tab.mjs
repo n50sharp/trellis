@@ -9,6 +9,7 @@
 import { parseStreamEvent, shouldRefreshForStreamEvent } from "./chat.mjs";
 import { registerTab as sharedRegisterTab } from "./tabs.mjs";
 import { pageEventSource } from "./shared-es.mjs";
+import { node, ensureCss } from "./page-kit.mjs";
 
 const API_BASE = "/mission/api";
 
@@ -26,30 +27,6 @@ export const TIME_RANGE_LABELS = {
   today: "Today",
   mission: "Mission",
 };
-
-function node(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
-  return e;
-}
-
-function ensureStylesheet(doc) {
-  if (!doc?.head || typeof doc.querySelector !== "function") return;
-  if (doc.querySelector('link[data-audit-css="1"]')) return;
-  let href = "./audit.css";
-  try {
-    href = new URL("./audit.css", import.meta.url).href;
-  } catch {
-    href = "./audit.css";
-  }
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/") && !href.startsWith("./")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute("data-audit-css", "1");
-  doc.head.append(link);
-}
 
 const pad2 = (n) => String(n).padStart(2, "0");
 
@@ -293,7 +270,7 @@ function renderTableRows(doc, tbody, rows, emptyText) {
 /** Render the Audit tab into `el` for surface `page`. */
 export function renderAudit(el, ctx = {}) {
   const doc = el.ownerDocument;
-  ensureStylesheet(doc);
+  ensureCss(doc, "audit.css", "data-audit-css");
 
   const base = ctx.apiBase ?? ctx.api?.base ?? API_BASE;
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);

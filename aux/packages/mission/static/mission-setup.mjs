@@ -5,6 +5,7 @@
 // Plain ES module, no build step. Every DOM text write uses textContent.
 
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
+import { node as makeEl, navigate as pageNavigate } from "./page-kit.mjs";
 
 const API_BASE = "/mission/api";
 export const MISSION_ID_STORAGE_KEY = "trellis_mission_id";
@@ -60,13 +61,6 @@ function renderAssistFallback(doc, slot) {
   );
   body.append(msg, note);
   slot.append(head, body);
-}
-
-function makeEl(doc, tag, cls, text) {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined && text !== null && text !== "") node.textContent = String(text);
-  return node;
 }
 
 function setFeedback(node, text, tone = "") {
@@ -138,7 +132,7 @@ export function mountMissionSetup({
   fetchFn = typeof fetch !== "undefined" ? fetch : null,
   storage = typeof sessionStorage !== "undefined" ? sessionStorage : null,
   location = typeof window !== "undefined" ? window.location : { search: "" },
-  navigate = typeof window !== "undefined" ? (url) => { window.location.href = url; } : () => {},
+  navigate = pageNavigate,
   mountAssist = null,
 } = {}) {
   if (!doc) throw new Error("document is required");

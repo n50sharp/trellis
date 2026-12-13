@@ -2,14 +2,9 @@
 // Implements specs/010-ops-setup/spec.md scenarios 1 & 2 and specs/010-ops-setup/tasks.md "HTTP shapes" (/ops/setup/*, GET /mission/api/machines).
 // Plain ES module, no build step. All DOM text updates use textContent only.
 
-export const POLL_INTERVAL_MS = 2000;
+import { node as el } from "./page-kit.mjs";
 
-function el(doc, tag, cls, text) {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined && text !== null && text !== "") node.textContent = String(text);
-  return node;
-}
+export const POLL_INTERVAL_MS = 2000;
 
 function setStepClasses(node, { done, cur }) {
   if (!node) return;

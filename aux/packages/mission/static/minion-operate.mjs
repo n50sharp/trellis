@@ -32,6 +32,7 @@ import { createRestartController } from "./restart.mjs";
 import { createStopController } from "./stop.mjs";
 import { MODE_LABELS } from "./mode.mjs";
 import { announceMission, MISSION_SELECTED, MISSIONS_WAITING, pageBus } from "./talk-to.mjs";
+import { node, navigate as pageNavigate } from "./page-kit.mjs";
 
 /** The mode chip's words; the mode is set on the overlord, this page only shows it. */
 export const MODE_CHIP_SCOPE = "Mode · set on the overlord";
@@ -92,19 +93,6 @@ function waitingAppOf(mission, fallback = null) {
 
 export function taskStateLabel(state) {
   return STATE_LABEL[state] ?? "Waiting";
-}
-
-function node(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
-  return e;
-}
-
-function defaultNavigate(url) {
-  if (typeof globalThis.location === "undefined") return;
-  if (typeof globalThis.location.assign === "function") globalThis.location.assign(url);
-  else globalThis.location.href = url;
 }
 
 export function paneKey(pane) {
@@ -335,7 +323,7 @@ export function minionFloatingDeps(doc, { fetch } = {}) {
 export function mountMinionOperate(opts = {}) {
   const doc = opts.doc ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const navigate = opts.navigate ?? defaultNavigate;
+  const navigate = opts.navigate ?? pageNavigate;
   const byId = (id) => doc?.getElementById?.(id) ?? null;
   const dom = {
     linkState: byId("link-state"),

@@ -1,6 +1,7 @@
 // Trellis Terminal panel (spec 015 design decision 7, scenario 6; tasks.md 'HTTP shapes' /mission/api/terminal).
 // Plain ES module, no build step. All text goes in through textContent; never writes innerHTML.
 import { pageEventSource } from "./shared-es.mjs";
+import { node as el, ensureCss } from "./page-kit.mjs";
 
 export const PLACEHOLDER_TEXT = "Every command waits for your OK and is recorded. Do not type secrets.";
 export const MAX_OUTPUT_BYTES = 32 * 1024;
@@ -28,30 +29,11 @@ export const SAMPLE_FIXTURE = {
   ],
 };
 
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text !== undefined && text !== null && text !== "") n.textContent = String(text);
-  return n;
-}
-
 function isElementHidden(node) {
   for (let cur = node; cur; cur = cur.parentNode ?? cur.parentElement ?? null) {
     if (cur.hidden) return true;
   }
   return false;
-}
-
-function ensureStylesheet(doc) {
-  if (!doc?.head || typeof doc.querySelector !== "function") return;
-  if (doc.querySelector('link[data-terminal-css="1"]')) return;
-  const href = import.meta?.url ? new URL("./terminal.css", import.meta.url).href : "/mission/static/terminal.css";
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute("data-terminal-css", "1");
-  doc.head.append(link);
 }
 
 /** Pick online machines (overlord included) and default to the first minion. */
@@ -133,7 +115,7 @@ function readErrorMessage(body, status) {
 /** Mount the Terminal panel into `el`. */
 export function mountTerminal(container, opts = {}) {
   const doc = opts.doc ?? container.ownerDocument;
-  ensureStylesheet(doc);
+  ensureCss(doc, "terminal.css", "data-terminal-css");
 
   const apiBase = opts.apiBase ?? "/mission/api";
   const stopRoute = opts.stopRoute === undefined ? "/ops/stop" : opts.stopRoute;

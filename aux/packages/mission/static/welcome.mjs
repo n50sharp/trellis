@@ -4,6 +4,7 @@
 
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
 import { waitForReconnect } from "./restart.mjs";
+import { navigate as pageNavigate } from "./page-kit.mjs";
 
 export const OTHER_MODEL_VALUE = "__other__";
 export const STORED_KEY_HINT = "A key is stored. Leave empty to keep it.";
@@ -257,15 +258,6 @@ export function matchStaleModel(modelId, listed) {
   return undefined;
 }
 
-function defaultNavigate(url) {
-  if (typeof globalThis.location === "undefined") return;
-  if (typeof globalThis.location.assign === "function") {
-    globalThis.location.assign(url);
-  } else {
-    globalThis.location.href = url;
-  }
-}
-
 /**
  * Mount the interactive welcome controller onto root.
  */
@@ -277,7 +269,7 @@ function defaultNavigate(url) {
 export function mountWelcome(root, opts = {}) {
   const doc = opts.doc ?? root?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
-  const navigate = opts.navigate ?? defaultNavigate;
+  const navigate = opts.navigate ?? pageNavigate;
   const nousPollMs = typeof opts.nousPollMs === "number" ? opts.nousPollMs : 2000;
   const pageLoader = createPageLoader(doc);
 

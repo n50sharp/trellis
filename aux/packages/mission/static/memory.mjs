@@ -7,26 +7,9 @@
 // Reuse: hermes hermes_cli/journey.py _build_payload + agent/learning_graph_render.py (row fields: text, source, state);
 // Kheira learn.mjs (ensureCss, api, el, panel toggle, fitPanel, list pattern, learn-health-badges).
 
+import { node as el, ensureCss } from "./page-kit.mjs";
+
 export const MEMORY_PAGE_LINE = "Deleted memories stop being used. The record of the chat they came from is kept.";
-
-function el(doc, tag, cls, text) {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function ensureCss(doc) {
-  if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (doc.querySelector?.('link[data-trellis-memory-css="1"]')) return;
-  const href = import.meta?.url ? new URL("./memory.css", import.meta.url).href : "/mission/static/memory.css";
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute("data-trellis-memory-css", "1");
-  doc.head.append(link);
-}
 
 async function api(doFetch, url) {
   const res = await doFetch(url, { headers: { Accept: "application/json" } });
@@ -325,7 +308,7 @@ function statsText(stats) {
  * @param {{ fetch?: Function, apiBase?: string, win?: any, onOpen?: () => void }} ctx
  */
 export function mountMemory(doc, slot, ctx = {}) {
-  ensureCss(doc);
+  ensureCss(doc, "memory.css", "data-trellis-memory-css");
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const apiBase = (ctx.apiBase ?? "/mission/api").replace(/\/$/, "");
   const win = ctx.win ?? (typeof window !== "undefined" ? window : null);

@@ -74,6 +74,7 @@ const PAGES: Record<string, string> = {
   "background.css": "background.css",
   "img/startup.jpg": "img/startup.jpg",
   // Every new file a minion page loads is listed here, or it is a 404 on the page.
+  "page-kit.mjs": "page-kit.mjs", // the shared DOM builder, stylesheet link and navigate the page modules import
   "stop.mjs": "stop.mjs", // the minion Stop (this machine only): minion-operate.mjs imports createStopController
   "stop.css": "stop.css", // its button, stopped banner and Resume question
   "mode.mjs": "mode.mjs", // the read-only mode chip: minion-operate.mjs imports the mode names

@@ -11,6 +11,8 @@
 // Layout is CSS only (floating.css keyed on body.kh-floating): no element is moved, so the canvas iframe never reloads.
 // It never takes keyboard focus on its own: an approval makes the panel solid and pulses once, the owner may be typing in the app.
 
+import { node, ensureCss } from "./page-kit.mjs";
+
 export const FLOAT_W = 360;
 export const FLOAT_H = 520;
 export const FLOAT_EDGE = 20;
@@ -101,13 +103,6 @@ export function idleAlphaFor({ panel = PANEL_RGB, texts = PANEL_TEXTS, behind = 
 
 // ---------- page plumbing ----------
 
-function node(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
-
 function button(doc, cls, text, label) {
   const b = node(doc, "button", cls, text);
   b.type = "button";
@@ -123,20 +118,6 @@ const textOf = (e) => String(e?.textContent ?? "").trim();
 function isInside(target, container) {
   for (let n = target; n; n = n.parentNode ?? null) if (n === container) return true;
   return false;
-}
-
-function ensureCss(doc) {
-  const head = doc.head ?? doc.body;
-  if (!head || head.querySelector?.("[data-kh-floating-css]")) return;
-  const link = doc.createElement("link");
-  link.setAttribute("rel", "stylesheet");
-  link.setAttribute("data-kh-floating-css", "1");
-  let href = "./floating.css";
-  try {
-    href = new URL("./floating.css", import.meta.url).href;
-  } catch {}
-  link.setAttribute("href", href);
-  head.append(link);
 }
 
 /** Stop through the page's own Stop (stop.mjs: #estop, the stopped banner's Resume and "Stop everything too"). */
@@ -210,7 +191,7 @@ export function mountFloating(doc, deps = {}) {
       return false;
     }
   };
-  ensureCss(doc);
+  ensureCss(doc, "floating.css", "data-kh-floating-css");
   const find = (sel) => (typeof doc.querySelector === "function" ? doc.querySelector(sel) : doc.body?.querySelector?.(sel)) ?? null;
 
   const state = {

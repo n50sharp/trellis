@@ -7,18 +7,13 @@
 //
 // Plain ES module, no build step. All DOM text goes through textContent; no HTML strings are constructed.
 
+import { node, ensureCss } from "./page-kit.mjs";
+
 export const STOP_ROUTE = "/ops/stop";
 /** Where the owner's Stop closes every approval request still open in Agent Chat ({decision: "cancel", all: true}). */
 export const APPROVALS_ROUTE = "/mission/api/assist/approval";
 export const POLL_INTERVAL_MS = 3000;
 export const MISSION_SELECTED_EVENT = "kheira:mission-selected";
-
-function node(doc, tag, cls, text) {
-  const el = doc.createElement(tag);
-  if (cls) el.className = cls;
-  if (text !== undefined && text !== null && text !== "") el.textContent = String(text);
-  return el;
-}
 
 export function formatStopTime(at) {
   if (!at) return "now";
@@ -445,18 +440,6 @@ export function createStopController(opts = {}) {
   };
 }
 
-function ensureCss(doc) {
-  if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (doc.querySelector?.('link[data-trellis-stop-css="1"]')) return;
-  const href = import.meta?.url ? new URL("./stop.css", import.meta.url).href : "/mission/static/stop.css";
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute("data-trellis-stop-css", "1");
-  doc.head.append(link);
-}
-
 function findHeader(el) {
   let cur = el?.parentNode ?? null;
   while (cur) {
@@ -486,7 +469,7 @@ function insertBanner(doc, slotEl, banner, bannerHostOpt) {
 export function mountStop(slotEl, opts = {}) {
   const doc = opts.doc ?? slotEl.ownerDocument;
   const win = opts.window ?? doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
-  ensureCss(doc);
+  ensureCss(doc, "stop.css", "data-trellis-stop-css");
   slotEl.dataset.stopMounted = "1";
 
   const stopBtn = node(doc, "button", "stop-btn");

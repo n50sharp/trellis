@@ -8,6 +8,7 @@
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 // The board renders into its own child of the mount element, so other content already there is kept.
 import { pageEventSource } from "./shared-es.mjs";
+import { node, navigate as pageNavigate } from "./page-kit.mjs";
 
 export const COLUMNS = [
   ["todo", "To do"],
@@ -27,17 +28,6 @@ export function canvasHref(paneId) {
 /** Anchor of a chat message on the mission page (the chat renders each message with id `msg-<msg_id>`). */
 export function chatHref(msgId) {
   return `#msg-${encodeURIComponent(msgId)}`;
-}
-
-function node(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
-  return e;
-}
-
-function defaultNavigate(href) {
-  if (typeof window !== "undefined") window.location.assign(href);
 }
 
 /** The pane of a minion: its current task's pane, else any of its cards with one. */
@@ -194,7 +184,7 @@ function renderReportCard(doc, report, opts) {
 /** Render a board ({columns, minions, report?}) into el, replacing only el's own children. */
 export function renderBoard(el, board, opts = {}) {
   const doc = opts.doc ?? el.ownerDocument;
-  const navigate = opts.navigate ?? defaultNavigate;
+  const navigate = opts.navigate ?? pageNavigate;
   const strip = node(doc, "div", "kanban-minions");
   for (const m of board.minions ?? []) {
     const chip = node(doc, "span", `kanban-minion-chip ${m.online ? "online" : "offline"}`);

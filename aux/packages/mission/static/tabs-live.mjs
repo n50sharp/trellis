@@ -9,19 +9,9 @@ import { bareMinionId, canvasHref, parseStreamEvent, shouldRefreshForStreamEvent
 import "./tabs-builtin.mjs";
 import { replaceTab as sharedReplaceTab } from "./tabs.mjs";
 import { pageEventSource } from "./shared-es.mjs";
+import { node, navigate as pageNavigate } from "./page-kit.mjs";
 
 const API_BASE = "/mission/api";
-
-function node(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined && text !== null && text !== "") e.textContent = String(text);
-  return e;
-}
-
-function defaultNavigate(href) {
-  if (typeof window !== "undefined") window.location.assign(href);
-}
 
 /**
  * Derive the live pane list for a panel surface.
@@ -105,7 +95,7 @@ export function focusPaneOnCanvas(pane, opts = {}) {
       return;
     }
   }
-  const navigate = opts.navigate ?? defaultNavigate;
+  const navigate = opts.navigate ?? pageNavigate;
   navigate(canvasHref(pane.pane_id));
 }
 

@@ -2,27 +2,10 @@
 // capture on the same pane; Stop stops both and shows ONE review card with Steps and Data calls and one Save.
 // Plain ES module, no build step. All text goes in through textContent; nothing writes HTML.
 
+import { node as el, ensureCss } from "./page-kit.mjs";
+
 const API_BASE = "/mission/api";
 const MODE_URL = (base, id) => `${base}/${encodeURIComponent(id)}/mode`;
-
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text !== undefined && text !== null && text !== "") n.textContent = String(text);
-  return n;
-}
-
-function ensureCss(doc) {
-  if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (doc.querySelector?.('link[data-trellis-learn-css="1"]')) return;
-  const href = import.meta?.url ? new URL("./learn.css", import.meta.url).href : "/mission/static/learn.css";
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute("data-trellis-learn-css", "1");
-  doc.head.append(link);
-}
 
 async function api(doFetch, url, init) {
   const res = await doFetch(url, { headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}) }, ...init });
@@ -108,7 +91,7 @@ export function stepsText(n) {
  *           pollMs?: number, win?: any, setInterval?: Function, clearInterval?: Function }} ctx
  */
 export function mountLearn(doc, slot, ctx = {}) {
-  ensureCss(doc);
+  ensureCss(doc, "learn.css", "data-trellis-learn-css");
   const doFetch = ctx.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const apiBase = ctx.apiBase ?? API_BASE;
   const win = ctx.win ?? (typeof window !== "undefined" ? window : null);

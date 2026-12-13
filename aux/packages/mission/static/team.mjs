@@ -17,6 +17,7 @@ import {
   readJsonSafe,
 } from "./setup.mjs";
 import { createPageLoader, setButtonLoading } from "./loading.mjs";
+import { node as el, navigate as pageNavigate } from "./page-kit.mjs";
 
 export const TEAM_POLL_INTERVAL_MS = 3000;
 const MAX_TEAM_SIZE = 50;
@@ -44,13 +45,6 @@ const FLOW_ROUTES = {
   team: "/mission/static/team.html",
   operate: "/mission/static/operate.html",
 };
-
-function el(doc, tag, cls, text) {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined && text !== null && text !== "") node.textContent = String(text);
-  return node;
-}
 
 function setFeedback(node, text, tone = "") {
   if (!node) return;
@@ -100,8 +94,7 @@ export function mountTeam(root, opts = {}) {
   const setInt = opts.setInterval ?? globalThis.setInterval.bind(globalThis);
   const clrInt = opts.clearInterval ?? globalThis.clearInterval.bind(globalThis);
   const pollMs = opts.pollMs ?? TEAM_POLL_INTERVAL_MS;
-  const navigate =
-    opts.navigate ?? ((href) => { if (typeof window !== "undefined") window.location.assign(href); });
+  const navigate = opts.navigate ?? pageNavigate;
   const pageLoader = createPageLoader(doc);
 
   const byId = (id) => root?.querySelector?.(`#${id}`) ?? doc?.getElementById?.(id) ?? null;

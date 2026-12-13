@@ -7,24 +7,13 @@
 
 import { createVoice, splitSentences } from "./voice.mjs";
 // The cards of the chat log and the "Talk to" pull-down each live in their own module
-import { approvalIsOpen, approvalNote, createChatCards, node, orderRowMessages } from "./chat-cards.mjs";
+import { approvalIsOpen, approvalNote, createChatCards, orderRowMessages } from "./chat-cards.mjs";
 import { createTalkTo, friendly, handleOf, targetLabel } from "./talk-to.mjs";
+import { ensureCss, node } from "./page-kit.mjs";
 
 export { approvalIsOpen, approvalNote };
 
 const API_BASE = "/mission/api";
-
-function ensureCss(doc, file, attr) {
-  if (!doc?.head || typeof doc.createElement !== "function") return;
-  if (doc.querySelector?.(`link[${attr}="1"]`)) return;
-  const href = import.meta?.url ? new URL(`./${file}`, import.meta.url).href : `/mission/static/${file}`;
-  if (!href.startsWith("http:") && !href.startsWith("https:") && !href.startsWith("/")) return;
-  const link = doc.createElement("link");
-  link.rel = "stylesheet";
-  link.href = href;
-  link.setAttribute(attr, "1");
-  doc.head.append(link);
-}
 
 function micIcon(doc) {
   const mk = (tag) => (typeof doc.createElementNS === "function" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag));
