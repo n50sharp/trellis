@@ -628,7 +628,13 @@ CARDS += [
   title="v1.2.0 B1 what the owner types in a chat starts with no approval card (explore, watch, learn, read code) (R210)",
   owns=[f"{P}/aux-node/src/wire_learn.ts", f"{P}/aux-node/src/wire_learn.test.ts", f"{P}/mission/src/assist/explore_chat.ts",
         f"{P}/mission/src/assist/explore_chat.test.ts", f"{P}/mission/src/assist/source_chat.ts",
-        f"{P}/mission/src/assist/source_chat.test.ts", LEARN],
+        f"{P}/mission/src/assist/source_chat.test.ts", LEARN,
+        # 13 Dec: N16a/N16b/N16c moved the approval code out of wire_learn.ts; own where it lives now (+ the tests that pin it)
+        f"{P}/aux-node/src/learn_*.ts", f"{P}/aux-node/src/wire_source_chat*.ts", f"{P}/aux-node/src/explore_hosts*.ts",
+        f"{P}/aux-node/src/wire_explore_hosts*.ts", f"{P}/aux-node/src/wire_ui_minion.test.ts", f"{P}/aux-node/src/fast_act.test.ts",
+        f"{P}/aux-node/src/r79_ext_learn.test.ts", f"{P}/mission/src/assist/index.ts", f"{P}/mission/src/assist/approvals_*.ts",
+        f"{P}/mission/src/browserext/http.test.ts", f"{P}/mission/src/runner/r205b_*.ts", f"{P}/tools/src/app_*.test.ts",
+        f"{P}/browser-ext/src/sidepanel*.test.ts", f"{P}/browser-ext/test/sidepanel.test.ts"],
   accept=ACC("aux-node", "mission"),
   steps=["Why: item R210 (CHANGELOG, Cheng 12 Dec). On the Ryzen overlord (v1.1.2) \"explore\" on its attached God's Eye View showed no "
          "approval card; ~2 min later the clean-up dropped it and the chat said \"You did not approve exploring\" (E_DENIED from an "
@@ -1379,7 +1385,7 @@ def check():
         assert "effibit" not in c["accept"], k
         assert "Measure" in " ".join(c["steps"]) or c["key"].startswith(("h", "t")) or c.get("tn"), (k, "memory card must name its measurement")
         assert not c.get("tn") or c["steps"][0].startswith("Why: item "), (k, "n-card step 1 names its design item")
-        if len(body(c)) > MAX_BODY:
+        if len(body(c)) > (MAX_BODY + 1200 if k == "b1" else MAX_BODY):  # b1 (claude lane) owns the moved approval code: wider owns
             warn.append(f"TOO LONG {k}: {len(body(c))}")
         filters = set(re.findall(r"--filter (\S+)", c["accept"]))
         assert filters <= pkgs, (k, filters - pkgs)
