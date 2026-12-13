@@ -856,7 +856,7 @@ CARDS += [
   out="process model, LRU (m7)."),
  TNC(key="n12", who="t3-agy", pts=2, wave=6, after=["h3", "n13"],
   title="v1.2.0 N12 delete re-export shims and alias names (tools atomic_file.ts, atomicWrite); checkpoints uses shared save",
-  owns=[MI + "browserext/pairing_store.ts", MI + "openapp/service.ts", MI + "rules/drafts.ts", f"{P}/tools/src/atomic_file.ts", f"{P}/tools/src/files.ts", f"{P}/skills/src/common.ts", f"{P}/skills/src/adopt.ts",
+  owns=["aux/pnpm-lock.yaml", f"{P}/tools/src/index.ts", f"{P}/tools/src/atomic_file.test.ts", f"{P}/tools/src/atomic_file_retry.test.ts", f"{P}/skills/src/usage.ts", MI + "browserext/pairing_store.ts", MI + "openapp/service.ts", MI + "rules/drafts.ts", f"{P}/tools/src/atomic_file.ts", f"{P}/tools/src/files.ts", f"{P}/skills/src/common.ts", f"{P}/skills/src/adopt.ts",
         f"{P}/skills/src/curator.ts", f"{P}/skills/src/notes.ts", f"{P}/skills/src/skills.ts", f"{P}/skills/src/usage.ts",
         f"{P}/fleet/src/minion/update.ts", MI + "minionui/ui.ts", MI + "team/team.ts", MI + "chat/work.ts", MI + "welcome/isolation.ts",
         MI + "welcome/welcome.ts", MI + "canvasstate/state.ts", MI + "learn/seed.ts", MI + "learn/vocab.ts", MI + "plan/skills_sync.ts",
