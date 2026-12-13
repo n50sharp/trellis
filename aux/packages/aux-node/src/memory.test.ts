@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { CoreClient, CoreError } from "@trellis/aux-sdk";
 
@@ -138,6 +138,71 @@ test("MemoryService catch-up projection, poll timer (only while active), and log
     assert.equal(appended.agent_id, "coder");
     assert.equal(appended.session_id, "s1");
     assert.equal(appended.sensitivity, "secret");
+  } finally {
+    await svc?.close();
+    await client.close();
+    await core.close();
+  }
+});
+
+test("MemoryService poll: agents running but no turn syncs every 15 s; a turn start syncs at once and then every 1 s until it ends", async (t) => {
+  const dir = tempDir(t);
+  const core = await startFakeCore(dir);
+  const client = new CoreClient({ endpoint: core.endpoint });
+  let svc: MemoryService | null = null;
+  try {
+    let active = false; // the api's isActive: a chat turn or a background job runs (not "an agent process exists")
+    let clock = 1_000_000;
+    svc = await MemoryService.open({
+      stateDir: path.join(dir, "state"),
+      embedder: "off",
+      read: coreReadFn(client),
+      append: coreAppendFn(client),
+      isActive: () => active,
+      now: () => clock,
+    });
+    let syncs = 0;
+    const realSync = svc.sync.bind(svc);
+    svc.sync = () => {
+      syncs++;
+      return realSync();
+    };
+    mock.timers.enable({ apis: ["setInterval"] });
+    try {
+      svc.startPolling();
+      const tick = async (ms: number): Promise<void> => {
+        // one 1 s timer tick at a time, the clock moving with it; a real pause lets a started sync finish (kicks coalesce)
+        for (let left = ms; left > 0; left -= 1000) {
+          clock += 1000;
+          mock.timers.tick(1000);
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      };
+      // Idle (agent processes exist, no turn): one sync per 15 s, not one per second.
+      await tick(14_000);
+      assert.equal(syncs, 0, "no sync before the 15 s idle poll is due");
+      await tick(1_000);
+      assert.equal(syncs, 1, "one idle sync at 15 s");
+      await tick(30_000);
+      assert.equal(syncs, 3, "idle: one sync per 15 s");
+
+      // A turn starts: the api kicks once at once, then the 1 s poll runs until it ends.
+      active = true;
+      svc.kick();
+      assert.equal(syncs, 4, "a turn start syncs at once");
+      await new Promise((r) => setTimeout(r, 50)); // let the kick finish so the next one is not coalesced
+      await tick(3_000);
+      assert.equal(syncs, 7, "while the turn runs: every 1 s");
+
+      // The turn ends: back to 15 s.
+      active = false;
+      await tick(14_000);
+      assert.equal(syncs, 7, "after the turn: no 1 s polling");
+      await tick(1_000);
+      assert.equal(syncs, 8, "after the turn: one sync at the 15 s mark");
+    } finally {
+      mock.timers.reset();
+    }
   } finally {
     await svc?.close();
     await client.close();

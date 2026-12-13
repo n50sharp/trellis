@@ -13,6 +13,7 @@ import type { CoreClient } from "@trellis/aux-sdk";
 
 import { AgentManager } from "./agents.ts";
 import type { AgentSignal, BusEventPayload } from "./agents.ts";
+import { nodeBackground } from "./background.ts";
 import {
   loadAgentProfile,
   loadAuxConfig,
@@ -192,7 +193,8 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
     read: coreReadFn(opts.core),
     append: coreAppendFn(opts.core),
     pollMs: opts.memoryPollMs,
-    isActive: () => agents?.hasRunningAgents() ?? false,
+    // R206/M5b: poll every 1 s only while a chat turn or a background job runs; an idle agent process does not count (15 s poll)
+    isActive: () => activeTurns.size > 0 || nodeBackground().gate.held,
     log: memLog,
   });
 
@@ -370,6 +372,7 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
         finished: false,
       };
       activeTurns.set(turn_id, activeTurn);
+      memory.kick(); // the turn start syncs once at once, so this message and the last reply are in recall (the 1 s poll follows)
 
       ctx.afterResponse(() => {
         const turnParams = chatTurnParams({ session_id, turn_id, text, ...(model !== undefined ? { model } : {}), ...(mission ? { mission } : {}), ...(wall_s !== undefined ? { wall_s } : {}), ...(recall_text !== undefined ? { recall_text } : {}) });

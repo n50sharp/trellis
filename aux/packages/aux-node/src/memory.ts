@@ -68,6 +68,8 @@ import { sharedSkillsDir } from "./skills_home.ts";
 
 export const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
 export const DEFAULT_POLL_MS = 1000;
+/** Poll interval while isActive() is false (no chat turn, no background job): the ledger is read this rarely. */
+export const DEFAULT_IDLE_POLL_MS = 15_000;
 export const NODE_DB = "node.db";
 
 export type MemLog = (level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>) => void;
@@ -131,8 +133,10 @@ export interface MemoryServiceOptions {
   log?: MemLog;
   /** Poll interval while isActive() is true (default 1 s). */
   pollMs?: number;
-  /** Poll only while this returns true (agents running); default always. */
+  /** Poll every pollMs while this returns true (a chat turn or a background job runs), else every idlePollMs; default always. */
   isActive?: () => boolean;
+  /** Poll interval while isActive() is false (default 15 s). */
+  idlePollMs?: number;
   /** Clock for validity and recency (tests pin it). */
   now?: () => number;
   /** An agent's home (its notes live in <home>/notes); default TRELLIS_AGENT_HOMES or the per-OS agents dir. */
@@ -374,6 +378,7 @@ export class MemoryService {
   #closed = false;
   #kickPending = false;
   #kickAgain = false;
+  #lastKickAt = 0;
   #inFlight: Promise<unknown> = Promise.resolve();
   #view: MemoryReadView | null = null;
 
@@ -471,11 +476,13 @@ export class MemoryService {
     return (this.#opts.now ?? Date.now)();
   }
 
-  /** Start the poll timer (1 s by default; it syncs only while isActive() is true). */
+  /** Start the poll timer: a sync every pollMs (1 s) while isActive() is true, else one per idlePollMs (15 s) since the last sync was kicked. */
   startPolling(): void {
     if (this.#timer !== null || this.#closed) return;
+    this.#lastKickAt = this.#now();
+    const idleMs = this.#opts.idlePollMs ?? DEFAULT_IDLE_POLL_MS;
     this.#timer = setInterval(() => {
-      if (this.#opts.isActive === undefined || this.#opts.isActive()) this.kick();
+      if (this.#opts.isActive === undefined || this.#opts.isActive() || this.#now() - this.#lastKickAt >= idleMs) this.kick();
     }, this.#opts.pollMs ?? DEFAULT_POLL_MS);
     this.#timer.unref();
   }
@@ -506,6 +513,7 @@ export class MemoryService {
   /** Sync soon without waiting; errors are logged. Coalesces while one is pending. */
   kick(): void {
     if (this.#closed) return;
+    this.#lastKickAt = this.#now();
     if (this.#kickPending) {
       this.#kickAgain = true;
       return;
