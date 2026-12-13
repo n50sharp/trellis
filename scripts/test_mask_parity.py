@@ -38,6 +38,7 @@ PAIRS = {
         f"{EXT}/sensitive.ts",
         [
             "SENSITIVE_AUTOCOMPLETE_RE", "PAYMENT_FIELD_RE", "CREDENTIAL_FIELD_RE", "MFA_FIELD_RE",
+            "SECRET_TEXT_RE", "SENSITIVE_KEY_SUFFIXES", "isSensitiveKeyName",
             "TOKEN_VALUE_PATTERNS", "REDACT_ASSIGNMENT_RE", "compactText", "SensitiveFieldKind",
             "detectSensitiveField", "isSensitiveTarget",
         ],
@@ -45,10 +46,7 @@ PAIRS = {
             "TargetMetadata": "pane has four more fields (formAction, buttonText, inFrame, identity); the add-on has none of them",
             "targetDescriptor": "pane also reads target.buttonText when it describes a field; the add-on does not",
             "redactSensitiveText": "pane writes [REDACTED_TOKEN] / [REDACTED_SECRET] and decides a key is secret by name ENDING (SENSITIVE_KEY_SUFFIXES, 16 names); "
-                                   "add-on writes [REDACTED] and decides by name CONTAINING one of six words (password, passwd, secret, token, apikey, api_key)",
-            "SECRET_TEXT_RE": "pane only: the add-on has no whole-text secret check",
-            "SENSITIVE_KEY_SUFFIXES": "pane only: the add-on tests six substrings inline instead",
-            "isSensitiveKeyName": "pane only: the add-on tests six substrings inline instead",
+                                   "add-on writes [REDACTED] and redacts the union of SENSITIVE_KEY_SUFFIXES and six substrings (password, passwd, secret, token, apikey, api_key)",
         },
     ),
     "keys": (

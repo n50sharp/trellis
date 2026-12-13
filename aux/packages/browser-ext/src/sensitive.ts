@@ -25,6 +25,28 @@ export const CREDENTIAL_FIELD_RE =
 export const MFA_FIELD_RE =
   /\b(?:one.?time|otp|mfa|2fa|two.?factor|verification.?code|security.?code)\b/i;
 
+export const SECRET_TEXT_RE =
+  /(?:\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|secret)\s*[:=]\s*\S+|\b(?:sk|pk|ghp|gho|ghu|ghs|glpat|xox[baprs])[-_][A-Za-z0-9_-]{12,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/i;
+
+const SENSITIVE_KEY_SUFFIXES = [
+  "password",
+  "passwd",
+  "passphrase",
+  "pwd",
+  "secret",
+  "token",
+  "apikey",
+  "accesskey",
+  "secretkey",
+  "privatekey",
+  "signingkey",
+  "encryptionkey",
+  "authkey",
+  "masterkey",
+  "credential",
+  "credentials",
+];
+
 const TOKEN_VALUE_PATTERNS: RegExp[] = [
   /\b(?:sk|pk|ghp|gho|ghu|ghs|glpat|xox[baprs])[-_][A-Za-z0-9_-]{12,}\b/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
@@ -73,6 +95,11 @@ export function isSensitiveTarget(target: TargetMetadata = {}): boolean {
   return detectSensitiveField(target) !== null;
 }
 
+function isSensitiveKeyName(rawKey: string): boolean {
+  const norm = rawKey.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return SENSITIVE_KEY_SUFFIXES.some((suffix) => norm === suffix || norm.endsWith(suffix));
+}
+
 export function redactSensitiveText(text: string): string {
   let out = String(text ?? "");
   for (const pat of TOKEN_VALUE_PATTERNS) {
@@ -81,6 +108,7 @@ export function redactSensitiveText(text: string): string {
   out = out.replace(REDACT_ASSIGNMENT_RE, (full, key, q1, s1, sep, s2, q2, vQuoted, vBare) => {
     const k = String(key).toLowerCase();
     if (
+      isSensitiveKeyName(key) ||
       k.includes("password") ||
       k.includes("passwd") ||
       k.includes("secret") ||
