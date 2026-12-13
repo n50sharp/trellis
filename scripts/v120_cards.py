@@ -746,7 +746,10 @@ CARDS += [
  TNC(key="n23", who="t3-claude", pts=5, wave=5, after=["t5a"],
   title="v1.2.0 N23 assist: turn data travels with the call (3 global maps go); prompts, JSON reader, machines, chat files out",
   owns=[MI + "assist/assist.ts", MI + "assist/machines.ts", MI + "assist/prompts.ts", MI + "assist/partial_json.ts",
-        MI + "assist/chat_files.ts", MI + "assist/partial_json.test.ts", MI + "plan/turn.ts", AN + "wire_turns.ts", LEARN],
+        MI + "assist/chat_files.ts", MI + "assist/partial_json.test.ts", MI + "plan/turn.ts", AN + "wire_turns.ts",
+        # 13 Dec: step 2 (the 3 maps) needs these too (builder stopped rather than edit outside owns)
+        AN + "wire_ui_overlord.ts", AN + "agent_chat_route.ts", MI + "assist/assist.test.ts", MI + "assist/api.test.ts",
+        AN + "wire_turns_r200.test.ts", AN + "wire_turns.test.ts", LEARN],
   accept=ACC("mission", "aux-node"),
   steps=["Why: item N23. assist.ts ~982-1045 keeps recentTurnTimings, recallTexts and replySinks as module-global maps (with "
          "withRecallText, withReplySink, recordTurnTiming, recallTextFor) because AssistRunTurn (~55) passes only the prompt and "
@@ -992,7 +995,7 @@ CARDS += [
        "static tests green; the minion_pages import-walk test (n14) green",
   out="apiJson/readJsonSafe error shapes; page events contract (v1.3)."),
  # ------------------------------------------------------------------ wave 8
- TNC(key="n21", who="t3-agy", pts=2, wave=8, after=["n20"], auto=True,
+ TNC(key="n21", who="t3-agy", pts=2, wave=8, after=["n20", "n23"], auto=True,
   title="v1.2.0 N21 mission: one coerce/text util (str, norm, clip, num, words, originOf) named by what it returns",
   owns=[MI + "util/coerce.ts", MI + "util/text.ts", MI + "util/util.test.ts", MI + "assist/*.ts", MI + "browserext/*.ts",
         MI + "canvasstate/state.ts", MI + "chat/task_context.ts", MI + "fast/router.ts", MI + "learn/*.ts", MI + "ops/machines.ts",
