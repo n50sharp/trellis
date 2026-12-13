@@ -1303,12 +1303,29 @@ def ancestors(by, k, acc=None):
     return acc
 
 
-def check():
-    for c in CARDS:  # Cheng 10 Dec: simple tasks go to agy (Gemini 4 Hydrogen, medium); complex to Claude Opus 5.5
-        if tier(c) == "simple":
+# Lanes of cards already launched (worktree exists) stay as they are. Snapshot 12 Dec at resume.
+LAUNCHED = {'h1': 't3-agy', 'h2': 't3-agy', 'h3': 't3-agy', 'h4': 't3-agy', 'h5': 't3-agy', 'h7': 't3-agy', 'h8': 't3-agy', 'm0a': 't3-claude', 'm0b': 't3-agy', 'm1': 't3-claude', 'm10': 't3-claude', 'm2': 't3-agy', 'm3': 't3-claude', 'm4': 't3-agy', 'm5a': 't3-claude', 'm5b': 't3-agy', 'm6': 't3-claude', 'm7': 't3-claude', 'm9': 't3-agy', 'n1': 't3-agy', 'n10': 't3-agy', 'n11': 't3-claude', 'n14': 't3-agy', 'n3': 't3-agy', 'n33': 't3-agy', 'n4': 't3-claude', 'n50': 't3-agy', 'n51': 't3-agy', 'n52': 't3-agy', 'n53': 't3-agy', 'n8': 't3-agy', 't1': 't3-claude', 't10': 't3-claude', 't2': 't3-agy', 't4': 't3-agy', 't5a': 't3-agy', 't6': 't3-claude', 't7': 't3-claude', 't8': 't3-agy', 't9': 't3-agy'}
+
+
+def lanes():
+    """Cheng 10 Dec tiers + 12 Dec resume: complex -> t3-claude (Opus 5.5 high); simple -> t3-agy; normal -> 70% t3-claude
+    (Sonnet 5.5 high), 30% t3-agy ("For the normal tasks use 70/30 rules with claude doing 70%"). Launched cards keep their lane;
+    the normal cards still to build go agy at positions 2, 5, 8 of every 10 (by wave, key), the rest claude."""
+    i = 0
+    for c in sorted(CARDS, key=lambda c: (c["wave"], c["key"])):
+        if c["key"] in LAUNCHED:
+            c["who"] = LAUNCHED[c["key"]]
+        elif tier(c) == "simple":
             c["who"] = "t3-agy"
         elif tier(c) == "complex":
             c["who"] = "t3-claude"
+        else:
+            c["who"] = "t3-agy" if i % 10 in (2, 5, 8) else "t3-claude"
+            i += 1
+
+
+def check():
+    lanes()
     by = {c["key"]: c for c in CARDS}
     assert len(by) == len(CARDS), "duplicate key"
     pkgs = set()
