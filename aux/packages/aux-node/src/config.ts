@@ -5,13 +5,15 @@
 
 import { atomicWriteFileSync } from "@trellis/aux-sdk";
 import { resolveMaxOutput, resolveWindow, upgradeLegacyMaxOutput, upgradeLegacyWindow } from "../../agent-runtime/src/model_table.ts";
-import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { CoreError } from "@trellis/aux-sdk";
 import { findExistingModelDir } from "@trellis/memory";
 import { loadMcpServers } from "./mcp_home.ts";
+import { parseTomlSubset, stripInlineComment } from "./toml_subset.ts";
+
+export { parseTomlSubset } from "./toml_subset.ts";
 
 export const DEFAULT_LINUX_AUX_CONFIG = "/etc/trellis/aux";
 export const AGENT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -77,430 +79,6 @@ export function validateAgentName(agent: string): void {
       message: `invalid agent name ${JSON.stringify(agent)}`,
     });
   }
-}
-
-type TomlValue = string | number | boolean | string[];
-
-function stripInlineComment(raw: string): string {
-  let inBasic = false;
-  let inLiteral = false;
-  let escaped = false;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (inBasic) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inBasic = false;
-      }
-      continue;
-    }
-    if (inLiteral) {
-      if (ch === "'") {
-        inLiteral = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inBasic = true;
-    } else if (ch === "'") {
-      inLiteral = true;
-    } else if (ch === "#") {
-      return raw.slice(0, i);
-    }
-  }
-  return raw;
-}
-
-function unescapeBasicString(body: string): string {
-  let out = "";
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i];
-    if (ch !== "\\") {
-      out += ch;
-      continue;
-    }
-    i++;
-    if (i >= body.length) {
-      throw new Error("unterminated escape sequence in TOML string");
-    }
-    const esc = body[i];
-    switch (esc) {
-      case '"':
-        out += '"';
-        break;
-      case "\\":
-        out += "\\";
-        break;
-      case "n":
-        out += "\n";
-        break;
-      case "r":
-        out += "\r";
-        break;
-      case "t":
-        out += "\t";
-        break;
-      case "b":
-        out += "\b";
-        break;
-      case "f":
-        out += "\f";
-        break;
-      case "u": {
-        const hex = body.slice(i + 1, i + 5);
-        if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
-          throw new Error(`invalid \\u escape: ${hex}`);
-        }
-        out += String.fromCharCode(parseInt(hex, 16));
-        i += 4;
-        break;
-      }
-      case "U": {
-        const hex = body.slice(i + 1, i + 9);
-        if (!/^[0-9a-fA-F]{8}$/.test(hex)) {
-          throw new Error(`invalid \\U escape: ${hex}`);
-        }
-        out += String.fromCodePoint(parseInt(hex, 16));
-        i += 8;
-        break;
-      }
-      case "\n":
-      case "\r":
-        while (i + 1 < body.length && (body[i + 1] === " " || body[i + 1] === "\t" || body[i + 1] === "\r" || body[i + 1] === "\n")) {
-          i++;
-        }
-        break;
-      default:
-        throw new Error(`unsupported TOML escape \\${esc}`);
-    }
-  }
-  return out;
-}
-
-function parseTableHeaderPath(headerBody: string): string[] {
-  const parts: string[] = [];
-  let i = 0;
-  const s = headerBody.trim();
-  if (!s) {
-    throw new Error("empty TOML table header");
-  }
-  while (i < s.length) {
-    while (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
-    if (i >= s.length) break;
-
-    const ch = s[i];
-    if (ch === '"') {
-      let end = i + 1;
-      let esc = false;
-      while (end < s.length) {
-        if (esc) esc = false;
-        else if (s[end] === "\\") esc = true;
-        else if (s[end] === '"') break;
-        end++;
-      }
-      if (end >= s.length) throw new Error("unterminated quoted table key");
-      parts.push(unescapeBasicString(s.slice(i + 1, end)));
-      i = end + 1;
-    } else if (ch === "'") {
-      const end = s.indexOf("'", i + 1);
-      if (end === -1) throw new Error("unterminated literal table key");
-      parts.push(s.slice(i + 1, end));
-      i = end + 1;
-    } else {
-      let end = i;
-      while (end < s.length && /[A-Za-z0-9_-]/.test(s[end])) end++;
-      if (end === i) throw new Error(`unexpected character in TOML table header: ${s[i]}`);
-      parts.push(s.slice(i, end));
-      i = end;
-    }
-
-    while (i < s.length && (s[i] === " " || s[i] === "\t")) i++;
-    if (i < s.length) {
-      if (s[i] !== ".") {
-        throw new Error(`expected '.' in TOML table header near ${s.slice(i)}`);
-      }
-      i++;
-      if (i >= s.length) {
-        throw new Error("trailing '.' in TOML table header");
-      }
-    }
-  }
-  return parts;
-}
-
-function findAssignmentEquals(line: string): number {
-  const ch = line[0];
-  if (ch === '"' || ch === "'") {
-    let i = 1;
-    let esc = false;
-    while (i < line.length) {
-      if (ch === '"' && esc) esc = false;
-      else if (ch === '"' && line[i] === "\\") esc = true;
-      else if (line[i] === ch) {
-        const rest = line.slice(i + 1).trimStart();
-        if (!rest.startsWith("=")) return -1;
-        return line.indexOf("=", i + 1);
-      }
-      i++;
-    }
-    return -1;
-  }
-  return line.indexOf("=");
-}
-
-function parseKeyToken(rawKey: string): string {
-  const k = rawKey.trim();
-  if (k.startsWith('"') && k.endsWith('"') && k.length >= 2) {
-    return unescapeBasicString(k.slice(1, -1));
-  }
-  if (k.startsWith("'") && k.endsWith("'") && k.length >= 2) {
-    return k.slice(1, -1);
-  }
-  if (!/^[A-Za-z0-9_-]+$/.test(k)) {
-    throw new Error(`invalid TOML key: ${rawKey}`);
-  }
-  return k;
-}
-
-function parseStringArray(raw: string): string[] {
-  const items: string[] = [];
-  let i = 1; // after '['
-  while (i < raw.length) {
-    while (i < raw.length && (raw[i] === " " || raw[i] === "\t" || raw[i] === "\r" || raw[i] === "\n")) {
-      i++;
-    }
-    if (i < raw.length && raw[i] === "#") {
-      const nl = raw.indexOf("\n", i);
-      if (nl === -1) break;
-      i = nl + 1;
-      continue;
-    }
-    if (i >= raw.length) throw new Error("unterminated TOML array");
-    if (raw[i] === "]") {
-      const trailing = stripInlineComment(raw.slice(i + 1)).trim();
-      if (trailing.length > 0) {
-        throw new Error(`unexpected trailing tokens after array: ${trailing}`);
-      }
-      return items;
-    }
-
-    const q = raw[i];
-    if (q !== '"' && q !== "'") {
-      throw new Error(`expected string element in TOML array near ${raw.slice(i, i + 16)}`);
-    }
-
-    let val: string;
-    if (q === '"') {
-      let end = i + 1;
-      let esc = false;
-      while (end < raw.length) {
-        if (esc) esc = false;
-        else if (raw[end] === "\\") esc = true;
-        else if (raw[end] === '"') break;
-        end++;
-      }
-      if (end >= raw.length) throw new Error("unterminated string in TOML array");
-      val = unescapeBasicString(raw.slice(i + 1, end));
-      i = end + 1;
-    } else {
-      const end = raw.indexOf("'", i + 1);
-      if (end === -1) throw new Error("unterminated literal string in TOML array");
-      val = raw.slice(i + 1, end);
-      i = end + 1;
-    }
-    items.push(val);
-
-    while (i < raw.length && (raw[i] === " " || raw[i] === "\t" || raw[i] === "\r" || raw[i] === "\n")) {
-      i++;
-    }
-    if (i < raw.length && raw[i] === "#") {
-      const nl = raw.indexOf("\n", i);
-      if (nl === -1) throw new Error("unterminated TOML array");
-      i = nl + 1;
-      while (i < raw.length && (raw[i] === " " || raw[i] === "\t" || raw[i] === "\r" || raw[i] === "\n")) {
-        i++;
-      }
-    }
-    if (i < raw.length && raw[i] === ",") {
-      i++;
-      continue;
-    }
-    if (i < raw.length && raw[i] === "]") {
-      continue;
-    }
-    throw new Error(`expected ',' or ']' in TOML array near ${raw.slice(i, i + 16)}`);
-  }
-  throw new Error("unterminated TOML array");
-}
-
-function parseScalarValue(raw: string): TomlValue {
-  const v = raw.trim();
-  if (v === "true") return true;
-  if (v === "false") return false;
-
-  if (v.startsWith('"')) {
-    let end = 1;
-    let esc = false;
-    while (end < v.length) {
-      if (esc) esc = false;
-      else if (v[end] === "\\") esc = true;
-      else if (v[end] === '"') break;
-      end++;
-    }
-    if (end >= v.length) throw new Error("unterminated basic string");
-    if (v.slice(end + 1).trim().length > 0) {
-      throw new Error(`unexpected trailing content after string: ${v.slice(end + 1)}`);
-    }
-    return unescapeBasicString(v.slice(1, end));
-  }
-
-  if (v.startsWith("'")) {
-    const end = v.indexOf("'", 1);
-    if (end === -1) throw new Error("unterminated literal string");
-    if (v.slice(end + 1).trim().length > 0) {
-      throw new Error(`unexpected trailing content after literal string: ${v.slice(end + 1)}`);
-    }
-    return v.slice(1, end);
-  }
-
-  if (v.startsWith("[")) {
-    return parseStringArray(v);
-  }
-
-  const numClean = v.replace(/_/g, "");
-  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(numClean)) {
-    const num = Number(numClean);
-    if (!Number.isFinite(num)) {
-      throw new Error(`non-finite number: ${v}`);
-    }
-    return num;
-  }
-
-  throw new Error(`unsupported TOML value: ${v}`);
-}
-
-function isArrayBalanced(text: string): boolean {
-  let depth = 0;
-  let inBasic = false;
-  let inLiteral = false;
-  let esc = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inBasic) {
-      if (esc) esc = false;
-      else if (ch === "\\") esc = true;
-      else if (ch === '"') inBasic = false;
-      continue;
-    }
-    if (inLiteral) {
-      if (ch === "'") inLiteral = false;
-      continue;
-    }
-    if (ch === '"') inBasic = true;
-    else if (ch === "'") inLiteral = true;
-    else if (ch === "#") {
-      const nl = text.indexOf("\n", i);
-      if (nl === -1) break;
-      i = nl;
-    } else if (ch === "[") depth++;
-    else if (ch === "]") {
-      depth--;
-      if (depth === 0) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Parses a small TOML subset (strings, numbers, bools, string arrays, and [table] headers).
- */
-export function parseTomlSubset(input: string): Record<string, unknown> {
-  const root: Record<string, unknown> = {};
-  let currentTable: Record<string, unknown> = root;
-  const lines = input.split(/\r?\n/);
-
-  for (let idx = 0; idx < lines.length; idx++) {
-    const rawLine = lines[idx];
-    const noComment = stripInlineComment(rawLine).trim();
-    if (!noComment) {
-      continue;
-    }
-
-    if (noComment.startsWith("[")) {
-      if (!noComment.endsWith("]")) {
-        throw new Error(`line ${idx + 1}: unterminated table header`);
-      }
-      const pathParts = parseTableHeaderPath(noComment.slice(1, -1));
-      let target: Record<string, unknown> = root;
-      for (const part of pathParts) {
-        const existing = target[part];
-        if (existing === undefined) {
-          const child: Record<string, unknown> = {};
-          target[part] = child;
-          target = child;
-        } else if (existing !== null && typeof existing === "object" && !Array.isArray(existing)) {
-          target = existing as Record<string, unknown>;
-        } else {
-          throw new Error(`line ${idx + 1}: key ${part} is not a table`);
-        }
-      }
-      currentTable = target;
-      continue;
-    }
-
-    const eqIdx = findAssignmentEquals(noComment);
-    if (eqIdx === -1) {
-      throw new Error(`line ${idx + 1}: expected key = value`);
-    }
-
-    const key = parseKeyToken(noComment.slice(0, eqIdx));
-    let valPart = rawLine.slice(rawLine.indexOf("=") + 1);
-    const trimmedVal = valPart.trimStart();
-
-    let value: TomlValue;
-    if (trimmedVal.startsWith('"""') || trimmedVal.startsWith("'''")) {
-      const delim = trimmedVal.slice(0, 3);
-      let acc = trimmedVal.slice(3);
-      // Per TOML spec, a newline immediately following the opening delimiter is trimmed.
-      if (acc.startsWith("\r\n")) acc = acc.slice(2);
-      else if (acc.startsWith("\n")) acc = acc.slice(1);
-
-      let closeIdx = acc.indexOf(delim);
-      while (closeIdx === -1) {
-        idx++;
-        if (idx >= lines.length) {
-          throw new Error(`unterminated multiline string for key ${key}`);
-        }
-        acc += (acc.length > 0 ? "\n" : "") + lines[idx];
-        closeIdx = acc.indexOf(delim);
-      }
-      const body = acc.slice(0, closeIdx);
-      const after = stripInlineComment(acc.slice(closeIdx + 3)).trim();
-      if (after.length > 0) {
-        throw new Error(`line ${idx + 1}: unexpected trailing content after multiline string`);
-      }
-      value = delim === '"""' ? unescapeBasicString(body) : body;
-    } else if (trimmedVal.startsWith("[")) {
-      let acc = trimmedVal;
-      while (!isArrayBalanced(acc)) {
-        idx++;
-        if (idx >= lines.length) {
-          throw new Error(`unterminated array for key ${key}`);
-        }
-        acc += "\n" + lines[idx];
-      }
-      value = parseStringArray(acc);
-    } else {
-      value = parseScalarValue(stripInlineComment(valPart));
-    }
-
-    currentTable[key] = value;
-  }
-
-  return root;
 }
 
 function asString(v: unknown, fallback = ""): string {
@@ -805,10 +383,10 @@ export interface BusProfile extends AgentProfile {
 
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
-function readTomlFile(filePath: string): Record<string, unknown> | null {
+function readTomlFile(filePath: string, readFile?: (p: string) => string): Record<string, unknown> | null {
   let raw: string;
   try {
-    raw = fs.readFileSync(filePath, "utf8");
+    raw = readFile ? readFile(filePath) : fs.readFileSync(filePath, "utf8");
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
@@ -836,15 +414,41 @@ function positive(file: string, key: string, v: unknown, fallback: number, opts:
 export interface AuxConfigDeps {
   /** Whether the MiniLM model files are present (default: memory's findExistingModelDir). */
   modelPresent?: () => boolean;
+  /** Optional file reader (tests: counting reader). */
+  readFile?: (filePath: string) => string;
 }
 
-/**
- * aux.toml: [memory] embedder ("minilm", "hash", "off") and [lanes.compaction|curation|search] model, fallback[].
- * Without an `embedder` key the default is "minilm" when its model file is present, else "hash".
- * A "minilm" that cannot load at start falls back to "hash" with a logged warning (memory.ts / selectEmbedder).
- */
-export function loadAuxConfig(configDir: string, deps: AuxConfigDeps = {}): AuxConfig {
-  const parsed = readTomlFile(path.join(configDir, "aux.toml")) ?? {};
+/** One typed view of every section in aux.toml, read and decoded once at node start. */
+export interface AuxToml {
+  memory: { embedder: EmbedderMode };
+  lanes: Record<LaneName, LaneConfig>;
+  notify: NotifyConfig;
+  changes: ChangesConfig;
+  trust: TrustConfig;
+  tail: TailConfig;
+  background: { settle_s?: number; cpu_pct?: number };
+  fleet: { agent?: string };
+  mission: { enabled?: boolean; apps: string[] };
+  minion_pages: {
+    enabled: boolean;
+    port: number;
+    tailnet: boolean;
+    page_url?: unknown;
+  };
+  skills: { share: boolean };
+}
+
+/** `http(s)://host[:port]` of a URL, or null. */
+export function originOfHttpUrl(u: string): string | null {
+  try {
+    const url = new URL(u);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function decodeAuxMemoryAndLanes(parsed: Record<string, unknown>, deps: AuxConfigDeps): AuxConfig {
   const mem = table(parsed.memory);
   let embedder: EmbedderMode;
   if (mem.embedder !== undefined) {
@@ -876,6 +480,16 @@ export function loadAuxConfig(configDir: string, deps: AuxConfigDeps = {}): AuxC
     };
   }
   return { memory: { embedder }, lanes };
+}
+
+/**
+ * aux.toml: [memory] embedder ("minilm", "hash", "off") and [lanes.compaction|curation|search] model, fallback[].
+ * Without an `embedder` key the default is "minilm" when its model file is present, else "hash".
+ * A "minilm" that cannot load at start falls back to "hash" with a logged warning (memory.ts / selectEmbedder).
+ */
+export function loadAuxConfig(configDir: string, deps: AuxConfigDeps = {}): AuxConfig {
+  const { memory, lanes } = loadAuxToml(configDir, deps);
+  return { memory, lanes };
 }
 
 /** context.toml with design section 8 defaults for every absent key. */
@@ -983,32 +597,23 @@ export interface ChangesConfig {
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+const posNum = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : d);
 
-/** `[notify]` of aux.toml; every key optional, defaults off (no rules, no telegram). */
-export function loadNotifyConfig(configDir: string | undefined): NotifyConfig {
-  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml")) ?? {}) : {};
+function decodeNotify(parsed: Record<string, unknown>): NotifyConfig {
   const n = table(parsed.notify);
   const tg = table(n.telegram);
-  const rules = (Array.isArray(n.rules) ? n.rules : []).map((r) => table(r)).filter((r) => typeof r.channel === "string").map((r) => ({
-    ...(typeof r.kind === "string" ? { kind: r.kind } : {}),
-    ...(typeof r.severity_min === "string" ? { severity_min: r.severity_min } : {}),
-    channel: r.channel,
-  })) as NotifyRule[];
-  return {
-    link_base: str(n.link_base),
-    quiet_start: str(n.quiet_start),
-    quiet_end: str(n.quiet_end),
-    tz: str(n.tz),
-    rules,
-    telegram: { token_file: str(tg.token_file), chat_id: str(tg.chat_id) },
-  };
+  const rules = (Array.isArray(n.rules) ? n.rules : [])
+    .map(table)
+    .filter((r) => typeof r.channel === "string")
+    .map((r) => ({ ...(typeof r.kind === "string" ? { kind: r.kind } : {}), ...(typeof r.severity_min === "string" ? { severity_min: r.severity_min } : {}), channel: r.channel })) as NotifyRule[];
+  return { link_base: str(n.link_base), quiet_start: str(n.quiet_start), quiet_end: str(n.quiet_end), tz: str(n.tz), rules, telegram: { token_file: str(tg.token_file), chat_id: str(tg.chat_id) } };
 }
 
+/** `[notify]` of aux.toml; every key optional, defaults off (no rules, no telegram). */
+export const loadNotifyConfig = (configDir: string | undefined): NotifyConfig => loadAuxToml(configDir).notify;
+
 /** `[changes]` of aux.toml: opt_out lists skill names this node never adopts from fleet memory. */
-export function loadChangesConfig(configDir: string | undefined): ChangesConfig {
-  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml")) ?? {}) : {};
-  return { opt_out: asStringArray(table(parsed.changes).opt_out) };
-}
+export const loadChangesConfig = (configDir: string | undefined): ChangesConfig => loadAuxToml(configDir).changes;
 
 /** `[mission]` trust settings of aux.toml (spec 012): default_mode and default_sops. */
 export interface TrustConfig {
@@ -1016,15 +621,7 @@ export interface TrustConfig {
   default_sops: string[];
 }
 
-export function loadTrustConfig(configDir: string | undefined): TrustConfig {
-  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml")) ?? {}) : {};
-  const m = table(parsed.mission);
-  const mode = str(m.default_mode);
-  return {
-    default_mode: mode === "advisor" || mode === "supervisor" ? mode : "operator",
-    default_sops: asStringArray(m.default_sops),
-  };
-}
+export const loadTrustConfig = (configDir: string | undefined): TrustConfig => loadAuxToml(configDir).trust;
 
 /** `[backup]`, `[updates]` and `[telemetry]` of aux.toml (spec 013 tasks.md 'Node config'). */
 export interface TailConfig {
@@ -1033,15 +630,56 @@ export interface TailConfig {
   telemetry: { otlp_endpoint: string; keep_h: number };
 }
 
-export function loadTailConfig(configDir: string | undefined): TailConfig {
-  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml")) ?? {}) : {};
+export const loadTailConfig = (configDir: string | undefined): TailConfig => loadAuxToml(configDir).tail;
+
+/** Reads and decodes every section of aux.toml once, returning defaults for any absent key or missing file. */
+export function loadAuxToml(configDir: string | undefined, deps: AuxConfigDeps = {}): AuxToml {
+  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml"), deps.readFile) ?? {}) : {};
+  const { memory, lanes } = decodeAuxMemoryAndLanes(parsed, deps);
+  const m = table(parsed.mission);
+  const mode = str(m.default_mode);
   const b = table(parsed.backup);
   const u = table(parsed.updates);
   const t = table(parsed.telemetry);
-  const pos = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : d);
+  const bg = table(parsed.background);
+  const f = table(parsed.fleet);
+  const mp = table(parsed.minion_pages);
   return {
-    backup: { target: str(b.target), schedule: str(b.schedule) || "daily 03:00", keep: pos(b.keep, 7) },
-    updates: { dir: str(u.dir), drain_s: pos(u.drain_s, 600) },
-    telemetry: { otlp_endpoint: str(t.otlp_endpoint), keep_h: pos(t.keep_h, 24) },
+    memory,
+    lanes,
+    notify: decodeNotify(parsed),
+    changes: { opt_out: asStringArray(table(parsed.changes).opt_out) },
+    trust: { default_mode: mode === "advisor" || mode === "supervisor" ? mode : "operator", default_sops: asStringArray(m.default_sops) },
+    tail: {
+      backup: { target: str(b.target), schedule: str(b.schedule) || "daily 03:00", keep: posNum(b.keep, 7) },
+      updates: { dir: str(u.dir), drain_s: posNum(u.drain_s, 600) },
+      telemetry: { otlp_endpoint: str(t.otlp_endpoint), keep_h: posNum(t.keep_h, 24) },
+    },
+    background: {
+      ...(typeof bg.settle_s === "number" && Number.isFinite(bg.settle_s) && bg.settle_s >= 0 ? { settle_s: bg.settle_s } : {}),
+      ...(typeof bg.cpu_pct === "number" && Number.isFinite(bg.cpu_pct) && bg.cpu_pct > 0 && bg.cpu_pct <= 100 ? { cpu_pct: bg.cpu_pct } : {}),
+    },
+    fleet: typeof f.agent === "string" && f.agent !== "" ? { agent: f.agent } : {},
+    mission: {
+      ...(typeof m.enabled === "boolean" ? { enabled: m.enabled } : {}),
+      apps: Array.isArray(m.apps) ? m.apps.flatMap((a) => (typeof a === "string" ? (originOfHttpUrl(a) ?? []) : [])) : [],
+    },
+    minion_pages: {
+      enabled: typeof mp.enabled === "boolean" ? mp.enabled : true,
+      port: typeof mp.port === "number" && Number.isInteger(mp.port) && mp.port >= 0 && mp.port <= 65535 ? mp.port : 4480,
+      tailnet: mp.tailnet !== false && mp.tailnet_serve !== false && mp.tailscale_serve !== false,
+      ...(mp.page_url !== undefined ? { page_url: mp.page_url } : {}),
+    },
+    skills: { share: table(parsed.skills).share !== false },
   };
+}
+
+/** Reads aux.toml when configDir is set, returning null if absent or unparseable. */
+export function tryLoadAuxToml(configDir: string | undefined): AuxToml | null {
+  if (!configDir) return null;
+  try {
+    return loadAuxToml(configDir);
+  } catch {
+    return null;
+  }
 }

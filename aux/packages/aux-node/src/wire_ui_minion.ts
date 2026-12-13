@@ -19,7 +19,8 @@ import { createOpenAppMinion, startDesktopApp, isDesktopPaneId, DESKTOP_CLOSE_ME
 import { nodeDesktop } from "./panes.ts";
 import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../mission/src/minionui/index.ts";
 import { createMinionAgentsHttp, steerLocal } from "../../mission/src/chat/minion_agents.ts";
-import { loadFleetConfig, type FleetCorePort } from "./fleet.ts";
+import { loadAuxToml, type AuxToml } from "./config.ts";
+import type { FleetCorePort } from "./fleet.ts";
 import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { answerByWords, approvalsForChat, approvalsOfMission } from "../../mission/src/assist/api.ts";
 import { approvalWordOf } from "../../mission/src/assist/mission_words.ts";
@@ -99,6 +100,7 @@ export interface UiMinionDeps {
   skillCard?: (app: string) => Promise<SkillsCard["skills"]>;
   /** Aux config dir, for the skills.share switch (default: this node's), and this machine's name on what it shares (default: the host name). */
   configDir?: string;
+  auxToml?: AuxToml;
   machineName?: string;
   /** The core socket the JEV call goes out through (default TRELLIS_CORE_SOCKET). */
   coreEndpoint?: string;
@@ -314,6 +316,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     append: (events) => deps.port.ledgerAppend(events),
     ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
     ...(deps.configDir ? { configDir: deps.configDir } : {}),
+    ...(deps.auxToml ? { auxToml: deps.auxToml } : {}),
     ...(deps.machineName ? { machine: deps.machineName } : {}),
     panes: () => withExtTabs((typeof deps.panes === "function" ? deps.panes() : deps.panes) as unknown as PaneOpPanes | null | undefined),
   });
@@ -868,6 +871,7 @@ export interface MinionPagesWiring {
   contextMeter?: ContextMeterPort;
   stateDir?: string;
   configDir?: string;
+  auxToml?: AuxToml;
   /** tests. settings replaces fast.json; decider replaces the JEV client (same as wireUiMinion's `fast`). */
   fast?: UiMinionDeps["fast"];
   /** Agent control from Agent Chat (agent_control.ts); without it the chat is a plain turn. */
@@ -1059,9 +1063,10 @@ export async function minionWorkTasks(work: Pick<WorkRecorder, "tasks">, tracker
 
 /** Starts the loopback page server on a minion (aux.toml [minion_pages] enabled/port). Null when off or not startable. */
 export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: MinionPagesHandle; close(): Promise<void> } | null> {
-  const cfg = loadMinionPagesConfig(w.configDir);
+  const auxToml = w.auxToml ?? loadAuxToml(w.configDir);
+  const cfg = loadMinionPagesConfig(w.configDir, auxToml);
   if (!cfg.enabled || !w.stateDir) return null;
-  const fleetAgent = loadFleetConfig(w.configDir, "minion").agent;
+  const fleetAgent = auxToml.fleet.agent;
   const agent = async (): Promise<string | undefined> => fleetAgent || (await (await w.turns()).listAgents().catch(() => []))[0];
   const tracker = createTaskTracker({ port: w.port, state: (id) => w.runner?.state(id) });
   // The canvas box: the page's own pane host and the canvas routes fed by the local core's live frames.

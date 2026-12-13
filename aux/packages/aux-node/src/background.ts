@@ -45,7 +45,7 @@ import { CoreError, atomicWriteJsonSync, generateUuidV7, redactForFleet } from "
 import type { LedgerAppendEventInput } from "@trellis/aux-sdk";
 
 import { redactSensitiveText } from "../../aux-sdk/src/redact.ts";
-import { parseTomlSubset, resolveAuxConfigDir } from "./config.ts";
+import { resolveAuxConfigDir, tryLoadAuxToml, type AuxToml } from "./config.ts";
 import type { NodeDb } from "../../memory/src/db.ts";
 import { BG_MAX_FAILURES, WORKFLOW_JOB, bgCounts, bgFirstQueued, bgJob, bgLastDone, bgReadyJobs, shareInput, workflowCandidates, type BgJobRow, type ShareInput, type WorkflowCandidate } from "../../memory/src/projection.ts";
 import { SHARE_CHECKED_KIND, SHARE_JOB, fleetProposer, proposeFleetMemory, shareCheck } from "../../memory/src/propose.ts";
@@ -69,19 +69,8 @@ export const SCHEDULED_KINDS: readonly string[] = Object.freeze(["curator", "han
 export const BUSY_DAY_KINDS: ReadonlySet<string> = new Set(["sleep"]);
 
 /** aux.toml [background] settle_s and cpu_pct, when set (the constants stay the defaults). */
-export function loadBackgroundConfig(configDir: string | undefined): { settle_s?: number; cpu_pct?: number } {
-  if (!configDir) return {};
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = parseTomlSubset(fs.readFileSync(path.join(configDir, "aux.toml"), "utf8"));
-  } catch {
-    return {};
-  }
-  const b = parsed.background && typeof parsed.background === "object" && !Array.isArray(parsed.background) ? (parsed.background as Record<string, unknown>) : {};
-  const out: { settle_s?: number; cpu_pct?: number } = {};
-  if (typeof b.settle_s === "number" && Number.isFinite(b.settle_s) && b.settle_s >= 0) out.settle_s = b.settle_s;
-  if (typeof b.cpu_pct === "number" && Number.isFinite(b.cpu_pct) && b.cpu_pct > 0 && b.cpu_pct <= 100) out.cpu_pct = b.cpu_pct;
-  return out;
+export function loadBackgroundConfig(configDir: string | undefined, auxToml?: AuxToml): { settle_s?: number; cpu_pct?: number } {
+  return (auxToml ?? tryLoadAuxToml(configDir))?.background ?? {};
 }
 
 /**
@@ -114,6 +103,7 @@ export interface BackgroundServiceOptions {
   append: (events: LedgerAppendEventInput[]) => Promise<unknown>;
   agents?: BackgroundAgentsPort | null;
   configDir?: string;
+  auxToml?: AuxToml;
   stateDir?: string;
   machine?: () => string;
   /** The background runtime (default BACKGROUND_ENTRYPOINT); nothing is launched while it does not exist. */
@@ -536,7 +526,7 @@ export class BackgroundService {
       const agents = this.#o.agents!;
       try {
         if (this.#o.configDir) ensureBackgroundProfile(this.#o.configDir, { machine: this.machine });
-        const cpuPct = this.#o.cpuPct ?? loadBackgroundConfig(this.#o.configDir).cpu_pct ?? DEFAULT_CPU_PCT;
+        const cpuPct = this.#o.cpuPct ?? loadBackgroundConfig(this.#o.configDir, this.#o.auxToml).cpu_pct ?? DEFAULT_CPU_PCT;
         await agents.startAgent(BACKGROUND_AGENT, { caps: { cpu_pct: cpuPct }, entrypoint: this.entrypoint });
         this.#launchError = null;
         this.#lastWorkAt = this.#clock.now();
@@ -691,12 +681,14 @@ export interface BackgroundHub {
 }
 
 let hub: BackgroundHub | null = null;
+let hubAuxToml: AuxToml | undefined;
 
 /** This aux-node process's gate (and queue, once attached). Made on first use; nothing runs until start(). */
-export function nodeBackground(): BackgroundHub {
+export function nodeBackground(auxToml?: AuxToml): BackgroundHub {
+  if (auxToml) hubAuxToml = auxToml;
   if (!hub) {
     // aux.toml [background] settle_s (default 60 s, DEFAULT_SETTLE_MS)
-    const settle = loadBackgroundConfig(resolveAuxConfigDir()).settle_s;
+    const settle = loadBackgroundConfig(auxToml ? undefined : resolveAuxConfigDir(), auxToml).settle_s;
     hub = {
       gate: new BackgroundGate({
         claimFile: defaultClaimFile(),
@@ -714,6 +706,7 @@ export function resetNodeBackground(): void {
   hub?.service?.close();
   hub?.gate.close();
   hub = null;
+  hubAuxToml = undefined;
 }
 
 /**
@@ -721,9 +714,9 @@ export function resetNodeBackground(): void {
  * per process; the last attach wins (tests make several).
  */
 export function attachBackground(o: Omit<BackgroundServiceOptions, "gate">): BackgroundService {
-  const h = nodeBackground();
+  const h = nodeBackground(o.auxToml);
   h.service?.close();
-  h.service = new BackgroundService({ ...o, gate: h.gate });
+  h.service = new BackgroundService({ ...o, ...(o.auxToml ? {} : hubAuxToml ? { auxToml: hubAuxToml } : {}), gate: h.gate });
   return h.service;
 }
 

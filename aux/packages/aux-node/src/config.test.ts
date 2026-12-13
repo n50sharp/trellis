@@ -16,11 +16,25 @@ import {
   loadAgentProfile,
   loadModelsCatalog,
   loadAuxConfig,
+  loadAuxToml,
   loadBusProfile,
+  loadChangesConfig,
+  loadNotifyConfig,
+  loadTailConfig,
+  loadTrustConfig,
   parseTomlSubset,
   resolveAuxConfigDir,
   rewriteAgentModel,
 } from "./config.ts";
+import { loadBackgroundConfig, resetNodeBackground } from "./background.ts";
+import { loadFleetConfig, type FleetDelivery } from "./fleet.ts";
+import { DEFAULT_MINION_PAGES_PORT, loadMinionPagesConfig } from "./minion_pages.ts";
+import { loadMissionsConfig, type MissionsCorePort } from "./missions.ts";
+import { isTailnetServeEnabled, publishMinionPage, readConfiguredPageUrl } from "./tailnet.ts";
+import { skillShareEnabled } from "./wire_changes_minion.ts";
+import { startServices } from "./wire_services.ts";
+import { createAuxTurns } from "./wire_turns.ts";
+import { wireMinionPages } from "./wire_ui_minion.ts";
 
 function makeTempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "trellis-aux-cfg-"));
@@ -289,4 +303,260 @@ test("agent [learning] switches the post-turn review and the curator off; both d
   assert.deepEqual(loadBusProfile(dir, "b")!.learning, { review: false, min_tool_calls: 5, curator: true });
   assert.throws(() => loadBusProfile(dir, "c"), /learning\.review/);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("loadAuxToml returns the same values as every old aux.toml reader on a full fixture", () => {
+  const dir = makeTempDir();
+  try {
+    fs.writeFileSync(
+      path.join(dir, "aux.toml"),
+      `
+[memory]
+embedder = "off"
+
+[lanes.compaction]
+model = "m-compact"
+fallback = ["f1"]
+
+[notify]
+link_base = "https://overlord.example.test:4443"
+quiet_start = "22:00"
+quiet_end = "07:00"
+tz = "UTC"
+
+[notify.telegram]
+token_file = "/etc/trellis/telegram.token"
+chat_id = "12345"
+
+[changes]
+opt_out = ["old-skill"]
+
+[mission]
+enabled = false
+apps = ["https://app.test/foo", "invalid"]
+default_mode = "advisor"
+default_sops = ["sop-a"]
+
+[fleet]
+agent = "ops"
+
+[backup]
+target = "/var/backups/trellis"
+schedule = "daily 04:00"
+keep = 14
+
+[updates]
+dir = "/var/lib/trellis/updates"
+drain_s = 120
+
+[telemetry]
+otlp_endpoint = "https://otel.example.test:4318"
+keep_h = 48
+
+[background]
+settle_s = 12
+cpu_pct = 35
+
+[minion_pages]
+enabled = true
+port = 0
+tailnet = false
+page_url = "https://box.ts.net:4480/mission/"
+
+[skills]
+share = false
+`,
+      "utf8",
+    );
+
+    const got = loadAuxToml(dir, { modelPresent: () => false });
+    const oldAux = loadAuxConfig(dir, { modelPresent: () => false });
+    assert.deepEqual(got.memory, oldAux.memory);
+    assert.deepEqual(got.lanes, oldAux.lanes);
+    assert.deepEqual(got.notify, loadNotifyConfig(dir));
+    assert.deepEqual(got.changes, loadChangesConfig(dir));
+    assert.deepEqual(got.trust, loadTrustConfig(dir));
+    assert.deepEqual(got.tail, loadTailConfig(dir));
+    assert.deepEqual(got.background, loadBackgroundConfig(dir));
+
+    const oldFleet = loadFleetConfig(dir, "overlord");
+    assert.equal(got.fleet.agent, oldFleet.agent);
+    assert.equal(got.mission.enabled, oldFleet.mission.enabled);
+
+    const oldMissions = loadMissionsConfig(dir, "minion");
+    assert.deepEqual(got.mission.apps, oldMissions.mission.apps);
+
+    const oldMp = loadMinionPagesConfig(dir);
+    assert.equal(got.minion_pages.enabled, oldMp.enabled);
+    assert.equal(got.minion_pages.port, oldMp.port);
+    assert.equal(got.minion_pages.tailnet, isTailnetServeEnabled(dir, {}));
+    assert.equal(got.minion_pages.page_url, readConfiguredPageUrl(dir, {}));
+    assert.equal(got.skills.share, skillShareEnabled(dir));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadAuxToml returns defaults when aux.toml is missing or configDir is undefined", () => {
+  const emptyDir = makeTempDir();
+  try {
+    const empty = loadAuxToml(emptyDir, { modelPresent: () => false });
+    const undef = loadAuxToml(undefined, { modelPresent: () => false });
+    const oldAux = loadAuxConfig(emptyDir, { modelPresent: () => false });
+
+    for (const got of [empty, undef]) {
+      assert.equal(got.memory.embedder, "hash");
+      assert.deepEqual(got.memory, oldAux.memory);
+      assert.deepEqual(got.lanes, oldAux.lanes);
+      assert.deepEqual(got.notify, loadNotifyConfig(emptyDir));
+      assert.deepEqual(got.notify, loadNotifyConfig(undefined));
+      assert.deepEqual(got.changes, loadChangesConfig(emptyDir));
+      assert.deepEqual(got.changes, loadChangesConfig(undefined));
+      assert.equal(got.trust.default_mode, "operator");
+      assert.deepEqual(got.trust, loadTrustConfig(emptyDir));
+      assert.deepEqual(got.trust, loadTrustConfig(undefined));
+      assert.deepEqual(got.tail, loadTailConfig(emptyDir));
+      assert.deepEqual(got.tail, loadTailConfig(undefined));
+      assert.deepEqual(got.background, {});
+      assert.deepEqual(got.background, loadBackgroundConfig(emptyDir));
+      assert.deepEqual(got.background, loadBackgroundConfig(undefined));
+      assert.deepEqual(got.fleet, {});
+      assert.equal(got.fleet.agent, loadFleetConfig(emptyDir, "overlord").agent);
+      assert.equal(got.mission.enabled, undefined);
+      assert.deepEqual(got.mission.apps, []);
+      assert.deepEqual(got.mission.apps, loadMissionsConfig(emptyDir, "minion").mission.apps);
+      assert.equal(got.minion_pages.enabled, true);
+      assert.equal(got.minion_pages.port, 4480);
+      assert.equal(got.minion_pages.port, DEFAULT_MINION_PAGES_PORT);
+      assert.equal(got.minion_pages.tailnet, true);
+      assert.equal(got.minion_pages.page_url, undefined);
+      assert.deepEqual(
+        { enabled: got.minion_pages.enabled, port: got.minion_pages.port },
+        loadMinionPagesConfig(emptyDir),
+      );
+      assert.equal(got.minion_pages.tailnet, isTailnetServeEnabled(emptyDir, {}));
+      assert.equal(got.minion_pages.page_url, readConfiguredPageUrl(emptyDir, {}));
+      assert.equal(got.skills.share, true);
+      assert.equal(got.skills.share, skillShareEnabled(emptyDir));
+    }
+  } finally {
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
+});
+
+test("aux.toml is parsed once per start (counting reader)", async (t) => {
+  const dir = makeTempDir();
+  const stateDir = path.join(dir, "state");
+  const prevSharedSkills = process.env.TRELLIS_SHARED_SKILLS_DIR;
+  let svc: Awaited<ReturnType<typeof startServices>> | undefined;
+  let mp: Awaited<ReturnType<typeof wireMinionPages>> = null;
+
+  try {
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "aux.toml"),
+      `
+[minion_pages]
+enabled = true
+port = 0
+`,
+      "utf8",
+    );
+
+    let customReads = 0;
+    const withReader = loadAuxToml(dir, {
+      modelPresent: () => false,
+      readFile: (filePath) => {
+        customReads++;
+        return fs.readFileSync(filePath, "utf8");
+      },
+    });
+    assert.equal(customReads, 1);
+    assert.equal(withReader.minion_pages.enabled, true);
+    assert.equal(withReader.minion_pages.port, 0);
+
+    resetNodeBackground();
+    const readSpy = t.mock.method(fs, "readFileSync");
+    const countAuxReads = () =>
+      readSpy.mock.calls.filter((c) => typeof c.arguments[0] === "string" && c.arguments[0].endsWith("aux.toml")).length;
+
+    const auxToml = loadAuxToml(dir);
+    assert.equal(countAuxReads(), 1);
+
+    const fakeCore: MissionsCorePort = {
+      async hello() {
+        return { role: "minion", node_id: "m1" };
+      },
+      async call<T>(method: string): Promise<T> {
+        if (method === "fleet.status") return { state: "connected", overlord: "ov-1", node_id: "m1" } as T;
+        if (method === "ledger.read" || method === "secret.list") return [] as T;
+        return {} as T;
+      },
+      subscribe(_kinds: string[], _cb: (d: FleetDelivery) => void) {
+        return () => {};
+      },
+      async ledgerAppend(events) {
+        return events.map((_e, i) => ({ event_id: `ev-${i}`, seq: i + 1, hash: "h" }));
+      },
+      async ledgerRead() {
+        return [];
+      },
+      async ledgerReadImported() {
+        return [];
+      },
+      async reply() {},
+    };
+
+    const makeTurns = () =>
+      createAuxTurns({
+        async call<T>(method: string): Promise<T> {
+          if (method === "agent.list") return { agents: [{ agent: "worker" }] } as T;
+          if (method === "events.subscribe") return { ok: true } as T;
+          return {} as T;
+        },
+        onNotification() {},
+      });
+
+    const errors: unknown[] = [];
+    svc = await startServices({
+      core: null,
+      configDir: dir,
+      stateDir,
+      auxToml,
+      fleetCore: fakeCore,
+      missionsCore: fakeCore,
+      onError: (e) => errors.push(e),
+      connectTurns: makeTurns,
+    });
+
+    mp = await wireMinionPages({
+      port: fakeCore,
+      runner: svc.fleet?.runner ?? null,
+      configDir: dir,
+      stateDir,
+      auxToml,
+      turns: makeTurns,
+      onError: (e) => errors.push(e),
+    });
+    assert.ok(mp);
+
+    const pub = await publishMinionPage({
+      port: 4480,
+      configDir: dir,
+      env: {},
+      auxToml,
+      exec: async () => ({ ok: true }),
+      readStatus: async () => JSON.stringify({ Self: { DNSName: "b.ts.net.", TailscaleIPs: [] } }),
+    });
+    assert.deepEqual(pub, { served: true, url: "https://b.ts.net:4480/mission/" });
+    assert.deepEqual(errors, []);
+    assert.equal(countAuxReads(), 1);
+  } finally {
+    await mp?.close();
+    await svc?.close();
+    resetNodeBackground();
+    if (prevSharedSkills === undefined) delete process.env.TRELLIS_SHARED_SKILLS_DIR;
+    else process.env.TRELLIS_SHARED_SKILLS_DIR = prevSharedSkills;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

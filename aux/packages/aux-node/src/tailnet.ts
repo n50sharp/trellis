@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { parseTomlSubset } from "./config.ts";
+import { tryLoadAuxToml, type AuxToml } from "./config.ts";
 import { isValidPageUrl } from "./fleet_status.ts";
 
 export interface TailnetIdentity {
@@ -139,20 +139,14 @@ export function buildServeArgs(port: number): string[] {
   return ["serve", "--bg", `--https=${port}`, `http://127.0.0.1:${port}`];
 }
 
-export function isTailnetServeEnabled(configDir?: string, env: NodeJS.ProcessEnv = process.env): boolean {
+export function isTailnetServeEnabled(
+  configDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+  auxToml?: AuxToml,
+): boolean {
   const rawEnv = env.TRELLIS_MINION_TAILNET?.trim().toLowerCase();
   if (rawEnv === "0" || rawEnv === "false" || rawEnv === "off") return false;
-  if (!configDir) return true;
-  try {
-    const table = parseTomlSubset(fs.readFileSync(path.join(configDir, "aux.toml"), "utf8")).minion_pages as
-      | Record<string, unknown>
-      | undefined;
-    if (!table || typeof table !== "object") return true;
-    if (table.tailnet === false || table.tailnet_serve === false || table.tailscale_serve === false) return false;
-  } catch {
-    /* no aux.toml */
-  }
-  return true;
+  return (auxToml ?? tryLoadAuxToml(configDir))?.minion_pages.tailnet ?? true;
 }
 
 /** Configured public page URL: env TRELLIS_MINION_PAGE_URL wins over aux.toml [minion_pages] page_url. */
@@ -160,20 +154,15 @@ export function readConfiguredPageUrl(
   configDir: string | undefined,
   env: NodeJS.ProcessEnv,
   onWarn?: (msg: string) => void,
+  auxToml?: AuxToml,
 ): string | undefined {
   let raw: unknown = env.TRELLIS_MINION_PAGE_URL?.trim() || undefined;
   let source = "TRELLIS_MINION_PAGE_URL";
-  if (raw === undefined && configDir) {
-    try {
-      const table = parseTomlSubset(fs.readFileSync(path.join(configDir, "aux.toml"), "utf8")).minion_pages as
-        | Record<string, unknown>
-        | undefined;
-      if (table && typeof table === "object" && table.page_url !== undefined) {
-        raw = table.page_url;
-        source = "aux.toml [minion_pages] page_url";
-      }
-    } catch {
-      /* no aux.toml */
+  if (raw === undefined) {
+    const mp = (auxToml ?? tryLoadAuxToml(configDir))?.minion_pages;
+    if (mp && mp.page_url !== undefined) {
+      raw = mp.page_url;
+      source = "aux.toml [minion_pages] page_url";
     }
   }
   if (raw === undefined || raw === "") return undefined;
@@ -187,14 +176,16 @@ export function readConfiguredPageUrl(
 export async function publishMinionPage(opts: {
   port: number;
   configDir?: string;
+  auxToml?: AuxToml;
   env?: NodeJS.ProcessEnv;
   exec?: (bin: string, args: string[]) => Promise<{ ok: boolean; missing?: boolean; error?: string }>;
   readStatus?: () => Promise<string | null>;
   onWarn?: (msg: string) => void;
 }): Promise<{ served: boolean; url?: string; configured?: boolean }> {
-  const configured = readConfiguredPageUrl(opts.configDir, opts.env ?? process.env, opts.onWarn);
+  const auxToml = opts.auxToml ?? tryLoadAuxToml(opts.configDir) ?? undefined;
+  const configured = readConfiguredPageUrl(opts.configDir, opts.env ?? process.env, opts.onWarn, auxToml);
   if (configured) return { served: false, url: configured, configured: true };
-  if (!isTailnetServeEnabled(opts.configDir, opts.env)) return { served: false };
+  if (!isTailnetServeEnabled(opts.configDir, opts.env, auxToml)) return { served: false };
   const bin = resolveTailscaleBin({ env: opts.env });
   const run = opts.exec ?? ((b, args) => execTailscale(b, args, 8_000));
   const res = await run(bin, buildServeArgs(opts.port));

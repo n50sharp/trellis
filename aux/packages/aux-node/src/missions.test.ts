@@ -204,10 +204,10 @@ test("config table: [mission] apps", () => {
     assert.deepEqual(loadMissionsConfig(dir, "minion").mission.apps, want, String(toml));
   }
   assert.deepEqual(loadMissionsConfig(undefined, "overlord").mission, { enabled: true, apps: [] });
-  assert.equal(originAllowed(["https://app.test"], "https://app.test/page"), true);
-  assert.equal(originAllowed(["https://app.test"], "https://other.test/"), true); // no approved-site list (owner 2026-11-24)
-  assert.equal(originAllowed([], "https://app.test/"), true);
-  assert.equal(originAllowed([], "file:///etc/passwd"), false);
+  assert.equal(originAllowed("https://app.test/page"), true);
+  assert.equal(originAllowed("https://other.test/"), true); // no approved-site list (owner 2026-11-24)
+  assert.equal(originAllowed("https://app.test/"), true);
+  assert.equal(originAllowed("file:///etc/passwd"), false);
 });
 
 test("minion: runner hook on onTask, task.steer and mission.finding are wired", async () => {

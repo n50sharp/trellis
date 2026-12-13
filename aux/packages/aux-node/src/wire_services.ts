@@ -28,7 +28,8 @@ import { FleetMemoryStore } from "../../fleet/src/fleetmem/store.ts";
 import { createChanges, type ChangesService } from "../../fleet/src/changes/decide.ts";
 import { buildDiff } from "../../fleet/src/minion/change.ts";
 import { installStarterSkills, syncSharedSkills, sharedSkillsDir, startSkillsSync, upgradeOldToolsets } from "./skills_home.ts";
-import { loadFleetConfig, nodePaneAgent, startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
+import { loadAuxToml, type AuxToml } from "./config.ts";
+import { nodePaneAgent, startFleet, type FleetCorePort, type FleetHandle, type Handler } from "./fleet.ts";
 import { mountMissionHttp, nodeFindingPane, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { assistControlFromTurns } from "../../mission/src/assist/control.ts";
 import { agentControlOf, createAuxTurns, minionAgentsPort, missionAgentPort, overlordRunTurn, type AuxTurns } from "./wire_turns.ts";
@@ -289,6 +290,7 @@ export function paneAppHost(panes: PaneOpener, opts: PaneAppHostOptions = {}): A
 export interface ServicesOptions {
   core: CoreClient | null;
   configDir?: string;
+  auxToml?: AuxToml;
   stateDir?: string;
   onError?: (err: unknown) => void;
   /** Minion: the A10 pane controller (panes.controller); mission tasks open their app on it. */
@@ -535,7 +537,8 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     steer: async (a, s, t, by) => (await getTurns()).steer(a, s, t, by),
   };
   const runTurn = overlordRunTurn(lazy, opts.plannerAgent, (msg) => opts.onError?.(new Error(msg)));
-  const base = { core: opts.core, configDir: opts.configDir, stateDir: opts.stateDir, onError: opts.onError };
+  const auxToml = opts.auxToml ?? loadAuxToml(opts.configDir);
+  const base = { core: opts.core, configDir: opts.configDir, auxToml, stateDir: opts.stateDir, onError: opts.onError };
 
   const nodePane = nodeFindingPane(opts.paneController as never, opts.desktop ?? nodeDesktop);
   // Bound below once the tab binding exists (the runner is made inside startMissions)
@@ -567,7 +570,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     ...(missions && missions.runner ? { missionRunner: missions.runner } : {}),
   });
   // The machine gate is closed while a mission step runs here (design 6.3)
-  const bg = nodeBackground();
+  const bg = nodeBackground(auxToml);
   const missionBusy = (): boolean => Boolean(missions && missions.runner?.currentMission());
   const unbusyMission = bg.gate.addBusy("mission", missionBusy);
   const tabBinding = opts.browserExt ? bindBrowserTabMission(opts.browserExt.service, missions, opts.onError) : null;
@@ -600,7 +603,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
       }
     };
   };
-  const fleetAgent = loadFleetConfig(opts.configDir, "minion").agent; // R150: [fleet] agent in aux.toml
+  const fleetAgent = auxToml.fleet.agent; // R150: [fleet] agent in aux.toml
   const learn = createLearnWiring({
     controller: opts.paneController as unknown as LearnPaneController | null,
     stateDir: opts.stateDir,

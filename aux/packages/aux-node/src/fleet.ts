@@ -25,7 +25,7 @@ import type { MissionRunner } from "../../mission/src/runner/index.ts";
 import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
 import type { ApprovalNoticeIn } from "../../mission/src/assist/index.ts";
 import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
-import { loadChangesConfig, loadTailConfig, parseTomlSubset } from "./config.ts";
+import { loadAuxToml, type AuxToml } from "./config.ts";
 import { computeBackoffMs, writeLogLine } from "./node.ts";
 import { resolveAgentHome } from "./passthrough.ts";
 import { wireFleetMemory } from "./wire_fleetmem.ts";
@@ -56,6 +56,7 @@ export interface FleetCorePort {
 export interface FleetContext {
   core: CoreClient | null;
   configDir?: string;
+  auxToml?: AuxToml;
   stateDir?: string;
   onError?: (err: unknown) => void;
   /** Structured log sink (defaults to writeLogLine on stderr). */
@@ -108,21 +109,16 @@ export interface FleetHandle {
 
 export const DEFAULT_TICK_MS = 5_000;
 
+function fleetConfigFromAux(aux: AuxToml, role: string): FleetConfig {
+  return {
+    mission: { enabled: aux.mission.enabled ?? role === "overlord" },
+    ...(aux.fleet.agent !== undefined ? { agent: aux.fleet.agent } : {}),
+  };
+}
+
 /** `[mission] enabled` from aux.toml; default true on the overlord, false elsewhere. */
 export function loadFleetConfig(configDir: string | undefined, role: string): FleetConfig {
-  const cfg: FleetConfig = { mission: { enabled: role === "overlord" } };
-  if (!configDir) return cfg;
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(configDir, "aux.toml"), "utf8");
-  } catch {
-    return cfg;
-  }
-  const mission = parseTomlSubset(text).mission as Record<string, unknown> | undefined;
-  if (mission && typeof mission.enabled === "boolean") cfg.mission.enabled = mission.enabled;
-  const fleet = parseTomlSubset(text).fleet as Record<string, unknown> | undefined;
-  if (fleet && typeof fleet.agent === "string" && fleet.agent !== "") cfg.agent = fleet.agent;
-  return cfg;
+  return fleetConfigFromAux(loadAuxToml(configDir), role);
 }
 
 /** The node's default agent: `[fleet] agent` in aux.toml, else the first local agent (what a task.assign for a named minion runs on). */
@@ -204,7 +200,8 @@ export async function startFleet(ctx: FleetContext): Promise<FleetHandle | void>
     onError(err);
     return;
   }
-  return role === "overlord" ? startOverlord(ctx, port, onError) : startMinion(ctx, port, role, onError);
+  const auxToml = ctx.auxToml ?? loadAuxToml(ctx.configDir);
+  return role === "overlord" ? startOverlord(ctx, port, auxToml, onError) : startMinion(ctx, port, role, auxToml, onError);
 }
 
 function dbPath(stateDir: string | undefined, name: string): string {
@@ -221,8 +218,8 @@ export function workContextOf(port: Pick<FleetCorePort, "call">): () => Promise<
   });
 }
 
-function startOverlord(ctx: FleetContext, port: FleetCorePort, onError: (err: unknown) => void): FleetHandle {
-  const config = loadFleetConfig(ctx.configDir, "overlord");
+function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml, onError: (err: unknown) => void): FleetHandle {
+  const config = fleetConfigFromAux(auxToml, "overlord");
   const append = (events: LedgerAppendEventInput[]) => port.ledgerAppend(events);
   const taskStore = new TaskStore(dbPath(ctx.stateDir, "fleet.db"));
   const tasks = new FleetTasks({ store: taskStore, append });
@@ -450,8 +447,8 @@ export function workNoteSender<S extends { send(kind: string, payload: Record<st
   return { send: (kind, payload) => (machineWork.event(kind, payload), inner.send(kind, payload)) };
 }
 
-function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onError: (err: unknown) => void): FleetHandle {
-  const config = loadFleetConfig(ctx.configDir, role);
+function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, auxToml: AuxToml, onError: (err: unknown) => void): FleetHandle {
+  const config = fleetConfigFromAux(auxToml, role);
   const mr = ctx.missionRunner;
   const agents = mr ? mr.agents(ctx.agents ?? noAgents) : (ctx.agents ?? noAgents);
   // mission_id of each held task (task.assign carries it; task.claim/progress/result/blocked payloads do not).
@@ -508,7 +505,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
   const unwireChanges = wireChangesMinion({
     port,
     fleetmem,
-    config: loadChangesConfig(ctx.configDir),
+    config: auxToml.changes,
     onError,
     // Skill adopter: every minion installs a rolled-out skill into its agent's home skills dir (<agentHome>/skills,
     // where the SkillStore loads from): `[fleet] agent`, else the first local agent. Resolved on first adoption.
@@ -525,8 +522,8 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, onErr
     },
   });
   const unwireTrust = wireTrustMinion({ port, paneController: ctx.paneController, onError });
-  const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T183
-  const unwireUi = wireUiMinion({ port, agent: defaultAgent, onError, taskContext: workContextOf(port), ...(ctx.agents ? { chatTurn: async (r: { agent: string; prompt: string; session_id: string }) => (await ctx.agents!.runTurn({ agent: r.agent, text: r.prompt, session_id: r.session_id } as never)).text ?? "", chatCancel: async (r: { agent: string; session_id: string }) => ctx.agents!.cancelTurn(r.agent, r.session_id) } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}), panes: () => (ctx.paneController?.open && ctx.paneController.close ? (ctx.paneController as import("../../mission/src/openapp/minion.ts").OpenAppPanes) : null) }); // spec 015 T192 (T212 fills)
+  const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: auxToml.tail, onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T183
+  const unwireUi = wireUiMinion({ port, auxToml, agent: defaultAgent, onError, taskContext: workContextOf(port), ...(ctx.agents ? { chatTurn: async (r: { agent: string; prompt: string; session_id: string }) => (await ctx.agents!.runTurn({ agent: r.agent, text: r.prompt, session_id: r.session_id } as never)).text ?? "", chatCancel: async (r: { agent: string; session_id: string }) => ctx.agents!.cancelTurn(r.agent, r.session_id) } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}), panes: () => (ctx.paneController?.open && ctx.paneController.close ? (ctx.paneController as import("../../mission/src/openapp/minion.ts").OpenAppPanes) : null) }); // spec 015 T192 (T212 fills)
   // Every approval this minion's agents wait on (a terminal command, a pane action) is also sent to the overlord's chat.
   const unsubApprovalFwd = ctx.chatApprovals
     ? ctx.chatApprovals.subscribe((n) => {

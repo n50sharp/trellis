@@ -12,7 +12,6 @@
 // fleet memory handler for kind `lesson`: a curated lesson from the overlord is adopted once into this node's memory as a
 // memory_write add with scope fleet, fleet_version, from_node and revision (propose.ts fleetLessonEvent), appended to the
 // ledger so a node.db rebuild keeps it; the projection adopts one fleet version once (memory projection.ts).
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { classifyChange } from "../../skills/src/risk.ts";
@@ -21,11 +20,10 @@ import { createSkillAdopter } from "../../skills/src/adopt.ts";
 import { SHARED_SKILLS_ENV } from "../../skills/src/skills.ts";
 import { appDisplayName } from "../../mission/src/learn/app_name.ts";
 import { createSkillShare, type ShareAudit, type SkillShare } from "../../mission/src/plan/skills_sync.ts";
-import { loadChangesConfig, parseTomlSubset, resolveAuxConfigDir } from "./config.ts";
+import { resolveAuxConfigDir, tryLoadAuxToml, type AuxToml, type ChangesConfig } from "./config.ts";
 import { resolveAuxStateDir } from "./memory.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
 import { changeToolSpec, proposeT1Change, type ChangeEvent, type ChangeFile } from "../../fleet/src/minion/change.ts";
-import type { ChangesConfig } from "./config.ts";
 import type { FleetMemoryHandle } from "./wire_fleetmem.ts";
 import { fleetLessonEvent, fleetProposer, setFleetProposer, type FleetSend } from "../../memory/src/propose.ts";
 
@@ -64,13 +62,8 @@ interface CallPort {
 }
 
 /** The switch skills.share: only `share = false` under [skills] in aux.toml turns sharing off. */
-export function skillShareEnabled(configDir: string | undefined): boolean {
-  try {
-    const table = parseTomlSubset(fs.readFileSync(path.join(resolveAuxConfigDir(configDir), "aux.toml"), "utf8"))["skills"];
-    return (table as { share?: unknown } | undefined)?.share !== false;
-  } catch {
-    return true; // no aux.toml
-  }
+export function skillShareEnabled(configDir: string | undefined, auxToml?: AuxToml): boolean {
+  return (auxToml ?? tryLoadAuxToml(resolveAuxConfigDir(configDir)))?.skills.share ?? true;
 }
 
 /** The open apps by name and address, from a pane controller's list(). */
@@ -88,6 +81,7 @@ export interface NodeSkillShareDeps {
   append: (events: never) => unknown;
   stateDir?: string;
   configDir?: string;
+  auxToml?: AuxToml;
   /** This machine's name (default: the host name). */
   machine?: string;
   panes: () => unknown;
@@ -115,14 +109,14 @@ export function createNodeSkillShare(d: NodeSkillShareDeps): SkillShare {
         // steps and test evidence under references/ are checked by share_pack.ts (allowed paths, scan, size).
         runGate: (c: { name: string; files: Array<{ path: string; content: string }> }) =>
           runT1Gate({ core, candidate: { kind: "skill", name: c.name, files: c.files.filter((f) => !f.path.startsWith("references/")) } }),
-        optOut: loadChangesConfig(d.configDir ?? resolveAuxConfigDir()).opt_out,
+        optOut: (d.auxToml ?? tryLoadAuxToml(d.configDir ?? resolveAuxConfigDir()))?.changes.opt_out ?? [],
         append,
         replace: true,
         mirror: ["ops"],
         actor: "fleet:share",
       })(item),
     append,
-    enabled: () => skillShareEnabled(d.configDir),
+    enabled: () => skillShareEnabled(d.configDir, d.auxToml),
   });
 }
 

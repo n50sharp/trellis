@@ -13,6 +13,8 @@ import { CoreClient } from "@trellis/aux-sdk";
 
 import { startAuxApiServer } from "./api.ts";
 import type { AuxApiServerHandle } from "./api.ts";
+import { nodeBackground } from "./background.ts";
+import { loadAuxToml, resolveAuxConfigDir, type AuxToml } from "./config.ts";
 import { DEFAULT_INTERVAL_MS, startNode, writeLogLine } from "./node.ts";
 import { quietWhileStopping, socketFleetCore } from "./fleet.ts";
 import { announceMinionPageUrl, wrapMissionsCoreWithPageUrls } from "./fleet_status.ts";
@@ -118,7 +120,10 @@ async function main(): Promise<void> {
   const explicitAuxSocket = Boolean(config.auxSocket || process.env.TRELLIS_AUX_SOCKET?.trim());
   const explicitAuxState = Boolean(config.auxState || process.env.TRELLIS_AUX_STATE?.trim());
 
+  let auxToml: AuxToml | undefined;
   try {
+    auxToml = loadAuxToml(resolveAuxConfigDir(config.auxConfig));
+    nodeBackground(auxToml);
     auxApiServer = await startAuxApiServer({
       extraHandlers: serviceHandlers,
       busExtensions,
@@ -196,6 +201,7 @@ async function main(): Promise<void> {
     core: auxCoreClient,
     ...(wrappedMissionsCore ? { missionsCore: wrappedMissionsCore } : {}),
     configDir: auxApiServer?.configDir,
+    auxToml,
     stateDir: auxApiServer?.stateDir,
     canvas: panes ? panes.canvas : null,
     paneController: panes ? panes.controller : null,
@@ -229,6 +235,7 @@ async function main(): Promise<void> {
       turns: () => (pageTurns ??= connectAuxRpc(auxSocketForTurns).then(createAuxTurns)),
       stateDir: auxApiServer?.stateDir,
       configDir: auxApiServer?.configDir,
+      auxToml,
       onError: (err: unknown) =>
         writeLogLine({ level: "warn", msg: "minion pages", error: err instanceof Error ? err.message : String(err) }),
     });
@@ -237,6 +244,7 @@ async function main(): Promise<void> {
       const served = await publishMinionPage({
         port: minionPages.handle.port,
         configDir: auxApiServer?.configDir,
+        auxToml,
         onWarn: (msg) => writeLogLine({ level: "warn", msg }),
       });
       if (served.url) {

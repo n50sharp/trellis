@@ -20,7 +20,7 @@ import { openBrowserApp, type AttachApp } from "../../mission/src/openapp/browse
 import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "../../mission/src/web/version.ts";
 import { sendStaticFile } from "../../mission/src/web/static_send.ts";
-import { parseTomlSubset } from "./config.ts";
+import { tryLoadAuxToml, type AuxToml } from "./config.ts";
 import { nodeLearnHttp } from "./wire_learn.ts";
 import { nodeMemoryHttp } from "../../mission/src/memory/memory_http.ts";
 import { createTailnetIdentity } from "./tailnet.ts";
@@ -121,19 +121,9 @@ export interface MinionPagesConfig {
 }
 
 /** `[minion_pages] enabled, port` in aux.toml; default enabled on port 4480. */
-export function loadMinionPagesConfig(configDir: string | undefined): MinionPagesConfig {
-  const cfg: MinionPagesConfig = { enabled: true, port: DEFAULT_MINION_PAGES_PORT };
-  if (!configDir) return cfg;
-  let table: Record<string, unknown> | undefined;
-  try {
-    table = parseTomlSubset(fs.readFileSync(path.join(configDir, "aux.toml"), "utf8")).minion_pages as Record<string, unknown> | undefined;
-  } catch {
-    return cfg;
-  }
-  if (!table || typeof table !== "object") return cfg;
-  if (typeof table.enabled === "boolean") cfg.enabled = table.enabled;
-  if (typeof table.port === "number" && Number.isInteger(table.port) && table.port >= 0 && table.port <= 65535) cfg.port = table.port;
-  return cfg;
+export function loadMinionPagesConfig(configDir: string | undefined, auxToml?: AuxToml): MinionPagesConfig {
+  const mp = (auxToml ?? tryLoadAuxToml(configDir))?.minion_pages;
+  return mp ? { enabled: mp.enabled, port: mp.port } : { enabled: true, port: DEFAULT_MINION_PAGES_PORT };
 }
 
 /** One pane open on this machine, as the minion page lists it. */

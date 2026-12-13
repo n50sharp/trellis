@@ -46,7 +46,7 @@ import { minionCanvas } from "../../mission/src/canvasstate/minion.ts";
 import { emitPaneUse, paneUseOfProgress, setPaneUseMission } from "./pane_canvas.ts";
 import { writeLogLine } from "./node.ts";
 import { cleanupBusHandlers, createCleanupMinion, createCleanupRemote, createNodeCleanup, type NodeCleanup, type NodePane } from "../../mission/src/cleanup/index.ts";
-import { loadNotifyConfig, loadTailConfig, loadTrustConfig, parseTomlSubset } from "./config.ts";
+import { loadAuxToml, originOfHttpUrl, type AuxToml } from "./config.ts";
 import { wireChangesOverlord } from "./wire_changes_overlord.ts";
 import { endedMissionOf, wireTrustOverlord } from "./wire_trust_overlord.ts";
 import { onMissionEnded, onMissionMode } from "./wire_trust_minion.ts";
@@ -120,6 +120,7 @@ export function skipImported(kind: string): boolean {
 export interface MissionsContext {
   core: CoreClient | null;
   configDir?: string;
+  auxToml?: AuxToml;
   stateDir?: string;
   onError?: (err: unknown) => void;
   /** Structured log sink (defaults to writeLogLine on stderr). */
@@ -219,38 +220,18 @@ const HOT_MS = 30_000;
 const HOT_KINDS = new Set(["mission_created", "mission_state_change", "mission_rerun_requested"]);
 const READ_BATCH = 500;
 
-/** `http(s)://host[:port]` of a URL, or null. */
-function originOf(u: string): string | null {
-  try {
-    const url = new URL(u);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
-  } catch {
-    return null;
-  }
+/** Whether a mission may open `url`: any http(s) website (owner 2026-11-24: no approved-site list). */
+export function originAllowed(url: string): boolean {
+  return originOfHttpUrl(url) !== null;
 }
 
-/** Whether a mission may open `url`: any http(s) website (owner 2026-11-24: no approved-site list). `apps` is
- * kept as the mission's default app suggestions only. */
-export function originAllowed(_apps: readonly string[], url: string): boolean {
-  return originOf(url) !== null;
+function missionsConfigFromAux(aux: AuxToml, role: string): MissionsConfig {
+  return { mission: { enabled: aux.mission.enabled ?? role === "overlord", apps: aux.mission.apps } };
 }
 
 /** `[mission] enabled` (default true on the overlord) and `[mission] apps` (origins; default empty) from aux.toml. */
 export function loadMissionsConfig(configDir: string | undefined, role: string): MissionsConfig {
-  const cfg: MissionsConfig = { mission: { enabled: role === "overlord", apps: [] } };
-  if (!configDir) return cfg;
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(configDir, "aux.toml"), "utf8");
-  } catch {
-    return cfg;
-  }
-  const mission = parseTomlSubset(text).mission as Record<string, unknown> | undefined;
-  if (mission && typeof mission.enabled === "boolean") cfg.mission.enabled = mission.enabled;
-  if (mission && Array.isArray(mission.apps)) {
-    cfg.mission.apps = mission.apps.flatMap((a) => (typeof a === "string" ? (originOf(a) ?? []) : []));
-  }
-  return cfg;
+  return missionsConfigFromAux(loadAuxToml(configDir), role);
 }
 
 export async function startMissions(ctx: MissionsContext): Promise<MissionsHandle | void> {
@@ -264,8 +245,9 @@ export async function startMissions(ctx: MissionsContext): Promise<MissionsHandl
     onError(err);
     return;
   }
-  const config = loadMissionsConfig(ctx.configDir, role);
-  return role === "overlord" ? startOverlord(ctx, port, config, onError) : startMinion(ctx, port, role, config, onError);
+  const auxToml = ctx.auxToml ?? loadAuxToml(ctx.configDir);
+  const config = missionsConfigFromAux(auxToml, role);
+  return role === "overlord" ? startOverlord(ctx, port, config, auxToml, onError) : startMinion(ctx, port, role, config, onError);
 }
 
 function dbPath(stateDir: string | undefined, name: string): string {
@@ -418,7 +400,7 @@ function localMissionRunner(
     holdLearnForOwner: true,
     host: ctx.appHost ?? noHost,
     agent: ctx.missionAgent ?? noAgent,
-    allowOrigin: (origin) => originAllowed(config.mission.apps, origin),
+    allowOrigin: (origin) => originOfHttpUrl(origin) !== null,
     storeBlob: async (text) => {
       const r = await port.call<{ sha256?: string }>("blob.put", {
         content_type: "application/json",
@@ -727,7 +709,7 @@ function chatTask(
   };
 }
 
-function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
+function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: MissionsConfig, auxToml: AuxToml, onError: (err: unknown) => void): MissionsHandle {
   if (!config.mission.enabled) {
     return { role: "overlord", handlers: {}, poll: async () => {}, degradedTick: async () => {}, close: async () => {} };
   }
@@ -2291,7 +2273,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
 
   // Spec 011 wiring point.
   stepTabs.guard(web);
-  const unwireTrust = wireTrustOverlord({ port, append, router: web, missions, tasks, chat, config: loadTrustConfig(ctx.configDir), onError,
+  const unwireTrust = wireTrustOverlord({ port, append, router: web, missions, tasks, chat, config: auxToml.trust, onError,
     ...(ctx.configDir ? { skillsDirs: [path.join(ctx.configDir, "skills")] } : {}),
     memory: changes.memory as never,
     ...(ctx.runTurn ? { runTurn: (prompt: string) => ctx.runTurn!({ mission_id: "trust", prompt, attempt: 1 }).then((r) => r.text) } : {}),
@@ -2299,14 +2281,14 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   trustModes = unwireTrust.modes;
   void unwireTrust.sweepEnded().catch(onError); // D48: panes left by missions that ended before this start close too
   const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
-    config: loadTailConfig(ctx.configDir), onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
+    config: auxToml.tail, onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
   const unwireUi = wireUiOverlord({ ...(ctx.abilitiesTimeoutMs ? { skillsTimeoutMs: ctx.abilitiesTimeoutMs } : {}), port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
-    ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), ...(ctx.assistControl ? { control: ctx.assistControl } : {}), config: loadTailConfig(ctx.configDir), onError,
+    ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), ...(ctx.assistControl ? { control: ctx.assistControl } : {}), config: auxToml.tail, onError,
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
     ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}),
     missionFeed: (id) => (void chat.ensure(id).catch(onError), chat.list(id)) }); // spec 015 T211; R165: the mission's lines in Agent Chat
   uiAskSkills = unwireUi.askSkills;
-  const unwireNotify = wireNotify({ port, config: loadNotifyConfig(ctx.configDir), onError });
+  const unwireNotify = wireNotify({ port, config: auxToml.notify, onError });
   const unwireVoice = wireVoiceOverlord({ onError }); // R77: /mission/api/voice/{status,assets}; the socket upgrades in panes.ts
 
   // A machine's task of a mission runs, or a mission is blocked for an offline machine: the offline pass and the fast poll are needed.
