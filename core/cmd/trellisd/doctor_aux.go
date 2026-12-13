@@ -19,12 +19,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/tomlsub"
 )
 
 const (
@@ -274,7 +274,7 @@ func validateCoreConfigFile(path string) doctorConfigFile {
 		return res
 	}
 	res.Present = true
-	if _, err := parseTomlSubset(data, path); err != nil {
+	if _, err := tomlsub.Parse(data, path); err != nil {
 		res.OK = false
 		res.Error = err.Error()
 		return res
@@ -314,7 +314,7 @@ func formatCoreConfigErr(path string, data []byte, err error) string {
 func findSectionLine(data []byte, section string) int {
 	want := "[" + section + "]"
 	for i, raw := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(stripTomlInlineComment(raw)) == want {
+		if strings.TrimSpace(tomlsub.StripComment(raw)) == want {
 			return i + 1
 		}
 	}
@@ -334,13 +334,13 @@ func validateAuxConfigFile(path string) doctorConfigFile {
 		return res
 	}
 	res.Present = true
-	doc, err := parseTomlSubset(data, path)
+	doc, err := tomlsub.Parse(data, path)
 	if err != nil {
 		res.OK = false
 		res.Error = err.Error()
 		return res
 	}
-	if err := validateAuxConfigValues(doc, path); err != nil {
+	if err := validateAuxConfigValues(doc); err != nil {
 		res.OK = false
 		res.Error = err.Error()
 		return res
@@ -348,477 +348,44 @@ func validateAuxConfigFile(path string) doctorConfigFile {
 	return res
 }
 
-type tomlValue struct {
-	val  any
-	line int
-}
-
-type tomlDoc struct {
-	tables map[string]map[string]tomlValue
-}
-
-func parseTomlSubset(data []byte, path string) (*tomlDoc, error) {
-	doc := &tomlDoc{tables: map[string]map[string]tomlValue{"": {}}}
-	section := ""
-	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-
-	bad := func(line int, format string, args ...any) error {
-		return fmt.Errorf("%s line %d: %s", path, line, fmt.Sprintf(format, args...))
-	}
-
-	for idx := 0; idx < len(lines); idx++ {
-		lineNum := idx + 1
-		noComment := strings.TrimSpace(stripTomlInlineComment(lines[idx]))
-		if noComment == "" {
-			continue
-		}
-		if strings.HasPrefix(noComment, "[") {
-			if !strings.HasSuffix(noComment, "]") {
-				return nil, bad(lineNum, "unterminated table header")
-			}
-			sec, err := parseTomlTableHeader(noComment[1 : len(noComment)-1])
-			if err != nil {
-				return nil, bad(lineNum, "%v", err)
-			}
-			section = sec
-			if _, ok := doc.tables[section]; !ok {
-				doc.tables[section] = map[string]tomlValue{}
-			}
-			continue
-		}
-		eqIdx := findTomlAssignment(noComment)
-		if eqIdx <= 0 {
-			return nil, bad(lineNum, "expected key = value")
-		}
-		key, err := parseTomlKey(noComment[:eqIdx])
-		if err != nil {
-			return nil, bad(lineNum, "%v", err)
-		}
-		rawLine := lines[idx]
-		rawEq := strings.IndexByte(rawLine, '=')
-		if rawEq < 0 {
-			return nil, bad(lineNum, "expected key = value")
-		}
-		valPart := rawLine[rawEq+1:]
-		trimmedVal := strings.TrimLeft(valPart, " \t")
-
-		var parsed any
-		switch {
-		case strings.HasPrefix(trimmedVal, `"""`) || strings.HasPrefix(trimmedVal, `'''`):
-			delim := trimmedVal[:3]
-			acc := trimmedVal[3:]
-			acc = strings.TrimPrefix(acc, "\n")
-			closeIdx := strings.Index(acc, delim)
-			for closeIdx == -1 {
-				idx++
-				if idx >= len(lines) {
-					return nil, bad(lineNum, "unterminated multiline string for key %q", key)
-				}
-				if len(acc) > 0 {
-					acc += "\n" + lines[idx]
-				} else {
-					acc = lines[idx]
-				}
-				closeIdx = strings.Index(acc, delim)
-			}
-			after := strings.TrimSpace(stripTomlInlineComment(acc[closeIdx+3:]))
-			if after != "" {
-				return nil, bad(idx+1, "unexpected trailing content after multiline string")
-			}
-			parsed = acc[:closeIdx]
-		case strings.HasPrefix(trimmedVal, "["):
-			acc := trimmedVal
-			for !isTomlArrayBalanced(acc) {
-				idx++
-				if idx >= len(lines) {
-					return nil, bad(lineNum, "unterminated array for key %q", key)
-				}
-				acc += "\n" + lines[idx]
-			}
-			arr, err := parseTomlStringArray(acc)
-			if err != nil {
-				return nil, bad(lineNum, "%v", err)
-			}
-			parsed = arr
-		default:
-			v, err := parseTomlScalar(stripTomlInlineComment(valPart))
-			if err != nil {
-				return nil, bad(lineNum, "%v", err)
-			}
-			parsed = v
-		}
-		doc.tables[section][key] = tomlValue{val: parsed, line: lineNum}
-	}
-	return doc, nil
-}
-
-func validateAuxConfigValues(doc *tomlDoc, path string) error {
-	bad := func(line int, msg string) error {
-		return fmt.Errorf("%s line %d: %s", path, line, msg)
-	}
-	if mem, ok := doc.tables["memory"]; ok {
-		if emb, exists := mem["embedder"]; exists {
-			s, ok := emb.val.(string)
-			if !ok || (s != "minilm" && s != "hash" && s != "off") {
-				return bad(emb.line, fmt.Sprintf("memory.embedder must be \"minilm\", \"hash\" or \"off\", got %v", emb.val))
-			}
+func validateAuxConfigValues(doc *tomlsub.Doc) error {
+	if emb, ok := doc.Table("memory").Get("embedder"); ok {
+		if s, _ := emb.Str(); s != "minilm" && s != "hash" && s != "off" {
+			return doc.Errorf(emb.Line, "memory.embedder must be \"minilm\", \"hash\" or \"off\", got %v", emb.Value)
 		}
 	}
 	for _, lane := range []string{"compaction", "curation", "search"} {
-		tbl, ok := doc.tables["lanes."+lane]
-		if !ok {
-			continue
-		}
-		if m, exists := tbl["model"]; exists {
-			if _, ok := m.val.(string); !ok {
-				return bad(m.line, fmt.Sprintf("lanes.%s.model must be a string", lane))
+		tbl := doc.Table("lanes." + lane)
+		if m, ok := tbl.Get("model"); ok {
+			if _, err := m.Str(); err != nil {
+				return doc.Errorf(m.Line, "lanes.%s.model must be a string", lane)
 			}
 		}
-		if fb, exists := tbl["fallback"]; exists {
-			if _, ok := fb.val.([]string); !ok {
-				return bad(fb.line, fmt.Sprintf("lanes.%s.fallback must be an array of strings", lane))
+		if fb, ok := tbl.Get("fallback"); ok {
+			if _, err := fb.Strings(); err != nil {
+				return doc.Errorf(fb.Line, "lanes.%s.fallback must be an array of strings", lane)
 			}
 		}
 	}
-	if bg, ok := doc.tables["background"]; ok {
-		for _, k := range []string{"settle_s", "cpu_pct"} {
-			if v, exists := bg[k]; exists {
-				n, ok := v.val.(float64)
-				if !ok || n < 0 {
-					return bad(v.line, fmt.Sprintf("background.%s must be a non-negative number", k))
-				}
+	for _, k := range []string{"settle_s", "cpu_pct"} {
+		if v, ok := doc.Table("background").Get(k); ok {
+			if n, ok := v.Value.(float64); !ok || n < 0 {
+				return doc.Errorf(v.Line, "background.%s must be a non-negative number", k)
 			}
 		}
 	}
-	if mp, ok := doc.tables["minion_pages"]; ok {
-		if v, exists := mp["enabled"]; exists {
-			if _, ok := v.val.(bool); !ok {
-				return bad(v.line, "minion_pages.enabled must be a boolean")
-			}
+	pages := doc.Table("minion_pages")
+	if v, ok := pages.Get("enabled"); ok {
+		if _, err := v.Bool(); err != nil {
+			return doc.Errorf(v.Line, "minion_pages.enabled must be a boolean")
 		}
-		if v, exists := mp["port"]; exists {
-			n, ok := v.val.(float64)
-			if !ok || n < 0 || n > 65535 || n != float64(int(n)) {
-				return bad(v.line, "minion_pages.port must be an integer between 0 and 65535")
-			}
+	}
+	if v, ok := pages.Get("port"); ok {
+		if n, err := v.Int(); err != nil || n < 0 || n > 65535 {
+			return doc.Errorf(v.Line, "minion_pages.port must be an integer between 0 and 65535")
 		}
 	}
 	return nil
-}
-
-func stripTomlInlineComment(raw string) string {
-	inBasic, inLiteral, escaped := false, false, false
-	for i := 0; i < len(raw); i++ {
-		ch := raw[i]
-		if inBasic {
-			if escaped {
-				escaped = false
-			} else if ch == '\\' {
-				escaped = true
-			} else if ch == '"' {
-				inBasic = false
-			}
-			continue
-		}
-		if inLiteral {
-			if ch == '\'' {
-				inLiteral = false
-			}
-			continue
-		}
-		switch ch {
-		case '"':
-			inBasic = true
-		case '\'':
-			inLiteral = true
-		case '#':
-			return raw[:i]
-		}
-	}
-	return raw
-}
-
-func parseTomlTableHeader(body string) (string, error) {
-	s := strings.TrimSpace(body)
-	if s == "" {
-		return "", errors.New("empty TOML table header")
-	}
-	var parts []string
-	i := 0
-	for i < len(s) {
-		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
-			i++
-		}
-		if i >= len(s) {
-			break
-		}
-		switch s[i] {
-		case '"':
-			end := findClosingBasicQuote(s, i+1)
-			if end < 0 {
-				return "", errors.New("unterminated quoted table key")
-			}
-			unq, err := strconv.Unquote(s[i : end+1])
-			if err != nil {
-				return "", err
-			}
-			parts = append(parts, unq)
-			i = end + 1
-		case '\'':
-			end := strings.IndexByte(s[i+1:], '\'')
-			if end < 0 {
-				return "", errors.New("unterminated literal table key")
-			}
-			parts = append(parts, s[i+1:i+1+end])
-			i += end + 2
-		default:
-			start := i
-			for i < len(s) && isTomlBareKeyChar(s[i]) {
-				i++
-			}
-			if i == start {
-				return "", fmt.Errorf("unexpected character %q in table header", s[i])
-			}
-			parts = append(parts, s[start:i])
-		}
-		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
-			i++
-		}
-		if i < len(s) {
-			if s[i] != '.' {
-				return "", fmt.Errorf("expected '.' in table header near %q", s[i:])
-			}
-			i++
-			if i >= len(s) {
-				return "", errors.New("trailing '.' in table header")
-			}
-		}
-	}
-	return strings.Join(parts, "."), nil
-}
-
-func findTomlAssignment(line string) int {
-	if line == "" {
-		return -1
-	}
-	if line[0] == '"' {
-		end := findClosingBasicQuote(line, 1)
-		if end < 0 {
-			return -1
-		}
-		rest := strings.TrimLeft(line[end+1:], " \t")
-		if !strings.HasPrefix(rest, "=") {
-			return -1
-		}
-		return strings.IndexByte(line[end+1:], '=') + end + 1
-	}
-	if line[0] == '\'' {
-		end := strings.IndexByte(line[1:], '\'')
-		if end < 0 {
-			return -1
-		}
-		end += 1
-		rest := strings.TrimLeft(line[end+1:], " \t")
-		if !strings.HasPrefix(rest, "=") {
-			return -1
-		}
-		return strings.IndexByte(line[end+1:], '=') + end + 1
-	}
-	return strings.IndexByte(line, '=')
-}
-
-func parseTomlKey(raw string) (string, error) {
-	k := strings.TrimSpace(raw)
-	if len(k) >= 2 && k[0] == '"' && k[len(k)-1] == '"' {
-		return strconv.Unquote(k)
-	}
-	if len(k) >= 2 && k[0] == '\'' && k[len(k)-1] == '\'' {
-		return k[1 : len(k)-1], nil
-	}
-	if k == "" {
-		return "", errors.New("empty TOML key")
-	}
-	for i := 0; i < len(k); i++ {
-		if !isTomlBareKeyChar(k[i]) {
-			return "", fmt.Errorf("invalid TOML key %q", k)
-		}
-	}
-	return k, nil
-}
-
-func isTomlBareKeyChar(ch byte) bool {
-	return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'
-}
-
-func findClosingBasicQuote(s string, start int) int {
-	esc := false
-	for i := start; i < len(s); i++ {
-		if esc {
-			esc = false
-			continue
-		}
-		if s[i] == '\\' {
-			esc = true
-			continue
-		}
-		if s[i] == '"' {
-			return i
-		}
-	}
-	return -1
-}
-
-func isTomlArrayBalanced(text string) bool {
-	depth, inBasic, inLiteral, esc := 0, false, false, false
-	for i := 0; i < len(text); i++ {
-		ch := text[i]
-		if inBasic {
-			if esc {
-				esc = false
-			} else if ch == '\\' {
-				esc = true
-			} else if ch == '"' {
-				inBasic = false
-			}
-			continue
-		}
-		if inLiteral {
-			if ch == '\'' {
-				inLiteral = false
-			}
-			continue
-		}
-		switch ch {
-		case '"':
-			inBasic = true
-		case '\'':
-			inLiteral = true
-		case '#':
-			nl := strings.IndexByte(text[i:], '\n')
-			if nl < 0 {
-				return false
-			}
-			i += nl
-		case '[':
-			depth++
-		case ']':
-			depth--
-			if depth == 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func parseTomlStringArray(raw string) ([]string, error) {
-	items := []string{}
-	i := 1
-	for i < len(raw) {
-		for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n') {
-			i++
-		}
-		if i < len(raw) && raw[i] == '#' {
-			nl := strings.IndexByte(raw[i:], '\n')
-			if nl < 0 {
-				break
-			}
-			i += nl + 1
-			continue
-		}
-		if i >= len(raw) {
-			return nil, errors.New("unterminated TOML array")
-		}
-		if raw[i] == ']' {
-			if trailing := strings.TrimSpace(stripTomlInlineComment(raw[i+1:])); trailing != "" {
-				return nil, fmt.Errorf("unexpected trailing tokens after array: %s", trailing)
-			}
-			return items, nil
-		}
-		var elem string
-		switch raw[i] {
-		case '"':
-			end := findClosingBasicQuote(raw, i+1)
-			if end < 0 {
-				return nil, errors.New("unterminated string in TOML array")
-			}
-			unq, err := strconv.Unquote(raw[i : end+1])
-			if err != nil {
-				return nil, err
-			}
-			elem = unq
-			i = end + 1
-		case '\'':
-			end := strings.IndexByte(raw[i+1:], '\'')
-			if end < 0 {
-				return nil, errors.New("unterminated literal string in TOML array")
-			}
-			elem = raw[i+1 : i+1+end]
-			i += end + 2
-		default:
-			return nil, fmt.Errorf("expected string element in TOML array near %q", raw[i:])
-		}
-		items = append(items, elem)
-		for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n') {
-			i++
-		}
-		if i < len(raw) && raw[i] == '#' {
-			nl := strings.IndexByte(raw[i:], '\n')
-			if nl < 0 {
-				return nil, errors.New("unterminated TOML array")
-			}
-			i += nl + 1
-			for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n') {
-				i++
-			}
-		}
-		if i < len(raw) && raw[i] == ',' {
-			i++
-			continue
-		}
-		if i < len(raw) && raw[i] == ']' {
-			continue
-		}
-		return nil, fmt.Errorf("expected ',' or ']' in TOML array near %q", raw[i:])
-	}
-	return nil, errors.New("unterminated TOML array")
-}
-
-func parseTomlScalar(raw string) (any, error) {
-	v := strings.TrimSpace(raw)
-	if v == "true" {
-		return true, nil
-	}
-	if v == "false" {
-		return false, nil
-	}
-	if strings.HasPrefix(v, `"`) {
-		end := findClosingBasicQuote(v, 1)
-		if end < 0 {
-			return nil, errors.New("unterminated basic string")
-		}
-		if rest := strings.TrimSpace(v[end+1:]); rest != "" {
-			return nil, fmt.Errorf("unexpected trailing content after string: %s", rest)
-		}
-		return strconv.Unquote(v[:end+1])
-	}
-	if strings.HasPrefix(v, `'`) {
-		end := strings.IndexByte(v[1:], '\'')
-		if end < 0 {
-			return nil, errors.New("unterminated literal string")
-		}
-		if rest := strings.TrimSpace(v[end+2:]); rest != "" {
-			return nil, fmt.Errorf("unexpected trailing content after literal string: %s", rest)
-		}
-		return v[1 : end+1], nil
-	}
-	clean := strings.ReplaceAll(v, "_", "")
-	if clean != "" {
-		if f, err := strconv.ParseFloat(clean, 64); err == nil && f == f {
-			return f, nil
-		}
-	}
-	return nil, fmt.Errorf("unsupported TOML value %q", v)
 }
 
 func probeAuxService(ctx context.Context, endpoint, goos string, timeout time.Duration) (*doctorAuxReport, []doctorCheck) {

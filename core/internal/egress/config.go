@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/tomlsub"
 )
 
 // DefaultTimeoutS is the per-request timeout when a profile sets no timeout_s.
@@ -85,83 +86,34 @@ var poolLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,15}$`)
 
 var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// Parse parses the TOML subset of egress.toml (same subset style as sandbox.toml): [profile.<name>]
-// tables with string, integer and single-line string-array values, and # comments.
+// Parse parses egress.toml: [profile.<name>] tables with string, whole number, boolean and string
+// array values (the tomlsub subset).
 func Parse(data []byte) (map[string]*Profile, error) {
-	out := map[string]*Profile{}
-	var cur *Profile
-	bad := func(n int, f string, a ...any) error {
-		return errs.New(errs.EBadRequest, fmt.Sprintf("egress.toml line %d: ", n)+fmt.Sprintf(f, a...))
+	doc, err := tomlsub.Parse(data, "egress.toml")
+	if err != nil {
+		return nil, errs.New(errs.EBadRequest, err.Error())
 	}
-	for i, raw := range strings.Split(string(data), "\n") {
-		n := i + 1
-		line := strings.TrimSpace(stripComment(raw))
-		if line == "" {
-			continue
+	bad := func(n int, f string, a ...any) error {
+		return errs.New(errs.EBadRequest, doc.Errorf(n, f, a...).Error())
+	}
+	if root := doc.Tables[0].Entries; len(root) > 0 {
+		return nil, bad(root[0].Line, "key outside a [profile.<name>] table")
+	}
+	out := map[string]*Profile{}
+	for _, t := range doc.Tables[1:] {
+		name, ok := strings.CutPrefix(t.Name, "profile.")
+		if !ok || !profileName.MatchString(name) {
+			return nil, bad(t.Line, "unsupported table [%s] (want [profile.<name>])", t.Name)
 		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			sec := strings.TrimSpace(line[1 : len(line)-1])
-			name, ok := strings.CutPrefix(sec, "profile.")
-			if !ok || !profileName.MatchString(name) {
-				return nil, bad(n, "unsupported table [%s] (want [profile.<name>])", sec)
-			}
-			if out[name] != nil {
-				return nil, bad(n, "duplicate profile %q", name)
-			}
-			cur = &Profile{Name: name, TimeoutS: DefaultTimeoutS}
-			out[name] = cur
-			continue
+		if out[name] != nil {
+			return nil, bad(t.Line, "duplicate profile %q", name)
 		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			return nil, bad(n, "expected key = value")
-		}
-		if cur == nil {
-			return nil, bad(n, "key outside a [profile.<name>] table")
-		}
-		key, val = strings.TrimSpace(key), strings.TrimSpace(val)
-		var err error
-		switch key {
-		case "base_url":
-			var s string
-			if s, err = unquote(val); err == nil {
-				cur.BaseURL, err = url.Parse(s)
-				if err == nil && ((cur.BaseURL.Scheme != "https" && cur.BaseURL.Scheme != "http") ||
-					cur.BaseURL.Host == "" || cur.BaseURL.User != nil || cur.BaseURL.RawQuery != "" || cur.BaseURL.Fragment != "") {
-					err = fmt.Errorf("base_url %q must be http(s)://host[:port][/path]", s)
-				}
+		cur := &Profile{Name: name, TimeoutS: DefaultTimeoutS}
+		out[name] = cur
+		for _, e := range t.Entries {
+			if err := cur.set(e); err != nil {
+				return nil, bad(e.Line, "%v", err)
 			}
-		case "secret":
-			cur.Secret, err = unquote(val)
-		case "header":
-			cur.Header, err = unquote(val)
-		case "scheme":
-			cur.Scheme, err = unquote(val)
-		case "timeout_s":
-			cur.TimeoutS, err = strconv.Atoi(val)
-			if err == nil && (cur.TimeoutS < 1 || cur.TimeoutS > 86400) {
-				err = fmt.Errorf("timeout_s %d out of range 1..86400", cur.TimeoutS)
-			}
-		case "agents":
-			cur.Agents, err = parseStringArray(val)
-		case "model":
-			cur.Model, err = strconv.ParseBool(val)
-		case "provider":
-			cur.Provider, err = unquote(val)
-		case "pool":
-			if cur.Pool, err = parseStringArray(val); err == nil {
-				for _, l := range cur.Pool {
-					if !poolLabel.MatchString(l) {
-						err = fmt.Errorf("pool label %q must match %s", l, poolLabel)
-						break
-					}
-				}
-			}
-		default:
-			err = fmt.Errorf("unknown key %q", key)
-		}
-		if err != nil {
-			return nil, bad(n, "%v", err)
 		}
 	}
 	for name, p := range out {
@@ -178,49 +130,49 @@ func Parse(data []byte) (map[string]*Profile, error) {
 	return out, nil
 }
 
-func parseStringArray(s string) ([]string, error) {
-	if len(s) < 2 || s[0] != '[' || s[len(s)-1] != ']' {
-		return nil, fmt.Errorf("expected [\"...\", ...], got %q", s)
-	}
-	out := []string{}
-	for _, part := range strings.Split(s[1:len(s)-1], ",") {
-		if part = strings.TrimSpace(part); part == "" {
-			continue
+// set applies one line of a [profile.<name>] table.
+func (cur *Profile) set(e tomlsub.Entry) error {
+	var err error
+	switch e.Key {
+	case "base_url":
+		var s string
+		if s, err = e.Str(); err == nil {
+			cur.BaseURL, err = url.Parse(s)
+			if err == nil && ((cur.BaseURL.Scheme != "https" && cur.BaseURL.Scheme != "http") ||
+				cur.BaseURL.Host == "" || cur.BaseURL.User != nil || cur.BaseURL.RawQuery != "" || cur.BaseURL.Fragment != "") {
+				err = fmt.Errorf("base_url %q must be http(s)://host[:port][/path]", s)
+			}
 		}
-		v, err := unquote(part)
-		if err != nil {
-			return nil, err
+	case "secret":
+		cur.Secret, err = e.Str()
+	case "header":
+		cur.Header, err = e.Str()
+	case "scheme":
+		cur.Scheme, err = e.Str()
+	case "timeout_s":
+		cur.TimeoutS, err = e.Int()
+		if err == nil && (cur.TimeoutS < 1 || cur.TimeoutS > 86400) {
+			err = fmt.Errorf("timeout_s %d out of range 1..86400", cur.TimeoutS)
 		}
-		out = append(out, v)
-	}
-	return out, nil
-}
-
-func stripComment(s string) string {
-	var q byte
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case q != 0 && c == '\\' && q == '"':
-			i++
-		case q != 0 && c == q:
-			q = 0
-		case q == 0 && (c == '"' || c == '\''):
-			q = c
-		case q == 0 && c == '#':
-			return s[:i]
+	case "agents":
+		cur.Agents, err = e.Strings()
+	case "model":
+		cur.Model, err = e.Bool()
+	case "provider":
+		cur.Provider, err = e.Str()
+	case "pool":
+		if cur.Pool, err = e.Strings(); err == nil {
+			for _, l := range cur.Pool {
+				if !poolLabel.MatchString(l) {
+					err = fmt.Errorf("pool label %q must match %s", l, poolLabel)
+					break
+				}
+			}
 		}
+	default:
+		err = fmt.Errorf("unknown key %q", e.Key)
 	}
-	return s
-}
-
-func unquote(s string) (string, error) {
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		return strconv.Unquote(s)
-	}
-	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
-		return s[1 : len(s)-1], nil
-	}
-	return "", fmt.Errorf("expected quoted string, got %q", s)
+	return err
 }
 
 // UpsertProfile writes or replaces the [profile.<p.Name>] section of the file at path atomically (temp

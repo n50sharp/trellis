@@ -10,10 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/tomlsub"
 )
 
 // Mode selects the Linux sandbox mechanism (docs/spec/05-design.md section 8, sandbox.toml).
@@ -58,55 +58,45 @@ func DefaultConfig() Config {
 	}
 }
 
-// ParseConfig parses the subset of TOML used by sandbox.toml.
+// ParseConfig parses sandbox.toml (the tomlsub subset). Unknown keys are ignored.
 func ParseConfig(data []byte) (Config, error) {
 	cfg := DefaultConfig()
-	section := ""
-	lines := strings.Split(string(data), "\n")
-	for i, raw := range lines {
-		line := stripTOMLComment(raw)
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		eq := strings.IndexByte(line, '=')
-		if eq < 0 {
-			return Config{}, errs.New(errs.EBadRequest, fmt.Sprintf("sandbox.toml line %d: expected key = value", i+1))
-		}
-		key := strings.TrimSpace(line[:eq])
-		val := strings.TrimSpace(line[eq+1:])
-		if section != "" {
-			key = section + "." + key
-		}
-		switch key {
-		case "schema_version":
-			n, err := strconv.Atoi(val)
-			if err != nil || n != 1 {
-				return Config{}, errs.New(errs.EBadRequest, fmt.Sprintf("sandbox.toml line %d: invalid schema_version %q", i+1, val))
+	doc, err := tomlsub.Parse(data, "sandbox.toml")
+	if err != nil {
+		return Config{}, errs.New(errs.EBadRequest, err.Error())
+	}
+	for _, t := range doc.Tables {
+		for _, e := range t.Entries {
+			key := e.Key
+			if t.Name != "" {
+				key = t.Name + "." + key
 			}
-			cfg.SchemaVersion = n
-		case "linux.mode":
-			s, err := unquoteTOMLString(val)
+			var err error
+			switch key {
+			case "schema_version":
+				if n, nerr := e.Int(); nerr != nil || n != 1 {
+					err = fmt.Errorf("invalid schema_version %q", fmt.Sprint(e.Value))
+				}
+			case "linux.mode":
+				var s string
+				if s, err = e.Str(); err == nil {
+					switch m := Mode(s); m {
+					case ModeAuto, ModeBwrap, ModeLandlock:
+						cfg.Linux.Mode = m
+					default:
+						err = fmt.Errorf("unsupported linux.mode %q", s)
+					}
+				}
+			case "linux.loopback_port_base":
+				n, nerr := e.Int()
+				if nerr != nil || n < 1024 || n > 60000 {
+					err = fmt.Errorf("invalid loopback_port_base %q", fmt.Sprint(e.Value))
+				}
+				cfg.Linux.LoopbackPortBase = n
+			}
 			if err != nil {
-				return Config{}, errs.New(errs.EBadRequest, fmt.Sprintf("sandbox.toml line %d: %v", i+1, err))
+				return Config{}, errs.New(errs.EBadRequest, doc.Errorf(e.Line, "%v", err).Error())
 			}
-			m := Mode(s)
-			switch m {
-			case ModeAuto, ModeBwrap, ModeLandlock:
-				cfg.Linux.Mode = m
-			default:
-				return Config{}, errs.New(errs.EBadRequest, fmt.Sprintf("sandbox.toml line %d: unsupported linux.mode %q", i+1, s))
-			}
-		case "linux.loopback_port_base":
-			n, err := strconv.Atoi(val)
-			if err != nil || n < 1024 || n > 60000 {
-				return Config{}, errs.New(errs.EBadRequest, fmt.Sprintf("sandbox.toml line %d: invalid loopback_port_base %q", i+1, val))
-			}
-			cfg.Linux.LoopbackPortBase = n
 		}
 	}
 	return cfg, nil
@@ -126,43 +116,6 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, fmt.Errorf("read sandbox config %q: %w", path, err)
 	}
 	return ParseConfig(data)
-}
-
-func stripTOMLComment(s string) string {
-	inQuote := false
-	var quoteChar byte
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if inQuote {
-			if c == '\\' && i+1 < len(s) {
-				i++
-				continue
-			}
-			if c == quoteChar {
-				inQuote = false
-			}
-			continue
-		}
-		if c == '"' || c == '\'' {
-			inQuote = true
-			quoteChar = c
-			continue
-		}
-		if c == '#' {
-			return s[:i]
-		}
-	}
-	return s
-}
-
-func unquoteTOMLString(s string) (string, error) {
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		return strconv.Unquote(s)
-	}
-	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
-		return s[1 : len(s)-1], nil
-	}
-	return "", fmt.Errorf("expected quoted string, got %q", s)
 }
 
 // View defines the filesystem paths exposed to a sandboxed agent process.
