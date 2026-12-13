@@ -87,8 +87,6 @@ func refusedIP(addr netip.Addr, open bool) bool {
 	return false
 }
 
-func isRefusedIP(addr netip.Addr) bool { return refusedIP(addr, false) }
-
 func isRefusedHostname(h string, open bool) bool {
 	names := []string{"metadata.google.internal", "metadata.goog", "instance-data"}
 	if !open {

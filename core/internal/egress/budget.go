@@ -89,23 +89,3 @@ func (h *Handler) pickCredential(p *Profile) (string, time.Duration) {
 	}
 	return name, 0
 }
-
-// credentialRateLimited puts the credential in cooldown after the provider answered 429.
-func (h *Handler) credentialRateLimited(ctx context.Context, agentID string, isAgent bool, lane string, p *Profile, credential, retryAfter string) {
-	if len(p.Pool) == 0 && h.Pool == nil {
-		return
-	}
-	agent := ""
-	if isAgent {
-		agent = agentID
-	}
-	pool := h.pool()
-	now := time.Now()
-	if pool.Now != nil {
-		now = pool.Now()
-	}
-	if _, err := pool.RateLimited(ctx, agent, lane, p.ProviderKey(), credential, p.Credentials(),
-		budget.ParseRetryAfter(retryAfter, now), "provider answered 429"); err != nil {
-		h.record("egress: " + err.Error())
-	}
-}

@@ -117,10 +117,6 @@ func serveHelper(ctx context.Context, in io.Reader, out io.Writer, build func(*T
 	return 0
 }
 
-func helperRun(ctx context.Context, in io.Reader) HelperResponse {
-	return helperRunWith(ctx, in, newPlatformRunner)
-}
-
 func helperRunWith(ctx context.Context, in io.Reader, build func(*TrustStore, string, []string, *UsedGrants) Runner) HelperResponse {
 	fail := func(err error) HelperResponse {
 		return HelperResponse{Transcript: Transcript{ExitCode: -1}, Error: asErr(err)}

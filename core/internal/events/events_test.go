@@ -206,9 +206,9 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindSkillHoldLifted,
 	}
 
-	goKinds := AllKinds()
+	goKinds := append([]string(nil), orderedKinds...)
 	if m, e := diffKindSets(goKinds, exportedConsts); len(m) > 0 || len(e) > 0 {
-		t.Fatalf("AllKinds() vs exported constants mismatch: missing=%v extra=%v", m, e)
+		t.Fatalf("orderedKinds vs exported constants mismatch: missing=%v extra=%v", m, e)
 	}
 
 	jsonKinds := make([]string, 0, len(parsed.Kinds))
@@ -246,13 +246,13 @@ func TestEventsSchemaConformance(t *testing.T) {
 		if m, e := diffKindSets(PayloadFields(k), jsonProps); len(m) > 0 || len(e) > 0 {
 			t.Errorf("kind %q PayloadFields() vs schema properties mismatch: missing=%v extra=%v", k, m, e)
 		}
-		if !IsValidKind(k) {
-			t.Errorf("IsValidKind(%q) = false, want true", k)
+		if !Valid(k) {
+			t.Errorf("Valid(%q) = false, want true", k)
 		}
 	}
 
-	if IsValidKind("nonexistent_kind") {
-		t.Error("IsValidKind(\"nonexistent_kind\") = true, want false")
+	if Valid("nonexistent_kind") {
+		t.Error("Valid(\"nonexistent_kind\") = true, want false")
 	}
 
 	// Verify two-way diff detects divergence in either direction.
@@ -312,13 +312,13 @@ func TestFastDecisionKind(t *testing.T) {
 		t.Fatalf("KindFastDecision = %q", KindFastDecision)
 	}
 	found := false
-	for _, k := range AllKinds() {
+	for _, k := range orderedKinds {
 		if k == KindFastDecision {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("fast_decision missing from AllKinds()")
+		t.Fatal("fast_decision missing from orderedKinds")
 	}
 	want := []string{"use", "decided", "confidence", "margin", "floor", "jev_model", "latency_ms", "input_tokens",
 		"cost_usd", "outcome", "fallback_reason", "state_sha256", "mission_id", "task_id", "job_id", "agree"}
@@ -343,17 +343,17 @@ func TestTurnOutcomeKind(t *testing.T) {
 	if TurnOutcome != KindTurnOutcome {
 		t.Fatalf("TurnOutcome alias = %q", TurnOutcome)
 	}
-	if !IsValidKind(KindTurnOutcome) {
+	if !Valid(KindTurnOutcome) {
 		t.Fatal("turn_outcome is not a valid kind")
 	}
 	found := false
-	for _, k := range AllKinds() {
+	for _, k := range orderedKinds {
 		if k == KindTurnOutcome {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("turn_outcome missing from AllKinds()")
+		t.Fatal("turn_outcome missing from orderedKinds")
 	}
 	want := []string{"turn_id", "session_id", "agent_id", "mission_id", "task_id", "goal", "result", "steps", "tools_failed",
 		"tokens_in", "tokens_out", "cache_read", "cache_write", "cost_usd", "cache_hit", "recall_ids", "skills_used",
@@ -377,17 +377,17 @@ func TestBgJobKinds(t *testing.T) {
 		t.Fatalf("bg kinds: %q %q", KindBgJob, KindBgJobRun)
 	}
 	for _, k := range []string{KindBgJob, KindBgJobRun} {
-		if !IsValidKind(k) {
+		if !Valid(k) {
 			t.Fatalf("%s is not a valid kind", k)
 		}
 		found := false
-		for _, a := range AllKinds() {
+		for _, a := range orderedKinds {
 			if a == k {
 				found = true
 			}
 		}
 		if !found {
-			t.Fatalf("%s missing from AllKinds()", k)
+			t.Fatalf("%s missing from orderedKinds", k)
 		}
 	}
 	cases := map[string][]string{
@@ -426,15 +426,15 @@ func TestSkillHealthKinds(t *testing.T) {
 		KindSkillHoldLifted:   {"skill", "fp", "reason", "by"},
 	}
 	for kind, want := range cases {
-		if !IsValidKind(kind) {
+		if !Valid(kind) {
 			t.Fatalf("%s is not a valid kind", kind)
 		}
 		found := false
-		for _, a := range AllKinds() {
+		for _, a := range orderedKinds {
 			found = found || a == kind
 		}
 		if !found {
-			t.Fatalf("%s missing from AllKinds()", kind)
+			t.Fatalf("%s missing from orderedKinds", kind)
 		}
 		got := PayloadFields(kind)
 		if m, e := diffKindSets(got, want); len(m) > 0 || len(e) > 0 {
@@ -447,7 +447,7 @@ func TestSkillHealthKinds(t *testing.T) {
 			}
 		}
 	}
-	if IsValidKind("learn_replayed") {
+	if Valid("learn_replayed") {
 		t.Fatal("learn_replayed was never registered; C12 replaces it with skill_run")
 	}
 

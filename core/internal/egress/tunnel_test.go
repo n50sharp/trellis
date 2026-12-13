@@ -2,7 +2,6 @@ package egress_test
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -408,10 +407,7 @@ permit (principal is Agent, action == Action::"net.request", resource is Resourc
 		URL   string `json:"url"`
 	}(nil), doc.Cases["metadata"]...), doc.Cases["unreadable"]...) {
 		t.Run("guard/"+c.Label, func(t *testing.T) {
-			if _, _, err := egress.CheckTunnelURL(c.URL); err == nil {
-				t.Fatalf("CheckTunnelURL(%q) succeeded, want refusal", c.URL)
-			}
-			// Also test over the wire with permitAll policy.
+			// Test over the wire with permitAll policy.
 			status, _, body := rawProxyReq(t, hPerm.tun.Addr(), "GET "+c.URL+" HTTP/1.1", authHdr)
 			if status != http.StatusForbidden && status != http.StatusBadRequest {
 				t.Fatalf("wire GET %q: status=%d body=%s, want 403 or 400", c.URL, status, body)
@@ -420,9 +416,6 @@ permit (principal is Agent, action == Action::"net.request", resource is Resourc
 	}
 	for _, mh := range doc.MetadataHosts {
 		t.Run("meta_host/"+mh, func(t *testing.T) {
-			if _, _, err := egress.CheckTunnelURL("http://" + mh + "/"); err == nil {
-				t.Fatalf("CheckTunnelURL(%q) succeeded, want refusal", mh)
-			}
 			status, _, _ := rawProxyReq(t, hPerm.tun.Addr(), "CONNECT "+mh+":80 HTTP/1.1", authHdr)
 			if status != http.StatusForbidden {
 				t.Fatalf("CONNECT %q: status=%d, want 403", mh, status)
@@ -446,12 +439,6 @@ permit (principal is Agent, action == Action::"net.request", resource is Resourc
 		}
 	}
 
-	// Per trellis_note: not_metadata non-loopback hosts must not trigger the metadata guard itself.
-	for _, allowedCheck := range []string{"http://10.0.0.5/", "https://example.com/169.254.169.254", "http://example.com.123x/"} {
-		if _, _, err := egress.CheckTunnelURL(allowedCheck); err != nil {
-			t.Fatalf("CheckTunnelURL(%q) unexpectedly refused by guard: %v", allowedCheck, err)
-		}
-	}
 	if hPerm.hits.Load() != 0 || hDefault.hits.Load() != 0 {
 		t.Fatalf("refused urlguard fixtures reached upstream")
 	}
@@ -638,17 +625,6 @@ when { resource has scheme && resource.scheme == "tunnel" && resource.host == "s
 	var b [1]byte
 	if _, err := br.Read(b[:]); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("expected tunnel idle close, got err=%v", err)
-	}
-}
-
-func TestTunnelCheckURLCoversAllBytes(t *testing.T) {
-	// Ensure CheckTunnelURL normalizes valid IPv4/host+port cleanly.
-	host, port, err := egress.CheckTunnelURL("https://SHOP.EXAMPLE.:8443/path?x=1")
-	if err != nil || host != "shop.example" || port != "8443" {
-		t.Fatalf("got (%q, %q, %v), want (shop.example, 8443, nil)", host, port, err)
-	}
-	if !bytes.Contains([]byte(host), []byte("shop.example")) {
-		t.Fatal("unexpected host")
 	}
 }
 

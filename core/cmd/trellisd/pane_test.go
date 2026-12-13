@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -190,56 +188,5 @@ func TestPaneTunnelFactory(t *testing.T) {
 	defer tun.Close()
 	if len(tok) != 48 || tun.Addr() == "" {
 		t.Fatalf("tok len=%d addr=%q", len(tok), tun.Addr())
-	}
-}
-
-func TestRunPaneList(t *testing.T) {
-	prev := currentIsAdmin
-	currentIsAdmin = func() bool { return true }
-	defer func() { currentIsAdmin = prev }()
-
-	dir := t.TempDir()
-	w, err := ledger.Open(filepath.Join(dir, "ledger.db"), "n-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer w.Close()
-
-	srv := &api.Server{Ledger: w, NodeID: "n-test", Principal: func(api.Peer) (string, error) { return "admin", nil }}
-	procSvc := &proc.Service{Launcher: supervisor.NewLauncher(supervisor.WithLedger(w)), Ledger: w}
-	procSvc.Register(srv)
-
-	flagName, ep := testCtlEndpoint(t)
-	adminFlag := "--admin-socket"
-	if flagName == "--pipe" {
-		adminFlag = "--admin-pipe"
-	}
-	ln, err := api.Listen(ep)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(ctx, ln) }()
-	defer func() { cancel(); _ = ln.Close(); <-done }()
-
-	var out, errb bytes.Buffer
-	code := runPaneCmd([]string{"list", adminFlag, ep, "--json"}, &out, &errb)
-	if code != 0 {
-		t.Fatalf("runPaneCmd json code=%d stderr=%q", code, errb.String())
-	}
-	var res proc.ListResult
-	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
-		t.Fatalf("decode pane list json: %v (%q)", err, out.String())
-	}
-	if len(res.Launches) != 0 {
-		t.Fatalf("got %d launches, want 0", len(res.Launches))
-	}
-
-	out.Reset()
-	errb.Reset()
-	code = runPaneCmd([]string{"list", adminFlag, ep}, &out, &errb)
-	if code != 0 || !strings.Contains(out.String(), "LAUNCH_ID") {
-		t.Fatalf("runPaneCmd table code=%d out=%q stderr=%q", code, out.String(), errb.String())
 	}
 }

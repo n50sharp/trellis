@@ -9,7 +9,6 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,8 +18,6 @@ import (
 
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
-	"trellis.dev/core/internal/events"
-	"trellis.dev/core/internal/ledger"
 )
 
 // File names inside <state>/realm on a minion.
@@ -294,8 +291,7 @@ const (
 )
 
 // Fence checks realm and epoch of an envelope against the pin: "" when accepted, foreign_realm or
-// stale_epoch when refused. It does not verify the signature (envelope.Open with Pins() does both). The
-// caller appends peer_rejected for a refused message (PeerRejectedEvent).
+// stale_epoch when refused. It does not verify the signature (envelope.Open with Pins() does both).
 func (s *PinStore) Fence(env envelope.Envelope) Reason {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -306,34 +302,4 @@ func (s *PinStore) Fence(env envelope.Envelope) Reason {
 		return ReasonStaleEpoch
 	}
 	return ""
-}
-
-// ReasonFromOpenErr maps an envelope.Open error to a peer_rejected reason ("" for nil).
-func ReasonFromOpenErr(err error) Reason {
-	switch {
-	case err == nil:
-		return ""
-	case errors.Is(err, envelope.ErrWrongRealm):
-		return ReasonForeignRealm
-	case errors.Is(err, envelope.ErrLowerEpoch):
-		return ReasonStaleEpoch
-	case errors.Is(err, envelope.ErrUnknownKind):
-		return ReasonUnknownKind
-	case errors.Is(err, envelope.ErrPrivilegedKind):
-		return ReasonOriginMismatch
-	case errors.Is(err, envelope.ErrUnpinnedSender):
-		return ReasonImpostor
-	case errors.Is(err, envelope.ErrMalformedEnvelope), errors.Is(err, envelope.ErrUnknownVersion):
-		return ReasonBadSchema
-	default:
-		return ReasonBadSignature
-	}
-}
-
-// PeerRejectedEvent builds the peer_rejected ledger event for a refused envelope.
-func PeerRejectedEvent(reason Reason, env envelope.Envelope, peerAddr, detail string) (ledger.Event, error) {
-	return newEvent(events.KindPeerRejected, Principal, map[string]any{
-		"reason": string(reason), "sender": env.Sender, "kind": env.Kind, "msg_id": env.MsgID,
-		"realm_id": env.Realm, "epoch": env.Epoch, "peer_addr": peerAddr, "detail": detail,
-	})
 }

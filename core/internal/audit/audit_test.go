@@ -86,6 +86,22 @@ func expectedDigest(t *testing.T, v any) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+type testAuditReq struct {
+	Meta   audit.Meta
+	Policy policy.Request
+}
+
+// decideAndRecord is a thin test-local stand-in for the deleted audit.DecideAndRecord: it calls
+// policy.Engine.Decide and Recorder.RecordDecision and adds no recording logic of its own.
+func decideAndRecord(t *testing.T, eng *policy.Engine, rec *audit.Recorder, req testAuditReq) policy.Decision {
+	t.Helper()
+	d := eng.Decide(req.Policy)
+	if _, _, err := rec.RecordDecision(context.Background(), req.Meta, req.Policy, d); err != nil {
+		t.Fatalf("RecordDecision: %v", err)
+	}
+	return d
+}
+
 // TestEachKindRoundTrips writes every audit kind and reads it back through ledger.Read
 // with the exact typed payload and common audit fields (E22-S01).
 func TestEachKindRoundTrips(t *testing.T) {
@@ -266,19 +282,6 @@ func TestEachKindRoundTrips(t *testing.T) {
 	}
 }
 
-func TestDecodeRejectsWrongKind(t *testing.T) {
-	t.Parallel()
-	w := openLedger(t)
-	rec := newRecorder(t, w)
-	if _, err := rec.StopSet(context.Background(), sampleMeta(""), audit.Stop{Scope: "node", By: "human:owner"}); err != nil {
-		t.Fatal(err)
-	}
-	evs := readAll(t, w)
-	if _, _, err := audit.Decode[audit.Health](evs[0]); err == nil {
-		t.Fatal("Decode[Health] of a stop_set event succeeded, want kind mismatch error")
-	}
-}
-
 func TestExplicitActionDigestAndKeyOrderStability(t *testing.T) {
 	t.Parallel()
 	a1 := json.RawMessage(`{"op":"pkg.install","args":{"name":"jq","version":"1.7"},"node":"m-1"}`)
@@ -348,7 +351,7 @@ func TestPolicyDecisionDigestIsOfRequest(t *testing.T) {
 	w := openLedger(t)
 	rec := newRecorder(t, w)
 	eng := loadEngine(t)
-	req := audit.Request{
+	req := testAuditReq{
 		Meta: sampleMeta(""),
 		Policy: policy.Request{
 			Principal: "agent:coder", Action: "net.request",
@@ -356,7 +359,7 @@ func TestPolicyDecisionDigestIsOfRequest(t *testing.T) {
 			Context:  policy.Context{Risk: 2, WorkspaceRoot: "/srv/trellis/ws/coder"},
 		},
 	}
-	d := audit.DecideAndRecord(eng, rec, req)
+	d := decideAndRecord(t, eng, rec, req)
 	if d.Effect != policy.Forbid {
 		t.Fatalf("decision = %s, want forbid", d.Effect)
 	}
@@ -383,8 +386,8 @@ func TestPolicyDecisionDigestIsOfRequest(t *testing.T) {
 	}
 }
 
-func permitReq() audit.Request {
-	return audit.Request{
+func permitReq() testAuditReq {
+	return testAuditReq{
 		Meta: sampleMeta(""),
 		Policy: policy.Request{
 			Principal: "agent:coder", Action: "fs.read",
@@ -394,8 +397,8 @@ func permitReq() audit.Request {
 	}
 }
 
-func forbidReq() audit.Request {
-	return audit.Request{
+func forbidReq() testAuditReq {
+	return testAuditReq{
 		Meta: sampleMeta(""),
 		Policy: policy.Request{
 			Principal: "agent:coder", Action: "secret.read",
@@ -405,8 +408,8 @@ func forbidReq() audit.Request {
 	}
 }
 
-func askReq() audit.Request {
-	return audit.Request{
+func askReq() testAuditReq {
+	return testAuditReq{
 		Meta: sampleMeta(""),
 		Policy: policy.Request{
 			Principal: "agent:coder", Action: "fs.write",
@@ -441,17 +444,17 @@ func TestSamplingDefaultN20(t *testing.T) {
 	}
 	eng := loadEngine(t)
 	for i := 0; i < 100; i++ {
-		if d := audit.DecideAndRecord(eng, rec, permitReq()); d.Effect != policy.Permit {
+		if d := decideAndRecord(t, eng, rec, permitReq()); d.Effect != policy.Permit {
 			t.Fatalf("permit request decided %s", d.Effect)
 		}
 	}
 	for i := 0; i < 7; i++ {
-		if d := audit.DecideAndRecord(eng, rec, forbidReq()); d.Effect != policy.Forbid {
+		if d := decideAndRecord(t, eng, rec, forbidReq()); d.Effect != policy.Forbid {
 			t.Fatalf("forbid request decided %s", d.Effect)
 		}
 	}
 	for i := 0; i < 9; i++ {
-		if d := audit.DecideAndRecord(eng, rec, askReq()); d.Effect != policy.Ask {
+		if d := decideAndRecord(t, eng, rec, askReq()); d.Effect != policy.Ask {
 			t.Fatalf("ask request decided %s", d.Effect)
 		}
 	}
@@ -489,7 +492,7 @@ func TestSamplingConfigurableAndDeterministic(t *testing.T) {
 		w := openLedger(t)
 		rec := newRecorder(t, w, audit.WithPermitSampleN(tc.n))
 		for i := 0; i < tc.permits; i++ {
-			audit.DecideAndRecord(eng, rec, permitReq())
+			decideAndRecord(t, eng, rec, permitReq())
 		}
 		if got := countDecisions(t, w)["permit"]; got != tc.want {
 			t.Errorf("N=%d permits=%d: recorded %d, want %d", tc.n, tc.permits, got, tc.want)
@@ -522,38 +525,6 @@ func TestRecordDecisionReportsSampling(t *testing.T) {
 	}
 }
 
-func TestDecideAndRecordFailsClosed(t *testing.T) {
-	t.Parallel()
-	eng := loadEngine(t)
-
-	// Nil engine: forbid, and the refusal itself is recorded.
-	w := openLedger(t)
-	rec := newRecorder(t, w)
-	if d := audit.DecideAndRecord(nil, rec, permitReq()); d.Effect != policy.Forbid {
-		t.Fatalf("nil engine decision = %s, want forbid", d.Effect)
-	}
-	if got := countDecisions(t, w); got["forbid"] != 1 {
-		t.Fatalf("nil engine refusal not recorded: %v", got)
-	}
-
-	// Nil recorder: forbid (privileged actions must be auditable).
-	if d := audit.DecideAndRecord(eng, nil, permitReq()); d.Effect != policy.Forbid {
-		t.Fatalf("nil recorder decision = %s, want forbid", d.Effect)
-	}
-
-	// A sampled permit whose record cannot be written is turned into forbid.
-	w2, err := ledger.Open(filepath.Join(t.TempDir(), "ledger.db"), "m-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec2 := newRecorder(t, w2)
-	_ = w2.Close()
-	d := audit.DecideAndRecord(eng, rec2, permitReq())
-	if d.Effect != policy.Forbid || len(d.Errors) == 0 {
-		t.Fatalf("unrecordable permit = %+v, want forbid with error", d)
-	}
-}
-
 func TestMetaValidation(t *testing.T) {
 	t.Parallel()
 	w := openLedger(t)
@@ -583,7 +554,7 @@ func TestVerifyAfter1000Records(t *testing.T) {
 	rec := newRecorder(t, w, audit.WithPermitSampleN(1))
 	eng := loadEngine(t)
 	ctx := context.Background()
-	reqs := []audit.Request{permitReq(), forbidReq(), askReq()}
+	reqs := []testAuditReq{permitReq(), forbidReq(), askReq()}
 	for i := 0; i < 1000; i++ {
 		switch i % 4 {
 		case 3:
@@ -591,7 +562,7 @@ func TestVerifyAfter1000Records(t *testing.T) {
 				t.Fatal(err)
 			}
 		default:
-			audit.DecideAndRecord(eng, rec, reqs[i%4])
+			decideAndRecord(t, eng, rec, reqs[i%4])
 		}
 	}
 	seq, _ := w.Head()
@@ -612,7 +583,7 @@ func TestConcurrentSamplingIsExact(t *testing.T) {
 	for g := 0; g < 4; g++ {
 		go func() {
 			for i := 0; i < 50; i++ {
-				audit.DecideAndRecord(eng, rec, permitReq())
+				decideAndRecord(t, eng, rec, permitReq())
 			}
 			done <- struct{}{}
 		}()

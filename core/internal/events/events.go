@@ -438,22 +438,10 @@ var payloadFieldsByKind = map[string][]string{
 	KindSkillHoldLifted:           {"skill", "fp", "reason", "by"},
 }
 
-// AllKinds returns all v1 event kinds in specification order.
-func AllKinds() []string {
-	out := make([]string, len(orderedKinds))
-	copy(out, orderedKinds)
-	return out
-}
-
 // Valid reports whether kind is a known v1 event kind.
 func Valid(kind string) bool {
 	_, ok := payloadFieldsByKind[kind]
 	return ok
-}
-
-// IsValidKind reports whether kind is a known v1 event kind.
-func IsValidKind(kind string) bool {
-	return Valid(kind)
 }
 
 // PayloadFields returns the expected payload field names for a v1 event kind.

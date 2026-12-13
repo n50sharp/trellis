@@ -498,23 +498,6 @@ type tunnelTarget struct {
 	hasIP, refused bool
 }
 
-// CheckTunnelURL parses rawURL with WHATWG-compatible host normalization and refuses metadata,
-// loopback, link-local, and unreadable hosts.
-func CheckTunnelURL(rawURL string) (host, port string, err error) {
-	tgt, err := parseTarget(rawURL, true, false)
-	if err != nil {
-		return "", "", err
-	}
-	if tgt.refused {
-		return "", "", errs.New(errs.EPolicyForbid, fmt.Sprintf("tunnel target %s is forbidden", tgt.host))
-	}
-	return tgt.host, tgt.port, nil
-}
-
-func parseTarget(raw string, isURL, httpOnly bool) (tunnelTarget, error) {
-	return parseTargetMode(raw, isURL, httpOnly, false)
-}
-
 func parseTargetMode(raw string, isURL, httpOnly, open bool) (tunnelTarget, error) {
 	s := foldURLInput(raw)
 	var out tunnelTarget

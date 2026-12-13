@@ -238,11 +238,6 @@ func IsRetryable(code string) bool {
 	return specsByCode[code].Retryable
 }
 
-// Meaning returns the specification meaning string for code, or empty string if unknown.
-func Meaning(code string) string {
-	return specsByCode[code].Meaning
-}
-
 // Valid reports whether code is a defined v1 error code.
 func Valid(code string) bool {
 	_, ok := specsByCode[code]
@@ -252,29 +247,4 @@ func Valid(code string) bool {
 // IsValidCode reports whether code is a defined v1 error code.
 func IsValidCode(code string) bool {
 	return Valid(code)
-}
-
-// Specs returns a copy of all v1 error specifications in canonical table order.
-func Specs() []Spec {
-	out := make([]Spec, len(orderedSpecs))
-	copy(out, orderedSpecs)
-	return out
-}
-
-// AllCodes returns all v1 error codes in specification order.
-func AllCodes() []string {
-	out := make([]string, len(orderedSpecs))
-	for i, s := range orderedSpecs {
-		out[i] = s.Code
-	}
-	return out
-}
-
-// AllSpecs returns a copy of the v1 error code specification map keyed by error code.
-func AllSpecs() map[string]Spec {
-	out := make(map[string]Spec, len(specsByCode))
-	for k, v := range specsByCode {
-		out[k] = v
-	}
-	return out
 }

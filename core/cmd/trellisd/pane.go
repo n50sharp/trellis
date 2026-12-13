@@ -1,4 +1,4 @@
-// Pane config, serve wiring, tunnel factory, and `trellisd pane list` (spec 008 T096,
+// Pane config, serve wiring and tunnel factory (spec 008 T096,
 // design decisions 2-4, 6; docs/spec/05-design.md 2.2, 10.1-10.8).
 package main
 
@@ -9,16 +9,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"flag"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/broker"
@@ -255,42 +252,4 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 		fleetRT.SetCanvas(c)
 	}
 	return lv, pc, nil
-}
-
-func runPaneCmd(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "list" {
-		fmt.Fprintln(stderr, "usage: trellisd pane list [--json] [--admin-socket <path>|--admin-pipe <name>]")
-		return 2
-	}
-	fs := flag.NewFlagSet("pane list", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	adm := addAdminFlags(fs)
-	asJSON := fs.Bool("json", false, "print JSON")
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
-		return 2
-	}
-	ep, _, err := adminEndpoint(*adm.socket, *adm.pipe)
-	if err != nil || ep == "" {
-		fmt.Fprintf(stderr, "trellisd pane list: admin endpoint unavailable: %v\n", err)
-		return 1
-	}
-	sock, pipe := ep, ""
-	if runtime.GOOS == "windows" {
-		sock, pipe = "", ep
-	}
-	var res proc.ListResult
-	if err := callCoreRPC(sock, pipe, "proc.list", proc.ListParams{Filter: proc.ListFilter{Kind: proc.KindPane}}, &res); err != nil {
-		fmt.Fprintf(stderr, "trellisd pane list: %v\n", err)
-		return 1
-	}
-	if *asJSON {
-		return writeJSONOut(stdout, stderr, "pane list", res)
-	}
-	tw := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "LAUNCH_ID\tPID\tSTATE\tOS_USER")
-	for _, l := range res.Launches {
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", l.LaunchID, l.PID, l.State, l.OSUser)
-	}
-	_ = tw.Flush()
-	return 0
 }

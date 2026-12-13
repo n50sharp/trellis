@@ -10,7 +10,6 @@ import (
 
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
-	"trellis.dev/core/internal/ledger"
 )
 
 func overlordIdentity(t *testing.T) *Identity {
@@ -186,11 +185,6 @@ func TestFenceAndOpen(t *testing.T) {
 	if r := ps.Fence(foreign); r != ReasonForeignRealm {
 		t.Fatalf("Fence(foreign) = %q", r)
 	}
-	rawF, _ := json.Marshal(foreign)
-	_, err = envelope.Open(rawF, ps.Pins(), time.Now())
-	if r := ReasonFromOpenErr(err); r != ReasonForeignRealm {
-		t.Fatalf("ReasonFromOpenErr(foreign) = %q (%v)", r, err)
-	}
 
 	// Stale epoch: the minion has seen epoch 3, an old epoch-1 message is replayed.
 	if _, err := ps.Observe(3); err != nil {
@@ -198,39 +192,5 @@ func TestFenceAndOpen(t *testing.T) {
 	}
 	if r := ps.Fence(good); r != ReasonStaleEpoch {
 		t.Fatalf("Fence(stale) = %q", r)
-	}
-	_, err = envelope.Open(raw, ps.Pins(), time.Now())
-	if r := ReasonFromOpenErr(err); r != ReasonStaleEpoch {
-		t.Fatalf("ReasonFromOpenErr(stale) = %q (%v)", r, err)
-	}
-
-	// Tampered signature.
-	bad := good
-	bad.Epoch = 3
-	rawB, _ := json.Marshal(bad)
-	_, err = envelope.Open(rawB, ps.Pins(), time.Now())
-	if r := ReasonFromOpenErr(err); r != ReasonBadSignature {
-		t.Fatalf("ReasonFromOpenErr(bad sig) = %q (%v)", r, err)
-	}
-	if ReasonFromOpenErr(nil) != "" {
-		t.Fatal("nil error must map to no reason")
-	}
-}
-
-func TestPeerRejectedEvent(t *testing.T) {
-	ctx := context.Background()
-	l := testLedger(t)
-	id := overlordIdentity(t)
-	env, _ := id.Sealer()(envelope.Envelope{Kind: "realm.announce"})
-	ev, err := PeerRejectedEvent(ReasonStaleEpoch, env, "100.64.0.2:4222", "epoch 1 < 3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := l.Append(ctx, []ledger.Event{ev}); err != nil {
-		t.Fatalf("append peer_rejected: %v", err)
-	}
-	evs := eventsOf(t, l, "peer_rejected")
-	if len(evs) != 1 || evs[0]["reason"] != "stale_epoch" || evs[0]["msg_id"] != env.MsgID || evs[0]["realm_id"] != id.RealmID() || evs[0]["peer_addr"] != "100.64.0.2:4222" {
-		t.Fatalf("peer_rejected = %v", evs)
 	}
 }

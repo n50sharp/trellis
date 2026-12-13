@@ -86,11 +86,6 @@ func protectKey(key []byte) ([]byte, error) {
 	return protectKeyFn(key, defaultScopeFn())
 }
 
-func unprotectKey(blob []byte) ([]byte, error) {
-	key, _, err := unprotectKeyFn(blob)
-	return key, err
-}
-
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,62}$`)
 
 // Meta is what callers may see about a secret: never the value.

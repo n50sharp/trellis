@@ -100,7 +100,7 @@ func TestErrorsSchemaConformance(t *testing.T) {
 		jsonCodes = append(jsonCodes, entry.Code)
 	}
 
-	// Verify all exported Go constants are listed in AllCodes().
+	// Verify all exported Go constants are listed in orderedSpecs.
 	exportedConsts := []string{
 		E_BAD_REQUEST,
 		E_UNAUTHENTICATED,
@@ -123,9 +123,12 @@ func TestErrorsSchemaConformance(t *testing.T) {
 		E_INTERNAL,
 		E_UNKNOWN,
 	}
-	goCodes := AllCodes()
+	goCodes := make([]string, len(orderedSpecs))
+	for i, s := range orderedSpecs {
+		goCodes[i] = s.Code
+	}
 	if m, e := diffSets(goCodes, exportedConsts); len(m) > 0 || len(e) > 0 {
-		t.Fatalf("AllCodes() vs exported constants mismatch: missing=%v extra=%v", m, e)
+		t.Fatalf("orderedSpecs vs exported constants mismatch: missing=%v extra=%v", m, e)
 	}
 
 	missingInGo, extraInGo := diffSets(goCodes, jsonCodes)
@@ -136,11 +139,10 @@ func TestErrorsSchemaConformance(t *testing.T) {
 		t.Errorf("codes in Go errs missing from %s: %v", schemaPath, extraInGo)
 	}
 
-	goSpecs := Specs()
-	goSet := make(map[string]Spec, len(goSpecs))
-	for _, s := range goSpecs {
+	goSet := make(map[string]Spec, len(orderedSpecs))
+	for _, s := range orderedSpecs {
 		if _, dup := goSet[s.Code]; dup {
-			t.Errorf("duplicate code %q in Go Specs()", s.Code)
+			t.Errorf("duplicate code %q in Go orderedSpecs", s.Code)
 		}
 		goSet[s.Code] = s
 	}
@@ -211,8 +213,8 @@ func TestErrorImplementsStdError(t *testing.T) {
 	}
 
 	defaultMsgErr := New(E_BAD_REQUEST, "")
-	if defaultMsgErr.Message != Meaning(E_BAD_REQUEST) {
-		t.Errorf("New(E_BAD_REQUEST, \"\").Message = %q, want %q", defaultMsgErr.Message, Meaning(E_BAD_REQUEST))
+	if defaultMsgErr.Message != specsByCode[E_BAD_REQUEST].Meaning {
+		t.Errorf("New(E_BAD_REQUEST, \"\").Message = %q, want %q", defaultMsgErr.Message, specsByCode[E_BAD_REQUEST].Meaning)
 	}
 	if defaultMsgErr.Retryable {
 		t.Errorf("New(E_BAD_REQUEST).Retryable = true, want false")
