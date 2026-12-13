@@ -10,48 +10,17 @@ import { test } from "node:test";
 
 import { startCanvasServer } from "../../canvas/src/server/index.ts";
 import type { CoreBridge } from "../../canvas/src/server/types.ts";
-import type { FleetDelivery } from "./fleet.ts";
-import type { MissionsCorePort } from "./missions.ts";
+import { FakeMissionsCore, waitFor } from "./testutil.ts";
 import { startServices } from "./wire_services.ts";
 import { createAuxTurns, type AuxRpc } from "./wire_turns.ts";
 
 const APP = "https://example.org";
 
-class FakeCore implements MissionsCorePort {
-  role = "overlord";
-  ledger: Array<{ seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> }> = [];
-  sent: Array<{ kind?: string; payload?: unknown; to?: unknown }> = [];
-  cbs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
-  async hello() {
-    return { role: this.role };
-  }
-  async call<T>(method: string, params?: unknown): Promise<T> {
-    if (method === "fleet.status") {
-      return { nodes: [{ node_id: "n1", state: "active", capabilities: ["web"] }], health: [{ node_id: "n1", state: "online", info: {} }] } as T;
-    }
-    if (method === "fleet.send") {
-      this.sent.push(params as never);
-      return {} as T;
-    }
-    if (method === "blob.put") return { sha256: "sha256:" + "a".repeat(64) } as T;
-    throw new Error(`unexpected ${method}`);
-  }
-  subscribe(kinds: string[], cb: (d: FleetDelivery) => void) {
-    this.cbs.push({ kinds, cb });
-    return () => {};
-  }
-  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-    return events.map((e) => {
-      const seq = this.ledger.length + 1;
-      this.ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> });
-      return { event_id: `ev-${seq}`, seq, hash: "h" };
-    });
-  }
-  async ledgerRead(from: number, limit: number) {
-    return this.ledger.filter((e) => e.seq >= from).slice(0, limit);
-  }
-  async reply() {}
-}
+const newCore = (role = "overlord") =>
+  new FakeMissionsCore(role, undefined, {
+    nodes: [{ node_id: "n1", state: "active", capabilities: ["web"] }],
+    health: [{ node_id: "n1", state: "online", info: {} }],
+  });
 
 const bridge = {
   async fleetStatus() {
@@ -81,13 +50,7 @@ function req(sock: string, method: string, p: string, body?: unknown): Promise<{
   });
 }
 
-async function until(cond: () => boolean, what: string, ms = 5000): Promise<void> {
-  const t0 = Date.now();
-  while (!cond()) {
-    if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
+const until = (cond: () => boolean, what: string, ms = 5000) => waitFor(cond, ms, what);
 
 /** A fake aux.v1 socket: agent.list, events.subscribe, chat.send answering with the plan as message_end + turn_end. */
 function fakeAux(reply: () => string) {
@@ -120,7 +83,7 @@ test("real wiring: create -> mission_planned (overlord agent turn) -> start -> t
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mwire-"));
   const sock = path.join(dir, "canvas.sock");
   const canvas = await startCanvasServer({ core: bridge, socketPath: sock });
-  const core = new FakeCore();
+  const core = newCore();
   const plan = JSON.stringify({ steps: [{ instruction: "Open the site and list items", assignee: "minion:n1", app_origin: APP, criterion_refs: [1] }] });
   const aux = fakeAux(() => plan);
   const errors: unknown[] = [];
@@ -180,7 +143,7 @@ test("aux API serves the service handlers (mission.create, fleet.tasks.list) to 
     stateDir: path.join(dir, "state"),
     extraHandlers: holder,
   });
-  const core = new FakeCore();
+  const core = newCore();
   const services = await startServices({
     core: null,
     stateDir: path.join(dir, "state2"),
@@ -211,8 +174,7 @@ test("aux API serves the service handlers (mission.create, fleet.tasks.list) to 
 
 test("real wiring, minion: a mission task opens its app pane, runs the turn and reports steps as task.progress", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mwire-mn-"));
-  const core = new FakeCore();
-  core.role = "minion";
+  const core = newCore("minion");
   let notify: (p: unknown) => void = () => {};
   const texts: string[] = [];
   const rpc: AuxRpc = {

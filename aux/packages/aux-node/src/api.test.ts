@@ -13,53 +13,21 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { CoreClient, CoreError, JsonRpcPeer, generateUuidV7 } from "@trellis/aux-sdk";
+import { CoreClient, CoreError, JsonRpcPeer, type LedgerEvent } from "@trellis/aux-sdk";
 
 import { resolveAuxSocketPath, startAuxApiServer } from "./api.ts";
-import { connect, helloAgent, startFakeCore, tempDir, tempEndpoint, waitFor, writeConfig } from "./testutil.ts";
+import { connect, helloAgent, startFakeCore, tempDir, tempEndpoint, waitFor, writeConfig, type FakeLaunch } from "./testutil.ts";
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const MAIN_PATH = path.join(THIS_DIR, "main.ts");
 
 let testSeq = 0;
 
-interface FakeLedgerEntry {
-  seq: number;
-  event_id: string;
-  node_id: string;
-  ts: string;
-  agent_id: string;
-  session_id: string;
-  turn_id: string;
-  kind: string;
-  principal: string;
-  sensitivity: string;
-  payload: unknown;
-  payload_hash: string;
-  prev_hash: string;
-  hash: string;
-}
-
-interface FakeLaunch {
-  launch_id: string;
-  pid: number;
-  principal: string;
-  kind: string;
-  owner_agent: string;
-  os_user: string;
-  exe: string;
-  argv: string[];
-  started_at: string;
-  state: "running" | "exited";
-  paused: boolean;
-  endpoint: string;
-}
-
 interface FakeCoreHarness {
   auxCoreEndpoint: string;
   launches: FakeLaunch[];
   signals: Array<{ launch_id: string; signal: string }>;
-  ledger: FakeLedgerEntry[];
+  ledger: LedgerEvent[];
   setStopped(stopped: boolean): void;
   closeAgentBus(agent: string): void;
   setRejectFirstBusMessage(reject: boolean): void;
@@ -68,459 +36,119 @@ interface FakeCoreHarness {
 
 /**
  * Starts a fake core server implementing core.hello, health.ping, proc.launch, proc.signal,
- * proc.list, bus.attach/bus.connect relay, ledger.read, and stop.status, plus an in-process
- * fake agent on the other side of the relayed bus.
+ * proc.list, bus.attach, ledger.read, and stop.status, plus an in-process fake agent on the bus.
  */
 async function startFakeCoreWithAgent(opts?: {
   wrongFirstBusMsg?: boolean;
 }): Promise<FakeCoreHarness> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "trellis-fake-core-"));
-  const auxCoreEndpoint = tempEndpoint(tmpDir, "core-aux");
-
-  const launches: FakeLaunch[] = [];
-  const signals: Array<{ launch_id: string; signal: string }> = [];
-  const ledger: FakeLedgerEntry[] = [];
-  let stopped = false;
   let rejectFirstBusMsg = opts?.wrongFirstBusMsg ?? false;
-  let launchCounter = 0;
-  let seqCounter = 0;
 
-  const activeAgentPeers = new Map<string, { peer: JsonRpcPeer; socket: net.Socket; server: net.Server }>();
-  const coreConnections = new Set<net.Socket>();
+  const core = await startFakeCore(tmpDir, {
+    requireLaunch: true,
+    onAgent: async (ctx) => {
+      let activeModel = "claude-sonnet-4-6";
+      const sessionModels = new Map<string, string>();
+      const cancelledSessions = new Set<string>();
+      const appendLedger = (session_id: string, turn_id: string, kind: string, payload: unknown): string =>
+        core.push({
+          agent_id: ctx.agent,
+          session_id,
+          turn_id,
+          kind,
+          principal: `agent:${ctx.agent}`,
+          payload,
+        }).event_id;
 
-  const appendLedger = (
-    agent: string,
-    session_id: string,
-    turn_id: string,
-    kind: string,
-    payload: unknown,
-  ): string => {
-    const seq = ++seqCounter;
-    const event_id = generateUuidV7();
-    ledger.push({
-      seq,
-      event_id,
-      node_id: "n-test",
-      ts: new Date(1763700000000 + seq * 1000).toISOString(),
-      agent_id: agent,
-      session_id,
-      turn_id,
-      kind,
-      principal: `agent:${agent}`,
-      sensitivity: "internal",
-      payload,
-      payload_hash: "sha256:00",
-      prev_hash: "sha256:00",
-      hash: "sha256:00",
-    });
-    return event_id;
-  };
-
-  // Start a per-agent fake core socket so the fake agent uses real bus.connect {} -> raw JSON-RPC relay!
-  const spawnFakeAgent = async (launch: FakeLaunch): Promise<void> => {
-    const agentEP = launch.endpoint;
-    const agentBusServer = net.createServer((coreSideAgentSock) => {
-      coreConnections.add(coreSideAgentSock);
-      coreSideAgentSock.on("close", () => coreConnections.delete(coreSideAgentSock));
-      coreSideAgentSock.on("error", () => {});
-      let rx = Buffer.alloc(0);
-      const onData = (chunk: Buffer): void => {
-        rx = Buffer.concat([rx, chunk]);
-        const nl = rx.indexOf(0x0a);
-        if (nl === -1) return;
-        const line = rx.subarray(0, nl).toString("utf8");
-        const rest = rx.subarray(nl + 1);
-        coreSideAgentSock.removeListener("data", onData);
-        const req = JSON.parse(line) as { id: string; method: string };
-        assert.equal(req.method, "bus.connect");
-        coreSideAgentSock.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } }) + "\n");
-        // Wait for aux side attach, then bridge sockets!
-        pendingAgentSide.set(launch.owner_agent, { sock: coreSideAgentSock, rest });
-        tryBridge(launch.owner_agent);
-      };
-      coreSideAgentSock.on("data", onData);
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      agentBusServer.once("error", reject);
-      agentBusServer.listen(agentEP, () => {
-        agentBusServer.removeListener("error", reject);
-        resolve();
-      });
-    });
-
-    // Connect fake agent client to agentEP and send bus.connect {}
-    const agentSock = await new Promise<net.Socket>((resolve, reject) => {
-      const s = net.createConnection({ path: agentEP });
-      s.once("error", reject);
-      s.once("connect", () => {
-        s.removeListener("error", reject);
-        resolve(s);
-      });
-    });
-
-    agentSock.write(JSON.stringify({ jsonrpc: "2.0", id: "bc-1", method: "bus.connect", params: {} }) + "\n");
-
-    const { initialBuf } = await new Promise<{ initialBuf: Buffer }>((resolve, reject) => {
-      let buf = Buffer.alloc(0);
-      const onData = (chunk: Buffer): void => {
-        buf = Buffer.concat([buf, chunk]);
-        const nl = buf.indexOf(0x0a);
-        if (nl === -1) return;
-        agentSock.removeListener("data", onData);
-        const line = buf.subarray(0, nl).toString("utf8");
-        const resp = JSON.parse(line) as { result?: { ok?: boolean } };
-        if (resp.result?.ok !== true) {
-          reject(new Error(`bus.connect failed: ${line}`));
-          return;
-        }
-        resolve({ initialBuf: buf.subarray(nl + 1) });
-      };
-      agentSock.on("data", onData);
-    });
-
-    const agentPeer = new JsonRpcPeer(agentSock, { initialBuffer: initialBuf });
-    activeAgentPeers.set(launch.owner_agent, {
-      peer: agentPeer,
-      socket: agentSock,
-      server: agentBusServer,
-    });
-
-    let activeModel = "claude-sonnet-4-6";
-    const sessionModels = new Map<string, string>();
-    const cancelledSessions = new Set<string>();
-
-    agentPeer.handle("turn.run", async (rawParams) => {
-      const p = rawParams as { session_id: string; turn_id: string; text: string; model?: string };
-      const model = p.model ?? sessionModels.get(p.session_id) ?? activeModel;
-
-      const userEvId = appendLedger(launch.owner_agent, p.session_id, p.turn_id, "user_msg", {
-        content: [{ type: "text", text: p.text }],
-        model,
-      });
-
-      const emit = (type: string, data: Record<string, unknown>, ledger_event_id?: string): void => {
-        agentPeer.notify("event", {
-          agent: launch.owner_agent,
-          session_id: p.session_id,
-          turn_id: p.turn_id,
-          type,
-          ...(ledger_event_id ? { ledger_event_id } : {}),
-          data,
+      ctx.peer.handle("turn.run", async (rawParams) => {
+        const p = rawParams as { session_id: string; turn_id: string; text: string; model?: string };
+        const model = p.model ?? sessionModels.get(p.session_id) ?? activeModel;
+        const userEvId = appendLedger(p.session_id, p.turn_id, "user_msg", {
+          content: [{ type: "text", text: p.text }],
+          model,
         });
-      };
-
-      emit("turn_start", { model }, userEvId);
-
-      if (p.text.includes("slow-turn")) {
-        for (let i = 0; i < 20; i++) {
-          if (cancelledSessions.has(p.session_id)) {
-            cancelledSessions.delete(p.session_id);
-            emit("turn_end", { stop_reason: "cancelled", usage: { input: 1, output: 0 } });
-            return { stop_reason: "cancelled", usage: { input: 1, output: 0 } };
+        const emit = (type: string, data: Record<string, unknown>, ledger_event_id?: string): void => {
+          ctx.peer.notify("event", {
+            agent: ctx.agent,
+            session_id: p.session_id,
+            turn_id: p.turn_id,
+            type,
+            ...(ledger_event_id ? { ledger_event_id } : {}),
+            data,
+          });
+        };
+        emit("turn_start", { model }, userEvId);
+        if (p.text.includes("slow-turn")) {
+          for (let i = 0; i < 20; i++) {
+            if (cancelledSessions.has(p.session_id)) {
+              cancelledSessions.delete(p.session_id);
+              emit("turn_end", { stop_reason: "cancelled", usage: { input: 1, output: 0 } });
+              return { stop_reason: "cancelled", usage: { input: 1, output: 0 } };
+            }
+            emit("message_update", { delta: `chunk-${i} ` });
+            await new Promise((r) => setTimeout(r, 20));
           }
-          emit("message_update", { delta: `chunk-${i} ` });
-          await new Promise((r) => setTimeout(r, 20));
         }
-      }
-
-      emit("message_update", { delta: "Hello " });
-      emit("message_update", { delta: "world!" });
-
-      const replyText = `Reply to "${p.text}" using ${model}`;
-      const asstEvId = appendLedger(launch.owner_agent, p.session_id, p.turn_id, "assistant_msg", {
-        content: [{ type: "text", text: replyText }],
-        model,
+        emit("message_update", { delta: "Hello " });
+        emit("message_update", { delta: "world!" });
+        const replyText = `Reply to "${p.text}" using ${model}`;
+        const asstEvId = appendLedger(p.session_id, p.turn_id, "assistant_msg", {
+          content: [{ type: "text", text: replyText }],
+          model,
+        });
+        emit("message_end", { content: [{ type: "text", text: replyText }] }, asstEvId);
+        if (p.text.includes("ctx-report")) emit("context_usage", { used: 4321, budget: 655_200, window: 1_000_000, model, mission_id: "m-d5" });
+        const usage = { input: 10, output: 5, cache_read: 0, cache_write: 0, cost: 0.001 };
+        emit("turn_end", { stop_reason: "end", usage });
+        return { stop_reason: "end", usage };
       });
-      emit("message_end", { content: [{ type: "text", text: replyText }] }, asstEvId);
-      if (p.text.includes("ctx-report")) emit("context_usage", { used: 4321, budget: 655_200, window: 1_000_000, model, mission_id: "m-d5" });
-      const usage = { input: 10, output: 5, cache_read: 0, cache_write: 0, cost: 0.001 };
-      emit("turn_end", { stop_reason: "end", usage });
-      return { stop_reason: "end", usage };
-    });
-
-    agentPeer.handle("context.usage", () => ({ used: 0, budget: 655_200, window: 1_000_000, model: "claude-sonnet-4-6" }));
-
-    agentPeer.handle("turn.cancel", (rawParams) => {
-      const p = rawParams as { session_id: string };
-      cancelledSessions.add(p.session_id);
-      return { ok: true };
-    });
-
-    agentPeer.handle("model.set", (rawParams) => {
-      const p = rawParams as { scope: "agent" | "session"; session_id?: string; model: string };
-      const from = p.scope === "session" && p.session_id ? (sessionModels.get(p.session_id) ?? activeModel) : activeModel;
-      if (p.scope === "agent") {
-        activeModel = p.model;
-      } else if (p.session_id) {
-        sessionModels.set(p.session_id, p.model);
-      }
-      appendLedger(launch.owner_agent, p.session_id ?? "", "", "model_change", {
-        scope: p.scope,
-        from,
-        to: p.model,
+      ctx.peer.handle("context.usage", () => ({ used: 0, budget: 655_200, window: 1_000_000, model: "claude-sonnet-4-6" }));
+      ctx.peer.handle("turn.cancel", (rawParams) => {
+        cancelledSessions.add((rawParams as { session_id: string }).session_id);
+        return { ok: true };
       });
-      return { ok: true };
-    });
+      ctx.peer.handle("model.set", (rawParams) => {
+        const p = rawParams as { scope: "agent" | "session"; session_id?: string; model: string };
+        const from = p.scope === "session" && p.session_id ? (sessionModels.get(p.session_id) ?? activeModel) : activeModel;
+        if (p.scope === "agent") activeModel = p.model;
+        else if (p.session_id) sessionModels.set(p.session_id, p.model);
+        appendLedger(p.session_id ?? "", "", "model_change", { scope: p.scope, from, to: p.model });
+        return { ok: true };
+      });
 
-    // Send bus.hello (or invalid first message if testing refusal)
-    if (rejectFirstBusMsg) {
-      agentPeer.call("turn.run", { session_id: "s", turn_id: "t", text: "hi" }).catch(() => {});
-    } else {
-      const helloRes = await agentPeer
-        .call<{ profile: { model: string }; catalog: unknown[] }>("bus.hello", {
-          agent: launch.owner_agent,
-          launch_id: launch.launch_id,
-          version: "0.1.0",
-        })
-        .catch(() => null);
-      if (helloRes?.profile?.model) {
-        activeModel = helloRes.profile.model;
+      if (rejectFirstBusMsg) {
+        ctx.peer.call("turn.run", { session_id: "s", turn_id: "t", text: "hi" }).catch(() => {});
+      } else {
+        const helloRes = await ctx.peer
+          .call<{ profile: { model: string }; catalog: unknown[] }>("bus.hello", {
+            agent: ctx.agent,
+            launch_id: ctx.launchId,
+            version: "0.1.0",
+          })
+          .catch(() => null);
+        if (helloRes?.profile?.model) activeModel = helloRes.profile.model;
       }
-    }
-  };
-
-  const pendingAuxSide = new Map<string, { sock: net.Socket; rest: Buffer }>();
-  const pendingAgentSide = new Map<string, { sock: net.Socket; rest: Buffer }>();
-
-  const tryBridge = (agent: string): void => {
-    const auxSide = pendingAuxSide.get(agent);
-    const agSide = pendingAgentSide.get(agent);
-    if (!auxSide || !agSide) return;
-    pendingAuxSide.delete(agent);
-    pendingAgentSide.delete(agent);
-
-    if (auxSide.rest.length > 0) agSide.sock.write(auxSide.rest);
-    if (agSide.rest.length > 0) auxSide.sock.write(agSide.rest);
-
-    auxSide.sock.pipe(agSide.sock);
-    agSide.sock.pipe(auxSide.sock);
-    auxSide.sock.on("close", () => agSide.sock.destroy());
-    agSide.sock.on("close", () => auxSide.sock.destroy());
-  };
-
-  const coreServer = net.createServer((socket) => {
-    coreConnections.add(socket);
-    socket.on("close", () => coreConnections.delete(socket));
-    socket.on("error", () => {});
-
-    let rx = Buffer.alloc(0);
-    let takenOver = false;
-
-    const onData = (chunk: Buffer): void => {
-      if (takenOver) return;
-      rx = Buffer.concat([rx, chunk]);
-      let nl: number;
-      while ((nl = rx.indexOf(0x0a)) !== -1) {
-        const line = rx.subarray(0, nl).toString("utf8");
-        rx = rx.subarray(nl + 1);
-        if (!line.trim()) continue;
-        const req = JSON.parse(line) as {
-          id: string;
-          method: string;
-          params?: Record<string, unknown>;
-        };
-
-        if (req.method === "bus.attach") {
-          takenOver = true;
-          socket.removeListener("data", onData);
-          const p = req.params as { agent: string; launch_id: string };
-          const found = launches.find(
-            (l) => l.owner_agent === p.agent && l.launch_id === p.launch_id && l.state === "running",
-          );
-          if (!found) {
-            socket.write(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                id: req.id,
-                error: { code: -32000, message: "not running", data: { code: "E_NOT_FOUND", message: "not running", retryable: false } },
-              }) + "\n",
-            );
-            socket.destroy();
-            return;
-          }
-          socket.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } }) + "\n");
-          pendingAuxSide.set(p.agent, { sock: socket, rest: rx });
-          tryBridge(p.agent);
-          return;
-        }
-
-        const reply = (result: unknown): void => {
-          socket.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result }) + "\n");
-        };
-        const replyErr = (code: string, message: string): void => {
-          socket.write(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: req.id,
-              error: { code: -32000, message, data: { code, message, retryable: false } },
-            }) + "\n",
-          );
-        };
-
-        switch (req.method) {
-          case "core.hello":
-            reply({ core_version: "0.1.0", api_versions: ["core.v1"], node_id: "n-test", role: "minion", principal: "aux" });
-            break;
-          case "health.ping":
-            reply({ ok: true });
-            break;
-          case "stop.status":
-            reply({ local: stopped, fleet: false, kill_inflight: false });
-            break;
-          case "proc.launch": {
-            if (stopped) {
-              replyErr("E_STOPPED", "emergency stop active");
-              break;
-            }
-            const p = req.params as { kind: string; owner_agent: string; argv: string[] };
-            const launch_id = `L-${++launchCounter}`;
-            const launch: FakeLaunch = {
-              launch_id,
-              pid: 10000 + launchCounter,
-              principal: `agent:${p.owner_agent}`,
-              kind: p.kind,
-              owner_agent: p.owner_agent,
-              os_user: `trellis-a-${p.owner_agent}`,
-              exe: p.argv[0],
-              argv: p.argv,
-              started_at: new Date().toISOString(),
-              state: "running",
-              paused: false,
-              endpoint: tempEndpoint(tmpDir, `core-agent-${launch_id}`),
-            };
-            launches.push(launch);
-            reply({ launch_id, endpoint: launch.endpoint, pid: launch.pid, os_user: launch.os_user });
-            void spawnFakeAgent(launch).catch(() => {});
-            break;
-          }
-          case "proc.signal": {
-            const p = req.params as { launch_id: string; signal: string };
-            signals.push(p);
-            const found = launches.find((l) => l.launch_id === p.launch_id);
-            if (!found) {
-              replyErr("E_NOT_FOUND", "launch not found");
-              break;
-            }
-            if (p.signal === "pause") found.paused = true;
-            if (p.signal === "resume") found.paused = false;
-            if (p.signal === "stop" || p.signal === "kill") {
-              found.state = "exited";
-              const entry = activeAgentPeers.get(found.owner_agent);
-              if (entry) {
-                entry.peer.close();
-                entry.socket.destroy();
-                entry.server.close();
-                activeAgentPeers.delete(found.owner_agent);
-              }
-            }
-            reply({ ok: true });
-            break;
-          }
-          case "proc.list": {
-            const p = (req.params ?? {}) as { filter?: { owner_agent?: string; state?: string; kind?: string } };
-            const filtered = launches.filter((l) => {
-              if (p.filter?.owner_agent && l.owner_agent !== p.filter.owner_agent) return false;
-              if (p.filter?.state && l.state !== p.filter.state) return false;
-              if (p.filter?.kind && l.kind !== p.filter.kind) return false;
-              return true;
-            });
-            reply({ launches: filtered });
-            break;
-          }
-          case "ledger.read": {
-            const p = (req.params ?? {}) as {
-              from_seq?: number;
-              limit?: number;
-              filter?: { kinds?: string[]; session_id?: string; agent_id?: string };
-            };
-            const fromSeq = p.from_seq && p.from_seq >= 1 ? p.from_seq : 1;
-            const limit = p.limit && p.limit > 0 && p.limit <= 500 ? p.limit : 500;
-            const matched = ledger.filter((ev) => {
-              if (ev.seq < fromSeq) return false;
-              if (p.filter?.kinds?.length && !p.filter.kinds.includes(ev.kind)) return false;
-              if (p.filter?.session_id && ev.session_id !== p.filter.session_id) return false;
-              if (p.filter?.agent_id && ev.agent_id !== p.filter.agent_id) return false;
-              return true;
-            });
-            reply({ events: matched.slice(0, limit) });
-            break;
-          }
-          case "ledger.append": {
-            const p = (req.params ?? {}) as { events?: Array<Record<string, unknown>> };
-            const events = Array.isArray(p.events) ? p.events : [];
-            const receipts = events.map((ev) => {
-              const seq = ++seqCounter;
-              const event_id = generateUuidV7();
-              const ts = new Date(1763700000000 + seq * 1000).toISOString();
-              ledger.push({
-                seq,
-                event_id,
-                node_id: "n-test",
-                ts,
-                agent_id: typeof ev.agent_id === "string" ? ev.agent_id : "",
-                session_id: typeof ev.session_id === "string" ? ev.session_id : "",
-                turn_id: typeof ev.turn_id === "string" ? ev.turn_id : "",
-                kind: String(ev.kind),
-                principal: "aux",
-                sensitivity: typeof ev.sensitivity === "string" ? ev.sensitivity : "internal",
-                payload: ev.payload ?? {},
-                payload_hash: "sha256:00",
-                prev_hash: "sha256:00",
-                hash: "sha256:00",
-              });
-              return { event_id, seq, hash: "sha256:00", ts };
-            });
-            reply({ receipts });
-            break;
-          }
-          default:
-            replyErr("E_NOT_FOUND", `unknown method ${req.method}`);
-        }
-      }
-    };
-    socket.on("data", onData);
-  });
-
-  await new Promise<void>((resolve, reject) => {
-    coreServer.once("error", reject);
-    coreServer.listen(auxCoreEndpoint, () => {
-      coreServer.removeListener("error", reject);
-      resolve();
-    });
+    },
   });
 
   return {
-    auxCoreEndpoint,
-    launches,
-    signals,
-    ledger,
+    auxCoreEndpoint: core.endpoint,
+    launches: core.launches,
+    signals: core.signals,
+    ledger: core.ledger,
     setStopped(v: boolean) {
-      stopped = v;
+      core.stopped = v;
     },
     closeAgentBus(agent: string) {
-      const entry = activeAgentPeers.get(agent);
-      if (entry) {
-        entry.peer.close();
-        entry.socket.destroy();
-        entry.server.close();
-        activeAgentPeers.delete(agent);
-      }
-      const running = launches.find((l) => l.owner_agent === agent && l.state === "running");
+      core.agents.get(agent)?.peer.close();
+      const running = core.launches.find((l) => l.owner_agent === agent && l.state === "running");
       if (running) running.state = "exited";
     },
     setRejectFirstBusMessage(v: boolean) {
       rejectFirstBusMsg = v;
     },
     async close() {
-      for (const entry of activeAgentPeers.values()) {
-        entry.peer.close();
-        entry.socket.destroy();
-        entry.server.close();
-      }
-      activeAgentPeers.clear();
-      for (const c of coreConnections) c.destroy();
-      await new Promise<void>((resolve) => coreServer.close(() => resolve()));
+      await core.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     },
   };

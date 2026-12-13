@@ -58,8 +58,13 @@ test("watchPaneOf: a desktop window is pictured by the node's desktop; a failed 
 });
 
 // rework 2: the real context carries the pane source (nobody else sets it)
-import { readFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { nodeFindingPane } from "./missions.ts";
+import { FakeMissionsCore } from "./testutil.ts";
+import { startServices } from "./wire_services.ts";
+import { createAuxTurns } from "./wire_turns.ts";
 
 test("nodeFindingPane: snapshot text comes from the controller for the pane's agent; a desktop window has no page text; nothing wired gives no pane", async () => {
   const pane = nodeFindingPane({ get: () => ({ ev: { agentId: "m1" } }), snapshot: async (_id: string, agent: string) => ({ text: `page for ${agent}` }) } as never, undefined);
@@ -68,8 +73,43 @@ test("nodeFindingPane: snapshot text comes from the controller for the pane's ag
   assert.equal(nodeFindingPane(null, undefined), undefined);
 });
 
-test("wire_services gives startMissions the node's pane source (MissionsContext.pane), so a minion's watch takes pictures", () => {
-  const src = readFileSync(new URL("./wire_services.ts", import.meta.url), "utf8");
-  assert.match(src, /nodeFindingPane\(opts\.paneController/);
-  assert.match(src, /\.\.\.\(nodePane \? \{ pane: nodePane \} : \{\}\)/);
+test("wire_services gives startMissions the node's pane source (MissionsContext.pane), so a minion's watch takes pictures", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mwp-"));
+  const core = new FakeMissionsCore("minion", "n-1");
+  const asked: Array<{ pane: string; agent: string; kind: string }> = [];
+  const paneController = {
+    get: (id: string) => (id === "pane-1" ? { ev: { agentId: "m1" } } : undefined),
+    snapshot: async (_id: string, agent: string) => ({ text: `page for ${agent}` }),
+    act: async (pane: string, agent: string, req: { kind: string }) => {
+      asked.push({ pane, agent, kind: req.kind });
+      return { ok: true, screenshot: { media_type: "image/jpeg", base64: b64([7, 8, 9]) } };
+    },
+  };
+  const svc = await startServices({
+    core: null,
+    stateDir: dir,
+    configDir: dir,
+    fleetCore: core,
+    missionsCore: core,
+    paneController: paneController as never,
+    desktop: () => undefined,
+    pollMs: 60_000,
+    tickMs: 60_000,
+    connectTurns: async () => createAuxTurns({ async call() { return { agents: [] } as never; }, onNotification() {} }),
+  });
+  const abort = new AbortController();
+  try {
+    await svc.missions!.hook!(
+      { task_id: "t1", run_id: "r1", mission_id: "m1", title: "Watch", body: JSON.stringify({ mission_id: "m1", mode: "supervisor", chat_work: true, instruction: "watch" }) } as never,
+      { agent: "m1", session_id: "s1", report: {} as never, signal: abort.signal },
+    );
+    const res = (await svc.handlers["mission.finding"]!({ text: "found", evidence: ["screenshot", "page_text"], pane_id: "pane-1" })) as { evidence_refs: string[] };
+    assert.equal(res.evidence_refs.length, 2);
+    assert.deepEqual(asked, [{ pane: "pane-1", agent: "m1", kind: "screenshot" }]);
+    assert.equal(core.calls.filter((c) => c.method === "blob.put").length, 2);
+  } finally {
+    abort.abort();
+    await svc.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

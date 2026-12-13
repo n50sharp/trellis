@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
-import type { FleetDelivery } from "./fleet.ts";
+import { startMissions, type MissionsHandle } from "./missions.ts";
+import { FakeMissionsCore } from "./testutil.ts";
 
 async function getBoard(h: MissionsHandle, missionId: string): Promise<{ report?: { steps: unknown[]; pictures: unknown[]; met: boolean } }> {
   return new Promise((resolve, reject) => {
@@ -35,68 +35,10 @@ function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "r112f-"));
 }
 
-interface Ev {
-  seq: number;
-  event_id: string;
-  kind: string;
-  ts: string;
-  payload: Record<string, unknown>;
-}
-
-class FakeCore implements MissionsCorePort {
-  ledger: Ev[] = [];
-  calls: Array<{ method: string; params: unknown }> = [];
-  subscribers: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
-  readonly role = "overlord";
-  readonly nodeId = "overlord-1";
-  async hello() {
-    return { role: this.role, node_id: this.nodeId };
-  }
-  async call<T>(method: string, params?: unknown): Promise<T> {
-    this.calls.push({ method, params });
-    if (method === "fleet.send") return { msg_id: "msg-1" } as T;
-    if (method === "fleet.status") return { node_id: this.nodeId, nodes: [] } as T;
-    if (method === "ledger.append") {
-      const events = (params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events;
-      return (await this.ledgerAppend(events)) as T;
-    }
-    throw new Error(`unexpected ${method}`);
-  }
-  subscribe(kinds: string[], cb: (d: FleetDelivery) => void) {
-    const sub = { kinds, cb };
-    this.subscribers.push(sub);
-    return () => {
-      const idx = this.subscribers.indexOf(sub);
-      if (idx >= 0) this.subscribers.splice(idx, 1);
-    };
-  }
-  emit(d: FleetDelivery) {
-    for (const sub of this.subscribers) {
-      if (sub.kinds.includes(d.envelope.kind)) sub.cb(d);
-    }
-  }
-  async reply() {}
-  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-    return events.map((e) => {
-      const seq = this.ledger.length + 1;
-      const ev: Ev = {
-        seq,
-        event_id: `ev-${seq}`,
-        kind: e.kind,
-        ts: "2026-12-05T03:00:00Z",
-        payload: (e.payload ?? {}) as Record<string, unknown>,
-      };
-      this.ledger.push(ev);
-      return { event_id: ev.event_id, seq };
-    });
-  }
-  async ledgerRead(from: number, limit: number) {
-    return this.ledger.filter((e) => e.seq >= from).slice(0, limit);
-  }
-}
+const newCore = () => new FakeMissionsCore("overlord", "overlord-1", { ts: "2026-12-05T03:00:00Z" });
 
 test("an ended mission gets one plain report in chat and on its card with steps, ways, targets with times and pictures", async () => {
-  const core = new FakeCore();
+  const core = newCore();
   const h = (await startMissions({
     core: null,
     missionsCore: core,
@@ -181,7 +123,7 @@ test("an ended mission gets one plain report in chat and on its card with steps,
 });
 
 test("a stopped mission also gets one plain report in chat and on its board card", async () => {
-  const core = new FakeCore();
+  const core = newCore();
   const h = (await startMissions({
     core: null,
     missionsCore: core,
@@ -232,7 +174,7 @@ test("a stopped mission also gets one plain report in chat and on its board card
 });
 
 test("cross-node path: captures step_results from fleet.subscribe task.result when ledger task_result has none", async () => {
-  const core = new FakeCore();
+  const core = newCore();
   const h = (await startMissions({
     core: null,
     missionsCore: core,
@@ -352,7 +294,7 @@ test("cross-node path: captures step_results from fleet.subscribe task.result wh
 });
 
 test("local runner path: captures step_results via runner.sender when ledger task_result has none", async () => {
-  const core = new FakeCore();
+  const core = newCore();
   const h = (await startMissions({
     core: null,
     missionsCore: core,

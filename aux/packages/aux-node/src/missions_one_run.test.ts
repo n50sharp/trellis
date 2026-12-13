@@ -9,10 +9,8 @@ import { test } from "node:test";
 
 import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import { pausedQuestion } from "../../mission/src/runner/steps.ts";
-import type { FleetDelivery } from "./fleet.ts";
-import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
-
-type Ev = { seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> };
+import { startMissions, type MissionsHandle } from "./missions.ts";
+import { FakeMissionsCore } from "./testutil.ts";
 
 const dirs: string[] = [];
 function tmp(): string {
@@ -24,41 +22,11 @@ process.on("exit", () => {
   for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
 });
 
-class FakeCore implements MissionsCorePort {
-  ledger: Ev[] = [];
-  async hello() {
-    return { role: "overlord" };
-  }
-  async call<T>(method: string, params?: unknown): Promise<T> {
-    if (method === "fleet.send") return { msg_id: "msg" } as T;
-    if (method === "fleet.status") return { nodes: [] } as T;
-    if (method === "ledger.append") return (await this.ledgerAppend((params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events)) as T;
-    throw new Error(`unexpected ${method}`);
-  }
-  subscribe(_kinds: string[], _cb: (d: FleetDelivery) => void) {
-    return () => {};
-  }
-  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-    return events.map((e) => {
-      const seq = this.ledger.length + 1;
-      this.ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> });
-      return { event_id: `ev-${seq}`, seq, hash: "h" };
-    });
-  }
-  async ledgerRead(from_seq: number, limit: number) {
-    return this.ledger.filter((e) => e.seq >= from_seq).slice(0, limit);
-  }
-  async ledgerReadImported() {
-    return [];
-  }
-  async reply() {}
-}
-
 const QUESTION = (step: number) => pausedQuestion({ step, steps: 8, instruction: "Turn the live flights layer on", done_when: "Live Flights reads ON", tried: ["skill", "agent"], evidence: "page" });
 const STEPS8 = ["open the map", "search Changi", "open flights", "turn the layer on", "read the count", "zoom out", "report", "clean up"];
 
 async function overlord(extra: Record<string, unknown> = {}) {
-  const core = new FakeCore();
+  const core = new FakeMissionsCore("overlord");
   const stateDir = tmp();
   const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000, ...extra } as never)) as MissionsHandle;
   const web = h.web as any;

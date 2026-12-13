@@ -6,52 +6,14 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { createChatApprovals } from "../../mission/src/assist/approvals.ts";
-import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
-
-class FakeCore implements MissionsCorePort {
-  ledger: Array<{ seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> }> = [];
-  createdTasks: Array<Record<string, unknown>> = [];
-  private seq = 0;
-
-  async hello() {
-    return { role: "overlord", node_id: "ov-1" };
-  }
-  async call<T>(method: string, params?: unknown): Promise<T> {
-    if (method === "fleet.status") {
-      return { node_id: "ov-1", nodes: [{ node_id: "ryzen", status: "online", capabilities: ["web"] }] } as T;
-    }
-    if (method === "fleet.send") return { msg_id: "m-1" } as T;
-    if (method === "fleet.tasks.create") {
-      const p = params as Record<string, unknown>;
-      this.createdTasks.push(p);
-      return { task: { task_id: `t-${this.createdTasks.length}` }, created: true } as T;
-    }
-    if (method === "ledger.append") {
-      const events = (params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events;
-      return (await this.ledgerAppend(events)) as T;
-    }
-    throw new Error(`unexpected ${method}`);
-  }
-  subscribe() {
-    return () => {};
-  }
-  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-    return events.map((e) => {
-      const seq = ++this.seq;
-      const ev = { seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> };
-      this.ledger.push(ev);
-      return { event_id: ev.event_id, seq, hash: "h" };
-    });
-  }
-  async ledgerRead(fromSeq: number) {
-    return { events: this.ledger.filter((e) => e.seq > fromSeq), next_seq: this.seq };
-  }
-}
-
+import { startMissions, type MissionsHandle } from "./missions.ts";
+import { FakeMissionsCore } from "./testutil.ts";
 
 async function boot(opts: { withChat: boolean }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r113h-ov-"));
-  const core = new FakeCore();
+  const core = new FakeMissionsCore("overlord", "ov-1", {
+    nodes: [{ node_id: "ryzen", status: "online", capabilities: ["web"] }],
+  });
   const chatApprovals = createChatApprovals({ runApprovals: null, decide: async () => {} });
   const runTurn = async () => ({
     text: JSON.stringify({
@@ -79,7 +41,7 @@ async function boot(opts: { withChat: boolean }) {
   return { dir, core, chatApprovals, h, id };
 }
 const planCards = (c: ReturnType<typeof createChatApprovals>, id: string) => c.messages().filter((m) => m.approval.kind === "plan" && m.approval.mission_id === id);
-const assigned = (core: FakeCore, id: string) => core.ledger.filter((e) => e.kind === "task_assigned" && e.payload.mission_id === id);
+const assigned = (core: FakeMissionsCore, id: string) => core.ledger.filter((e) => e.kind === "task_assigned" && e.payload.mission_id === id);
 
 test("R113h: Start on a planned mission asks for ONE plan approval, does not run yet; Approve then runs with plan_approved so no machine asks again", async () => {
   const { dir, core, chatApprovals, h, id } = await boot({ withChat: true });

@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { runApprovalMessage } from "../../mission/src/assist/approvals.ts";
+import { fakeExt as createFakeExt } from "./testutil.ts";
 import { createLearnWiring } from "./wire_learn.ts";
 
 type Handler = {
@@ -19,36 +20,21 @@ type Handler = {
 function rig(o: { dead: boolean }) {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "rv-t8a-"));
   const approvals = createRunApprovals();
-  let handler: Handler | null = null;
-  const seen = { netStart: 0, watchStart: 0, snapshot: 0 };
   // the evidence's tab: x-225253142-a43f73, listed as attached, its pipe gives EPIPE (overnight-7dec.md) -> the add-on never answers
   const fail = async (): Promise<never> => {
     throw new Error("the browser did not answer in 30 s");
   };
-  const fakeExt = {
-    isExtId: (id: string) => id.startsWith("x-"),
-    list: () => [{ pane_id: "x-225253142-a43f73", title: "God's Eye View", app: "God's Eye View", url: "http://127.0.0.1:42003/" }],
-    listFor: () => [],
-    setLearnHandler: (h: Handler) => void (handler = h),
-    startWatchMe: async () => {
-      seen.watchStart++;
-      if (o.dead) await fail();
-    },
-    stopWatchMe: async () => {},
-    startNetCapture: async () => {
-      seen.netStart++;
-      if (o.dead) await fail();
-    },
-    stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
+  const ext = createFakeExt({
+    tabs: [{ pane_id: "x-225253142-a43f73", title: "God's Eye View", app: "God's Eye View", url: "http://127.0.0.1:42003/" }],
+    onStartWatchMe: async () => { if (o.dead) await fail(); },
+    onStartNetCapture: async () => { if (o.dead) await fail(); },
     snapshot: async () => {
-      seen.snapshot++;
       if (o.dead) return fail();
       return { text: "Page: God's Eye View\n[e1] button \"Live Flights\"", url: "http://127.0.0.1:42003/", title: "God's Eye View" };
     },
-    act: async () => ({ ok: true, result: "ok", summary: "done" }),
-  };
-  const w = createLearnWiring({ controller: null, browserExt: fakeExt as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "NGOM-RYZEN5800X" })!;
-  return { w, approvals, h: () => handler!, seen };
+  });
+  const w = createLearnWiring({ controller: null, browserExt: ext.service as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "NGOM-RYZEN5800X" })!;
+  return { w, approvals, h: () => ext.handler<Handler>(), seen: ext.seen };
 }
 
 const waitPending = async (approvals: ReturnType<typeof createRunApprovals>, n: number) => {

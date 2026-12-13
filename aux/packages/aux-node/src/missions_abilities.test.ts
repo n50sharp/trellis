@@ -8,7 +8,8 @@ import { test } from "node:test";
 import { readAssistChatsSync } from "../../mission/src/assist/assist.ts";
 import { isSkillsOp } from "../../mission/src/plan/index.ts";
 import { wireUiMinion } from "./wire_ui_minion.ts";
-import { overlordAskSkills, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
+import { overlordAskSkills, startMissions, type MissionsHandle } from "./missions.ts";
+import { FakeMissionsCore } from "./testutil.ts";
 
 const goTo = { name: "Go to [place]", inputs: ["place"], goal: "Show a place on the map", status: "working" as const };
 
@@ -30,48 +31,33 @@ test("with no remote ask another machine gives no answer (planning goes on witho
 
 // The real wiring (review rework): on a real fleet the working skill lives on the minion that will run the step. The overlord (startMissions ->
 // wireUiOverlord) asks it over terminal.run, the minion (wireUiMinion) answers on terminal.out, and the planning prompt names the skill and its blank.
-type Cb = { kinds: string[]; cb: (d: unknown) => void };
-
 function fleet(o: { silent?: string[]; skillsOf: (node: string, app: string) => unknown[] }) {
-  const overlord: Cb[] = [];
-  const minions = new Map<string, Cb[]>();
   const asked: Array<{ to?: string; payload: Record<string, unknown> }> = [];
-  const ledger: Array<{ seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> }> = [];
-  const core = {
-    async hello() { return { role: "overlord", node_id: "ov" }; },
-    async call<T>(method: string, params?: unknown): Promise<T> {
-      if (method === "fleet.status") return { node_id: "ov", nodes: [{ node_id: "n2", name: "Laptop", state: "active", capabilities: [] }, { node_id: "n3", name: "Tablet", state: "active", capabilities: [] }] } as T;
-      if (method === "fleet.send") {
-        const m = params as { kind: string; to?: string; payload: Record<string, unknown> };
-        asked.push({ ...(m.to ? { to: m.to } : {}), payload: m.payload });
-        for (const c of minions.get(m.to ?? "") ?? []) if (c.kinds.includes(m.kind)) c.cb({ from: "ov", envelope: { kind: m.kind, sender: "ov", payload: m.payload } });
-        return {} as T;
-      }
-      if (method === "ledger.append") return (await core.ledgerAppend((params as { events: Array<{ kind: string; payload?: unknown }> }).events)) as T;
-      throw new Error(`unexpected ${method}`);
+  const minionCores = new Map<string, FakeMissionsCore>();
+  const core = new FakeMissionsCore("overlord", "ov", {
+    nodes: [
+      { node_id: "n2", name: "Laptop", state: "active", capabilities: [] },
+      { node_id: "n3", name: "Tablet", state: "active", capabilities: [] },
+    ],
+    onCall: (method, params) => {
+      if (method !== "fleet.send") return undefined;
+      const m = params as { kind: string; to?: string; payload: Record<string, unknown> };
+      asked.push({ ...(m.to ? { to: m.to } : {}), payload: m.payload });
+      minionCores.get(m.to ?? "")?.deliver(m.kind, "ov", m.payload);
+      return {};
     },
-    subscribe(kinds: string[], cb: (d: unknown) => void) { const c = { kinds, cb }; overlord.push(c); return () => { overlord.splice(overlord.indexOf(c), 1); }; },
-    async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-      return events.map((e) => { const seq = ledger.length + 1; ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> }); return { event_id: `ev-${seq}`, seq, hash: "h" }; });
-    },
-    async ledgerRead(from: number, limit: number) { return ledger.filter((e) => e.seq >= from).slice(0, limit); },
-    async reply() {},
-  } as unknown as MissionsCorePort;
+  });
   const unwire: Array<() => void> = [];
   for (const node of ["n2", "n3"]) {
-    if (o.silent?.includes(node)) { minions.set(node, []); continue; } // an online machine whose node does not answer
-    const cbs: Cb[] = [];
-    minions.set(node, cbs);
-    const port = {
-      async hello() { return { role: "minion", node_id: node }; },
-      async call(method: string, params?: { kind: string; payload: unknown }) {
-        if (method === "fleet.send" && params?.kind === "terminal.out") for (const c of [...overlord]) if (c.kinds.includes("terminal.out")) c.cb({ from: node, envelope: { kind: "terminal.out", sender: node, payload: params.payload } });
+    if (o.silent?.includes(node)) continue; // an online machine whose node does not answer
+    const port = new FakeMissionsCore("minion", node, {
+      onCall: (method, params) => {
+        const m = params as { kind: string; payload: unknown } | undefined;
+        if (method === "fleet.send" && m?.kind === "terminal.out") core.deliver("terminal.out", node, m.payload);
         return {};
       },
-      subscribe(kinds: string[], cb: (d: unknown) => void) { cbs.push({ kinds, cb }); return () => {}; },
-      async ledgerAppend() { return []; },
-      async reply() {},
-    };
+    });
+    minionCores.set(node, port);
     unwire.push(wireUiMinion({ port: port as never, agent: async () => "a", onError: (e) => { throw e; }, skillCard: async (app) => o.skillsOf(node, app) as never }) as never);
   }
   return { core, asked, stop: () => unwire.forEach((u) => (u as () => void)()) };

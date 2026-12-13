@@ -8,7 +8,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { buildSkillText } from "../../mission/src/learn/skillfile.ts";
 import type { LearnedSkillData, LearnStep } from "../../mission/src/learn/types.ts";
+import { FAST_SETTINGS_FILE, FAST_TODAY_FILE } from "../../agent-runtime/src/fast.ts";
 import { createCandidateSource, createFastRoute, createRouteFast, FAST_SHADOW_FILE, readShadowCounts } from "./fast_route.ts";
+import { FakeMissionsCore, waitFor } from "./testutil.ts";
 import { observeSessionEvents } from "./wire_turns.ts";
 
 const APP = { name: "Maps", origin: "https://maps.example.test" };
@@ -210,12 +212,7 @@ test("wireUiOverlord mounts the settings routes: no login is 401, an owner's cha
   const http = (await import("node:http")).default;
   const { wireUiOverlord } = await import("./wire_ui_overlord.ts");
   const skills = stateWith(SKILLS, { version: "jev-1.14", since: "2026-12-01T00:00:00Z", cases: 10, agrees: 10, skills: {}, exact: { cases: 0, agrees: 0 } });
-  const core = {
-    async hello() { return { role: "overlord" }; },
-    async call(method: string) { return method === "fleet.status" ? { nodes: [], health: [] } : {}; },
-    subscribe() { return () => {}; },
-    async ledgerAppend() { return []; }, async ledgerRead() { return []; }, async ledgerReadImported() { return []; }, async reply() {},
-  };
+  const core = new FakeMissionsCore("overlord");
   const rows: Array<{ kind: string; payload: any }> = [];
   const ui = wireUiOverlord({
     port: core as never, append: async (e) => void rows.push(...(e as never[])), router: { selection: { get: () => null }, missionStatus: () => ({ task_states: [], findings: [] }), getPlan: async () => null } as never,
@@ -244,11 +241,69 @@ test("wireUiOverlord mounts the settings routes: no login is 401, an owner's cha
   }
 });
 
-test("the daily cap the owner sets reaches the JEV decider: neither wire file hardcodes it any more", () => {
-  for (const f of ["wire_ui_overlord.ts", "wire_ui_minion.ts"]) {
-    const src = fs.readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
-    assert.doesNotMatch(src, /daily_cap_usd:\s*0\.5/, `${f} must read the cap from fast.json`);
-    assert.match(src, /daily_cap_usd:\s*(fastCap|cap)\(\)/, `${f} passes the fast.json cap to createFastDecider`);
+test("the daily cap the owner sets reaches the JEV decider: neither wire file hardcodes it any more", async () => {
+  const http = (await import("node:http")).default;
+  const { wireUiOverlord } = await import("./wire_ui_overlord.ts");
+  const { minionFastRoute } = await import("./wire_ui_minion.ts");
+  const prevShared = process.env.TRELLIS_SHARED_SKILLS;
+  delete process.env.TRELLIS_SHARED_SKILLS;
+  const now = new Date();
+  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const seed = (state: string) => {
+    fs.writeFileSync(path.join(state, FAST_SETTINGS_FILE), JSON.stringify({ mode: "on", readings: "off", provider: "typesafe", daily_cap_usd: 0.01 }));
+    fs.writeFileSync(path.join(state, FAST_TODAY_FILE), JSON.stringify({ day, decisions: 0, calls: 0, fellBack: 0, totalMs: 0, costUsd: 0.02 }));
+  };
+
+  const ovSkills = stateWith(SKILLS);
+  seed(ovSkills.state);
+  const ovCore = new FakeMissionsCore("overlord", "ov-1", {
+    nodes: [{ node_id: "ov-1", name: "Main", state: "active", capabilities: ["web"] }],
+    health: [{ node_id: "ov-1", state: "online", info: {} }],
+  });
+  const ovRows: Array<{ kind: string; payload: any }> = [];
+  const ui = wireUiOverlord({
+    port: ovCore as never,
+    coreEndpoint: "unused",
+    append: async (e) => void ovRows.push(...(e as never[])),
+    router: { selection: { get: () => null }, missionStatus: () => ({ task_states: [], findings: [] }), getPlan: async () => null } as never,
+    ledger: ovCore as never,
+    fleetStatus: () => ovCore.call("fleet.status") as never,
+    runTurn: async () => ({ text: "big model reply" }),
+    localPanes: () => ({ list: () => [{ pane_id: "p1", app: APP.origin, agent_id: "overlord" }] }),
+    config: {},
+    onError: (e) => { throw e; },
+    stateDir: ovSkills.state,
+  });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/assist`;
+    const login = { "content-type": "application/json", "Trellis-Login": "alice" };
+    const resp = await fetch(url, { method: "POST", headers: login, body: JSON.stringify({ screen: "operate", to: "machine:ov-1", text: "what is the cloud layer thing" }) });
+    assert.equal(resp.status, 200, await resp.text());
+    await waitFor(() => ovRows.some((r) => r.kind === "fast_decision" && r.payload.fallback_reason === "cap"), 3000, "overlord cap fallback");
+    assert.ok(ovRows.some((r) => r.kind === "fast_decision" && r.payload.fallback_reason === "cap"));
+
+    const mnSkills = stateWith(SKILLS);
+    seed(mnSkills.state);
+    const mnRows: Array<{ kind: string; payload: any }> = [];
+    const route = minionFastRoute({
+      stateDir: mnSkills.state,
+      coreEndpoint: "unused",
+      agent: async () => "coder",
+      panes: () => ({ list: () => [{ pane_id: "p1", app: APP.origin, agent_id: "coder" }] }),
+      append: (kind, payload) => void mnRows.push({ kind, payload }),
+      onError: (e) => { throw e; },
+    });
+    assert.ok(route, "minionFastRoute returned a route");
+    await route.wrap(async () => "big model reply")({ prompt: "what is the cloud layer thing", session_id: "s1" });
+    await route.idle();
+    assert.ok(mnRows.some((r) => r.kind === "fast_decision" && r.payload.fallback_reason === "cap"), JSON.stringify(mnRows));
+  } finally {
+    if (prevShared === undefined) delete process.env.TRELLIS_SHARED_SKILLS;
+    else process.env.TRELLIS_SHARED_SKILLS = prevShared;
+    server.close();
+    await ui.close?.();
   }
 });
 
@@ -256,12 +311,7 @@ test("a cap change through the settings route is stored in fast.json", async () 
   const http = (await import("node:http")).default;
   const { wireUiOverlord } = await import("./wire_ui_overlord.ts");
   const skills = stateWith(SKILLS);
-  const core = {
-    async hello() { return { role: "overlord" }; },
-    async call(method: string) { return method === "fleet.status" ? { nodes: [], health: [] } : {}; },
-    subscribe() { return () => {}; },
-    async ledgerAppend() { return []; }, async ledgerRead() { return []; }, async ledgerReadImported() { return []; }, async reply() {},
-  };
+  const core = new FakeMissionsCore("overlord");
   const ui = wireUiOverlord({
     port: core as never, append: async () => {}, router: { selection: { get: () => null }, missionStatus: () => ({ task_states: [], findings: [] }), getPlan: async () => null } as never,
     ledger: core as never, fleetStatus: () => core.call("fleet.status") as never, config: {}, onError: (e) => { throw e; }, stateDir: skills.state,

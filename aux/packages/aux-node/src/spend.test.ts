@@ -3,11 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import type { CoreClient, LedgerEvent } from "@trellis/aux-sdk";
+import { CoreClient, type LedgerEvent } from "@trellis/aux-sdk";
 import { openNodeDb } from "@trellis/memory";
 import { BUS_EXTENSION_METHODS } from "./agents.ts";
 import { NODE_DB } from "./memory.ts";
 import { aggregateSpend, exportSpendCsv, formatCostTotal, readSpendReport, spendReportHandler } from "./spend.ts";
+import { startFakeCore } from "./testutil.ts";
 
 function makeEvent(seq: number, kind: string, ts: string, agent_id: string, payload: Record<string, unknown>, turn_id: string | null = null): LedgerEvent {
   return {
@@ -120,27 +121,30 @@ test("readSpendReport reads real node.db outcomes and core ledger events, and ha
     ).run("t1", "s1", "overlord", "mission-42", "task-1", 400, 100, 0.02, "2026-12-10T05:00:00.000Z");
     db.close();
 
-    const fakeCore = {
-      async ledgerRead(opts: { from_seq: number }) {
-        if (opts.from_seq > 1) return { events: [] };
-        return {
-          events: [
-            makeEvent(1, "usage", "2026-12-10T05:00:00.000Z", "overlord", { provider: "anthropic", model: "claude", lane: "main", input: 400, output: 100, cache_read: 0, cache_write: 0, cost: 0.02, billed: true }, "t1"),
-          ],
-        };
-      },
-    } as unknown as CoreClient;
+    const core = await startFakeCore(stateDir);
+    const coreClient = new CoreClient({ endpoint: core.endpoint });
+    core.push({
+      kind: "usage",
+      ts: "2026-12-10T05:00:00.000Z",
+      agent_id: "overlord",
+      session_id: "s-1",
+      payload: { provider: "anthropic", model: "claude", lane: "main", input: 400, output: 100, cache_read: 0, cache_write: 0, cost: 0.02, billed: true },
+    });
+    try {
+      const report = await readSpendReport({ core: coreClient, stateDir, by: "mission", days: 7, now: () => Date.parse("2026-12-10T12:00:00.000Z") });
+      assert.equal(report.rows.length, 1);
+      assert.equal(report.rows[0]!.mission, "mission-42");
+      assert.equal(report.rows[0]!.cost_usd, 0.02);
 
-    const report = await readSpendReport({ core: fakeCore, stateDir, by: "mission", days: 7, now: () => Date.parse("2026-12-10T12:00:00.000Z") });
-    assert.equal(report.rows.length, 1);
-    assert.equal(report.rows[0]!.mission, "mission-42");
-    assert.equal(report.rows[0]!.cost_usd, 0.02);
-
-    const handler = spendReportHandler({ core: fakeCore, stateDir });
-    await assert.rejects(() => handler({ by: "bogus" }), /E_BAD_REQUEST|must be/);
-    await assert.rejects(() => handler({ days: 0 }), /E_BAD_REQUEST|positive/);
-    assert.equal(formatCostTotal(0, 0), "$0.0000");
-    assert.equal(formatCostTotal(1.25, 3), "$1.2500 + 3 unpriced calls");
+      const handler = spendReportHandler({ core: coreClient, stateDir });
+      await assert.rejects(() => handler({ by: "bogus" }), /E_BAD_REQUEST|must be/);
+      await assert.rejects(() => handler({ days: 0 }), /E_BAD_REQUEST|positive/);
+      assert.equal(formatCostTotal(0, 0), "$0.0000");
+      assert.equal(formatCostTotal(1.25, 3), "$1.2500 + 3 unpriced calls");
+    } finally {
+      await coreClient.close();
+      await core.close();
+    }
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
   }

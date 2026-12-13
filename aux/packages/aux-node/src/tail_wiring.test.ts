@@ -9,80 +9,15 @@ import { test } from "node:test";
 
 import { startCanvasServer } from "../../canvas/src/server/index.ts";
 import type { CoreBridge } from "../../canvas/src/server/types.ts";
-import type { FleetDelivery } from "./fleet.ts";
-import type { MissionsCorePort } from "./missions.ts";
+import { FakeMissionsCore, waitFor } from "./testutil.ts";
 import { startServices } from "./wire_services.ts";
 import { createAuxTurns } from "./wire_turns.ts";
 
-type Ev = { seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> };
-
-class FakeCore implements MissionsCorePort {
-  ledger: Ev[] = [];
-  calls: Array<{ method: string; params: unknown }> = [];
-  cbs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
-  /** the other side of the in-memory fleet port */
-  peer?: FakeCore;
-  /** minion ledger events are mirrored to the overlord ledger (replication) */
-  mirror?: FakeCore;
-  role: string;
-  id: string;
-  constructor(role: string, id: string) {
-    this.role = role;
-    this.id = id;
-  }
-  async hello() {
-    return { role: this.role };
-  }
-  async call<T>(method: string, params?: unknown): Promise<T> {
-    this.calls.push({ method, params });
-    switch (method) {
-      case "fleet.status":
-        return { nodes: [{ node_id: "n1", state: "active", os: "linux", arch: "amd64", capabilities: ["web"] }], health: [{ node_id: "n1", state: "online", info: { core_version: "1.0.0", aux_version: "1.0.0" } }] } as T;
-      case "core.hello":
-        return { node_id: this.id, core_version: "1.0.0", aux_version: "1.0.0" } as T;
-      case "fleet.send": {
-        const p = params as { kind: string; payload: unknown };
-        this.peer?.emit(p.kind, p.payload);
-        return {} as T;
-      }
-      case "fleet.send_object":
-      case "release.apply":
-        return { ok: true } as T;
-      case "blob.put":
-        return { sha256: "sha256:" + "a".repeat(64), size: 3 } as T;
-      case "policy.versions":
-        return { current: { version: "v1", hash: "h1" }, versions: [] } as T;
-      case "ledger.query":
-        return { events: [], has_more: false } as T;
-      case "ledger.read":
-        return { events: [] } as T;
-      case "backup.status":
-        return { last: null, target: "", key_fp: null } as T;
-      default:
-        throw new Error(`unexpected ${method}`);
-    }
-  }
-  subscribe(kinds: string[], cb: (d: FleetDelivery) => void) {
-    this.cbs.push({ kinds, cb });
-    return () => {};
-  }
-  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-    return events.map((e) => {
-      const seq = this.ledger.length + 1;
-      const ev = { seq, event_id: `${this.id}-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> };
-      this.ledger.push(ev);
-      if (this.mirror) void this.mirror.ledgerAppend([{ kind: e.kind, payload: e.payload }]);
-      return { event_id: ev.event_id, seq, hash: "h" };
-    });
-  }
-  async ledgerRead(from: number, limit: number) {
-    return this.ledger.filter((e) => e.seq >= from).slice(0, limit);
-  }
-  async reply() {}
-  emit(kind: string, payload: unknown) {
-    for (const s of this.cbs.filter((c) => c.kinds.includes(kind))) s.cb({ from: this.id, envelope: { kind, sender: this.id, payload } });
-  }
-}
+const newCore = (role: string, id: string) =>
+  new FakeMissionsCore(role, id, {
+    nodes: [{ node_id: "n1", state: "active", os: "linux", arch: "amd64", capabilities: ["web"] }],
+    health: [{ node_id: "n1", state: "online", info: { core_version: "1.0.0", aux_version: "1.0.0" } }],
+  });
 
 const bridge = {
   async fleetStatus() {
@@ -112,13 +47,7 @@ function req(sock: string, method: string, p: string, body?: unknown): Promise<{
   });
 }
 
-async function until(cond: () => boolean, what: string, ms = 8000): Promise<void> {
-  const t0 = Date.now();
-  while (!cond()) {
-    if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
+const until = (cond: () => boolean, what: string, ms = 8000) => waitFor(cond, ms, what);
 
 const noAgents = () => createAuxTurns({ async call() { return { agents: [] } as never; }, onNotification() {} });
 
@@ -133,8 +62,8 @@ test("tail: rollout on the overlord -> update.offer on the minion -> drain, rele
   fs.writeFileSync(path.join(rel, "aux-linux-amd64.tar"), "tar");
   fs.writeFileSync(path.join(rel, "aux-linux-amd64.tar.sig.json"), "{}");
 
-  const ov = new FakeCore("overlord", "ov");
-  const mn = new FakeCore("minion", "n1");
+  const ov = newCore("overlord", "ov");
+  const mn = newCore("minion", "n1");
   ov.peer = mn;
   mn.mirror = ov;
 
@@ -145,9 +74,7 @@ test("tail: rollout on the overlord -> update.offer on the minion -> drain, rele
   const minion = await startServices({ core: null, stateDir: path.join(dir, "mn-state"), fleetCore: mn, missionsCore: mn, onError: (e) => errors.push(e), connectTurns: noAgents });
   try {
     assert.equal(mn.cbs.filter((c) => c.kinds.includes("update.offer")).length, 1, "the minion wiring subscribes to update.offer exactly once");
-    const src = (f: string) => fs.readFileSync(new URL(f, import.meta.url), "utf8");
-    assert.equal(src("./fleet.ts").match(/\bwireTailMinion\(/g)?.length, 1, "wireTailMinion called once from fleet.ts");
-    assert.equal(src("./missions.ts").match(/\bwireTailOverlord\(/g)?.length, 1, "wireTailOverlord called once from missions.ts");
+    // wireTailMinion once: covered by mn.cbs above; wireTailOverlord once: covered by /rules, /traces, /backup and rollout below (and wire_tail_overlord.test.ts).
 
     for (const p of ["/mission/api/rules", "/mission/api/traces", "/mission/api/backup"]) {
       const r = await req(sock, "GET", p);

@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, it } from "node:test";
@@ -14,6 +13,7 @@ import { afterEach, it } from "node:test";
 import { CoreClient } from "@trellis/aux-sdk";
 import { createMissionRunner } from "../../mission/src/runner/run.ts";
 import { startPanes, type PanesHandle } from "./panes.ts";
+import { paneCall, startFakeCore, waitFor } from "./testutil.ts";
 import { bindBrowserTabMission } from "./wire_services.ts";
 
 const APP_ORIGIN = "http://127.0.0.1:42003";
@@ -32,71 +32,12 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-/** The node's core socket for startPanes: no pane.cdp (a node without CDP), ledger.append accepted. */
-async function fakeCoreSocket(): Promise<string> {
-  const socketPath = path.join(tempDir("r136-core-"), "core.sock");
-  const conns = new Set<net.Socket>();
-  let n = 0;
-  const server = net.createServer((sock) => {
-    conns.add(sock);
-    sock.on("error", () => {});
-    let buf = "";
-    sock.setEncoding("utf8");
-    sock.on("data", (c: string) => {
-      buf += c;
-      if (buf.startsWith("POST ")) {
-        // live.publish (a frame of the tab) is an HTTP POST on the core socket
-        buf = "";
-        sock.end('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{"dropped":false}');
-        return;
-      }
-      for (let nl = buf.indexOf("\n"); nl !== -1; nl = buf.indexOf("\n")) {
-        const line = buf.slice(0, nl).trim();
-        buf = buf.slice(nl + 1);
-        if (!line) continue;
-        const req = JSON.parse(line) as { id: unknown; method: string; params?: { events?: unknown[] } };
-        const reply = (body: Record<string, unknown>) => sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...body })}\n`);
-        if (req.method === "core.hello") reply({ result: { api_versions: ["core.v1"], core_version: "test", node_id: "n-1", principal: "aux", role: "minion" } });
-        else if (req.method === "ledger.append") reply({ result: (req.params?.events ?? []).map(() => ({ event_id: `ev-${++n}` })) });
-        else reply({ error: { code: -32601, message: "Method not found" } });
-      }
-    });
-  });
-  await new Promise<void>((r) => server.listen(socketPath, () => r()));
-  cleanups.push(async () => {
-    for (const s of conns) s.destroy();
-    await new Promise<void>((r) => server.close(() => r()));
-  });
-  return socketPath;
-}
-
-type RpcReply = { result?: any; error?: { code: number; message: string; data?: { code: string; message: string } } };
-
-function paneCall(socketPath: string, method: string, params: Record<string, unknown>): Promise<RpcReply> {
-  return new Promise((resolve, reject) => {
-    const sock = net.createConnection({ path: socketPath });
-    let buf = "";
-    sock.setEncoding("utf8");
-    sock.on("error", reject);
-    sock.on("connect", () => sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })}\n`));
-    sock.on("data", (c: string) => {
-      buf += c;
-      const nl = buf.indexOf("\n");
-      if (nl === -1) return;
-      sock.destroy();
-      resolve(JSON.parse(buf.slice(0, nl)) as RpcReply);
-    });
-  });
-}
-
-async function until(fn: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
-  assert.ok(fn(), `condition not met in time: ${what}`);
-}
-
+const until = (fn: () => boolean, what: string) => waitFor(fn, 2000, what);
 
 async function rig(withHook: boolean, page?: { missions: string[] }) {
-  const client = new CoreClient({ endpoint: await fakeCoreSocket() });
+  const core = await startFakeCore(tempDir("r136-core-"), { ledgerArray: true });
+  cleanups.push(() => core.close());
+  const client = new CoreClient({ endpoint: core.endpoint });
   cleanups.push(() => client.close());
   const paneSocketPath = path.join(tempDir("r136-pane-"), "pane.sock");
   const panes = (await startPanes({ core: client, paneSocketPath, stateDir: tempDir("r136-state-"), desktop: null })) as PanesHandle;

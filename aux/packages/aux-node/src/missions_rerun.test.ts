@@ -10,53 +10,18 @@ import path from "node:path";
 import { test } from "node:test";
 import { readAssistChatsSync } from "../../mission/src/assist/assist.ts";
 
-import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
-import type { FleetDelivery } from "./fleet.ts";
+import { startMissions, type MissionsHandle } from "./missions.ts";
+import { FakeMissionsCore } from "./testutil.ts";
 
 const APP = "https://eye.example.test";
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "r122-"));
 
-interface Ev {
-  seq: number;
-  event_id: string;
-  kind: string;
-  ts: string;
-  payload: Record<string, unknown>;
-}
-
-class FakeCore implements MissionsCorePort {
-  ledger: Ev[] = [];
-  readonly role = "overlord";
-  readonly nodeId = "overlord-1";
-  async hello() {
-    return { role: this.role, node_id: this.nodeId };
-  }
-  async call<T>(method: string, params?: unknown): Promise<T> {
-    if (method === "fleet.send") return { msg_id: "msg-1" } as T;
-    if (method === "fleet.status")
-      return {
-        node_id: this.nodeId,
-        nodes: [{ node_id: "n1", name: "Laptop", state: "active", scopes: ["view", "work"], capabilities: ["web"], pane_apps: [APP] }],
-        health: [{ node_id: "n1", state: "online", info: {} }],
-      } as T;
-    if (method === "ledger.append") return (await this.ledgerAppend((params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events)) as T;
-    throw new Error(`unexpected ${method}`);
-  }
-  subscribe(_kinds: string[], _cb: (d: FleetDelivery) => void) {
-    return () => undefined;
-  }
-  async reply() {}
-  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-    return events.map((e) => {
-      const seq = this.ledger.length + 1;
-      this.ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: "2026-12-05T03:00:00Z", payload: (e.payload ?? {}) as Record<string, unknown> });
-      return { event_id: `ev-${seq}`, seq };
-    });
-  }
-  async ledgerRead(from: number, limit: number) {
-    return this.ledger.filter((e) => e.seq >= from).slice(0, limit);
-  }
-}
+const newCore = () =>
+  new FakeMissionsCore("overlord", "overlord-1", {
+    ts: "2026-12-05T03:00:00Z",
+    nodes: [{ node_id: "n1", name: "Laptop", state: "active", scopes: ["view", "work"], capabilities: ["web"], pane_apps: [APP] }],
+    health: [{ node_id: "n1", state: "online", info: {} }],
+  });
 
 const stepOf = (way: unknown) => ({
   instruction: "Show the ships layer",
@@ -100,7 +65,7 @@ const until = async (f: () => boolean, what: string): Promise<void> => {
 };
 
 async function rig() {
-  const core = new FakeCore();
+  const core = newCore();
   const stateDir = tmp();
   const prompts: string[] = [];
   const saved: Array<{ name: string; inputs: string[]; goal: string; status: "working" | "not_working" | "untested" }> = [];

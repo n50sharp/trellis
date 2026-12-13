@@ -8,11 +8,12 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { PaneController } from "../../pane/src/controller/pane.ts";
-import { fakeCore } from "../../pane/src/controller/fake.ts";
+import { fakeBrowser, fakeCore } from "../../pane/src/controller/fake.ts";
 
 import type { ActInfo, ModeGate } from "../../pane/src/index.ts";
 import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
-import { startFleet, type FleetCorePort, type FleetDelivery } from "./fleet.ts";
+import { startFleet } from "./fleet.ts";
+import { FakeMissionsCore, paneCall, spawnMain, startFakeCore, tempEndpoint, waitFor, writeConfig } from "./testutil.ts";
 import { feedLocalMode, wireTrustMinion } from "./wire_trust_minion.ts";
 
 const act = (o: Partial<ActInfo> = {}): ActInfo => ({
@@ -26,26 +27,11 @@ const act = (o: Partial<ActInfo> = {}): ActInfo => ({
 });
 
 function fakePort() {
-  const cbs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
-  const port = {
-    async hello() {
-      return { role: "minion" };
-    },
-    async call() {
-      return {};
-    },
-    subscribe(kinds: string[], cb: (d: FleetDelivery) => void) {
-      cbs.push({ kinds, cb });
-      return () => {};
-    },
-    async ledgerAppend() {
-      return [];
-    },
-    async reply() {},
-  } as unknown as FleetCorePort;
-  const emit = (kind: string, payload: unknown) =>
-    cbs.filter((c) => c.kinds.includes(kind)).forEach((c) => c.cb({ envelope: { kind, payload } } as never));
-  return { port, emit };
+  const port = new FakeMissionsCore("minion");
+  return {
+    port,
+    emit: (kind: string, payload: unknown) => port.deliver(kind, "ov", payload),
+  };
 }
 
 function setup() {
@@ -126,9 +112,102 @@ test("a real pane act stamped m1 is no longer drafted after mission.mode advisor
   await ctl.closeAll("stop");
 });
 
-test("main.ts passes the pane controller into the services context", () => {
-  const src = fs.readFileSync(new URL("./main.ts", import.meta.url), "utf8");
-  assert.match(src, /startServices\(\{[\s\S]*paneController: panes \? panes\.controller : null/);
+test("main.ts passes the pane controller into the services context", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "t163-main-"));
+  const browser = fakeBrowser({ log: [], events: [] });
+  let releaseTurn: (() => void) | undefined;
+  const turnGate = new Promise<void>((r) => {
+    releaseTurn = r;
+  });
+  let turnStarted = false;
+  const core = await startFakeCore(dir, {
+    role: "minion",
+    paneEnabled: true,
+    liveEnabled: true,
+    ledgerArray: true,
+    onPaneCdp: (socket, _p, initialBuf) => {
+      if (initialBuf.length > 0) browser.stream.writable.write(initialBuf);
+      socket.pipe(browser.stream.writable);
+      browser.stream.readable.pipe(socket);
+      socket.on("close", () => browser.end());
+    },
+    onAgent: async (ctx) => {
+      ctx.peer.handle("turn.run", async (raw) => {
+        const p = raw as { session_id: string; turn_id: string };
+        ctx.peer.notify("event", { agent: ctx.agent, session_id: p.session_id, turn_id: p.turn_id, type: "turn_start", data: { model: "claude-sonnet-4-6" } });
+        turnStarted = true;
+        await turnGate;
+        const usage = { input: 1, output: 1, cache_read: 0, cache_write: 0, cost: 0 };
+        ctx.peer.notify("event", { agent: ctx.agent, session_id: p.session_id, turn_id: p.turn_id, type: "message_end", data: { content: [{ type: "text", text: '{"summary":"ok"}' }] } });
+        ctx.peer.notify("event", { agent: ctx.agent, session_id: p.session_id, turn_id: p.turn_id, type: "turn_end", data: { stop_reason: "end", usage } });
+        return { stop_reason: "end", usage };
+      });
+      await ctx.peer.call("bus.hello", { agent: ctx.agent, launch_id: ctx.launchId, version: "0.1.0" });
+    },
+  });
+  const paneSocket = tempEndpoint(dir, "pane");
+  const main = await spawnMain({
+    socket: core.endpoint,
+    auxSocket: tempEndpoint(dir, "aux"),
+    configDir: writeConfig(dir, { "agents/coder.toml": 'schema_version = 1\npersona = "Coder"\nrole = "coder"\nmodel = "claude-sonnet-4-6"\n' }),
+    stateDir: path.join(dir, "state"),
+    env: { TRELLIS_PANE_SOCKET: paneSocket },
+  });
+  try {
+    await waitFor(
+      () =>
+        core.requests.some(
+          (r) => r.method === "fleet.subscribe" && Array.isArray((r.params as { kinds?: string[] })?.kinds) && (r.params as { kinds: string[] }).kinds.includes("mission.mode"),
+        ) &&
+        core.requests.some(
+          (r) => r.method === "fleet.subscribe" && Array.isArray((r.params as { kinds?: string[] })?.kinds) && (r.params as { kinds: string[] }).kinds.includes("task.assign"),
+        ),
+      5000,
+      "mission.mode and task.assign subscribe",
+    );
+    core.pushFleet(
+      "task.assign",
+      {
+        task_id: "t1",
+        run_id: "r1",
+        mission_id: "m1",
+        agent: "coder",
+        title: "orders",
+        instruction: "orders",
+        body: JSON.stringify({ mission_id: "m1", app: { app_id: "shop", source: "web", origin: "https://shop.example.test/orders" } }),
+      },
+      "ov",
+    );
+    let paneId = "";
+    await waitFor(async () => {
+      if (!turnStarted) return false;
+      const list = await paneCall(paneSocket, "pane.list", { agent_id: "coder" });
+      const panes = (list.result as { panes?: Array<{ pane_id: string }> } | undefined)?.panes ?? [];
+      if (panes.length === 0) return false;
+      paneId = panes[0]!.pane_id;
+      return true;
+    }, 5000, "mission task opens stamped pane");
+
+    const snap = await paneCall(paneSocket, "pane.snapshot", { agent_id: "coder", pane_id: paneId });
+    const ref = /\[(\w+)\]\s+button\s+"?View order"?/.exec(String((snap.result as { text: string }).text))?.[1];
+    assert.ok(ref, `expected View order ref in snapshot: ${JSON.stringify(snap)}`);
+
+    let lastAct: unknown;
+    await waitFor(async () => {
+      core.pushFleet("mission.mode", { mission_id: "m1", mode: "advisor", sop_allow: [], seq: 1 }, "ov");
+      await new Promise((r) => setTimeout(r, 25));
+      lastAct = await paneCall(paneSocket, "pane.act", { agent_id: "coder", pane_id: paneId, request: { kind: "click", ref } });
+      return core.ledger.some((e) => {
+        const p = e.payload as { mode?: string; mode_rule?: string };
+        return e.kind === "pane_action" && p.mode === "advisor" && p.mode_rule === "mode_advisor";
+      });
+    }, 5000, `pane_action stamped with mode advisor (lastAct=${JSON.stringify(lastAct)})`);
+  } finally {
+    releaseTurn?.();
+    await main.close();
+    await core.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("supervisor: a hit names the SOP the entry came from (mode_rule sop:<name>)", () => {

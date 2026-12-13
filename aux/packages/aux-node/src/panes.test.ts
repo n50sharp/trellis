@@ -23,122 +23,17 @@ import { createCanvasRoutes } from "../../canvas/src/server/index.ts";
 import { SerialPublisher } from "../../pane/src/live/publish.ts";
 import { createBrowserExt } from "./browser_ext.ts";
 import { startMinionPages } from "./minion_pages.ts";
+import { paneCall, spawnMain, startFakeCore, tempEndpoint, writeConfig } from "./testutil.ts";
 import { wireMinionPages } from "./wire_ui_minion.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function startFakeCore(opts: { role: string; paneEnabled: boolean; liveEnabled?: boolean }): {
-  socketPath: string;
-  requests: Array<{ method: string; params: unknown }>;
-  pushLive(msg: Record<string, unknown>): void;
-  /** live.publish calls (HTTP POST over the core socket): the header the node sent and the body size. */
-  published: Array<{ header: Record<string, unknown>; body: Buffer }>;
-  close(): Promise<void>;
-} {
+function startCoreSrv(handles: Array<() => Promise<void>>, opts: { role: string; paneEnabled: boolean; liveEnabled?: boolean }) {
   const dir = makeTempDir("trellis-panes-");
-  const socketPath = path.join(dir, "core.sock");
-  const requests: Array<{ method: string; params: unknown }> = [];
-  const liveSockets = new Set<net.Socket>();
-  const published: Array<{ header: Record<string, unknown>; body: Buffer }> = [];
-
-  const server = net.createServer((sock) => {
-    let buf = Buffer.alloc(0);
-    sock.on("data", (chunk) => {
-      buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
-      if (buf.subarray(0, 5).toString() === "POST ") {
-        // live.publish is an HTTP POST on the core socket
-        const end = buf.indexOf("\r\n\r\n");
-        if (end === -1) return;
-        const head = buf.subarray(0, end).toString("utf8");
-        const len = Number(/content-length:\s*(\d+)/i.exec(head)?.[1] ?? 0);
-        if (buf.length < end + 4 + len) return;
-        const hdr = /trellis-live-req:\s*(.+)/i.exec(head)?.[1];
-        if (hdr) published.push({ header: JSON.parse(hdr) as Record<string, unknown>, body: Buffer.from(buf.subarray(end + 4, end + 4 + len)) });
-        buf = Buffer.alloc(0);
-        sock.end('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{"dropped":false}');
-        return;
-      }
-      const nl = buf.indexOf(0x0a);
-      if (nl === -1) return;
-      const line = buf.subarray(0, nl).toString("utf8").trim();
-      buf = buf.subarray(nl + 1);
-      const req = JSON.parse(line) as { id: string | number; method: string; params?: unknown };
-      requests.push({ method: req.method, params: req.params });
-
-      if (req.method === "core.hello") {
-        sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { api_versions: ["core.v1"], core_version: "test", node_id: "n-1", principal: "aux", role: opts.role } })}\n`);
-        return;
-      }
-      if (req.method === "pane.cdp") {
-        if (!opts.paneEnabled) {
-          sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32601, message: "Method not found" } })}\n`);
-        } else {
-          sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32602, message: "pane.cdp: pane_id is required", data: { code: "E_BAD_REQUEST", message: "pane.cdp: pane_id is required" } } })}\n`);
-        }
-        return;
-      }
-      if (req.method === "live.subscribe") {
-        if (!opts.liveEnabled) {
-          sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32601, message: "Method not found" } })}\n`);
-          return;
-        }
-        liveSockets.add(sock);
-        sock.once("close", () => liveSockets.delete(sock));
-        sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { subscribed: true } })}\n`);
-        return;
-      }
-      if (req.method === "ledger.append") {
-        const evs = (req.params as { events: unknown[] }).events;
-        sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: evs.map((_, i) => ({ event_id: `ev-${requests.length}-${i}` })) })}\n`);
-        return;
-      }
-      if (req.method === "live.reply") {
-        sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } })}\n`);
-        return;
-      }
-      if (req.method === "fleet.status") {
-        sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { role: opts.role, node_id: "n-1", nodes: [] } })}\n`);
-        return;
-      }
-      sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32601, message: "Method not found" } })}\n`);
-    });
-  });
-
-  server.listen(socketPath);
-  return {
-    socketPath,
-    requests,
-    published,
-    pushLive(msg: Record<string, unknown>) {
-      const line = `${JSON.stringify(msg)}\n`;
-      for (const s of liveSockets) s.write(line);
-    },
-    async close() {
-      for (const s of liveSockets) s.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      fs.rmSync(dir, { recursive: true, force: true });
-    },
-  };
-}
-
-function paneCall(socketPath: string, method: string, params?: unknown): Promise<{ result?: unknown; error?: { code: number; message: string; data?: { code: string; message: string } } }> {
-  return new Promise((resolve, reject) => {
-    const sock = net.createConnection({ path: socketPath });
-    let buf = "";
-    sock.setEncoding("utf8");
-    sock.on("error", reject);
-    sock.on("connect", () => sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })}\n`));
-    sock.on("data", (c: string) => {
-      buf += c;
-      const nl = buf.indexOf("\n");
-      if (nl === -1) return;
-      sock.destroy();
-      const msg = JSON.parse(buf.slice(0, nl)) as { result?: unknown; error?: { code: number; message: string; data?: { code: string; message: string } } };
-      resolve(msg.error ? { error: msg.error } : { result: msg.result });
-    });
-  });
+  handles.push(async () => fs.rmSync(dir, { recursive: true, force: true }));
+  return startFakeCore(dir, { ...opts, ledgerArray: true });
 }
 
 function fakeController(): { ctl: PaneRpcController; calls: Array<{ fn: string; args: unknown[] }> } {
@@ -307,9 +202,9 @@ describe("startPanes", () => {
   });
 
   it("does not start A10 or canvas server on minion with [pane] disabled", async () => {
-    const coreSrv = startFakeCore({ role: "minion", paneEnabled: false });
+    const coreSrv = await startCoreSrv(handles, { role: "minion", paneEnabled: false });
     handles.push(() => coreSrv.close());
-    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    const client = new CoreClient({ endpoint: coreSrv.endpoint });
     handles.push(() => client.close());
 
     const sockDir = makeTempDir("trellis-nopane-");
@@ -329,9 +224,9 @@ describe("startPanes", () => {
   });
 
   it("starts A10 on minion with [pane] enabled and replies to live.lease", async () => {
-    const coreSrv = startFakeCore({ role: "minion", paneEnabled: true, liveEnabled: true });
+    const coreSrv = await startCoreSrv(handles, { role: "minion", paneEnabled: true, liveEnabled: true });
     handles.push(() => coreSrv.close());
-    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    const client = new CoreClient({ endpoint: coreSrv.endpoint });
     handles.push(() => client.close());
 
     const sockDir = makeTempDir("trellis-panesock-");
@@ -362,9 +257,9 @@ describe("startPanes", () => {
   });
 
   it("starts canvas server on overlord and A10 when [pane] is enabled", async () => {
-    const coreSrv = startFakeCore({ role: "overlord", paneEnabled: true, liveEnabled: true });
+    const coreSrv = await startCoreSrv(handles, { role: "overlord", paneEnabled: true, liveEnabled: true });
     handles.push(() => coreSrv.close());
-    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    const client = new CoreClient({ endpoint: coreSrv.endpoint });
     handles.push(() => client.close());
     const sockDir = makeTempDir("trellis-canvas-");
     const canvasSocketPath = path.join(sockDir, "canvas.sock");
@@ -485,9 +380,9 @@ describe("browser extension on the node (card t_67ea0d28)", () => {
 
   it("a fake extension attaches a tab: pane tools list it, snapshot and act go to it, the act is a ledger pane_action, the canvas gets nav and frame, detach closes it", async () => {
     const http = await import("node:http");
-    const coreSrv = startFakeCore({ role: "minion", paneEnabled: false });
+    const coreSrv = await startCoreSrv(handles, { role: "minion", paneEnabled: false });
     handles.push(() => coreSrv.close());
-    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    const client = new CoreClient({ endpoint: coreSrv.endpoint });
     handles.push(() => client.close());
     const sockDir = makeTempDir("trellis-ext-");
     handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
@@ -576,9 +471,9 @@ describe("attached tabs belong to the selected mission (card t_88ec307b)", () =>
 
   it("the pane carries the selected mission; its agent lists and drives it, another mission's agent does not; a switch re-stamps; the chat assistant sees all", async () => {
     const http = await import("node:http");
-    const coreSrv = startFakeCore({ role: "minion", paneEnabled: false });
+    const coreSrv = await startCoreSrv(handles, { role: "minion", paneEnabled: false });
     handles.push(() => coreSrv.close());
-    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    const client = new CoreClient({ endpoint: coreSrv.endpoint });
     handles.push(() => client.close());
     const sockDir = makeTempDir("trellis-ext-");
     handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
@@ -648,9 +543,9 @@ describe("attached tabs belong to the selected mission (card t_88ec307b)", () =>
   it("picking a mission through the real mission http chain (POST /mission/api/selected) moves the attached tab (card t_7fc1a196)", async () => {
     const http = await import("node:http");
     const { mountMissionHttp, startMissions } = await import("./missions.ts");
-    const coreSrv = startFakeCore({ role: "minion", paneEnabled: false });
+    const coreSrv = await startCoreSrv(handles, { role: "minion", paneEnabled: false });
     handles.push(() => coreSrv.close());
-    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    const client = new CoreClient({ endpoint: coreSrv.endpoint });
     handles.push(() => client.close());
     const sockDir = makeTempDir("trellis-ext-");
     handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
@@ -1224,17 +1119,55 @@ describe("D71: the add-on pairing file is kept in the node's own state folder", 
     while (handles.length > 0) await handles.pop()!();
   });
 
-  it("main.ts hands the aux API server's state folder (the --aux-state one) to startPanes, so the real node path writes the pairing there", () => {
-    const src = fs.readFileSync(new URL("./main.ts", import.meta.url), "utf8");
-    const call = /startPanes\(\{[\s\S]*?\n  \}\);/.exec(src);
-    assert.ok(call, "main.ts calls startPanes({...})");
-    assert.match(call[0], /stateDir:\s*auxApiServer\.stateDir/, "startPanes gets stateDir from the aux API server (it resolves --aux-state)");
+  it("main.ts hands the aux API server's state folder (the --aux-state one) to startPanes, so the real node path writes the pairing there", async () => {
+    const coreSrv = await startCoreSrv(handles, { role: "overlord", paneEnabled: false });
+    handles.push(() => coreSrv.close());
+    const sockDir = makeTempDir("trellis-d71-main-");
+    const stateDir = makeTempDir("trellis-d71-main-state-");
+    const defaultDir = makeTempDir("trellis-d71-main-default-");
+    handles.push(async () => {
+      fs.rmSync(sockDir, { recursive: true, force: true });
+      fs.rmSync(stateDir, { recursive: true, force: true });
+      fs.rmSync(defaultDir, { recursive: true, force: true });
+    });
+    const canvasSocket = tempEndpoint(sockDir, "canvas");
+    const main = await spawnMain({
+      socket: coreSrv.endpoint,
+      auxSocket: tempEndpoint(sockDir, "aux"),
+      configDir: writeConfig(sockDir, {}),
+      stateDir,
+      env: { TRELLIS_AUX_STATE: defaultDir, TRELLIS_CANVAS_SOCKET: canvasSocket, TRELLIS_PANE_SOCKET: tempEndpoint(sockDir, "pane") },
+    });
+    handles.push(() => main.close());
+
+    const postCanvas = (p: string, body: unknown): Promise<Record<string, any>> =>
+      new Promise((resolve, reject) => {
+        const data = JSON.stringify(body);
+        const r = http.request(
+          { socketPath: canvasSocket, method: "POST", path: p, headers: { "Trellis-Login": "owner", "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c) => chunks.push(c));
+            res.on("end", () => resolve(JSON.parse(Buffer.concat(chunks).toString("utf8"))));
+          },
+        );
+        r.on("error", reject);
+        r.end(data);
+      });
+    const ticket = await postCanvas("/mission/api/browser/ticket", {});
+    assert.ok(ticket.ticket, JSON.stringify(ticket));
+    const paired = await postCanvas("/mission/api/browser/pair", { ticket: ticket.ticket });
+    assert.ok(paired.session_token, JSON.stringify(paired));
+
+    const inState = fs.readdirSync(stateDir).filter((f) => /pairing/.test(f));
+    assert.equal(inState.length, 1, `the pairing file is in --aux-state (found: ${fs.readdirSync(stateDir).join(", ") || "nothing"})`);
+    assert.deepEqual(fs.readdirSync(defaultDir).filter((f) => /pairing/.test(f)), [], "nothing is written to TRELLIS_AUX_STATE");
   });
 
   it("startPanes passes ctx.stateDir to the browser add-on service: the pairing is written there, not in the default aux state folder", async () => {
-    const coreSrv = startFakeCore({ role: "minion", paneEnabled: false });
+    const coreSrv = await startCoreSrv(handles, { role: "minion", paneEnabled: false });
     handles.push(() => coreSrv.close());
-    const client = new CoreClient({ endpoint: coreSrv.socketPath });
+    const client = new CoreClient({ endpoint: coreSrv.endpoint });
     handles.push(() => client.close());
     const sockDir = makeTempDir("trellis-d71-");
     handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));

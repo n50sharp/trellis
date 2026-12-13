@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import type { WsConn } from "../../mission/src/browserext/ws.ts";
+import { fakeExt as createFakeExt } from "./testutil.ts";
 import { createLearnWiring, extPaneRefs } from "./wire_learn.ts";
 
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -28,38 +29,23 @@ function snapText(names: string[]): string {
 function setup(names: string[]) {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d96-ext-"));
   const approvals = createRunApprovals();
-  const acts: Array<Record<string, unknown>> = [];
-  let onEvent: ((ev: Record<string, unknown>) => void) | null = null;
-  let handler: { startRec(p: string, n: string, a?: string): Promise<Record<string, unknown>>; stopRec(p: string, save?: boolean): Promise<Record<string, unknown>> } | null = null;
   let shown = names;
-  const fakeExt = {
-    isExtId: (id: string) => id.startsWith("x-"),
-    list: () => [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: URL0 }],
-    setLearnHandler: (h: typeof handler) => {
-      handler = h;
-    },
-    startWatchMe: async (_p: string, cb: (ev: Record<string, unknown>) => void) => {
-      onEvent = cb;
-    },
-    stopWatchMe: async () => {},
-    startNetCapture: async () => {},
-    stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
+  const ext = createFakeExt({
+    tabs: [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: URL0 }],
     snapshot: async () => ({ text: snapText(shown), url: URL0, title: "Inbox" }),
-    act: async (_p: string, _as: string, req: Record<string, unknown>) => {
-      acts.push(req);
-      return { ok: true, result: "ok", summary: "done" };
-    },
-  };
-  const w = createLearnWiring({ controller: null, browserExt: fakeExt as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
+  });
+  const acts = ext.acts;
+  type Handler = { startRec(p: string, n: string, a?: string): Promise<Record<string, unknown>>; stopRec(p: string, save?: boolean): Promise<Record<string, unknown>> };
+  const w = createLearnWiring({ controller: null, browserExt: ext.service as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
   assert.ok(w);
   const watched = async (name: string, clicked: string): Promise<Record<string, unknown>> => {
-    const rec = handler!.startRec("x-11", name, "Inbox");
+    const rec = ext.handler<Handler>().startRec("x-11", name, "Inbox");
     for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
     assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
     await rec;
-    onEvent!({ type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: clicked } });
+    ext.emitEvent({ type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: clicked } });
     await tick(20);
-    return handler!.stopRec("x-11", true);
+    return ext.handler<Handler>().stopRec("x-11", true);
   };
   return { w, acts, watched, hide: (n: string): void => void (shown = shown.filter((x) => x !== n)) };
 }

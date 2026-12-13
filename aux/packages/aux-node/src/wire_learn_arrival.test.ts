@@ -15,6 +15,7 @@ import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 import { scanText } from "../../skills/src/scan.ts";
 import { SHARED_SKILLS_ENV } from "../../skills/src/skills.ts";
+import { fakeExt as baseFakeExt } from "./testutil.ts";
 import { createNodeSkillShare } from "./wire_changes_minion.ts";
 import { createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
 
@@ -93,26 +94,22 @@ function fakeApp() {
 
 /** R142: the owner's browser add-on with the app open in one attached tab; every look and act on it is counted. */
 function fakeExt() {
-  const state = { tabs: [] as Array<{ pane_id: string; url: string }> };
-  const touched: string[] = [];
-  const service = {
-    isExtId: (id: string) => id.startsWith("x-"),
-    list: () => state.tabs.map((t) => ({ ...t, title: APP, app: APP, in_canvas: "none" })),
-    setLearnHandler: () => {},
-    startWatchMe: async () => {},
-    stopWatchMe: async () => {},
-    startNetCapture: async () => {},
-    stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
-    snapshot: async () => {
-      touched.push("snapshot");
-      return { text: `Page: ${APP}`, url: `${HERE}/map`, title: APP };
+  const ext = baseFakeExt({
+    snapshot: () => ({ text: `Page: ${APP}`, url: `${HERE}/map`, title: APP }),
+  });
+  return {
+    service: {
+      ...ext.service,
+      list: () => ext.tabs.map((t) => ({ ...t, title: APP, app: APP, in_canvas: "none" })),
     },
-    act: async (_p: string, _as: string, req: Record<string, unknown>) => {
-      touched.push(`act:${String(req["kind"])}`);
-      return { ok: true, result: "ok", summary: "done" };
+    state: {
+      get tabs() { return ext.tabs; },
+      set tabs(v: Array<{ pane_id: string; url: string }>) {
+        ext.tabs.splice(0, ext.tabs.length, ...v.map((t) => ({ ...t, title: APP, app: APP })));
+      },
     },
+    touched: ext.touched,
   };
-  return { service, state, touched };
 }
 
 // ---- this machine ---------------------------------------------------------------------------------------------------

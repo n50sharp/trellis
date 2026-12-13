@@ -28,6 +28,7 @@ import { extActWrapFor, type ExtActCall } from "./browser_ext.ts";
 import { Registry } from "../../tools/src/registry.ts";
 import { appLearnTools, type AppLearnHost } from "../../tools/src/app_learn.ts";
 import { makeCtx, rmrf, tempDir, text } from "../../tools/src/testutil.ts";
+import { fakeExt as createFakeExt } from "./testutil.ts";
 import fsp from "node:fs/promises";
 import { buildSkillText, deriveGoal, skillId, type LearnedSkillData, type LearnStep } from "../../mission/src/learn/index.ts";
 
@@ -628,31 +629,21 @@ test("D41: run_skill reaches the learn service through the pane actor: an agent 
 test("R106: Watch/Learn on a browser_ext tab asks for ONE approval, not two, and approve/deny applies to both rec and api", async () => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-r106-"));
   const approvals = createRunApprovals();
-  let handler: {
+  type Handler = {
     status(paneId: string): Promise<Record<string, unknown>> | Record<string, unknown>;
     startApi(paneId: string, appName?: string): Promise<Record<string, unknown>>;
     stopApi(paneId: string): Promise<Record<string, unknown>>;
     startRec(paneId: string, name: string, appName?: string): Promise<Record<string, unknown>>;
     stopRec(paneId: string, save?: boolean): Promise<Record<string, unknown>>;
     decideApproval(id: string, decision: "approve" | "deny"): boolean;
-  } | null = null;
-
-  const fakeExt = {
-    isExtId: (id: string) => id.startsWith("x-"),
-    list: () => [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: "https://mail.example/inbox" }],
-    setLearnHandler: (h: typeof handler) => {
-      handler = h;
-    },
-    startWatchMe: async () => {},
-    stopWatchMe: async () => {},
-    startNetCapture: async () => {},
-    stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
-    act: async () => ({ ok: true, result: "ok", summary: "done" }),
   };
+  const ext = createFakeExt({
+    tabs: [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: "https://mail.example/inbox" }],
+  });
 
   const w = createLearnWiring({
     controller: null,
-    browserExt: fakeExt as never,
+    browserExt: ext.service as never,
     stateDir: state,
     append: async () => {},
     settleMs: 0,
@@ -661,8 +652,8 @@ test("R106: Watch/Learn on a browser_ext tab asks for ONE approval, not two, and
     machine: () => "ryzen",
   })!;
   assert.ok(w);
-  assert.ok(handler, "setLearnHandler was called");
-  const h = handler!;
+  const h = ext.handler<Handler>();
+  assert.ok(h, "setLearnHandler was called");
 
   const waitForPending = async () => {
     for (let i = 0; i < 50 && approvals.pending().length === 0; i++) {
@@ -1518,27 +1509,17 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     function extSetup() {
       const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d108d-ext-"));
       const approvals = createRunApprovals();
-      const acts: Array<Record<string, unknown>> = [];
-      const fakeExt = {
-        isExtId: (id: string) => id.startsWith("x-"),
-        list: () => [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: URL0, in_canvas: "none" }],
-        setLearnHandler: () => {},
-        startWatchMe: async () => {},
-        stopWatchMe: async () => {},
-        startNetCapture: async () => {},
-        stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
+      const ext = createFakeExt({
+        tabs: [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: URL0, in_canvas: "none" }],
         snapshot: async () => ({ text: ["Page: Inbox", `URL: ${URL0}`, "Viewport: 1280x800 CSS px (x and y clicks use these units)", "", "Interactive elements:", '[e1] button "Compose"'].join("\n"), url: URL0, title: "Inbox" }),
-        act: async (_p: string, _as: string, req: Record<string, unknown>) => {
-          acts.push(req);
-          return { ok: true, result: "ok", summary: "done" };
-        },
-      };
+      });
+      const acts = ext.acts;
       // the pane list ALSO returns the add-on tab
       const controller: LearnPaneController = {
         list: () => [{ pane_id: "x-11", title: "Inbox", app: "https://mail.example", url: URL0, agent_id: "coder", source: "owner_open_app", in_canvas: "none" }],
         get: () => undefined,
       };
-      const w = createLearnWiring({ controller, browserExt: fakeExt as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
+      const w = createLearnWiring({ controller, browserExt: ext.service as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
       assert.ok(w);
       return { w, approvals, acts, port: nodeExploreSession()! };
     }
@@ -2248,20 +2229,12 @@ describe("the live node's step port gives the mission's recommendation lines (D1
 
   function fakeExt(title = "God's Eye View") {
     const tab = { pane_id: "x-7-abcdef", title, app: "127.0.0.1", url: "http://127.0.0.1:42003/", in_canvas: "none" as const };
-    const ext = {
+    const ext = createFakeExt({
+      tabs: [tab],
       isExtId: (id: string) => /^x-[A-Za-z0-9_-]+-[0-9a-f]{6}$/.test(id),
-      list: () => [tab],
-      listFor: () => [],
-      missionOfAgent: () => undefined,
       snapshot: async () => ({ text: EXT_TEXT, url: tab.url }),
-      act: async () => ({ ok: true, result: "ok", summary: "done" }),
-      startNetCapture: async () => {},
-      stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
-      startWatchMe: async () => {},
-      stopWatchMe: async () => {},
-      setLearnHandler: () => {},
-    };
-    return { ext, tab };
+    });
+    return { ext: ext.service, tab };
   }
 
   test("D78: exploring on an add-on tab: one card, the tab's pane_act is wrapped (guard + steps), off-site goes back, finish saves under the app name", async () => {
@@ -2735,45 +2708,33 @@ const mkCall = (n: number, p: string) => ({ n, t: Date.now(), method: "GET", url
 test("D97: on an add-on tab, calls the app makes during the skill's test run are not kept in the data-call capture", async () => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d97-hold-"));
   const approvals = createRunApprovals();
-  const calls: ReturnType<typeof mkCall>[] = [];
-  let onCall: ((c: unknown) => void) | undefined;
-  let onEvent: ((ev: Record<string, unknown>) => void) | undefined;
-  let handler: { startRec(p: string, n: string, a?: string): Promise<unknown>; stopRec(p: string, s?: boolean): Promise<unknown>; startApi(p: string, a?: string): Promise<unknown>; stopApi(p: string): Promise<Record<string, unknown>> } | undefined;
-  const emit = (c: ReturnType<typeof mkCall>): void => {
-    calls.push(c);
-    onCall?.(c);
-  };
-  const fakeExt = {
-    isExtId: (id: string) => id.startsWith("x-"),
-    list: () => [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: URL0 }],
-    setLearnHandler: (h: typeof handler) => void (handler = h),
-    startWatchMe: async (_p: string, cb: (ev: Record<string, unknown>) => void) => void (onEvent = cb),
-    stopWatchMe: async () => {},
-    startNetCapture: async (_p: string, _o: string, cb: (c: unknown) => void) => void (onCall = cb),
-    stopNetCapture: async () => ({ seen: calls.length, dropped: {}, calls }),
+  type Handler = { startRec(p: string, n: string, a?: string): Promise<unknown>; stopRec(p: string, s?: boolean): Promise<unknown>; startApi(p: string, a?: string): Promise<unknown>; stopApi(p: string): Promise<Record<string, unknown>> };
+  const ext = createFakeExt({
+    tabs: [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: URL0 }],
     snapshot: async () => ({ text: ["Page: Inbox", `URL: ${URL0}`, "Viewport: 1280x800 CSS px", "", "Interactive elements:", '[e1] button "Compose"'].join("\n"), url: URL0, title: "Inbox" }),
-    act: async () => {
-      emit(mkCall(2, "/api/made-by-the-test-run")); // the app answers the replayed click with a call of its own
+    onAct: async () => {
+      ext.emitCall(mkCall(2, "/api/made-by-the-test-run")); // the app answers the replayed click with a call of its own
       return { ok: true, result: "ok", summary: "done" };
     },
-  };
-  const w = createLearnWiring({ controller: null, browserExt: fakeExt as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
+  });
+  const w = createLearnWiring({ controller: null, browserExt: ext.service as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
   try {
-    const rec = handler!.startRec("x-11", "Open compose", "Inbox");
-    const api = handler!.startApi("x-11", "Inbox");
+    const h = ext.handler<Handler>();
+    const rec = h.startRec("x-11", "Open compose", "Inbox");
+    const api = h.startApi("x-11", "Inbox");
     for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
     assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
     await rec;
     await api;
-    onEvent!({ type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: "Compose" } });
-    emit(mkCall(1, "/api/inbox")); // the owner's own click made this one
+    ext.emitEvent({ type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: "Compose" } });
+    ext.emitCall(mkCall(1, "/api/inbox")); // the owner's own click made this one
     await tick(20);
     // Stop, as the panel does: the steps first (this runs the test run), then the data calls
-    const res = (await handler!.stopRec("x-11", true)) as { skill?: { test?: { status: string } } };
+    const res = (await h.stopRec("x-11", true)) as { skill?: { test?: { status: string } } };
     assert.equal(res.skill?.test?.status, "working");
     await tick(5);
-    emit(mkCall(3, "/api/after-stop-of-steps"));
-    const done = await handler!.stopApi("x-11");
+    ext.emitCall(mkCall(3, "/api/after-stop-of-steps"));
+    const done = await h.stopApi("x-11");
     const ref = (done["capture"] as { ref: string } | null)?.ref ?? "";
     const doc = JSON.parse(fs.readFileSync(path.join(state, ref.replace(/^file:/, "")), "utf8")) as { calls: Array<{ path: string }> };
     assert.deepEqual(doc.calls.map((c) => c.path), ["/api/inbox", "/api/after-stop-of-steps"], "the test run's own call is not a data call of the app");

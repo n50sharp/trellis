@@ -8,13 +8,13 @@ import { mock, test, afterEach, describe, it } from "node:test";
 import { readAssistChatsSync } from "../../mission/src/assist/assist.ts";
 
 import type { FleetDelivery } from "./fleet.ts";
-import { loadMissionsConfig, originAllowed, startMissions, type MissionsCorePort, type MissionsHandle, type MissionLedgerEvent } from "./missions.ts";
+import { loadMissionsConfig, originAllowed, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import { Missions } from "../../mission/src/index.ts";
 import * as nodeTest from "node:test";
-import net from "node:net";
 import { CoreClient } from "@trellis/aux-sdk";
 import { startPanes, type PanesHandle } from "./panes.ts";
+import { FakeMissionsCore, paneCall, startFakeCore, waitFor } from "./testutil.ts";
 import { bindBrowserTabMission, paneAppHost } from "./wire_services.ts";
 import { startFleet, type FleetHandle } from "./fleet.ts";
 import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
@@ -91,100 +91,16 @@ const STEPS = [
   { instruction: "In the DATA LIBRARY panel, switch the Live Flights layer ON", done_when: "the Live Flights layer is ON" },
 ];
 
-async function until(fn: () => boolean, what: string, ms = 5000): Promise<void> {
-  for (let t = 0; t < ms && !fn(); t += 10) await new Promise((r) => setTimeout(r, 10));
-  assert.ok(fn(), `condition not met in time: ${what}`);
-}
+const until = (fn: () => boolean, what: string, ms = 5000) => waitFor(fn, ms, what);
 
 function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "t115-"));
 }
 
-interface Ev {
-  seq: number;
-  event_id: string;
-  kind: string;
-  ts: string;
-  payload: Record<string, unknown>;
-}
-
-/** The one fake core every group in this file uses. A group gives its node list and, where its assertions were written for it, a fixed time. */
-class BaseCore implements MissionsCorePort {
-  sent: Array<{ kind: string; to: string; payload: Record<string, unknown> }> = [];
-  calls: Array<{ method: string; params: unknown }> = [];
-  ledger: Ev[] = [];
-  subs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
-  readonly role: string;
-  readonly nodeId?: string;
-  readonly nodes: unknown[];
-  readonly ts?: string;
-  constructor(role: string, nodeId?: string, o: { nodes?: unknown[]; ts?: string } = {}) {
-    this.role = role;
-    if (nodeId) this.nodeId = nodeId;
-    this.nodes = o.nodes ?? [];
-    if (o.ts) this.ts = o.ts;
-  }
-  async hello() {
-    return { role: this.role, ...(this.nodeId ? { node_id: this.nodeId } : {}) };
-  }
-  async call<T>(method: string, params?: unknown): Promise<T> {
-    this.calls.push({ method, params });
-    if (method === "fleet.send") {
-      this.sent.push(params as never);
-      return { msg_id: `msg-${this.sent.length}` } as T;
-    }
-    if (method === "fleet.status") return { ...(this.nodeId ? { node_id: this.nodeId } : {}), nodes: this.nodes } as T;
-    if (method === "blob.put") return { sha256: "sha256:00" } as T;
-    if (method === "core.hello") return (await this.hello()) as T;
-    if (method === "ledger.append") {
-      const events = (params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events;
-      return (await this.ledgerAppend(events)) as T;
-    }
-    throw new Error(`unexpected ${method}`);
-  }
-  subscribe(kinds: string[], cb: (d: FleetDelivery) => void) {
-    const s = { kinds, cb };
-    this.subs.push(s);
-    return () => {
-      this.subs = this.subs.filter((x) => x !== s);
-    };
-  }
-  emit(d: FleetDelivery) {
-    for (const s of this.subs) if (s.kinds.includes(d.envelope.kind)) s.cb(d);
-  }
-  deliver(kind: string, from: string, payload: unknown) {
-    this.emit({ from, envelope: { kind, sender: from, payload } } as FleetDelivery);
-  }
-  async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-    return events.map((e) => {
-      const seq = this.ledger.length + 1;
-      const ev: Ev = { seq, event_id: `ev-${seq}`, kind: e.kind, ts: this.ts ?? new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> };
-      this.ledger.push(ev);
-      return { event_id: ev.event_id, seq, hash: "h" };
-    });
-  }
-  async ledgerRead(from_seq: number, limit: number) {
-    return this.ledger.filter((e) => e.seq >= from_seq).slice(0, limit);
-  }
-  async reply() {}
-}
-
-/** BaseCore that also serves the events replicated from minions (own seq space; import_seq is the arrival order). */
-class FakeCore extends BaseCore {
-  imported: Array<Ev & { node_id: string; import_seq: number; imported: number }> = [];
-  importFrom(node_id: string, seq: number, kind: string, payload: Record<string, unknown>) {
-    const import_seq = this.imported.length + 1;
-    this.imported.push({ seq, event_id: `${node_id}-${seq}`, kind, ts: new Date().toISOString(), payload, node_id, import_seq, imported: 1 });
-  }
-  async ledgerReadImported(from_import_seq: number, limit: number) {
-    return this.imported.filter((e) => e.import_seq >= from_import_seq).slice(0, limit);
-  }
-}
-
 /** A work machine as fleet.status lists it. */
 const workNode = (node_id: string, name: string, pane_app: string, extra: Record<string, unknown> = {}) => ({ node_id, name, state: "active", scopes: ["work"], capabilities: ["web"], pane_apps: [pane_app], ...extra });
 /** The overlord that is also the machine `node_id` (fleet.ts selfRunner): it serves the missions and the fleet service. */
-const selfCore = (node_id: string) => new BaseCore("overlord", node_id, { nodes: [workNode(node_id, "ryzen", MAP, { online: true })] });
+const selfCore = (node_id: string) => new FakeMissionsCore("overlord", node_id, { nodes: [workNode(node_id, "ryzen", MAP, { online: true })] });
 
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
@@ -213,7 +129,7 @@ test("config table: [mission] apps", () => {
 test("minion: runner hook on onTask, task.steer and mission.finding are wired", async () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, "aux.toml"), '[mission]\napps = ["https://app.test"]\n');
-  const core = new FakeCore("minion");
+  const core = new FakeMissionsCore("minion");
   const opened: unknown[] = [];
   const h = (await startMissions({
     core: null,
@@ -230,7 +146,7 @@ test("minion: runner hook on onTask, task.steer and mission.finding are wired", 
   try {
     assert.equal(h.role, "minion");
     assert.ok(h.runner);
-    assert.ok(core.subs.some((s) => s.kinds.includes("task.steer")));
+    assert.ok(core.cbs.some((s) => s.kinds.includes("task.steer")));
     assert.equal(typeof h.handlers["mission.finding"], "function");
 
     // The runner hook (process-wide onTask) opens the task's own origin; any other website opens too (owner
@@ -259,7 +175,7 @@ test("minion: runner hook on onTask, task.steer and mission.finding are wired", 
 });
 
 test("overlord: findings consume, kanban, chat and judge are served; degraded runs", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
   const server = http.createServer((req, res) => {
     void h.http!(req, res).then((done) => {
@@ -314,7 +230,7 @@ test("overlord: findings consume, kanban, chat and judge are served; degraded ru
 });
 
 test("overlord: minion events replicated as imported events reach the kanban card and the findings", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
   try {
     // The overlord's own ledger is far ahead of the minion's seq space (as on the live rig).
@@ -372,7 +288,7 @@ test("overlord: minion events replicated as imported events reach the kanban car
 });
 
 test("overlord: a capability_gap block raises one gap, a build task for the minion that hit it, and needs_change", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
   try {
     await core.ledgerAppend([
@@ -404,7 +320,7 @@ test("no core: startMissions returns nothing", async () => {
 
 test("overlord with an app host builds the same mission runner as a minion (steps assigned to the main machine); without one, none", async () => {
   const host = { open: async () => ({ pane_id: "p1" }), close: async () => {} };
-  const withHost = (await startMissions({ core: null, missionsCore: new FakeCore("overlord"), stateDir: tmp(), configDir: tmp(), pollMs: 60_000, appHost: host as never })) as MissionsHandle;
+  const withHost = (await startMissions({ core: null, missionsCore: new FakeMissionsCore("overlord"), stateDir: tmp(), configDir: tmp(), pollMs: 60_000, appHost: host as never })) as MissionsHandle;
   try {
     assert.ok(withHost.runner, "runner for the main machine's steps");
     assert.equal(typeof withHost.hook, "function");
@@ -412,7 +328,7 @@ test("overlord with an app host builds the same mission runner as a minion (step
   } finally {
     await withHost.close();
   }
-  const plain = (await startMissions({ core: null, missionsCore: new FakeCore("overlord"), stateDir: tmp(), configDir: tmp(), pollMs: 60_000 })) as MissionsHandle;
+  const plain = (await startMissions({ core: null, missionsCore: new FakeMissionsCore("overlord"), stateDir: tmp(), configDir: tmp(), pollMs: 60_000 })) as MissionsHandle;
   try {
     assert.equal(plain.runner, undefined);
   } finally {
@@ -421,7 +337,7 @@ test("overlord with an app host builds the same mission runner as a minion (step
 });
 
 test("overlord: archiving a running mission cancels tasks, closes panes, transitions to failed, and records mission_archived; cleanup keeps running + keep", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const closedLocal: string[] = [];
   const h = (await startMissions({
     core: null,
@@ -485,7 +401,7 @@ test("overlord: archiving a running mission cancels tasks, closes panes, transit
 });
 
 test("overlord: archiving a running mission with a local task on the overlord cancels the local turn and closes local panes without fleet.send", async () => {
-  const core = new FakeCore("overlord", "overlord-1");
+  const core = new FakeMissionsCore("overlord", "overlord-1");
   const closedLocal: string[] = [];
   const cancelledTurns: Array<{ agent: string; session_id: string }> = [];
   const host = { open: async () => ({ pane_id: "p-local" }), close: async () => {} };
@@ -539,7 +455,7 @@ test("overlord: archiving a running mission with a local task on the overlord ca
 });
 
 test("R45: Agent Chat lists a task assigned minion:<own node id> as the main machine and steers it locally, never over fleet.send", async () => {
-  const core = new FakeCore("overlord", "overlord-1");
+  const core = new FakeMissionsCore("overlord", "overlord-1");
   const host = { open: async () => ({ pane_id: "p-local" }), close: async () => {} };
   const stateDir = tmp();
   const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000, appHost: host as never })) as MissionsHandle;
@@ -572,7 +488,7 @@ test("R45: Agent Chat lists a task assigned minion:<own node id> as the main mac
 
 // card t_05039a98 (R50): the REAL overlord mission service takes chat work: a task on the machine under the mission, draft -> running, a finding for an alert
 test("overlord: web.takeWork makes the task (kanban card with the machine) and starts a draft mission; recordFinding lands in the mission's findings", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000 })) as MissionsHandle;
   const web = h.web as any;
   try {
@@ -603,7 +519,7 @@ test("overlord: web.takeWork makes the task (kanban card with the machine) and s
 // R73 rework: a mission's mode must reach every task body through the PRODUCTION wiring (planDeps), also when it was
 // chosen before the mission started (no task row exists yet, so no mission.mode push can have reached a minion).
 test("overlord: every task body carries the mission's mode (fan-out at start and chat work), so Apprentice approval works from the first task (R73)", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const configDir = tmp();
   fs.writeFileSync(path.join(configDir, "aux.toml"), '[mission]\ndefault_mode = "advisor"\n');
   const h = (await startMissions({ core: null, missionsCore: core, configDir, stateDir: tmp(), pollMs: 60_000 })) as MissionsHandle;
@@ -638,7 +554,7 @@ test("overlord: every task body carries the mission's mode (fan-out at start and
 // card t_05039a98 rework: a watch job keeps the mission running across several checks (progress, never a result), and judging
 // starts only when the watch ends (cancelWorkTask closes the task). Real FindingsConsumer + queue; fake fleet port only.
 test("overlord: a watch task stays running across checks (mission stays running, alert is a finding); ending the watch moves the mission to judging", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const stateDir = tmp();
   const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000 })) as MissionsHandle;
   const web = h.web as any;
@@ -671,7 +587,7 @@ test("overlord: a watch task stays running across checks (mission stays running,
 });
 
 test("overlord: with only a watch task, the mission goes to judging when the watch is stopped, not before", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const stateDir = tmp();
   const h = (await startMissions({ core: null, missionsCore: core, stateDir, configDir: tmp(), pollMs: 60_000 })) as MissionsHandle;
   const web = h.web as any;
@@ -694,7 +610,7 @@ test("overlord: with only a watch task, the mission goes to judging when the wat
 // D32 (a)+(b): through the real overlord mission service. Planning asks for the planner profile (never overlord), the prompt
 // tells it to call no tool, and a failed plan's reason lands once in the mission's chat history (assist.json, all screens).
 test("D32: planning runs on the planner profile, a non-JSON answer is retried once, and the failure reason is posted once into the mission chat", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const stateDir = tmp();
   const reqs: Array<{ profile?: string; prompt: string; attempt: number }> = [];
   const runTurn = async (req: { profile?: string; prompt: string; attempt: number }) => {
@@ -722,7 +638,7 @@ test("D32: planning runs on the planner profile, a non-JSON answer is retried on
 });
 
 test("D32: an answer with a fenced json block and leading prose is a plan", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const stateDir = tmp();
   const reqs: unknown[] = [];
   const runTurn = async () => {
@@ -742,7 +658,7 @@ test("D32: an answer with a fenced json block and leading prose is a plan", asyn
 });
 
 test("D70: planning a mission with an app does not create tasks or open panes until startMission", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const stateDir = tmp();
   const reqs: Array<{ profile?: string; prompt: string; attempt: number }> = [];
   const runTurn = async (req: { profile?: string; prompt: string; attempt: number }) => {
@@ -800,7 +716,7 @@ async function drain(): Promise<void> {
 test("overlord poll: one read per 5 s with no mission running (no missions.list), 1 s once a mission starts", async () => {
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const listSpy = mock.method(Missions.prototype, "list");
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   let reads = 0;
   const read = core.ledgerRead.bind(core);
   core.ledgerRead = async (from: number, limit: number) => (reads++, read(from, limit));
@@ -838,7 +754,7 @@ test("overlord poll: one read per 5 s with no mission running (no missions.list)
 // v1.2.0 M10 (R206): after the ledger replay the overlord keeps only open missions (and ended ones touched in the last 24 h) in memory;
 // an old mission's chat, board and report are read from the ledger when a page asks, with the same answer.
 test("M10: replay of 40 old ended missions keeps none in memory; their chat, board and report still read from the ledger", async () => {
-  const core = new FakeCore("overlord");
+  const core = new FakeMissionsCore("overlord");
   const old = (i: number) => new Date(Date.now() - 3 * 24 * 3600_000 + i * 1000).toISOString();
   let n = 0;
   const push = (kind: string, payload: Record<string, unknown>) => {
@@ -895,98 +811,20 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
 
   const PAGE_TEXT = "[e1] button Refresh the globe";
 
-  /** The node's core socket for startPanes: no pane.cdp (a node without CDP), ledger.append accepted. */
-  async function fakeCoreSocket(): Promise<string> {
-    const socketPath = path.join(tempDir("d109d-core-"), "core.sock");
-    const conns = new Set<net.Socket>();
-    let n = 0;
-    const server = net.createServer((sock) => {
-      conns.add(sock);
-      sock.on("error", () => {});
-      let buf = "";
-      sock.setEncoding("utf8");
-      sock.on("data", (c: string) => {
-        buf += c;
-        if (buf.startsWith("POST ")) {
-          // live.publish (a frame of the tab) is an HTTP POST on the core socket
-          buf = "";
-          sock.end('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{"dropped":false}');
-          return;
-        }
-        for (let nl = buf.indexOf("\n"); nl !== -1; nl = buf.indexOf("\n")) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!line) continue;
-          const req = JSON.parse(line) as { id: unknown; method: string; params?: { events?: unknown[] } };
-          const reply = (body: Record<string, unknown>) => sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...body })}\n`);
-          if (req.method === "core.hello") reply({ result: { api_versions: ["core.v1"], core_version: "test", node_id: "n-1", principal: "aux", role: "minion" } });
-          else if (req.method === "ledger.append") reply({ result: (req.params?.events ?? []).map(() => ({ event_id: `ev-${++n}` })) });
-          else reply({ error: { code: -32601, message: "Method not found" } });
-        }
-      });
-    });
-    await new Promise<void>((r) => server.listen(socketPath, () => r()));
-    cleanups.push(async () => {
-      for (const s of conns) s.destroy();
-      await new Promise<void>((r) => server.close(() => r()));
-    });
-    return socketPath;
-  }
-
-  type RpcReply = { result?: any; error?: { code: number; message: string; data?: { code: string; message: string } } };
-
-  function paneCall(socketPath: string, method: string, params: Record<string, unknown>): Promise<RpcReply> {
-    return new Promise((resolve, reject) => {
-      const sock = net.createConnection({ path: socketPath });
-      let buf = "";
-      sock.setEncoding("utf8");
-      sock.on("error", reject);
-      sock.on("connect", () => sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })}\n`));
-      sock.on("data", (c: string) => {
-        buf += c;
-        const nl = buf.indexOf("\n");
-        if (nl === -1) return;
-        sock.destroy();
-        resolve(JSON.parse(buf.slice(0, nl)) as RpcReply);
-      });
-    });
-  }
-
-  async function until(fn: () => boolean, what: string): Promise<void> {
-    for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
-    assert.ok(fn(), `condition not met in time: ${what}`);
-  }
-
   /** What the main machine's agent saw of the panes at one moment of its turn. */
-  type Seen = { listed: string[]; snapshot: RpcReply; act: RpcReply };
+  type Seen = { listed: string[]; snapshot: Awaited<ReturnType<typeof paneCall>>; act: Awaited<ReturnType<typeof paneCall>> };
 
   async function setup() {
     const stateDir = tempDir("d109d-state-");
-    const client = new CoreClient({ endpoint: await fakeCoreSocket() });
+    const core = await startFakeCore(tempDir("d109d-core-"), { ledgerArray: true });
+    cleanups.push(() => core.close());
+    const client = new CoreClient({ endpoint: core.endpoint });
     cleanups.push(() => client.close());
     const paneSocketPath = path.join(tempDir("d109d-pane-"), "pane.sock");
     const panes = (await startPanes({ core: client, paneSocketPath, stateDir, desktop: null })) as PanesHandle;
     cleanups.push(() => panes.close());
 
-    const ledger: Array<{ seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> }> = [];
-    const mcore = {
-      async hello() { return { role: "overlord", node_id: "n-1" }; },
-      async call(method: string) {
-        if (method === "fleet.status") return { nodes: [] };
-        if (method === "blob.put") return { sha256: "sha256:00" };
-        throw new Error(`unexpected ${method}`);
-      },
-      subscribe() { return () => {}; },
-      async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-        return events.map((e) => {
-          const seq = ledger.length + 1;
-          ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> });
-          return { event_id: `ev-${seq}`, seq, hash: "h" };
-        });
-      },
-      async ledgerRead(from: number, limit: number) { return ledger.filter((e) => e.seq >= from).slice(0, limit); },
-      async reply() {},
-    };
+    const mcore = new FakeMissionsCore("overlord", "n-1");
 
     // the fake agent turn: each test sets what the agent does while the step runs
     const turn: { during: () => Promise<void> } = { during: async () => {} };
@@ -1177,33 +1015,10 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
 
   /** Runs one planned once step through the node's own mission wiring; returns the text of every agent turn. */
   async function runStuckStep(role: "minion" | "overlord"): Promise<string[]> {
-    const ledger: MissionLedgerEvent[] = [];
-    const imported: MissionLedgerEvent[] = [];
-    const add = (kind: string, payload: unknown, ts = new Date().toISOString()): { event_id: string; seq: number; hash: string } => {
-      const seq = ledger.length + 1;
-      ledger.push({ seq, event_id: `ev-${seq}`, kind, ts, payload });
-      return { event_id: `ev-${seq}`, seq, hash: "h" };
-    };
-    const addImported = (kind: string, payload: unknown): void => {
-      const n = imported.length + 1;
-      imported.push({ seq: n, import_seq: n, imported: 1, node_id: "n-2", event_id: `n-2-${n}`, kind, ts: new Date().toISOString(), payload });
-    };
-    const mcore = {
-      async hello() { return { role, node_id: "n-1" }; },
-      async call(method: string) {
-        if (method === "fleet.status") return { nodes: [] };
-        if (method === "fleet.send") return { msg_id: "msg-1" };
-        if (method === "blob.put") return { sha256: "sha256:00" };
-        throw new Error(`unexpected ${method}`);
-      },
-      subscribe() { return () => {}; },
-      async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
-        return events.map((e) => add(e.kind, e.payload ?? {}));
-      },
-      async ledgerRead(from: number, limit: number) { return ledger.filter((e) => e.seq >= from).slice(0, limit); },
-      async ledgerReadImported(from: number, limit: number) { return imported.filter((e) => e.import_seq! >= from).slice(0, limit); },
-      async reply() {},
-    };
+    const mcore = new FakeMissionsCore(role, "n-1");
+    const add = (kind: string, payload: unknown, ts?: string) => void mcore.ledgerAppend([{ kind, payload, ...(ts ? { ts } : {}) }]);
+    const addImported = (kind: string, payload: unknown) =>
+      mcore.importFrom("n-2", mcore.imported.length + 1, kind, payload as Record<string, unknown>);
 
     const turns: string[] = [];
     const missions = (await startMissions({
@@ -1291,7 +1106,7 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
   const ONE_STEP = [{ instruction: "Open the map and go to Changi", assignee: "minion:n-eff", app_origin: MAP }];
 
   /** The overlord's real wiring on a fake core; one mission for effibit01 is created and planned (the planner's reply is canned). */
-  async function bootPlanned<C extends BaseCore>(prefix: string, core: C, objective: string, steps: unknown[]) {
+  async function bootPlanned<C extends FakeMissionsCore>(prefix: string, core: C, objective: string, steps: unknown[]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
     const runTurn = async () => ({ text: JSON.stringify({ steps }) });
     const h = (await startMissions({ core: null, missionsCore: core, stateDir: dir, configDir: dir, pollMs: 60_000, abilitiesTimeoutMs: 20, runTurn: runTurn as never, onError: () => {} })) as MissionsHandle;
@@ -1305,7 +1120,7 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
   }
 
   /** bootPlanned with the one-step plan, started: `t` is the task assigned to effibit01. */
-  async function bootStarted<C extends BaseCore>(prefix: string, core: C) {
+  async function bootStarted<C extends FakeMissionsCore>(prefix: string, core: C) {
     const b = await bootPlanned(prefix, core, "Changi", ONE_STEP);
     await b.h.web!.startMission(b.id, "human:cheng");
     const t = String(core.ledger.find((e) => e.kind === "task_assigned" && e.payload.mission_id === b.id)!.payload.task_id);
@@ -1323,7 +1138,7 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
     async function boot() {
       // the planner picks the OTHER machine for step 1 and no machine at all (a capability) for step 2: the pin must win
       // the app is the owner's attached tab of the map (the web address of the tab they attached); no machine name in the objective
-      return bootPlanned("r113m-", new BaseCore("overlord", "ov-1", { nodes: [workNode("n-eff", "effibit01", MAP), workNode("n-ryz", "ryzen", MAP)], ts: "2026-12-05T10:00:00Z" }), OBJECTIVE, [
+      return bootPlanned("r113m-", new FakeMissionsCore("overlord", "ov-1", { nodes: [workNode("n-eff", "effibit01", MAP), workNode("n-ryz", "ryzen", MAP)], ts: "2026-12-05T10:00:00Z" }), OBJECTIVE, [
         { instruction: "Open the map and go to Changi", assignee: "minion:n-ryz", app_origin: MAP },
         { instruction: "Find an aircraft leaving and follow it for 10 minutes", assignee: "capability:web", app_origin: MAP, kind: "watch", every_s: 30, for_min: 10 },
       ]);
@@ -1439,10 +1254,10 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
   // restart its lease ran out, the queue sent the archived mission's task again, and a live mission's task waited behind it.
   // A fake fleet at the edge (core ports) only; the planner's reply is canned.
   {
-    const boot = () => bootStarted("r127-", new BaseCore("overlord", "ov-1", { nodes: [workNode("n-eff", "effibit01", MAP)], ts: "2026-12-06T10:00:00Z" }));
+    const boot = () => bootStarted("r127-", new FakeMissionsCore("overlord", "ov-1", { nodes: [workNode("n-eff", "effibit01", MAP)], ts: "2026-12-06T10:00:00Z" }));
 
     /** The fleet service's own view of the same queue file (it applies the machines' task events there). */
-    const fleetQueue = (dir: string, core: BaseCore) => new FleetTasks({ store: new TaskStore(path.join(dir, "fleet.db")), append: (evs) => core.ledgerAppend(evs as never) as never });
+    const fleetQueue = (dir: string, core: FakeMissionsCore) => new FleetTasks({ store: new TaskStore(path.join(dir, "fleet.db")), append: (evs) => core.ledgerAppend(evs as never) as never });
 
     test("archiving a running mission ends its running task in the queue (never sent again) and tells the machine", async () => {
       const { dir, core, h, id, t } = await boot();
@@ -1497,7 +1312,7 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
   {
     const test = scoped(nodeTest.test, { noPause: true });
 
-    class SteerCore extends BaseCore {
+    class SteerCore extends FakeMissionsCore {
       failSteer = false; // a minion that does not answer: fleet.send of task.steer fails
       override async call<T>(method: string, params?: unknown): Promise<T> {
         if (this.failSteer && method === "fleet.send" && (params as { kind?: string }).kind === "task.steer") throw new Error("n-eff is offline");
@@ -1843,7 +1658,7 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
     // or machine word leaks into the card the owner reads.
     test("v1012: the plan card and the re-plan card show plain step lines, no node id or machine block", async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v1012-names-"));
-      const core = new BaseCore("overlord", "ov-1", { nodes: [{ node_id: "ryzen", name: "NGOM-RYZEN5800X", status: "online", capabilities: ["web"] }] });
+      const core = new FakeMissionsCore("overlord", "ov-1", { nodes: [{ node_id: "ryzen", name: "NGOM-RYZEN5800X", status: "online", capabilities: ["web"] }] });
       const chatApprovals = createChatApprovals({ runApprovals: null, decide: async () => {} });
       let rev = 0;
       const runTurn = async () => {
@@ -1914,7 +1729,7 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
   test("R158: a remote minion's step_try reaches the overlord's planner journal once, and the owner reads and edits it over the overlord's http", async (t) => {
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "r158-overlord-"));
     const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "r158-overlord-cfg-"));
-    const core = new BaseCore("overlord", "overlord-1", { ts: "2026-12-07T03:00:00Z" });
+    const core = new FakeMissionsCore("overlord", "overlord-1", { ts: "2026-12-07T03:00:00Z" });
     const errors: unknown[] = [];
     const h = (await startMissions({
       core: null,
@@ -2016,7 +1831,7 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
   const agentWay = (j: PlanJournal): WayLesson | undefined => j.lessons.find((l): l is WayLesson => l.kind === "way" && l.way.kind === "agent");
 
   /** This machine's own minion runs one Live Flights step; `then` drives the owner's answer to the paused question. */
-  async function nLocal(then: (p: { core: BaseCore; missions: MissionsHandle; id: string; task: string; setPage: (p: string[]) => void; dir: string }) => Promise<void>): Promise<PlanJournal> {
+  async function nLocal(then: (p: { core: FakeMissionsCore; missions: MissionsHandle; id: string; task: string; setPage: (p: string[]) => void; dir: string }) => Promise<void>): Promise<PlanJournal> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r158b-nlocal-"));
     const core = selfCore(SELF);
     const errors: unknown[] = [];
@@ -2107,7 +1922,7 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
       },
     }) as unknown as FleetDelivery;
 
-  async function remoteJournal(send: (core: BaseCore) => void): Promise<PlanJournal> {
+  async function remoteJournal(send: (core: FakeMissionsCore) => void): Promise<PlanJournal> {
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "r158b-remote-"));
     const core = selfCore(SELF);
     const errors: unknown[] = [];
