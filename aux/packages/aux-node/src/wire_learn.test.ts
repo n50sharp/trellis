@@ -3,19 +3,39 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, describe, it } from "node:test";
 import { SkillStore, driversForApp, parseSkillText } from "@trellis/skills";
 import http from "node:http";
 import net from "node:net";
 import { NEEDS_APPRENTICE_MESSAGE } from "../../mission/src/learn/apilearn.ts";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
-import { runApprovalKind, runApprovalMessage } from "../../mission/src/assist/approvals.ts";
+import { runApprovalKind, runApprovalMessage, limitRunApprovals } from "../../mission/src/assist/approvals.ts";
 import { startPaneSocket, type PaneRpcController } from "./panes.ts";
 import { startServices } from "./wire_services.ts";
-import { agentLearn, createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController } from "./wire_learn.ts";
+import { agentLearn, createLearnWiring, learnPanePort, nodeLearnHttp, type LearnPaneController, nodeStepPort, toSkillRunResult, nodeLearnAbilities, setCapped, forgetClosedTitles, EXT_TITLES_CAP, ENDED_CAP, RAN_OUT_MESSAGE, apiLearnApprove, decodeLearnHint, nodeLearnSkillCard } from "./wire_learn.ts";
 import { PaneController } from "../../pane/src/index.ts";
 import { RefStore, linkTarget, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 import { fakeCore } from "../../pane/src/controller/fake.ts";
+import { BrowserExtService } from "../../mission/src/browserext/service.ts";
+import { looksLikeAddress } from "../../mission/src/learn/app_name.ts";
+import type { WsConn } from "../../mission/src/browserext/ws.ts";
+import vm from "node:vm";
+import type { SiteCookie } from "../../mission/src/learn/site_state.ts";
+import type { MissionLedgerEvent, MissionsCorePort } from "./missions.ts";
+import { exploreClosing, createExploreChat, type ExplorePaneRow } from "../../mission/src/assist/explore_chat.ts";
+import { extActWrapFor, type ExtActCall } from "./browser_ext.ts";
+import { Registry } from "../../tools/src/registry.ts";
+import { appLearnTools, type AppLearnHost } from "../../tools/src/app_learn.ts";
+import { makeCtx, rmrf, tempDir, text } from "../../tools/src/testutil.ts";
+import fsp from "node:fs/promises";
+import { buildSkillText, deriveGoal, skillId, type LearnedSkillData, type LearnStep } from "../../mission/src/learn/index.ts";
+
+const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+// ---- one add-on tab, also in the pane list ----
+const URL0 = "https://mail.example/inbox";
+
+const APP = "http://fake.test:8080";
 
 interface Box { x: number; y: number; w: number; h: number }
 interface El { ref: string; role: string; name: string; box: Box; sensitive?: boolean }
@@ -1199,3 +1219,2169 @@ test("v1.0.12 stop: a forwarded 'stop' to a minion that explores cancels the min
     t.w.close();
   }
 });
+
+// ---- merged from wire_learn_d104.test.ts ----------------------------------------------------------
+// D104 (Kheira v1.0.4, B8/B5), real add-on wiring: the REAL BrowserExtService over a fake socket that answers like the add-on.
+// A tab attached while its title was still its address ('127.0.0.1:47811/late-title') must give its skills the page's real title
+// when it arrives later, and never a bare address or URL when it never does.
+{
+  const URL0 = "http://127.0.0.1:47811/late-title";
+
+  const ADDRESS_TITLE = "127.0.0.1:47811/late-title";
+
+  async function rig(pageTitle: { now: string }) {
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d104-"));
+    const ext = new BrowserExtService({ nodeId: "node-1" });
+    const { ticket } = ext.issueTicket();
+    const { session_token } = ext.pair(ticket);
+    let onMsg: (text: string) => void = () => {};
+    let closed = false;
+    const reply = (m: Record<string, unknown>): void => {
+      const base = { req_id: m["req_id"], tab_id: m["tab_id"], ok: true };
+      setImmediate(() => {
+        switch (m["type"]) {
+          case "snapshot":
+            return onMsg(JSON.stringify({ ...base, type: "snapshot_result", result: { text: `Page: ${pageTitle.now}\nURL: ${URL0}\nViewport: 1280x800 CSS px (x and y clicks use these units)\n\nInteractive elements:\n[e1] button "Save note"`, url: URL0, title: pageTitle.now } }));
+          case "act":
+            return onMsg(JSON.stringify({ ...base, type: "act_result", result: "ok" }));
+          case "learn_rec_start":
+            return onMsg(JSON.stringify({ ...base, type: "learn_rec_start_result" }));
+          case "learn_rec_stop":
+            return onMsg(JSON.stringify({ ...base, type: "learn_rec_stop_result" }));
+        }
+      });
+    };
+    const ws: WsConn = {
+      send(text: string) {
+        if (closed) return false;
+        reply(JSON.parse(text) as Record<string, unknown>);
+        return true;
+      },
+      close() {
+        closed = true;
+      },
+      get closed() {
+        return closed;
+      },
+      onMessage(fn) {
+        onMsg = fn;
+      },
+      onClose() {},
+    };
+    ext.connect(session_token, ws);
+    const fromAddOn = (m: Record<string, unknown>): void => onMsg(JSON.stringify(m));
+    fromAddOn({ type: "hello", ext_version: "1.0.4", browser: "edge", caps: ["shot", "learn"] });
+    fromAddOn({ type: "tab_attached", tab: { tab_id: 7, title: ADDRESS_TITLE, url: URL0 } });
+    const paneId = ext.list()[0]!.pane_id;
+    const approvals = createRunApprovals();
+    const w = createLearnWiring({ controller: null, browserExt: ext, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "effibit01" })!;
+    const watch = async (skillName: string, afterStart?: () => void): Promise<{ skill?: { title: string; app: { name: string; origin: string }; name: string } }> => {
+      const h = ext.learnHandler()!;
+      const rec = h.startRec(paneId, skillName);
+      for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
+      assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
+      await rec;
+      afterStart?.();
+      fromAddOn({ type: "learn_rec_event", tab_id: 7, event: { type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: "Save note" } } });
+      await tick(20);
+      return (await h.stopRec(paneId, true)) as never;
+    };
+    return { ext, w, paneId, fromAddOn, watch };
+  }
+
+  test("D104 (B8): the page title arrives after the tab was attached -> the app name and the saved skill follow the real title", async () => {
+    const page = { now: ADDRESS_TITLE };
+    const r = await rig(page);
+    try {
+      assert.equal(r.ext.list()[0]!.title, ADDRESS_TITLE, "attached while the title was still the address");
+      const res = await r.watch("Save a note", () => {
+        page.now = "Kheira Late Title Notes";
+        r.fromAddOn({ type: "tab_attached", tab: { tab_id: 7, title: page.now, url: URL0 } });
+      });
+      assert.equal(r.ext.list()[0]!.title, "Kheira Late Title Notes");
+      assert.equal(res.skill?.app.name, "Kheira Late Title Notes", JSON.stringify(res.skill));
+      assert.match(res.skill?.title ?? "", /^Kheira Late Title Notes: /);
+      assert.ok(!/127\.0\.0\.1/.test(res.skill?.title ?? ""), "no address in the skill's title");
+    } finally {
+      r.w.close();
+    }
+  });
+
+  test("D104 (B8/B5): a title that never arrives -> the app is named in words (never an address or URL)", async () => {
+    const page = { now: ADDRESS_TITLE };
+    const r = await rig(page);
+    try {
+      const res = await r.watch("Save a note");
+      const name = res.skill?.app.name ?? "";
+      assert.equal(name, "Local app on port 47811", JSON.stringify(res.skill));
+      assert.equal(looksLikeAddress(name), false);
+      assert.ok(!/^https?:/i.test(name) && !/127\.0\.0\.1/.test(res.skill?.title ?? ""), res.skill?.title);
+    } finally {
+      r.w.close();
+    }
+  });
+}
+
+/** An approved-explore rig on a fake pane: the learn wiring in advisor mode, its explore port, and the owner's "approve". */
+function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane: P) {
+  delete process.env["TRELLIS_SHARED_SKILLS_DIR"];
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const approvals = createRunApprovals();
+  const w = createLearnWiring({ controller: pane.ctl, downloadWaitMs: 5, stateDir, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "effibit01", closePollMs: 20 })!;
+  assert.ok(w);
+  const port = nodeExploreSession()!;
+  const approve = async (): Promise<void> => {
+    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
+    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
+  };
+  return { pane, w, port, approve, stateDir };
+}
+
+// ---- merged group: wire_learn_d108.test.ts, wire_learn_d108d.test.ts (they shared one rig) ----------
+{
+  const APP = "http://map.test:8080";
+
+  /** A map page with a collapsible Layers panel of "<layer>: OFF" switches; a navigate (a fresh load) closes it. Controls draw after `lateLooks` looks. */
+  function layersPane(layers: string[], o: { lateLooks: number; startOpen?: boolean; rowUrl?: string }) {
+    const scope = { paneId: "p1", leaseId: "l1", frameId: "main", documentGeneration: 1 };
+    const store = new RefStore();
+    let looks = 0;
+    let panelOpen = o.startOpen ?? false;
+    const on = new Set<string>();
+    const navigated: string[] = [];
+    const trace: string[] = [];
+    const nodes = (): SnapshotElementInput[] => {
+      if (looks <= o.lateLooks) return [];
+      const out: SnapshotElementInput[] = [{ backendDOMNodeId: 1, role: "button", name: "Layers", box: { x: 10, y: 10, w: 80, h: 30 } }];
+      if (panelOpen) layers.forEach((l, i) => out.push({ backendDOMNodeId: 10 + i, role: "button", name: `${l}: ${on.has(l) ? "ON" : "OFF"}`, box: { x: 10, y: 50 + i * 40, w: 160, h: 30 } }));
+      return out;
+    };
+    const facts = { url: `${APP}/`, scripts: [], inlineScripts: [], addressKeys: [], storageKeys: [], globals: [], routes: [] };
+    const page = {
+      send: async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
+        if (method !== "Runtime.evaluate") return {};
+        const e = String(params?.["expression"] ?? "");
+        if (e.includes("getEntriesByType")) return { result: { value: JSON.stringify(facts) } };
+        return { result: { value: { status: 404, text: "", headers: {} } } };
+      },
+      on: (): (() => void) => () => undefined,
+    };
+    const clicked: string[] = [];
+    const actor = {
+      driver: {
+        snapshot: async () => {
+          looks++;
+          const ns = nodes();
+          trace.push(`snap:${panelOpen ? "open" : "closed"}:${ns.length}`);
+          const minted = store.replace(scope, ns);
+          if (!minted.ok) throw new Error("no refs");
+          return renderSnapshot({ url: `${APP}/map`, title: "Fake Map", viewport: { w: 1280, h: 720 }, nodes: ns, headings: [], text: "" }, minted.refs, scope);
+        },
+      },
+      act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string }> => {
+        const r = req as Record<string, unknown>;
+        if (r["kind"] === "navigate") {
+          navigated.push(String(r["url"]));
+          trace.push("nav");
+          looks = 0;
+          panelOpen = false;
+          on.clear();
+          return { ok: true, result: "ok", summary: "done" };
+        }
+        if (r["kind"] === "click") {
+          // by ref (the agent) or by words (the pass): the controls as they are drawn now
+          const ns = nodes();
+          const hit = typeof r["text"] === "string" ? ns.find((n) => n.name === r["text"]) : undefined;
+          const name = hit?.name ?? "";
+          if (name === "") return { ok: false, result: "failed", summary: "not found" };
+          clicked.push(name);
+          if (name === "Layers") panelOpen = !panelOpen;
+          const m = /^(.*): (ON|OFF)$/.exec(name);
+          if (m) (on.has(m[1]!) ? on.delete(m[1]!) : on.add(m[1]!));
+        }
+        return { ok: true, result: "ok", summary: "done" };
+      },
+    };
+    const pane = { app: APP, actor, page };
+    const ctl: LearnPaneController = {
+      list: (agent) => (agent && agent !== "coder" ? [] : [{ pane_id: "p1", title: "Fake Map", app: APP, ...(o.rowUrl ? { url: o.rowUrl } : {}), agent_id: "coder", source: "owner_open_app", in_canvas: "main" }]),
+      get: (id) => (id === "p1" ? pane : undefined),
+    };
+    return { ctl, clicked, navigated, trace, isOpen: () => panelOpen };
+  }
+
+  // ---- merged from wire_learn_d108.test.ts ----------------------------------------------------------
+  // D108 (Kheira v1.0.7): approved exploring always explores. A fake app pane (the REAL pane snapshot shape) that
+  //   - draws its controls late after every fresh load,
+  //   - keeps its "<Layer>: OFF" switches inside a collapsed panel (a fresh load closes it),
+  //   - changes only the switch's own name when pressed ("Weather: OFF" -> "Weather: ON").
+  // The agent calls stop in its very first turn (it "remembered" the app): Kheira's own pass still saves one skill per switch, each with the
+  // panel path (the skill starts with opening the panel) and the state check.
+  {
+    const LAYERS = ["Live Flights", "Weather", "Aircraft Labels"];
+
+    const fakePane = () => layersPane(LAYERS, { lateLooks: 3 });
+
+    const setup = () => sweepSetup("learn-d108-", fakePane());
+
+    test("D108: the agent stops at once; Kheira's pass still saves one skill per 'Layer: OFF' switch, from the panel path, with the state check", async () => {
+      const t = setup();
+      try {
+        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+        await t.approve();
+        const st = await started;
+        // the agent "remembers" the app and stops in its first turn, before it has pressed or even looked at anything
+        const stopped = (await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1" })) as { stopped?: boolean };
+        assert.equal(stopped.stopped, true);
+        assert.equal(t.port.status(st.session_id).active, false, "the agent is done");
+        // Kheira's own pass goes on regardless
+        const out = await t.port.sweep!(st.session_id, 15 * 60_000);
+        for (const l of LAYERS) assert.ok(out.saved.includes(`Turn ${l} on`), `${l}: ${out.message} ${JSON.stringify(out.skipped)}`);
+        assert.ok(!out.skipped.some((s) => /could not find it again/.test(s.why)), JSON.stringify(out.skipped));
+        const end = await t.port.finish(st.session_id);
+        const all = await t.w.service.listWithData();
+        for (const l of LAYERS) {
+          const sk = all.find((x) => x.data.name === `Turn ${l} on`);
+          assert.ok(sk, `${l} was saved: ${end.saved.map((x) => x.title).join(", ")}`);
+          // the skill starts by opening the panel, then presses the switch
+          assert.deepEqual(sk.data.steps.flatMap((s) => (s.kind === "click" ? [s.target.name] : [])), ["Layers", `${l}: OFF`]);
+          // the state check: it ends on "<Layer>: ON"
+          assert.equal(sk.data.goal?.end?.label, `${l}: ON`);
+          assert.equal(sk.data.goal?.end?.state, "on");
+        }
+      } finally {
+        t.w.close();
+      }
+    });
+  }
+
+  // ---- merged from wire_learn_d108d.test.ts ---------------------------------------------------------
+  // D108d: an approved explore starts from the app's START VIEW (the address loaded fresh through the guarded act), and an add-on tab is listed
+  // and approved once even when the pane list also holds a row for it.
+  {
+    const LAYERS = ["Live Flights", "Weather"];
+
+    /** A map page left on an open Layers panel; a navigate closes it (a fresh load). */
+    /** A map page left on an open Layers panel: the tab was left on the overlay. */
+
+    const setup = (rowUrl?: string) => sweepSetup("learn-d108d-", layersPane(LAYERS, { lateLooks: 1, startOpen: true, ...(rowUrl ? { rowUrl } : {}) }));
+
+    test("D108d: a tab left on an overlay: start loads the app's start address once (origin + '/'), the overlay is closed, the pass finds the controls from the start view", async () => {
+      const t = setup();
+      try {
+        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+        await t.approve();
+        const st = await started;
+        assert.deepEqual(t.pane.navigated, [`${APP}/`]);
+        assert.equal(t.pane.isOpen(), false, "the overlay is closed after start");
+        const out = await t.port.sweep!(st.session_id, 15 * 60_000);
+        for (const l of LAYERS) assert.ok(out.saved.includes(`Turn ${l} on`), `${l}: ${out.message} ${JSON.stringify(out.skipped)}`);
+        await t.port.finish(st.session_id);
+        const all = await t.w.service.listWithData();
+        for (const l of LAYERS) {
+          const sk = all.find((x) => x.data.name === `Turn ${l} on`);
+          assert.ok(sk, `${l} was saved`);
+          // reached through the Layers button, not from the leftover overlay
+          assert.deepEqual(sk.data.steps.flatMap((s) => (s.kind === "click" ? [s.target.name] : [])), ["Layers", `${l}: OFF`]);
+        }
+      } finally {
+        t.w.close();
+      }
+    });
+
+    test("D108d: the pane's own address (hash dropped) is the start address when it is on the app's site", async () => {
+      const t = setup(`${APP}/map#overlay`);
+      try {
+        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+        await t.approve();
+        await started;
+        assert.deepEqual(t.pane.navigated, [`${APP}/map`]);
+        assert.equal(t.pane.isOpen(), false);
+      } finally {
+        t.w.close();
+      }
+    });
+
+    test("D108d: an address on another site starts from the app's home", async () => {
+      const t = setup("http://elsewhere.test/x#h");
+      try {
+        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+        await t.approve();
+        await started;
+        assert.deepEqual(t.pane.navigated, [`${APP}/`]);
+      } finally {
+        t.w.close();
+      }
+    });
+
+    function extSetup() {
+      const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d108d-ext-"));
+      const approvals = createRunApprovals();
+      const acts: Array<Record<string, unknown>> = [];
+      const fakeExt = {
+        isExtId: (id: string) => id.startsWith("x-"),
+        list: () => [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: URL0, in_canvas: "none" }],
+        setLearnHandler: () => {},
+        startWatchMe: async () => {},
+        stopWatchMe: async () => {},
+        startNetCapture: async () => {},
+        stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
+        snapshot: async () => ({ text: ["Page: Inbox", `URL: ${URL0}`, "Viewport: 1280x800 CSS px (x and y clicks use these units)", "", "Interactive elements:", '[e1] button "Compose"'].join("\n"), url: URL0, title: "Inbox" }),
+        act: async (_p: string, _as: string, req: Record<string, unknown>) => {
+          acts.push(req);
+          return { ok: true, result: "ok", summary: "done" };
+        },
+      };
+      // the pane list ALSO returns the add-on tab
+      const controller: LearnPaneController = {
+        list: () => [{ pane_id: "x-11", title: "Inbox", app: "https://mail.example", url: URL0, agent_id: "coder", source: "owner_open_app", in_canvas: "none" }],
+        get: () => undefined,
+      };
+      const w = createLearnWiring({ controller, browserExt: fakeExt as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
+      assert.ok(w);
+      return { w, approvals, acts, port: nodeExploreSession()! };
+    }
+
+    test("D108d: an add-on tab also in the pane list is listed once (via_addon) and one explore needs exactly one approval", async () => {
+      const t = extSetup();
+      try {
+        const rows = t.port.panes("coder").filter((r) => r.pane_id === "x-11");
+        assert.equal(rows.length, 1, JSON.stringify(rows));
+        assert.equal(rows[0]!.via_addon, true);
+        assert.equal(t.port.panes().filter((r) => r.pane_id === "x-11").length, 1);
+        const started = t.port.start({ pane_id: "x-11", minutes: 10, agent: "coder" });
+        for (let i = 0; i < 100 && t.approvals.pending().length < 1; i++) await tick();
+        assert.equal(t.approvals.pending().length, 1);
+        await tick(30);
+        assert.equal(t.approvals.pending().length, 1, "still one approval, not two");
+        assert.ok(t.approvals.decide(t.approvals.pending()[0]!.id, "approve", "owner"));
+        const st = await started;
+        assert.equal(st.pane_id, "x-11");
+        // the start view was loaded through the add-on's act
+        const nav = t.acts.filter((a) => a["kind"] === "navigate");
+        assert.equal(nav.length, 1);
+        assert.equal(nav[0]!["url"], URL0);
+      } finally {
+        t.w.close();
+      }
+    });
+  }
+}
+
+// ---- merged from wire_learn_d108j.test.ts ---------------------------------------------------------
+// D108j (Kheira v1.0.7; CHANGELOG row D108): exploring puts back every saved setting it changed. The live explore session (start -> sweep ->
+// finish -> verify, wire_learn.ts) over a fake app pane that saves panel and layer state as it is clicked, when it loads and again from memory
+// when the page is left. The fake browser is the one of mission/src/learn/site_state.test.ts; the keeper's page scripts are really run (node:vm).
+// No real app is named.
+{
+  const APP = "http://map.example.test:8080";
+
+  const HOST = "map.example.test";
+
+  const OTHER = "http://other.example.test";
+
+  const LAYERS = ["Live Flights", "Rivers", "Weather"];
+
+  class FakeStorage {
+    readonly m = new Map<string, string>();
+    get length(): number {
+      return this.m.size;
+    }
+    key(i: number): string | null {
+      return [...this.m.keys()][i] ?? null;
+    }
+    getItem(k: string): string | null {
+      return this.m.get(k) ?? null;
+    }
+    setItem(k: string, v: string): void {
+      this.m.set(k, String(v));
+    }
+    removeItem(k: string): void {
+      this.m.delete(k);
+    }
+  }
+
+  const cookie = (name: string, value: string, domain = HOST): SiteCookie => ({ name, value, domain, path: "/", secure: true, httpOnly: false, expires: -1 });
+
+  /** One browser tab on a map app that saves what the owner opens and switches on. */
+  class Browser {
+    origin = APP;
+    readonly stores = new Map<string, { local: FakeStorage; session: FakeStorage }>();
+    cookies: SiteCookie[] = [cookie("seen", "owner"), cookie("theirs", "keep", "other.example.test"), cookie("wide", "keep", ".example.test")];
+    panelOpen = false;
+    layers = new Set<string>();
+    private readonly scripts = new Map<string, string>();
+    private seq = 0;
+    private loads = 0;
+    private old = false;
+    constructor() {
+      this.store(APP).local.setItem("panel", "closed");
+      this.store(APP).local.setItem("layers", "Rivers");
+      this.store(APP).session.setItem("tab", "map");
+      this.store(OTHER).local.setItem("panel", "theirs");
+      this.store(OTHER).session.setItem("tab", "theirs");
+      this.read();
+    }
+    store(o: string): { local: FakeStorage; session: FakeStorage } {
+      let s = this.stores.get(o);
+      if (!s) this.stores.set(o, (s = { local: new FakeStorage(), session: new FakeStorage() }));
+      return s;
+    }
+    /** What the app's site has saved. */
+    saved(): { local: unknown[]; session: unknown[]; cookies: string[] } {
+      const s = this.store(APP);
+      return { local: [...s.local.m].sort(), session: [...s.session.m].sort(), cookies: this.cookies.filter((c) => c.domain === HOST).map((c) => `${c.name}=${c.value}`).sort() };
+    }
+    /** Everything that is not this site's to touch. */
+    others(): unknown {
+      const s = this.store(OTHER);
+      return { local: [...s.local.m].sort(), session: [...s.session.m].sort(), cookies: this.cookies.filter((c) => c.domain !== HOST).map((c) => `${c.domain} ${c.name}=${c.value}`).sort() };
+    }
+    private read(): void {
+      const s = this.store(APP).local;
+      this.panelOpen = s.getItem("panel") === "open";
+      this.layers = new Set((s.getItem("layers") ?? "").split(",").filter(Boolean));
+    }
+    /** The app writes its state from memory (on every click, and when the page is left). */
+    private persist(): void {
+      if (this.origin !== APP) return;
+      const s = this.store(APP);
+      s.local.setItem("panel", this.panelOpen ? "open" : "closed");
+      s.local.setItem("layers", [...this.layers].join(","));
+    }
+    private run(expression: string): unknown {
+      const s = this.store(this.origin);
+      const window: Record<string, unknown> = this.old ? { __kheiraBeforeReload: true } : {};
+      window["top"] = window;
+      window["self"] = window;
+      const value = vm.runInNewContext(expression, { location: { origin: this.origin }, localStorage: s.local, sessionStorage: s.session, window, document: { readyState: "complete" } });
+      if (window["__kheiraBeforeReload"]) this.old = true;
+      return value;
+    }
+    navigate(url: string): void {
+      this.persist();
+      this.origin = new URL(url).origin;
+      this.old = false;
+      for (const src of this.scripts.values()) this.run(src);
+      this.read();
+      // the app also writes while it loads: a copy taken after the first page load would hold this key, the starting one does not
+      if (this.origin === APP) this.store(APP).local.setItem("lastLoad", String(++this.loads));
+    }
+    click(name: string): void {
+      if (name === "Layers") this.panelOpen = !this.panelOpen;
+      const m = /^(.*): (ON|OFF)$/.exec(name);
+      if (m) this.layers.has(m[1]!) ? this.layers.delete(m[1]!) : this.layers.add(m[1]!);
+      this.persist();
+      const s = this.store(APP);
+      s.local.setItem("lastClicked", name);
+      s.session.setItem("tab", "layers");
+      this.cookies = [...this.cookies.filter((c) => !(c.domain === HOST && (c.name === "seen" || c.name === "added"))), cookie("seen", name), cookie("added", "1")];
+    }
+    async send(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+      if (method === "Runtime.evaluate") return { result: { value: this.run(String(params["expression"])) } };
+      if (method === "Network.getAllCookies") return { cookies: this.cookies.map((c) => ({ ...c })) };
+      if (method === "Network.deleteCookies") this.cookies = this.cookies.filter((c) => !(c.name === params["name"] && c.domain === params["domain"] && c.path === params["path"]));
+      if (method === "Network.setCookie") {
+        const c = params as unknown as SiteCookie;
+        this.cookies = [...this.cookies.filter((x) => !(x.name === c.name && x.domain === c.domain && x.path === c.path)), { ...c }];
+        return { success: true };
+      }
+      if (method === "Page.addScriptToEvaluateOnNewDocument") {
+        const identifier = String(++this.seq);
+        this.scripts.set(identifier, String(params["source"]));
+        return { identifier };
+      }
+      if (method === "Page.removeScriptToEvaluateOnNewDocument") this.scripts.delete(String(params["identifier"]));
+      if (method === "Page.reload") this.navigate(`${this.origin}/map`);
+      if (method === "Page.navigate") this.navigate(String(params["url"]));
+      return {};
+    }
+    get pendingScripts(): number {
+      return this.scripts.size;
+    }
+  }
+
+  /** The scripts of site_state.ts; every other page script (seed, tools) gets a canned answer. */
+  const STATE_SCRIPT = /^location\.origin$|__kheiraBeforeReload|session: all\(sessionStorage\)|put\(sessionStorage,/;
+
+  function fakePane() {
+    const browser = new Browser();
+    const scope = { paneId: "p1", leaseId: "l1", frameId: "main", documentGeneration: 1 };
+    const store = new RefStore();
+    const nodes = (): SnapshotElementInput[] => {
+      const names = ["Layers", ...(browser.panelOpen ? LAYERS.map((l) => `${l}: ${browser.layers.has(l) ? "ON" : "OFF"}`) : [])];
+      return names.map((name, i): SnapshotElementInput => ({ backendDOMNodeId: name === "Layers" ? 1 : 9 + i, role: "button", name, box: { x: 10, y: 10 + i * 40, w: 160, h: 30 } }));
+    };
+    /** every act on the app, with what the site had saved just before it */
+    const acts: Array<{ kind: string; before: ReturnType<Browser["saved"]> }> = [];
+    let refs: ReadonlyArray<{ ref: string; name?: string }> = [];
+    const facts = { url: `${APP}/`, scripts: [], inlineScripts: [], addressKeys: [], storageKeys: [], globals: [], routes: [] };
+    const page = {
+      send: async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
+        if (method === "Runtime.evaluate") {
+          const e = String(params?.["expression"] ?? "");
+          if (e.includes("getEntriesByType")) return { result: { value: JSON.stringify(facts) } };
+          if (!STATE_SCRIPT.test(e)) return { result: { value: { status: 404, text: "", headers: {} } } };
+        }
+        return browser.send(method, params);
+      },
+      on: (): (() => void) => () => undefined,
+    };
+    const actor = {
+      driver: {
+        snapshot: async () => {
+          const ns = nodes();
+          const minted = store.replace(scope, ns);
+          if (!minted.ok) throw new Error("no refs");
+          const view = renderSnapshot({ url: `${browser.origin}/map`, title: "Fake Map", viewport: { w: 1280, h: 720 }, nodes: ns, headings: [], text: "" }, minted.refs, scope);
+          refs = view.refs;
+          return view;
+        },
+      },
+      act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string }> => {
+        const r = req as Record<string, unknown>;
+        const kind = String(r["kind"]);
+        if (kind === "navigate") {
+          acts.push({ kind, before: browser.saved() });
+          browser.navigate(String(r["url"]));
+        }
+        if (kind === "click") {
+          const wanted = typeof r["text"] === "string" ? r["text"] : refs.find((x) => x.ref === r["ref"])?.name;
+          const name = nodes().find((n) => n.name === wanted)?.name;
+          if (!name) return { ok: false, result: "failed", summary: "not found" };
+          acts.push({ kind, before: browser.saved() });
+          browser.click(name);
+        }
+        return { ok: true, result: "ok", summary: "done" };
+      },
+    };
+    const pane = { app: APP, actor, page };
+    const ctl: LearnPaneController = {
+      list: (agent) => (agent && agent !== "coder" ? [] : [{ pane_id: "p1", title: "Fake Map", app: APP, agent_id: "coder", source: "owner_open_app", in_canvas: "main" }]),
+      get: (id) => (id === "p1" ? pane : undefined),
+    };
+    return { ctl, browser, actor, acts };
+  }
+
+  function setup() {
+    delete process.env["TRELLIS_SHARED_SKILLS_DIR"];
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d108j-"));
+    const pane = fakePane();
+    const approvals = createRunApprovals();
+    const w = createLearnWiring({ controller: pane.ctl, downloadWaitMs: 5, stateDir, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "testbox", closePollMs: 20 })!;
+    assert.ok(w);
+    const port = nodeExploreSession()!;
+    const start = async () => {
+      const started = port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+      for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
+      assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
+      return started;
+    };
+    return { pane, w, port, start, approvals, stateDir };
+  }
+
+  /** The saved state without the key the app writes on each load (the pass loads the start view once more after it puts the state back). */
+  const noLoadMark = (s: ReturnType<Browser["saved"]>) => ({ ...s, local: s.local.filter((p) => (p as [string, string])[0] !== "lastLoad") });
+
+  test("D108j: start -> sweep -> finish -> verify leaves the saved state as the copy taken at the start, and every test run starts from it", async () => {
+    const t = setup();
+    const b = t.pane.browser;
+    const copy = b.saved();
+    const others = b.others();
+    try {
+      const st = await t.start();
+      const sw = await t.port.sweep!(st.session_id, 15 * 60_000);
+      assert.ok(sw.saved.length >= 2, `the pass saved skills: ${sw.message} ${JSON.stringify(sw.skipped)}`);
+      assert.ok(t.pane.acts.some((a) => a.kind === "click" && JSON.stringify(a.before) !== JSON.stringify(copy)), "exploring changed what the site had saved");
+      assert.ok(!sw.skipped.some((s) => /saved settings/.test(s.name)), JSON.stringify(sw.skipped));
+      assert.deepEqual(noLoadMark(b.saved()), copy, "put back at the end of the pass");
+
+      // something presses once more before the session ends: the end of the session puts it back
+      b.click("Layers");
+      assert.notDeepEqual(b.saved(), copy);
+      await t.port.finish(st.session_id);
+      assert.deepEqual(b.saved(), copy, "put back at the end of the session");
+
+      // changed again before the test runs: the first run must not start from it
+      b.click("Layers");
+      assert.notDeepEqual(b.saved(), copy);
+      const from = t.pane.acts.length;
+      const runs = await t.port.verify!(st.session_id, 60_000);
+      const ran = runs.filter((r) => r.status !== "untested");
+      assert.ok(ran.length >= 2, JSON.stringify(runs));
+      const during = t.pane.acts.slice(from);
+      const starts = during.filter((a) => a.kind === "navigate");
+      assert.equal(starts.length, ran.length, "each test run loads its start address once");
+      for (const [i, a] of starts.entries()) assert.deepEqual(a.before, copy, `at the start of test run ${i + 1}`);
+      assert.ok(during.filter((a) => a.kind === "click").length >= ran.length, "the test runs pressed things");
+      assert.ok(!runs.some((r) => /could not put/.test(r.words)), JSON.stringify(runs));
+
+      assert.deepEqual(b.saved(), copy, "put back after the last test run");
+      assert.deepEqual(b.others(), others, "another site's storage and cookies are untouched");
+      assert.equal(b.pendingScripts, 0, "nothing is left that would rewrite a later load");
+    } finally {
+      t.w.close();
+    }
+  });
+
+  test("D108j: a session that ends with no sweep puts back what the agent's own presses changed", async () => {
+    const t = setup();
+    const b = t.pane.browser;
+    const copy = b.saved();
+    const others = b.others();
+    try {
+      const st = await t.start();
+      const pressed = await (t.pane.actor.act as (r: unknown) => Promise<{ ok: boolean; summary: string }>)({ kind: "click", text: "Layers" });
+      assert.equal(pressed.ok, true, pressed.summary);
+      assert.notDeepEqual(b.saved(), copy);
+      await t.port.finish(st.session_id);
+      assert.deepEqual(b.saved(), copy);
+      assert.deepEqual(b.others(), others);
+      assert.equal(b.pendingScripts, 0);
+    } finally {
+      t.w.close();
+    }
+  });
+
+  // ---- D110a (D108j review note): an explore session the agent starts itself takes the copy too ----
+  const wl = (h: Record<string, unknown>): string => `wl1:${JSON.stringify(h)}`;
+
+  /** The agent's own app_learn start with an explore hint: one approval card, then the session runs. */
+  async function agentStart(t: ReturnType<typeof setup>, approvals = t.approvals): Promise<Record<string, any>> {
+    const started = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: wl({ explore: true }) }) as Promise<Record<string, any>>;
+    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
+    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
+    return started;
+  }
+
+  test("D110a: an explore session the agent starts itself (app_learn start, explore hint) takes the copy and puts it back at the end", async () => {
+    const t = setup();
+    const b = t.pane.browser;
+    const copy = b.saved();
+    const others = b.others();
+    try {
+      const st = await agentStart(t);
+      assert.ok(st["watch"]?.["explore"], JSON.stringify(st).slice(0, 200));
+      const pressed = await (t.pane.actor.act as (r: unknown) => Promise<{ ok: boolean; summary: string }>)({ kind: "click", text: "Layers" });
+      assert.equal(pressed.ok, true, pressed.summary);
+      assert.notDeepEqual(b.saved(), copy, "the agent's press changed what the site saved");
+      await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1", app_name: wl({ explore: true }) });
+      assert.deepEqual(b.saved(), copy, "put back at the end, though Kheira's chat did not start it");
+      assert.deepEqual(b.others(), others);
+      assert.equal(b.pendingScripts, 0);
+    } finally {
+      t.w.close();
+    }
+  });
+
+  test("D110a: a copy that could not be taken at the start (the pane is not on the app yet) is tried again right before the first act", async () => {
+    const t = setup();
+    const b = t.pane.browser;
+    b.navigate(`${OTHER}/`); // the pane has not loaded the app yet
+    try {
+      await agentStart(t);
+      b.navigate(`${APP}/map`); // the app arrives; nothing is pressed yet
+      const copy = b.saved();
+      const pressed = await (t.pane.actor.act as (r: unknown) => Promise<{ ok: boolean; summary: string }>)({ kind: "click", text: "Layers" });
+      assert.equal(pressed.ok, true, pressed.summary);
+      assert.notDeepEqual(b.saved(), copy);
+      // a later press never takes a new copy over what the first one changed
+      await (t.pane.actor.act as (r: unknown) => Promise<unknown>)({ kind: "click", text: "Layers" });
+      await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1", app_name: wl({ explore: true }) });
+      assert.deepEqual(b.saved(), copy, "the second try took the copy before the first press, the first press was undone at the end");
+      assert.equal(b.pendingScripts, 0);
+    } finally {
+      t.w.close();
+    }
+  });
+
+  // ---- D110a: the live explore session keeps the app's explore-<app> skill and continues from it ----
+  test("D110a: a second explore session of the same app starts from the first one's journal: the method is in the start, nothing covered is pressed again, the review patches the skill", async () => {
+    const t = setup();
+    try {
+      const st1 = await t.start();
+      assert.equal(st1.method, undefined, "nothing to read on a first run");
+      const sw1 = await t.port.sweep!(st1.session_id, 15 * 60_000);
+      assert.ok(sw1.saved.length >= 2, sw1.message);
+      await t.port.finish(st1.session_id);
+      const tests1 = await t.port.verify!(st1.session_id, 60_000);
+      const c1 = await t.port.review!(st1.session_id, tests1);
+      assert.ok(c1, "the run was reviewed");
+      assert.equal(c1!.firstTime, true);
+      const skillDir = path.join(path.join(t.stateDir, "skills"), "explore-fake-map");
+      const text = fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8");
+      assert.match(text, /^ *explore_method: true$/m); // C3b: under metadata in the Agent Skills form (the default)
+      assert.match(text, /## Ways to reach a feature, in this order/);
+      const journal = JSON.parse(fs.readFileSync(path.join(skillDir, "references", "journal.json"), "utf8")) as { runs: number; items: Record<string, { last: string }> };
+      assert.equal(journal.runs, 1);
+      assert.ok(Object.values(journal.items).some((i) => i.last === "covered"));
+
+      // run 2: the method is read at the start; what run 1 covered is left alone (no press)
+      const st2 = await t.start();
+      assert.match(st2.method ?? "", /Ways to reach a feature/);
+      const from = t.pane.acts.length;
+      const sw2 = await t.port.sweep!(st2.session_id, 15 * 60_000);
+      const pressed2 = t.pane.acts.slice(from).filter((a) => a.kind === "click").length;
+      assert.ok(sw2.alreadyCovered && sw2.alreadyCovered.length >= 1, "run 1's skills are left alone");
+      assert.ok(sw2.saved.length < sw1.saved.length, `run 2 saved fewer new skills (${sw2.saved.length} < ${sw1.saved.length})`);
+      assert.ok(pressed2 <= t.pane.acts.filter((a) => a.kind === "click").length - pressed2, "run 2 pressed no more than run 1");
+      await t.port.finish(st2.session_id);
+      const tests2 = await t.port.verify!(st2.session_id, 60_000);
+      const c2 = await t.port.review!(st2.session_id, tests2);
+      assert.equal(c2!.firstTime, false);
+      assert.ok(c2!.alreadyKnown >= 1);
+      assert.match(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8"), /^ *version: 1\.0\.[1-9]/m, "the skill's version went up"); // C3b: metadata.version in the default form
+      const usage = JSON.parse(fs.readFileSync(path.join(t.stateDir, "skills.usage.json"), "utf8")) as Record<string, { patches?: number; agent_created?: boolean }>;
+      assert.ok((usage["explore-fake-map"] as { count?: number } | undefined)?.count, "reading the skill before exploring is counted as a use in the usage sidecar");
+    } finally {
+      t.w.close();
+    }
+  });
+
+  // ---- a browser add-on tab: its saved state cannot be reached ----
+  test("D108j: for an add-on tab the first pass says the saved settings were not put back", async () => {
+    const url = "https://mail.example/inbox";
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d108j-ext-"));
+    const approvals = createRunApprovals();
+    const browserExt = {
+      isExtId: (id: string) => id.startsWith("x-"),
+      list: () => [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url, in_canvas: "none" }],
+      setLearnHandler: () => {},
+      startWatchMe: async () => {},
+      stopWatchMe: async () => {},
+      startNetCapture: async () => {},
+      stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
+      snapshot: async () => ({ text: ["Page: Inbox", `URL: ${url}`, "Viewport: 1280x800 CSS px (x and y clicks use these units)", "", "Interactive elements:", '[e1] button "Compose"'].join("\n"), url, title: "Inbox" }),
+      act: async () => ({ ok: true, result: "ok", summary: "done" }),
+    };
+    const controller: LearnPaneController = { list: () => [], get: () => undefined };
+    const w = createLearnWiring({ controller, browserExt: browserExt as never, stateDir, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "testbox" })!;
+    assert.ok(w);
+    const port = nodeExploreSession()!;
+    try {
+      const started = port.start({ pane_id: "x-11", minutes: 10, agent: "coder" });
+      for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
+      assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
+      const st = await started;
+      const sw = await port.sweep!(st.session_id, 10 * 60_000);
+      const told = sw.skipped.filter((s) => s.name === "your tab's saved settings");
+      assert.equal(told.length, 1, JSON.stringify(sw.skipped));
+      assert.match(told[0]!.why, /browser add-on I cannot read or write/);
+      await port.finish(st.session_id);
+    } finally {
+      w.close();
+    }
+  });
+}
+
+// ---- merged from wire_learn_d109e.test.ts ---------------------------------------------------------
+// card D109e: the live node's step port gives a stuck mission step the recommendation lines posted for its mission since the step
+// began (StepPort.advice, mission/src/runner/steps.ts), read from this node's ledger: own events and minions' replicated ones.
+// Pure reads: a fake ledger that honours from_seq and limit; any write or call throws.
+
+type Ledger = Pick<MissionsCorePort, "ledgerRead" | "ledgerReadImported">;
+
+const SINCE = Date.parse("2026-12-06T10:00:00.000Z");
+
+const at = (offset_s: number): string => new Date(SINCE + offset_s * 1000).toISOString();
+
+/** One event before it has a seq. */
+type Line = { kind: string; ts: string; payload: Record<string, unknown> };
+
+const rec = (offset_s: number, text: string, mission_id = "mis-1"): Line => ({
+  kind: "mission_recommendation",
+  ts: at(offset_s),
+  payload: { rec_id: `rec-${text.slice(0, 20)}-${offset_s}`, mission_id, minion: "m1", text, source: "pane" },
+});
+
+function fakeLedger(own: Line[], imported?: Line[]): { port: Ledger; writes: string[] } {
+  const writes: string[] = [];
+  const events = (lines: Line[], isImported: boolean): MissionLedgerEvent[] =>
+    lines.map((l, i) => ({ ...l, seq: i + 1, event_id: `${isImported ? "imp" : "own"}-${i + 1}`, ...(isImported ? { imported: 1, import_seq: i + 1, node_id: "n-2" } : {}) }));
+  const mine = events(own, false);
+  const theirs = imported ? events(imported, true) : undefined;
+  const refuse = (what: string) => async (): Promise<never> => {
+    writes.push(what);
+    throw new Error(`advice must only read, it called ${what}`);
+  };
+  const port = {
+    ledgerRead: async (from_seq: number, limit: number) => mine.filter((e) => e.seq >= from_seq).slice(0, limit),
+    ...(theirs ? { ledgerReadImported: async (from_import_seq: number, limit: number) => theirs.filter((e) => e.import_seq! >= from_import_seq).slice(0, limit) } : {}),
+    ledgerAppend: refuse("ledgerAppend"),
+    call: refuse("call"),
+  };
+  return { port, writes };
+}
+
+async function advise(port: Ledger): Promise<string[]> {
+  const step = nodeStepPort(port);
+  assert.equal(typeof step.advice, "function", "nodeStepPort(ledger) has no advice()");
+  return step.advice!({ mission_id: "mis-1", task_id: "t1", since_ms: SINCE });
+}
+
+const filler = (n: number): Line[] => Array.from({ length: n }, (_v, i) => ({ kind: "task_progress", ts: at(1), payload: { mission_id: "mis-1", text: `progress ${i}` } }));
+
+describe("the live node's step port gives the mission's recommendation lines (D109e)", () => {
+  it("returns exactly the recommendations of this mission since the step began, newest last, and writes nothing", async () => {
+    const l = fakeLedger([
+      rec(-30, "old line from before the step"),
+      rec(0, "use the Search box"),
+      rec(2, "a line of another mission", "mis-2"),
+      { kind: "mission_recommendation_done", ts: at(3), payload: { rec_id: "r", mission_id: "mis-1", text: "not a recommendation", outcome: "done" } },
+      { kind: "task_progress", ts: at(4), payload: { mission_id: "mis-1", text: "progress, not advice" } },
+      rec(5, "zoom out first"),
+    ]);
+    assert.deepEqual(await advise(l.port), ["use the Search box", "zoom out first"]);
+    assert.deepEqual(l.writes, []);
+  });
+
+  it("returns [] when there is no recommendation", async () => {
+    assert.deepEqual(await advise(fakeLedger([], []).port), []);
+    assert.deepEqual(await advise(fakeLedger([rec(-1, "too old")], [rec(5, "other mission", "mis-2")]).port), []);
+  });
+
+  it("merges a minion's imported lines with its own, by time", async () => {
+    const l = fakeLedger([rec(2, "own second"), rec(6, "own fourth")], [rec(-5, "imported old"), rec(1, "imported first"), rec(4, "imported third")]);
+    assert.deepEqual(await advise(l.port), ["imported first", "own second", "imported third", "own fourth"]);
+    assert.deepEqual(l.writes, []);
+  });
+
+  it("keeps the newest 5 of more, across own and imported", async () => {
+    const l = fakeLedger([rec(1, "line 1"), rec(3, "line 3"), rec(5, "line 5"), rec(7, "line 7")], [rec(2, "line 2"), rec(4, "line 4"), rec(6, "line 6")]);
+    assert.deepEqual(await advise(l.port), ["line 3", "line 4", "line 5", "line 6", "line 7"]);
+  });
+
+  it("cuts a long line to at most 300 characters", async () => {
+    const long = `Press the layers button. ${"x".repeat(900)}`;
+    const got = await advise(fakeLedger([rec(1, long)]).port);
+    assert.equal(got.length, 1);
+    assert.ok(got[0]!.length <= 300, `length ${got[0]!.length}`);
+    assert.ok(got[0]!.startsWith("Press the layers button. xxxx"), got[0]);
+  });
+
+  it("reads a ledger longer than one read batch (500) to the end, own and imported", async () => {
+    const l = fakeLedger([...filler(1200), rec(10, "own line far down")], [...filler(700), rec(11, "imported line far down")]);
+    assert.deepEqual(await advise(l.port), ["own line far down", "imported line far down"]);
+    assert.deepEqual(l.writes, []);
+  });
+
+  it("has no advice without a ledger", () => {
+    assert.equal(nodeStepPort().advice, undefined);
+  });
+});
+
+// ---- merged from wire_learn_d78.test.ts -----------------------------------------------------------
+// D77/D78/D74 (Kheira v1.0.3): exploring asks the owner once (the agent's own start joins Kheira's), a card nobody answers is withdrawn,
+// exploring runs on the add-on tab the owner sees (guard + steps through the pane_act wrap), the agent cannot open a hidden pane while
+// exploring, and the skill is filed under the app's real name. Real LearnService + skills store in temp dirs, real run approvals.
+{
+  /** An app pane with the REAL pane driver snapshot shape (RefStore + renderSnapshot), owned by "coder". */
+  function appPane(o: { listTitle?: string; pageTitle?: string; app?: string } = {}) {
+    const handlers = new Map<string, Set<Handler>>();
+    const app = o.app ?? "http://shop.test:8080";
+    let url = `${app}/orders`;
+    const scope = { paneId: "p1", leaseId: "l1", frameId: "main", documentGeneration: 1 };
+    const store = new RefStore();
+    const box = (x: number) => ({ x, y: 10, w: 60, h: 30 });
+    const nodes: SnapshotElementInput[] = [
+      { backendDOMNodeId: 1, role: "menuitem", name: "Reports", box: box(10), point: { x: 40, y: 25 } },
+      { backendDOMNodeId: 2, role: "searchbox", name: "Search orders", box: box(110) },
+      { backendDOMNodeId: 3, role: "button", name: "Delete", box: box(330) },
+      { backendDOMNodeId: 8, role: "link", name: "Quarterly numbers", tagName: "a", href: linkTarget("/reports/q3", url), box: box(770) },
+    ];
+    const page = {
+      send: async (): Promise<unknown> => ({}),
+      on: (m: string, h: Handler): (() => void) => {
+        if (!handlers.has(m)) handlers.set(m, new Set());
+        handlers.get(m)!.add(h);
+        return () => void handlers.get(m)?.delete(h);
+      },
+    };
+    const acts: unknown[] = [];
+    const actor = {
+      driver: {
+        snapshot: async () => {
+          const minted = store.replace(scope, nodes);
+          if (!minted.ok) throw new Error("no refs");
+          return renderSnapshot({ url, title: o.pageTitle ?? "Orders", viewport: { w: 1280, h: 720 }, nodes, headings: [], text: "" }, minted.refs, scope);
+        },
+      },
+      act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string }> => {
+        acts.push(req);
+        if ((req as { kind?: string }).kind === "navigate") url = (req as { url: string }).url;
+        return { ok: true, result: "ok", summary: "done" };
+      },
+    };
+    const pane = { app, actor, page };
+    const ctl: LearnPaneController = {
+      list: (agent) => (agent && agent !== "coder" ? [] : [{ pane_id: "p1", title: o.listTitle ?? "Shop", app, agent_id: "coder", source: "owner_open_app", in_canvas: "main" }]),
+      get: (id) => (id === "p1" ? pane : undefined),
+    };
+    return { ctl, actor, original: actor.act, acts };
+  }
+
+  function setup(o: { controller?: LearnPaneController | null; browserExt?: unknown; agentApprovalWaitMs?: number; pane?: Parameters<typeof appPane>[0] } = {}) {
+    delete process.env["TRELLIS_SHARED_SKILLS_DIR"];
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d78-"));
+    const pane = appPane(o.pane);
+    const approvals = createRunApprovals();
+    const w = createLearnWiring({
+      controller: o.controller === undefined ? pane.ctl : o.controller,
+      ...(o.browserExt !== undefined ? { browserExt: o.browserExt as never } : {}),
+      downloadWaitMs: 20,
+      stateDir: state,
+      append: async () => {},
+      settleMs: 0,
+      approvals,
+      mode: () => "advisor",
+      machine: () => "effibit01",
+      closePollMs: 20,
+      ...(o.agentApprovalWaitMs !== undefined ? { agentApprovalWaitMs: o.agentApprovalWaitMs } : {}),
+    })!;
+    assert.ok(w);
+    const port = nodeExploreSession()!;
+    assert.ok(port);
+    const waitCard = async (n = 1) => {
+      for (let i = 0; i < 100 && approvals.pending().length < n; i++) await tick();
+      return approvals.pending();
+    };
+    return { state, pane, approvals, w, port, waitCard };
+  }
+
+  test("D77: ONE approval: the agent's own start while Kheira's is pending joins it; later starts get the running session", async () => {
+    const t = setup();
+    try {
+      const kheira = t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
+      const cards = await t.waitCard();
+      assert.equal(cards.length, 1);
+      const agent = agentLearn({ action: "start", agent_id: "missioner", pane_id: "p1", app_name: hint({ explore: true }) }) as Promise<Record<string, any>>;
+      await tick(30);
+      assert.equal(t.approvals.pending().length, 1, "the agent's start adds no card");
+      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
+      const [st, a] = await Promise.all([kheira, agent]);
+      assert.equal(a["already_running"], true);
+      assert.equal(a["watch"]["id"], st.session_id);
+      // again: the running session, no card, no conflict
+      const again = (await agentLearn({ action: "start", agent_id: "missioner", pane_id: "p1", app_name: hint({ explore: true }) })) as Record<string, any>;
+      assert.equal(again["already_running"], true);
+      assert.equal(again["watch"]["id"], st.session_id);
+      assert.equal(t.approvals.pending().length, 0);
+      // the chat's agent can save and stop that session
+      assert.equal((await t.pane.actor.act({ kind: "click", ref: "e1" })).ok, true);
+      const kept = (await agentLearn({ action: "stop", agent_id: "missioner", pane_id: "p1", app_name: hint({ keep: true, skill: "Open the reports" }) })) as { saved: { title: string } };
+      assert.equal(kept.saved.title, "Shop: Open the reports");
+      await t.pane.actor.act({ kind: "click", ref: "e2" });
+      const out = (await agentLearn({ action: "stop", agent_id: "missioner", pane_id: "p1", app_name: hint({ skill: "Search" }) })) as { watch: { saved: Array<{ title: string }> } };
+      assert.deepEqual(out.watch.saved.map((s) => s.title), ["Shop: Search"]);
+      // R110b: the agent's stop keeps its own skill but leaves the session to Kheira (the sweep), which is told the agent is done
+      assert.equal(t.port.status(st.session_id).active, false);
+      const end = await t.port.finish(st.session_id);
+      assert.deepEqual(end.saved.map((x) => x.title), ["Shop: Open the reports", "Shop: Search"]);
+      assert.equal(t.port.status(st.session_id).active, false);
+    } finally {
+      t.w.close();
+    }
+  });
+
+  test("D77: a start nobody answers in time is withdrawn (E_TIMEOUT, card cancelled), and a retry asks once and works", async () => {
+    const t = setup({ agentApprovalWaitMs: 30 });
+    try {
+      const first = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 3 }) });
+      const [card] = await t.waitCard();
+      await assert.rejects(first, (e: { code?: string }) => e.code === "E_TIMEOUT");
+      assert.equal(t.approvals.pending().length, 0);
+      assert.equal(t.approvals.list().find((r) => r.id === card!.id)?.state, "cancelled");
+      assert.equal(t.approvals.decide(card!.id, "approve", "owner"), false, "a late approve of the withdrawn card does nothing");
+      // retry: one card, approved in time
+      const retry = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 3 }) });
+      const cards = await t.waitCard();
+      assert.equal(cards.length, 1);
+      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
+      const s = (await retry) as { watch: { explore: boolean } };
+      assert.equal(s.watch.explore, true);
+      await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1", app_name: hint({ save: false }) });
+    } finally {
+      t.w.close();
+    }
+  });
+
+  test("D77: a start whose chat stops (abort) while waiting is withdrawn (E_DENIED, card cancelled), and a retry works", async () => {
+    const t = setup();
+    try {
+      const ac = new AbortController();
+      const first = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }), signal: ac.signal });
+      const [card] = await t.waitCard();
+      ac.abort();
+      await assert.rejects(first, (e: { code?: string }) => e.code === "E_DENIED");
+      assert.equal(t.approvals.pending().length, 0);
+      assert.equal(t.approvals.list().find((r) => r.id === card!.id)?.state, "cancelled");
+      assert.equal(t.approvals.decide(card!.id, "approve", "owner"), false);
+      const retry = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+      const cards = await t.waitCard();
+      assert.equal(cards.length, 1);
+      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
+      await retry;
+    } finally {
+      t.w.close();
+    }
+  });
+
+  test("D77: a second start on the same pane joins the first (one card)", async () => {
+    const t = setup();
+    try {
+      const a = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) }) as Promise<Record<string, any>>;
+      await t.waitCard();
+      const b = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) }) as Promise<Record<string, any>>;
+      await tick(30);
+      const cards = t.approvals.pending();
+      assert.equal(cards.length, 1);
+      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
+      const [ra, rb] = await Promise.all([a, b]);
+      assert.equal(ra["watch"]["id"], rb["watch"]["id"]);
+    } finally {
+      t.w.close();
+    }
+  });
+
+  const EXT_TEXT = 'Page: God\'s Eye View\nURL: http://127.0.0.1:42003/\nViewport: 1280x800 CSS px\n\nInteractive elements:\n[e1] link "Machines"\n[e2] button "Delete all"\n[e3] link "report.pdf"\n[e4] searchbox "Search"';
+
+  function fakeExt(title = "God's Eye View") {
+    const tab = { pane_id: "x-7-abcdef", title, app: "127.0.0.1", url: "http://127.0.0.1:42003/", in_canvas: "none" as const };
+    const ext = {
+      isExtId: (id: string) => /^x-[A-Za-z0-9_-]+-[0-9a-f]{6}$/.test(id),
+      list: () => [tab],
+      listFor: () => [],
+      missionOfAgent: () => undefined,
+      snapshot: async () => ({ text: EXT_TEXT, url: tab.url }),
+      act: async () => ({ ok: true, result: "ok", summary: "done" }),
+      startNetCapture: async () => {},
+      stopNetCapture: async () => ({ seen: 0, dropped: {}, calls: [] }),
+      startWatchMe: async () => {},
+      stopWatchMe: async () => {},
+      setLearnHandler: () => {},
+    };
+    return { ext, tab };
+  }
+
+  test("D78: exploring on an add-on tab: one card, the tab's pane_act is wrapped (guard + steps), off-site goes back, finish saves under the app name", async () => {
+    const f = fakeExt();
+    const t = setup({ controller: null, browserExt: f.ext });
+    try {
+      const rows = await t.port.panes();
+      const row = rows.find((r) => r.pane_id === "x-7-abcdef");
+      assert.ok(row && row.via_addon === true, JSON.stringify(rows));
+      const go = t.port.start({ pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" });
+      const cards = await t.waitCard();
+      assert.equal(cards.length, 1);
+      assert.match(cards[0]!.what, /God's Eye View/);
+      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
+      const st = await go; // no E_UNAVAILABLE on a browser tab any more
+      assert.equal(st.app, "God's Eye View");
+      const wrap = extActWrapFor("x-7-abcdef");
+      assert.ok(wrap, "the tab's pane_act is wrapped while exploring runs");
+
+      const ran: Array<Record<string, unknown> | undefined> = [];
+      let leave = false;
+      const call = (request: Record<string, unknown>): ExtActCall => ({
+        paneId: "x-7-abcdef",
+        agentId: "missioner",
+        request,
+        opts: undefined,
+        run: async (req) => {
+          ran.push(req);
+          if (leave && (req ?? request)["kind"] === "click") f.tab.url = "https://other.example/away";
+          if ((req ?? request)["kind"] === "navigate") f.tab.url = String((req ?? request)["url"]);
+          return { ok: true, step: 1, kind: "click", summary: "done" };
+        },
+      });
+
+      const ok = (await wrap!(call({ kind: "click", ref: "@e1" }))) as { ok: boolean };
+      assert.equal(ok.ok, true);
+      assert.equal(ran.length, 1);
+      assert.equal(ran[0]!["ref"], "e1", "@e1 is read as e1");
+      assert.equal(t.w.service.status(st.session_id).steps, 1);
+
+      const del = (await wrap!(call({ kind: "click", ref: "e2" }))) as { ok: boolean; error: { code: string } };
+      assert.equal(del.ok, false);
+      assert.equal(del.error.code, "E_EXPLORE_REFUSED");
+      assert.equal(ran.length, 1, "a refused act never runs");
+      const pdf = (await wrap!(call({ kind: "click", ref: "e3" }))) as { ok: boolean; error: { code: string } };
+      assert.equal(pdf.ok, false);
+      assert.equal(pdf.error.code, "E_EXPLORE_REFUSED");
+      assert.equal(ran.length, 1);
+
+      const br = (await wrap!(call({ kind: "click", ref: "[e1]" }))) as { ok: boolean };
+      assert.equal(br.ok, true, "[e1] is read as e1");
+      assert.equal(ran.length, 2);
+      assert.equal(ran[1]!["ref"], "e1");
+
+      leave = true;
+      const off = (await wrap!(call({ kind: "click", ref: "e1" }))) as { ok: boolean; error: { code: string } };
+      leave = false;
+      assert.equal(off.ok, false);
+      assert.equal(off.error.code, "E_EXPLORE_REFUSED");
+      const navs = ran.filter((r) => r?.["kind"] === "navigate");
+      assert.equal(navs.length, 1, JSON.stringify(ran));
+      assert.ok(String(navs[0]!["url"]).startsWith("http://127.0.0.1:42003"), String(navs[0]!["url"]));
+
+      // a skill saved by name while exploring is filed under the app's name
+      const kept = await t.w.service.cut(st.session_id, "Open machines");
+      assert.equal(kept.skill.app.name, "God's Eye View");
+      await wrap!(call({ kind: "click", ref: "e1" }));
+      const end = await t.port.finish(st.session_id);
+      // v1.0.12 (card t_13f3b8df item 6): the click left over has no goal, so no skill named only after the app is saved
+      assert.ok(!end.saved.some((s) => s.name === "God's Eye View"), JSON.stringify(end.saved));
+      const list = await t.w.service.list();
+      assert.ok(list.length >= 1 && list.every((x) => x.app.name === "God's Eye View" && x.name !== "God's Eye View"), JSON.stringify(list.map((x) => x.title)));
+      assert.equal(extActWrapFor("x-7-abcdef"), undefined, "the wrap is removed when exploring ends");
+    } finally {
+      t.w.close();
+    }
+  });
+
+  test("D78b: an add-on tab titled by its address (127.0.0.1:42003) is filed under the page title of the snapshot, not the host", async () => {
+    const f = fakeExt("127.0.0.1:42003");
+    const t = setup({ controller: null, browserExt: f.ext });
+    try {
+      const go = t.port.start({ pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" });
+      const cards = await t.waitCard();
+      assert.match(cards[0]!.what, /God's Eye View/);
+      assert.doesNotMatch(cards[0]!.what, /127\.0\.0\.1:42003/);
+      assert.ok(t.approvals.decide(cards[0]!.id, "approve", "owner"));
+      const st = await go;
+      assert.equal(st.app, "God's Eye View");
+      await extActWrapFor("x-7-abcdef")!({ paneId: "x-7-abcdef", agentId: "missioner", request: { kind: "click", ref: "e1" }, opts: undefined, run: async () => ({ ok: true, step: 1, kind: "click", summary: "done" }) });
+      // v1.0.12 (item 6): leftovers are not saved, so the filing is checked on a skill saved by name while exploring
+      const kept = await t.w.service.cut(st.session_id, "Open machines");
+      assert.equal(kept.skill.app.name, "God's Eye View");
+      const end = await t.port.finish(st.session_id);
+      assert.ok(!end.saved.some((s) => s.name === "God's Eye View"), JSON.stringify(end.saved));
+      const list = await t.w.service.list();
+      assert.ok(list.length >= 1, "the named skill is kept");
+      for (const x of list) assert.equal(x.app.name, "God's Eye View");
+    } finally {
+      t.w.close();
+    }
+  });
+
+  test("D78: while exploring runs for the chat's agent its pane_open is refused ; the owner's Open app is not refused; others may open; all put back after", async () => {
+    const base = appPane();
+    const opened: unknown[] = [];
+    const ctl = { ...base.ctl, open: async (p: Record<string, unknown>) => (opened.push(p), { pane: { pane_id: "p9" } }) } as LearnPaneController & { open(p: Record<string, unknown>): Promise<unknown> };
+    const originalOpen = ctl.open;
+    const ownBefore = Object.prototype.hasOwnProperty.call(ctl, "open");
+    const t = setup({ controller: ctl });
+    let closed = false;
+    try {
+      const go = t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
+      const [card] = await t.waitCard();
+      assert.ok(t.approvals.decide(card!.id, "approve", "owner"));
+      const st = await go;
+      await assert.rejects(ctl.open({ agentId: "missioner", url: "http://x" }), (e: { code?: string; message?: string }) => e.code === "E_FORBIDDEN" && /exploring/.test(e.message ?? "") && (e.message ?? "").includes("p1"));
+      assert.equal(opened.length, 0);
+      // D78b: the OWNER's Open app (and an overlord open_app) carries the owner stamp: it opens on the same machine while exploring runs
+      await ctl.open({ agentId: "missioner", url: "http://x", stamp: { source: "owner_open_app", url: "http://x", title: "x", opened_by: "owner" }, trellisOnly: true });
+      assert.equal(opened.length, 1);
+      opened.length = 0;
+      // a stamp the agent writes itself that is not the owner's does not lift the refusal
+      await assert.rejects(ctl.open({ agentId: "missioner", url: "http://x", stamp: { source: "mission_task" } }), (e: { code?: string }) => e.code === "E_FORBIDDEN");
+      assert.equal(opened.length, 0);
+      await ctl.open({ agentId: "other", url: "http://x" });
+      assert.equal(opened.length, 1);
+      await t.port.finish(st.session_id);
+      await ctl.open({ agentId: "missioner", url: "http://x" });
+      assert.equal(opened.length, 2);
+      t.w.close();
+      closed = true;
+      assert.equal(ctl.open, originalOpen);
+      assert.equal(Object.prototype.hasOwnProperty.call(ctl, "open"), ownBefore);
+      await ctl.open({ agentId: "missioner", url: "http://x" });
+      assert.equal(opened.length, 3);
+    } finally {
+      if (!closed) t.w.close();
+    }
+  });
+
+  test("D74/D78: a pane titled with its address is filed under its page title; a real pane title wins over the page title", async () => {
+    {
+      const t = setup({ pane: { listTitle: "127.0.0.1:42003", pageTitle: "God's Eye View", app: "http://127.0.0.1:42003" } });
+      try {
+        const go = t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
+        const [card] = await t.waitCard();
+        assert.doesNotMatch(card!.what, /127\.0\.0\.1:42003/);
+        assert.ok(t.approvals.decide(card!.id, "approve", "owner"));
+        const st = await go;
+        assert.equal(st.app, "God's Eye View");
+        await t.pane.actor.act({ kind: "click", ref: "e1" });
+        // v1.0.12 (item 6): leftovers are not saved: the filing is checked on a skill saved by name while exploring
+        await t.w.service.cut(st.session_id, "Open machines");
+        const end = await t.port.finish(st.session_id);
+        const list = await t.w.service.list();
+        assert.ok(list.length >= 1);
+        for (const x of list) assert.equal(x.app.name, "God's Eye View");
+        const closing = exploreClosing(st.app, end);
+        assert.match(closing, /God's Eye View/);
+        assert.doesNotMatch(closing, /127\.0\.0\.1:42003/);
+      } finally {
+        t.w.close();
+      }
+    }
+    {
+      const t = setup({ pane: { listTitle: "Mission Control", pageTitle: "Dashboard - home" } });
+      try {
+        const go = t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
+        const [card] = await t.waitCard();
+        assert.ok(t.approvals.decide(card!.id, "approve", "owner"));
+        const st = await go;
+        assert.equal(st.app, "Mission Control");
+        await t.pane.actor.act({ kind: "click", ref: "e1" });
+        await t.w.service.cut(st.session_id, "Open machines");
+        await t.port.finish(st.session_id);
+        const list = await t.w.service.list();
+        assert.ok(list.length >= 1);
+        for (const x of list) assert.equal(x.app.name, "Mission Control");
+      } finally {
+        t.w.close();
+      }
+    }
+  });
+
+  test("D74: learnPanePort names an address-titled pane by its page title after a look, by its host before", async () => {
+    const p = appPane({ listTitle: "ngom-virtualbox.taile6e66b.ts.net", pageTitle: "Mission Control", app: "http://ngom-virtualbox.taile6e66b.ts.net" });
+    const port = learnPanePort(p.ctl);
+    assert.equal(port.app("p1")!.name, "ngom-virtualbox.taile6e66b.ts.net");
+    await port.view("p1");
+    assert.equal(port.app("p1")!.name, "Mission Control");
+  });
+}
+
+// ---- merged from wire_learn_d93.test.ts -----------------------------------------------------------
+// D93 (Kheira v1.0.4), live on effibit01 4 Dec: (a) the agent's own app_learn stop during a Kheira explore answered an internal error (the node's
+// answer had no endpoints/session, the tool read r.endpoints.slice) and nothing was logged; (b) "explore https://example.com" explored the
+// attached God's Eye View tab. Through the real wiring: wireLearn + nodeExploreSession + createExploreChat + the real app_learn tool.
+{
+  // D108j: exploring reads and puts back the site's saved state through the page session; this fake site has saved nothing
+  const savedNothing = async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
+    if (method === "Network.getAllCookies") return { cookies: [] };
+    const e = String(params?.["expression"] ?? "");
+    return method === "Runtime.evaluate" ? { result: { value: e.includes("JSON.stringify") ? '{"local":[],"session":[]}' : true } } : {};
+  };
+
+  interface Site {
+    id: string;
+    app: string;
+    title: string;
+    names: string[];
+  }
+
+  function fakeShell(sites: Record<string, Site>) {
+    const open = new Set<string>(["p1"]);
+    const acts: Array<{ pane: string; req: Record<string, unknown> }> = [];
+    const opened: Array<Record<string, unknown>> = [];
+    const panes = new Map<string, ReturnType<typeof makePane>>();
+    function makePane(site: Site) {
+      const scope = { paneId: site.id, leaseId: "l1", frameId: "main", documentGeneration: 1 };
+      const store = new RefStore();
+      let pressedName: string | undefined;
+      const nodes: SnapshotElementInput[] = site.names.map((n, i) => ({ backendDOMNodeId: i + 1, role: "button", name: n, box: { x: 10 + i * 70, y: 10, w: 60, h: 30 } }));
+      const actor = {
+        driver: {
+          snapshot: async () => {
+            // R115: a press has to show something new or exploring keeps no skill for it
+            const shown: SnapshotElementInput[] = pressedName ? [...nodes, { backendDOMNodeId: 90, role: "heading", name: `${pressedName} details`, box: { x: 10, y: 80, w: 100, h: 30 } }] : nodes;
+            const minted = store.replace(scope, shown);
+            if (!minted.ok) throw new Error("no refs");
+            return renderSnapshot({ url: `${site.app}/`, title: site.title, viewport: { w: 1280, h: 720 }, nodes: shown, headings: [], text: "" }, minted.refs, scope);
+          },
+        },
+        act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string }> => {
+          acts.push({ pane: site.id, req: req as Record<string, unknown> });
+          const rq = req as { kind?: string; text?: string; ref?: string };
+          if (rq.kind === "navigate") pressedName = undefined;
+          if (rq.kind === "click") pressedName = rq.text ?? (rq.ref ? nodes[Number(rq.ref.slice(1)) - 1]?.name : undefined);
+          return { ok: true, result: "ok", summary: "done" };
+        },
+      };
+      return { app: site.app, actor, page: { send: savedNothing, on: (): (() => void) => () => undefined } };
+    }
+    panes.set("p1", makePane(sites["p1"]!));
+    const rows = (): Array<{ pane_id: string; title?: string; app?: string; url?: string; agent_id?: string; source?: string; in_canvas?: string }> =>
+      [...open].map((id) => ({ pane_id: id, title: sites[id]!.title, app: sites[id]!.app, url: `${sites[id]!.app}/`, agent_id: "coder", source: "owner_open_app", in_canvas: id === "p1" ? "main" : "none" }));
+    const ctl: LearnPaneController = {
+      list: (agent) => (agent && agent !== "coder" ? [] : rows()),
+      get: (id) => panes.get(id),
+      open: async (params) => {
+        opened.push(params);
+        const url = String(params["url"]);
+        const site = Object.values(sites).find((s) => url.startsWith(s.app) && s.id !== "p1");
+        if (!site) throw Object.assign(new Error(`${url} did not answer`), { code: "E_UNREACHABLE" });
+        open.add(site.id);
+        panes.set(site.id, makePane(site));
+        return { pane: { pane_id: site.id, title: site.title } };
+      },
+    };
+    return { ctl, acts, opened };
+  }
+
+  const SITES: Record<string, Site> = {
+    p1: { id: "p1", app: "http://127.0.0.1:42003", title: "God's Eye View", names: ["Flights", "Vessels"] },
+    p2: { id: "p2", app: "https://example.com", title: "Example Domain", names: ["More information"] },
+  };
+
+  function setup(log: string[] = []) {
+    delete process.env["TRELLIS_SHARED_SKILLS_DIR"];
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d93-"));
+    const shell = fakeShell(SITES);
+    const approvals = createRunApprovals();
+    const w = createLearnWiring({
+      controller: shell.ctl,
+      downloadWaitMs: 5,
+      stateDir: state,
+      append: async () => {},
+      settleMs: 0,
+      approvals,
+      mode: () => "advisor",
+      machine: () => "effibit01",
+      closePollMs: 20,
+      log: (line) => void log.push(line),
+    })!;
+    assert.ok(w);
+    const port = nodeExploreSession()!;
+    assert.ok(port);
+    // the agent's real app_learn tool, over the node's own agent entry (what the core's pane.act carries)
+    const host: AppLearnHost = {
+      start: async () => {
+        throw new Error("Kheira starts it");
+      },
+      save: async (p) => (await agentLearn({ action: "stop", agent_id: p.agentId, pane_id: p.pane_id ?? "*", app_name: `wl1:${JSON.stringify({ keep: true, skill: p.skill_name })}` })) as never,
+      stop: async (p) => (await agentLearn({ action: "stop", agent_id: p.agentId, pane_id: p.pane_id ?? "*", ...(p.skill_name ? { app_name: `wl1:${JSON.stringify({ skill: p.skill_name })}` } : {}) })) as never,
+      status: async (p) => (await agentLearn({ action: "status", agent_id: p.agentId, pane_id: p.pane_id ?? "*" })) as never,
+    };
+    const reg = new Registry();
+    for (const t of appLearnTools(() => host)) reg.register(t);
+    const ws = tempDir();
+    const ctx = makeCtx(ws);
+    const tool = (a: unknown, agentId = "missioner") => reg.runTool("app_learn", a, { ...ctx, agentId, toolCallId: "tc-1" });
+    const approveWhen = async (match: RegExp): Promise<string> => {
+      for (let i = 0; i < 200 && approvals.pending().length < 1; i++) await tick();
+      const card = approvals.pending()[0]!;
+      assert.match(card.what, match);
+      assert.ok(approvals.decide(card.id, "approve", "owner"));
+      return card.what;
+    };
+    return { shell, w, port, approvals, tool, approveWhen, done: () => (w.close(), rmrf(ws)) };
+  }
+
+  test("D93a: the agent's own app_learn stop during a Kheira explore succeeds (no internal error), ends looking, and the sweep then saves skills", async () => {
+    const t = setup();
+    try {
+      const started = t.port.start({ pane_id: "p1", minutes: 4, agent: "missioner" });
+      await t.approveWhen(/God's Eye View/);
+      const st = await started;
+      await agentLearn({ action: "start", agent_id: "missioner", pane_id: "p1", app_name: `wl1:${JSON.stringify({ explore: true })}` }); // the agent's own start: gets the running one
+      assert.equal((await t.shell.ctl.get("p1")!.actor.act({ kind: "click", ref: "e1" })).ok, true);
+      const r = await t.tool({ action: "stop", skill_name: "Look at flights" });
+      assert.ok(!r.isError, text(r));
+      assert.match(text(r), /Kheira now goes through every clickable feature/);
+      assert.match(text(r), /Look at flights/);
+      // not ended: the session stays for the sweep
+      assert.equal(t.port.status(st.session_id).active, false);
+      const swept = await t.port.sweep!(st.session_id, 60_000);
+      // R141: an objective whose steps are those of the agent's own "Look at flights" updates it (no second copy) instead of adding one
+      assert.ok(swept.saved.length + (swept.updated?.length ?? 0) >= 2, swept.message);
+      const end = await t.port.finish(st.session_id);
+      assert.ok(end.saved.length >= 2, JSON.stringify(end.saved.map((s) => s.title)));
+      // a stop with no name and a second stop are ok too
+      const again = await t.tool({ action: "stop" });
+      assert.ok(again.isError !== true || !/internal/i.test(text(again)), text(again));
+    } finally {
+      t.done();
+    }
+  });
+
+  test("D93a: a plain stop (no skill name) of a Kheira explore also answers ok", async () => {
+    const t = setup();
+    try {
+      const started = t.port.start({ pane_id: "p1", minutes: 4, agent: "missioner" });
+      await t.approveWhen(/God's Eye View/);
+      await started;
+      const r = await t.tool({ action: "stop" });
+      assert.ok(!r.isError, text(r));
+      assert.match(text(r), /Kheira now goes through/);
+    } finally {
+      t.done();
+    }
+  });
+
+  test("D93a: an error in the agent's learn call is written to the aux log with its cause (and still reaches the agent)", async () => {
+    const log: string[] = [];
+    const t = setup(log);
+    try {
+      await assert.rejects(agentLearn({ action: "stop", agent_id: "missioner", pane_id: "p9" }), /no open pane p9/);
+      assert.ok(log.some((l) => /app_learn stop/.test(l) && /no open pane p9/.test(l)), log.join("\n"));
+    } finally {
+      t.done();
+    }
+  });
+
+  test("D93b: through the chat, 'explore https://example.com' opens a NEW example.com pane, the approval names it, and the agent's stop mid-explore returns ok and the sweep saves skills", async () => {
+    const t = setup();
+    try {
+      const stops: string[] = [];
+      const ask = createExploreChat({
+        session: t.port,
+        turn: async () => {
+          // the agent looks around its pane, saves one path, then stops (as its prompt tells it)
+          const r = await t.tool({ action: "stop", skill_name: "Read the page" });
+          stops.push(`${r.isError ? "ERR " : ""}${text(r)}`);
+          return { text: "mapped it" };
+        },
+      });
+      const running = ask({ text: "explore https://example.com for 2 minutes", session_id: "c1", addonPane: "p1", agent: "missioner" });
+      const card = await t.approveWhen(/Example Domain/);
+      assert.doesNotMatch(card, /God's Eye View/);
+      assert.match(card, /up to 2 minutes/);
+      const said = (await running)!;
+      assert.deepEqual(t.shell.opened.map((p) => p["url"]), ["https://example.com/"]);
+      assert.equal((t.shell.opened[0]!["stamp"] as Record<string, unknown>)["source"], "owner_open_app", "opened as the owner's Open app");
+      // D108d: an agent that stops at once is asked again while the given time is not used up, so it may stop more than once
+      assert.ok(stops.length >= 1, "the agent was asked at least once");
+      for (const st of stops) assert.ok(!st.startsWith("ERR"), st);
+      // the sweep pressed the new page's feature, not the attached tab's
+      assert.ok(t.shell.acts.some((a) => a.pane === "p2" && a.req["kind"] === "click"), JSON.stringify(t.shell.acts));
+      assert.ok(!t.shell.acts.some((a) => a.pane === "p1"), "the attached God's Eye View tab was not touched");
+      assert.match(said, /Exploring Example Domain is finished/);
+      assert.match(said, /More information/);
+      assert.doesNotMatch(said, /God's Eye View/);
+    } finally {
+      t.done();
+    }
+  });
+
+  test("D93b: 'explore' without an address still explores the attached pane and its approval names that app", async () => {
+    const t = setup();
+    try {
+      const ask = createExploreChat({ session: t.port, turn: async () => (await t.tool({ action: "stop" }), { text: "done" }) });
+      const running = ask({ text: "explore this app for 2 minutes", session_id: "c1", addonPane: "p1", agent: "missioner" });
+      await t.approveWhen(/God's Eye View/);
+      await running;
+      assert.equal(t.shell.opened.length, 0);
+    } finally {
+      t.done();
+    }
+  });
+
+  test("D93b: an address that cannot be reached is a plain line, no card, and the attached pane is left alone", async () => {
+    const t = setup();
+    try {
+      const ask = createExploreChat({ session: t.port, turn: async () => ({ text: "never" }) });
+      const say = await ask({ text: "explore https://nowhere.example.org", session_id: "c1", addonPane: "p1", agent: "missioner" });
+      assert.match(say ?? "", /could not open https:\/\/nowhere\.example\.org/);
+      assert.equal(t.approvals.pending().length, 0);
+      assert.equal(t.shell.acts.length, 0);
+    } finally {
+      t.done();
+    }
+  });
+
+  // keep the row type exercised (the port's open gives the chat a pane row)
+  test("D93b: the port's open gives an owner-opened row for the new pane", async () => {
+    const t = setup();
+    try {
+      const row: ExplorePaneRow = await t.port.open!("https://example.com", "missioner");
+      assert.equal(row.pane_id, "p2");
+      assert.equal(row.title, "Example Domain");
+      assert.equal(row.owner_opened, true);
+      await assert.rejects(t.port.open!("ftp://example.com"), /http/);
+      await assert.rejects(t.port.open!("https://nowhere.example.org"), /did not answer/);
+    } finally {
+      t.done();
+    }
+  });
+}
+
+// ---- merged from wire_learn_goal.test.ts ----------------------------------------------------------
+// D94: the agent's run_skill gets a plain failure that carries the hand-over (goal, failed step, what the page shows).
+
+test("D94: a needs_agent replay reaches the agent's run_skill as a failed run whose message holds the hand-over", () => {
+  const res = {
+    skill: "s",
+    title: "Flights: Turn on live flight",
+    status: "needs_agent" as const,
+    steps: [{ index: 1, kind: "click" as const, ok: false, via: "none", error: "Live Flights: OFF not found" }],
+    message: "Step 2: Live Flights: OFF not found. Goal: Turn on live flight. Finish it with pane_snapshot and pane_act.",
+    goal: "Turn on live flight",
+  };
+  const out = toSkillRunResult(res);
+  assert.equal(out.status, "failed");
+  assert.equal(out.title, "Flights: Turn on live flight");
+  assert.match(out.message, /Goal: Turn on live flight/);
+  assert.match(out.message, /pane_snapshot/);
+});
+
+test("D94: done and needs_input pass through unchanged", () => {
+  const base = { skill: "s", title: "t", steps: [], message: "m" };
+  assert.equal(toSkillRunResult({ ...base, status: "done" }).status, "done");
+  assert.equal(toSkillRunResult({ ...base, status: "needs_input" }).status, "needs_input");
+});
+
+// ---- merged from wire_learn_hold.test.ts ----------------------------------------------------------
+// D97 (D96 review): Watch/Learn Stop saves the steps and runs the skill's one test run (up to 30 s) while the Learn API data-call capture
+// may still be on. The test run's own calls must not be kept as the app's data calls: the capture is held for the test run (add-on path).
+
+const mkCall = (n: number, p: string) => ({ n, t: Date.now(), method: "GET", url: `https://mail.example${p}`, host: "mail.example", path: p, write: false, status: 200, request: {}, response: { sha256: String(n).padEnd(64, "0"), bytes: 10 } });
+
+test("D97: on an add-on tab, calls the app makes during the skill's test run are not kept in the data-call capture", async () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d97-hold-"));
+  const approvals = createRunApprovals();
+  const calls: ReturnType<typeof mkCall>[] = [];
+  let onCall: ((c: unknown) => void) | undefined;
+  let onEvent: ((ev: Record<string, unknown>) => void) | undefined;
+  let handler: { startRec(p: string, n: string, a?: string): Promise<unknown>; stopRec(p: string, s?: boolean): Promise<unknown>; startApi(p: string, a?: string): Promise<unknown>; stopApi(p: string): Promise<Record<string, unknown>> } | undefined;
+  const emit = (c: ReturnType<typeof mkCall>): void => {
+    calls.push(c);
+    onCall?.(c);
+  };
+  const fakeExt = {
+    isExtId: (id: string) => id.startsWith("x-"),
+    list: () => [{ pane_id: "x-11", title: "Inbox", app: "Inbox", url: URL0 }],
+    setLearnHandler: (h: typeof handler) => void (handler = h),
+    startWatchMe: async (_p: string, cb: (ev: Record<string, unknown>) => void) => void (onEvent = cb),
+    stopWatchMe: async () => {},
+    startNetCapture: async (_p: string, _o: string, cb: (c: unknown) => void) => void (onCall = cb),
+    stopNetCapture: async () => ({ seen: calls.length, dropped: {}, calls }),
+    snapshot: async () => ({ text: ["Page: Inbox", `URL: ${URL0}`, "Viewport: 1280x800 CSS px", "", "Interactive elements:", '[e1] button "Compose"'].join("\n"), url: URL0, title: "Inbox" }),
+    act: async () => {
+      emit(mkCall(2, "/api/made-by-the-test-run")); // the app answers the replayed click with a call of its own
+      return { ok: true, result: "ok", summary: "done" };
+    },
+  };
+  const w = createLearnWiring({ controller: null, browserExt: fakeExt as never, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "ryzen" })!;
+  try {
+    const rec = handler!.startRec("x-11", "Open compose", "Inbox");
+    const api = handler!.startApi("x-11", "Inbox");
+    for (let i = 0; i < 100 && approvals.pending().length < 1; i++) await tick();
+    assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
+    await rec;
+    await api;
+    onEvent!({ type: "down", x: 40, y: 20, button: "left", clicks: 1, vw: 1280, vh: 800, url: URL0, target: { role: "button", name: "Compose" } });
+    emit(mkCall(1, "/api/inbox")); // the owner's own click made this one
+    await tick(20);
+    // Stop, as the panel does: the steps first (this runs the test run), then the data calls
+    const res = (await handler!.stopRec("x-11", true)) as { skill?: { test?: { status: string } } };
+    assert.equal(res.skill?.test?.status, "working");
+    await tick(5);
+    emit(mkCall(3, "/api/after-stop-of-steps"));
+    const done = await handler!.stopApi("x-11");
+    const ref = (done["capture"] as { ref: string } | null)?.ref ?? "";
+    const doc = JSON.parse(fs.readFileSync(path.join(state, ref.replace(/^file:/, "")), "utf8")) as { calls: Array<{ path: string }> };
+    assert.deepEqual(doc.calls.map((c) => c.path), ["/api/inbox", "/api/after-stop-of-steps"], "the test run's own call is not a data call of the app");
+  } finally {
+    w.close();
+  }
+});
+
+// ---- merged group: wire_learn_objective.test.ts, wire_learn_seed.test.ts (they shared one rig) ----------
+{
+  /** A shop page behind the read-only probe (facts, /app.js, /mcp). `presses`: it also has a Help button, and a press on Orders shows the list. */
+  function shopPane(o: { broken?: boolean; presses?: boolean } = {}) {
+    const scope = { paneId: "p1", leaseId: "l1", frameId: "main", documentGeneration: 1 };
+    const store = new RefStore();
+    const base: SnapshotElementInput[] = [
+      { backendDOMNodeId: 1, role: "button", name: "Orders", box: { x: 10, y: 10, w: 60, h: 30 } },
+      ...(o.presses ? [{ backendDOMNodeId: 2, role: "button", name: "Help", box: { x: 80, y: 10, w: 60, h: 30 } }] : []),
+    ];
+    let ordersOpen = false;
+    const state = { orders: 3 };
+    const requests: Array<{ method: string; url: string; body?: string }> = [];
+    const facts = {
+      url: `${APP}/`,
+      scripts: ["/app.js", "https://cdn.other.test/lib.js"],
+      inlineScripts: [],
+      addressKeys: ["layer"],
+      storageKeys: ["lastView", "auth_token"],
+      globals: [{ name: "fakeApp", members: ["zoomTo", "getZoom"] }],
+      routes: [],
+    };
+    const evaluated: string[] = [];
+    const page = {
+      send: async (method: string, params?: Record<string, unknown>): Promise<unknown> => {
+        if (method !== "Runtime.evaluate") return {};
+        if (o.broken) throw new Error("the page is gone");
+        const e = String(params?.["expression"] ?? "");
+        evaluated.push(e);
+        if (e.includes("getEntriesByType")) return { result: { value: JSON.stringify(facts) } };
+        const q = /const q = (\{.*\});/.exec(e);
+        if (!q) return { result: { value: null } };
+        const req = JSON.parse(q[1]!) as { url: string; method: string; body?: string };
+        const u = new URL(req.url, APP);
+        requests.push({ method: req.method, url: u.href, ...(req.body ? { body: req.body } : {}) });
+        if (u.pathname === "/app.js") return { result: { value: { status: 200, text: `params.get("layer"); localStorage.getItem("lastView");`, headers: {} } } };
+        if (u.pathname === "/mcp" && req.method === "POST") {
+          const rpc = JSON.parse(req.body ?? "{}") as { method?: string; id?: number };
+          const out = rpc.method === "tools/list" ? { jsonrpc: "2.0", id: rpc.id, result: { tools: [{ name: "list_orders", description: "List the orders in the shop", annotations: { readOnlyHint: true } }, { name: "cancel_order", description: "Cancel one order" }] } } : { jsonrpc: "2.0", id: rpc.id, result: {} };
+          return { result: { value: { status: 200, text: JSON.stringify(out), headers: {} } } };
+        }
+        return { result: { value: { status: 404, text: "", headers: {} } } };
+      },
+      on: (): (() => void) => () => undefined,
+    };
+    const actor = {
+      driver: {
+        snapshot: async () => {
+          const nodes: SnapshotElementInput[] = ordersOpen ? [...base, { backendDOMNodeId: 9, role: "heading", name: "Order list", box: { x: 10, y: 60, w: 100, h: 30 } }] : base;
+          const minted = store.replace(scope, nodes);
+          if (!minted.ok) throw new Error("no refs");
+          return renderSnapshot({ url: `${APP}/map`, title: "Fake Shop", viewport: { w: 1280, h: 720 }, nodes, headings: [], text: "" }, minted.refs, scope);
+        },
+      },
+      act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string }> => {
+        const r = req as Record<string, unknown>;
+        if (!o.presses) return { ok: true, result: "ok", summary: "done" };
+        if (r["kind"] === "navigate") ordersOpen = false;
+        if (r["kind"] === "click" && r["text"] === "Orders") ordersOpen = true;
+        return { ok: true, result: "ok", summary: "done" };
+      },
+    };
+    const pane = { app: APP, actor, page };
+    const ctl: LearnPaneController = {
+      list: (agent) => (agent && agent !== "coder" ? [] : [{ pane_id: "p1", title: "Fake Shop", app: APP, agent_id: "coder", source: "owner_open_app", in_canvas: "main" }]),
+      get: (id) => (id === "p1" ? pane : undefined),
+    };
+    return { ctl, state, requests, evaluated };
+  }
+
+  // ---- merged from wire_learn_objective.test.ts -----------------------------------------------------
+  // R115 (Kheira v1.0.6): the explore sweep works down the seed list (R114): one objective + done-check per skill, on a fake app pane with the
+  // REAL pane driver snapshot shape. (Copied set-up of wire_learn_seed.test.ts; here a press shows something, so a skill can be kept.)
+  // R114 (Kheira v1.0.6): exploring starts by reading the shipped app. A fake app pane (real pane snapshot shape) whose page answers the
+  // read-only probe: an address key, a hidden tool list on /mcp and a script-only action. Starting an explore session builds the seed list,
+  // stores it with the app (<state>/learn-seeds), hands the agent a short line of it and shows the owner the whole list on request.
+  // Nothing in the app changes and no tool is ever called.
+  {
+    // here a press shows something, so a skill can be kept
+
+    const setup = () => sweepSetup("learn-r114-", shopPane({ presses: true }));
+
+    test("R115: the sweep takes the seed list: the hidden tool's objective is reached through the control that names it, saved with a done-check, and what could not be reached is said", async () => {
+      const t = setup();
+      try {
+        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+        await t.approve();
+        const st = await started;
+        const out = await t.port.sweep!(st.session_id, 15 * 60_000);
+        assert.ok(out.saved.includes("List orders"), out.message);
+        // the button no seed names changed nothing on the page: no skill, and it says so
+        assert.ok(out.skipped.some((s) => s.name === "Help" && /changed nothing/.test(s.why)), JSON.stringify(out.skipped));
+        // the abilities with no control are named, not dropped
+        assert.ok(out.skipped.some((s) => /approval|no control/.test(s.why)), JSON.stringify(out.skipped));
+        const end = await t.port.finish(st.session_id);
+        const mine = end.saved.find((x) => /List orders/.test(x.title));
+        assert.ok(mine, JSON.stringify(end.saved.map((x) => x.title)));
+        // the skill file carries the objective's done-check in plain words
+        const files = fs.readdirSync(t.stateDir, { recursive: true }).map(String);
+        const skillFile = files.find((f) => /list-orders.*SKILL\.md$/i.test(f) || /learned-.*orders.*SKILL\.md$/i.test(f));
+        assert.ok(skillFile, files.join(","));
+        assert.match(fs.readFileSync(path.join(t.stateDir, skillFile), "utf8"), /Done when: "Order list" shows on the page/);
+      } finally {
+        t.w.close();
+      }
+    });
+  }
+
+  // ---- merged from wire_learn_seed.test.ts ----------------------------------------------------------
+  // R114 (Kheira v1.0.6): exploring starts by reading the shipped app. A fake app pane (real pane snapshot shape) whose page answers the
+  // read-only probe: an address key, a hidden tool list on /mcp and a script-only action. Starting an explore session builds the seed list,
+  // stores it with the app (<state>/learn-seeds), hands the agent a short line of it and shows the owner the whole list on request.
+  // Nothing in the app changes and no tool is ever called.
+  {
+
+    const setup = (o: { broken?: boolean } = {}) => sweepSetup("learn-r114-", shopPane(o));
+
+    test("R114: starting an explore session reads the shipped app first: the seed names the address key, the hidden tool and the script-only action, and changes nothing", async () => {
+      const t = setup();
+      try {
+        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+        await t.approve();
+        const st = await started;
+        // a short line for the agent
+        assert.match(String(st.seed), /List orders/);
+        assert.match(String(st.seed), /Zoom to/);
+        // the owner can ask for the whole list in chat
+        assert.equal(typeof t.port.seedList, "function");
+        const text = String(await t.port.seedList!("show me the feature list"));
+        assert.match(text, /List orders/);
+        assert.match(text, /tool list_orders/);
+        assert.match(text, /"layer" setting in the address/);
+        assert.match(text, /fakeApp\.zoomTo/);
+        assert.match(text, /Cancel order/);
+        assert.ok(!/auth_token/.test(text));
+        // stored with the app
+        const files = fs.readdirSync(path.join(t.stateDir, "learn-seeds"));
+        assert.equal(files.length, 1);
+        assert.ok(/zoomTo/.test(fs.readFileSync(path.join(t.stateDir, "learn-seeds", files[0]!), "utf8")));
+        // nothing changed, nothing called, only the app's own site
+        assert.equal(t.pane.state.orders, 3);
+        assert.ok(t.pane.requests.every((r) => r.url.startsWith(APP)), JSON.stringify(t.pane.requests));
+        assert.ok(t.pane.requests.every((r) => r.method === "GET" || /initialize|tools\/list|notifications\/initialized/.test(r.body ?? "")));
+        assert.ok(!t.pane.requests.some((r) => /tools\/call/.test(r.body ?? "")));
+        // R115 (R114 review): every request the read makes in the page carries the probe tag, so the Learn API capture (pane/src/driver/netcapture.ts)
+        // drops it and the read adds no data calls to the session
+        const fetches = t.pane.evaluated.filter((e) => /const q = \{/.test(e));
+        assert.ok(fetches.length > 0, "the read made requests in the page");
+        assert.ok(fetches.every((e) => e.toLowerCase().includes("x-kheira-seed-read")), "each of them is tagged");
+        await t.port.finish(st.session_id);
+        // still there after the session ended (stored, not only in memory)
+        assert.match(String(await t.port.seedList!("what abilities did you find")), /List orders/);
+      } finally {
+        t.w.close();
+      }
+    });
+
+    test("R114: a page that cannot be read does not stop exploring: the session starts and the owner is told nothing was read", async () => {
+      const t = setup({ broken: true });
+      try {
+        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+        await t.approve();
+        const st = await started;
+        assert.ok(st.session_id);
+        assert.ok(!st.seed || st.seed === "");
+        assert.match(String(await t.port.seedList!("show the seed list")), /found nothing|could not read/i);
+        await t.port.finish(st.session_id);
+      } finally {
+        t.w.close();
+      }
+    });
+
+    test("R114: asked before any app was read, the owner gets a plain answer, not an empty list", async () => {
+      const t = setup();
+      try {
+        assert.match(String(await t.port.seedList!("show me the feature list")), /have not read any app/i);
+      } finally {
+        t.w.close();
+      }
+    });
+  }
+}
+
+// ---- merged from wire_learn_params.test.ts --------------------------------------------------------
+// R112b (Kheira v1.0.4): run_skill with inputs reaches wire_learn's runSkill and types the filled value.
+
+test("R112b: runSkill decodes inputs from run_skill and fills blanks on replay", async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "trellis-wire-params-"));
+  try {
+    const typed: string[] = [];
+    const view = {
+      url: "http://maps.test:8080/world",
+      title: "World map",
+      viewport: { w: 1280, h: 800 },
+      refs: [{ ref: "e1", role: "textbox", name: "Search", box: { x: 100, y: 20, w: 140, h: 30 } }],
+    };
+    const ctl: LearnPaneController = {
+      list: () => [{ pane_id: "p1", app: "World map", url: "http://maps.test:8080/world" }],
+      get: (id) =>
+        id === "p1"
+          ? {
+              app: "http://maps.test:8080",
+              actor: {
+                driver: { snapshot: async () => view },
+                act: async (req) => {
+                  const r = req as { kind?: string; text?: string };
+                  if (r.kind === "type" && typeof r.text === "string") typed.push(r.text);
+                  return { ok: true, summary: "typed" };
+                },
+              },
+              page: { send: async () => ({}) },
+            }
+          : undefined,
+    };
+    const w = createLearnWiring({
+      controller: ctl,
+      stateDir: dir,
+      append: async () => {},
+      settleMs: 0,
+      approvals: createRunApprovals(),
+      mode: () => "advisor",
+      machine: () => "test",
+      closePollMs: 20,
+    })!;
+    assert.ok(w);
+    const s = await w.service.start({ name: "Go to Changi", pane_id: "p1" });
+    await w.service.events(s.id, [
+      { type: "down", x: 150, y: 35, button: "left", clicks: 1 },
+      ...Array.from("Changi").map((c) => ({ type: "key_down" as const, key: c, code: `Key${c}`, text: c })),
+    ]);
+    const saved = await w.service.stop(s.id);
+    assert.equal(saved.skill?.name, "Go to [place]");
+
+    const res = await w.runSkill({
+      pane_id: "p1",
+      name: `Go to [place]\u001f${JSON.stringify({ place: "Tokyo" })}`,
+      signal: new AbortController().signal,
+      view: async () => view,
+      step: async (a) => {
+        if (a.kind === "type" && typeof a.text === "string") typed.push(a.text);
+        return { ok: true, step: 1, kind: String(a.kind ?? ""), summary: "ok" };
+      },
+    });
+    assert.equal(res.status, "done");
+    assert.deepEqual(typed, ["Tokyo"]);
+    w.close();
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("R112b: wiring.abilities and nodeLearnAbilities return planner skill cards with inputs", async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "trellis-wire-abilities-"));
+  try {
+    const view = {
+      url: "http://maps.test:8080/world",
+      title: "World map",
+      viewport: { w: 1280, h: 800 },
+      refs: [{ ref: "e1", role: "textbox", name: "Search", box: { x: 100, y: 20, w: 140, h: 30 } }],
+    };
+    const ctl: LearnPaneController = {
+      list: () => [{ pane_id: "p1", app: "World map", url: "http://maps.test:8080/world" }],
+      get: (id) =>
+        id === "p1"
+          ? {
+              app: "http://maps.test:8080",
+              actor: {
+                driver: { snapshot: async () => view },
+                act: async () => ({ ok: true, summary: "ok" }),
+              },
+              page: { send: async () => ({}) },
+            }
+          : undefined,
+    };
+    const w = createLearnWiring({
+      controller: ctl,
+      stateDir: dir,
+      append: async () => {},
+      settleMs: 0,
+      approvals: createRunApprovals(),
+      mode: () => "advisor",
+      machine: () => "test",
+      closePollMs: 20,
+    })!;
+    assert.ok(w);
+    try {
+      const s = await w.service.start({ name: "Go to Changi", pane_id: "p1" });
+      await w.service.events(s.id, [
+        { type: "down", x: 150, y: 35, button: "left", clicks: 1 },
+        ...Array.from("Changi").map((c) => ({ type: "key_down" as const, key: c, code: `Key${c}`, text: c })),
+      ]);
+      const saved = await w.service.stop(s.id);
+
+      // R141: an untested skill is not offered to the planner; once its test run worked it is
+      assert.deepEqual(await w.abilities("http://maps.test:8080"), []);
+      await w.service.markTest(saved.skill!.id, { status: "working", at: new Date().toISOString() });
+      const expected = [{ name: "Go to [place]", inputs: ["place"], goal: "Go to [place]" }];
+      assert.deepEqual(await w.abilities("http://maps.test:8080"), expected);
+      assert.deepEqual(await nodeLearnAbilities("http://maps.test:8080"), expected);
+    } finally {
+      w.close();
+    }
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- merged from wire_learn_prune.test.ts ---------------------------------------------------------
+// R113g (F10): the two Watch/Learn maps that grew for the whole life of the node are now capped (oldest goes first),
+// and an add-on tab's page title is forgotten once the tab is gone.
+
+test("setCapped keeps the newest entries and never grows past the cap", () => {
+  const m = new Map<string, number>();
+  for (let i = 0; i < 25; i++) setCapped(m, `k${i}`, i, 10);
+  assert.equal(m.size, 10);
+  assert.deepEqual([...m.keys()], Array.from({ length: 10 }, (_, i) => `k${i + 15}`));
+});
+
+test("setCapped: writing a key again makes it the newest, so it is not the next one dropped", () => {
+  const m = new Map<string, number>();
+  setCapped(m, "a", 1, 3);
+  setCapped(m, "b", 2, 3);
+  setCapped(m, "c", 3, 3);
+  setCapped(m, "a", 10, 3);
+  setCapped(m, "d", 4, 3);
+  assert.deepEqual([...m.entries()], [["c", 3], ["a", 10], ["d", 4]]);
+});
+
+test("forgetClosedTitles drops titles of tabs that are no longer listed, keeps the open ones", () => {
+  const m = new Map([["x-1", "Inbox"], ["x-2", "Docs"], ["x-3", "Chat"]]);
+  forgetClosedTitles(m, [{ pane_id: "x-2" }, { pane_id: "x-9" }]);
+  assert.deepEqual([...m.keys()], ["x-2"]);
+});
+
+test("the caps are real numbers big enough for a working day", () => {
+  assert.ok(EXT_TITLES_CAP >= 50 && EXT_TITLES_CAP <= 1000);
+  assert.ok(ENDED_CAP >= 50 && ENDED_CAP <= 1000);
+});
+
+// ---- merged from wire_learn_r113k.test.ts ---------------------------------------------------------
+// R113k (Kheira v1.0.7): a Learn / Watch approval runs out after 15 minutes; the agent is told "ran out of time" (not a no) and nothing is recorded.
+
+const MIN = 60_000;
+
+function fakeClock() {
+  let t = Date.parse("2026-12-05T10:00:00.000Z");
+  const timers: Array<{ at: number; fn: () => void; live: boolean }> = [];
+  return {
+    now: () => new Date(t),
+    timer: (fn: () => void, ms: number) => {
+      const e = { at: t + ms, fn, live: true };
+      timers.push(e);
+      return () => void (e.live = false);
+    },
+    advance(ms: number) {
+      const to = t + ms;
+      for (const e of timers.filter((x) => x.live && x.at <= to).sort((a, b) => a.at - b.at)) {
+        t = Math.max(t, e.at);
+        e.live = false;
+        e.fn();
+      }
+      t = to;
+    },
+  };
+}
+
+test("a Learn API approval nobody answers runs out at 15 minutes: refused, told 'ran out of time', not the owner's no", async () => {
+  const clock = fakeClock();
+  const ra = createRunApprovals(clock.now);
+  limitRunApprovals(ra, { now: clock.now, timer: clock.timer });
+  const approve = apiLearnApprove(ra, { minion: "effibit01", mission: () => "m1" });
+  const asked = approve({ pane_id: "p1", what: "Learn the Orders API" } as never);
+  clock.advance(15 * MIN - 1000);
+  assert.equal(ra.pending().length, 1, "still waiting at 14:59");
+  clock.advance(1000);
+  const out = await asked;
+  assert.equal(out.approved, false);
+  assert.equal(out.message, RAN_OUT_MESSAGE);
+  assert.match(out.message ?? "", /ran out of time/);
+  assert.match(out.message ?? "", /not a no/);
+  assert.equal(ra.pending().length, 0, "the card is closed");
+});
+
+test("a Learn API approval the owner denies keeps the owner's no wording", async () => {
+  const clock = fakeClock();
+  const ra = createRunApprovals(clock.now);
+  limitRunApprovals(ra, { now: clock.now, timer: clock.timer });
+  const approve = apiLearnApprove(ra, { minion: "effibit01", mission: () => "m1" });
+  const asked = approve({ pane_id: "p1", what: "Learn the Orders API" } as never);
+  ra.decide("run:1", "deny", "sam");
+  const out = await asked;
+  assert.match(out.message ?? "", /did not approve/);
+  assert.doesNotMatch(out.message ?? "", /ran out of time/);
+});
+
+// ---- merged from wire_learn_r141.test.ts ----------------------------------------------------------
+// R141 (CHANGELOG R141): on the node, (2) a skill saved into the skills folder is test-run right away and becomes "working" only when its
+// run works (a skill that could change data is only marked, never clicked); (4) "delete all learned skills" from Agent Chat (app_learn
+// delete_all) asks the owner on a card, writes the backup first, then deletes; a "no" deletes nothing. The fake app pane and setup are
+// those of wire_learn_checkup.test.ts (the REAL pane driver snapshot shape); the real LearnService, skills store and approvals.
+{
+  const ORIGIN = "http://gev.test:8080";
+
+  const tgt = (name: string) => ({ role: "button", name, point: { x: 10, y: 10 }, vw: 1280, vh: 720 });
+
+  const click = (name: string): LearnStep => ({ kind: "click", target: tgt(name) });
+
+  const nap = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+  function fakeApp() {
+    const scope = { paneId: "p1", leaseId: "l1", frameId: "main", documentGeneration: 1 };
+    const store = new RefStore();
+    const st = { open: false, clicks: [] as string[], navigated: [] as string[] };
+    let last: Array<{ ref: string; name: string }> = [];
+    const names = (): string[] => ["DATA LAYERS", "Help", "Save settings", ...(st.open ? ["Weather"] : [])];
+    const driver = {
+      snapshot: async () => {
+        const nodes = names().map((n, i): SnapshotElementInput => ({ backendDOMNodeId: i + 1, role: "button", name: n, box: { x: 10 + i * 70, y: 10, w: 60, h: 30 } }));
+        const minted = store.replace(scope, nodes);
+        if (!minted.ok) throw new Error("no refs");
+        const snap = renderSnapshot({ url: `${ORIGIN}/map`, title: "Flights app", viewport: { w: 1280, h: 720 }, nodes, headings: [], text: "" }, minted.refs, scope);
+        last = snap.refs.map((r) => ({ ref: r.ref, name: r.name }));
+        return snap;
+      },
+    };
+    const actor = {
+      driver,
+      act: async (req: unknown): Promise<{ ok: boolean; result?: string; summary: string }> => {
+        const r = req as Record<string, unknown>;
+        if (r["kind"] === "navigate") {
+          st.navigated.push(String(r["url"]));
+          st.open = false;
+          return { ok: true, result: "ok", summary: "opened" };
+        }
+        if (r["kind"] !== "click") return { ok: true, result: "ok", summary: "done" };
+        if (last.length === 0) await driver.snapshot();
+        const hit = last.find((x) => (r["ref"] ? x.ref === r["ref"] : x.name === r["text"]));
+        if (!hit) return { ok: false, result: "failed", summary: "not found" };
+        st.clicks.push(hit.name);
+        if (hit.name === "DATA LAYERS") st.open = !st.open;
+        return { ok: true, result: "ok", summary: `clicked ${hit.name}` };
+      },
+    };
+    const page = { send: async (): Promise<unknown> => ({}), on: (): (() => void) => () => undefined };
+    const ctl: LearnPaneController = {
+      list: (agent) => (agent && agent !== "coder" ? [] : [{ pane_id: "p1", title: "Flights app", app: ORIGIN, agent_id: "coder", source: "owner_open_app", in_canvas: "main" }]),
+      get: (id) => (id === "p1" ? { app: ORIGIN, actor, page } : undefined),
+    };
+    return { ctl, st };
+  }
+
+  function setup(o: { newSkillTestMs?: number } = {}) {
+    delete process.env["TRELLIS_SHARED_SKILLS_DIR"];
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-r141-"));
+    const pane = fakeApp();
+    const approvals = createRunApprovals();
+    const w = createLearnWiring({ controller: pane.ctl, downloadWaitMs: 5, stateDir: state, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "effibit01", closePollMs: 20, newSkillTestMs: o.newSkillTestMs ?? 0, agentApprovalWaitMs: 5_000 })!;
+    assert.ok(w);
+    const put = (name: string, steps: LearnStep[]): string => {
+      const app = { name: "Flights app", origin: ORIGIN };
+      const data: LearnedSkillData = { v: 1, app, name, start_url: `${ORIGIN}/map`, steps, goal: deriveGoal(name, steps) };
+      const id = skillId(app, name);
+      fs.mkdirSync(path.join(state, "skills", id), { recursive: true });
+      fs.writeFileSync(path.join(state, "skills", id, "SKILL.md"), buildSkillText(data));
+      return id;
+    };
+    const read = (id: string): string => fs.readFileSync(path.join(state, "skills", id, "SKILL.md"), "utf8");
+    return { pane, w, state, put, read, approvals, exists: (id: string) => fs.existsSync(path.join(state, "skills", id, "SKILL.md")) };
+  }
+
+  test("R141: a skill saved into the folder is test-run right away on the app's pane: working when it works; a risky one is only marked", async () => {
+    const t = setup({ newSkillTestMs: 20 });
+    try {
+      const help = t.put("show help", [click("Help")]);
+      const unsafe = t.put("save my settings", [click("DATA LAYERS"), click("Save settings")]);
+      for (let i = 0; i < 300 && !/^Test run: working/m.test(t.read(help)); i++) await nap(20);
+      assert.match(t.read(help), /^Test run: working/m);
+      for (let i = 0; i < 100 && !/may change data/.test(t.read(unsafe)); i++) await nap(20);
+      assert.match(t.read(unsafe), /^Test run: untested: may change data/m);
+      assert.equal(t.pane.st.clicks.includes("Save settings"), false, "the risky skill was never run");
+    } finally {
+      t.w.close();
+      fs.rmSync(t.state, { recursive: true, force: true });
+    }
+  });
+
+  test("R141: 'delete all learned skills' from Agent Chat asks the owner first; yes writes the backup then deletes, no deletes nothing", async () => {
+    const t = setup();
+    try {
+      const help = t.put("show help", [click("Help")]);
+      const layers = t.put("open data layers", [click("DATA LAYERS")]);
+      assert.deepEqual(decodeLearnHint(hint({ delete_all: true, scope: "here" })).hint, { delete_all: true, scope: "here" });
+      // the owner says no
+      const no = agentLearn({ action: "start", agent_id: "coder", pane_id: "*", app_name: hint({ delete_all: true }) }) as Promise<{ deleted: string[]; message: string }>;
+      for (let i = 0; i < 200 && t.approvals.pending().length < 1; i++) await nap(5);
+      const card = t.approvals.pending()[0]!;
+      assert.match(card.what, /Delete all 2 learned skills on every machine\? A backup of every one is written first/);
+      t.approvals.decide(card.id, "deny", "owner");
+      assert.match((await no).message, /said no, so no skill was deleted/);
+      assert.ok(t.exists(help) && t.exists(layers));
+      // the owner says yes
+      const yes = agentLearn({ action: "start", agent_id: "coder", pane_id: "*", app_name: hint({ delete_all: true }) }) as Promise<{ deleted: string[]; backup: string; message: string }>;
+      for (let i = 0; i < 200 && t.approvals.pending().length < 1; i++) await nap(5);
+      t.approvals.decide(t.approvals.pending()[0]!.id, "approve", "owner");
+      const r = await yes;
+      assert.deepEqual(r.deleted.sort(), [help, layers].sort());
+      assert.ok(!t.exists(help) && !t.exists(layers), "no learned skill is left");
+      assert.ok(fs.existsSync(path.join(r.backup, "skills", help, "SKILL.md")), "the backup holds each skill's folder");
+      assert.ok(r.backup.startsWith(path.join(t.state, "learned-skills-backup")));
+      assert.match(r.message, /deleted 2 learned skills/);
+      // nothing left: no card
+      const none = (await agentLearn({ action: "start", agent_id: "coder", pane_id: "*", app_name: hint({ delete_all: true }) })) as { message: string };
+      assert.match(none.message, /no learned skills to delete/);
+      assert.equal(t.approvals.pending().length, 0);
+    } finally {
+      t.w.close();
+      fs.rmSync(t.state, { recursive: true, force: true });
+    }
+  });
+}
+
+// ---- merged from wire_learn_steps.test.ts ---------------------------------------------------------
+// R112d (Kheira v1.0.4): what the mission runner gets from this node's learning service to run a planned once step: run a learned skill by
+// name with its inputs, look at the page structure (names and on/off states, never pixels), and the planner's skill card with test status.
+{
+  const APP = "http://maps.test:8080";
+
+  test("R112d: nodeStepPort runs a learned skill with its inputs, looks at the page, and the skill card says its status", async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "trellis-wire-steps-"));
+    try {
+      const typed: string[] = [];
+      const view = {
+        url: `${APP}/world`,
+        title: "World map",
+        viewport: { w: 1280, h: 800 },
+        refs: [
+          { ref: "e1", role: "textbox", name: "Search", box: { x: 100, y: 20, w: 140, h: 30 } },
+          { ref: "e2", role: "switch", name: "Live Flights", checked: true },
+          { ref: "e3", role: "switch", name: "Weather", checked: false },
+          { ref: "e4", role: "textbox", name: "Password", sensitive: true },
+        ],
+      };
+      const ctl: LearnPaneController = {
+        list: () => [{ pane_id: "p1", app: "World map", url: `${APP}/world` }],
+        get: (id) =>
+          id === "p1"
+            ? {
+                app: APP,
+                actor: {
+                  driver: { snapshot: async () => view },
+                  act: async (req) => {
+                    const r = req as { kind?: string; text?: string };
+                    if (r.kind === "type" && typeof r.text === "string") typed.push(r.text);
+                    return { ok: true, summary: "typed" };
+                  },
+                },
+                page: { send: async () => ({}) },
+              }
+            : undefined,
+      };
+      const w = createLearnWiring({ controller: ctl, stateDir: dir, append: async () => {}, settleMs: 0, approvals: createRunApprovals(), mode: () => "advisor", machine: () => "test", closePollMs: 20 })!;
+      assert.ok(w);
+      try {
+        const s = await w.service.start({ name: "Go to Changi", pane_id: "p1" });
+        await w.service.events(s.id, [
+          { type: "down", x: 150, y: 35, button: "left", clicks: 1 },
+          ...Array.from("Changi").map((c) => ({ type: "key_down" as const, key: c, code: `Key${c}`, text: c })),
+        ]);
+        await w.service.stop(s.id);
+        typed.length = 0;
+
+        const port = nodeStepPort();
+        const res = await port.runSkill!({ pane_id: "p1", name: "Go to [place]", inputs: { place: "Tokyo" } });
+        assert.equal(res.status, "done");
+        assert.deepEqual(typed, ["Tokyo"], "the blank was filled with the step's input");
+
+        const page = await port.look("p1");
+        assert.ok(page.includes('page "World map"'));
+        assert.ok(page.includes('switch "Live Flights" [on]'));
+        assert.ok(page.includes('switch "Weather" [off]'));
+        assert.ok(page.includes('textbox "Search"'));
+        assert.ok(!page.some((l) => /Password/.test(l)), "a password field is never read out");
+
+        const card = await nodeLearnSkillCard(APP);
+        assert.equal(card.length, 1);
+        assert.equal(card[0]!.name, "Go to [place]");
+        assert.deepEqual(card[0]!.inputs, ["place"]);
+        assert.ok(["working", "not_working", "untested"].includes(card[0]!.status));
+        assert.deepEqual(await nodeLearnSkillCard("http://other.test"), []);
+      } finally {
+        w.close();
+      }
+    } finally {
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("R112d: with no learning service on the node, the step port cannot run a skill and sees an empty page", async () => {
+    const port = nodeStepPort();
+    await assert.rejects(() => port.runSkill!({ pane_id: "p1", name: "x", inputs: {} }), /learning service is not running/);
+    assert.deepEqual(await port.look("p1"), []);
+    assert.deepEqual(await nodeLearnSkillCard(), []);
+  });
+}

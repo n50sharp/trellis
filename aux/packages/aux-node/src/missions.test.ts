@@ -4,13 +4,97 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { mock, test } from "node:test";
+import { mock, test, afterEach, describe, it } from "node:test";
 import { readAssistChatsSync } from "../../mission/src/assist/assist.ts";
 
 import type { FleetDelivery } from "./fleet.ts";
-import { loadMissionsConfig, originAllowed, startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
+import { loadMissionsConfig, originAllowed, startMissions, type MissionsCorePort, type MissionsHandle, type MissionLedgerEvent } from "./missions.ts";
 import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import { Missions } from "../../mission/src/index.ts";
+import * as nodeTest from "node:test";
+import net from "node:net";
+import { CoreClient } from "@trellis/aux-sdk";
+import { startPanes, type PanesHandle } from "./panes.ts";
+import { bindBrowserTabMission, paneAppHost } from "./wire_services.ts";
+import { startFleet, type FleetHandle } from "./fleet.ts";
+import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
+import { pausedQuestion } from "../../mission/src/runner/steps.ts";
+import type { AddressInfo } from "node:net";
+import { PlanJournalStore, type PlanJournal } from "../../mission/src/learn/plan_journal.ts";
+import { APP, APP_FOLDER, APP_NAME, LIVE, LIVE_PAGE_76, SEARCH, SEARCH_PAGE, SEARCH_SAID, APP as REMOTE_APP } from "../../mission/src/learn/r158_changi.test-util.ts";
+import type { WayLesson } from "../../mission/src/learn/plan_journal_words.ts";
+import { createChatApprovals } from "../../mission/src/assist/approvals.ts";
+
+/**
+ * R197 start ask and R183 step pause are process-wide switches. The groups below that run a whole mission need the owner's start ask
+ * approved and the 3 s pause between plan steps off. They used to be separate files (one process each); in one file they are
+ * switched on only while a test of those groups runs, so the other tests in this file see the defaults.
+ */
+function scoped<T>(base: T, o: { approve?: () => void; noPause?: boolean }): T {
+  const run = base as unknown as (...a: unknown[]) => unknown;
+  return ((name: string, a: unknown, b?: unknown) => {
+    const opts = typeof a === "function" ? undefined : a;
+    const fn = (typeof a === "function" ? a : b) as (t: unknown) => unknown;
+    const body = async (t: unknown) => {
+      const off = o.approve ? runApprovals.onChange(o.approve) : undefined;
+      const prev = process.env["KHEIRA_STEP_PAUSE_MS"];
+      if (o.noPause) process.env["KHEIRA_STEP_PAUSE_MS"] = "0";
+      try { return await fn(t); } finally {
+        off?.();
+        if (o.noPause) { if (prev === undefined) delete process.env["KHEIRA_STEP_PAUSE_MS"]; else process.env["KHEIRA_STEP_PAUSE_MS"] = prev; }
+      }
+    };
+    return opts === undefined ? run(name, body) : run(name, opts, body);
+  }) as unknown as T;
+}
+
+const cleanups: Array<() => unknown> = [];
+
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+function tempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const stateIn = (dir: string, task: string): string | undefined => {
+  const s = new TaskStore(path.join(dir, "fleet.db"));
+  try {
+    return s.get(task)?.state;
+  } finally {
+    s.close();
+  }
+};
+
+// R197 (Cheng 10 Dec): Operator, the default mode, asks ONCE on the working machine (here the main machine's own minion) at the
+// start of each run. These tests are not about modes: the owner approves that start ask here (start asks only, never a step ask).
+const startAsks: Array<{ mission_id: string; task_id: string }> = [];
+
+const approveStarts = (): void => {
+  for (const r of runApprovals.pending()) {
+    if (r.kind !== "start") continue;
+    startAsks.push({ mission_id: r.mission_id, task_id: r.task_id });
+    runApprovals.decide(r.id, "approve", "cheng");
+  }
+};
+
+const MAP = "http://127.0.0.1:42003";
+
+const SELF = "ryz";
+
+const STEPS = [
+  { instruction: "Open God's Eye View at the attached app address", done_when: 'the page "God\'s Eye View" is open' },
+  { instruction: "Move the map view to Singapore Changi Airport (WSSS)", done_when: "the map shows Singapore Changi Airport" },
+  { instruction: "In the DATA LIBRARY panel, switch the Live Flights layer ON", done_when: "the Live Flights layer is ON" },
+];
+
+async function until(fn: () => boolean, what: string, ms = 5000): Promise<void> {
+  for (let t = 0; t < ms && !fn(); t += 10) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(fn(), `condition not met in time: ${what}`);
+}
 
 function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "t115-"));
@@ -24,16 +108,21 @@ interface Ev {
   payload: Record<string, unknown>;
 }
 
-class FakeCore implements MissionsCorePort {
-  sent: Array<Record<string, unknown>> = [];
+/** The one fake core every group in this file uses. A group gives its node list and, where its assertions were written for it, a fixed time. */
+class BaseCore implements MissionsCorePort {
+  sent: Array<{ kind: string; to: string; payload: Record<string, unknown> }> = [];
   calls: Array<{ method: string; params: unknown }> = [];
   ledger: Ev[] = [];
   subs: Array<{ kinds: string[]; cb: (d: FleetDelivery) => void }> = [];
   readonly role: string;
   readonly nodeId?: string;
-  constructor(role: string, nodeId?: string) {
+  readonly nodes: unknown[];
+  readonly ts?: string;
+  constructor(role: string, nodeId?: string, o: { nodes?: unknown[]; ts?: string } = {}) {
     this.role = role;
     if (nodeId) this.nodeId = nodeId;
+    this.nodes = o.nodes ?? [];
+    if (o.ts) this.ts = o.ts;
   }
   async hello() {
     return { role: this.role, ...(this.nodeId ? { node_id: this.nodeId } : {}) };
@@ -41,10 +130,12 @@ class FakeCore implements MissionsCorePort {
   async call<T>(method: string, params?: unknown): Promise<T> {
     this.calls.push({ method, params });
     if (method === "fleet.send") {
-      this.sent.push(params as Record<string, unknown>);
+      this.sent.push(params as never);
       return { msg_id: `msg-${this.sent.length}` } as T;
     }
-    if (method === "fleet.status") return { ...(this.nodeId ? { node_id: this.nodeId } : {}), nodes: [] } as T;
+    if (method === "fleet.status") return { ...(this.nodeId ? { node_id: this.nodeId } : {}), nodes: this.nodes } as T;
+    if (method === "blob.put") return { sha256: "sha256:00" } as T;
+    if (method === "core.hello") return (await this.hello()) as T;
     if (method === "ledger.append") {
       const events = (params as { events: Array<{ kind: string; payload: Record<string, unknown> }> }).events;
       return (await this.ledgerAppend(events)) as T;
@@ -58,10 +149,16 @@ class FakeCore implements MissionsCorePort {
       this.subs = this.subs.filter((x) => x !== s);
     };
   }
+  emit(d: FleetDelivery) {
+    for (const s of this.subs) if (s.kinds.includes(d.envelope.kind)) s.cb(d);
+  }
+  deliver(kind: string, from: string, payload: unknown) {
+    this.emit({ from, envelope: { kind, sender: from, payload } } as FleetDelivery);
+  }
   async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
     return events.map((e) => {
       const seq = this.ledger.length + 1;
-      const ev: Ev = { seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> };
+      const ev: Ev = { seq, event_id: `ev-${seq}`, kind: e.kind, ts: this.ts ?? new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> };
       this.ledger.push(ev);
       return { event_id: ev.event_id, seq, hash: "h" };
     });
@@ -69,7 +166,11 @@ class FakeCore implements MissionsCorePort {
   async ledgerRead(from_seq: number, limit: number) {
     return this.ledger.filter((e) => e.seq >= from_seq).slice(0, limit);
   }
-  /** Events replicated from minions (own seq space; import_seq is the arrival order). */
+  async reply() {}
+}
+
+/** BaseCore that also serves the events replicated from minions (own seq space; import_seq is the arrival order). */
+class FakeCore extends BaseCore {
   imported: Array<Ev & { node_id: string; import_seq: number; imported: number }> = [];
   importFrom(node_id: string, seq: number, kind: string, payload: Record<string, unknown>) {
     const import_seq = this.imported.length + 1;
@@ -78,11 +179,13 @@ class FakeCore implements MissionsCorePort {
   async ledgerReadImported(from_import_seq: number, limit: number) {
     return this.imported.filter((e) => e.import_seq >= from_import_seq).slice(0, limit);
   }
-  async reply() {}
-  deliver(kind: string, from: string, payload: unknown) {
-    for (const s of this.subs) if (s.kinds.includes(kind)) s.cb({ from, envelope: { kind, sender: from, payload } });
-  }
 }
+
+/** A work machine as fleet.status lists it. */
+const workNode = (node_id: string, name: string, pane_app: string, extra: Record<string, unknown> = {}) => ({ node_id, name, state: "active", scopes: ["work"], capabilities: ["web"], pane_apps: [pane_app], ...extra });
+/** The overlord that is also the machine `node_id` (fleet.ts selfRunner): it serves the missions and the fleet service. */
+const selfCore = (node_id: string) => new BaseCore("overlord", node_id, { nodes: [workNode(node_id, "ryzen", MAP, { online: true })] });
+
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
 
@@ -777,3 +880,1265 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
     await h.close();
   }
 });
+
+// ---- merged from missions_d109d.test.ts -----------------------------------------------------------
+// card D109d: a mission step that runs on the main machine (overlord) reads and works the tab the owner attached with the
+// browser add-on, whatever mission the Operation page has picked (or none). The step runs as fleet.ts runs it: the mission
+// hook, then runner.agents(inner).runTurn. Real missions handle, panes, pane socket and add-on pairing; fakes only for the
+// core, the add-on and the agent turn.
+{
+  const APP_ORIGIN = "http://127.0.0.1:42003";
+
+  const APP_URL = `${APP_ORIGIN}/`;
+
+  const TITLE = "God's Eye View";
+
+  const PAGE_TEXT = "[e1] button Refresh the globe";
+
+  /** The node's core socket for startPanes: no pane.cdp (a node without CDP), ledger.append accepted. */
+  async function fakeCoreSocket(): Promise<string> {
+    const socketPath = path.join(tempDir("d109d-core-"), "core.sock");
+    const conns = new Set<net.Socket>();
+    let n = 0;
+    const server = net.createServer((sock) => {
+      conns.add(sock);
+      sock.on("error", () => {});
+      let buf = "";
+      sock.setEncoding("utf8");
+      sock.on("data", (c: string) => {
+        buf += c;
+        if (buf.startsWith("POST ")) {
+          // live.publish (a frame of the tab) is an HTTP POST on the core socket
+          buf = "";
+          sock.end('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{"dropped":false}');
+          return;
+        }
+        for (let nl = buf.indexOf("\n"); nl !== -1; nl = buf.indexOf("\n")) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          const req = JSON.parse(line) as { id: unknown; method: string; params?: { events?: unknown[] } };
+          const reply = (body: Record<string, unknown>) => sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...body })}\n`);
+          if (req.method === "core.hello") reply({ result: { api_versions: ["core.v1"], core_version: "test", node_id: "n-1", principal: "aux", role: "minion" } });
+          else if (req.method === "ledger.append") reply({ result: (req.params?.events ?? []).map(() => ({ event_id: `ev-${++n}` })) });
+          else reply({ error: { code: -32601, message: "Method not found" } });
+        }
+      });
+    });
+    await new Promise<void>((r) => server.listen(socketPath, () => r()));
+    cleanups.push(async () => {
+      for (const s of conns) s.destroy();
+      await new Promise<void>((r) => server.close(() => r()));
+    });
+    return socketPath;
+  }
+
+  type RpcReply = { result?: any; error?: { code: number; message: string; data?: { code: string; message: string } } };
+
+  function paneCall(socketPath: string, method: string, params: Record<string, unknown>): Promise<RpcReply> {
+    return new Promise((resolve, reject) => {
+      const sock = net.createConnection({ path: socketPath });
+      let buf = "";
+      sock.setEncoding("utf8");
+      sock.on("error", reject);
+      sock.on("connect", () => sock.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })}\n`));
+      sock.on("data", (c: string) => {
+        buf += c;
+        const nl = buf.indexOf("\n");
+        if (nl === -1) return;
+        sock.destroy();
+        resolve(JSON.parse(buf.slice(0, nl)) as RpcReply);
+      });
+    });
+  }
+
+  async function until(fn: () => boolean, what: string): Promise<void> {
+    for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(fn(), `condition not met in time: ${what}`);
+  }
+
+  /** What the main machine's agent saw of the panes at one moment of its turn. */
+  type Seen = { listed: string[]; snapshot: RpcReply; act: RpcReply };
+
+  async function setup() {
+    const stateDir = tempDir("d109d-state-");
+    const client = new CoreClient({ endpoint: await fakeCoreSocket() });
+    cleanups.push(() => client.close());
+    const paneSocketPath = path.join(tempDir("d109d-pane-"), "pane.sock");
+    const panes = (await startPanes({ core: client, paneSocketPath, stateDir, desktop: null })) as PanesHandle;
+    cleanups.push(() => panes.close());
+
+    const ledger: Array<{ seq: number; event_id: string; kind: string; ts: string; payload: Record<string, unknown> }> = [];
+    const mcore = {
+      async hello() { return { role: "overlord", node_id: "n-1" }; },
+      async call(method: string) {
+        if (method === "fleet.status") return { nodes: [] };
+        if (method === "blob.put") return { sha256: "sha256:00" };
+        throw new Error(`unexpected ${method}`);
+      },
+      subscribe() { return () => {}; },
+      async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
+        return events.map((e) => {
+          const seq = ledger.length + 1;
+          ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: new Date().toISOString(), payload: (e.payload ?? {}) as Record<string, unknown> });
+          return { event_id: `ev-${seq}`, seq, hash: "h" };
+        });
+      },
+      async ledgerRead(from: number, limit: number) { return ledger.filter((e) => e.seq >= from).slice(0, limit); },
+      async reply() {},
+    };
+
+    // the fake agent turn: each test sets what the agent does while the step runs
+    const turn: { during: () => Promise<void> } = { during: async () => {} };
+    const base = panes.controller ?? panes.browserExt.panes(null);
+    const missions = (await startMissions({
+      core: null,
+      missionsCore: mcore as never,
+      appHost: paneAppHost(base as never, { attachedTabs: () => panes.browserExt.service.list() }),
+      missionAgent: {
+        runTurn: async () => {
+          await turn.during();
+          return { stop_reason: "end", text: "done" };
+        },
+      },
+      stateDir,
+      configDir: tempDir("d109d-config-"),
+      pollMs: 60_000,
+    })) as MissionsHandle;
+    cleanups.push(() => missions.close());
+    cleanups.push(bindBrowserTabMission(panes.browserExt.service, missions));
+
+    const newMission = async (text: string): Promise<string> => {
+      const r = (await missions.web!.createMission({ text } as never, "human:ana")) as unknown as { mission: { mission_id: string } };
+      return r.mission.mission_id;
+    };
+    const select = (id: string | null): Promise<void> =>
+      (missions.web as unknown as { selection: { select(id: string | null): Promise<void> } }).selection.select(id);
+
+    /** Pairs a fake add-on over HTTP + WebSocket and attaches the owner's tab. */
+    const attachTab = async (): Promise<string> => {
+      const srv = http.createServer((req, res) => void panes.browserExt.http.handle(req, res).then((d) => d || (res.writeHead(404), res.end())));
+      srv.on("upgrade", (req, sock, head) => void (panes.browserExt.http.upgrade(req, sock, head) || sock.destroy()));
+      await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+      cleanups.push(async () => {
+        srv.closeAllConnections();
+        await new Promise<void>((r) => srv.close(() => r()));
+      });
+      const host = `127.0.0.1:${(srv.address() as net.AddressInfo).port}`;
+      const post = async (p: string, body: unknown) => (await fetch(`http://${host}${p}`, { method: "POST", body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
+      const ticket = await post("/mission/api/browser/ticket", {});
+      const paired = await post("/mission/api/browser/pair", { ticket: ticket.ticket });
+      const ws = new WebSocket(`ws://${host}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
+      cleanups.push(() => ws.close());
+      await new Promise<void>((r) => (ws.onopen = () => r()));
+      ws.onmessage = (e) => {
+        const m = JSON.parse(String(e.data)) as Record<string, any>;
+        if (m.type === "snapshot") ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: PAGE_TEXT, url: APP_URL, title: TITLE } }));
+        if (m.type === "act") ws.send(JSON.stringify({ type: "act_result", req_id: m.req_id, ok: true, result: { summary: "clicked", url: APP_URL, title: TITLE } }));
+      };
+      ws.send(JSON.stringify({ type: "tab_attached", tab: { tab_id: 11, title: TITLE, url: APP_URL } }));
+      await until(() => panes.browserExt.service.list().length === 1, "tab attached");
+      return panes.browserExt.service.list()[0]!.pane_id;
+    };
+
+    const look = async (paneId: string): Promise<Seen> => {
+      const list = await paneCall(paneSocketPath, "pane.list", { agent_id: "overlord" });
+      return {
+        listed: ((list.result?.panes ?? []) as Array<{ pane_id: string }>).map((p) => p.pane_id).filter((id) => id === paneId),
+        snapshot: await paneCall(paneSocketPath, "pane.snapshot", { agent_id: "overlord", pane_id: paneId }),
+        act: await paneCall(paneSocketPath, "pane.act", { agent_id: "overlord", pane_id: paneId, request: { kind: "click", ref: "e1" } }),
+      };
+    };
+
+    /** One step on the main machine, as fleet.ts runs it: the mission hook, then the runner's agents port. */
+    const runStep = async (missionId: string, during: () => Promise<void>): Promise<void> => {
+      const task = {
+        task_id: `t-${missionId}`,
+        run_id: `r-${missionId}`,
+        mission_id: missionId,
+        title: "look at the globe",
+        body: JSON.stringify({ instruction: "look at the globe and press Refresh", app: { app_id: "gods-eye", source: "web", origin: APP_ORIGIN, name: TITLE } }),
+      };
+      const signal = new AbortController();
+      cleanups.push(() => signal.abort());
+      const hooked = await missions.hook!(task as never, { agent: "overlord", session_id: "s1", report: {} as never, signal: signal.signal });
+      assert.ok(hooked && "text" in hooked, `the hook did not prepare the turn: ${JSON.stringify(hooked)}`);
+      let ran = false;
+      let failed: unknown;
+      turn.during = async () => {
+        ran = true;
+        try {
+          await during();
+        } catch (err) {
+          failed = err; // the runner would turn it into a stop reason: keep it for the test
+        }
+      };
+      const agents = missions.runner!.agents({
+        listAgents: async () => [{ agent: "overlord" }],
+        runTurn: async () => {
+          throw new Error("a mission step must not run as a plain turn");
+        },
+        cancelTurn: async () => {},
+      });
+      const out = await agents.runTurn({ agent: "overlord", session_id: "s1", turn_id: "u1", text: (hooked as { text: string }).text, trigger: "fleet" });
+      if (failed) throw failed;
+      assert.ok(ran, "the mission agent turn ran");
+      assert.equal(out.stop_reason, "end");
+    };
+
+    const tabMission = (): string | undefined => panes.browserExt.service.list()[0]!.mission_id;
+    return { newMission, select, attachTab, look, runStep, tabMission };
+  }
+
+  function assertWorks(seen: Seen | undefined, paneId: string, when: string): void {
+    assert.ok(seen, `${when}: the agent looked`);
+    assert.deepEqual(seen.listed, [paneId], `${when}: pane.list contains the owner's tab`);
+    assert.equal(seen.snapshot.error, undefined, `${when}: pane.snapshot ${JSON.stringify(seen.snapshot.error)}`);
+    assert.match(String(seen.snapshot.result?.text), /button Refresh the globe/, `${when}: pane.snapshot returns the page text`);
+    assert.equal(seen.act.error, undefined, `${when}: pane.act ${JSON.stringify(seen.act.error)}`);
+    assert.equal(seen.act.result?.ok, true, `${when}: pane.act succeeds ${JSON.stringify(seen.act.result)}`);
+  }
+
+  describe("a main-machine mission step uses the owner's attached tab (D109d)", () => {
+    for (const [name, pickOther] of [["the page picked another mission", true], ["the page picked no mission", false]] as const) {
+      it(`lists, reads and clicks the tab when ${name} before the step`, async () => {
+        const s = await setup();
+        const stepMission = await s.newMission("watch the globe");
+        const other = await s.newMission("something else");
+        await s.select(pickOther ? other : null);
+        const paneId = await s.attachTab();
+        assert.equal(s.tabMission(), pickOther ? other : undefined);
+
+        let seen: Seen | undefined;
+        await s.runStep(stepMission, async () => {
+          seen = await s.look(paneId);
+        });
+        assertWorks(seen, paneId, "during the step");
+      });
+    }
+
+    it("keeps the tab while the owner picks another mission mid-step, and moves it to the latest pick after the turn", async () => {
+      const s = await setup();
+      const stepMission = await s.newMission("watch the globe");
+      const other = await s.newMission("something else");
+      const later = await s.newMission("a third thing");
+      await s.select(other);
+      const paneId = await s.attachTab();
+
+      let first: Seen | undefined;
+      let afterPick: Seen | undefined;
+      let afterNone: Seen | undefined;
+      await s.runStep(stepMission, async () => {
+        first = await s.look(paneId);
+        await s.select(later);
+        afterPick = await s.look(paneId);
+        await s.select(null);
+        afterNone = await s.look(paneId);
+        await s.select(later);
+      });
+      assertWorks(first, paneId, "at the start of the step");
+      assertWorks(afterPick, paneId, "after the owner picked another mission mid-step");
+      assertWorks(afterNone, paneId, "after the owner picked no mission mid-step");
+      await until(() => s.tabMission() === later, `the tab moves to the owner's latest pick after the turn (it is on ${s.tabMission()})`);
+    });
+
+    it("works on a node where the page never picked anything", async () => {
+      const s = await setup();
+      const stepMission = await s.newMission("watch the globe");
+      await s.newMission("something newer"); // the unpicked page falls back to the newest mission
+      const paneId = await s.attachTab();
+
+      let seen: Seen | undefined;
+      await s.runStep(stepMission, async () => {
+        seen = await s.look(paneId);
+      });
+      assertWorks(seen, paneId, "during the step");
+    });
+  });
+}
+
+// ---- merged from missions_d109e.test.ts -----------------------------------------------------------
+// card D109e: on a live node a mission step that is not confirmed gets its one extra agent turn with the recommendation lines posted
+// for the mission since the step began. Real startMissions wiring with ctx.missionSteps NOT set, so missions.ts builds its own step
+// port; fakes only for the core, the app host and the agent turn. No learning service runs, so the page look is empty and the step
+// stays unconfirmed. Both runners: a minion's and the main machine's own (overlord with an app host).
+{
+  const it = scoped(nodeTest.it, { noPause: true });
+
+  const APP_ORIGIN = "http://app.test:4173";
+
+  const OWN_LINE = "Adviser: type Changi Airport into the Search box";
+
+  const OTHER_LINE = "Adviser: then press Enter in that box";
+
+  const OLD_LINE = "Adviser: an old line from before this step";
+
+  const recommendation = (rec_id: string, text: string): Record<string, unknown> => ({ rec_id, mission_id: "mis-1", minion: "m1", text, source: "pane" });
+
+  /** Runs one planned once step through the node's own mission wiring; returns the text of every agent turn. */
+  async function runStuckStep(role: "minion" | "overlord"): Promise<string[]> {
+    const ledger: MissionLedgerEvent[] = [];
+    const imported: MissionLedgerEvent[] = [];
+    const add = (kind: string, payload: unknown, ts = new Date().toISOString()): { event_id: string; seq: number; hash: string } => {
+      const seq = ledger.length + 1;
+      ledger.push({ seq, event_id: `ev-${seq}`, kind, ts, payload });
+      return { event_id: `ev-${seq}`, seq, hash: "h" };
+    };
+    const addImported = (kind: string, payload: unknown): void => {
+      const n = imported.length + 1;
+      imported.push({ seq: n, import_seq: n, imported: 1, node_id: "n-2", event_id: `n-2-${n}`, kind, ts: new Date().toISOString(), payload });
+    };
+    const mcore = {
+      async hello() { return { role, node_id: "n-1" }; },
+      async call(method: string) {
+        if (method === "fleet.status") return { nodes: [] };
+        if (method === "fleet.send") return { msg_id: "msg-1" };
+        if (method === "blob.put") return { sha256: "sha256:00" };
+        throw new Error(`unexpected ${method}`);
+      },
+      subscribe() { return () => {}; },
+      async ledgerAppend(events: Array<{ kind: string; payload?: unknown }>) {
+        return events.map((e) => add(e.kind, e.payload ?? {}));
+      },
+      async ledgerRead(from: number, limit: number) { return ledger.filter((e) => e.seq >= from).slice(0, limit); },
+      async ledgerReadImported(from: number, limit: number) { return imported.filter((e) => e.import_seq! >= from).slice(0, limit); },
+      async reply() {},
+    };
+
+    const turns: string[] = [];
+    const missions = (await startMissions({
+      core: null,
+      missionsCore: mcore as never,
+      appHost: { open: async () => ({ pane_id: "pane-1" }), close: async () => {} },
+      missionAgent: {
+        runTurn: async (req) => {
+          turns.push(req.text);
+          if (turns.length === 1) {
+            await new Promise((r) => setTimeout(r, 10));
+            // posted while the step runs; on the main machine one of them came from a minion's replicated ledger
+            add("mission_recommendation", recommendation("rec-1", OWN_LINE));
+            await new Promise((r) => setTimeout(r, 5));
+            if (role === "overlord") addImported("mission_recommendation", recommendation("rec-2", OTHER_LINE));
+            else add("mission_recommendation", recommendation("rec-2", OTHER_LINE));
+          }
+          return { stop_reason: "end", text: "I could not finish it.\nStep done: no" };
+        },
+      },
+      stateDir: tempDir("d109e-state-"),
+      configDir: tempDir("d109e-config-"),
+      pollMs: 60_000,
+    })) as MissionsHandle;
+    cleanups.push(() => missions.close());
+    assert.equal(missions.role, role);
+
+    add("mission_recommendation", recommendation("rec-0", OLD_LINE), new Date(Date.now() - 60_000).toISOString());
+
+    const task = {
+      task_id: "t1",
+      run_id: "run-t1",
+      mission_id: "mis-1",
+      title: "Go to Changi Airport",
+      body: JSON.stringify({
+        mission_id: "mis-1",
+        instruction: "do the steps",
+        app: { app_id: "app-1", source: "web", origin: APP_ORIGIN, name: "Map" },
+        steps_meta: [{ step_no: 1, instruction: "Go to Changi Airport", goal: "Show Changi Airport on the map", done_when: "the map's place readout shows Changi", kind: "once", way_hint: "agent" }],
+      }),
+    };
+    const abort = new AbortController();
+    cleanups.push(() => abort.abort());
+    const hooked = await missions.hook!(task as never, { agent: "a1", session_id: "s1", report: {} as never, signal: abort.signal });
+    assert.ok(hooked && "text" in hooked, `the hook did not prepare the turn: ${JSON.stringify(hooked)}`);
+    const agents = missions.runner!.agents({
+      listAgents: async () => [{ agent: "a1" }],
+      runTurn: async () => {
+        throw new Error("a mission step must not run as a plain turn");
+      },
+      cancelTurn: async () => {},
+    });
+    let done = false;
+    const out = agents.runTurn({ agent: "a1", session_id: "s1", turn_id: "u1", text: (hooked as { text: string }).text, trigger: "fleet" }).finally(() => {
+      done = true;
+    });
+    // still unconfirmed after the extra try, so the step pauses on its question: the owner says stop
+    for (let i = 0; i < 300 && !done; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      if (turns.length >= 2 && !done) await missions.runner!.steer({ task_id: "t1", text: "stop", by: "owner" } as never);
+    }
+    assert.ok(done, `the step did not end after ${turns.length} agent turns`);
+    await out;
+    return turns;
+  }
+
+  describe("on a live node the retry of a stuck step receives the mission's recommendation lines (D109e)", () => {
+    for (const [name, role] of [["a minion's runner", "minion"], ["the main machine's own runner", "overlord"]] as const) {
+      it(`on ${name}`, async () => {
+        const turns = await runStuckStep(role);
+        assert.equal(turns.length, 2, "one try and exactly one more");
+        assert.match(turns[1]!, /DIFFERENT way/, "the second turn is the extra try");
+        assert.ok(!turns[0]!.includes(OWN_LINE));
+        assert.ok(turns[1]!.includes(OWN_LINE), `the extra turn lacks the recommendation "${OWN_LINE}"`);
+        assert.ok(turns[1]!.includes(OTHER_LINE), `the extra turn lacks the recommendation "${OTHER_LINE}"`);
+        assert.ok(!turns[1]!.includes(OLD_LINE), "a line from before the step began was given");
+      });
+    }
+  });
+}
+
+// ---- merged group: missions_pinned_stop.test.ts, missions_r127_cancel.test.ts, missions_r155_r157.test.ts (they shared one rig) ----------
+{
+  const MAP = "https://map.example.test";
+  const ONE_STEP = [{ instruction: "Open the map and go to Changi", assignee: "minion:n-eff", app_origin: MAP }];
+
+  /** The overlord's real wiring on a fake core; one mission for effibit01 is created and planned (the planner's reply is canned). */
+  async function bootPlanned<C extends BaseCore>(prefix: string, core: C, objective: string, steps: unknown[]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    const runTurn = async () => ({ text: JSON.stringify({ steps }) });
+    const h = (await startMissions({ core: null, missionsCore: core, stateDir: dir, configDir: dir, pollMs: 60_000, abilitiesTimeoutMs: 20, runTurn: runTurn as never, onError: () => {} })) as MissionsHandle;
+    const created = (await h.web!.createMission({ text: objective, objective, fields: { machines: ["effibit01"], systems: [MAP] } as never }, "human:cheng")) as { mission: { mission_id: string } };
+    const id = created.mission.mission_id;
+    for (let i = 0; i < 100; i++) {
+      if ((h.web!.getPlan(id) as { mission: { state: string } } | null)?.mission.state === "planned") break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return { dir, core, h, id };
+  }
+
+  /** bootPlanned with the one-step plan, started: `t` is the task assigned to effibit01. */
+  async function bootStarted<C extends BaseCore>(prefix: string, core: C) {
+    const b = await bootPlanned(prefix, core, "Changi", ONE_STEP);
+    await b.h.web!.startMission(b.id, "human:cheng");
+    const t = String(core.ledger.find((e) => e.kind === "task_assigned" && e.payload.mission_id === b.id)!.payload.task_id);
+    return { ...b, t };
+  }
+
+  // ---- merged from missions_pinned_stop.test.ts -----------------------------------------------------
+  // R113m (Kheira v1.0.7): (1) a mission keeps the machine and app the owner picked: created with machines:[effibit01] and an app that is an
+  // attached tab, every planned step is on effibit01 although the objective never names it; (2) the owner can stop a RUNNING mission: every
+  // running step ends on every machine, the owner's attached tab is not closed, and the end report (R112f) says it was stopped and what was done.
+  // A fake fleet at the edge (core ports) only; the planner's reply is canned.
+  {
+    const OBJECTIVE = "Find any aircraft leaving Changi airport and track it for 10 minutes";
+
+    async function boot() {
+      // the planner picks the OTHER machine for step 1 and no machine at all (a capability) for step 2: the pin must win
+      // the app is the owner's attached tab of the map (the web address of the tab they attached); no machine name in the objective
+      return bootPlanned("r113m-", new BaseCore("overlord", "ov-1", { nodes: [workNode("n-eff", "effibit01", MAP), workNode("n-ryz", "ryzen", MAP)], ts: "2026-12-05T10:00:00Z" }), OBJECTIVE, [
+        { instruction: "Open the map and go to Changi", assignee: "minion:n-ryz", app_origin: MAP },
+        { instruction: "Find an aircraft leaving and follow it for 10 minutes", assignee: "capability:web", app_origin: MAP, kind: "watch", every_s: 30, for_min: 10 },
+      ]);
+    }
+
+    const stateOf = (h: MissionsHandle, id: string) => (h.web!.getPlan(id) as { mission: { state: string } }).mission.state;
+
+    test("a mission created with machines:[effibit01] plans every step on effibit01, though the objective never names it", async () => {
+      const { dir, h, id } = await boot();
+      try {
+        assert.doesNotMatch(OBJECTIVE, /effibit01/i);
+        const plan = h.web!.getPlan(id) as { mission: { state: string; machines?: string[] }; plan: { steps: Array<{ assignee: string }> } };
+        assert.equal(plan.mission.state, "planned");
+        assert.deepEqual(plan.mission.machines, ["effibit01"], "the pick is kept on the mission");
+        assert.deepEqual(plan.plan.steps.map((s) => s.assignee), ["minion:n-eff", "minion:n-eff"]);
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("stopping a running mission cancels its steps on every machine, keeps the attached tab, and writes the end report", async () => {
+      const { dir, core, h, id } = await boot();
+      try {
+        await h.web!.startMission(id, "human:cheng");
+        assert.equal(stateOf(h, id), "running");
+        const assigned = core.ledger.filter((e) => e.kind === "task_assigned" && e.payload.mission_id === id);
+        assert.ok(assigned.length >= 1);
+        assert.ok(assigned.every((e) => e.payload.assignee === "minion:n-eff"), "every task is on the picked machine");
+        // the step runs on effibit01 in the owner's attached tab (an add-on tab: x-<n>-...), and a second task runs on ryzen
+        const first = String(assigned[0]!.payload.task_id);
+        await core.ledgerAppend([
+          { kind: "task_claimed", payload: { task_id: first, run_id: "r1", claimed_by: "n-eff" } },
+          { kind: "pane_opened", payload: { mission_id: id, task_id: first, pane_id: "x-7-attached" } },
+          { kind: "task_assigned", payload: { task_id: "t-ryz", mission_id: id, assignee: "minion:n-ryz", title: "step on ryzen", idempotency_key: "k-ryz" } },
+          { kind: "task_claimed", payload: { task_id: "t-ryz", run_id: "r2", claimed_by: "n-ryz" } },
+        ]);
+        await h.poll();
+
+        const stopped = (await h.web!.stopMission!(id, "human:cheng")) as { state: string; reason: string };
+        assert.equal(stopped.state, "failed");
+        assert.match(stopped.reason, /stopped by cheng/);
+        assert.equal(stateOf(h, id), "failed");
+
+        const cancelled = core.sent.filter((s) => s.kind === "task.cancel");
+        assert.deepEqual(new Set(cancelled.map((c) => c.to)), new Set(["n-eff", "n-ryz"]), "the cancel reaches every machine that runs a step");
+        assert.ok(cancelled.some((c) => c.payload.task_id === first));
+        assert.ok(cancelled.some((c) => c.payload.task_id === "t-ryz"));
+        assert.ok(
+          !core.sent.some((s) => s.kind === "terminal.run" && (s.payload as { close_app?: { pane_id?: string } }).close_app?.pane_id === "x-7-attached"),
+          "the owner's attached tab is not closed",
+        );
+
+        await h.poll();
+        await h.poll(); // once
+        const reports = h.chat!.list(id).filter((m) => m.msg_id === `report:${id}`);
+        assert.equal(reports.length, 1, "exactly one end report");
+        assert.match(reports[0]!.text, /stopped/i);
+        assert.match(reports[0]!.text, /Changi/, "it names the objective");
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("'stop mission' in chat stops the running mission the same way; on a mission that is not running it only says so", async () => {
+      const { dir, core, h, id } = await boot();
+      try {
+        const said = await h.chat!.post(id, { text: "stop mission" }, "human:cheng");
+        assert.equal(said.text, "stop mission");
+        assert.equal(stateOf(h, id), "planned", "a planned mission is not running: nothing was stopped");
+        assert.match(h.chat!.list(id).at(-1)!.text, /not running/i);
+
+        await h.web!.startMission(id, "human:cheng");
+        const t = String(core.ledger.find((e) => e.kind === "task_assigned" && e.payload.mission_id === id)!.payload.task_id);
+        await core.ledgerAppend([{ kind: "task_claimed", payload: { task_id: t, run_id: "r1", claimed_by: "n-eff" } }]);
+        await h.poll();
+        await h.chat!.post(id, { text: "Stop the mission" }, "human:cheng");
+        assert.equal(stateOf(h, id), "failed");
+        assert.ok(core.sent.some((s) => s.kind === "task.cancel" && s.to === "n-eff" && s.payload.task_id === t));
+        assert.match(h.chat!.list(id).at(-1)!.text, /attached tabs/i, "the owner is told their tabs stay");
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("archiving a running mission does not close the owner's attached tab either", async () => {
+      const { dir, core, h, id } = await boot();
+      try {
+        await h.web!.startMission(id, "human:cheng");
+        const t = String(core.ledger.find((e) => e.kind === "task_assigned" && e.payload.mission_id === id)!.payload.task_id);
+        await core.ledgerAppend([
+          { kind: "task_claimed", payload: { task_id: t, run_id: "r1", claimed_by: "n-eff" } },
+          { kind: "pane_opened", payload: { mission_id: id, task_id: t, pane_id: "x-9-attached" } },
+          { kind: "pane_opened", payload: { mission_id: id, task_id: t, pane_id: "p-own" } },
+        ]);
+        await h.poll();
+        await h.web!.archiveMission!(id, "human:cheng");
+        const closed = core.sent.filter((s) => s.kind === "terminal.run").map((s) => (s.payload as { close_app?: { pane_id?: string } }).close_app?.pane_id);
+        assert.ok(!closed.includes("x-9-attached"), "the attached tab stays");
+        assert.ok(closed.includes("p-own"), "a window the mission opened itself is still closed");
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  // ---- merged from missions_r127_cancel.test.ts -----------------------------------------------------
+  // R127 (Kheira v1.0.9 effibit01, 6 Dec 2026): archiving or stopping a mission ends every task of it for good. Before, the overlord only
+  // asked the machine (task.cancel); a task whose turn never came back stayed "running" in the overlord's queue, so after the machine's aux
+  // restart its lease ran out, the queue sent the archived mission's task again, and a live mission's task waited behind it.
+  // A fake fleet at the edge (core ports) only; the planner's reply is canned.
+  {
+    const boot = () => bootStarted("r127-", new BaseCore("overlord", "ov-1", { nodes: [workNode("n-eff", "effibit01", MAP)], ts: "2026-12-06T10:00:00Z" }));
+
+    /** The fleet service's own view of the same queue file (it applies the machines' task events there). */
+    const fleetQueue = (dir: string, core: BaseCore) => new FleetTasks({ store: new TaskStore(path.join(dir, "fleet.db")), append: (evs) => core.ledgerAppend(evs as never) as never });
+
+    test("archiving a running mission ends its running task in the queue (never sent again) and tells the machine", async () => {
+      const { dir, core, h, id, t } = await boot();
+      try {
+        await fleetQueue(dir, core).record("task_claimed", { task_id: t, run_id: "r1", claimed_by: "n-eff", lease_expires: "2026-12-06T10:05:00Z" });
+        await h.poll();
+        assert.equal(stateIn(dir, t), "claimed");
+        await h.web!.archiveMission!(id, "human:cheng");
+        await h.poll();
+        const blocked = core.ledger.filter((e) => e.kind === "task_blocked" && e.payload.task_id === t);
+        assert.equal(blocked.length, 1);
+        assert.equal(blocked[0]!.payload.block_reason, "cancelled");
+        assert.equal(blocked[0]!.payload.run_id, "r1", "the machine's run ends with it");
+        assert.equal(stateIn(dir, t), "blocked", "the queue will not send it again after the machine restarts");
+        assert.ok(core.sent.some((s) => s.kind === "task.cancel" && s.to === "n-eff" && s.payload.task_id === t));
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("a queued task of a mission that already ended is ended too when the mission is archived", async () => {
+      const { dir, core, h, id, t } = await boot();
+      try {
+        // the mission was stopped earlier, but its task is still out (its turn never came back); then the owner archives it
+        await h.web!.stopMission!(id, "human:cheng");
+        const late = (await fleetQueue(dir, core).create({ idempotency_key: "k-late", title: "late step", body: "{}", assignee: "minion:n-eff", mission_id: id } as never)).task.task_id;
+        await h.poll();
+        assert.equal(stateIn(dir, late), "ready");
+        const before = core.sent.length;
+        await h.web!.archiveMission!(id, "human:cheng");
+        await h.poll();
+        assert.equal(stateIn(dir, late), "blocked");
+        assert.equal(stateIn(dir, t), "blocked", "the first task was ended by the stop");
+        assert.ok(core.sent.slice(before).some((s) => s.kind === "task.cancel" && s.to === "n-eff" && s.payload.task_id === late));
+        assert.ok(core.sent.slice(before).some((s) => s.kind === "task.cancel" && s.payload.task_id === t), "a blocked task is told again: its machine may still run it");
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  // ---- merged from missions_r155_r157.test.ts -------------------------------------------------------
+  // R155 + R157 (Changi runs, 7 Dec 2026), on the real overlord wiring with a fake fleet at the edge (core ports) only.
+  //  R155: a step that waits for the owner's Retry / Skip / Stop shows the mission as blocked (with that question), Continue is refused (the answer
+  //        goes in the chat), and Stop ends the mission: state failed "stopped by", every task cancelled on its machine. A bare Stop in the mission
+  //        chat reaches the running step (it ends its own run); when no step can hear it (its machine does not answer, or it stopped on a cap) the
+  //        overlord ends the mission itself.
+  //  R157: only machines the mission's steps use may block it as offline; an unused machine (a clean-up task waits there) does not, a used one does,
+  //        and the main machine itself is never offline while it runs the step.
+  {
+    const test = scoped(nodeTest.test, { noPause: true });
+
+    class SteerCore extends BaseCore {
+      failSteer = false; // a minion that does not answer: fleet.send of task.steer fails
+      override async call<T>(method: string, params?: unknown): Promise<T> {
+        if (this.failSteer && method === "fleet.send" && (params as { kind?: string }).kind === "task.steer") throw new Error("n-eff is offline");
+        return super.call<T>(method, params);
+      }
+      /** A machine's heartbeat (or task activity) reaches the overlord. */
+      hello_from(node: string) {
+        this.deliver("hello", node, {});
+      }
+    }
+
+    async function boot() {
+      const b = await bootStarted("r155-", new SteerCore("overlord", "n-local", { nodes: [workNode("n-eff", "effibit01", MAP), workNode("n-linux", "trellis-demo-mn", MAP)], ts: "2026-12-07T10:00:00Z" }));
+      const queue = new FleetTasks({ store: new TaskStore(path.join(b.dir, "fleet.db")), append: (evs) => b.core.ledgerAppend(evs as never) as never });
+      /** The machine claims the task and starts the step: it is running in the queue. */
+      const run = async (task: string, node: string, run_id: string) => {
+        await queue.record("task_claimed", { task_id: task, run_id, claimed_by: node, lease_expires: "2026-12-07T10:05:00Z" });
+        await queue.record("task_progress", { task_id: task, run_id, text: "Step 1 of 2: Open the map" });
+      };
+      return { ...b, queue, run };
+    }
+
+    const missionOf = (h: MissionsHandle, id: string) => (h.web!.getPlan(id) as unknown as { mission: { state: string; block?: { kind: string; text: string; task_id: string; step: number; steps: number } } }).mission;
+
+    const QUESTION = pausedQuestion({ step: 2, steps: 5, instruction: "Turn the live flights layer on", done_when: "Live Flights reads ON", tried: ["skill", "agent"], evidence: 'page "God\'s Eye View"' });
+
+    // ---- R155 ----------------------------------------------------------------------------------------------------------------------------------
+
+    test("R155: a step that waits for the owner's Retry / Skip / Stop shows the mission as blocked with that question; the next line takes it back to running", async () => {
+      const { dir, core, h, id, t, queue, run } = await boot();
+      try {
+        core.hello_from("n-eff");
+        await run(t, "n-eff", "r1");
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "running");
+        await queue.record("task_progress", { task_id: t, run_id: "r1", text: QUESTION });
+        await h.poll();
+        const m = missionOf(h, id);
+        assert.equal(m.state, "blocked", "before: the mission stayed running while it waited for the owner");
+        assert.equal(m.block?.kind, "question");
+        assert.equal(m.block?.task_id, t);
+        assert.match(m.block!.text, /step 2 of 5/i);
+        assert.match(m.block!.text, /Retry/);
+        assert.match(m.block!.text, /Skip/);
+        assert.match(m.block!.text, /Stop/);
+        // the owner answered Retry in the chat: the machine goes on with the step
+        await queue.record("task_progress", { task_id: t, run_id: "r1", text: "Step 2 of 5: Turn the live flights layer on" });
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "running");
+        assert.equal(missionOf(h, id).block, undefined);
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("R155: Continue is refused on a question (the answer goes in the chat); Stop ends the mission and cancels the task on its machine", async () => {
+      const { dir, core, h, id, t, queue, run } = await boot();
+      try {
+        core.hello_from("n-eff");
+        await run(t, "n-eff", "r1");
+        await queue.record("task_progress", { task_id: t, run_id: "r1", text: QUESTION });
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "blocked");
+        await assert.rejects(h.web!.continueMission!(id, "human:cheng"), /Retry|Skip|Stop|chat/i);
+        const sentBefore = core.sent.length;
+        const r = await h.web!.stopMission!(id, "human:cheng");
+        assert.equal(r.state, "failed");
+        assert.match(r.reason ?? "", /stopped by cheng/i);
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "failed");
+        assert.equal(stateIn(dir, t), "blocked", "the task ends in the queue (cancelled), never sent again");
+        assert.ok(core.sent.slice(sentBefore).some((s) => s.kind === "task.cancel" && s.to === "n-eff" && s.payload.task_id === t));
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("R155: a bare Stop in the mission chat tells the running step on its minion (it ends its own run); when the minion does not answer the mission is ended here", async () => {
+      const { dir, core, h, id, t, run } = await boot();
+      try {
+        core.hello_from("n-eff");
+        await run(t, "n-eff", "r1");
+        await h.poll();
+        await h.chat!.post(id, { text: "Stop" }, "human:cheng");
+        assert.ok(core.sent.some((s) => s.kind === "task.steer" && s.to === "n-eff"), "the runner hears it");
+        assert.equal(missionOf(h, id).state, "running", "the runner ends its own run; the overlord does not cancel over its head");
+        // the minion is unreachable: nothing can end the step, so the overlord does
+        core.failSteer = true;
+        await h.chat!.post(id, { text: "Stop" }, "human:cheng");
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "failed", "before: the Stop was lost and the mission stayed running until it was archived");
+        assert.ok(core.sent.some((s) => s.kind === "task.cancel" && s.to === "n-eff" && s.payload.task_id === t));
+        assert.equal(stateIn(dir, t), "blocked");
+        const ended = core.ledger.filter((e) => e.kind === "mission_state_change" && e.payload.to === "failed");
+        assert.match(String(ended.at(-1)!.payload.reason), /stopped by cheng/);
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("R155: a bare Stop in the mission chat ends a mission whose step stopped on a cap (nothing running to hear it); a second Stop changes nothing", async () => {
+      const { dir, core, h, id, t, queue, run } = await boot();
+      try {
+        core.hello_from("n-eff");
+        await run(t, "n-eff", "r1");
+        await queue.record("task_blocked", { task_id: t, run_id: "r1", block_reason: "wall_cap", detail: "Ran out of time on step 2 of 5" });
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "blocked");
+        await h.chat!.post(id, { text: "Stop" }, "human:cheng");
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "failed");
+        const failedMoves = () => core.ledger.filter((e) => e.kind === "mission_state_change" && e.payload.to === "failed").length;
+        const n = failedMoves();
+        await h.chat!.post(id, { text: "Stop" }, "human:cheng");
+        await h.poll();
+        assert.equal(failedMoves(), n);
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    // ---- R157 ----------------------------------------------------------------------------------------------------------------------------------
+
+    test("R157: an offline machine the mission's steps do not use (a clean-up task waits there) does not block the mission, tick after tick", async () => {
+      const { dir, core, h, id, t, queue, run } = await boot();
+      try {
+        await run(t, "n-eff", "r1");
+        // the Linux test minion: the mission has only a clean-up task there, and the machine is offline (never said hello)
+        const cleanup = (await queue.create({ idempotency_key: "k-clean", title: "clean up", body: JSON.stringify({ mission_id: id, instruction: "Close what this mission opened", cleanup: true }), assignee: "minion:n-linux", mission_id: id } as never)).task.task_id;
+        await run(cleanup, "n-linux", "r2");
+        await h.poll();
+        for (let i = 0; i < 3; i++) {
+          core.hello_from("n-eff");
+          await h.degradedTick();
+          await h.poll();
+          assert.equal(missionOf(h, id).state, "running", `tick ${i}: before, 'A machine is offline' flipped it to blocked`);
+        }
+        assert.equal(core.ledger.filter((e) => e.kind === "mission_state_change" && e.payload.to === "blocked").length, 0);
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("R157: a machine the mission's steps use still blocks it when it is offline, and the mission goes on when it is back", async () => {
+      const { dir, core, h, id, t, run } = await boot();
+      try {
+        await run(t, "n-eff", "r1"); // n-eff runs the step and has never said hello
+        await h.poll();
+        await h.degradedTick();
+        await h.poll();
+        const m = missionOf(h, id);
+        assert.equal(m.state, "blocked");
+        assert.match(m.block!.text, /A machine is offline/);
+        core.hello_from("n-eff");
+        await h.degradedTick();
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "running");
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("R157: the main machine running a step itself is never offline (it sends no heartbeat to itself)", async () => {
+      const { dir, core, h, id, queue, run } = await boot();
+      try {
+        const own = (await queue.create({ idempotency_key: "k-own", title: "own step", body: JSON.stringify({ mission_id: id, instruction: "Open the map", steps: ["Open the map"] }), assignee: "minion:n-local", mission_id: id } as never)).task.task_id;
+        await run(own, "n-local", "r3");
+        core.hello_from("n-eff");
+        await h.poll();
+        await h.degradedTick();
+        await h.poll();
+        assert.equal(missionOf(h, id).state, "running");
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
+// ---- merged group: missions_r145_self_steps.test.ts, missions_v1012_stop_names.test.ts (they shared one rig) ----------
+{
+  /** The real overlord wiring up to step 3 of a three-step mission on the main machine: its agent turn hangs until cancelled. */
+  async function runToStep3() {
+    const dir = tempDir("r145-");
+    const core = selfCore(SELF);
+    const errors: unknown[] = [];
+    const onError = (e: unknown) => void errors.push(e);
+    // the planner puts every step on the main machine (as the Ryzen runs did)
+    const runTurn = async () => ({ text: JSON.stringify({ steps: STEPS.map((s) => ({ ...s, assignee: `minion:${SELF}`, app_origin: MAP, kind: "once", way_hint: "agent" })) }) });
+    // the page: the app is open; after step 1 the map is on Changi; the Live Flights layer stays OFF
+    const page = ['page "God\'s Eye View"', 'switch "Live Flights: OFF"'];
+    let turns = 0;
+    let hung: ((out: { stop_reason: string }) => void) | undefined;
+    const cancels: string[] = [];
+    const missions = (await startMissions({
+      core: null,
+      missionsCore: core as never,
+      stateDir: dir,
+      configDir: dir,
+      pollMs: 60_000,
+      abilitiesTimeoutMs: 20,
+      runTurn: runTurn as never,
+      appHost: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] } as never,
+      missionAgent: {
+        runTurn: async (req: { text?: string }, io: { step(s: Record<string, unknown>): Promise<unknown> }) => {
+          turns++;
+          // step 3's turn is busy when the owner says Stop; R148: its first action already shows in the chat
+          // R205-A: the step being done (the run's first agent step turn carries the brief, which lists every step)
+          if (/Do ONLY this step now: [^\n]*Live Flights/.test(req.text ?? "")) {
+            await io.step({ tools: ["pane_act"], summary: 'step 9 click: click "DATA LIBRARY" (result ok)', action: 'clicked "DATA LIBRARY"', outcome: "ok: the DATA LIBRARY panel opened", ok: true });
+            return new Promise((res) => (hung = res as never));
+          }
+          if (/Changi/.test(req.text ?? "")) {
+            page.push('text "Singapore Changi Airport (WSSS)"');
+            return { stop_reason: "end", text: "The map is on Changi at lat 1.3500, lon 103.9900. Step done: yes" };
+          }
+          return { stop_reason: "end", text: "Done on the page. Step done: yes" };
+        },
+      } as never,
+      missionSteps: { look: async () => [...page] } as never,
+      onError,
+    })) as MissionsHandle;
+    cleanups.push(() => missions.close());
+    const created = (await missions.web!.createMission({ text: "Changi", fields: { systems: [MAP] } as never }, "human:cheng")) as { mission: { mission_id: string } };
+    const id = created.mission.mission_id;
+    await until(() => (missions.web!.getPlan(id) as { mission: { state: string } } | null)?.mission.state === "planned", "planned");
+    await missions.web!.startMission(id, "human:cheng");
+    const task = String(core.ledger.find((e) => e.kind === "task_assigned" && e.payload.mission_id === id)!.payload.task_id);
+
+    // the overlord's fleet service: its own TaskRunner takes the step (selfRunner), wrapped by the mission runner (as wire_services.ts)
+    const fleet = (await startFleet({
+      core: null,
+      fleetCore: core as never,
+      stateDir: dir,
+      configDir: dir,
+      tickMs: 3_600_000,
+      agents: {
+        listAgents: async () => [{ agent: "overlord" }],
+        runTurn: async () => ({ stop_reason: "end", text: "not a mission turn" }),
+        cancelTurn: async (_a: string, s: string) => {
+          cancels.push(s);
+          hung?.({ stop_reason: "cancelled" });
+        },
+      } as never,
+      paneController: {} as never,
+      missionRunner: missions.runner!,
+      onError,
+    })) as FleetHandle;
+    cleanups.push(() => fleet.close());
+    await fleet.tick();
+    await until(() => hung !== undefined, "step 3's turn runs");
+    return { dir, core, missions, fleet, id, task, cancels, turns: () => turns };
+  }
+
+  /** (a) of both tests below: the step lines reach the queue and the chat, and the task is running. */
+  function assertStepLines({ dir, core, missions, id, task }: Awaited<ReturnType<typeof runToStep3>>): void {
+    // (a) the step lines reach the queue and the chat, and the task is running (no longer claimed)
+    const progress = core.ledger.filter((e) => e.kind === "task_progress" && e.payload.task_id === task).map((e) => String(e.payload.text));
+    assert.ok(progress.some((l) => /^Step 1 of 3: /.test(l)), progress.join("\n"));
+    assert.ok(progress.some((l) => /^Step 2 of 3 confirmed/.test(l)), progress.join("\n"));
+    const store = new TaskStore(path.join(dir, "fleet.db"));
+    try {
+      assert.equal(store.get(task)?.state, "running", "the main machine's task is running, like a minion's");
+    } finally {
+      store.close();
+    }
+    const states = (missions.web as unknown as { missionStatus(id: string): { task_states: Array<{ task_id: string; state: string }> } }).missionStatus(id);
+    assert.equal(states.task_states.find((t) => t.task_id === task)?.state, "running", "mission_task_states says running");
+    const chatLines = missions.chat!.list(id).map((m) => m.text);
+    assert.ok(chatLines.some((l) => /^Step 1 of 3: /.test(l)), `the chat shows the step lines:\n${chatLines.join("\n")}`);
+    // R148a on the main machine too: the step's result data, and each action with its outcome
+    assert.ok(chatLines.includes("Step 2 of 3 · result: The map is on Changi at lat 1.3500, lon 103.9900."), chatLines.join("\n"));
+    assert.ok(chatLines.includes('Step 3 of 3 · clicked "DATA LIBRARY" -> ok: the DATA LIBRARY panel opened'), chatLines.join("\n"));
+  }
+
+  // ---- merged from missions_r145_self_steps.test.ts -------------------------------------------------
+  // R145 (Ryzen v1.0.11, missions m-01M9656T7BKD2ENJMNCE6MF6H0 and m-01M966Y9DYFVBVE8RGV06FW520): a mission run on the main machine
+  // (assignee minion:<the overlord's own node>, fleet.ts selfRunner) stayed `claimed` for its whole run, posted no "Step n of m:" line,
+  // and the chat's Stop to it was refused (E_CONFLICT "... is claimed"). Cause: missions.ts built the overlord's mission runner with a
+  // no-op progress sender. Here the real overlord wiring runs one: startMissions + startFleet on the same state dir and ledger, the
+  // fleet's dispatch sends the step to its own TaskRunner; fakes only for the core, the app host, the page and the agent.
+  {
+    const test = scoped(nodeTest.test, { approve: approveStarts, noPause: true });
+
+    test("R145: a mission step run on the main machine moves to running, posts 'Step 1 of N' lines in the chat, and the chat's Stop ends it", async () => {
+      const r = await runToStep3();
+      const { core, missions, fleet, id, task, cancels, turns } = r;
+      assert.deepEqual(startAsks.filter((x) => x.mission_id === id).map((x) => x.task_id), [task], "R197 Operator: one start ask on the main machine for the run");
+      await missions.poll();
+      assertStepLines(r);
+
+      // (b) the owner's Stop to minion:<this machine> is taken (no E_CONFLICT) and ends the run at step 3: no later step runs
+      await missions.chat!.post(id, { text: "Stop", to: `minion:${SELF}` }, "human:cheng");
+      await fleet.runner?.idle?.();
+      await until(() => core.ledger.some((e) => e.kind === "task_blocked" && e.payload.task_id === task), "the task ends");
+      const blocked = core.ledger.find((e) => e.kind === "task_blocked" && e.payload.task_id === task)!;
+      assert.equal(blocked.payload.block_reason, "owner_stopped");
+      assert.ok(cancels.length >= 1, "the running agent turn was cancelled");
+      const before = turns();
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(turns(), before, "no later turn");
+    });
+  }
+
+  // ---- merged from missions_v1012_stop_names.test.ts ------------------------------------------------
+  // v1012 follow-ups: (a) a bare Stop with no `to` ends the main machine's running task; (b) plan cards name machines (create and re-plan).
+  // R145 (Ryzen v1.0.11, missions m-01M9656T7BKD2ENJMNCE6MF6H0 and m-01M966Y9DYFVBVE8RGV06FW520): a mission run on the main machine
+  // (assignee minion:<the overlord's own node>, fleet.ts selfRunner) stayed `claimed` for its whole run, posted no "Step n of m:" line,
+  // and the chat's Stop to it was refused (E_CONFLICT "... is claimed"). Cause: missions.ts built the overlord's mission runner with a
+  // no-op progress sender. Here the real overlord wiring runs one: startMissions + startFleet on the same state dir and ledger, the
+  // fleet's dispatch sends the step to its own TaskRunner; fakes only for the core, the app host, the page and the agent.
+  {
+    const test = scoped(nodeTest.test, { approve: approveStarts, noPause: true });
+
+    test("v1012: a bare Stop with no `to` posted in the mission chat ends the main machine's running task at step 3: no later step", async () => {
+      const r = await runToStep3();
+      const { core, missions, fleet, id, task, cancels, turns } = r;
+      await missions.poll();
+      assertStepLines(r);
+
+      // (b) the owner's Stop to minion:<this machine> is taken (no E_CONFLICT) and ends the run at step 3: no later step runs
+      await missions.chat!.post(id, { text: "Stop" }, "human:cheng");
+      await fleet.runner?.idle?.();
+      await until(() => core.ledger.some((e) => e.kind === "task_blocked" && e.payload.task_id === task), "the task ends");
+      const blocked = core.ledger.find((e) => e.kind === "task_blocked" && e.payload.task_id === task)!;
+      assert.equal(blocked.payload.block_reason, "owner_stopped");
+      assert.ok(cancels.length >= 1, "the running agent turn was cancelled");
+      const before = turns();
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(turns(), before, "no later turn");
+      assert.ok(!missions.chat!.list(id).some((m) => /^Step 4 of 3/.test(m.text)), "no later step line");
+    });
+
+    // R161 (changed on purpose): the plan card is one short line per step and names no machine by default (R144's names are in the full form,
+    // formatPlanDetail { full: true }, covered by plan/r144_machines.test.ts and r147_plan_detail.test.ts); what must still hold is that no node id
+    // or machine word leaks into the card the owner reads.
+    test("v1012: the plan card and the re-plan card show plain step lines, no node id or machine block", async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v1012-names-"));
+      const core = new BaseCore("overlord", "ov-1", { nodes: [{ node_id: "ryzen", name: "NGOM-RYZEN5800X", status: "online", capabilities: ["web"] }] });
+      const chatApprovals = createChatApprovals({ runApprovals: null, decide: async () => {} });
+      let rev = 0;
+      const runTurn = async () => {
+        rev++;
+        return { text: JSON.stringify({ steps: [{ instruction: rev === 1 ? "Go to Changi" : "Go to Changi and watch 5 min", assignee: "minion:ryzen", app_origin: "https://map.example.test", goal: "See Changi", done_when: "Place readout shows Changi", kind: "once" }] }) };
+      };
+      const h = (await startMissions({ core: null, missionsCore: core, stateDir: dir, configDir: dir, pollMs: 60_000, abilitiesTimeoutMs: 20, runTurn: runTurn as never, chatApprovals, onError: () => {} })) as MissionsHandle;
+      try {
+        const created = (await h.web.createMission({ text: "track aircraft at Changi", fields: { systems: ["https://map.example.test"] } }, "human:cheng")) as { mission: { mission_id: string } };
+        const id = created.mission.mission_id;
+        for (let i = 0; i < 100 && !chatApprovals.messages().some((m) => m.approval.mission_id === id); i++) await new Promise((r) => setTimeout(r, 10));
+        const m1 = chatApprovals.messages().filter((m) => m.approval.mission_id === id);
+        assert.equal(m1.length, 1);
+        assert.match(m1[0]!.text, /^Step 1: Go to Changi$/m, m1[0]!.text);
+        assert.doesNotMatch(m1[0]!.text, /Machine:|minion:|\bryzen\b/i, m1[0]!.text);
+        await chatApprovals.decide(m1[0]!.approval.request_id, "change", "cheng", "Watch for 5 minutes instead");
+        const m2 = chatApprovals.messages().filter((m) => m.approval.mission_id === id);
+        assert.equal(m2.length, 2);
+        assert.match(m2[1]!.text, /^Step 1: Go to Changi and watch 5 min$/m, m2[1]!.text);
+        assert.doesNotMatch(m2[1]!.text, /Machine:|minion:|\bryzen\b/i, m2[1]!.text);
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
+// ---- merged from missions_r158_planner.test.ts ----------------------------------------------------
+// R158 on the overlord (missions.ts startOverlord): a remote minion's task.progress envelope whose chat line carries step_try reaches the
+// planner journal in <stateDir>/planner (once, however often it is delivered), and the owner reads and edits the lessons through the
+// overlord's own http (GET/POST /mission/api/planner/lessons*). Real startMissions on a temp state dir; a fake core at the edge (the
+// harness of missions_report.test.ts); a real 127.0.0.1 server in front of handle.http.
+{
+  /** effibit01's paused question on run 3 step 3, as its runner sends it (run.ts #pause with step_try). */
+  const progress = (seq: number, extra: Record<string, unknown> = {}): FleetDelivery =>
+    ({
+      from: "n_eff",
+      envelope: {
+        kind: "task.progress",
+        sender: "n_eff",
+        payload: {
+          task_id: "t-run3",
+          run_id: "run-3",
+          mission_id: "m-run3",
+          text: "I stopped at step 3 of 5: ...",
+          step_try: {
+            step: 3,
+            seq,
+            app: APP,
+            app_name: APP_NAME,
+            instruction: SEARCH.instruction,
+            goal: SEARCH.goal,
+            done_when: SEARCH.done_when,
+            way: { kind: "agent" },
+            used: "agent",
+            tried: ["agent"],
+            outcome: "refused",
+            evidence: "the page does not name Changi Airport",
+            page: SEARCH_PAGE,
+            said: SEARCH_SAID,
+          },
+          ...extra,
+        },
+      },
+    }) as unknown as FleetDelivery;
+
+  test("R158: a remote minion's step_try reaches the overlord's planner journal once, and the owner reads and edits it over the overlord's http", async (t) => {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "r158-overlord-"));
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "r158-overlord-cfg-"));
+    const core = new BaseCore("overlord", "overlord-1", { ts: "2026-12-07T03:00:00Z" });
+    const errors: unknown[] = [];
+    const h = (await startMissions({
+      core: null,
+      missionsCore: core,
+      stateDir,
+      configDir,
+      pollMs: 60_000,
+      appHost: { open: async () => ({ pane_id: "p1" }), close: async () => {} } as never,
+      onError: (e: unknown) => void errors.push(e),
+    })) as MissionsHandle;
+    assert.ok(h?.http, "the overlord serves http");
+    const srv = http.createServer((req, res) => {
+      void h.http!(req, res).then((done) => {
+        if (!done) res.writeHead(418).end();
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    t.after(async () => {
+      srv.closeAllConnections();
+      srv.close();
+      await h.close();
+      fs.rmSync(stateDir, { recursive: true, force: true });
+      fs.rmSync(configDir, { recursive: true, force: true });
+    });
+    const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mission/api/planner/lessons`;
+    const call = async (method: string, p = "", body?: unknown) => {
+      const r = await fetch(`${base}${p}`, { method, headers: { "trellis-login": "owner" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+      return { status: r.status, body: (await r.json()) as Record<string, any> };
+    };
+
+    // nothing learned yet
+    const empty = await call("GET");
+    assert.equal(empty.status, 200, JSON.stringify(empty.body));
+    assert.deepEqual(empty.body.apps, []);
+
+    // the paused question arrives over the fleet bus, twice (a redelivery), then the second refusal of the same step
+    core.emit(progress(1));
+    core.emit(progress(1));
+    core.emit(progress(2));
+    // a plain progress line (no step_try) adds nothing
+    core.emit(({ from: "n_eff", envelope: { kind: "task.progress", sender: "n_eff", payload: { task_id: "t-run3", mission_id: "m-run3", text: "Step 4 of 5: ..." } } }) as unknown as FleetDelivery);
+
+    const journal = new PlanJournalStore(path.join(stateDir, "planner")).read(APP);
+    assert.equal(journal.entries.length, 2, "the redelivered try counts once");
+    assert.ok(fs.existsSync(path.join(stateDir, "planner", APP_FOLDER, "SKILL.md")));
+    assert.ok(!fs.existsSync(path.join(stateDir, "skills", APP_FOLDER)), "not in the skills folder");
+
+    const got = await call("GET");
+    assert.equal(got.status, 200);
+    assert.equal(got.body.apps.length, 1);
+    assert.equal(got.body.apps[0].app, APP);
+    assert.equal(got.body.apps[0].app_name, APP_NAME);
+    const lessons = got.body.apps[0].lessons as Array<{ id: string; kind: string; text: string; refused?: number }>;
+    const words = lessons.find((l) => l.kind === "words")!;
+    assert.equal(words.refused, 2);
+    assert.equal(words.text, 'the app did not show "Changi", "Airport" for "the map flies to Singapore Changi Airport" (refused 2 times); it showed: text "1.35N 103.99E"; text "Serangoon, Singapore"');
+
+    // the owner: "This was done" on it, then Delete the agent's failed way
+    const acc = await call("POST", "/accept", { app: APP, id: words.id });
+    assert.equal(acc.status, 200, JSON.stringify(acc.body));
+    const way = lessons.find((l) => l.kind === "way")!;
+    const del = await call("POST", "/delete", { app: APP, id: way.id });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    const after = (await call("GET")).body.apps[0].lessons as Array<{ id: string; kind: string; accepted?: string }>;
+    assert.deepEqual(after.map((l) => [l.id, l.accepted]), [[words.id, "owner"]]);
+    // the planner's learned state for a step like this one is now there for the next plan's steps
+    assert.equal(new PlanJournalStore(path.join(stateDir, "planner")).learnedShows(APP, SEARCH).length, 1);
+
+    // a remote Live Flights refusal of another mission lands in the same app's journal
+    core.emit(progress(1, { task_id: "t-run1", mission_id: "m-run1", step_try: { step: 3, seq: 1, app: APP, instruction: LIVE.instruction, goal: LIVE.goal, done_when: LIVE.done_when, way: { kind: "agent" }, used: "agent", tried: ["agent"], outcome: "refused", evidence: "no ON", page: LIVE_PAGE_76 } }));
+    assert.ok(((await call("GET")).body.apps[0].lessons as Array<{ text: string }>).some((l) => l.text.includes('did not show "ON"')));
+
+    // clearing needs the exact words
+    assert.equal((await call("POST", "/clear", { confirm: "yes" })).status, 400);
+    const cleared = await call("POST", "/clear", { confirm: "delete all planner lessons" });
+    assert.equal(cleared.status, 200);
+    assert.deepEqual((await call("GET")).body.apps[0].lessons, []);
+    assert.ok(!errors.some((e) => /plan_journal/.test(String((e as Error)?.stack ?? e))), errors.map((e) => String((e as Error)?.stack ?? e)).join("\n"));
+  });
+}
+
+// ---- merged from missions_r158b_journal_ends.test.ts ----------------------------------------------
+// R158b (Reach's findings on the R158 planner journal) on the overlord's real wiring, for BOTH ways a step_try reaches the journal:
+//  - a step of this machine's OWN minion (n-local / Ryzen: fleet.ts selfRunner -> missions.ts selfProgress), real startMissions + startFleet;
+//  - a REMOTE minion's (effibit01): its task.progress envelope on the fleet bus (missions.ts subscribe).
+// (1) a stopped step and an unanswered paused question (blocked) leave a journal entry; (2) the owner's Retry then a confirmed step leaves the
+// way as worked 1, failed 0. Fakes only at the edge: the core, the app host, the page, the agent.
+{
+  const test = scoped(nodeTest.test, { approve: approveStarts, noPause: true });
+
+  const SELF = "n-local";
+
+  const SAID = "I switched the Live Flights layer: the data layers panel shows Live Flights: FALLBACK with 69 aircraft. Step done: yes";
+
+  const OFF = ['page "God\'s Eye View"', 'switch "Live Flights: FALLBACK"', 'text "69 aircraft"'];
+
+  const ON = ['page "God\'s Eye View"', 'switch "Live Flights: ON"', 'text "69 aircraft"'];
+
+  const agentWay = (j: PlanJournal): WayLesson | undefined => j.lessons.find((l): l is WayLesson => l.kind === "way" && l.way.kind === "agent");
+
+  /** This machine's own minion runs one Live Flights step; `then` drives the owner's answer to the paused question. */
+  async function nLocal(then: (p: { core: BaseCore; missions: MissionsHandle; id: string; task: string; setPage: (p: string[]) => void; dir: string }) => Promise<void>): Promise<PlanJournal> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "r158b-nlocal-"));
+    const core = selfCore(SELF);
+    const errors: unknown[] = [];
+    const onError = (e: unknown) => void errors.push(e);
+    let page = [...OFF];
+    const steps = [{ instruction: LIVE.instruction, goal: LIVE.goal, done_when: LIVE.done_when, assignee: `minion:${SELF}`, app_origin: MAP, kind: "once", way_hint: "agent" }];
+    let missions: MissionsHandle | undefined;
+    let fleet: FleetHandle | undefined;
+    try {
+      missions = (await startMissions({
+        core: null,
+        missionsCore: core as never,
+        stateDir: dir,
+        configDir: dir,
+        pollMs: 60_000,
+        abilitiesTimeoutMs: 20,
+        runTurn: (async () => ({ text: JSON.stringify({ steps }) })) as never,
+        appHost: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] } as never,
+        missionAgent: { runTurn: async () => ({ stop_reason: "end", text: SAID }) } as never,
+        missionSteps: { look: async () => [...page], confirm: async (_s: unknown, p: string[]) => p.some((l) => /Live Flights: ON/.test(l)) } as never,
+        onError,
+      })) as MissionsHandle;
+      const created = (await missions.web!.createMission({ text: "Live flights", fields: { systems: [MAP] } as never }, "human:cheng")) as { mission: { mission_id: string } };
+      const id = created.mission.mission_id;
+      await until(() => (missions!.web!.getPlan(id) as { mission: { state: string } } | null)?.mission.state === "planned", "planned");
+      await missions.web!.startMission(id, "human:cheng");
+      const task = String(core.ledger.find((e) => e.kind === "task_assigned" && e.payload.mission_id === id)!.payload.task_id);
+      fleet = (await startFleet({
+        core: null,
+        fleetCore: core as never,
+        stateDir: dir,
+        configDir: dir,
+        tickMs: 3_600_000,
+        agents: { listAgents: async () => [{ agent: "overlord" }], runTurn: async () => ({ stop_reason: "end", text: "not a mission turn" }), cancelTurn: async () => undefined } as never,
+        paneController: {} as never,
+        missionRunner: missions.runner!,
+        onError,
+      })) as FleetHandle;
+      await fleet.tick();
+      // the step is refused and the task waits on the owner's question
+      await until(() => core.ledger.some((e) => e.kind === "task_progress" && e.payload.task_id === task && /^I stopped at step 1 of 1/.test(String(e.payload.text))), "the paused question");
+      await then({ core, missions, id, task, setPage: (p) => void (page = p), dir });
+      await fleet.runner?.idle?.();
+      assert.ok(!errors.some((e) => /plan_journal|step_try/.test(String((e as Error)?.stack ?? e))), errors.map((e) => String((e as Error)?.stack ?? e)).join("\n"));
+      return new PlanJournalStore(path.join(dir, "planner")).read(MAP);
+    } finally {
+      await fleet?.close();
+      await missions?.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("R158b n-local: the owner's Retry, then the step confirms: the planner's way lesson is worked 1, failed 0", async () => {
+    const j = await nLocal(async ({ core, missions, id, task, setPage }) => {
+      setPage([...ON]);
+      await missions.chat!.post(id, { text: "Retry", to: `minion:${SELF}` }, "human:cheng");
+      await until(() => core.ledger.some((e) => e.kind === "task_progress" && e.payload.task_id === task && /^Step 1 of 1 confirmed/.test(String(e.payload.text))), "the step confirms after Retry");
+    });
+    assert.deepEqual(j.entries.map((e) => e.outcome), ["refused", "confirmed"]);
+    assert.deepEqual([agentWay(j)?.worked, agentWay(j)?.failed, agentWay(j)?.fails_in_row], [1, 0, 0], JSON.stringify(j.lessons));
+  });
+
+  test("R158b n-local: the owner's Stop to the paused question leaves a stopped entry after the refused one, and no extra count", async () => {
+    const j = await nLocal(async ({ core, missions, id, task }) => {
+      await missions.chat!.post(id, { text: "Stop", to: `minion:${SELF}` }, "human:cheng");
+      await until(() => core.ledger.some((e) => e.kind === "task_blocked" && e.payload.task_id === task), "the task ends");
+      await until(() => core.ledger.some((e) => e.kind === "task_progress" && e.payload.task_id === task && /^Step 1 of 1 stopped by you/.test(String(e.payload.text))), "the stopped line");
+    });
+    assert.deepEqual(j.entries.map((e) => e.outcome), ["refused", "stopped"]);
+    assert.deepEqual([agentWay(j)?.worked ?? 0, agentWay(j)?.failed], [0, 1]);
+  });
+
+  // ---- a remote minion (effibit01): its task.progress envelopes on the fleet bus -------------------------------------------------------
+
+  const remote = (seq: number, outcome: string, extra: Record<string, unknown> = {}): FleetDelivery =>
+    ({
+      from: "n_eff",
+      envelope: {
+        kind: "task.progress",
+        sender: "n_eff",
+        payload: {
+          task_id: "t-eff",
+          run_id: "run-eff",
+          mission_id: "m-eff",
+          text: `line ${seq}`,
+          step_try: { step: 3, seq, app: REMOTE_APP, app_name: APP_NAME, instruction: LIVE.instruction, goal: LIVE.goal, done_when: LIVE.done_when, way: { kind: "agent" }, used: outcome === "stopped" || outcome === "blocked" ? "none" : "agent", tried: outcome === "stopped" ? [] : ["agent"], outcome, evidence: `e${seq}`, page: LIVE_PAGE_76, ...extra },
+        },
+      },
+    }) as unknown as FleetDelivery;
+
+  async function remoteJournal(send: (core: BaseCore) => void): Promise<PlanJournal> {
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "r158b-remote-"));
+    const core = selfCore(SELF);
+    const errors: unknown[] = [];
+    const h = (await startMissions({ core: null, missionsCore: core as never, stateDir, configDir: stateDir, pollMs: 60_000, appHost: { open: async () => ({ pane_id: "p1" }), close: async () => {} } as never, onError: (e: unknown) => void errors.push(e) })) as MissionsHandle;
+    try {
+      send(core);
+      assert.deepEqual(errors, []);
+      return new PlanJournalStore(path.join(stateDir, "planner")).read(REMOTE_APP);
+    } finally {
+      await h.close();
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  }
+
+  test("R158b remote (effibit01): refused, Retry, confirmed on the fleet bus: worked 1, failed 0", async () => {
+    const j = await remoteJournal((core) => {
+      core.emit(remote(1, "refused"));
+      core.emit(remote(2, "confirmed", { page: ['switch "Live Flights: ON"'] }));
+      core.emit(remote(2, "confirmed", { page: ['switch "Live Flights: ON"'] })); // a redelivery
+    });
+    assert.deepEqual(j.entries.map((e) => e.outcome), ["refused", "confirmed"]);
+    assert.deepEqual([agentWay(j)?.worked, agentWay(j)?.failed], [1, 0], JSON.stringify(j.lessons));
+  });
+
+  test("R158b remote (effibit01): stopped and blocked reach the journal; stopped counts nothing, blocked after its refused question counts nothing more", async () => {
+    const j = await remoteJournal((core) => {
+      core.emit(remote(1, "refused"));
+      core.emit(remote(2, "blocked"));
+      core.emit(remote(3, "stopped"));
+    });
+    assert.deepEqual(j.entries.map((e) => e.outcome), ["refused", "blocked", "stopped"]);
+    assert.deepEqual([agentWay(j)?.worked ?? 0, agentWay(j)?.failed], [0, 1]);
+  });
+}
