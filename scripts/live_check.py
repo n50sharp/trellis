@@ -385,11 +385,10 @@ def run_case(release_dir, os_name, arch_name, label, profiles, denylist_path, ti
         if os_name != "windows":
             os.chmod(node_exe, 0o755)
 
-        aux_main = os.path.join(aux_bundle, "packages", "aux-node", "src", "main.ts")
+        # M8 (v1.2.0): aux runs from the stripped copy under node_modules/@trellis (the bundle has no packages/ dir)
+        aux_main = os.path.join(aux_bundle, "node_modules", "@trellis", "aux-node", "src", "main.js")
         if not os.path.isfile(aux_main):
-            aux_main = os.path.join(aux_bundle, "packages", "aux-node", "src", "main.js")
-        if not os.path.isfile(aux_main):
-            return f"{label}: unpacked aux bundle missing packages/aux-node/src/main.ts"
+            return f"{label}: unpacked aux bundle missing node_modules/@trellis/aux-node/src/main.js"
 
         port = free_port()
         core_toml, sandbox_toml = write_case_configs(config_dir, aux_config_dir, profiles, port)

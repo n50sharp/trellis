@@ -198,7 +198,19 @@ class ReleaseTests(unittest.TestCase):
         run(["node", SIGNER, "verify", ex / "manifest.json", "--sig", sig, "--pub", self.pub])
         manifest = json.loads((ex / "manifest.json").read_text())
         self.assertEqual(manifest["kind"], "aux")
-        self.assertIn("node", [f["path"] for f in manifest["files"]])
+        paths = [f["path"] for f in manifest["files"]]
+        self.assertIn("node", paths)
+        # M8 (v1.2.0): one copy of each package. No packages/ dir; aux-node and agent-runtime run from the stripped
+        # node_modules/@trellis copies, and no @trellis package sits nested inside another one.
+        self.assertFalse((ex / "packages").exists(), "the bundle must not ship packages/")
+        self.assertEqual([p for p in paths if p.startswith("packages/")], [])
+        self.assertIn("node_modules/@trellis/aux-node/src/main.js", paths)
+        self.assertIn("node_modules/@trellis/agent-runtime/src/main.js", paths)
+        self.assertEqual([p for p in paths if p.startswith("node_modules/@trellis/") and p.endswith(".ts")], [])
+        self.assertEqual([p for p in paths if "/node_modules/@trellis/" in p], [], "nested @trellis copies")
+        # starter skills sit where aux-node/src/skills_home.ts looks from node_modules/@trellis/aux-node/src
+        self.assertTrue(any(p.startswith("skills/starter/") for p in paths))
+        self.assertFalse(any(p.startswith("starter-skills/") for p in paths))
         # A runtime missing from the cache is a plain message naming the file.
         res = run(["bash", RELEASE_SH, VERSION, "--out", self.tmp / "dist-aux2", "--targets", "linux/amd64", "--allow-dirty", "--no-deb"],
                   env=clean_env(TRELLIS_RELEASE_KEY_FILE=str(self.key), TRELLIS_RELEASE_CACHE=str(self.tmp / "empty-aux")), check=False)
@@ -359,6 +371,59 @@ class ReleaseBundleStripTests(unittest.TestCase):
         nm_win = bdir_win / "node_modules"
         self.assertTrue((nm_win / "onnxruntime-node/bin/napi-v6/win32/onnxruntime.node").is_file())
         self.assertFalse((nm_win / "onnxruntime-node/bin/napi-v6/linux").exists())
+
+    @unittest.skipIf(shutil.which("node") is None, "node is required")
+    def test_workspace_layout_one_copy_of_each_package(self):
+        """M8 (v1.2.0): packages/* move to node_modules/@trellis/* (stripped to .js) and every other @trellis copy goes,
+        so a name import (@trellis/memory) and a relative one (../../memory/src) load the same module once."""
+        bdir = self.tmp / "ws"
+        files = {
+            "packages/aux-node/package.json": '{"name":"@trellis/aux-node","type":"module"}',
+            "packages/aux-node/src/main.ts": (
+                'import { bump } from "@trellis/memory";\n'
+                'import { count } from "../../memory/src/state.ts";\n'
+                'const n: number = bump();\n'
+                'const worker = new URL("./worker.ts", import.meta.url).pathname;\n'
+                'console.log(JSON.stringify({ n, count: count(), worker: worker.slice(-9) }));\n'
+            ),
+            "packages/aux-node/src/worker.ts": "export {};\n",
+            "packages/aux-node/src/main.test.ts": "export {};\n",
+            "packages/memory/package.json": '{"name":"@trellis/memory","type":"module","exports":{".":"./src/index.ts"}}',
+            "packages/memory/src/index.ts": 'export { bump } from "./state.ts";\n',
+            "packages/memory/src/state.ts": "let c: number = 0;\nexport function bump(): number { return ++c; }\nexport function count(): number { return c; }\n",
+            # what the bundle copy step and pnpm leave: real nested copies (cp -RL of the dev links) ...
+            "packages/aux-node/node_modules/@trellis/memory/package.json": '{"name":"@trellis/memory","type":"module","exports":{".":"./src/index.js"}}',
+            "packages/aux-node/node_modules/@trellis/memory/src/index.js": "let c = 100; export function bump() { return ++c; }\n",
+            "packages/aux-node/node_modules/left-pad/index.js": "module.exports = 1;\n",
+            "node_modules/some-dep/index.js": "module.exports = 2;\n",
+        }
+        for rel, data in files.items():
+            p = bdir / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(data)
+        # ... and the hoisted workspace links
+        (bdir / "node_modules/@trellis").mkdir(parents=True)
+        os.symlink("../../packages/memory", bdir / "node_modules/@trellis/memory")
+        os.symlink("../../packages/aux-node", bdir / "node_modules/@trellis/aux-node")
+
+        run(["bash", RELEASE_SH, "--layout-aux-bundle", bdir])
+
+        tr = bdir / "node_modules/@trellis"
+        self.assertFalse((bdir / "packages").exists())
+        self.assertTrue((tr / "aux-node/src/main.js").is_file())
+        self.assertTrue((tr / "aux-node/src/worker.js").is_file())
+        self.assertFalse((tr / "aux-node/src/main.test.ts").exists())
+        self.assertTrue((tr / "aux-node/node_modules/left-pad/index.js").is_file())
+        self.assertTrue((bdir / "node_modules/some-dep/index.js").is_file())
+        self.assertEqual(sorted(p.name for p in tr.iterdir()), ["aux-node", "memory"])
+        self.assertEqual([p for p in bdir.rglob("*") if p.is_symlink()], [])
+        self.assertEqual([p for p in tr.rglob("*.ts")], [])
+        self.assertEqual([p for p in tr.rglob("@trellis")], [], "no nested @trellis copy may be left")
+        self.assertIn('"./src/index.js"', (tr / "memory/package.json").read_text())
+        res = run(["node", tr / "aux-node/src/main.js"])
+        # count 1: the relative import saw the bump made through the name import (one module, not two copies);
+        # a ".ts" path string next to the module (a worker) now names the .js file
+        self.assertEqual(json.loads(res.stdout), {"n": 1, "count": 1, "worker": "worker.js"})
 
 
 if __name__ == "__main__":

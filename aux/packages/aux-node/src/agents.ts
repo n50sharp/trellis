@@ -26,11 +26,16 @@ import { countSessionsByAgent } from "./sessions.ts";
 import { BACKGROUND_AGENT } from "./background_gate.ts";
 import { backgroundLabel, nodeBackground } from "./background.ts";
 
-const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_AGENT_ENTRYPOINT = path.resolve(
-  THIS_DIR,
-  "../../agent-runtime/src/main.ts",
-);
+/**
+ * v1.2.0 M8 (R206/R207): the agent runtime's entry next to this module, with this module's own extension: main.ts in
+ * the repo, main.js in the release bundle (node_modules/@trellis/aux-node/src/agents.js, stripped to plain JS by
+ * scripts/release-strip-workspace.cjs), so aux-node and every agent-runtime load one copy of each package.
+ */
+export function agentEntrypointFor(moduleUrl: string): string {
+  const file = fileURLToPath(moduleUrl);
+  return path.resolve(path.dirname(file), "../../agent-runtime/src", `main${path.extname(file)}`);
+}
+export const DEFAULT_AGENT_ENTRYPOINT = agentEntrypointFor(import.meta.url);
 
 export const DEFAULT_BUS_ATTACH_TIMEOUT_MS = 35_000;
 export const DEFAULT_BUS_HELLO_TIMEOUT_MS = 30_000;

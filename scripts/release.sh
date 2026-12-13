@@ -90,9 +90,43 @@ strip_aux_node_modules() {
   ' "${nm}"
 }
 
+# M8 (v1.2.0, R206/R207): one copy of each workspace package in the aux bundle. Every node_modules/@trellis link or copy
+# (pnpm's hoisted links and the nested copies cp -RL made of each package's dev links) is removed, then packages/<name>
+# moves to node_modules/@trellis/<name> and is stripped to plain JS (release-strip-workspace.cjs). The relative imports
+# between packages (../../memory/src/x.js) then reach the same files as the name imports (@trellis/memory): aux-node and
+# each agent-runtime load every module once. The bundle has no packages/ dir; aux starts from
+# node_modules/@trellis/aux-node/src/main.js.
+layout_aux_workspace() {
+  local bdir="$1"
+  find "${bdir}" -path '*/node_modules/@trellis' -prune -exec rm -rf {} +
+  mkdir -p "${bdir}/node_modules/@trellis"
+  for pkg in "${bdir}"/packages/*/; do
+    [[ -d "${pkg}" ]] || continue
+    mv "${pkg%/}" "${bdir}/node_modules/@trellis/$(basename "${pkg}")"
+  done
+  rm -rf "${bdir}/packages"
+  # links into the moved or removed packages (node_modules/.bin entries) now point nowhere: drop them; the third-party
+  # links that remain become copies (`trellisd ctl stage` refuses symlinks in a bundle)
+  find "${bdir}" -xtype l -delete
+  for _pass in 1 2 3 4 5; do
+    [[ -n "$(find "${bdir}" -type l -print -quit)" ]] || break
+    while IFS= read -r -d '' lnk; do
+      tgt="$(readlink -f "${lnk}")"; rm "${lnk}"; cp -RL "${tgt}" "${lnk}"
+    done < <(find "${bdir}" -type l -print0)
+  done
+  [[ -z "$(find "${bdir}" -type l -print -quit)" ]] || die "aux bundle still has symlinks after flattening"
+  # Node will not strip types under node_modules: the workspace packages ship as .js
+  node "${ROOT}/scripts/release-strip-workspace.cjs" "${bdir}" >/dev/null || die "stripping types from the workspace packages failed"
+}
+
 if [[ "${1:-}" == "--strip-aux-bundle" ]]; then
   [[ $# -eq 3 ]] || usage
   strip_aux_node_modules "$2" "$3"
+  exit 0
+fi
+if [[ "${1:-}" == "--layout-aux-bundle" ]]; then
+  [[ $# -eq 2 ]] || usage
+  layout_aux_workspace "$2"
   exit 0
 fi
 
@@ -270,13 +304,15 @@ if [[ "${NO_AUX}" == "0" ]]; then
       done
     done
     # D18 (v0.10.6): minion pages serve the extension from packages/browser-ext/dist (aux-node/src/minion_pages.ts);
-    # the loop above copies only src/static/package.json/node_modules, so ship the built zip in the bundle too.
+    # the loop above copies only src/static/package.json/node_modules, so ship the built zip in the bundle too (it moves
+    # to node_modules/@trellis/browser-ext/dist with its package, still ../../browser-ext/dist from aux-node/src).
     if [[ -f "${EXT_PKG}/dist/trellis-browser-ext.zip" ]]; then
       mkdir -p "${bdir}/packages/browser-ext/dist"
       cp "${EXT_PKG}/dist/trellis-browser-ext.zip" "${bdir}/packages/browser-ext/dist/trellis-browser-ext.zip"
     fi
-    # B1 (v0.10.2): the starter skills, copied into <state>/skills on first start (aux-node/src/skills_home.ts)
-    if [[ -d "${ROOT}/skills/starter" ]]; then cp -R "${ROOT}/skills/starter" "${bdir}/starter-skills"; fi
+    # B1 (v0.10.2): the starter skills, copied into <state>/skills on first start. M8 (v1.2.0): at skills/starter, the
+    # place aux-node/src/skills_home.ts starterSkillsSource looks from node_modules/@trellis/aux-node/src (../../../../)
+    if [[ -d "${ROOT}/skills/starter" ]]; then mkdir -p "${bdir}/skills"; cp -R "${ROOT}/skills/starter" "${bdir}/skills/starter"; fi
     # D10 (v0.10.4): the MiniLM embedder model (all-MiniLM-L6-v2 int8, ~23 MB) is ALWAYS bundled, at
     # <bundle>/models/Xenova/all-MiniLM-L6-v2 (memory/src/model-files.ts finds it there). A missing or unverified
     # cache copy is fetched with scripts/fetch-model.sh (pinned URLs, size and SHA-256 from model-files.ts); if it
@@ -293,21 +329,13 @@ if [[ "${NO_AUX}" == "0" ]]; then
         cp -R "${ROOT}/aux/vendor" "${bdir}/vendor"
         # hoisted: a flat node_modules, no .pnpm symlink farm (`trellisd ctl stage` refuses symlinks in a bundle)
         (cd "${bdir}" && pnpm install --prod --frozen-lockfile --offline --config.node-linker=hoisted >/dev/null) || die "pnpm install --prod for the aux bundle failed"
-        # the workspace links (@trellis/*) that remain become copies, for the same reason
-        for _pass in 1 2 3 4 5; do
-          [[ -n "$(find "${bdir}" -type l -print -quit)" ]] || break
-          while IFS= read -r -d '' lnk; do
-            tgt="$(readlink -f "${lnk}")"; rm "${lnk}"; cp -RL "${tgt}" "${lnk}"
-          done < <(find "${bdir}" -type l -print0)
-        done
-        [[ -z "$(find "${bdir}" -type l -print -quit)" ]] || die "aux bundle still has symlinks after flattening"
-        # Node will not strip types under node_modules: those workspace copies ship as .js
-        node "${ROOT}/scripts/release-strip-workspace.cjs" "${bdir}" >/dev/null || die "stripping types from the workspace copies failed"
         rm -rf "${bdir}/vendor" "${bdir}/pnpm-lock.yaml" "${bdir}/pnpm-workspace.yaml"
       else
         cp -RL "${ROOT}/aux/node_modules" "${bdir}/node_modules"
       fi
     fi
+    # M8 (v1.2.0): packages/* become the one node_modules/@trellis/* copy each, stripped to .js (see layout_aux_workspace)
+    layout_aux_workspace "${bdir}"
     # D10 (v0.10.4): the sqlite-vec loadable library for THIS target. pnpm only installs the build host's platform
     # package, so a windows bundle built on Linux had no vec0.dll (vectors:false on ryzen). The pinned upstream release
     # tarballs are vendored in aux/vendor/sqlite-vec; each is checked against the sha256 below and unpacked as
@@ -331,7 +359,7 @@ if [[ "${NO_AUX}" == "0" ]]; then
     cp "${CACHE_DIR}/${cache_file}" "${bdir}/${exe}"
     chmod 0755 "${bdir}/${exe}"
     # V1b (v1.1.0): test code never ships. Leave out our *.test.ts/.mjs/.js, src/test-harness.ts and src/fixtures.ts
-    # (in packages/* and the node_modules/@trellis copies made above; no runtime file imports them),
+    # (in the node_modules/@trellis packages laid out above; no runtime file imports them),
     # node_modules/.ignored (pnpm's dev-only copies) and pnpm's state files (they hold the build box's home path).
     command -v python3 >/dev/null || die "python3 is required to prune test code from the aux bundle"
     python3 -I "${ROOT}/scripts/scan_release.py" --prune-dev-files "${bdir}" || die "pruning test code from the aux bundle failed"

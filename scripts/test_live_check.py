@@ -53,6 +53,8 @@ def build_stub_release(
     omit_aux_agent: str | None = None,
     aux_log_line: str | None = None,
     log_base_path: bool = False,
+    aux_main: str = "node_modules/@trellis/aux-node/src/main.js",
+    node_argv_tracker: Path | None = None,
 ):
     os_name, arch = host_os_arch()
     exe_suffix = ".exe" if os_name == "windows" else ""
@@ -132,6 +134,11 @@ from pathlib import Path
 
 LOG_BASE_PATH = {log_base_path!r}
 AUX_LOG_LINE = {aux_log_line!r}
+ARGV_TRACKER = {str(node_argv_tracker) if node_argv_tracker else None!r}
+
+if ARGV_TRACKER:
+    with open(ARGV_TRACKER, "a", encoding="utf-8") as f:
+        f.write((sys.argv[1] if len(sys.argv) > 1 else "") + "\\n")
 
 if LOG_BASE_PATH:
     base_dir = Path(os.environ["HOME"]).parent
@@ -148,7 +155,7 @@ stop_ev.wait(timeout=30)
 sys.exit(0)
 """
     node_bytes = make_py_stub(node_body)
-    main_ts_bytes = b"// stub aux-node main.ts\n"
+    main_bytes = b"// stub aux-node main\n"
 
     tar_path = release_dir / f"aux-{os_name}-{arch}.tar"
     with tarfile.open(tar_path, "w") as tf:
@@ -157,10 +164,10 @@ sys.exit(0)
         node_info.mode = 0o755
         tf.addfile(node_info, io.BytesIO(node_bytes))
 
-        main_info = tarfile.TarInfo("./packages/aux-node/src/main.ts")
-        main_info.size = len(main_ts_bytes)
+        main_info = tarfile.TarInfo(f"./{aux_main}")
+        main_info.size = len(main_bytes)
         main_info.mode = 0o644
-        tf.addfile(main_info, io.BytesIO(main_ts_bytes))
+        tf.addfile(main_info, io.BytesIO(main_bytes))
 
 
 def run_live_check(
@@ -237,6 +244,27 @@ class LiveCheckTests(unittest.TestCase):
             self.assertTrue(seen_home.is_relative_to(self.isolated_tmpdir), f"HOME not in isolated TMPDIR: {seen_home}")
             self.assertTrue(seen_home.parent.name.startswith("trellis-live-"), f"HOME not under trellis-live-*: {seen_home}")
             self.assertEqual(rec["entries"], [], f"expected empty HOME at serve start, got {rec['entries']}")
+        self.assert_no_live_tempdirs()
+
+    def test_aux_runs_from_the_stripped_trellis_copy(self):
+        """M8 (v1.2.0): the bundle has no packages/; aux starts from node_modules/@trellis/aux-node/src/main.js."""
+        argv_tracker = self.tmp / "node_argv.txt"
+        build_stub_release(self.release_dir, self.tracker, node_argv_tracker=argv_tracker)
+        res = run_live_check(self.release_dir, self.isolated_tmpdir, "--denylist", self.clean_denylist,
+                             "--timeout", "10", "--poll-interval", "0.05", home_override=self.host_home)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        started = [ln for ln in argv_tracker.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        self.assertEqual(len(started), 3, started)
+        for entry in started:
+            self.assertTrue(Path(entry).as_posix().endswith("/aux-bundle/node_modules/@trellis/aux-node/src/main.js"), entry)
+        self.assert_no_live_tempdirs()
+
+    def test_old_packages_layout_is_refused_with_a_plain_message(self):
+        build_stub_release(self.release_dir, self.tracker, aux_main="packages/aux-node/src/main.ts")
+        res = run_live_check(self.release_dir, self.isolated_tmpdir, "--denylist", self.clean_denylist,
+                             "--timeout", "1", "--poll-interval", "0.05")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("missing node_modules/@trellis/aux-node/src/main.js", res.stdout + res.stderr)
         self.assert_no_live_tempdirs()
 
     def test_doctor_aux_agents_missing_profile_exits_1_naming_profile_count(self):

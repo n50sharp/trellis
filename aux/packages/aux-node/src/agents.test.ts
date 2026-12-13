@@ -7,7 +7,11 @@ import { test } from "node:test";
 import { CoreClient } from "@trellis/aux-sdk";
 import type { JsonRpcPeer } from "@trellis/aux-sdk";
 
-import { AgentManager, IDLE_AGENT_STOP_MS } from "./agents.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { AgentManager, DEFAULT_AGENT_ENTRYPOINT, IDLE_AGENT_STOP_MS, agentEntrypointFor } from "./agents.ts";
 import { startFakeCore, tempDir, waitFor, writeConfig } from "./testutil.ts";
 
 const TOML = `schema_version = 1
@@ -161,4 +165,19 @@ test("the idle timer runs by itself (wired): stops an idle agent, and closeAll c
   clock.t += 31 * MIN;
   await waitFor(() => stopped.length === 1, 2000, "timer stop");
   assert.equal(agents.idleTimerRunning(), false, "no agent left, timer is off");
+});
+
+// v1.2.0 M8 (R206/R207): the release bundle runs aux-node from node_modules/@trellis/aux-node/src/*.js (stripped), so
+// the agent runtime it launches is the main.js next to it there; in the repo (TypeScript) it stays main.ts.
+test("the agent-runtime entry sits next to this file: main.js in the bundle, main.ts in the repo", () => {
+  const bundle = path.resolve("/opt/trellis/aux/current");
+  const js = pathToFileURL(path.join(bundle, "node_modules", "@trellis", "aux-node", "src", "agents.js")).href;
+  assert.equal(agentEntrypointFor(js), path.join(bundle, "node_modules", "@trellis", "agent-runtime", "src", "main.js"));
+  const repo = path.resolve("/src/trellis/aux/packages");
+  const ts = pathToFileURL(path.join(repo, "aux-node", "src", "agents.ts")).href;
+  assert.equal(agentEntrypointFor(ts), path.join(repo, "agent-runtime", "src", "main.ts"));
+  // the default, run from the repo, is the real agent-runtime main.ts
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  assert.equal(DEFAULT_AGENT_ENTRYPOINT, path.resolve(here, "../../agent-runtime/src/main.ts"));
+  assert.ok(fs.existsSync(DEFAULT_AGENT_ENTRYPOINT), DEFAULT_AGENT_ENTRYPOINT);
 });
