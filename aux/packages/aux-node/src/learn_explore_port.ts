@@ -465,6 +465,7 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
     const stamp = params?.["stamp"];
     return typeof stamp === "object" && stamp !== null && (stamp as Record<string, unknown>)["source"] === "owner_open_app";
   };
+  // Left as a ctl.open wrapper: PaneActor only hooks per-pane act/snapshot and PaneController has no open interceptor.
   const rawOpen = ctl.open;
   const ownOpen = typeof rawOpen === "function" ? Object.prototype.hasOwnProperty.call(ctl, "open") : false;
   if (typeof rawOpen === "function") {

@@ -17,6 +17,7 @@ import { originOf, sameOrigin } from "./origin.ts";
 import { PaneController } from "../../pane/src/index.ts";
 import { RefStore, linkTarget, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
 import { fakeCore } from "../../pane/src/controller/fake.ts";
+import { type ActInterceptor } from "../../pane/src/controller/act.ts";
 import { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { looksLikeAddress } from "../../mission/src/learn/app_name.ts";
 import type { WsConn } from "../../mission/src/browserext/ws.ts";
@@ -3504,6 +3505,84 @@ test("N16a: the repair hooks let a followed pane go once: its own act is back an
   repair.dispose();
   repair.dispose();
   assert.equal(actor.act, ownAct);
+  assert.deepEqual(stopped, ["p1"]);
+});
+
+test("N16c: createRepairHooks uses actor.use, disposes in before() when repairing() turns off, and never swaps actor.act", async () => {
+  type Outcome = { ok: boolean; summary: string };
+  const interceptors: Array<ActInterceptor<unknown, Outcome, unknown>> = [];
+  let registered = 0;
+  let disposed = 0;
+  let befores = 0;
+  const active = () => interceptors.length;
+  const rawAct = async (): Promise<Outcome> => ({ ok: true, summary: "done" });
+  const actor = {
+    driver: {
+      snapshot: async () => ({ url: APP, title: "Shop", viewport: { w: 1280, h: 720 }, refs: ELS }),
+    },
+    use(i: ActInterceptor<unknown, Outcome, unknown>): () => void {
+      interceptors.push(i);
+      registered++;
+      let live = true;
+      return () => {
+        if (!live) return;
+        live = false;
+        const idx = interceptors.indexOf(i);
+        if (idx >= 0) interceptors.splice(idx, 1);
+        disposed++;
+      };
+    },
+    async act(request: unknown, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<Outcome> {
+      const call = { request, opts, act: () => rawAct() };
+      const passed: Array<ActInterceptor<unknown, Outcome, unknown>> = [];
+      let out: Outcome | undefined;
+      for (const i of [...interceptors]) {
+        befores++;
+        const r = await i.before?.(call);
+        if (r) {
+          out = r;
+          break;
+        }
+        passed.push(i);
+      }
+      out ??= await rawAct();
+      for (const i of passed.reverse()) out = (await i.after?.(call, out)) ?? out;
+      return out;
+    },
+  };
+  const ownAct = actor.act;
+  const ctl = { get: (id: string) => (id === "p1" ? { app: APP, actor } : undefined) } as unknown as LearnPaneController;
+  let on = true;
+  let repaired = 0;
+  const stopped: string[] = [];
+  const repair = createRepairHooks({
+    ctl,
+    ext: null,
+    service: {
+      repairing: () => (on ? "s1" : undefined),
+      stopRepair: (id: string) => void stopped.push(id),
+      repairAct: async () => (repaired++, undefined),
+    } as never,
+  });
+  repair.api.hook("p1");
+  repair.api.hook("p1");
+  assert.equal(registered, 1);
+  assert.equal(active(), 1);
+  assert.equal(actor.act, ownAct);
+  await actor.act({ kind: "click", ref: "e1" });
+  assert.equal(repaired, 1);
+  assert.equal(active(), 1);
+  assert.equal(befores, 1);
+  on = false;
+  await actor.act({ kind: "click", ref: "e1" });
+  assert.equal(active(), 0);
+  assert.equal(disposed, 1);
+  assert.deepEqual(stopped, ["p1"]);
+  assert.equal(repaired, 1);
+  assert.equal(befores, 2);
+  await actor.act({ kind: "click", ref: "e1" });
+  assert.equal(befores, 2);
+  repair.dispose();
   assert.deepEqual(stopped, ["p1"]);
 });
 

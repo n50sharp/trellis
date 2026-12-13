@@ -10,6 +10,7 @@ import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { buildSkillText, deriveGoal, type LearnStep } from "../../mission/src/learn/index.ts";
 import { agentLearn, createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
 import { RefStore, renderSnapshot, type SnapshotElementInput } from "../../pane/src/driver/snapshot.ts";
+import { type ActInterceptor } from "../../pane/src/controller/act.ts";
 
 const NAME = "turn on live flight";
 const ID = "learned-flights-app-turn-on-live-flight";
@@ -22,12 +23,15 @@ const OLD: LearnStep[] = [
 
 /** A map app whose switch was renamed since the skill was recorded: "All flights: OFF" (it was "Live Flights: OFF"). */
 function fakeApp() {
+  type Outcome = { ok: boolean; result?: string; summary: string };
   const app = "http://gev.test:8080";
   const scope = { paneId: "p1", leaseId: "l1", frameId: "main", documentGeneration: 1 };
   const store = new RefStore();
   const st = { open: false, flights: false, clicks: [] as string[] };
   let last: Array<{ ref: string; name: string }> = [];
   const names = (): string[] => ["DATA LAYERS", "Help", "Save settings", ...(st.open ? [`All flights: ${st.flights ? "ON" : "OFF"}`] : [])];
+  const interceptors: Array<ActInterceptor<unknown, Outcome, unknown>> = [];
+  const stats = { registered: 0, disposed: 0, ran: 0, active: () => interceptors.length };
   const driver = {
     snapshot: async () => {
       const nodes = names().map((n, i): SnapshotElementInput => ({ backendDOMNodeId: i + 1, role: "button", name: n, box: { x: 10 + i * 70, y: 10, w: 60, h: 30 } }));
@@ -35,10 +39,17 @@ function fakeApp() {
       if (!minted.ok) throw new Error("no refs");
       const snap = renderSnapshot({ url: `${app}/map`, title: "God's Eye View", viewport: { w: 1280, h: 720 }, nodes, headings: [], text: "" }, minted.refs, scope);
       last = snap.refs.map((r) => ({ ref: r.ref, name: r.name }));
+      for (const i of [...interceptors]) {
+        try {
+          i.onSnapshot?.(snap);
+        } catch {
+          // ignore snapshot observer errors like PaneActor
+        }
+      }
       return snap;
     },
   };
-  const rawAct = async (req: Record<string, unknown>): Promise<{ ok: boolean; result?: string; summary: string }> => {
+  const rawAct = async (req: Record<string, unknown>): Promise<Outcome> => {
     if (req["kind"] !== "click") return { ok: true, result: "ok", summary: "done" };
     if (last.length === 0) await driver.snapshot();
     const hit = last.find((r) => (req["ref"] ? r.ref === req["ref"] : r.name === req["text"]));
@@ -48,14 +59,45 @@ function fakeApp() {
     if (hit.name.startsWith("All flights")) st.flights = !st.flights;
     return { ok: true, result: "ok", summary: `clicked ${hit.name}` };
   };
-  const actor = { driver, act: (async (req: unknown) => rawAct(req as Record<string, unknown>)) as (req: unknown, opts?: unknown) => Promise<{ ok: boolean; result?: string; summary: string }> };
+  const actor = {
+    driver,
+    use(i: ActInterceptor<unknown, Outcome, unknown>): () => void {
+      interceptors.push(i);
+      stats.registered++;
+      let on = true;
+      return () => {
+        if (!on) return;
+        on = false;
+        const idx = interceptors.indexOf(i);
+        if (idx >= 0) interceptors.splice(idx, 1);
+        stats.disposed++;
+      };
+    },
+    async act(req: unknown, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<Outcome> {
+      const call = { request: req, opts, act: (r: unknown) => rawAct(r as Record<string, unknown>) };
+      const passed: Array<ActInterceptor<unknown, Outcome, unknown>> = [];
+      let out: Outcome | undefined;
+      for (const i of [...interceptors]) {
+        stats.ran++;
+        const r = await i.before?.(call);
+        if (r) {
+          out = r;
+          break;
+        }
+        passed.push(i);
+      }
+      out ??= await rawAct(req as Record<string, unknown>);
+      for (const i of passed.reverse()) out = (await i.after?.(call, out)) ?? out;
+      return out;
+    },
+  };
   const original = actor.act;
   const page = { send: async (): Promise<unknown> => ({}), on: (): (() => void) => () => undefined };
   const ctl: LearnPaneController = {
     list: () => [{ pane_id: "p1", title: "Flights app", app, agent_id: "coder", source: "owner_open_app", in_canvas: "main" }],
     get: (id) => (id === "p1" ? { app, actor, page } : undefined),
   };
-  return { ctl, actor, original, st };
+  return { ctl, actor, original, st, interceptors: stats };
 }
 
 function setup(opts: { steps?: LearnStep[] } = {}) {
@@ -80,12 +122,16 @@ test("D97: after a hand-over, the agent's confirmed finish updates the skill on 
     const r = await t.run();
     assert.equal(r.status, "failed");
     assert.match(r.message, /keep the steps you take/i);
-    assert.notEqual(t.pane.actor.act, t.pane.original, "the pane's act follows the agent while the hand-over lasts");
+    assert.equal(t.pane.actor.act, t.pane.original, "actor.act is never swapped by hand");
+    assert.equal(t.pane.interceptors.active(), 1, "the hand-over registers an interceptor");
     // the agent works through the pane's own act (pane_act)
     const a = await t.pane.actor.act({ kind: "click", text: "All flights: OFF" });
     assert.equal(a.ok, true);
     assert.match(a.summary, /I updated the skill Flights app: turn on live flight: the page had changed\.$/);
-    assert.equal(t.pane.actor.act, t.pane.original, "the pane's own act is put back");
+    assert.equal(t.pane.actor.act, t.pane.original, "actor.act stays untouched");
+    assert.ok(t.pane.interceptors.ran >= 1, "the repair interceptor ran");
+    assert.equal(t.pane.interceptors.active(), 0, "the repair interceptor is disposed");
+    assert.equal(t.pane.interceptors.disposed, 1);
     const file = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
     assert.match(file, /Steps version: 2/);
     assert.match(file, /2\. Click button "All flights: OFF"/);
@@ -110,6 +156,8 @@ test("D97: no repair when the goal is not confirmed; the skill file stays as it 
   try {
     const before = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
     await t.run();
+    assert.equal(t.pane.actor.act, t.pane.original, "actor.act is never swapped by hand");
+    assert.equal(t.pane.interceptors.active(), 1, "the hand-over registers an interceptor");
     const a = await t.pane.actor.act({ kind: "click", text: "Help" });
     assert.equal(a.summary, "clicked Help");
     assert.equal(fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8"), before);
@@ -117,7 +165,10 @@ test("D97: no repair when the goal is not confirmed; the skill file stays as it 
   } finally {
     t.w.close();
   }
-  assert.equal(t.pane.actor.act, t.pane.original, "closing the wiring puts the pane's act back");
+  assert.equal(t.pane.actor.act, t.pane.original, "closing the wiring leaves actor.act untouched");
+  assert.ok(t.pane.interceptors.ran >= 1, "the repair interceptor ran");
+  assert.equal(t.pane.interceptors.active(), 0, "closing the wiring disposes the repair interceptor");
+  assert.equal(t.pane.interceptors.disposed, 1);
 });
 
 test("D97: an agent that saved something on the way never repairs the skill from that turn", async () => {
@@ -146,10 +197,14 @@ test("D102: a check-up test run that cannot finish hands the goal to the agent, 
     assert.deepEqual(r.handOver.map((x) => x.pane_id), ["p1"]);
     assert.match(r.summary, /I can mend "Flights app: turn on live flight" now/);
     assert.match(fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8"), /Test run: not working/);
-    assert.notEqual(t.pane.actor.act, t.pane.original, "the pane's act follows the agent while the hand-over lasts");
+    assert.equal(t.pane.actor.act, t.pane.original, "actor.act is never swapped by hand");
+    assert.equal(t.pane.interceptors.active(), 1, "the check-up hand-over registers an interceptor");
     const a = await t.pane.actor.act({ kind: "click", text: "All flights: OFF" });
     assert.match(a.summary, /I updated the skill Flights app: turn on live flight: the page had changed\.$/);
-    assert.equal(t.pane.actor.act, t.pane.original, "the pane's own act is put back");
+    assert.equal(t.pane.actor.act, t.pane.original, "actor.act stays untouched");
+    assert.ok(t.pane.interceptors.ran >= 1, "the repair interceptor ran");
+    assert.equal(t.pane.interceptors.active(), 0, "the repair interceptor is disposed");
+    assert.equal(t.pane.interceptors.disposed, 1);
     const file = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
     assert.match(file, /Steps version: 2/);
     assert.match(file, /Test run: working/);
@@ -164,7 +219,8 @@ test("D102: a check-up repair follows the same rules: nothing is repaired when t
   try {
     const before = fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8");
     await checkup();
-    assert.notEqual(t.pane.actor.act, t.pane.original, "the hand-over is on");
+    assert.equal(t.pane.actor.act, t.pane.original, "actor.act is never swapped by hand");
+    assert.equal(t.pane.interceptors.active(), 1, "the hand-over registers an interceptor");
     await t.pane.actor.act({ kind: "click", text: "Save settings" });
     const b = await t.pane.actor.act({ kind: "click", text: "All flights: OFF" });
     assert.doesNotMatch(b.summary, /I updated/);
@@ -172,6 +228,29 @@ test("D102: a check-up repair follows the same rules: nothing is repaired when t
     assert.match(file, /Test run: not working/);
     assert.doesNotMatch(file, /Steps version: 2/);
     assert.notEqual(file, before, "only the test result was written");
+  } finally {
+    t.w.close();
+  }
+  assert.equal(t.pane.actor.act, t.pane.original);
+  assert.ok(t.pane.interceptors.ran >= 1);
+  assert.equal(t.pane.interceptors.active(), 0);
+  assert.equal(t.pane.interceptors.disposed, 1);
+});
+
+test("N16c: a hand-over repair runs through the interceptor, disposes itself when repairing() turns off, and never swaps actor.act by hand", async () => {
+  const t = setup();
+  try {
+    await t.run();
+    assert.equal(t.pane.actor.act, t.pane.original);
+    assert.equal(t.pane.interceptors.active(), 1);
+    t.w.service.stopRepair("p1");
+    const a = await t.pane.actor.act({ kind: "click", text: "All flights: OFF" });
+    assert.equal(a.ok, true);
+    assert.equal(a.summary, "clicked All flights: OFF");
+    assert.equal(t.pane.interceptors.active(), 0);
+    assert.equal(t.pane.interceptors.disposed, 1);
+    assert.equal(t.pane.actor.act, t.pane.original);
+    assert.doesNotMatch(fs.readFileSync(path.join(t.dir, "SKILL.md"), "utf8"), /Steps version: 2/);
   } finally {
     t.w.close();
   }
