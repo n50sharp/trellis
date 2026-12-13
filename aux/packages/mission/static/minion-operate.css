@@ -54,26 +54,6 @@ body {
   min-width: 0;
 }
 
-.topbar-brand h1 {
-  margin: 0;
-  font-size: 24px;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.topbar-brand h1 span {
-  color: var(--accent);
-}
-
-.brand-dot {
-  flex: 0 0 auto;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: var(--grad);
-  box-shadow: 0 0 0 4px var(--accent-soft), 0 0 14px rgba(246, 188, 98, 0.45);
-}
-
 /* Line 2: Welcome / Join / Operation on their own row, the joined state on the right */
 .stepsbar {
   position: relative;
@@ -171,31 +151,6 @@ body {
 
 .feedback-line.err {
   color: var(--block-text);
-}
-
-.ext-update-banner {
-  margin: 8px 24px 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  color: var(--text);
-  background: var(--card);
-  border: 1px solid var(--accent, var(--border));
-}
-
-.ext-update-banner[hidden] {
-  display: none;
-}
-
-.ext-update-banner a {
-  color: var(--accent, inherit);
-  font-weight: 600;
-  text-decoration: underline;
-}
-
-/* Buttons come from the shared theme (.btn, .btn-small, .btn-primary, .ghost, .danger in ember.css). */
-.topbar .btn {
-  white-space: nowrap;
 }
 
 /* Menu */
@@ -590,7 +545,6 @@ body {
   }
 }
 
-
 /* Main Canvas: the same box as the overlord Operation page, 16:9, for the panes open on this machine. */
 .canvas-panel {
   position: relative;
@@ -638,10 +592,6 @@ body {
   border: 0;
 }
 
-.canvas-view iframe[hidden] {
-  display: none;
-}
-
 /* A picture of a pane (same rule as the overlord page): letterboxed 16:9, so it never makes or removes a scrollbar */
 .canvas-shot {
   display: block;
@@ -674,23 +624,6 @@ body {
   color: var(--text-dim);
 }
 
-.canvas-empty::before {
-  content: "";
-  flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 1px solid var(--line-2);
-  background:
-    radial-gradient(circle, var(--accent) 0 4px, transparent 5px),
-    radial-gradient(circle, transparent 0 11px, var(--accent-soft) 12px),
-    var(--accent-soft);
-}
-
-.canvas-empty[hidden] {
-  display: none;
-}
-
 /* the minion has one machine: the machine row of Open app... stays out of the way */
 .open-app-row:has(.open-app-machine) {
   display: none;
@@ -700,13 +633,6 @@ body {
 /* "Open app...": a form dropping from the canvas header, over the canvas, ember.css tokens only. */
 .canvas-bar {
   position: relative;
-}
-
-.open-app-slot,
-.open-app {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .open-app-form {
@@ -742,57 +668,11 @@ body {
   display: none;
 }
 
-.open-app-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
 .open-app-row select,
 .open-app-row input {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-}
-
-.open-app-allow {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px;
-  border: 1px solid var(--attn);
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--attn-text);
-}
-
-.open-app-hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.35;
-}
-
-.open-app-started {
-  margin: 0;
-  font-size: 13px;
-  color: var(--ok-text);
-  overflow-wrap: anywhere;
-}
-
-.open-app-error {
-  margin: 0;
-  font-size: 13px;
-  color: var(--block-text);
-  overflow-wrap: anywhere;
-}
-
-.open-app-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
 }
 
 .open-app-actions button[disabled] {
@@ -802,15 +682,7 @@ body {
 
 /* Connect my browser (browser extension) */
 .browser-dialog { max-width: min(34rem, calc(100vw - 32px)); }
-.browser-steps { margin: 0.5rem 0 0.75rem 1.1rem; padding: 0; display: grid; gap: 0.4rem; }
-.browser-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.75rem; margin: 0 0 0.5rem; }
-.browser-facts dt { color: var(--muted); }
 .browser-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
-.browser-ticket { font-size: 1.5rem; letter-spacing: 0.12em; font-weight: 600; }
-.browser-timer { margin-left: 0.5rem; color: var(--muted); font-size: 0.85rem; }
-.browser-status { margin: 0.25rem 0; }
-.browser-tabs { margin: 0 0 0.5rem 1.1rem; padding: 0; max-height: 8rem; overflow: auto; }
-
 .minimized-strip[hidden] {
   display: none !important;
 }
@@ -822,63 +694,6 @@ body {
   gap: 10px;
   min-width: 0;
   flex: 1 1 auto;
-}
-
-.canvas-source-select {
-  position: relative;
-  min-width: 0;
-  flex: 0 1 340px;
-}
-
-.canvas-source-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  max-width: 100%;
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--rad-sm);
-  background: var(--surface-2);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.canvas-source-btn:hover {
-  border-color: var(--line);
-  color: var(--text-hi);
-}
-
-.canvas-source-btn:focus-visible,
-.canvas-source-btn.is-open {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.canvas-source-prefix {
-  flex: 0 0 auto;
-  font-size: 11.5px;
-  color: var(--text-dim);
-}
-
-.canvas-source-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-weight: 600;
-  color: var(--text-hi);
-}
-
-.canvas-source-chevron {
-  flex: 0 0 auto;
-  color: var(--text-dim);
-  font-size: 11px;
 }
 
 .canvas-source-list {
@@ -897,78 +712,6 @@ body {
   background: var(--surface-solid);
   box-shadow: var(--shadow-panel);
   white-space: normal;
-}
-
-.canvas-source-list[hidden] {
-  display: none;
-}
-
-.canvas-source-group + .canvas-source-group {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line-divider);
-}
-
-.canvas-source-group-label {
-  padding: 4px 10px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-dim);
-  letter-spacing: 0.02em;
-}
-
-.canvas-source-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 7px 10px 7px 26px;
-  border: 1px solid transparent;
-  border-radius: var(--rad-sm);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-  position: relative;
-}
-
-.canvas-source-item:hover {
-  background: rgba(255, 226, 196, 0.08);
-  color: var(--text-hi);
-}
-
-.canvas-source-item[aria-selected="true"] {
-  background: var(--accent-soft);
-  border-color: rgba(246, 188, 98, 0.55);
-  color: var(--text-hi);
-}
-
-.canvas-source-item[aria-selected="true"]::before {
-  content: "\2713";
-  position: absolute;
-  left: 9px;
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.canvas-source-item-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.canvas-source-badge {
-  flex: 0 0 auto;
-  padding: 1px 7px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--rad-pill);
-  font-size: 11px;
-  color: var(--text-dim);
 }
 
 .canvas-tasks,
@@ -1002,45 +745,6 @@ body {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-hi);
-}
-
-.canvas-now {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 7px 14px;
-  border-top: 1px solid var(--line-divider);
-  font-size: 12.5px;
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Terminal bar (terminal.mjs draws it): the same 56px header as the other panels, never wrapping */
-.terminal-panel .term-bar {
-  flex-wrap: nowrap;
-  gap: 10px;
-  min-height: 56px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--line-divider);
-}
-
-.terminal-panel .term-title {
-  font-family: var(--font-serif);
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text-hi);
-}
-
-.terminal-panel .term-controls {
-  flex-wrap: nowrap;
-  min-width: 0;
-  gap: 6px;
-}
-
-.terminal-panel .term-controls select {
-  min-width: 0;
-  max-width: 120px;
 }
 
 .panel.terminal-panel > .terminal-slot {
@@ -1117,32 +821,6 @@ body {
 }
 
 .tasks-older[hidden] {
-  display: none;
-}
-
-/* Plain notice inside a canvas when the tab on screen comes through a browser add-on older than Kheira */
-.canvas-ext-note {
-  margin: 0 0 8px;
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--text);
-  background: var(--card);
-  border: 1px solid var(--accent, var(--border));
-}
-
-.canvas-ext-note[hidden] {
-  display: none;
-}
-
-/* Small plain line when the canvas shows the owner's pick, not the pane the agent works in */
-.canvas-agent-note {
-  margin: 0 0 6px;
-  font-size: 12px;
-  color: var(--muted, var(--text));
-}
-
-.canvas-agent-note[hidden] {
   display: none;
 }
 
@@ -1361,5 +1039,4 @@ body {
 body.kh-floating .chat-to {
   display: none;
 }
-
 

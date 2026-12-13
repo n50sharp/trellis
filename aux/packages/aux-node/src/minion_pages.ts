@@ -47,6 +47,10 @@ const PAGES: Record<string, string> = {
   "minion-operate.html": "minion-operate.html",
   "minion-operate.css": "minion-operate.css",
   "minion-operate.mjs": "minion-operate.mjs",
+  "operate-shell.css": "operate-shell.css", // the rules both Operation pages share, linked before their own sheet
+  "browser-connect.mjs": "browser-connect.mjs", // "Connect my browser": minion-operate.mjs imports it
+  "mission-list.mjs": "mission-list.mjs", // the mission list keys and the needs-you chip: minion-operate.mjs imports it
+  "canvas-source-list.mjs": "canvas-source-list.mjs", // the canvas "Showing" list: minion-operate.mjs imports it
   "flow-nav.mjs": "flow-nav.mjs", // replaced by the minion bar (MINION_UI_FILES): Welcome, Join, Operation
   "flow-nav.css": "flow-nav.css",
   "assist-panel.mjs": "assist-panel.mjs",

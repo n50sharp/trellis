@@ -28,6 +28,9 @@ import {
 } from "./canvas-slots.mjs";
 import { mountTerminal } from "./terminal.mjs";
 import { renderExtOlderNotice } from "./ext-update.mjs";
+import { mountBrowserConnect } from "./browser-connect.mjs";
+import { createMissionList, createNeedsYou } from "./mission-list.mjs";
+import { createSourceList } from "./canvas-source-list.mjs";
 import { createRestartController } from "./restart.mjs";
 import { createStopController } from "./stop.mjs";
 import { MODE_LABELS } from "./mode.mjs";
@@ -409,7 +412,6 @@ export function mountMinionOperate(opts = {}) {
   let assistHandle = null;
   let termHandle = null;
   let stopState = { stopped: Boolean(doc?.body?.classList?.contains?.("fleet-stopped")) };
-  let sourceListOpen = false;
   const sourceItemByKey = new Map();
   let resetting = false;
   const pageLoader = createPageLoader(doc);
@@ -440,10 +442,28 @@ export function mountMinionOperate(opts = {}) {
   const hasMissionPicker = Boolean(dom.missionPicker && dom.missionList);
   let pickedId = MACHINE_TARGET_ID;
   let initializedPick = false;
-  let missionListOpen = false;
-  let missionListActive = 0;
   let missionListRows = [];
-  let needsListOpen = false;
+  const source = createSourceList({ doc, button: dom.sourceBtn, list: dom.sourceList, label: dom.sourceLabel });
+  const menu = createMissionList({
+    button: dom.missionPicker,
+    list: dom.missionList,
+    canOpen: () => hasMissionPicker,
+    render: () => renderPicker(),
+    count: () => missionListRows.length,
+    currentIndex: () => missionListRows.findIndex((r) => r.id === pickedId),
+    typeName: (i) => missionListRows[i].name,
+    pick: (i) => pickMissionRow(i),
+    stopClicks: true,
+  });
+  const needs = createNeedsYou({
+    doc,
+    chip: dom.needsChip,
+    list: dom.needsList,
+    waiting: () => waitingMissionsList(),
+    choose: (missionId) => chooseTarget(missionId, "chip"),
+    stopClicks: true,
+    redrawOpenList: true,
+  });
   let lastModeData = null;
   let waitingFromChat = [];
   const waitingAppByMission = new Map();
@@ -567,20 +587,6 @@ export function mountMinionOperate(opts = {}) {
     });
   }
 
-  function setSourceListOpen(open, { focus = false } = {}) {
-    sourceListOpen = Boolean(open);
-    if (dom.sourceList) dom.sourceList.hidden = !sourceListOpen;
-    if (dom.sourceBtn) {
-      dom.sourceBtn.setAttribute("aria-expanded", String(sourceListOpen));
-      dom.sourceBtn.classList?.toggle?.("is-open", sourceListOpen);
-      if (!sourceListOpen && focus) dom.sourceBtn.focus?.();
-    }
-    if (sourceListOpen) {
-      const active = dom.sourceList?.querySelector?.('[aria-selected="true"]');
-      (active || dom.sourceList)?.focus?.();
-    }
-  }
-
   function ensureTerminalMounted() {
     if (termHandle || !dom.canvasTerminal) return termHandle;
     const mountTerm = opts.mountTerminal ?? mountTerminal;
@@ -680,37 +686,7 @@ export function mountMinionOperate(opts = {}) {
     if (dom.missionPickerDot) {
       dom.missionPickerDot.hidden = !list.some((w) => w.missionId !== pickedId);
     }
-    if (!dom.needsChip) return;
-    const n = list.length;
-    dom.needsChip.hidden = n === 0;
-    dom.needsChip.textContent = n === 0 ? "" : `${n} ${n === 1 ? "needs" : "need"} you`;
-    dom.needsChip.setAttribute("title", n === 1 ? `Open the chat of ${list[0].name}: it waits for you` : "Missions waiting for you");
-    dom.needsChip.setAttribute("aria-haspopup", n > 1 ? "true" : "false");
-    if (n < 2) setNeedsListOpen(false);
-    else if (needsListOpen) renderNeedsList(list);
-  }
-
-  function renderNeedsList(list = waitingMissionsList()) {
-    if (!dom.needsList) return;
-    dom.needsList.replaceChildren(
-      ...list.map((w) => {
-        const b = node(doc, "button", "needs-you-row", `${w.name} · waiting for you`);
-        b.type = "button";
-        b.addEventListener("click", (ev) => {
-          ev?.stopPropagation?.();
-          setNeedsListOpen(false);
-          chooseTarget(w.missionId, "chip");
-        });
-        return b;
-      }),
-    );
-  }
-
-  function setNeedsListOpen(open) {
-    needsListOpen = Boolean(open);
-    if (dom.needsList) dom.needsList.hidden = !needsListOpen;
-    dom.needsChip?.setAttribute("aria-expanded", needsListOpen ? "true" : "false");
-    if (needsListOpen) renderNeedsList();
+    needs.render();
   }
 
   function renderPicker() {
@@ -759,11 +735,7 @@ export function mountMinionOperate(opts = {}) {
         row.append(textWrap, pill);
       }
 
-      row.addEventListener("click", (ev) => {
-        ev?.preventDefault?.();
-        ev?.stopPropagation?.();
-        pickMissionRow(idx);
-      });
+      menu.bindRow(row, idx);
       return row;
     };
 
@@ -773,44 +745,14 @@ export function mountMinionOperate(opts = {}) {
       for (let i = 1; i < missionListRows.length; i++) children.push(makeRow(missionListRows[i], i));
     }
     dom.missionList.replaceChildren(...children);
-    if (missionListOpen) setMissionListActive(Math.min(Math.max(missionListActive, 0), missionListRows.length - 1));
+    menu.redrawn();
     renderNeedsChip();
-  }
-
-  function missionOptionNodes() {
-    return [...(dom.missionList?.querySelectorAll?.('[role="option"]') ?? [])];
-  }
-
-  function setMissionListActive(i) {
-    missionListActive = i;
-    const optsNow = missionOptionNodes();
-    for (let k = 0; k < optsNow.length; k++) optsNow[k].classList?.toggle?.("is-active", k === i);
-    const row = optsNow[i];
-    dom.missionList?.setAttribute("aria-activedescendant", row ? row.id : "");
-    row?.scrollIntoView?.({ block: "nearest" });
-  }
-
-  function setMissionListOpen(open, { focus = true } = {}) {
-    if (!hasMissionPicker) return;
-    missionListOpen = Boolean(open);
-    dom.missionList.hidden = !missionListOpen;
-    dom.missionPicker.setAttribute("aria-expanded", missionListOpen ? "true" : "false");
-    dom.missionPicker.classList?.toggle?.("is-open", missionListOpen);
-    if (missionListOpen) {
-      renderPicker();
-      const curIdx = missionListRows.findIndex((r) => r.id === pickedId);
-      setMissionListActive(curIdx >= 0 ? curIdx : 0);
-      if (focus) dom.missionList.focus?.();
-    } else {
-      dom.missionList.setAttribute("aria-activedescendant", "");
-      if (focus) dom.missionPicker.focus?.();
-    }
   }
 
   function pickMissionRow(i) {
     const r = missionListRows[i];
     if (!r) return;
-    setMissionListOpen(false);
+    menu.setOpen(false);
     chooseTarget(r.id, "picker");
   }
 
@@ -1160,32 +1102,9 @@ export function mountMinionOperate(opts = {}) {
         optNodes.push(noneOpt);
 
         for (const group of groups) {
-          const groupEl = node(doc, "div", "canvas-source-group");
-          groupEl.setAttribute("role", "group");
-          groupEl.setAttribute("aria-label", group.label);
-          const headEl = node(doc, "div", "canvas-source-group-label", group.label);
-          headEl.setAttribute("role", "presentation");
-          groupEl.append(headEl);
-
+          const groupEl = source.group(group, { byKey: sourceItemByKey, selected, onPick: (key) => commitPickerValue(key) });
           for (const item of group.items) {
-            const displayLabel = item.kind === "terminal" ? `${group.label} · ${item.label}` : item.label;
-            sourceItemByKey.set(item.key, { ...item, displayLabel });
-
-            const btn = node(doc, "button", "canvas-source-item");
-            btn.type = "button";
-            btn.setAttribute("role", "option");
-            btn.setAttribute("data-key", item.key);
-            if (btn.dataset) btn.dataset.key = item.key;
-            btn.setAttribute("aria-selected", item.key === selected ? "true" : "false");
-            btn.append(node(doc, "span", "canvas-source-item-label", item.label));
-            if (item.badge) btn.append(node(doc, "span", "canvas-source-badge", item.badge));
-            btn.addEventListener("click", () => {
-              setSourceListOpen(false);
-              commitPickerValue(item.key);
-            });
-            groupEl.append(btn);
-
-            const selOpt = node(doc, "option", "", displayLabel);
+            const selOpt = node(doc, "option", "", sourceItemByKey.get(item.key).displayLabel);
             selOpt.value = item.key;
             optNodes.push(selOpt);
           }
@@ -1195,11 +1114,7 @@ export function mountMinionOperate(opts = {}) {
         dom.picker.replaceChildren(...optNodes);
         dom.picker.value = selected;
       }
-      if (dom.sourceLabel) {
-        const info = sourceItemByKey.get(selected);
-        dom.sourceLabel.textContent = info?.displayLabel || "No pane";
-        if (dom.sourceBtn) dom.sourceBtn.title = info?.displayLabel || "No pane";
-      }
+      source.showLabel(sourceItemByKey.get(selected));
     } else {
       const sig = JSON.stringify([pickedId, vp.map((p) => [paneKey(p), paneLabel(p, labelOpts)]), selected]);
       if (sig !== paintedSig) {
@@ -1379,93 +1294,27 @@ export function mountMinionOperate(opts = {}) {
 
   dom.picker?.addEventListener("change", () => commitPickerValue(dom.picker.value));
 
-  dom.sourceBtn?.addEventListener("click", (ev) => {
-    ev?.stopPropagation?.();
-    if (ev?.detail === 0 && sourceListOpen) return;
-    setSourceListOpen(!sourceListOpen);
-  });
-  dom.sourceBtn?.addEventListener("keydown", (ev) => {
-    if (ev?.key === "ArrowDown" || ev?.key === "Enter" || ev?.key === " ") {
-      ev?.preventDefault?.();
-      setSourceListOpen(true);
-    }
-  });
   const sourceKeyTarget = typeof doc?.addEventListener === "function" ? doc : doc?.body;
   const onSourceKeyDown = (ev) => {
-    if (ev?.key === "Escape" && sourceListOpen) setSourceListOpen(false, { focus: true });
-    if (ev?.key === "Escape" && missionListOpen) setMissionListOpen(false, { focus: true });
-    if (ev?.key === "Escape" && needsListOpen) setNeedsListOpen(false);
+    if (ev?.key !== "Escape") return;
+    if (source.isOpen()) source.setOpen(false, { focus: true });
+    if (menu.isOpen()) menu.setOpen(false);
+    if (needs.isOpen()) needs.setOpen(false);
   };
   const onSourceDocClick = (ev) => {
     const t = ev?.target;
-    if (sourceListOpen && !(dom.sourceSelect?.contains?.(t) || dom.sourceBtn?.contains?.(t) || dom.sourceList?.contains?.(t))) {
-      setSourceListOpen(false);
+    if (source.isOpen() && !(dom.sourceSelect?.contains?.(t) || dom.sourceBtn?.contains?.(t) || dom.sourceList?.contains?.(t))) {
+      source.setOpen(false);
     }
-    if (missionListOpen && !(dom.missionSelect?.contains?.(t) || dom.missionPicker?.contains?.(t) || dom.missionList?.contains?.(t))) {
-      setMissionListOpen(false, { focus: false });
+    if (menu.isOpen() && !(dom.missionSelect?.contains?.(t) || dom.missionPicker?.contains?.(t) || dom.missionList?.contains?.(t))) {
+      menu.setOpen(false, { focus: false });
     }
-    if (needsListOpen && !(dom.needsChip?.contains?.(t) || dom.needsList?.contains?.(t))) {
-      setNeedsListOpen(false);
+    if (needs.isOpen() && !(dom.needsChip?.contains?.(t) || dom.needsList?.contains?.(t))) {
+      needs.setOpen(false);
     }
   };
   sourceKeyTarget?.addEventListener?.("keydown", onSourceKeyDown);
   sourceKeyTarget?.addEventListener?.("click", onSourceDocClick);
-
-  dom.missionPicker?.addEventListener("click", (ev) => {
-    ev?.stopPropagation?.();
-    if (ev?.detail === 0 && missionListOpen) return;
-    setMissionListOpen(!missionListOpen);
-  });
-  dom.missionPicker?.addEventListener("keydown", (ev) => {
-    if (!["Enter", " ", "Spacebar", "ArrowDown", "ArrowUp"].includes(ev?.key)) return;
-    ev?.preventDefault?.();
-    setMissionListOpen(true);
-  });
-  dom.missionList?.addEventListener("keydown", (ev) => {
-    const key = ev?.key ?? "";
-    const n = missionListRows.length;
-    if (!n) return;
-    const move = (to) => {
-      ev?.preventDefault?.();
-      setMissionListActive(((to % n) + n) % n);
-    };
-    if (key === "ArrowDown") return move(missionListActive + 1);
-    if (key === "ArrowUp") return move(missionListActive - 1);
-    if (key === "Home") return move(0);
-    if (key === "End") return move(n - 1);
-    if (key === "Enter" || key === " " || key === "Spacebar") {
-      ev?.preventDefault?.();
-      pickMissionRow(missionListActive);
-      return;
-    }
-    if (key === "Escape") {
-      ev?.preventDefault?.();
-      ev?.stopPropagation?.();
-      setMissionListOpen(false, { focus: true });
-      return;
-    }
-    if (key === "Tab") {
-      setMissionListOpen(false, { focus: false });
-      return;
-    }
-    if (key.length === 1 && /\S/.test(key)) {
-      const want = key.toLowerCase();
-      for (let k = 1; k <= n; k++) {
-        const idx = (missionListActive + k) % n;
-        if (missionListRows[idx].name.toLowerCase().startsWith(want)) return move(idx);
-      }
-    }
-  });
-  dom.needsChip?.addEventListener("click", (ev) => {
-    ev?.stopPropagation?.();
-    const list = waitingMissionsList();
-    if (list.length === 1) {
-      setNeedsListOpen(false);
-      chooseTarget(list[0].missionId, "chip");
-    } else if (list.length > 1) {
-      setNeedsListOpen(!needsListOpen);
-    }
-  });
 
   const onMissionSelected = (ev) => {
     const source = ev?.detail?.source;
@@ -1546,134 +1395,36 @@ export function mountMinionOperate(opts = {}) {
   }
 
   // Menu -> "Connect my browser": single-use 30 s ticket, loopback address, extension download, and attached tabs.
-  const browserUi = { open: false, expiresAt: 0, tick: null, poll: null, seq: 0 };
   const everySecond = opts.setInterval ?? (typeof setInterval === "function" ? setInterval : null);
   const stopEvery = opts.clearInterval ?? (typeof clearInterval === "function" ? clearInterval : null);
   const nowMs = opts.now ?? (() => Date.now());
 
-  function setBrowserError(text) {
-    if (!dom.browserError) return;
-    dom.browserError.textContent = text || "";
-    dom.browserError.hidden = !text;
-  }
-
-  function renderBrowserTimer() {
-    if (!dom.browserTimer) return;
-    const left = Math.max(0, Math.ceil((browserUi.expiresAt - nowMs()) / 1000));
-    dom.browserTimer.textContent = left > 0 ? `valid for ${left} s` : "expired: choose New ticket";
-    if (left <= 0 && dom.browserTicket) dom.browserTicket.textContent = "—";
-  }
-
-  function renderExtUpdateBanner(bannerEl, status) {
-    if (!bannerEl || !status?.connected) {
-      if (bannerEl) { bannerEl.textContent = ""; bannerEl.hidden = true; }
-      return;
-    }
-    const ext = typeof status.ext_version === "string" ? status.ext_version.trim() : "";
-    const cur = typeof status.current_ext_version === "string" ? status.current_ext_version.trim() : "";
-    if (!ext || !cur || ext === cur) {
-      bannerEl.textContent = "";
-      bannerEl.hidden = true;
-      return;
-    }
-    const rawBrowser = typeof status.browser === "string" ? status.browser.trim() : "";
-    const [bName, bPoss] = /\bedge\b/i.test(rawBrowser) ? ["Edge", "Edge's"]
-      : /\bchrome\b/i.test(rawBrowser) ? ["Chrome", "Chrome's"]
-      : rawBrowser ? [rawBrowser, `${rawBrowser}'s`] : ["browser", "your browser's"];
-    const prefix = doc.createElement("span");
-    prefix.textContent = `Your ${bName} add-on is ${ext}, Kheira is ${cur}: open ${bPoss} extensions page and press Reload on the Kheira add-on, or get the new one `;
-    const link = doc.createElement("a");
-    link.href = (typeof status.download === "string" && status.download.trim()) || "/get/trellis-browser-ext.zip";
-    link.setAttribute?.("download", "");
-    link.textContent = "here";
-    bannerEl.replaceChildren(prefix, link);
-    bannerEl.hidden = false;
-  }
-
-  function renderBrowserStatus(status) {
-    const tabs = Array.isArray(status?.tabs) ? status.tabs : [];
-    renderExtUpdateBanner(dom.extUpdateBanner, status);
-    if (dom.browserStatus) {
-      dom.browserStatus.textContent = status?.connected
-        ? `Connected${status.browser ? ` (${status.browser})` : ""}: ${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"} attached.`
-        : "Waiting for the extension.";
-    }
-    if (dom.browserTabs) {
-      const rows = tabs.map((t) => node(doc, "li", "", `${t.title || t.app || t.pane_id} · ${t.url || ""}`));
-      dom.browserTabs.replaceChildren(...rows);
-    }
-  }
-
-  async function pollBrowserStatus(force = false) {
-    if (!doFetch || (!force && !browserUi.open) || doc?.visibilityState === "hidden") return;
-    try {
-      const res = await doFetch("/mission/api/browser/status", { headers: { Accept: "application/json" } });
-      if (res?.ok) renderBrowserStatus(await res.json());
-    } catch {
-      /* next poll tries again */
-    }
-  }
-
-  async function newBrowserTicket() {
-    if (!doFetch) return false;
-    const seq = ++browserUi.seq;
-    setBrowserError("");
-    try {
-      const res = await doFetch("/mission/api/browser/ticket", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: "{}",
-      });
-      const t = await res.json().catch(() => null);
-      if (!res?.ok || !t) {
-        setBrowserError(t?.error?.message || `Ticket failed (${res?.status ?? "error"})`);
-        return false;
-      }
-      if (seq !== browserUi.seq) return false;
-      if (dom.browserTicket) dom.browserTicket.textContent = t.ticket;
-      if (dom.browserAddress) {
-        dom.browserAddress.textContent =
-          t.address && !/^https?:\/\/canvas\/?$/i.test(t.address) ? t.address : typeof location !== "undefined" ? location.origin : "";
-      }
-      if (dom.browserDownload && t.download) dom.browserDownload.href = t.download;
-      browserUi.expiresAt = nowMs() + (Number(t.ttl_s) || 30) * 1000;
-      renderBrowserTimer();
-      return true;
-    } catch (err) {
-      setBrowserError(err instanceof Error ? err.message : String(err));
-      return false;
-    }
-  }
-
-  function setBrowserDialogOpen(open) {
-    browserUi.open = Boolean(open);
-    if (dom.browserBackdrop) dom.browserBackdrop.hidden = !browserUi.open;
-    if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
-    if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
-    browserUi.tick = browserUi.poll = null;
-    if (!browserUi.open) {
-      browserUi.seq++;
-      setBrowserError("");
-      return;
-    }
-    setMenu(false);
-    void newBrowserTicket();
-    void pollBrowserStatus();
-    if (everySecond) {
-      browserUi.tick = everySecond(renderBrowserTimer, 1000);
-      browserUi.poll = everySecond(() => void pollBrowserStatus(), 3000);
-      browserUi.tick?.unref?.();
-      browserUi.poll?.unref?.();
-    }
-  }
+  const json = { Accept: "application/json" };
+  const browser = mountBrowserConnect({
+    doc,
+    els: dom,
+    readStatus: doFetch
+      ? async () => {
+          const res = await doFetch("/mission/api/browser/status", { headers: json });
+          if (!res?.ok) throw new Error(`HTTP ${res?.status}`);
+          return res.json();
+        }
+      : null,
+    requestTicket: doFetch
+      ? async () => {
+          const res = await doFetch("/mission/api/browser/ticket", { method: "POST", headers: { "Content-Type": "application/json", ...json }, body: "{}" });
+          const t = await res.json().catch(() => null);
+          if (!res?.ok || !t) throw new Error(t?.error?.message || `Ticket failed (${res?.status ?? "error"})`);
+          return t;
+        }
+      : null,
+    closeMenu: () => setMenu(false),
+    now: nowMs,
+    setInterval: everySecond,
+    clearInterval: stopEvery,
+  });
 
   dom.menuBtn?.addEventListener("click", () => setMenu(dom.menu ? dom.menu.hidden : false));
-  dom.menuConnectBrowserBtn?.addEventListener("click", () => setBrowserDialogOpen(true));
-  dom.browserNewBtn?.addEventListener("click", () => void newBrowserTicket());
-  dom.browserCloseBtn?.addEventListener("click", () => setBrowserDialogOpen(false));
-  dom.browserBackdrop?.addEventListener("click", (ev) => {
-    if (ev?.target === dom.browserBackdrop) setBrowserDialogOpen(false);
-  });
   dom.resetBtn?.addEventListener("click", () => setDialog(true));
   dom.cancel?.addEventListener("click", () => setDialog(false));
   dom.confirm?.addEventListener("click", () => void reset());
@@ -1738,7 +1489,7 @@ export function mountMinionOperate(opts = {}) {
 
   paintTasks();
   const ready = pageLoader.track(async () => {
-    await Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)]);
+    await Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), browser.poll(true)]);
     if (hasMissionPicker && !initializedPick) resolveInitialPick();
   });
   const pollMs = opts.pollMs ?? 8000;
@@ -1748,7 +1499,7 @@ export function mountMinionOperate(opts = {}) {
     if (pollInFlight || doc?.visibilityState === "hidden") return;
     pollInFlight = true;
     try {
-      await Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), pollBrowserStatus(true)]);
+      await Promise.all([loadTasks(), loadMissions(), loadFlow(), loadPanes(), loadMode(), browser.poll(true)]);
     } finally {
       pollInFlight = false;
     }
@@ -1792,8 +1543,7 @@ export function mountMinionOperate(opts = {}) {
       win?.removeEventListener?.("message", onMessage);
       doc?.removeEventListener?.("visibilitychange", onVisibility);
       if (timer !== null) stopEvery?.(timer);
-      if (browserUi.tick !== null) stopEvery?.(browserUi.tick);
-      if (browserUi.poll !== null) stopEvery?.(browserUi.poll);
+      browser.stopTimers();
       assistHandle?.close?.();
       termHandle?.close?.();
       stopHandle?.destroy?.();
