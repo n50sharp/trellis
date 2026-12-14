@@ -6,7 +6,7 @@
 // call app_learn start; in the live test of 3 Dec it never did, and the safety rested on the model.
 //   - matchExplore: the small matcher (explore / look around / learn this app, an optional number of minutes).
 //   - chooseExplorePane: which app (the canvas one the owner is looking at, else the only owner-opened app pane; several or none: ask).
-//   - createExploreChat: start (no approval card: the owner typed it, R210) -> turn(s) until the session's time limit or the agent stops it -> Kheira
+//   - createExploreChat: start (no approval card when the owner typed it on this machine; else one, K2) -> turn(s) until the session's time limit or the agent stops it -> Kheira
 //     stops and saves what was recorded as a Learned skill named after the app -> a plain closing message naming the skills.
 // The session itself (guard, recording, saving) lives behind ExploreSessionPort (aux-node/src/wire_learn.ts).
 // Design: docs/learn-mode.md; tests: explore_chat.test.ts.
@@ -239,10 +239,11 @@ export interface ExploreSessionPort {
   /** The apps open on this machine. */
   panes(): ExplorePaneRow[] | Promise<ExplorePaneRow[]>;
   /**
-   * Starts the exploring session on that pane, with no approval card (the owner asked for it in the chat), and the guard is on.
+   * Starts the exploring session on that pane, and the guard is on. `asked_here` (the owner typed it in this machine's own chat)
+   * is the approval; without it the owner of this machine is asked first, and a no throws an error with code E_DENIED.
    * `agent` is the agent that runs the chat's turns: it is the one the session guards (its own pane_open is refused).
    */
-  start(p: { pane_id: string; minutes: number; agent?: string; /** D110a: "explore again from scratch": clear the app's exploring journal first */ from_scratch?: boolean }): Promise<ExploreStarted>;
+  start(p: { pane_id: string; minutes: number; asked_here?: boolean; agent?: string; /** D110a: "explore again from scratch": clear the app's exploring journal first */ from_scratch?: boolean }): Promise<ExploreStarted>;
   /**
    * Opens an address in a NEW app pane, as the owner's Open app does, and gives the pane to explore. "explore <url>" explores that
    * page, never the tab the owner attached. A port without it cannot explore an address.
@@ -477,7 +478,7 @@ export function mergeSweeps(a: SweepSummary | undefined, b: SweepSummary): Sweep
  * The chat side of exploring. Returns null when the message is not an explore request (the caller runs its normal turn), else the
  * plain line to show the owner. The agent turn starts only after the session has started, so no pane action is ever unguarded.
  */
-export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; session_id: string; canvasPane?: string; addonPane?: string; agent?: string; signal?: AbortSignal }) => Promise<string | null> {
+export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; session_id: string; canvasPane?: string; addonPane?: string; agent?: string; asked_here?: boolean; signal?: AbortSignal }) => Promise<string | null> {
   const now = deps.now ?? Date.now;
   const timer = deps.setTimer ?? plainTimer;
   return async (i) => {
@@ -535,18 +536,19 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
   };
 
   async function exploreOn(
-    i: { text: string; session_id: string; agent?: string; signal?: AbortSignal },
+    i: { text: string; session_id: string; agent?: string; asked_here?: boolean; signal?: AbortSignal },
     pane: ExplorePaneRow,
     want: NonNullable<ReturnType<typeof matchExplore>>,
     ask: string,
   ): Promise<string> {
     const picked = { pane };
     const name = nameOf(picked.pane);
-    // (b) the session starts at once (no approval card, R210): a start that fails -> a plain line and no turn at all
+    // (b) the session starts first (a card only when it was not typed here, K2): denied or failed -> a plain line and no turn at all
     let s: ExploreStarted;
     try {
-      s = await deps.session.start({ pane_id: picked.pane.pane_id, minutes: want.minutes, ...(want.fromScratch ? { from_scratch: true } : {}), ...(i.agent ? { agent: i.agent } : {}) });
+      s = await deps.session.start({ pane_id: picked.pane.pane_id, minutes: want.minutes, ...(want.fromScratch ? { from_scratch: true } : {}), ...(i.agent ? { agent: i.agent } : {}), ...(i.asked_here ? { asked_here: true } : {}) });
     } catch (e) {
+      if ((e as { code?: unknown } | null)?.code === "E_DENIED") return `You did not approve exploring ${name}, so I did not start, and nothing was recorded.`;
       return `I could not start exploring ${name}: ${(e as Error)?.message ?? String(e)}`;
     }
     // The owner's stop (Watch/Learn's Stop, /stop, "stop" in chat, the caller's signal) ends the WHOLE

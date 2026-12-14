@@ -95,6 +95,13 @@ function setup() {
   return { state, ledger, f, w };
 }
 
+/** K2: exploring that was not typed on this machine asks its owner first: approve the one card. */
+async function approveCard(approvals: ReturnType<typeof createRunApprovals>): Promise<void> {
+  for (let i = 0; i < 1000 && approvals.pending().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(approvals.pending().length, 1, "one approval card");
+  assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
+}
+
 test("createLearnWiring is null without a pane controller or a state dir", () => {
   assert.equal(createLearnWiring({ controller: null, stateDir: "/x", append: async () => {} }), null);
   assert.equal(createLearnWiring({ controller: fakeController(ELS).ctl, stateDir: undefined, append: async () => {} }), null);
@@ -765,12 +772,14 @@ function exploreSetup(o: { capMs?: number; noDownloadBlock?: boolean } = {}) {
   return { state, ledger, pane, approvals, w };
 }
 
-test("R108: the agent starts a full Watch/Learn with no approval card (R210), its own clicks and typing are recorded as steps, and stop saves a skill by name", async () => {
+test("R108: the agent starts a full Watch/Learn after the owner approves (K2), its own clicks and typing are recorded as steps, and stop saves a skill by name", async () => {
   const t = exploreSetup();
-  const s = (await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 5 }) })) as { state: string; watch: { explore: boolean; ends_at: string } };
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 5 }) });
+  await approveCard(t.approvals);
+  const s = (await go) as { state: string; watch: { explore: boolean; ends_at: string } };
   assert.equal(s.state, "learning"); // the data-call side runs too
   assert.equal(s.watch.explore, true);
-  assert.deepEqual(t.approvals.list(), [], "no approval card");
+  assert.equal(t.approvals.list().length, 1, "one approval card (K2)");
 
   await t.pane.actor.act({ kind: "click", ref: "e1" });
   t.pane.xhr("http://shop.test:8080/api/reports");
@@ -793,7 +802,7 @@ test("R108: the agent starts a full Watch/Learn with no approval card (R210), it
   t.w.close();
 });
 
-test("R108 + D73: exploring works in every mode, plain Watch/Learn still needs Apprentice (no card either way)", async () => {
+test("R108 + D73: exploring works in every mode, plain Watch/Learn still needs Apprentice (one card for the agent's explore)", async () => {
   const o = fs.mkdtempSync(path.join(os.tmpdir(), "learn-explore-"));
   const approvals = createRunApprovals();
   const w = createLearnWiring({ controller: exploringPane().ctl, stateDir: o, append: async () => {}, settleMs: 0, approvals, mode: () => "operator", machine: () => "effibit01" })!;
@@ -801,8 +810,10 @@ test("R108 + D73: exploring works in every mode, plain Watch/Learn still needs A
   await assert.rejects(agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({}) }), (e: { code?: string }) => e.code === "E_NEEDS_APPRENTICE");
   assert.equal(approvals.pending().length, 0);
   // D73: exploring is allowed in operator mode: the owner asked for it, and the guard allows only looking around
-  assert.equal(((await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) })) as { watch: { explore: boolean } }).watch.explore, true);
-  assert.deepEqual(approvals.list(), [], "no approval card");
+  const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await approveCard(approvals);
+  assert.equal(((await go) as { watch: { explore: boolean } }).watch.explore, true);
+  assert.equal(approvals.list().length, 1, "one approval card (K2)");
   await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ save: false }) });
   w.close();
 });
@@ -811,6 +822,7 @@ test("N16b: an exploring session's hook on the pane goes with it: a refused step
   const t = exploreSetup();
   const ownSnapshot = t.pane.actor.driver.snapshot;
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await approveCard(t.approvals);
   await go;
   assert.notEqual(t.pane.actor.act, t.pane.original, "the session follows the pane's acts");
   const before = t.pane.acts.length;
@@ -831,6 +843,7 @@ test("N16b: an exploring session's hook on the pane goes with it: a refused step
 test("R108: while exploring, a Delete click, a password field and an off-site link are refused with a plain reason and never reach the page; a menu click and a search go through", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await approveCard(t.approvals);
   await go;
   const del = await t.pane.actor.act({ kind: "click", ref: "e3" });
   assert.equal(del.ok, false);
@@ -859,6 +872,7 @@ test("R108: while exploring, a Delete click, a password field and an off-site li
 test("R108: a link that turns out to leave the site is undone (the pane goes back) and the step is not recorded", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await approveCard(t.approvals);
   await go;
   const r = await t.pane.actor.act({ kind: "click", ref: "e6" });
   assert.equal(r.ok, false);
@@ -873,6 +887,7 @@ test("R108: a link that turns out to leave the site is undone (the pane goes bac
 test("R108: a same-site link to a file is refused from the address the pane driver gives; the browser itself refuses a download the page only starts at click time, and that step is not recorded", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await approveCard(t.approvals);
   await go;
   // the browser stops downloads for the whole session
   assert.ok(t.pane.sent.some((x) => x.m === "Page.setDownloadBehavior" && x.p["behavior"] === "deny"));
@@ -897,6 +912,7 @@ test("R108: a same-site link to a file is refused from the address the pane driv
 test("R108: the off-site undo also covers a navigate that ends on another site (a redirect): the pane goes back to the app page it came from", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await approveCard(t.approvals);
   await go;
   const r = await t.pane.actor.act({ kind: "navigate", url: "http://shop.test:8080/sso" }); // same site, so allowed; the app then redirects to a sign-in elsewhere
   assert.equal(r.ok, false);
@@ -911,6 +927,7 @@ test("R108: the off-site undo also covers a navigate that ends on another site (
 test("R108: when the browser cannot block downloads, exploring does not start (nothing is recorded, the pane's act is untouched)", async () => {
   const t = exploreSetup({ noDownloadBlock: true });
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await approveCard(t.approvals);
   await assert.rejects(go, (e: { code?: string; message?: string }) => e.code === "E_UNAVAILABLE" && /download/i.test(e.message ?? ""));
   assert.equal(t.pane.actor.act, t.pane.original);
   assert.equal((await agentLearn({ action: "status", agent_id: "coder" }) as { learning: boolean }).learning, false);
@@ -920,6 +937,7 @@ test("R108: when the browser cannot block downloads, exploring does not start (n
 test("R108: one session saves one skill per path (save keeps going), a taken name is refused before anything changes", async () => {
   const t = exploreSetup();
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) });
+  await approveCard(t.approvals);
   await go;
   await t.pane.actor.act({ kind: "click", ref: "e1" });
   const a = (await agentLearn({ action: "stop", agent_id: "coder", app_name: hint({ keep: true, skill: "Open the monthly report" }) })) as { watch: { saved: Array<{ name: string }>; running: boolean } };
@@ -938,6 +956,7 @@ test("R108: one session saves one skill per path (save keeps going), a taken nam
 test("R108: the time limit stops the session by itself and saves what it recorded; status then tells the agent what was saved", async () => {
   const t = exploreSetup({ capMs: 120 });
   const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, minutes: 15 }) });
+  await approveCard(t.approvals);
   await go;
   await t.pane.actor.act({ kind: "click", ref: "e1" });
   // wait for the 120 ms limit to end the session (up to 5 s; a fixed 400 ms flaked on a busy box)
@@ -987,7 +1006,7 @@ test("D73: Kheira starts exploring in operator mode with no approval card (R210)
   const s = nodeExploreSession()!;
   assert.ok(s);
   assert.deepEqual(s.panes().map((p) => [p.pane_id, p.owner_opened, p.in_canvas]), [["p1", true, true]]);
-  const st = await s.start({ pane_id: "p1", minutes: 5 });
+  const st = await s.start({ asked_here: true, pane_id: "p1", minutes: 5 });
   assert.equal(st.pane_id, "p1");
   assert.deepEqual(t.approvals.list(), [], "no approval card");
   assert.deepEqual(s.status(st.session_id), { active: true, steps: 0 });
@@ -1015,7 +1034,7 @@ test("D73: finish after the time limit still reports what the limit saved", asyn
   // and nothing was saved (flaked on Ryzen 5 Dec, saved [] instead of ["Shop: Shop"])
   const t = exploreSetup({ capMs: 1000 });
   const s = nodeExploreSession()!;
-  const st = await s.start({ pane_id: "p1", minutes: 5 });
+  const st = await s.start({ asked_here: true, pane_id: "p1", minutes: 5 });
   await t.pane.actor.act({ kind: "click", ref: "e1" });
   // the 1 s limit ends and saves it by itself; wait for that (up to 8 s) instead of a fixed wait, which flaked on a busy box
   for (let i = 0; i < 160 && s.status(st.session_id).active; i++) await new Promise((r) => setTimeout(r, 50));
@@ -1028,11 +1047,11 @@ test("D73: finish after the time limit still reports what the limit saved", asyn
 });
 
 // D73: the minion's Agent Chat. The overlord's agent_turn arrives with "explore this app for 5 minutes": Kheira starts the exploring
-// session on THIS machine first (no card since R210), and only then the agent's turns run; the closing message names the Learned skills.
+// session on THIS machine first (after its owner approves, K2), and only then the agent's turns run; the closing message names the Learned skills.
 import { wireUiMinion } from "./wire_ui_minion.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 
-test("D73: minion chat 'explore this app': no approval card (R210), session + guard are on BEFORE the first agent turn, no tool cap needed, Learned skill named in the reply", async () => {
+test("D73: minion chat 'explore this app': one approval card (K2), session + guard are on BEFORE the first agent turn, no tool cap needed, Learned skill named in the reply", async () => {
   const t = exploreSetup({ capMs: 5_000 });
   const handlers: Array<(d: FleetDelivery) => void> = [];
   const sent: Array<{ kind: string; payload: any }> = [];
@@ -1057,6 +1076,7 @@ test("D73: minion chat 'explore this app': no approval card (R210), session + gu
   const send = (id: string, prompt: string): void => { for (const h of handlers) h({ from: "overlord", envelope: { kind: "terminal.run", payload: { request_id: id, command: "agent_turn", approved_by: "human:owner", agent_turn: { prompt, session_id: `chat-${id}` } } } }); };
 
   send("d2", "explore this app for 5 minutes\n[canvas-pane: p1]");
+  await approveCard(t.approvals);
   for (let i = 0; i < 60 && !sent.some((s) => s.payload?.request_id === "d2"); i++) await new Promise((r) => setTimeout(r, 50));
   assert.ok(turns.length >= 1);
   assert.equal(turns[0]!.active, true, "the session was running when the agent's first turn began");
@@ -1072,7 +1092,7 @@ test("D73: minion chat 'explore this app': no approval card (R210), session + gu
   assert.ok(titles.includes("Shop: Use Reports") && titles.includes("Shop: Use Quarterly numbers"), titles.join(" | "));
   assert.ok(!titles.some((x) => /Delete/.test(x)), "the Delete button is never swept");
   assert.match(out.payload.agent_turn_result.text, /Shop: Use Reports/);
-  assert.deepEqual(t.approvals.list(), [], "no approval card");
+  assert.equal(t.approvals.list().length, 1, "one approval card (K2)");
   await un();
   t.w.close();
 });
@@ -1113,6 +1133,7 @@ test("v1.0.12 stop: a forwarded 'stop' to a minion that explores cancels the min
   const send = (id: string, prompt: string): void => { for (const cb of subs) cb({ from: "overlord", envelope: { kind: "terminal.run", payload: { request_id: id, command: "agent_turn", approved_by: "human:owner", agent_turn: { prompt, session_id: "chat-sx" } } } } as never); };
   try {
     send("x1", "explore this app for 5 minutes\n[canvas-pane: p1]");
+    await approveCard(t.approvals);
     for (let i = 0; i < 100 && !turns.includes("chat-sx"); i++) await new Promise((r) => setTimeout(r, 20));
     assert.ok(turns.includes("chat-sx"), `the exploring turn ran: ${JSON.stringify(turns)}`);
     assert.deepEqual(cancels, [], "nothing cancelled yet");
@@ -1326,7 +1347,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     test("D108: the agent stops at once; Kheira's pass still saves one skill per 'Layer: OFF' switch, from the panel path, with the state check", async () => {
       const t = setup();
       try {
-        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+        const started = t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "coder" });
         const st = await started;
         // the agent "remembers" the app and stops in its first turn, before it has pressed or even looked at anything
         const stopped = (await agentLearn({ action: "stop", agent_id: "coder", pane_id: "p1" })) as { stopped?: boolean };
@@ -1367,7 +1388,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     test("D108d: a tab left on an overlay: start loads the app's start address once (origin + '/'), the overlay is closed, the pass finds the controls from the start view", async () => {
       const t = setup();
       try {
-        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+        const started = t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "coder" });
         const st = await started;
         assert.deepEqual(t.pane.navigated, [`${APP}/`]);
         assert.equal(t.pane.isOpen(), false, "the overlay is closed after start");
@@ -1389,7 +1410,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     test("D108d: the pane's own address (hash dropped) is the start address when it is on the app's site", async () => {
       const t = setup(`${APP}/map#overlay`);
       try {
-        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+        const started = t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "coder" });
         await started;
         assert.deepEqual(t.pane.navigated, [`${APP}/map`]);
         assert.equal(t.pane.isOpen(), false);
@@ -1401,7 +1422,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     test("D108d: an address on another site starts from the app's home", async () => {
       const t = setup("http://elsewhere.test/x#h");
       try {
-        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+        const started = t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "coder" });
         await started;
         assert.deepEqual(t.pane.navigated, [`${APP}/`]);
       } finally {
@@ -1434,7 +1455,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
         assert.equal(rows.length, 1, JSON.stringify(rows));
         assert.equal(rows[0]!.via_addon, true);
         assert.equal(t.port.panes().filter((r) => r.pane_id === "x-11").length, 1);
-        const st = await t.port.start({ pane_id: "x-11", minutes: 10, agent: "coder" });
+        const st = await t.port.start({ asked_here: true, pane_id: "x-11", minutes: 10, agent: "coder" });
         assert.equal(st.pane_id, "x-11");
         assert.deepEqual(t.approvals.list(), [], "no approval card");
         // the start view was loaded through the add-on's act
@@ -1652,7 +1673,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     assert.ok(w);
     const port = nodeExploreSession()!;
     const start = async () => {
-      const started = port.start({ pane_id: "p1", minutes: 15, agent: "coder" });
+      const started = port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "coder" });
       return started;
     };
     return { pane, w, port, start, approvals, stateDir };
@@ -1724,9 +1745,10 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
   // ---- D110a (D108j review note): an explore session the agent starts itself takes the copy too ----
   const wl = (h: Record<string, unknown>): string => `wl1:${JSON.stringify(h)}`;
 
-  /** The agent's own app_learn start with an explore hint: the session runs at once (no approval card since R210). */
+  /** The agent's own app_learn start with an explore hint: the owner approves its card (K2), then the session runs. */
   async function agentStart(t: ReturnType<typeof setup>, approvals = t.approvals): Promise<Record<string, any>> {
     const started = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: wl({ explore: true }) }) as Promise<Record<string, any>>;
+    await approveCard(approvals);
     return started;
   }
 
@@ -1836,7 +1858,7 @@ function sweepSetup<P extends { ctl: LearnPaneController }>(prefix: string, pane
     assert.ok(w);
     const port = nodeExploreSession()!;
     try {
-      const started = port.start({ pane_id: "x-11", minutes: 10, agent: "coder" });
+      const started = port.start({ asked_here: true, pane_id: "x-11", minutes: 10, agent: "coder" });
       const st = await started;
       const sw = await port.sweep!(st.session_id, 10 * 60_000);
       const told = sw.skipped.filter((s) => s.name === "your tab's saved settings");
@@ -2021,7 +2043,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
   test("D77: one session: the agent's own start while Kheira's is under way joins it; later starts get the running session; no approval card (R210)", async () => {
     const t = setup();
     try {
-      const kheira = t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
+      const kheira = t.port.start({ asked_here: true, pane_id: "p1", minutes: 5, agent: "missioner" });
       const agent = agentLearn({ action: "start", agent_id: "missioner", pane_id: "p1", app_name: hint({ explore: true }) }) as Promise<Record<string, any>>;
       const [st, a] = await Promise.all([kheira, agent]);
       assert.deepEqual(t.approvals.list(), [], "no approval card");
@@ -2049,14 +2071,15 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     }
   });
 
-  test("D77: a second start on the same pane joins the first (one session, no card)", async () => {
+  test("D77: a second start on the same pane joins the first (one session, one card)", async () => {
     const t = setup();
     try {
       const a = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) }) as Promise<Record<string, any>>;
       const b = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true }) }) as Promise<Record<string, any>>;
+      await approveCard(t.approvals);
       const [ra, rb] = await Promise.all([a, b]);
       assert.equal(ra["watch"]["id"], rb["watch"]["id"]);
-      assert.deepEqual(t.approvals.list(), []);
+      assert.equal(t.approvals.list().length, 1, "one approval card (K2)");
     } finally {
       t.w.close();
     }
@@ -2081,7 +2104,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
       const rows = await t.port.panes();
       const row = rows.find((r) => r.pane_id === "x-7-abcdef");
       assert.ok(row && row.via_addon === true, JSON.stringify(rows));
-      const st = await t.port.start({ pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" }); // no E_UNAVAILABLE on a browser tab any more
+      const st = await t.port.start({ asked_here: true, pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" }); // no E_UNAVAILABLE on a browser tab any more
       assert.equal(st.app, "God's Eye View");
       assert.deepEqual(t.approvals.list(), [], "no approval card");
       const wrap = extActWrapFor("x-7-abcdef");
@@ -2150,7 +2173,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     const f = fakeExt("127.0.0.1:42003");
     const t = setup({ controller: null, browserExt: f.ext });
     try {
-      const st = await t.port.start({ pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" });
+      const st = await t.port.start({ asked_here: true, pane_id: "x-7-abcdef", minutes: 5, agent: "missioner" });
       assert.equal(st.app, "God's Eye View");
       await extActWrapFor("x-7-abcdef")!({ paneId: "x-7-abcdef", agentId: "missioner", request: { kind: "click", ref: "e1" }, opts: undefined, run: async () => ({ ok: true, step: 1, kind: "click", summary: "done" }) });
       // v1.0.12 (item 6): leftovers are not saved, so the filing is checked on a skill saved by name while exploring
@@ -2175,7 +2198,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     const t = setup({ controller: ctl });
     let closed = false;
     try {
-      const st = await t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
+      const st = await t.port.start({ asked_here: true, pane_id: "p1", minutes: 5, agent: "missioner" });
       await assert.rejects(ctl.open({ agentId: "missioner", url: "http://x" }), (e: { code?: string; message?: string }) => e.code === "E_FORBIDDEN" && /exploring/.test(e.message ?? "") && (e.message ?? "").includes("p1"));
       assert.equal(opened.length, 0);
       // D78b: the OWNER's Open app (and an overlord open_app) carries the owner stamp: it opens on the same machine while exploring runs
@@ -2205,7 +2228,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     {
       const t = setup({ pane: { listTitle: "127.0.0.1:42003", pageTitle: "God's Eye View", app: "http://127.0.0.1:42003" } });
       try {
-        const st = await t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
+        const st = await t.port.start({ asked_here: true, pane_id: "p1", minutes: 5, agent: "missioner" });
         assert.equal(st.app, "God's Eye View");
         await t.pane.actor.act({ kind: "click", ref: "e1" });
         // v1.0.12 (item 6): leftovers are not saved: the filing is checked on a skill saved by name while exploring
@@ -2224,7 +2247,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     {
       const t = setup({ pane: { listTitle: "Mission Control", pageTitle: "Dashboard - home" } });
       try {
-        const st = await t.port.start({ pane_id: "p1", minutes: 5, agent: "missioner" });
+        const st = await t.port.start({ asked_here: true, pane_id: "p1", minutes: 5, agent: "missioner" });
         assert.equal(st.app, "Mission Control");
         await t.pane.actor.act({ kind: "click", ref: "e1" });
         await t.w.service.cut(st.session_id, "Open machines");
@@ -2360,7 +2383,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
   test("D93a: the agent's own app_learn stop during a Kheira explore succeeds (no internal error), ends looking, and the sweep then saves skills", async () => {
     const t = setup();
     try {
-      const st = await t.port.start({ pane_id: "p1", minutes: 4, agent: "missioner" });
+      const st = await t.port.start({ asked_here: true, pane_id: "p1", minutes: 4, agent: "missioner" });
       await agentLearn({ action: "start", agent_id: "missioner", pane_id: "p1", app_name: `wl1:${JSON.stringify({ explore: true })}` }); // the agent's own start: gets the running one
       assert.equal((await t.shell.ctl.get("p1")!.actor.act({ kind: "click", ref: "e1" })).ok, true);
       const r = await t.tool({ action: "stop", skill_name: "Look at flights" });
@@ -2385,7 +2408,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
   test("D93a: a plain stop (no skill name) of a Kheira explore also answers ok", async () => {
     const t = setup();
     try {
-      await t.port.start({ pane_id: "p1", minutes: 4, agent: "missioner" });
+      await t.port.start({ asked_here: true, pane_id: "p1", minutes: 4, agent: "missioner" });
       const r = await t.tool({ action: "stop" });
       assert.ok(!r.isError, text(r));
       assert.match(text(r), /Kheira now goes through/);
@@ -2418,7 +2441,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
           return { text: "mapped it" };
         },
       });
-      const said = (await ask({ text: "explore https://example.com for 2 minutes", session_id: "c1", addonPane: "p1", agent: "missioner" }))!;
+      const said = (await ask({ text: "explore https://example.com for 2 minutes", asked_here: true, session_id: "c1", addonPane: "p1", agent: "missioner" }))!;
       assert.deepEqual(t.approvals.list(), [], "no approval card");
       assert.deepEqual(t.shell.opened.map((p) => p["url"]), ["https://example.com/"]);
       assert.equal((t.shell.opened[0]!["stamp"] as Record<string, unknown>)["source"], "owner_open_app", "opened as the owner's Open app");
@@ -2440,7 +2463,7 @@ describe("the live node's step port gives the mission's recommendation lines (D1
     const t = setup();
     try {
       const ask = createExploreChat({ session: t.port, turn: async () => (await t.tool({ action: "stop" }), { text: "done" }) });
-      const said = await ask({ text: "explore this app for 2 minutes", session_id: "c1", addonPane: "p1", agent: "missioner" });
+      const said = await ask({ text: "explore this app for 2 minutes", asked_here: true, session_id: "c1", addonPane: "p1", agent: "missioner" });
       assert.match(said ?? "", /Exploring God's Eye View is finished/);
       assert.equal(t.shell.opened.length, 0);
       assert.deepEqual(t.approvals.list(), []);
@@ -2776,7 +2799,7 @@ test("D97: on an add-on tab, calls the app makes during the skill's test run are
     test("R115: the sweep takes the seed list: the hidden tool's objective is reached through the control that names it, saved with a done-check, and what could not be reached is said", async () => {
       const t = setup();
       try {
-        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+        const started = t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
         const st = await started;
         const out = await t.port.sweep!(st.session_id, 15 * 60_000);
         assert.ok(out.saved.includes("List orders"), out.message);
@@ -2810,7 +2833,7 @@ test("D97: on an add-on tab, calls the app makes during the skill's test run are
     test("R114: starting an explore session reads the shipped app first: the seed names the address key, the hidden tool and the script-only action, and changes nothing", async () => {
       const t = setup();
       try {
-        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+        const started = t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
         const st = await started;
         // a short line for the agent
         assert.match(String(st.seed), /List orders/);
@@ -2849,7 +2872,7 @@ test("D97: on an add-on tab, calls the app makes during the skill's test run are
     test("R114: a page that cannot be read does not stop exploring: the session starts and the owner is told nothing was read", async () => {
       const t = setup({ broken: true });
       try {
-        const started = t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+        const started = t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
         const st = await started;
         assert.ok(st.session_id);
         assert.ok(!st.seed || st.seed === "");

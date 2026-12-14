@@ -56,7 +56,7 @@ function setup() {
   const port = nodeExploreSession()!;
   /** explore, sweep, finish: what the chat does before the test pass */
   const explored = async () => {
-    const st = await port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+    const st = await port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
     const sw = await port.sweep!(st.session_id, 15 * 60_000);
     await port.finish(st.session_id);
     return { st, sw };

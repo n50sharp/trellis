@@ -188,7 +188,7 @@ test("R117: exploring a fake app whose layer polls a big outside feed keeps one 
   const port = nodeExploreSession()!;
 
   try {
-    const st = await port.start({ pane_id: "p1", minutes: 10, agent: "coder" });
+    const st = await port.start({ asked_here: true, pane_id: "p1", minutes: 10, agent: "coder" });
 
     // Step 0: look and click Earthquakes (starts polling the big outside feed)
     const snap1 = (await app.ctl.get("p1")!.actor.driver.snapshot()) as { refs: Array<{ ref: string; name: string }> };
@@ -253,7 +253,7 @@ test("R115 review fix: explorePort.sweep wires ObjectiveSurface.read so safe API
   const port = nodeExploreSession()!;
 
   try {
-    const st = await port.start({ pane_id: "p1", minutes: 10, agent: "coder" });
+    const st = await port.start({ asked_here: true, pane_id: "p1", minutes: 10, agent: "coder" });
 
     const sweep = await port.sweep!(st.session_id, 10_000);
     assert.ok(sweep.saved.length >= 1);
@@ -314,7 +314,7 @@ test("R117: startServices with nodeLearnedOps egressFetch + proposeChange saves 
 
   try {
     // First explore: captures FEED and saves via proposeChange
-    const st1 = await port.start({ pane_id: "p1", minutes: 10, agent: "coder" });
+    const st1 = await port.start({ asked_here: true, pane_id: "p1", minutes: 10, agent: "coder" });
     const snap1 = (await app.ctl.get("p1")!.actor.driver.snapshot()) as { refs: Array<{ ref: string; name: string }> };
     const quakeRef = snap1.refs.find((r) => r.name === "Earthquakes")!.ref;
     await app.ctl.get("p1")!.actor.act({ kind: "click", ref: quakeRef });
@@ -329,7 +329,7 @@ test("R117: startServices with nodeLearnedOps egressFetch + proposeChange saves 
     assert.ok(desc1);
 
     // Second explore: captures FEED2 and merges into existing driver
-    const st2 = await port.start({ pane_id: "p1", minutes: 10, agent: "coder" });
+    const st2 = await port.start({ asked_here: true, pane_id: "p1", minutes: 10, agent: "coder" });
     const aboutRef = snap1.refs.find((r) => r.name === "About")!.ref;
     await app.ctl.get("p1")!.actor.act({ kind: "click", ref: aboutRef });
     app.fireUrl(FEED2, JSON.stringify({ alerts: [{ id: "a1", level: "info" }] }));

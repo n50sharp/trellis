@@ -102,12 +102,21 @@ function setup(names: readonly string[] = FEATURES) {
   return { pane, w, port, approvals };
 }
 
+/** K2: exploring that was not typed on this machine asks its owner first: approve the one card. */
+async function approveCard(approvals: ReturnType<typeof createRunApprovals>): Promise<void> {
+  for (let i = 0; i < 1000 && approvals.pending().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(approvals.pending().length, 1, "one approval card");
+  assert.ok(approvals.decide(approvals.pending()[0]!.id, "approve", "owner"));
+}
+
 test("R110b: every start path uses 15 minutes by default and 30 at most, the owner's own minutes win inside that", async () => {
   for (const [minutes, want] of [[undefined, 15], [40, 30], [20, 20], [1, 1]] as const) {
     const t = setup();
     try {
-      const st = (await agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, ...(minutes !== undefined ? { minutes } : {}) }) })) as Record<string, any>;
-      assert.deepEqual(t.approvals.pending(), [], "exploring starts with no approval card (R210)");
+      const go = agentLearn({ action: "start", agent_id: "coder", pane_id: "p1", app_name: hint({ explore: true, ...(minutes !== undefined ? { minutes } : {}) }) });
+      await approveCard(t.approvals);
+      const st = (await go) as Record<string, any>;
+      assert.deepEqual(t.approvals.pending(), [], "the one card is answered (K2)");
       const left = Date.parse(String(st["ends_at"])) - Date.now();
       assert.ok(Math.abs(left - want * 60_000) < 5_000, `minutes=${minutes}: ${left} ms left, wanted about ${want} min`);
     } finally {
@@ -119,7 +128,7 @@ test("R110b: every start path uses 15 minutes by default and 30 at most, the own
 test("R110b: the live explore session builds the feature list and the sweep saves one skill per feature (12 features -> 12 skills), never pressing Delete", async () => {
   const t = setup();
   try {
-    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+    const st = await t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
     assert.equal(typeof t.port.sweep, "function");
     const out = await t.port.sweep!(st.session_id, 15 * 60_000);
     assert.equal(out.saved.length, 12, out.message);
@@ -139,7 +148,7 @@ test("R110b: the live explore session builds the feature list and the sweep save
 test("R110b: when the time is already up the sweep presses nothing and lists every feature as skipped", async () => {
   const t = setup();
   try {
-    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+    const st = await t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
     const out = await t.port.sweep!(st.session_id, 0);
     assert.equal(out.saved.length, 0);
     assert.equal(out.timeUp, true);
@@ -167,7 +176,7 @@ test("R110b: a sweep for a session that is not running says nothing was swept", 
 test("R110b: the agent stops as its prompt tells it: the session stays open, the sweep still saves one skill per feature, and the closing lists them", async () => {
   const t = setup();
   try {
-    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+    const st = await t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
     // the agent looks around (its own snapshot) and then does what explorePrompt says: app_learn stop
     await t.pane.actor.driver.snapshot();
     assert.equal(t.port.status(st.session_id).active, true);
@@ -188,7 +197,7 @@ test("R110b: the agent stops as its prompt tells it: the session stays open, the
 test("R110b: features on a screen the agent only LOOKED at (pane_snapshot) or landed on by navigating join the sweep", async () => {
   const t = setup();
   try {
-    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+    const st = await t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
     // the agent opens the settings page and only reads it (no click there), then goes back to the map
     t.pane.goTo("settings");
     await t.pane.actor.driver.snapshot();
@@ -365,7 +374,7 @@ test("K1 explore port closing + continuedFrom + no 3rd verify: old wins keeps sk
     })!;
     const port = nodeExploreSession()!;
     try {
-      const st = await port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+      const st = await port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
       const sweep = (await port.sweep!(st.session_id, 15 * 60_000)) as SweepSummary & { kept?: string[]; keptSummary?: string[] };
       assert.equal(fs.readFileSync(skillPath, "utf8"), beforeBytes, "SKILL.md bytes must remain unchanged");
       assert.ok(sweep.kept?.includes("Show live flights"), JSON.stringify(sweep));
@@ -427,7 +436,7 @@ test("K1 explore port closing + continuedFrom + no 3rd verify: old wins keeps sk
     })!;
     const port = nodeExploreSession()!;
     try {
-      const st = await port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+      const st = await port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
       await port.sweep!(st.session_id, 15 * 60_000);
       const updated = await w.service.get(id);
       assert.equal(updated.data.steps_version, 2);

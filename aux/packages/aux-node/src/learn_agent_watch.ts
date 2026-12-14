@@ -9,6 +9,7 @@ import { type SynthCall, type SynthStep } from "../../mission/src/learn/ops_synt
 import { denyDownloads, type DownloadGuard } from "../../pane/src/driver/downloads.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
+import { runApprovalRanOut } from "../../mission/src/assist/approvals.ts";
 import { useActInterceptor } from "../../pane/src/controller/act.ts";
 import { wrapExtAct } from "./browser_ext.ts";
 import { nodeSkillSync } from "../../mission/src/plan/skills_sync.ts";
@@ -416,11 +417,36 @@ export function createAgentWatches(o: AgentWatchOptions) {
     kheira?: boolean;
     /** other agents this session guards (the chat's agent) */
     agents?: readonly string[];
+    /** the owner typed this in this machine's own chat; anything not proven so asks the owner before exploring */
+    asked_here?: boolean;
+    /** an agent's own call: withdraw the card after this long, or when the call is stopped */
+    waitMs?: number;
+    signal?: AbortSignal;
   }
+
+  let askSeq = 0;
+  /** K2 (Cheng 14 Dec): the card before exploring that was not typed here. Returns on approve, throws otherwise. */
+  const askToExplore = async (paneId: string, app: string, minutes: number, so: StartOpts): Promise<void> => {
+    const tag = `learn-rec:${paneId}:${++askSeq}`;
+    let late = false;
+    const answer = askOwner(approvals, {
+      tag,
+      mission: approvals.currentMode()?.mission_id ?? "learn-rec",
+      minion: cardMachine,
+      what: `Explore ${app} on ${cardMachine} by itself for up to ${minutes} minutes. It only looks around (menus, links, search) and never saves, sends, buys or deletes anything. It reads the public data the app itself loads from other sites, without asking again for each site. It records its steps and this app's data calls, with secrets removed, into skills you can keep or delete. Password fields are never recorded or typed. Stop any time.`,
+      ...(so.waitMs !== undefined ? { waitMs: so.waitMs, onTimeout: () => void (late = true) } : {}),
+      ...(so.signal ? { signal: so.signal } : {}),
+    });
+    const card = approvals.pending().find((r) => r.task_id === tag);
+    if (await answer) return;
+    if (late) throw new LearnError("E_TIMEOUT", "the owner did not answer in time, so I withdrew the approval request and nothing was recorded. Ask the owner again when they are at the screen");
+    if (runApprovalRanOut(card)) throw new LearnError("E_TIMEOUT", "the approval ran out of time (the owner did not answer within 15 minutes), so nothing was recorded. This is not a no: ask the owner again when they are at the screen.");
+    throw new LearnError("E_DENIED", "the owner did not approve learning this app; nothing was recorded. Do not ask again for the same thing.");
+  };
 
   const startWatch = (agent: string, paneId: string, hint: LearnHint, appNameIn: string | undefined, so: StartOpts = {}): Promise<unknown> => {
     const prior = pendingStarts.get(paneId);
-    if (prior) return prior; // one session for one pane, whoever asks
+    if (prior) return prior; // one session (and one card) for one pane, whoever asks
     const p = startWatchOnce(agent, paneId, hint, appNameIn, so).finally(() => {
       if (pendingStarts.get(paneId) === p) pendingStarts.delete(paneId);
       kheiraStarts.delete(paneId);
@@ -474,7 +500,8 @@ export function createAgentWatches(o: AgentWatchOptions) {
     // 15 minutes unless the minutes are asked for, 30 at most, on every path (explore or watch)
     const limit = o.capMs ?? exploreLimitMs(hint.minutes);
     const minutes = Math.max(1, Math.round(limit / 60_000));
-    // R210 (Cheng 12 Dec): the owner asked for it in a chat, so no approval card: the session starts now
+    // R210 + K2: Watch/Learn, and exploring typed here, start now; other exploring waits for this machine's owner
+    if (hint.explore && !so.asked_here) await askToExplore(paneId, app.name, minutes, so);
     // exploring: the browser itself refuses file downloads on this pane for the whole session (put back when it ends); when it cannot, nothing starts.
     // A tab of the owner's browser cannot be told that: its guard refuses links named like files instead (exploreCheck).
     let entry: AgentWatch | undefined;
@@ -620,7 +647,7 @@ export function createAgentWatches(o: AgentWatchOptions) {
     const { hint, app_name } = decodeLearnHint(c.app_name);
     if (c.action === "start") {
       if (!want) throw new LearnError("E_BAD_REQUEST", "pane_id is required to start: call pane_list and pass the app's pane_id");
-      if (hint) return startWatch(c.agent_id, want, hint, app_name);
+      if (hint) return startWatch(c.agent_id, want, hint, app_name, { waitMs: o.agentApprovalWaitMs ?? 170_000, ...(c.signal ? { signal: c.signal } : {}) });
       return api.start({ pane_id: want, ...(app_name ? { app_name } : {}), ...(c.signal ? { signal: c.signal } : {}) });
     }
     const mineWatches = [...watches.values()].filter((w) => w.agents.has(c.agent_id) && (!want || w.paneId === want));

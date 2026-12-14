@@ -118,7 +118,7 @@ test("D108h: exploring saves one tool-backed skill per read tool, never calls a 
   const w = createLearnWiring({ controller: fakePane(app.origin), downloadWaitMs: 5, stateDir, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "testbox", closePollMs: 50 })!;
   const port = nodeExploreSession()!;
   try {
-    const st = await port.start({ pane_id: "p1", minutes: 10, agent: "coder" });
+    const st = await port.start({ asked_here: true, pane_id: "p1", minutes: 10, agent: "coder" });
     await port.sweep!(st.session_id, 15_000);
 
     const all = await w.service.listWithData();

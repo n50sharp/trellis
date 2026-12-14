@@ -276,8 +276,8 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     const note = deps.taskContext && !req.session_id.startsWith("work:") ? await deps.taskContext().catch(() => "") : "";
     return deps.chatTurn({ agent, prompt: note ? withTaskContext(req.prompt, note, req.session_id) : withPlainRule(req.prompt, req.session_id), session_id: req.session_id }); // R69: the rule rides every owner-facing turn, in code
   };
-  // "explore this app" is run by Kheira in code on this machine: the safe exploring session starts first (one approval card
-  // here), and only then the agent's turns run, until the time is up, saved to Learned skills
+  // "explore this app" sent here is run by Kheira in code on this machine: the safe exploring session starts first (after one
+  // approval card here, K2: it was not typed on this machine), and only then the agent's turns run, until the time is up, saved to Learned skills
   const normalTurn = fastRoute ? fastRoute.wrap(ownTurn) : ownTurn;
   const exploringTurn = async (req: { agent: string | undefined; prompt: string; session_id: string }): Promise<string> => {
     // "use source code <folder>" is Kheira's, in code, after ONE approval card; the agent's turn never starts for it
@@ -690,7 +690,7 @@ export function createMinionChat(deps: {
       ...(ex.now ? { now: ex.now } : {}),
       ...(ex.setTimer ? { setTimer: ex.setTimer } : {}),
     });
-    const said = await ask({ text, session_id: sessionId, agent, ...(addonPane ? { addonPane } : {}) });
+    const said = await ask({ text, session_id: sessionId, agent, asked_here: true, ...(addonPane ? { addonPane } : {}) }); // K2: typed on this machine
     return said ?? "I could not tell what to explore.";
   };
   const askInner = async (text: string, key: string, ownerLine: () => void): Promise<string> => {

@@ -183,7 +183,7 @@ let agentLearnHandler: ((c: AgentLearnCall) => Promise<unknown>) | null = null;
 let exploreSession: ExploreSessionPort | null = null;
 
 /**
- * The exploring session as Agent Chat starts it. KHEIRA starts it (one approval card, guard on) before the
+ * The exploring session as Agent Chat starts it. KHEIRA starts it (guard on; no card when typed here, else one, K2) before the
  * agent's turn runs, ends it when the time is up or the agent stops, and saves what was recorded as a Learned skill named after
  * the app. Null when this node has no learn wiring.
  */

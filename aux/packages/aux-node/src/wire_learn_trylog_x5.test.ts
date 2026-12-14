@@ -122,7 +122,7 @@ test("v1.1.2 X5: createLearnWiring logs 3 'explore try' records during sweep wit
   });
 
   const port = nodeExploreSession()!;
-  const st = await port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+  const st = await port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
 
   await port.sweep!(st.session_id, limitMs);
 

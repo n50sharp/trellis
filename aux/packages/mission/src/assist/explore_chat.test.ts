@@ -1089,3 +1089,20 @@ test("R116: with no viaTool nothing about tools appears", () => {
     assert.ok(!/ask you first/.test(msg));
   }
 });
+
+test("K2: asked_here reaches session.start only when the chat gives it, and a denied start says nothing was recorded", async () => {
+  const seen: Array<boolean | undefined> = [];
+  const session: ExploreSessionPort = {
+    ...fakeD78Session().session,
+    start: async (p) => {
+      seen.push(p.asked_here);
+      assert.equal("asked_here" in p, p.asked_here === true, "absent when not typed here");
+      throw Object.assign(new Error("denied"), { code: "E_DENIED" });
+    },
+  };
+  const chat = createExploreChat({ session, turn: async () => assert.fail("no turn after a denied start") });
+  const denied = /^You did not approve exploring .+, so I did not start, and nothing was recorded\.$/;
+  assert.match((await chat(D78_INPUT))!, denied);
+  assert.match((await chat({ ...D78_INPUT, asked_here: true }))!, denied);
+  assert.deepEqual(seen, [undefined, true]);
+});

@@ -45,7 +45,7 @@ export interface ExplorePortDeps {
   exploreFiles: ExploreSkillPort;
   /** the chat's seed-list answer */
   seedAnswer: (ask: string) => string;
-  startWatch: (agent: string, paneId: string, hint: LearnHint, appNameIn: undefined, signal: AbortSignal | undefined, so: { kheira: boolean; agents: string[] }) => Promise<unknown>;
+  startWatch: (agent: string, paneId: string, hint: LearnHint, appNameIn: undefined, signal: AbortSignal | undefined, so: { kheira: boolean; agents: string[]; asked_here?: boolean }) => Promise<unknown>;
   endWatch: (w: AgentWatch, eo: { skill?: string; save: boolean; reason: "kheira" }) => Promise<Record<string, unknown>>;
   refreshAppName: (w: AgentWatch) => void;
   uniqueName: (origin: string, base: string) => Promise<string>;
@@ -125,7 +125,7 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
       const title = (opened?.pane?.title ?? row?.title ?? "").trim();
       return { pane_id: paneId, app: row?.app ?? v.value.origin, title: title || v.value.host, url: row?.url ?? v.value.url, owner_opened: true, in_canvas: false };
     },
-    async start({ pane_id, minutes, agent, from_scratch }): Promise<ExploreStarted> {
+    async start({ pane_id, minutes, agent, from_scratch, asked_here }): Promise<ExploreStarted> {
       // An add-on tab is an add-on tab even when the pane list also holds a row for it
       const tab = ext?.list().find((t) => t.pane_id === pane_id);
       const ctlRow = ctl.list().find((p) => p.pane_id === pane_id);
@@ -136,7 +136,7 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
       }
       const who = agent?.trim() || ctlRow?.agent_id || "overlord";
       // the skill is named after the app's real name (the name given at Open app, else the page title, else the host), resolved by startWatch
-      const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, { kheira: true, agents: [...(agent ? [agent] : []), ...(ctlRow?.agent_id ? [ctlRow.agent_id] : [])] })) as { watch: { id: string; ends_at: string } };
+      const r = (await startWatch(who, pane_id, { explore: true, minutes }, undefined, { kheira: true, agents: [...(agent ? [agent] : []), ...(ctlRow?.agent_id ? [ctlRow.agent_id] : [])], ...(asked_here ? { asked_here } : {}) })) as { watch: { id: string; ends_at: string } };
       const w = bySession(r.watch.id);
       // The copy of what the site has saved was taken by startWatchOnce, before anything was pressed (and is tried again before the first
       // act, the load of the start view below, when the pane was not on the app yet). An add-on tab cannot be read (the sweep says so).

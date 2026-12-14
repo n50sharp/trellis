@@ -112,7 +112,7 @@ function setup() {
   const w = createLearnWiring({ controller: pane.ctl, downloadWaitMs: 5, stateDir, append: async () => {}, settleMs: 0, approvals, mode: () => "advisor", machine: () => "testbox", closePollMs: 20, logger })!;
   assert.ok(w);
   const port = nodeExploreSession()!;
-  const start = () => port.start({ pane_id: "p1", minutes: 8, agent: "coder" });
+  const start = () => port.start({ asked_here: true, pane_id: "p1", minutes: 8, agent: "coder" });
   const close = (): void => {
     w.close();
     fs.rmSync(stateDir, { recursive: true, force: true });

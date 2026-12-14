@@ -100,7 +100,7 @@ test("R114: 'show me the feature list' works through the model turn: the agent's
   try {
     // before any app was read: a plain answer, not an error
     assert.match(await chat("show me the feature list", reg, ws), /have not read any app/i);
-    const st = await t.port.start({ pane_id: "p1", minutes: 15, agent: "missioner" });
+    const st = await t.port.start({ asked_here: true, pane_id: "p1", minutes: 15, agent: "missioner" });
     await t.port.finish(st.session_id);
     const said = await chat("show me the feature list", reg, ws);
     assert.match(said, /Zoom to/);

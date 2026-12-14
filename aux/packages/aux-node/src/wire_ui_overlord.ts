@@ -164,7 +164,7 @@ export function overlordExploreChat(o: {
     ...(o.skillText ? { skillText: o.skillText } : {}),
     ...(o.extra ?? {}),
   } as Parameters<typeof createExploreChat>[0]);
-  return (i) => chat({ ...i, agent: OVERLORD_EXPLORE_AGENT });
+  return (i) => chat({ ...i, agent: OVERLORD_EXPLORE_AGENT, asked_here: true }); // K2: the owner typed it in this machine's chat
 }
 
 export interface UiOverlordDeps {
