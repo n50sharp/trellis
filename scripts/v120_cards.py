@@ -1121,7 +1121,7 @@ CARDS += [
  TNC(key="k7", who="t3-agy", pts=2, wave=15, after=["k6"],
   title="v1.2.0 K7 apps open in the owner's real browser by default; 'in the canvas' / 'in Kheira' opens the canvas one",
   owns=[MI + "openapp/auto.ts", MI + "openapp/auto.test.ts", MI + "openapp/service.ts", MI + "openapp/service.test.ts", MI + "openapp/minion.ts", MI + "openapp/minion.test.ts",
-        AN + "minion_pages.ts", AN + "wire_open_app*.test.ts", MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MI + "assist/prompts.ts", MI + "assist/prompts.test.ts", LEARN],
+        AN + "minion_pages.ts", AN + "wire_open_app*.test.ts", MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MI + "assist/prompts.ts", MI + "assist/prompts.test.ts", ST + "open-app.mjs", ST + "open-app.test.mjs", ST + "operate-panes.mjs", ST + "operate-panes.test.mjs", MI + "ui/open_app_dialog.static.test.ts", LEARN],
   accept=ACC("mission", "aux-node"),
   steps=["Why: item K7 (owner decision, Cheng 14 Dec): with the R198 page there is no panel to choose where an app opens, so the default must be the owner's real browser (the Edge add-on), "
          "not Kheira's own browser in the canvas. Today two defaults disagree: the agent's pane_open already opens in the real browser when the add-on is paired and the call says nothing "
@@ -1445,7 +1445,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
