@@ -1160,6 +1160,17 @@ CARDS += [
          TESTS1ST],
   test="plan tests: a machine named in the text that is offline stops the plan with a plain offline message; online still moves the steps",
   out="when the owner names a machine in a mission and it is offline, Kheira says so and does not quietly run the work on the overlord."),
+ TNC(key="k11", who="t3-claude", pts=2, wave=18, after=["k10"],
+  title="v1.2.0 K11 the minion page lists the pane a mission opened on this machine (owner report)",
+  owns=[AN + "minion_pages.ts", AN + "minion_pages.test.ts", AN + "panes.ts", AN + "panes.test.ts", ST + "minion-operate.mjs", ST + "minion-operate.test.mjs", MI + "ui/*.static.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: item K11 (owner report, Cheng 14 Dec, mission test1 running on effibit01): 'in the Kheira minion page I cannot see the pane, the pull-down only has Terminal and Assigned task', while the overlord canvas shows it. Cause (RUN against the live machine, not guessed): effibit01 /mission/api/minion/panes lists the pane the mission opened (p-01M9TCGS..., opened_by 'mission', agent holds the lease) but the row has NO mission_id and no session_id (MinionPaneRow in aux-node/src/minion_pages.ts has neither field). "
+         "static/minion-operate.mjs visiblePanes() filters by paneMissionId(p): with a mission selected on the page it keeps only panes whose mission id equals the selected mission, and a row with no id never matches, so the pane never appears under its own mission; only the machine view (panes with no mission id) could show it.",
+         "Give the pane row the mission it belongs to: when a mission task opens or uses the pane, minion_pages list() returns mission_id (from the session id 'mission:<id>' the pane already carries, panes.ts) so the page's existing paneMissionId() matches. Keep the machine view showing panes with no mission, and a mission view showing that mission's panes (the agent's pane first). Do not change who may touch the pane.",
+         "Tests first, each failing before: a pane opened by a mission task is listed with that mission_id; minion-operate with that mission selected lists it in the pull-down; with the machine selected it is not listed twice; an owner-opened pane still lists under the machine. " + TR("trail grep 'paneMissionId' aux/packages", "trail callers MinionPaneRow"),
+         TESTS1ST],
+  test="minion page: a pane a mission opened shows in the pull-down when that mission is selected",
+  out="on the minion page, the pane a mission opened on that machine appears in the pull-down under that mission."),
  TNC(key="k8", who="t3-claude", pts=2, wave=13, after=["m8b"],
   title="v1.2.0 K8 Take over on a tab of the owner's own browser: pause the agent and say so, not E_NOT_FOUND",
   owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", MI + "browserext/service.ts", MI + "browserext/service.test.ts", MI + "browserext/holds.ts", MI + "browserext/holds.test.ts",
@@ -1470,7 +1481,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
