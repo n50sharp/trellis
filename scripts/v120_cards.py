@@ -1203,6 +1203,16 @@ CARDS += [
          TESTS1ST],
   test="stop banner: Resume, Cancel mission and Lift stop only all work; archiving the mission clears the banner's mission",
   out="after Stop the owner can cancel the mission or only lift the stop, and archiving never leaves a dead Resume."),
+ TNC(key="k15", who="t3-claude", pts=3, wave=20, after=["k14"],
+  title="v1.2.0 K15 the owner can open the learned skills list to review it, without starting a recording (owner report)",
+  owns=[MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MI + "assist/prompts.ts", ST + "learn.mjs", ST + "learn.test.mjs", ST + "chat-cards.mjs", ST + "chat-cards.test.mjs", ST + "operate.mjs", ST + "operate.html", ST + "operate.test.mjs", ST + "minion-operate.mjs", ST + "minion-operate.html", ST + "minion-operate.test.mjs", MI + "ui/*.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K15 (owner report, Cheng 14 Dec): 'Where is my learned skills page for me to review?' Checked live (14 Dec): Ryzen and effibit01 each hold 53 learned skills (GET /mission/api/learn/skills, all God's Eye View), and static/learn.mjs has the 'Learned skills' list (listHead h3 at line 187). But since R198 the Watch/Learn button is hidden (operate.html 'their buttons are hidden, their panels open here when the chat asks') and the only chat words that open it are 'start learning' / 'start watching', which START A RECORDING. There is no way to open the list just to review.",
+         "Add a way to open the learned skills list for review, in the chat words the page already uses: 'show my skills', 'show learned skills', 'open skills', 'list skills' (natural wording, like K9's pattern: in/of, optional 'my'/'learned', also 'review skills') open the Watch/Learn panel on the skills list WITHOUT starting a watch, on the overlord page and on the minion page; say in the reply how many skills and which apps. Add the same words to the chat help hints (K6's CHAT_HINTS) so it can be found. Each skill row keeps what learn.mjs already shows and does (open, review, delete as today); do not add new skill actions.",
+         "Tests first, each failing before: each wording -> a page action that opens the list and does not call learn_start; the panel shows the skill rows from the API; 'start learning' still starts a watch; the hints list the new words and every hint is accepted by the parsers (the existing no-dead-hint test). " + TR("trail grep 'learn_start' aux/packages", "trail callers mountLearn"),
+         TESTS1ST],
+  test="chat: 'show my skills' opens the learned skills list on both pages without starting a recording",
+  out="the owner can say 'show my skills' and sees the list of learned skills to review."),
  TNC(key="k8", who="t3-claude", pts=2, wave=13, after=["m8b"],
   title="v1.2.0 K8 Take over on a tab of the owner's own browser: pause the agent and say so, not E_NOT_FOUND",
   owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", MI + "browserext/service.ts", MI + "browserext/service.test.ts", MI + "browserext/holds.ts", MI + "browserext/holds.test.ts",
@@ -1513,7 +1523,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -1602,7 +1612,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 20), k
+        assert c["wave"] in range(1, 22), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
