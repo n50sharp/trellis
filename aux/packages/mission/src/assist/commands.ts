@@ -121,16 +121,30 @@ export class PendingSteers {
 export async function runChatCommand(
   cmd: { name: ChatCommandName; arg: string },
   ports: ChatControlPorts,
-  o: { by?: string; pending?: PendingSteers } = {},
+  o: { by?: string; pending?: PendingSteers; missionId?: string; stopMission?: () => Promise<string | null> } = {},
 ): Promise<ChatCommandResult> {
   const by = o.by?.trim() || "owner";
   if (cmd.name === "stop") {
     ports.closeApprovals?.();
     const was = ports.running();
     const ended = (await ports.cancel?.().catch(() => false)) === true;
+    if (o.missionId && o.stopMission) {
+      try {
+        const stoppedId = await o.stopMission();
+        if (stoppedId) {
+          return { kind: "stop", say: `Stopped. The mission ${o.missionId} is stopped; nothing more will run.`, stopped: true };
+        }
+        return ended || was
+          ? { kind: "stop", say: `Stopped. The running turn is ended and its open approvals are closed. The mission ${o.missionId} was not running.`, stopped: true }
+          : { kind: "stop", say: `Nothing is running right now. Any open approvals are closed. The mission ${o.missionId} was not running.`, stopped: false };
+      } catch (e) {
+        const msg = (e as Error)?.message || "I could not stop the mission.";
+        return { kind: "stop", say: `Stopped the chat turn, but could not stop the mission ${o.missionId}: ${msg}`, stopped: ended || was };
+      }
+    }
     return ended || was
-      ? { kind: "stop", say: "Stopped. The running turn is ended and its open approvals are closed.", stopped: true }
-      : { kind: "stop", say: "Nothing is running right now. Any open approvals are closed.", stopped: false };
+      ? { kind: "stop", say: "Stopped. The running turn is ended and its open approvals are closed. No mission was stopped; use the Stop button on a mission to stop it.", stopped: true }
+      : { kind: "stop", say: "Nothing is running right now. Any open approvals are closed. No mission was stopped; use the Stop button on a mission to stop it.", stopped: false };
   }
   if (cmd.name === "steer") {
     if (!cmd.arg) return { kind: "usage", say: usageLine("steer") };

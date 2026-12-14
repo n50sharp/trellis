@@ -325,8 +325,9 @@ export async function handleAssist(a: unknown, b: unknown, c: unknown): Promise<
         screen,
         command,
         text: typeof b.text === "string" ? b.text : "",
-        ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : mission ? { mission_id: mission.id } : {}),
+        ...(typeof b.mission_id === "string" ? { mission_id: b.mission_id } : {}),
         ...(typeof b.session_id === "string" && b.session_id.trim() ? { session_id: b.session_id.trim() } : {}),
+        ...(typeof b.to === "string" && b.to.trim() ? { to: b.to.trim() } : {}),
         by: by.replace(/^human:/, ""),
       });
       sendJson(res, 200, out);

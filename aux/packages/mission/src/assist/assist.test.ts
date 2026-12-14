@@ -1779,3 +1779,78 @@ test("R200 F4: ask marks the session warmed so a later history poll does not war
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(warmed, []);
 });
+
+test("K13: /stop typed in a mission's chat stops that mission's run; elsewhere it stops only the chat's turn and says so", async (t) => {
+  const stoppedMissions: Array<[string, string]> = [];
+  const assist = createAssist({
+    stateDir: tmpDir(t, "assist-k13-"),
+    stopMission: async (mission_id: string, by: string) => {
+      stoppedMissions.push([mission_id, by]);
+      return `I stopped the mission ${mission_id}.`;
+    },
+    runTurn: async () => '{"say":"OK","patch":null}',
+  });
+
+  // 1. /stop in a mission's chat stops that mission's run and says so
+  const rMission = await assist.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", by: "ngomch" });
+  assert.deepEqual(stoppedMissions, [["test1", "ngomch"]]);
+  assert.match(rMission.say, /Stopped\. The mission test1 is stopped; nothing more will run\./);
+
+  // 2. /stop in the Overlord chat leaves running missions alone and says so, naming the Stop button
+  const rOverlord = await assist.command!({ screen: "operate", command: "stop", text: "", by: "ngomch" });
+  assert.equal(stoppedMissions.length, 1);
+  assert.match(rOverlord.say, /No mission was stopped/);
+  assert.match(rOverlord.say, /Stop button/);
+
+  // 3. /stop in Overlord or machine chat on Operate (where mission_id is also sent) does not stop the mission
+  const rToOverlord = await assist.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", to: "overlord", by: "ngomch" });
+  assert.equal(stoppedMissions.length, 1);
+  assert.match(rToOverlord.say, /No mission was stopped/);
+
+  const rToMachine = await assist.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", to: "n-local", by: "ngomch" });
+  assert.equal(stoppedMissions.length, 1);
+  assert.match(rToMachine.say, /No mission was stopped/);
+
+  // 4. /stop in a mission's chat when the mission is not running (stopMission returns null) says it was not running
+  const assistIdle = createAssist({
+    stateDir: tmpDir(t, "assist-k13-idle-"),
+    stopMission: async () => null,
+    runTurn: async () => '{"say":"OK","patch":null}',
+  });
+  const rIdle = await assistIdle.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", by: "ngomch" });
+  assert.equal(rIdle.stopped, false);
+  assert.match(rIdle.say, /The mission test1 was not running/);
+});
+
+test("K13: stop in a busy implicit-mission chat stops only the chat turn, not the mission", async (t) => {
+  const stoppedMissions: string[] = [];
+  let releaseTurn!: () => void;
+  const turnGate = new Promise<void>((resolve) => {
+    releaseTurn = resolve;
+  });
+  let turnStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    turnStarted = resolve;
+  });
+  const assist = createAssist({
+    stateDir: tmpDir(t, "assist-k13-busy-implicit-"),
+    stopMission: async (mission_id: string) => {
+      stoppedMissions.push(mission_id);
+      return `I stopped the mission ${mission_id}.`;
+    },
+    runTurn: async () => {
+      turnStarted();
+      await turnGate;
+      return '{"say":"OK","patch":null}';
+    },
+  });
+
+  const first = assist.ask({ screen: "team", mission_id: "test1", mission_implicit: true, text: "hello", by: "ngomch" });
+  await started;
+  const stopAns = await assist.ask({ screen: "team", mission_id: "test1", mission_implicit: true, text: "stop", by: "ngomch" });
+  releaseTurn();
+  await first;
+
+  assert.deepEqual(stoppedMissions, []);
+  assert.match(stopAns.say, /No mission was stopped/);
+});

@@ -378,7 +378,7 @@ export interface Assist {
   /** A line from an agent into the chat history of `session_id` (a watch alert). */
   postAgent?(session_id: string, text: string): Promise<void>;
   /** /stop, /steer and /btw of Agent Chat. They never wait behind the running turn. */
-  command?(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string }): Promise<ChatCommandResult & { msg_id: string }>;
+  command?(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; to?: string; by?: string }): Promise<ChatCommandResult & { msg_id: string }>;
   newChat(screen: AssistScreen, missionId?: string): Promise<string>;
   newChatInfo?(screen: AssistScreen, missionId?: string): Promise<NewChatResult>;
   /** history() calls made inside `read` warm no agent session (a page reading the mission's other pages). */
@@ -1071,16 +1071,15 @@ export function createAssist(deps: AssistDeps): Assist {
     // and the running turn is stopped like /stop (one owner line with the owner's own words, one answer)
     async function stopWhileBusy(): Promise<AssistAnswer> {
       const dropped = chatQueue.dropChat(sid); // every agent of this chat, like /stop
-      const ended = (await endMissionOnStop()) ?? "";
       const r = await command({
         screen,
         command: "stop",
         text: "",
-        ...(input.mission_id ? { mission_id: input.mission_id } : {}),
+        ...(input.mission_id && !input.mission_implicit && !deps.work?.status(input.mission_id) ? { mission_id: input.mission_id } : {}),
         ...(input.session_id ? { session_id: input.session_id } : {}),
         ...(input.by ? { by: input.by } : {}),
         typed: text,
-        extra: `${ended ? ` ${ended}` : ""}${droppedLine(dropped)}`,
+        extra: `${droppedLine(dropped)}`,
       });
       return { msg_id: r.msg_id, say: r.say, patch: null };
     }
@@ -1660,7 +1659,7 @@ export function createAssist(deps: AssistDeps): Assist {
   };
 
   // `typed` is the owner's own words when a bare "stop" typed in the chat runs as /stop; `extra` goes after the answer.
-  async function command(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; by?: string; typed?: string; extra?: string }): Promise<ChatCommandResult & { msg_id: string }> {
+  async function command(input: { screen: AssistScreen; command: Exclude<ChatCommandName, "new">; text: string; mission_id?: string; session_id?: string; to?: string; by?: string; typed?: string; extra?: string }): Promise<ChatCommandResult & { msg_id: string }> {
     const { screen } = input;
     if (!["mission", "team", "operate", "browser"].includes(screen)) throw new AssistError("E_BAD_REQUEST", "screen must be mission, team, operate or browser");
     if (input.command !== "stop" && input.command !== "steer" && input.command !== "btw") throw new AssistError("E_BAD_REQUEST", "command must be stop, steer or btw");
@@ -1689,7 +1688,13 @@ export function createAssist(deps: AssistDeps): Assist {
         running: () => inflight.has(sid),
         transcript: async (): Promise<TranscriptLine[]> => (await load(sid)).filter((m) => !m.msg_id.startsWith("ap-")).map((m) => ({ role: m.role, text: m.text, ...(m.side ? { side: true } : {}) })),
       },
-      { ...(input.by ? { by: input.by } : {}), pending },
+      {
+        ...(input.by ? { by: input.by } : {}),
+        pending,
+        ...(input.mission_id && !input.to?.trim() && deps.stopMission
+          ? { missionId: input.mission_id, stopMission: () => deps.stopMission!(input.mission_id!, input.by || "human:owner") }
+          : {}),
+      },
     );
     const result = extra ? { ...result0, say: `${result0.say}${extra}` } : result0;
     const msg_id = `am_${randomUUID().slice(0, 8)}`;
