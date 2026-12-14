@@ -5,7 +5,7 @@
 // Failure bodies are {error:{code,message}}; an offline machine is 409.
 import fs from "node:fs";
 import { validateAppUrl, type AppUrl } from "./url.ts";
-import { browserAppLine, browserMode, type OpenedIn } from "./auto.ts";
+import { addOnPaired, browserAppLine, browserMode, tryRealTab, type OpenedIn } from "./auto.ts";
 import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
 import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 
@@ -87,7 +87,7 @@ export interface OpenAppDeps {
   /** Starts a desktop app on this overlord's own Windows desktop, in-process; absent when the overlord has no desktop path. */
   askLocalDesktop?: (requestId: string, msg: { open_app?: unknown }) => Promise<MinionAnswer>;
   /** Opens a web address in this overlord's own real browser via BrowserExtService.openTab. */
-  openLocalTab?: (url: string) => Promise<MinionAnswer>;
+  openLocalTab?: (url: string, opts?: { waitMs?: number }) => Promise<MinionAnswer>;
   /** true when this overlord's own browser add-on was paired (default: the node's browser extension wiring). */
   browserPaired?: () => boolean | Promise<boolean>;
   append: (events: Array<{ kind: string; payload: Record<string, unknown>; sensitivity?: string }>) => Promise<unknown>;
@@ -263,7 +263,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       const app = v.value;
       const apps = await mission(i.mission_id);
       const m = await online(i.node_id, false);
-      // On a minion a browser app always opens in the real browser (else Kheira cannot reach it); a plain address follows the box
+      // On a minion a browser app always opens in the real browser (else Kheira cannot reach it); a plain address follows the request
       const mode = fromLine && !m.overlord ? "real" : browserMode(i.real_browser);
       const allowedByMission = hostsOf(apps).has(app.key);
       const allowedByPermit = d.permits.has(i.mission_id, m.node_id, app.key);
@@ -272,13 +272,13 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
       if (!proto && !fromLine && !allowedByMission && !allowedByPermit && !ticked) {
         throw new OpenAppError("E_APPROVAL_REQUIRED", 403, `${app.host} is not allowed on ${m.name} for this mission yet; tick the allow box to open it`);
       }
-      const openReal = async (): Promise<MinionAnswer> => {
+      const openReal = async (opts?: { waitMs: number }): Promise<MinionAnswer> => {
         try {
-          if (d.openLocalTab) return await d.openLocalTab(app.url);
+          if (d.openLocalTab) return await d.openLocalTab(app.url, opts);
           const mod = await import("../../../aux-node/src/browser_ext.ts");
           const ext = mod.nodeBrowserExt();
           if (!ext) throw new OpenAppError("E_UNAVAILABLE", 503, "this machine has no browser extension service");
-          const p = await ext.openTab(app.url);
+          const p = await ext.openTab(app.url, opts);
           return { pane_id: p.pane_id, url: p.url, title: p.title, source: p.source, opened_by: p.opened_by };
         } catch (err) {
           if (err instanceof OpenAppError) throw err;
@@ -286,29 +286,23 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
           throw new OpenAppError(code, code === "E_BAD_REQUEST" ? 400 : 502, err instanceof Error ? err.message : String(err));
         }
       };
-      const hasExt = async (): Promise<boolean> => {
-        try {
-          if (d.browserPaired) return true;
-          const mod = await import("../../../aux-node/src/browser_ext.ts");
-          return mod.nodeBrowserExt() !== null;
-        } catch {
-          return false;
-        }
-      };
       let answer: MinionAnswer;
       let openedIn: OpenedIn | undefined = "trellis_browser";
       let note: string | undefined;
       if (m.overlord) {
-        if (mode === "real") {
-          answer = await openReal();
+        let real: MinionAnswer | undefined;
+        if (mode === "real") real = await openReal();
+        else if (mode === "auto") ({ opened: real, note } = await tryRealTab({ paired: await addOnPaired(d.browserPaired), machine: m.name, open: openReal }));
+        if (real) {
+          answer = real;
           openedIn = "real_browser";
         } else {
-          if (!(await hasExt())) openedIn = undefined; // no extension service here: answer as before
+          if ((await addOnPaired(d.browserPaired)) === null) openedIn = undefined; // no extension service here: nothing to say
           answer = await sendTrellis(m);
         }
       } else {
         try {
-          answer = await send(m, { open_app: { ...missionField(i.mission_id), url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), real_browser: mode === "real" } });
+          answer = await send(m, { open_app: { ...missionField(i.mission_id), url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), ...(mode === "auto" ? {} : { real_browser: mode === "real" }) } }); // auto: the minion decides
         } catch (err) {
           throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
         }
@@ -341,7 +335,7 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
           throw new OpenAppError("E_PANE_UNAVAILABLE", 409, `${machine.name} (the main machine) has no browser pane configured; enable [pane] in its core config (enabled = true, browser = <path>) and restart it`);
         }
         try {
-          // real_browser false is explicit: the main machine's local handler reads a missing field as auto and would try the add-on again
+          // real_browser false is explicit: the handler reads a missing field as auto and would try the add-on again
           return await send(machine, { open_app: { ...missionField(i.mission_id), url: app.url, by: i.by, ...(i.canvas === "main" || i.canvas === "second" ? { canvas: i.canvas } : {}), real_browser: false } });
         } catch (err) {
           throw new OpenAppError("E_UNAVAILABLE", 504, `${machine.name} did not answer: ${(err as Error).message}`);

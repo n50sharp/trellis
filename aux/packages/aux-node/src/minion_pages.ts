@@ -15,7 +15,7 @@ import { CURRENT_EXT_VERSION, type ExtPaneView } from "../../mission/src/browser
 import { agentPaneHere } from "./pane_canvas.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
-import { browserAppLine, browserMode } from "../../mission/src/openapp/auto.ts";
+import { addOnPaired, browserAppLine, browserMode, tryRealTab } from "../../mission/src/openapp/auto.ts";
 import { openBrowserApp, type AttachApp } from "../../mission/src/openapp/browser_app.ts";
 import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "../../mission/src/web/version.ts";
@@ -334,8 +334,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   };
 
   /** Pane list, Open app / Close app, and the canvas (page, frames, lease, input) of this machine's own panes. */
-  const openRealTab = async (targetUrl: string, body: Record<string, unknown>, res: http.ServerResponse): Promise<void> => {
-    const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
+  const openRealTab = async (targetUrl: string, wait?: { waitMs: number }) => {
     const opener = opts.openTab ?? (await import("./browser_ext.ts").then((m) => {
       const ext = m.nodeBrowserExt();
       return ext ? (u: string, o?: { waitMs?: number }) => ext.openTab(u, o) : null;
@@ -343,7 +342,10 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     if (!opener) {
       throw Object.assign(new Error("this machine has no browser extension service"), { code: "E_UNAVAILABLE" });
     }
-    const out = await opener(targetUrl);
+    return opener(targetUrl, wait);
+  };
+  const sendRealTab = async (out: Awaited<ReturnType<typeof openRealTab>>, body: Record<string, unknown>, res: http.ServerResponse): Promise<void> => {
+    const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
     const title = typeof out.title === "string" && out.title.trim() ? out.title.trim() : typeof body.title === "string" && body.title.trim() ? body.title.trim() : out.url;
     sendJson(res, 200, {
       pane_id: out.pane_id,
@@ -356,7 +358,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     });
   };
 
-  /** open-app handler (real_browser: true -> real browser, false or absent -> Trellis's own browser). */
+  /** open-app handler (real_browser: true -> real browser, false -> Kheira's own, absent -> real when the add-on is paired and answers). */
   const handleMinionOpenApp = async (body: Record<string, unknown>, res: http.ServerResponse, host?: MinionPaneHost): Promise<boolean> => {
     const nodeId = (await opts.nodeId?.().catch(() => "")) || "local";
     const appLine = body.desktop_app !== undefined && body.desktop_app !== null ? browserAppLine(body.desktop_app) : null;
@@ -393,19 +395,31 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       return true;
     }
     const rawUrl = lineUrl ?? body.url;
-    // A browser line with an address is a browser app: always the real browser (else Kheira cannot reach it); a plain address follows the box
+    // A browser line with an address is a browser app: always the real browser (else Kheira cannot reach it); a plain address follows the request
     const mode = lineUrl !== null ? "real" : browserMode(body.real_browser);
     let targetUrl = String(rawUrl ?? "");
-    if (lineUrl !== null || mode === "real") {
+    if (mode !== "own") {
       const v = validateAppUrl(rawUrl);
       if (!v.ok) throw Object.assign(new Error(v.message), { code: "E_BAD_REQUEST" });
       targetUrl = v.value.url;
     }
     if (mode === "real") {
-      await openRealTab(targetUrl, body, res);
+      await sendRealTab(await openRealTab(targetUrl), body, res);
       return true;
     }
-    if (!host) return false;
+    let note: string | undefined;
+    if (mode === "auto") {
+      const auto = await tryRealTab({ paired: await addOnPaired(opts.isPaired), machine: (opts.machineName ?? os.hostname)(), open: (o) => openRealTab(targetUrl, o), totalMs: opts.autoTotalMs });
+      if (auto.opened) {
+        await sendRealTab(auto.opened, body, res);
+        return true;
+      }
+      note = auto.note;
+    }
+    if (!host) {
+      if (note) throw Object.assign(new Error(note), { code: "E_UNAVAILABLE" });
+      return false;
+    }
     const out = await host.open({ url: targetUrl, ...(typeof body.title === "string" ? { title: body.title } : {}) });
     log.info("pane opened", { pane_id: out.pane_id, source: "kheira", opened_by: "owner", origin: safeOrigin(out.url ?? targetUrl) });
     sendJson(res, 200, {
@@ -414,6 +428,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       source: "owner_open_app",
       opened_by: "owner",
       opened_in: "trellis_browser",
+      ...(note ? { note } : {}),
     });
     return true;
   };

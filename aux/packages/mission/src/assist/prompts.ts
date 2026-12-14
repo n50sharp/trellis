@@ -48,6 +48,7 @@ export function assistPrompt(screen: AssistScreen, text: string, form: unknown, 
     "You are the overlord assistant.",
     ...(extras?.rulesInSystem ? [] : [PLAIN_REPLY, PANE_HELP]),
     SYSTEM[screen],
+    ...(screen === "operate" || screen === "browser" ? ['A page you open with pane_open goes to the owner\'s own browser. Only when the owner says "in the canvas" or "in Kheira", pass real_browser false and canvas main.'] : []),
     "",
     `Current form values: ${JSON.stringify(form ?? {})}`,
   ];

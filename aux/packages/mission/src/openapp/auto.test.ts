@@ -2,11 +2,41 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { browserLineUrl, browserMode, noAnswerNote, notSetUpNote } from "./auto.ts";
+import * as auto from "./auto.ts";
 
-test("R103: real_browser true -> real, false or absent -> own (Kheira's own browser)", () => {
+test("K7: real_browser true -> real, false -> own, absent or anything else -> auto", () => {
   assert.equal(browserMode(true), "real");
   assert.equal(browserMode(false), "own");
-  for (const v of [undefined, null, "yes", 1, 0]) assert.equal(browserMode(v), "own");
+  for (const v of [undefined, null, "yes", 1, 0]) assert.equal(browserMode(v), "auto");
+});
+
+test("K7: addOnPaired says what the add-on says; null means this machine has no browser extension service", async () => {
+  assert.equal(await auto.addOnPaired(() => true), true);
+  assert.equal(await auto.addOnPaired(() => false), false);
+  assert.equal(await auto.addOnPaired(() => null), null);
+  assert.equal(await auto.addOnPaired(), null, "no node wiring in this process");
+});
+
+test("K7: tryRealTab: not paired -> the not-set-up note; no service -> nothing; neither one tries to open", async () => {
+  let calls = 0;
+  const open = async () => { calls++; return "tab"; };
+  assert.deepEqual(await auto.tryRealTab({ paired: false, machine: "ryzen", open }), { note: notSetUpNote("ryzen") });
+  assert.deepEqual(await auto.tryRealTab({ paired: null, machine: "ryzen", open }), {});
+  assert.equal(calls, 0);
+});
+
+test("K7: tryRealTab: paired -> opens with the short wait; a failure or a silence is the no-answer note; a bad request is thrown", async () => {
+  const waits: number[] = [];
+  const ok = await auto.tryRealTab({ paired: true, machine: "ryzen", open: async (o: { waitMs: number }) => { waits.push(o.waitMs); return "tab"; } });
+  assert.deepEqual(ok, { opened: "tab" });
+  assert.deepEqual(waits, [auto.AUTO_OPEN_TAB_WAIT_MS]);
+  const failed = await auto.tryRealTab({ paired: true, machine: "ryzen", open: async () => { throw Object.assign(new Error("did not connect"), { code: "E_UNAVAILABLE" }); } });
+  assert.deepEqual(failed, { note: noAnswerNote("ryzen") });
+  const hold = setTimeout(() => {}, 2000);
+  const silent = await auto.tryRealTab({ paired: true, machine: "ryzen", totalMs: 30, open: () => new Promise<string>(() => {}) });
+  clearTimeout(hold);
+  assert.deepEqual(silent, { note: noAnswerNote("ryzen") });
+  await assert.rejects(auto.tryRealTab({ paired: true, machine: "ryzen", open: async () => { throw Object.assign(new Error("bad address"), { code: "E_BAD_REQUEST" }); } }), /bad address/);
 });
 
 test("the two notes are plain words that name the machine", () => {

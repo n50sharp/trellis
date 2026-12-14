@@ -624,7 +624,7 @@ test("Open app...: the new pane shows in that canvas at once, is in the picker, 
   await tick();
   await tick();
   const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/open-app"));
-  assert.deepEqual(post.body, { node_id: "n1", url: "http://wiki.lan:3000/", canvas: "main", allow: true, real_browser: false });
+  assert.deepEqual(post.body, { node_id: "n1", url: "http://wiki.lan:3000/", canvas: "main", allow: true });
   assert.equal(doc.getElementById("canvas-frame-main").src, embedCanvasHref("n1\0p-new"), "shown in the canvas at once");
   {
     const values = doc.getElementById("pane-picker-main").querySelectorAll("option").map((o) => o.value);

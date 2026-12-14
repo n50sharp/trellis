@@ -301,14 +301,16 @@ function autoRig(o: { paired?: boolean; tab?: "ok" | "fail"; minionAnswer?: Mini
   const desktop: any[] = [];
   const asked: Array<{ node: string; msg: any }> = [];
   const events: any[] = [];
+  const tabOpts: Array<{ waitMs?: number } | undefined> = [];
   const openApp = createOpenApp({
     machine: async (id) => (id === "m1.test" ? { node_id: id, name: "build-box", online: true } : id === "ov.test" ? { node_id: id, name: "main-box", online: true, overlord: true } : null),
     ask: async (node, _rid, msg) => { asked.push({ node, msg }); return o.minionAnswer ?? { pane_id: "p-min" } as MinionAnswer; },
     ...(o.local === false ? {} : { askLocal: async (_rid: string, msg: any) => { local.push(msg); return { pane_id: "p-local" }; } }),
     askLocalDesktop: async (_rid: string, msg: any) => { desktop.push(msg); return { pane_id: "desktop:1", window: { title: "Untitled - Notepad", process: "notepad", pid: 4 }, desktop_app: "notepad", app: "Notepad" }; },
     browserPaired: () => o.paired === true,
-    openLocalTab: async (url) => {
+    openLocalTab: async (url: string, opts?: { waitMs?: number }) => {
       tabs.push(url);
+      tabOpts.push(opts);
       if (o.tab === "fail") throw Object.assign(new Error("The Kheira browser add-on did not connect"), { code: "E_UNAVAILABLE" });
       return { pane_id: "x-1-s1", url, title: "Real tab", source: "browser_ext", opened_by: "alice" };
     },
@@ -317,30 +319,53 @@ function autoRig(o: { paired?: boolean; tab?: "ok" | "fail"; minionAnswer?: Mini
     missionApps: async (id) => (id === "mis1" ? ["https://example.com"] : null),
     now: () => new Date("2026-12-02T10:00:00Z"),
   });
-  return { openApp, tabs, local, desktop, asked, events };
+  return { openApp, tabs, tabOpts, local, desktop, asked, events };
 }
 const NOT_SET_UP = "The Kheira browser add-on is not set up on main-box, so this opened in Kheira's own browser.";
 
-test("R103: open({url}) with no real_browser and a paired add-on opens in Kheira's own browser (no note), event says trellis_browser", async () => {
+test("K7: open({url}) with no real_browser and a paired add-on opens in the real browser with the short wait, event says real_browser", async () => {
   const r = autoRig({ paired: true });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
-  assert.equal(r.tabs.length, 0, "the real browser is not touched by default");
-  assert.equal(r.local.length, 1);
-  assert.equal(out.opened_in, "trellis_browser");
-  assert.equal(out.source, "owner_open_app");
+  assert.deepEqual(r.tabs, ["https://example.com/"]);
+  assert.deepEqual(r.tabOpts, [{ waitMs: 15_000 }]);
+  assert.equal(r.local.length, 0);
+  assert.equal(out.opened_in, "real_browser");
+  assert.equal(out.source, "browser_ext");
   assert.equal(out.note, undefined);
-  assert.equal(r.events[0].payload.opened_in, "trellis_browser");
+  assert.equal(r.events[0].payload.opened_in, "real_browser");
 });
 
-test("R103: never paired + absent real_browser -> Kheira's own browser with no note", async () => {
+test("K7: never paired + absent real_browser -> Kheira's own browser, with the not-set-up note on the answer and the row", async () => {
   const r = autoRig({ paired: false });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
   assert.equal(r.tabs.length, 0);
   assert.equal(r.local.length, 1);
   assert.equal(r.local[0].open_app.real_browser, false);
   assert.equal(out.opened_in, "trellis_browser");
-  assert.equal(out.note, undefined);
+  assert.equal(out.note, NOT_SET_UP);
   assert.equal(r.events[0].payload.opened_in, "trellis_browser");
+  assert.ok(r.events[0].payload.note.includes(NOT_SET_UP), r.events[0].payload.note);
+});
+
+test("K7: paired but the add-on fails + absent real_browser -> Kheira's own browser with the no-answer note", async () => {
+  const r = autoRig({ paired: true, tab: "fail" });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
+  const note = "The Kheira browser add-on did not answer on main-box, so this opened in Kheira's own browser.";
+  assert.equal(r.tabs.length, 1);
+  assert.equal(r.local.length, 1);
+  assert.equal(r.local[0].open_app.real_browser, false);
+  assert.equal(out.opened_in, "trellis_browser");
+  assert.equal(out.pane_id, "p-local");
+  assert.equal(out.note, note);
+  assert.ok(r.events[0].payload.note.includes(note), r.events[0].payload.note);
+});
+
+test("K7: a desktop .exe on the main machine still starts as a program, paired or not", async () => {
+  const r = autoRig({ paired: true });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "C:\\Tools\\thing.exe", by: "alice" })) as any;
+  assert.equal(r.desktop.length, 1);
+  assert.equal(r.tabs.length, 0);
+  assert.equal(out.opened_in, undefined);
 });
 
 test("R103: real_browser true with a paired add-on opens in the real browser (openTab), no note, event says real_browser", async () => {
@@ -369,13 +394,16 @@ test("R101a: real_browser true still fails plainly when the add-on does not answ
   assert.equal(r.local.length, 0);
 });
 
-test("R103: an Edge --app=URL line defaults to Kheira's own browser (real_browser true opens the add-on way); notepad still starts as a desktop app", async () => {
+test("K7: an Edge --app=URL line with no real_browser goes to the real browser (false stays own); notepad still starts as a desktop app", async () => {
   const r = autoRig({ paired: true });
-  const ownEdge = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge.exe --profile-directory=Default --app=http://127.0.0.1:42003/", by: "alice" })) as any;
+  const ownEdge = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge.exe --profile-directory=Default --app=http://127.0.0.1:42003/", real_browser: false, by: "alice" })) as any;
   assert.equal(r.tabs.length, 0);
   assert.equal(r.desktop.length, 0, "the program is not started");
   assert.equal(ownEdge.opened_in, "trellis_browser");
   assert.equal(ownEdge.url, "http://127.0.0.1:42003/");
+  const auto = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge.exe --profile-directory=Default --app=http://127.0.0.1:42003/", by: "alice" })) as any;
+  assert.equal(auto.opened_in, "real_browser");
+  r.tabs.length = 0;
   const edge = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge.exe --profile-directory=Default --app=http://127.0.0.1:42003/", real_browser: true, by: "alice" })) as any;
   assert.deepEqual(r.tabs, ["http://127.0.0.1:42003/"]);
   assert.equal(r.desktop.length, 0, "the program is not started");
@@ -392,19 +420,19 @@ test("R103: an Edge --app=URL line defaults to Kheira's own browser (real_browse
   assert.equal(r.tabs.length, 1);
 });
 
-test("R103: an Edge line with real_browser absent and add-on never set up opens in Kheira's own browser with no note", async () => {
+test("K7: an Edge line with real_browser absent and add-on never set up opens in Kheira's own browser with the note", async () => {
   const r = autoRig({ paired: false });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", desktop_app: "msedge --app=http://127.0.0.1:42003/", by: "alice" })) as any;
   assert.equal(r.desktop.length, 0);
   assert.equal(r.local[0].open_app.url, "http://127.0.0.1:42003/");
   assert.equal(out.opened_in, "trellis_browser");
-  assert.equal(out.note, undefined);
+  assert.equal(out.note, NOT_SET_UP);
 });
 
-test("R103: on a minion the overlord sends real_browser false when absent or false, true when true, and passes opened_in on", async () => {
+test("K7: on a minion the overlord sends no real_browser when absent, false when false, true when true, and passes opened_in on", async () => {
   const r = autoRig({ minionAnswer: { pane_id: "p-min", url: "https://example.com/", title: "T", source: "owner_open_app", opened_in: "trellis_browser" } as MinionAnswer });
   const def = (await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", url: "https://example.com", by: "alice" })) as any;
-  assert.equal(r.asked[0]!.msg.open_app.real_browser, false);
+  assert.equal("real_browser" in r.asked[0]!.msg.open_app, false, "the minion decides");
   assert.equal(def.opened_in, "trellis_browser");
   assert.equal(r.events[0].payload.opened_in, "trellis_browser");
   await r.openApp.open({ mission_id: "mis1", node_id: "m1.test", url: "https://example.com", real_browser: false, by: "alice" });
@@ -485,15 +513,24 @@ test("R101a rework: real_browser false on the main machine stays in Kheira's own
   assert.equal(r.events[0].payload.opened_in, "trellis_browser");
 });
 
-test("R103: absent real_browser on the main machine stays in Kheira's own browser even with a paired add-on", async () => {
+test("K7: absent real_browser on the main machine with a paired add-on opens in the real browser", async () => {
   const r = realLocalRig({ paired: true });
   const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
+  assert.deepEqual(r.tabs, ["https://example.com/"]);
   assert.deepEqual(r.handlerTabs, []);
-  assert.deepEqual(r.tabs, []);
+  assert.deepEqual(r.panesOpened, []);
+  assert.equal(out.opened_in, "real_browser");
+  assert.equal(out.note, undefined);
+});
+
+test("K7: absent real_browser on the main machine with a failing add-on: the real local handler opens Kheira's own pane and the note stays", async () => {
+  const r = realLocalRig({ paired: true, tab: "fail" });
+  const out = (await r.openApp.open({ mission_id: "mis1", node_id: "ov.test", url: "https://example.com", by: "alice" })) as any;
+  assert.deepEqual(r.handlerTabs, [], "the local handler did not try the add-on again");
   assert.deepEqual(r.panesOpened, ["https://example.com/"]);
   assert.equal(out.opened_in, "trellis_browser");
-  assert.equal(out.pane_id, "p-own");
-  assert.equal(out.note, undefined);
+  assert.equal(out.note, "The Kheira browser add-on did not answer on main-box, so this opened in Kheira's own browser.");
+  assert.ok(r.events[0].payload.note.includes(out.note));
 });
 
 // ---- on a minion a browser app always opens in the real browser (so Kheira can reach it) ----

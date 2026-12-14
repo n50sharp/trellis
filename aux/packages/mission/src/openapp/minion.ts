@@ -4,7 +4,7 @@
 // payload {request_id, open_app_result}. Errors keep the controller's own message so a Windows defect reads plainly.
 import os from "node:os";
 import { validateAppUrl } from "./url.ts";
-import { browserAppLine, browserMode } from "./auto.ts";
+import { addOnPaired, browserAppLine, browserMode, tryRealTab } from "./auto.ts";
 import { openBrowserApp, type AttachApp } from "./browser_app.ts";
 
 export interface OpenAppPanes {
@@ -74,7 +74,7 @@ export interface OpenAppMinionDeps {
   /** Lets go of a pane attached to the wrong app window (default: the node's browser extension wiring). */
   releasePane?: (paneId: string) => Promise<unknown>;
   /** true when this machine's browser add-on was paired (default: the node's browser extension wiring). */
-  isPaired?: () => boolean;
+  isPaired?: () => boolean | null;
   /** Test hook, the cut-off for the whole auto attempt (default AUTO_OPEN_TAB_TOTAL_MS). */
   autoTotalMs?: number;
   /** This machine's name for the notes the owner reads (default: the host name). */
@@ -145,27 +145,36 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
           return void (await reply({ ...(await startDesktopApp(d.desktop?.(), open0.desktop_app)) }));
         }
         // real_browser true = the owner's real browser via BrowserExtService.openTab (needs no CDP pane controller, no
-        // fallback); false or absent = Trellis's own browser (no note).
-        // a browser line with an address (--app=URL or a bare address) is a browser app: always the real browser here
-        if (open0 && (browserMode(open0.real_browser) === "real" || lineUrl !== null)) {
+        // fallback); false = Kheira's own browser; nothing said = the real browser when the add-on is paired and answers.
+        // A browser line with an address (--app=URL or a bare address) is a browser app: always the real browser here
+        let note: string | undefined;
+        const mode = lineUrl !== null ? "real" : browserMode(open0?.real_browser);
+        if (open0 && mode !== "own") {
           const v = validateAppUrl(lineUrl ?? open0.url);
           if (!v.ok) return void (await fail("E_BAD_REQUEST", v.message));
-          const tabOpener = d.openTab ?? await import("../../../aux-node/src/browser_ext.ts").then((m) => {
-            const ext = m.nodeBrowserExt();
-            return ext ? (u: string, o?: { waitMs?: number }) => ext.openTab(u, o) : null;
-          }).catch(() => null);
-          if (!tabOpener) throw coded("E_UNAVAILABLE", "this machine has no browser extension service");
-          const opened = await tabOpener(v.value.url);
-          const fallbackTitle = typeof open0.title === "string" && open0.title.trim() ? open0.title.trim() : v.value.host;
-          const finalTitle = typeof opened.title === "string" && opened.title.trim() ? opened.title.trim() : fallbackTitle;
-          return void (await reply({
-            pane_id: opened.pane_id,
-            url: opened.url || v.value.url,
-            title: finalTitle,
-            source: opened.source || "browser_ext",
-            opened_in: "real_browser",
-            ...(typeof open0.by === "string" ? { opened_by: open0.by } : opened.opened_by ? { opened_by: opened.opened_by } : {}),
-          }));
+          const openTab = async (opts?: { waitMs: number }) => {
+            const tabOpener = d.openTab ?? await import("../../../aux-node/src/browser_ext.ts").then((m) => {
+              const ext = m.nodeBrowserExt();
+              return ext ? (u: string, o?: { waitMs?: number }) => ext.openTab(u, o) : null;
+            }).catch(() => null);
+            if (!tabOpener) throw coded("E_UNAVAILABLE", "this machine has no browser extension service");
+            return tabOpener(v.value.url, opts);
+          };
+          let opened: Awaited<ReturnType<typeof openTab>> | undefined;
+          if (mode === "real") opened = await openTab();
+          else ({ opened, note } = await tryRealTab({ paired: await addOnPaired(d.isPaired), machine: (d.machine ?? os.hostname)(), open: openTab, totalMs: d.autoTotalMs }));
+          if (opened) {
+            const fallbackTitle = typeof open0.title === "string" && open0.title.trim() ? open0.title.trim() : v.value.host;
+            const finalTitle = typeof opened.title === "string" && opened.title.trim() ? opened.title.trim() : fallbackTitle;
+            return void (await reply({
+              pane_id: opened.pane_id,
+              url: opened.url || v.value.url,
+              title: finalTitle,
+              source: opened.source || "browser_ext",
+              opened_in: "real_browser",
+              ...(typeof open0.by === "string" ? { opened_by: open0.by } : opened.opened_by ? { opened_by: opened.opened_by } : {}),
+            }));
+          }
         }
         const close0 = obj(p.close_app);
         if (close0 && isDesktopPaneId(close0.pane_id)) return void (await fail("E_NOT_SUPPORTED", DESKTOP_CLOSE_MESSAGE));
@@ -186,8 +195,8 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
           if (typeof open.mission_id === "string") stamp.mission_id = open.mission_id;
           if (typeof open.by === "string") stamp.opened_by = open.by;
           if (open.canvas === "main" || open.canvas === "second") stamp.in_canvas = open.canvas;
-          // This path is always Trellis's own browser (unticked box, or default), so say so explicitly
-          const hasExt = d.isPaired ? true : await import("../../../aux-node/src/browser_ext.ts").then((m) => m.nodeBrowserExt() !== null).catch(() => false);
+          // This path is always Kheira's own browser (asked for, or auto could not use the real one), so say so explicitly
+          const hasExt = (await addOnPaired(d.isPaired)) !== null;
           const opened = await panes.open({ agentId, url: v.value.url, stamp, trellisOnly: true });
           // opened_in says what really happened: a controller that still handed back an add-on tab (x-... / browser_ext) is the real browser
           const realTab = opened.pane.source === "browser_ext" || /^x-\d+-/.test(opened.pane.pane_id);
@@ -199,6 +208,7 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
             source: "owner_open_app",
             ...(!hasExt && !realTab ? {} : { opened_in: realTab ? "real_browser" : "trellis_browser" }),
             ...(stamp.opened_by ? { opened_by: stamp.opened_by } : {}),
+            ...(note ? { note } : {}),
           }));
         }
         const close = obj(p.close_app);

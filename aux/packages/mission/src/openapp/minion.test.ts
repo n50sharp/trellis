@@ -25,7 +25,7 @@ function rig(over: { panes?: any; agent?: string | undefined } = {}) {
 
 test("open_app opens a pane on the node's controller with title, url, source, opened_by stamp and answers terminal.out", async () => {
   const r = rig();
-  const msg = { request_id: "r1", open_app: { mission_id: "mis1", url: "http://wiki.lan:3000/x", by: "alice", title: "Team Wiki" } };
+  const msg = { request_id: "r1", open_app: { mission_id: "mis1", url: "http://wiki.lan:3000/x", by: "alice", title: "Team Wiki", real_browser: false } };
   assert.equal(r.m.handles(msg), true);
   assert.equal(r.m.handles({ request_id: "r", command: "ls" }), false);
   await r.m.handle(msg);
@@ -164,25 +164,63 @@ function autoMinion(o: { paired?: boolean; tab?: "ok" | "fail" }) {
   return { m, sent, tabs, opened };
 }
 
-test("R103: absent real_browser with a paired add-on opens in Kheira's own browser (no note), not the real browser", async () => {
+test("K7: absent real_browser with a paired add-on opens in the real browser, not in Kheira's own", async () => {
   const r = autoMinion({ paired: true });
   await r.m.handle({ request_id: "a1", open_app: { mission_id: "mis1", url: "https://example.com/", by: "alice" } });
-  assert.equal(r.tabs.length, 0);
-  assert.equal(r.opened.length, 1);
-  assert.equal(r.opened[0].url, "https://example.com/");
+  assert.deepEqual(r.tabs, ["https://example.com/"]);
+  assert.equal(r.opened.length, 0);
   assertSchema(r.sent[0]!.payload);
-  assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "p-9", url: "https://example.com/", title: "Wiki", source: "owner_open_app", opened_by: "alice", opened_in: "trellis_browser" });
+  assert.deepEqual(r.sent[0]!.payload.open_app_result, { pane_id: "x-9-s1", url: "https://example.com/", title: "Sign in", source: "browser_ext", opened_by: "alice", opened_in: "real_browser" });
 });
 
-test("R103: absent real_browser with the add-on never set up opens in Kheira's own browser with no note", async () => {
+test("K7: absent real_browser with the add-on never set up opens in Kheira's own browser with the note", async () => {
   const r = autoMinion({ paired: false });
   await r.m.handle({ request_id: "a2", open_app: { mission_id: "mis1", url: "https://example.com/", by: "alice" } });
   assert.equal(r.tabs.length, 0);
   assert.equal(r.opened[0].url, "https://example.com/");
   assert.equal(r.sent[0]!.payload.open_app_result.opened_in, "trellis_browser");
-  assert.equal(r.sent[0]!.payload.open_app_result.note, undefined);
+  assert.equal(r.sent[0]!.payload.open_app_result.note, "The Kheira browser add-on is not set up on build-box, so this opened in Kheira's own browser.");
   assert.equal(r.sent[0]!.payload.open_app_result.source, "owner_open_app");
   assertSchema(r.sent[0]!.payload);
+});
+
+const NO_ANSWER = "The Kheira browser add-on did not answer on build-box, so this opened in Kheira's own browser.";
+
+test("K7: absent real_browser with a failing add-on opens in Kheira's own browser with the no-answer note", async () => {
+  const r = autoMinion({ paired: true, tab: "fail" });
+  await r.m.handle({ request_id: "a6", open_app: { url: "https://example.com/", by: "alice" } });
+  assert.equal(r.tabs.length, 1);
+  assert.equal(r.opened.length, 1);
+  assert.equal(r.sent[0]!.payload.open_app_result.opened_in, "trellis_browser");
+  assert.equal(r.sent[0]!.payload.open_app_result.note, NO_ANSWER);
+});
+
+test("K7: absent real_browser with a silent add-on gives up after autoTotalMs and opens Kheira's own browser with the note", async () => {
+  const sent: Array<{ kind: string; payload: any }> = [];
+  const m = createOpenAppMinion({
+    panes: () => ({ open: async () => ({ pane: { pane_id: "p-9" } }), close: async () => {} }),
+    openTab: () => new Promise<never>(() => {}),
+    isPaired: () => true,
+    autoTotalMs: 40,
+    machine: () => "build-box",
+    agent: async () => "ag1",
+    send: async (kind, payload) => { sent.push({ kind, payload }); },
+    onError: (e) => { throw e; },
+  });
+  const hold = setTimeout(() => {}, 3000);
+  const done = await Promise.race([m.handle({ request_id: "a7", open_app: { url: "https://example.com/" } }).then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 2000))]);
+  clearTimeout(hold);
+  assert.equal(done, true, "gave up on the silent add-on");
+  assert.equal(sent[0]!.payload.open_app_result.pane_id, "p-9");
+  assert.equal(sent[0]!.payload.open_app_result.note, NO_ANSWER);
+});
+
+test("K7: a desktop .exe still starts as a program with a paired add-on", async () => {
+  const r = appRig({ paired: true });
+  await r.m.handle({ request_id: "a8", open_app: { desktop_app: "C:\\Tools\\thing.exe" } });
+  assert.deepEqual(r.launched, ["C:\\Tools\\thing.exe"]);
+  assert.equal(r.tabs.length, 0);
+  assert.equal(r.opened.length, 0);
 });
 
 test("R103: real_browser true with a paired add-on opens in the real browser and answers opened_in real_browser", async () => {
@@ -261,7 +299,7 @@ test("R103: a machine with no browser extension service answers as before (no op
   assert.equal("note" in sent[0]!.payload.open_app_result, false);
 });
 
-test("R103: real_browser true keeps the full wait on openTab (absent real_browser does not call openTab)", async () => {
+test("R103: real_browser true keeps the full wait on openTab (absent real_browser waits only the short time)", async () => {
   const waits: Array<number | undefined> = [];
   const mk = () => createOpenAppMinion({
     panes: () => ({ open: async () => ({ pane: { pane_id: "p-9" } }), close: async () => {} }),
@@ -274,8 +312,9 @@ test("R103: real_browser true keeps the full wait on openTab (absent real_browse
   });
   await mk().handle({ request_id: "w1", open_app: { url: "https://example.com/" } });
   await mk().handle({ request_id: "w2", open_app: { url: "https://example.com/", real_browser: true } });
-  assert.equal(waits.length, 1, "absent real_browser did not call openTab");
-  assert.equal(waits[0], undefined, "the owner insisted on the real browser: the default (long) wait");
+  assert.equal(waits.length, 2);
+  assert.equal(waits[0], 15_000, "auto: the short wait, inside the overlord's 30 s");
+  assert.equal(waits[1], undefined, "the owner insisted on the real browser: the default (long) wait");
 });
 
 // ---- a browser app on a minion always opens in the real browser with the add-on ----

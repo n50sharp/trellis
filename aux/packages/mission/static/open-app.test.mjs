@@ -116,7 +116,7 @@ test("Open posts {node_id,url,allow} for a new host, hands the pane to the canva
   await new Promise((x) => setTimeout(x, 0));
   const post = r.calls.find((c) => c.init.method === "POST");
   assert.match(post.url, /\/mission\/api\/missions\/mis1\/open-app$/);
-  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://new.lan:5000/", canvas: "main", allow: true, real_browser: false });
+  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://new.lan:5000/", canvas: "main", allow: true });
   assert.deepEqual(r.opened, [{ pane_id: "p-1", node_id: "m1", node_name: "build-box", url: "http://new.lan:5000/", title: "http://new.lan:5000/", origin: "http://new.lan:5000/", canvas: "main" }]);
   assert.equal(r.q("open-app-form").hidden, true);
 });
@@ -128,7 +128,7 @@ test("a known host posts without allow", async () => {
   r.q("open-app-open").click();
   await new Promise((x) => setTimeout(x, 0));
   const post = r.calls.find((c) => c.init.method === "POST");
-  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://wiki.lan:3000/", canvas: "main", real_browser: false });
+  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://wiki.lan:3000/", canvas: "main" });
 });
 
 test("a server error shows its message plainly with body.error.code, and nothing opens", async () => {
@@ -206,7 +206,7 @@ test("prototype open mode: a new address opens with no allow box and posts no al
   r.q("open-app-open").click();
   await new Promise((x) => setTimeout(x, 0));
   const post = r.calls.find((c) => c.init.method === "POST");
-  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://10.0.0.5:9000/", canvas: "main", real_browser: false });
+  assert.deepEqual(JSON.parse(post.init.body), { node_id: "m1", url: "http://10.0.0.5:9000/", canvas: "main" });
 });
 
 test("onOpened carries the title the machine answered, falling back to the address", async () => {
@@ -389,7 +389,7 @@ test("R94: Open app button is plain at mount, highlighted while dialog is open, 
   assert.equal(btn.getAttribute("aria-expanded"), "false");
 });
 
-test("R99b/R101b: real-browser checkbox is hidden for desktop names, ticked by default for web addresses, shows waiting and error text", async () => {
+test("R99b/R101b: real-browser checkbox is hidden for desktop names, ticked by default for web addresses (K7), shows waiting and error text", async () => {
   let resolvePost;
   // Override fetch to support async post
   const calls = [];
@@ -418,7 +418,7 @@ test("R99b/R101b: real-browser checkbox is hidden for desktop names, ticked by d
   const realRow = q("open-app-real");
   const realBox = q("open-app-real-box");
   assert.ok(realRow && realBox, "real-browser checkbox exists");
-  assert.equal(realBox.checked, false, "off when address is empty");
+  assert.equal(realBox.checked, true, "K7: ticked from the start");
   assert.equal(realRow.hidden, true, "hidden when address is empty");
   assert.equal(q("open-app-real-text").textContent, "Open in my real browser");
 
@@ -427,28 +427,26 @@ test("R99b/R101b: real-browser checkbox is hidden for desktop names, ticked by d
 
   type("https://accounts.google.com/");
   assert.equal(realRow.hidden, false, "shown for web addresses");
-  assert.equal(realBox.checked, false, "R103: unticked by default for web addresses");
-  assert.equal(h.state().realBrowser, false);
-
-  // Ticking it, then switching back to a desktop app hides and resets the checkbox
-  realBox.checked = true;
-  realBox.dispatch("change");
+  assert.equal(realBox.checked, true, "K7: ticked by default for web addresses");
   assert.equal(h.state().realBrowser, true);
+
+  // Unticking it, then switching to a desktop app hides it and ticks it again
+  realBox.checked = false;
+  realBox.dispatch("change");
+  assert.equal(h.state().realBrowser, false);
   type("calc");
   assert.equal(realRow.hidden, true);
-  assert.equal(realBox.checked, false);
+  assert.equal(realBox.checked, true);
 
   type("https://accounts.google.com/");
-  assert.equal(realBox.checked, false, "R103: unticked by default again when returning to a web address");
-  realBox.checked = true;
-  realBox.dispatch("change");
+  assert.equal(realBox.checked, true, "K7: ticked again when returning to a web address");
   q("open-app-open").click();
   await new Promise((x) => setTimeout(x, 0));
 
   assert.equal(q("open-app-started").hidden, false, "waiting text shown while request is in flight");
   assert.equal(q("open-app-started").textContent, "Opening in your browser...");
   const sentBody = JSON.parse(calls.find((c) => c.init?.method === "POST").init.body);
-  assert.equal(sentBody.real_browser, true, "R103: real_browser true sent when ticked");
+  assert.equal("real_browser" in sentBody, false, "K7: ticked sends no real_browser field");
   assert.equal(sentBody.url, "https://accounts.google.com/");
 
   resolvePost({ status: 200, body: { pane_id: "x-7-s1", node_id: "m1", url: "https://accounts.google.com/", title: "Sign in", source: "browser_ext" } });
@@ -483,7 +481,7 @@ test("R101b: browserLineUrl matches R101a rules for browser shortcut lines", () 
   assert.equal(browserLineUrl("msedge https://a.example https://b.example"), null);
 });
 
-test("R103: typing https://example.com shows tick box unticked; Open sends real_browser false; ticking sends real_browser true and shows 'Opened in your browser'", async () => {
+test("K7: typing https://example.com shows the tick box ticked; unticked sends real_browser false; ticked sends no field and shows 'Opened in your browser'", async () => {
   const r = rig({
     open: true,
     post: (b) => b.real_browser === false
@@ -493,9 +491,11 @@ test("R103: typing https://example.com shows tick box unticked; Open sends real_
   await r.h.open();
   r.type("https://example.com");
   assert.equal(r.q("open-app-real").hidden, false);
-  assert.equal(r.q("open-app-real-box").checked, false);
+  assert.equal(r.q("open-app-real-box").checked, true);
 
   // Open while unticked -> real_browser: false in payload
+  r.q("open-app-real-box").checked = false;
+  r.q("open-app-real-box").dispatch("change");
   r.q("open-app-open").click();
   await new Promise((x) => setTimeout(x, 0));
   const post1 = r.calls.filter((c) => c.init?.method === "POST")[0];
@@ -504,17 +504,15 @@ test("R103: typing https://example.com shows tick box unticked; Open sends real_
   assert.equal(r.opened.length, 1);
   assert.equal(r.opened[0].pane_id, "p-own");
 
-  // Ticking sends real_browser: true and shows "Opened in your browser"
+  // Ticked (the default) sends no field and shows "Opened in your browser"
   await r.h.open();
   r.type("https://example.com/2");
-  assert.equal(r.q("open-app-real-box").checked, false);
-  r.q("open-app-real-box").checked = true;
-  r.q("open-app-real-box").dispatch("change");
+  assert.equal(r.q("open-app-real-box").checked, true);
   r.q("open-app-open").click();
   await new Promise((x) => setTimeout(x, 0));
   const post2 = r.calls.filter((c) => c.init?.method === "POST")[1];
   const body2 = JSON.parse(post2.init.body);
-  assert.equal(body2.real_browser, true);
+  assert.equal("real_browser" in body2, false);
   assert.equal(r.q("open-app-started").hidden, false);
   assert.equal(r.q("open-app-started").textContent, "Opened in your browser");
   assert.equal(r.opened[1].pane_id, "x-1");
@@ -576,8 +574,8 @@ test("R107: an --app-id line on a minion shows 'Opens in your browser with the a
   // typing something else takes the line away again
   r.type("https://example.com");
   assert.equal(r.q("open-app-browser-note").hidden, true);
-  assert.equal(r.q("open-app-real").hidden, false, "R103: a plain address keeps the box (unticked)");
-  assert.equal(r.q("open-app-real-box").checked, false);
+  assert.equal(r.q("open-app-real").hidden, false, "a plain address keeps the box (ticked)");
+  assert.equal(r.q("open-app-real-box").checked, true);
 });
 
 test("R107: an --app-id line that opened but cannot be reached shows the answer's plain note", async () => {
@@ -595,7 +593,7 @@ test("R107: an --app-id line that opened but cannot be reached shows the answer'
   assert.equal(r.opened[0].pane_id, "desktop:0x1");
 });
 
-test("R107: on the main machine (overlord) an Edge --app=URL line keeps the box and the unticked default (R103); the note is not shown", async () => {
+test("R107: on the main machine (overlord) an Edge --app=URL line keeps the box, ticked by default (K7), and sends no real_browser field", async () => {
   const doc = new FakeDocument();
   const slot = doc.createElement("div");
   doc.body.appendChild(slot);
@@ -613,7 +611,7 @@ test("R107: on the main machine (overlord) an Edge --app=URL line keeps the box 
   assert.equal(q("open-app-browser-note").hidden, true);
   q("open-app-open").click();
   await new Promise((x) => setTimeout(x, 0));
-  assert.equal(JSON.parse(calls.find((c) => c.init?.method === "POST").init.body).real_browser, false);
+  assert.equal("real_browser" in JSON.parse(calls.find((c) => c.init?.method === "POST").init.body), false);
 });
 
 test("R107: on the main machine (overlord) an --app-id line the add-on attached still reaches the canvas as a pane, not a dropped desktop window", async () => {
@@ -637,4 +635,42 @@ test("R107: on the main machine (overlord) an --app-id line the add-on attached 
   assert.equal(opened[0].opened_in, "real_browser");
   assert.equal(opened[0].desktop_app, undefined, "a pane, not a desktop window");
   assert.ok(!q("open-app-started").textContent.includes("started on"), q("open-app-started").textContent);
+});
+
+// ---- K7: "<address> in the canvas" / "in Kheira", and "Try again" on a failed pane, stay in Kheira's own browser ----
+for (const words of ["in the canvas", "in Kheira"]) {
+  test(`K7: "<address> ${words}" typed in the App field posts the address without the words, real_browser false, and hides the box`, async () => {
+    const r = rig({ open: true });
+    await r.h.open();
+    r.type(`https://example.com ${words}`);
+    assert.equal(r.q("open-app-real").hidden, true);
+    assert.equal(r.q("open-app-open").disabled, false);
+    r.q("open-app-open").click();
+    await new Promise((x) => setTimeout(x, 0));
+    const body = JSON.parse(r.calls.find((c) => c.init.method === "POST").init.body);
+    assert.deepEqual(body, { node_id: "m1", url: "https://example.com", canvas: "main", real_browser: false });
+  });
+}
+
+test("K7: the words open chat hands the form (open example.com in the canvas) reach the server as Kheira's own browser", async () => {
+  const { pageActionOf } = await import("../src/assist/chat_actions.ts");
+  const words = pageActionOf("open example.com in the canvas");
+  assert.ok(words, "the chat reads these words");
+  const r = rig({ open: true });
+  await r.h.open();
+  r.type(String(words.args.app));
+  r.q("open-app-open").click();
+  await new Promise((x) => setTimeout(x, 0));
+  const body = JSON.parse(r.calls.find((c) => c.init.method === "POST").init.body);
+  assert.equal(body.url, "https://example.com");
+  assert.equal(body.real_browser, false);
+});
+
+test("K7: Try again on a failed pane posts real_browser false (a failed pane was Kheira's own browser)", async () => {
+  const r = rig({ open: true });
+  await r.h.retry({ node_id: "m1", url: "http://wiki.lan:3000/" });
+  await new Promise((x) => setTimeout(x, 0));
+  const body = JSON.parse(r.calls.find((c) => c.init.method === "POST").init.body);
+  assert.equal(body.url, "http://wiki.lan:3000/");
+  assert.equal(body.real_browser, false);
 });

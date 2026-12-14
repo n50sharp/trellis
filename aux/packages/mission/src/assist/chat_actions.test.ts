@@ -260,6 +260,11 @@ const cases: Array<[row: string, said: string, action: string, args: Record<stri
   ["O37", "open http://host:3000", "open_app", { app: "http://host:3000" }],
   ["N15", "open notepad", "open_app", { app: "notepad" }],
   ["O37", 'open "Visual Studio Code" on effibit01', "open_app", { app: "Visual Studio Code", machine: "effibit01" }],
+  ["K7", "open https://example.com in the canvas", "open_app", { app: "https://example.com in the canvas" }],
+  ["K7", "open example.com in Kheira", "open_app", { app: "https://example.com in the canvas" }],
+  ["K7", "open example.com in the canvas on effibit01", "open_app", { app: "https://example.com in the canvas", machine: "effibit01" }],
+  ["K7", "open example.com on effibit01 in the canvas", "open_app", { app: "https://example.com in the canvas", machine: "effibit01" }],
+  ["K7", "open http://host:3000 on effibit01 in Kheira", "open_app", { app: "http://host:3000 in the canvas", machine: "effibit01" }],
   ["O37", "close the app", "close_app", {}],
   ["K6", "close it", "close_app", {}],
   ["K6", "close this", "close_app", {}],
@@ -335,6 +340,8 @@ test("R198-A2: words no rule reads go to the model as today", () => {
     "watch the inbox every 5 minutes",
     "stop watching", // R50: stops a chat watch job (STOP_WORD), not Watch/Learn
     "run df -h", // a command needs backticks: never a guess at where it ends
+    "open notepad in the canvas", // K7: only web addresses have an own-browser form
+    "open report.pdf in the canvas",
     "open Changi", // one bare word that is not a known program: a mission or an app? the model asks
     "the plan is fine",
     "",
@@ -413,4 +420,9 @@ test("K6: close do-not-match cases stay undefined; openApps matches only when un
   }
   assert.deepEqual(pageActionOf("close calc", ["Calculator", "Notepad"])?.page_action, "close_app");
   assert.equal(pageActionOf("close note", ["Notepad", "OneNote"]), undefined);
+});
+
+test("K7: open <address> in the canvas says where it opens", () => {
+  assert.equal(pageActionOf("open example.com in the canvas")?.say, "Opening https://example.com in the canvas.");
+  assert.equal(pageActionOf("open https://example.com in Kheira on effibit01")?.say, "Opening https://example.com in the canvas on effibit01.");
 });

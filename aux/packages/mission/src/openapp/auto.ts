@@ -1,12 +1,12 @@
-// Open app defaults to Kheira's own browser unless real_browser is explicitly true.
+// Open app opens in the owner's real browser (the add-on) when it can, as the agent's pane_open does; else in Kheira's own.
 // This file holds the parts the overlord (service.ts) and the minion (minion.ts) share.
 
 export type OpenedIn = "real_browser" | "trellis_browser";
-export type BrowserMode = "real" | "own";
+export type BrowserMode = "real" | "own" | "auto";
 
-/** true -> real browser, false or absent (anything else) -> Kheira's own browser. */
+/** true -> the real browser or an error, false -> Kheira's own browser, nothing said -> auto (tryRealTab). */
 export function browserMode(v: unknown): BrowserMode {
-  return v === true ? "real" : "own";
+  return v === true ? "real" : v === false ? "own" : "auto";
 }
 
 export const notSetUpNote = (machine: string): string => `The Kheira browser add-on is not set up on ${machine}, so this opened in Kheira's own browser.`;
@@ -116,10 +116,35 @@ export function appWindowMarker(since: number, appId?: string | null, startUrl?:
 }
 
 /**
- * How long a minion waits for its add-on in auto mode. The overlord gives up on a minion's open-app answer after
- * 30 s (openAppTimeoutMs), so the minion must give up first (browser start included) and answer with the Trellis-browser
- * fallback and its note instead of a 504. Real browser true (the owner insisted) keeps the full wait.
+ * How long auto waits for the add-on. The overlord gives up on a minion's open-app answer after 30 s (openAppTimeoutMs),
+ * so the minion must give up first (browser start included) and answer with Kheira's own browser instead of a 504.
+ * real_browser true (the owner insisted) keeps the full wait.
  */
 export const AUTO_OPEN_TAB_WAIT_MS = 15_000;
 /** ...and the whole attempt (starting the browser plus the wait) is cut off here, still inside the overlord's 30 s. */
 export const AUTO_OPEN_TAB_TOTAL_MS = 25_000;
+
+/** true / false: this machine's add-on is / is not paired. null: no browser extension service here, so nothing to say about an add-on. */
+export async function addOnPaired(isPaired?: () => boolean | null | Promise<boolean | null>): Promise<boolean | null> {
+  if (isPaired) return isPaired();
+  const ext = await import("../../../aux-node/src/browser_ext.ts").then((m) => m.nodeBrowserExt()).catch(() => null);
+  return ext ? ext.paired() : null;
+}
+
+/**
+ * Nothing said about the browser: the real tab when the add-on is paired and answers (`opened`), else nothing and the note
+ * that says why Kheira's own browser is used. A bad address is still an error.
+ */
+export async function tryRealTab<T>(o: { paired: boolean | null; machine: string; open: (opts: { waitMs: number }) => Promise<T>; totalMs?: number }): Promise<{ opened?: T; note?: string }> {
+  if (o.paired !== true) return o.paired === false ? { note: notSetUpNote(o.machine) } : {};
+  let cut: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => { cut = setTimeout(() => no(new Error("the browser add-on did not answer in time")), o.totalMs ?? AUTO_OPEN_TAB_TOTAL_MS); });
+  try {
+    return { opened: await Promise.race([o.open({ waitMs: AUTO_OPEN_TAB_WAIT_MS }), late]) };
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === "E_BAD_REQUEST") throw err;
+    return { note: noAnswerNote(o.machine) };
+  } finally {
+    clearTimeout(cut);
+  }
+}

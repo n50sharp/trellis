@@ -825,7 +825,7 @@ test("D65: real_browser false on a paired node opens Kheira's own browser pane (
 });
 
 // ---- D65 rework: the minion page's own route (POST /mission/api/minion/open-app) through createMinionPaneHost on the wrapped controller ----
-test("D65: the minion page's open-app with real_browser false on a paired node opens Kheira's own browser pane; with real_browser true it opens the real tab (R103: absent = Kheira's own browser)", async () => {
+test("D65: the minion page's open-app with real_browser false on a paired node opens Kheira's own browser pane; with real_browser true or absent it opens the real tab", async () => {
   const { startMinionPages } = await import("./minion_pages.ts");
   const { createMinionPaneHost } = await import("./wire_ui_minion.ts");
   const openedByCtl: Array<Record<string, any>> = [];
@@ -860,14 +860,14 @@ test("D65: the minion page's open-app with real_browser false on a paired node o
     assert.equal(openedByCtl.length, 1);
     assert.equal(Object.prototype.hasOwnProperty.call(openedByCtl[0], "trellisOnly"), false, "the marker stops at the add-on wrapper");
     const absent = await post({ url: "https://example.org/" });
-    assert.equal(absent.opened_in, "trellis_browser", "R103: no real_browser means Kheira's own browser");
-    assert.deepEqual(asked, []);
-    assert.equal(openedByCtl.length, 2);
+    assert.equal(absent.opened_in, "real_browser", "K7: no real_browser means the real browser on a paired node");
+    assert.deepEqual(asked.splice(0), ["https://example.org/"]);
+    assert.equal(openedByCtl.length, 1);
     const real = await post({ url: "https://example.org/", real_browser: true });
     assert.equal(real.opened_in, "real_browser");
     assert.match(real.pane_id, /^x-92-/);
     assert.deepEqual(asked, ["https://example.org/"]);
-    assert.equal(openedByCtl.length, 2);
+    assert.equal(openedByCtl.length, 1);
   } finally { await h.close(); await x.close(); }
 });
 

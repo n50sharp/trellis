@@ -110,6 +110,11 @@ const MODE_WORD: Record<string, string> = { advisor: "Apprentice", operator: "Op
 const DRAWER_WORD: Record<string, string> = { plan: "plan", "mission plan": "plan", audit: "audit", "audit log": "audit", findings: "findings", rules: "rules" };
 const MACHINE = "([A-Za-z0-9][\\w.-]*)";
 
+/** "... in the canvas" / "... in Kheira": Kheira's own browser, not the owner's. static/open-app.mjs reads the same words. */
+const IN_CANVAS = /\s+in\s+(?:the\s+canvas|kheira)(?=\s+on\s|$)/i;
+/** A web address said without http(s)://, known by its ending (so "report.pdf" is not one). */
+const BARE_HOST = /^(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|ai|co|sg|gov|edu|uk)(?:[:/]\S*)?$/i;
+
 function appOf(raw: string): string | undefined {
   const v = raw.trim();
   if (/^https?:\/\/\S+$/i.test(v)) return v;
@@ -195,6 +200,11 @@ export function pageActionOf(text: unknown, openApps?: readonly string[]): PageA
     return r("minion_mode", { machine: m[1]!, mode: null }, `${m[1]} back to the mission's mode.`);
   }
   // Open / close app
+  if (IN_CANVAS.test(t) && (m = new RegExp(`^open\\s+(\\S+)(?:\\s+on\\s+(?:the\\s+)?(?:machine\\s+)?${MACHINE})?$`, "i").exec(t.replace(IN_CANVAS, "")))) {
+    const said = m[1]!;
+    const url = /^https?:\/\//i.test(said) ? said : BARE_HOST.test(said) ? `https://${said}` : undefined;
+    if (url) return r("open_app", { app: `${url} in the canvas`, ...(m[2] ? { machine: m[2] } : {}) }, `Opening ${url} in the canvas${m[2] ? ` on ${m[2]}` : ""}.`);
+  }
   if (/^close(?:\s+(?:it|this|that|(?:the\s+)?app(?:\s+in\s+(?:the\s+)?canvas)?))?$/i.test(t)) return r("close_app", {}, "Closing the app in the canvas.");
   if ((m = /^close\s+(.+)$/i.exec(t))) {
     const raw = m[1]!.trim();

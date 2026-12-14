@@ -617,7 +617,7 @@ test("R99b: POST /mission/api/minion/open-app with real_browser true calls openT
   assert.deepEqual(await bad.json(), { error: { code: "E_UNAVAILABLE", message: "No desktop browser on this machine" } });
 });
 
-test("R103: POST /mission/api/minion/open-app defaults to Kheira's own browser when real_browser is absent or false; real_browser true opens the real browser", async () => {
+test("K7: POST /mission/api/minion/open-app defaults to the real browser when paired; real_browser false opens Kheira's own", async () => {
   let paired = true;
   let shouldFail = false;
   const tabCalls: string[] = [];
@@ -656,20 +656,21 @@ test("R103: POST /mission/api/minion/open-app defaults to Kheira's own browser w
       body: JSON.stringify(body),
     });
 
-  // 1. Absent real_browser + paired -> Kheira's own browser, no note, no openTab
+  // 1. Absent real_browser + paired -> the real browser, no note, the pane host is not asked
   const r1 = await post({ url: "https://example.com/" });
   assert.equal(r1.status, 200);
   const j1 = await r1.json();
-  assert.equal(j1.opened_in, "trellis_browser");
+  assert.equal(j1.opened_in, "real_browser");
   assert.equal("note" in j1, false);
-  assert.equal(tabCalls.length, 0);
+  assert.deepEqual(tabCalls.splice(0), ["https://example.com/"]);
+  assert.equal(hostCalls.length, 0);
 
   // 2. R107: an Edge --app line is a browser app: on a minion it opens in the real browser even with real_browser absent
   const r2 = await post({ desktop_app: '"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe" --app=https://gods-eye.example/' });
   assert.equal(r2.status, 200);
   const j2 = await r2.json();
   assert.equal(j2.opened_in, "real_browser");
-  assert.equal(hostCalls.length, 1, "Kheira's own browser was not asked for the Edge line");
+  assert.equal(hostCalls.length, 0, "Kheira's own browser was not asked for the Edge line");
   assert.deepEqual(tabCalls, ["https://gods-eye.example/"]);
 
   // 3. real_browser: true + paired -> real browser

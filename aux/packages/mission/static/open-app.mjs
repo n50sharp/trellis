@@ -103,6 +103,9 @@ export function browserAppLine(line) {
 /** What the form says for a browser app on a minion. */
 export const BROWSER_APP_NOTE = "Opens in your browser with the add-on";
 
+// "<address> in the canvas" (or "in Kheira") asks for Kheira's own browser; the chat puts exactly that in the App field
+const IN_CANVAS = /\s+in\s+(?:the\s+canvas|kheira)$/i;
+
 /** The allow box is needed when the address is a valid http(s) address whose host:port the fleet does not know for this machine. */
 export function needsAllow(url, knownApps, protoOpen = false) {
   const key = hostKeyOf(url);
@@ -165,7 +168,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const apiBase = opts.apiBase ?? API_BASE;
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const canvas = opts.canvas || "main";
-  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, realBrowser: false, error: "", errorCode: "", started: "" };
+  const s = { open: false, busy: false, machines: [], known: [], proto: false, allowed: false, realBrowser: true, error: "", errorCode: "", started: "" };
 
   const root = el(doc, "span", "open-app");
   root.dataset.canvas = canvas;
@@ -208,7 +211,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const realBox = el(doc, "input", "open-app-real-box");
   realBox.id = id("real");
   realBox.type = "checkbox";
-  realBox.checked = false;
+  realBox.checked = true;
   const realText = el(doc, "span", "open-app-real-text", "Open in my real browser");
   realRow.append(realBox, realText);
 
@@ -244,7 +247,9 @@ export function mountOpenApp(doc, slot, opts = {}) {
 
   const machineName = (m) => m.host || m.node_id;
   const node = () => machineSel.value || "";
-  const url = () => String(urlIn.value || "").trim();
+  const typed = () => String(urlIn.value || "").trim();
+  const inCanvas = () => IN_CANVAS.test(typed()) && isWebAddress(typed());
+  const url = () => (inCanvas() ? typed().replace(IN_CANVAS, "") : typed());
   const allowNeeded = () => needsAllow(url(), s.known, s.proto);
 
   // A browser app (--app-id, --app=URL or an address after a browser program) picked for a minion
@@ -259,11 +264,11 @@ export function mountOpenApp(doc, slot, opts = {}) {
     const cur = url();
     const appOnMinion = browserAppOnMinion();
     browserNote.hidden = !appOnMinion;
-    const showReal = !appOnMinion && (isWebAddress(cur) || Boolean(browserLineUrl(cur)));
+    const showReal = !appOnMinion && !inCanvas() && (isWebAddress(cur) || Boolean(browserLineUrl(cur)));
     realRow.hidden = !showReal;
     if (!showReal) {
-      realBox.checked = false;
-      s.realBrowser = false;
+      realBox.checked = true;
+      s.realBrowser = true;
     }
     const need = allowNeeded();
     allowRow.hidden = !need;
@@ -370,18 +375,21 @@ export function mountOpenApp(doc, slot, opts = {}) {
     const lineUrl = isAddr ? null : browserLineUrl(val);
     const appOnMinion = browserAppOnMinion();
     const web = isAddr || Boolean(lineUrl);
+    const own = inCanvas() || !s.realBrowser;
+    // ticked (the start) says nothing: the machine uses the real browser when its add-on can, else its own with a note
+    const browser = own ? { real_browser: false } : {};
     s.busy = true;
     s.error = "";
     s.errorCode = "";
-    s.started = (web && s.realBrowser) || appOnMinion ? "Opening in your browser..." : "";
+    s.started = (web && !own) || appOnMinion ? "Opening in your browser..." : "";
     refreshState();
     try {
       const payload = isAddr
-        ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}), real_browser: s.realBrowser === true }
+        ? { node_id: node(), url: val, canvas, ...(allowNeeded() ? { allow: s.allowed === true } : {}), ...browser }
         : appOnMinion
           ? { node_id: node(), desktop_app: val, canvas, real_browser: true } // always the real browser on a minion
           : lineUrl
-            ? { node_id: node(), desktop_app: val, canvas, real_browser: s.realBrowser === true }
+            ? { node_id: node(), desktop_app: val, canvas, ...browser }
             : { node_id: node(), desktop_app: val, canvas };
       const out = await postOpenApp(doFetch, apiBase, mission, payload);
       // the main machine answers with its real id, the picker lists it as "overlord": name the pane after the machine picked
@@ -510,6 +518,9 @@ export function mountOpenApp(doc, slot, opts = {}) {
       if (!s.open) await open();
       if (node_id) machineSel.value = node_id;
       urlIn.value = again || "";
+      // only Kheira's own browser keeps a failed pane, so it is tried there again
+      realBox.checked = false;
+      s.realBrowser = false;
       await loadKnown();
       await submit();
     },
