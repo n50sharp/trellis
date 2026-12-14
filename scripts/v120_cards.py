@@ -24,6 +24,7 @@ sys.argv = ["x"]; m = importlib.util.module_from_spec(spec); spec.loader.exec_mo
 sys.argv = sys_argv0
 P = "aux/packages"
 LEARN = ".trail/learnings/**"
+ST = f"{P}/mission/static/"
 COMMON = m.COMMON.replace("docs/v0111-plan.md and ", "").replace("The evidence per item is in the owner's", "The owner's")
 REUSE = ("\n\nREUSE FIRST (owner rule from day one): before writing new code, look for the same thing in Hermes Agent "
          "(/home/ngom/.hermes/hermes-agent), in pi (aux/node_modules/@earendil-works/) and in Kheira itself (trail ask: never add a "
@@ -1054,6 +1055,38 @@ CARDS += [
          TESTS1ST],
   test="wire_learn_explore_origin.test.ts: local owner starts at once; remote or unknown origin asks once",
   out="exploring typed on effibit01 starts at once; sent from the overlord it asks the person at effibit01."),
+ TNC(key="k3", who="t3-claude", pts=3, wave=13, after=["m8b"],
+  title="v1.2.0 K3 settings menu gets back: edit this mission, archive, delete, clean up, delete archived (lost in v1.1.2)",
+  owns=[ST + "operate.html", ST + "operate.mjs", ST + "operate-*.mjs", ST + "operate.css", ST + "operate-shell.css", ST + "operate*.test.mjs", ST + "mission-label.test.mjs", ST + "stop.mjs", MI + "ui/operate_menu_missions.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K3 (owner report, Cheng 14 Dec). The v1.1.2 minimal-page card (R198-B1, commit 2fa05cfe) took these out of the gear menu with no other way to reach them: "
+         "Missions (opens mission-setup.html for the shown mission: edit name, objective, details), New mission, Archive this mission, Clean up old missions..., Delete this mission..., "
+         "Delete all archived.... So the owner cannot edit, archive or delete a mission. The setup page and its Delete button still exist (mission-setup.html btn-delete-mission); the "
+         "archive and cleanup dialogs (archive-dialog, cleanup-dialog) were removed from operate.html too. Reference of how it worked: git show 2fa05cfe~1:aux/packages/mission/static/operate.html and operate.mjs.",
+         "Put back, in the Settings menu, in the old order after Owner and AI / Plan & alerts: 'Missions' (opens ./mission-setup.html with the SHOWN mission id so it edits that mission, not a new one), "
+         "'New mission' (./mission-setup.html?new=1), 'Archive this mission', 'Clean up old missions...', 'Delete this mission...', 'Delete all archived...', with their confirm dialogs and the "
+         "same calls they made before (take them from 2fa05cfe~1; reuse today's page-kit helpers, no second copy of anything that exists now). Keep the R198 rules: one clear mission selector, "
+         "no extra buttons outside the gear menu. Disabled with a one-line reason when there is no mission or it is already archived.",
+         "Tests first, each failing before the change (operate-menu-missions.test.mjs run through the bridge ui/operate_menu_missions.static.test.ts, the page-kit fake DOM the operate tests use): the menu has the six items; Missions links to the setup page with the "
+         "shown mission id; Archive asks then archives the shown mission; Delete asks then deletes it; Clean up and Delete all archived ask then call their routes; none shows without a mission. " + TR("trail grep 'menu-archive-mission-btn' aux/packages/mission", "trail callers archiveMission"),
+         TESTS1ST],
+  test="operate-menu-missions.test.mjs: six menu items, each with its confirm, red before / green after",
+  out="the gear menu lists Missions, New mission, Archive, Clean up, Delete, Delete all archived."),
+ TNC(key="k4", who="t3-agy", pts=3, wave=14, after=["k3"],
+  title="v1.2.0 K4 a stopped mission can be started again; Stop shows whenever a mission runs (owner report)",
+  owns=[ST + "operate-startbar.mjs", ST + "operate-startbar.test.mjs", ST + "operate.mjs", ST + "operate-*.mjs", ST + "stop.mjs", ST + "stop.test.mjs", ST + "operate*.test.mjs", MI + "mission/**", MI + "ui/operate_startbar.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K4 (owner report, Cheng 14 Dec): the Stop button is missing, and after stopping a mission it cannot be started again. Known cause of the second: operate-startbar.mjs "
+         "startAvailability() answers a failed mission with 'Failed - it cannot be restarted. Say new mission' (D15), and a stopped mission ends as failed, so Start and Continue are gone for good. "
+         "The first is not yet explained: find it by REPRODUCING it (step 2), do not guess.",
+         "Reproduce first (the static test runs through the bridge ui/operate_startbar.static.test.ts) with the page-kit fake DOM and the mission API fakes the operate tests use: (a) a running mission shows the Stop button (#estop in #stop-slot, stop.mjs) and the bar's Stop; "
+         "find every state in which it is missing (blocked question/approval, judging, just after start, a minion page) and write one failing test per missing case. (b) stop a running mission, then try Start/Continue.",
+         "Fix: a mission the owner stopped (not one that really failed) can be started again from the step it stopped at: Continue on the start bar with a one-line hint, same as a blocked mission's Continue "
+         "(use the existing /continue route; only if the mission core refuses a stopped mission, change mission/** minimally and test it). A really failed mission keeps today's New mission rule. "
+         "Stop is shown whenever the selected mission is running or blocked, on the overlord and on a minion page.",
+         TESTS1ST],
+  test="operate-startbar.test.mjs + stop.test.mjs: stopped mission offers Continue; Stop visible in every running/blocked state",
+  out="after Stop the owner can Continue; the Stop button is always there while a mission runs."),
  TNC(key="n30", who="t3-agy", pts=3, wave=7, after=["t4", "n15"],
   title="v1.2.0 N30 mission pages: one page-kit (DOM builder, CSS loader, navigate) instead of ~37 private copies",
   owns=[MS + "page-kit.mjs", MS + "page-kit.test.mjs", MI + "ui/page_kit.static.test.ts", MS + "audit-tab.mjs", MS + "chat-cards.mjs",
@@ -1348,7 +1381,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
