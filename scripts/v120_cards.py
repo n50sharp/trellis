@@ -1009,6 +1009,30 @@ CARDS += [
          TESTS1ST],
   test="version.test.ts: manifest found from both layouts; release test: bundle manifest reachable from the stripped mission package",
   out="the install itself: the release-deploy smoke on Ryzen is the proof."),
+ TNC(key="k1", who="t3-claude", pts=3, wave=13, after=["m8b"],
+  title="v1.2.0 K1 exploring never overwrites a clean working skill: test old and new, keep the better one",
+  owns=[MI + "learn/service.ts", MI + "learn/service.test.ts", MI + "learn/skill_duel.ts", MI + "learn/skill_duel.test.ts",
+        MI + "learn/near_copy.ts", MI + "learn/near_copy.test.ts", MI + "learn/explore_skill.ts", MI + "learn/explore_skill.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K1 (owner rule, Cheng 14 Dec). Today updateObjective() in learn/service.ts (called from the save path when the same objective "
+         "exists in the same app, and for a not-working near-copy) ALWAYS replaces the skill's steps with the fresh exploring result, even when the old "
+         "skill has always worked; a worse run can overwrite a good skill. Owner rule: if the current skill has worked without failure, do not replace it. "
+         "Test the existing and the new one again, judge which is better (faster, fewer steps, more robust), keep that one.",
+         "Add learn/skill_duel.ts. CLEAN = test.status is working AND the skill's run records (learn/skill_run.ts recordRun: outcome "
+         "worked/failed, ms, skill_hash) show no failed run for the current steps_version. In updateObjective (and the near-copy-not-working branch), when the existing "
+         "skill is CLEAN: do NOT write it yet. Run service.verify on the existing skill and service.verify(id, pane, {data: candidate}) (the existing dry run: "
+         "writes nothing) on the same pane, 2 times each, same inputs. Judge (pure, unit-tested): the candidate must pass all its runs, else the old stays. Candidate wins only if it is better on at least one of (a) median ms lower by 10% or more, (b) fewer steps, (c) a more robust way "
+         "(tool or API way beats read beats click), and is not worse than the old on the others by more than 10% "
+         "ms or 1 step. A tie keeps the old. App not open, unsafe to test (unsafeReason), or a run throws: the old stays untouched.",
+         "Old wins: leave the skill file as it is, audit learn_kept {skill, old, new: steps, ms, passes}, say so in the exploring summary in plain words. New wins: today's updateObjective write "
+         "but with the candidate's duel result stored as its test (working, at, reason with the numbers) so it is not tested a third time. Existing skill NOT clean (not working, untested, failed run on record): replace as today.",
+         "Tests first, each failing before the change (skill_duel.test.ts + service.test.ts with the fake pane the learn tests already use): clean old + worse new "
+         "(more steps) -> old kept, file bytes unchanged, learn_kept audited; clean old + faster/shorter new, both pass twice -> new written, version + 1, old steps kept; "
+         "new fails one run -> old kept; old has a failed run on record -> replaced without a duel; app not open or unsafe -> old kept; tie -> old kept. "
+         "Also pin: a new objective still ADDS a skill; near-copies still merge as before. " + TR("trail grep 'updateObjective' aux/packages/mission/src"),
+         TESTS1ST],
+  test="skill_duel.test.ts + service.test.ts: six cases above, each red before / green after",
+  out="exploring over a working skill keeps it unless the new one tests better."),
  TNC(key="n30", who="t3-agy", pts=3, wave=7, after=["t4", "n15"],
   title="v1.2.0 N30 mission pages: one page-kit (DOM builder, CSS loader, navigate) instead of ~37 private copies",
   owns=[MS + "page-kit.mjs", MS + "page-kit.test.mjs", MI + "ui/page_kit.static.test.ts", MS + "audit-tab.mjs", MS + "chat-cards.mjs",
