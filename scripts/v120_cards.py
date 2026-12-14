@@ -1036,7 +1036,8 @@ CARDS += [
  TNC(key="k2", who="t3-claude", pts=3, wave=13, after=["m8b"],
   title="v1.2.0 K2 exploring typed on the machine starts at once; sent from the overlord to a minion it asks first",
   owns=[AN + "learn_agent_watch.ts", AN + "learn_agent_watch.test.ts", AN + "wire_learn.ts", AN + "wire_learn_explore_origin.test.ts",
-        AN + "wire_source_chat.ts", MI + "assist/explore_chat.ts", MI + "assist/explore_chat.test.ts", LEARN],
+        AN + "wire_source_chat.ts", AN + "wire_ui_overlord.ts", AN + "wire_ui_minion.ts", AN + "learn_explore_port.ts", AN + "wire_learn*.test.ts", AN + "wire_explore_hosts_r152.test.ts",
+        MI + "assist/explore_chat.ts", MI + "assist/explore_chat.test.ts", LEARN],
   accept=ACC("aux-node", "mission"),
   steps=["Why: item K2 (owner rule, Cheng 14 Dec). B1/R210 removed the exploring approval card for EVERY start: startWatchOnce in learn_agent_watch.ts "
          "starts at once and never looks at who asked (no origin check; found while reading it for the owner's question). The owner's rule is narrower: "
