@@ -1135,6 +1135,19 @@ CARDS += [
          TESTS1ST],
   test="auto.test.ts + service/minion tests: paired -> real browser by default, fallbacks keep their notes",
   out="a mission or Open app on effibit01 opens in the owner's own browser tab when the add-on is paired."),
+ TNC(key="k9", who="t3-claude", pts=2, wave=17, after=["k7"],
+  title="v1.2.0 K9 'open <app> in canvas / in the Kheira canvas' (natural wording) opens the canvas, not a browser tab",
+  owns=[MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MI + "assist/prompts.ts", MI + "assist/prompts.test.ts", ST + "open-app.mjs", ST + "open-app.test.mjs", MI + "ui/*.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K9 (owner report, Cheng 14 Dec, on effibit01, after K7 shipped in 1.2.2): 'I still cant open in the kheira, it always open a browser tab'. Cause (run, not guessed): the words that pick Kheira's own browser are matched by one pattern, "
+         "IN_CANVAS in mission/src/assist/chat_actions.ts (same words read by static/open-app.mjs), which accepts only the phrase at the very END: 'in the canvas' or 'in kheira'. Run against real wording it misses "
+         "'in canvas', 'in the kheira canvas', 'in kheira canvas', 'inside/within kheira', 'in kheira please', 'in the canvas, not a browser'. A miss falls to the model, and since K7 the default is the real browser, so a tab opens there.",
+         "Make the one pattern take natural wording: in / inside / within / on, an optional 'the', then canvas or kheira or 'kheira canvas' or 'kheira's canvas', anywhere in the sentence (before or after the address, before ' on <machine>'), "
+         "trailing words like please / not a browser ignored. Keep it ONE shared rule for chat_actions.ts and open-app.mjs (no second copy), and tell the model in prompts.ts the same words. Words that merely contain the letters (e.g. 'canvases.com') must not trigger.",
+         "Tests first, each failing before: every phrase in the Why list -> own canvas pane; with a machine ('... in the kheira canvas on effibit01'); plain 'open example.com' still -> real browser; a url containing the word canvas still -> real browser. " + TR("trail grep 'IN_CANVAS' aux/packages", "trail callers IN_CANVAS"),
+         TESTS1ST],
+  test="chat_actions.test.ts: all natural 'in canvas / in Kheira' wordings open the own canvas; plain open stays real browser",
+  out="the owner can say 'open <app> in the kheira canvas' (or similar) and it opens in Kheira's canvas, not a browser tab."),
  TNC(key="k8", who="t3-claude", pts=2, wave=13, after=["m8b"],
   title="v1.2.0 K8 Take over on a tab of the owner's own browser: pause the agent and say so, not E_NOT_FOUND",
   owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", MI + "browserext/service.ts", MI + "browserext/service.test.ts", MI + "browserext/holds.ts", MI + "browserext/holds.test.ts",
@@ -1445,7 +1458,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -1534,7 +1547,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 17), k
+        assert c["wave"] in range(1, 18), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
