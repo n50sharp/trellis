@@ -9,8 +9,11 @@
 
 import { capText, CAP_REASONS } from "../runner/cap_text.ts";
 import { missionWallSeconds } from "../runner/run.ts";
+import { isStoppedReason } from "../store/states.ts";
 import type { TasksPort } from "./fanout.ts";
 import { missionNameField } from "./work.ts";
+
+export { isStoppedReason };
 
 // "question" = a step waits for the owner's Retry / Skip / Stop in the chat (the task is still running on its machine)
 export type BlockKind = "approval" | "cap" | "error" | "question";
@@ -67,24 +70,28 @@ function whole(n: unknown, min = 1): number | undefined {
   return typeof n === "number" && Number.isFinite(n) && n >= min ? Math.floor(n) : undefined;
 }
 
-/** The block a mission shows; undefined when it is not blocked. */
+/** The block a mission shows; undefined unless blocked or stopped by the owner. */
 export function blockOf(i: BlockInput): MissionBlock | undefined {
-  if (i.state !== "blocked") return undefined;
-  if (i.approval) {
+  const stopped = i.state === "failed" && isStoppedReason(i.reason);
+  if (i.state !== "blocked" && !stopped) return undefined;
+  if (!stopped && i.approval) {
     return { kind: "approval", text: i.approval.text || APPROVAL_BLOCK_TEXT, task_id: i.approval.task_id ?? "", node: i.approval.node ?? "", step: 1, steps: 1 };
   }
   const t = i.blocked[i.blocked.length - 1];
-  if (!t) return { kind: "error", text: i.reason?.trim() || "This mission is blocked.", task_id: "", node: "", step: 1, steps: 1 };
+  if (!t) return { kind: "error", text: i.reason?.trim() || (stopped ? "Stopped by you." : "This mission is blocked."), task_id: "", node: "", step: 1, steps: 1 };
   const steps = whole(t.steps) ?? 1;
   const step = Math.min(steps, whole(t.step) ?? 1);
-  if (APPROVAL_REASONS.includes(t.reason)) {
+  if (!stopped && APPROVAL_REASONS.includes(t.reason)) {
     return { kind: "approval", text: t.detail?.trim() || APPROVAL_BLOCK_TEXT, task_id: t.task_id, node: t.node, step, steps };
   }
-  if (t.reason === "owner_question" || t.reason.startsWith("owner_question@")) {
+  if (!stopped && (t.reason === "owner_question" || t.reason.startsWith("owner_question@"))) {
     return { kind: "question", text: t.detail?.trim() || questionText(step, steps), task_id: t.task_id, node: t.node, step, steps };
   }
   const kind: BlockKind = CAP_KINDS.includes(t.reason) ? "cap" : "error";
-  const line = t.detail?.trim() || capText({ reason: CAP_REASONS.includes(t.reason) ? t.reason : "error", step, steps, ...(kind === "error" && !CAP_REASONS.includes(t.reason) ? { detail: t.reason } : {}) });
+  const line =
+    (stopped ? i.reason?.trim() : "") ||
+    t.detail?.trim() ||
+    capText({ reason: CAP_REASONS.includes(t.reason) ? t.reason : "error", step, steps, ...(kind === "error" && !CAP_REASONS.includes(t.reason) ? { detail: t.reason } : {}) });
   return { kind, text: line ?? t.reason, task_id: t.task_id, node: t.node, step, steps };
 }
 

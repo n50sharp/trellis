@@ -11,7 +11,7 @@ import type { MissionChat } from "../../mission/src/chat/api.ts";
 import { GoalJudge, JUDGE_EVENT_KINDS, judgeMission } from "../../mission/src/judge/index.ts";
 import { buildMissionReport } from "../../mission/src/kanban/report.ts";
 import type { KanbanProjection } from "../../mission/src/kanban/project.ts";
-import { APPROVAL_REFUSAL, blockOf, stopReason } from "../../mission/src/plan/resume.ts";
+import { APPROVAL_REFUSAL, blockOf, isStoppedReason, stopReason } from "../../mission/src/plan/resume.ts";
 import { byTime, isOwnerQuestion } from "../../mission/src/findings/consume.ts";
 import type { FindingsConsumer } from "../../mission/src/findings/index.ts";
 import { runApprovals } from "../../mission/src/trust/run_approvals.ts";
@@ -98,15 +98,43 @@ export function createOverlordJudge(
   // ---- why a mission is blocked ----
   // What each task_blocked event said (the plain line, the step), for the mission view's `block`; refilled from the ledger on a restart.
   const blockInfo = new Map<string, { reason: string; detail?: string; step?: number; steps?: number; node?: string }>();
-  // A Continue starts a new task that takes over from the blocked one (body.resume_of); the old one no longer holds the mission blocked.
-  const markTakenOver = (task_id: string): void => {
+  const stepProgress = new Map<string, { step: number; steps: number; node?: string }>();
+  // A Continue starts a new task that takes over from the blocked/stopped one (body.resume_of); the old one no longer holds the mission blocked.
+  const markTakenOver = (task_id: string, mission_id?: string): void => {
     b.missionStore.stmt("UPDATE mission_task_states SET final = 1 WHERE task_id = ? AND state = 'blocked'").run(task_id);
+    if (mission_id) {
+      b.missionStore.stmt("UPDATE mission_task_states SET final = 1, block_reason = 'superseded' WHERE mission_id = ? AND state = 'blocked' AND block_reason = 'cancelled'").run(mission_id);
+    }
   };
   /** The node a blocked task ran on: the machine that claimed it, else the one it was assigned to. */
   const nodeOfTask = (task_id: string): string => {
     const t = taskStore.get(task_id);
     const claimed = taskStore.runs(task_id).at(-1)?.claimed_by;
-    return claimed || (t?.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : "") || blockInfo.get(task_id)?.node || "";
+    return claimed || (t?.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : "") || blockInfo.get(task_id)?.node || stepProgress.get(task_id)?.node || "";
+  };
+  /** The step and total steps last seen for a task (from task_blocked, task_progress, or taskStore). */
+  const stepOfTask = (task_id: string): { step?: number; steps?: number } => {
+    const info = blockInfo.get(task_id);
+    const prog = stepProgress.get(task_id);
+    let step = info?.step ?? prog?.step;
+    let steps = info?.steps ?? prog?.steps;
+    const t = taskStore.get(task_id);
+    if ((step === undefined || steps === undefined) && t?.last_progress) {
+      const m = /\bstep (\d+) of (\d+)\b/i.exec(t.last_progress);
+      if (m) {
+        step ??= Number(m[1]);
+        steps ??= Number(m[2]);
+      }
+    }
+    if (steps === undefined && t?.body) {
+      try {
+        const list = (JSON.parse(t.body) as { steps?: unknown }).steps;
+        if (Array.isArray(list) && list.length > 0) steps = list.length;
+      } catch {
+        /* non-JSON body */
+      }
+    }
+    return { ...(step !== undefined ? { step } : {}), ...(steps !== undefined ? { steps } : {}) };
   };
   /** A task of the mission waits for an owner approval: a run approval, or a machine's "Waiting for the owner's approval" progress line. */
   const approvalOf = (mission_id: string): { task_id: string; node: string } | undefined => {
@@ -120,24 +148,38 @@ export function createOverlordJudge(
     return undefined;
   };
   const offlineBlocked = new Set<string>(); // missions the offline pass blocked
-  /** Why a blocked mission is blocked; undefined for any other state. */
-  const blockFor = (mission: { mission_id: string; state: string }): MissionBlock | undefined => {
-    if (mission.state !== "blocked") return undefined;
-    const blocked: BlockedTask[] = consumer
-      .taskStates(mission.mission_id)
-      // Only the current run's question (a 9 Dec one never comes back); times compared as times, not text
-      .filter((r) => r.state === "blocked" && !r.final && plan.ofCurrentRun(mission.mission_id, r.task_id))
+  /** Why a blocked or stopped mission is blocked/resumable; undefined for any other state. */
+  const blockFor = (mission: { mission_id: string; state: string; state_reason?: string | null }): MissionBlock | undefined => {
+    const stopped = mission.state === "failed" && isStoppedReason(mission.state_reason);
+    if (mission.state !== "blocked" && !stopped) return undefined;
+    const states = consumer.taskStates(mission.mission_id);
+    let blocked: BlockedTask[] = states
+      // Only the current run's tasks (a 9 Dec one never comes back); times compared as times, not text
+      .filter((r) => r.state === "blocked" && r.block_reason !== "superseded" && (stopped || !r.final) && plan.ofCurrentRun(mission.mission_id, r.task_id))
       .sort((x, y) => byTime(x.updated_at, y.updated_at))
       .map((r) => {
         const i = blockInfo.get(r.task_id);
-        return { task_id: r.task_id, reason: r.block_reason ?? i?.reason ?? "blocked", ...(i?.detail ? { detail: i.detail } : {}), ...(i?.step !== undefined ? { step: i.step } : {}), ...(i?.steps !== undefined ? { steps: i.steps } : {}), node: nodeOfTask(r.task_id) };
+        const s = stepOfTask(r.task_id);
+        return { task_id: r.task_id, reason: r.block_reason ?? i?.reason ?? "blocked", ...(i?.detail ? { detail: i.detail } : {}), ...(s.step !== undefined ? { step: s.step } : {}), ...(s.steps !== undefined ? { steps: s.steps } : {}), node: nodeOfTask(r.task_id) };
       });
-    const waiting = approvalOf(mission.mission_id);
-    return blockOf({ state: "blocked", ...(offlineBlocked.has(mission.mission_id) ? { reason: "A machine is offline. The mission goes on when it is back." } : {}), blocked, ...(waiting ? { approval: waiting } : {}) });
+    if (stopped && blocked.length === 0) {
+      blocked = taskStore
+        .list({ mission_id: mission.mission_id })
+        .filter((t) => plan.ofCurrentRun(mission.mission_id, t.task_id) && t.state !== "done" && t.state !== "accepted")
+        .map((t) => ({ task_id: t.task_id, reason: "cancelled", ...stepOfTask(t.task_id), node: nodeOfTask(t.task_id) }));
+    }
+    const waiting = stopped ? undefined : approvalOf(mission.mission_id);
+    return blockOf({
+      state: stopped ? "failed" : "blocked",
+      ...(stopped ? { reason: mission.state_reason ?? undefined } : offlineBlocked.has(mission.mission_id) ? { reason: "A machine is offline. The mission goes on when it is back." } : {}),
+      blocked,
+      ...(waiting ? { approval: waiting } : {}),
+    });
   };
-  const withBlock = <M extends { mission_id: string; state: string }>(m: M): M & { block?: MissionBlock } => {
+  const withBlock = <M extends { mission_id: string; state: string; state_reason?: string | null }>(m: M): M & { block?: MissionBlock; stopped?: boolean } => {
+    const stopped = m.state === "failed" && isStoppedReason(m.state_reason);
     const block = blockFor(m);
-    return block ? { ...m, block } : m;
+    return { ...m, ...(stopped ? { stopped: true } : {}), ...(block ? { block } : {}) };
   };
   /** The current run's step that waits for the owner's Retry / Skip / Stop (the mission's block of kind question), else undefined. */
   const waitingStep = (mission_id: string): { task_id: string; step?: number } | undefined => {
@@ -210,6 +252,7 @@ export function createOverlordJudge(
       const r = await stopRunningMission(missionId, actor);
       return { mission_id: r.mission_id, state: r.state, reason: r.reason };
     }
+    if (mission.state !== "blocked") throw new MissionWebError("E_CONFLICT", "This mission is not running or blocked: there is nothing to stop.");
     const block = blockFor(mission);
     if (!block) throw new MissionWebError("E_CONFLICT", "This mission is not running or blocked: there is nothing to stop.");
     if (block.kind === "approval") throw new MissionWebError("E_CONFLICT", APPROVAL_REFUSAL);
@@ -401,20 +444,26 @@ export function createOverlordJudge(
     const q = (ev.payload ?? {}) as Record<string, unknown>;
     const n = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
     if (ev.kind === "task_blocked" && typeof q.task_id === "string") {
-      const step = n(q.step);
-      const steps = n(q.steps);
+      const prev = blockInfo.get(q.task_id);
+      const prog = stepProgress.get(q.task_id);
+      const step = n(q.step) ?? prev?.step ?? prog?.step;
+      const steps = n(q.steps) ?? prev?.steps ?? prog?.steps;
+      const node = ev.node_id || prev?.node || prog?.node;
       blockInfo.set(q.task_id, {
         reason: typeof q.block_reason === "string" ? q.block_reason : "blocked",
         ...(typeof q.detail === "string" && q.detail.trim() ? { detail: q.detail.trim() } : {}),
         ...(step !== undefined ? { step } : {}),
         ...(steps !== undefined ? { steps } : {}),
-        ...(ev.node_id ? { node: ev.node_id } : {}),
+        ...(node ? { node } : {}),
       });
     }
-    if (ev.kind === "task_progress" && typeof q.task_id === "string" && isOwnerQuestion(q.text)) {
-      // A step waits for the owner's Retry / Skip / Stop: the mission is blocked on it (findings/consume.ts); the block names the step
-      const at = /\bstep (\d+) of (\d+)/.exec(String(q.text));
-      blockInfo.set(q.task_id, { reason: "owner_question", ...(at ? { step: Number(at[1]), steps: Number(at[2]) } : {}), ...(ev.node_id ? { node: ev.node_id } : {}) });
+    if (ev.kind === "task_progress" && typeof q.task_id === "string") {
+      const at = /\bstep (\d+) of (\d+)\b/i.exec(String(q.text ?? ""));
+      if (at) stepProgress.set(q.task_id, { step: Number(at[1]), steps: Number(at[2]), ...(ev.node_id ? { node: ev.node_id } : {}) });
+      if (isOwnerQuestion(q.text)) {
+        // A step waits for the owner's Retry / Skip / Stop: the mission is blocked on it (findings/consume.ts); the block names the step
+        blockInfo.set(q.task_id, { reason: "owner_question", ...(at ? { step: Number(at[1]), steps: Number(at[2]) } : {}), ...(ev.node_id ? { node: ev.node_id } : {}) });
+      }
     }
     if (ev.kind === "task_assigned" && typeof q.body === "string" && q.body.includes("resume_of")) {
       // A Continue's task takes over from the blocked one (also when the ledger is replayed after a restart)

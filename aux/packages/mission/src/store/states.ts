@@ -29,3 +29,8 @@ export function isMissionState(v: unknown): v is MissionState {
 export function canTransition(from: MissionState, to: MissionState): boolean {
   return MISSION_TRANSITIONS[from].includes(to);
 }
+
+/** True when a mission's failed state reason records that the owner stopped it (not a real failure). */
+export function isStoppedReason(reason: unknown): boolean {
+  return typeof reason === "string" && /^stopped by /i.test(reason.trim());
+}

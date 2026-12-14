@@ -189,7 +189,8 @@ export function createOverlordWeb(b: OverlordBase, d: { plan: OverlordPlan; judg
     /** Continue a mission blocked by a cap or an error: the same task goes back to the same machine, from the step it stopped at. */
     continueMission: (missionId, actor) =>
       guarded(async () => {
-        const block = judge.blockFor(missions.get({ mission_id: missionId }).mission);
+        const { mission } = missions.get({ mission_id: missionId });
+        const block = judge.blockFor(mission);
         if (!block) throw new MissionWebError("E_CONFLICT", "This mission is not blocked: there is nothing to continue.");
         if (block.kind === "approval") throw new MissionWebError("E_CONFLICT", APPROVAL_REFUSAL);
         if (block.kind === "question") throw new MissionWebError("E_CONFLICT", QUESTION_REFUSAL); // R155: the step still runs; the owner answers in the chat
@@ -197,9 +198,9 @@ export function createOverlordWeb(b: OverlordBase, d: { plan: OverlordPlan; judg
         if (!old) throw new MissionWebError("E_CONFLICT", "Nothing to continue: the task that stopped is gone.");
         const r = await continueBlocked(
           { tasks },
-          { mission_id: missionId, block, task: { task_id: old.task_id, title: old.title, assignee: old.assignee, body: old.body, app: old.app }, nonce: randomUUID().slice(0, 8) },
+          { mission_id: missionId, ...(mission.name ? { mission_name: mission.name } : {}), block, task: { task_id: old.task_id, title: old.title, assignee: old.assignee, body: old.body, app: old.app }, nonce: randomUUID().slice(0, 8) },
         );
-        judge.markTakenOver(old.task_id);
+        judge.markTakenOver(old.task_id, mission.state === "failed" ? missionId : undefined);
         const machine = await plan.machineName(r.node);
         await missions.transition({ mission_id: missionId, to: "running", reason: continueText(loginOf(actor), r.step, machine), by: actor });
         return { mission_id: missionId, state: "running" as const, task_id: r.task_id, node: r.node, step: r.step, steps: r.steps };

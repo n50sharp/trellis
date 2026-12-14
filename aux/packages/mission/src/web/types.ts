@@ -64,6 +64,10 @@ export interface MissionRecord {
   planned_by?: string;
   created_at: string | number;
   report_ref?: string;
+  /** Why the mission ended (e.g. "stopped by ..."); present when set on failed. */
+  state_reason?: string;
+  /** True when failed only because the owner stopped it (can Continue from the step it stopped at). */
+  stopped?: boolean;
   archived?: boolean;
   archived_at?: string | null;
   archived_by?: string | null;
@@ -174,9 +178,9 @@ export interface MissionWebService {
     missionId: string,
     actor?: string,
   ): Promise<StartMissionResult> | StartMissionResult;
-  /** Continue a mission blocked by a cap or an error (owner login; an approval block answers E_CONFLICT). */
+  /** Continue a mission blocked by a cap or an error, or stopped by the owner (an approval block answers E_CONFLICT). */
   continueMission?(missionId: string, actor: string): Promise<ContinueMissionResult> | ContinueMissionResult;
-  /** Stop a blocked mission (owner login): it ends failed with "stopped by <login>: <block text>". */
+  /** Stop a running or blocked mission (owner login): it ends failed with "stopped by <login>: <reason>". */
   stopMission?(missionId: string, actor: string): Promise<StopMissionResult> | StopMissionResult;
   /**
    * The owner's bare Stop in a mission's chat: a running or blocked mission is ended like the Stop button does it, and `said` is the plain line

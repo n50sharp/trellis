@@ -6,7 +6,7 @@
 //
 // Every row here is derived: apply() is the only writer, rebuild() drops the tables and replays in seq order.
 
-import { canTransition, isMissionState } from "./states.ts";
+import { canTransition, isMissionState, isStoppedReason } from "./states.ts";
 import type { MissionRole } from "./ui_fields.ts";
 import type { AppRecord, MissionEdit, MissionStore, ModeSop, MissionTask, StepWayHint, TimeWindow } from "./store.ts";
 
@@ -280,8 +280,10 @@ export class MissionProjection {
     const { from, to } = p;
     if (!isMissionState(from) || !isMissionState(to)) throw new Reject("from and to must be mission states");
     if (from !== m.state) throw new Reject(`cannot move from ${from}: mission is ${m.state}`);
-    if (!canTransition(from, to)) throw new Reject(`cannot move a mission from ${from} to ${to}`);
-    this.store.setState(mission_id, to, at);
+    const reason = str(p, "reason") ?? null;
+    const resumingStopped = from === "failed" && to === "running" && isStoppedReason(m.state_reason);
+    if (!resumingStopped && !canTransition(from, to)) throw new Reject(`cannot move a mission from ${from} to ${to}`);
+    this.store.setState(mission_id, to, at, to === "failed" ? reason : null);
   }
 
   /** Edit a draft or planned mission's setup; a planned mission goes back to draft (its plan stays in the ledger). */

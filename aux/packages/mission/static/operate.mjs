@@ -24,7 +24,7 @@ import "./mode.mjs";
 import "./ops.mjs";
 import { mountStop } from "./stop.mjs";
 import { createPanesController, renderPlaceholder } from "./operate-panes.mjs";
-import { createMissionPickerController, createStartBarController, isOpenMission, NO_MISSION_PICK } from "./operate-startbar.mjs";
+import { createMissionPickerController, createStartBarController, isOpenMission, missionFullName, NO_MISSION_PICK } from "./operate-startbar.mjs";
 import { createDrawerController } from "./operate-drawer.mjs";
 import { createResetController } from "./operate-reset.mjs";
 import { createMissionMenuController } from "./operate-mission-menu.mjs";
@@ -419,6 +419,9 @@ export function mountOperate(rootOrDoc, opts = {}) {
   const pageLoader = createPageLoader(doc);
   const drawer = createDrawerController({ doc, api, state, feed: pageFeed, location: loc, closeMenu: () => setMenuOpen(false), tabFetch: activeFetch, tabES: activeES });
   const bar = createStartBarController({ doc, api, state, opts, refresh, toggleGoal: () => goalHandle?.toggle() });
+  const stopFetch = (url, init) => activeFetch()?.(url, init);
+  if (el.stopSlot) stopHandle = (opts.mountStop ?? mountStop)(el.stopSlot, { doc, ...(win ? { window: win } : {}), fetch: stopFetch, EventSource: activeES(), autoRefresh: Boolean(doFetch) });
+  const syncStopMission = () => stopHandle?.setMission?.(state.selectedId, state.selectedMission ? missionFullName(state.selectedMission) : "", state.selectedMission?.state);
   const panes = createPanesController({
     doc,
     api,
@@ -428,7 +431,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     source,
     setFeedback,
     chooseMission,
-    stopped: () => Boolean(stopHandle?.controller?.state?.()?.stopped) || Boolean(doc.body?.classList?.contains?.("fleet-stopped")),
+    stopped: () => Boolean(stopHandle?.controller?.getState?.()?.stopped ?? stopHandle?.controller?.state?.()?.stopped) || Boolean(doc.body?.classList?.contains?.("fleet-stopped")),
     onOpenApp: () => {
       learn?.closePanel?.();
       memory?.closePanel?.();
@@ -528,6 +531,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
     state.selectedMission = { ...state.selectedMission, ...m };
     state.missions = state.missions.map((x) => (x.mission_id === id ? state.selectedMission : x));
+    syncStopMission();
     bar.render();
     picker.render();
     return true;
@@ -713,6 +717,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     // The owner's choice reaches the node (attached browser tabs join it); also posted for the restored selection on first load.
     if (!state.sampleMode && doFetch) void api.send(`${apiBase}/selected`, { mission_id: state.selectedId }).catch(() => null);
     state.judgement = null;
+    syncStopMission();
     bar.render();
     picker.selected();
     // The goal check follows the selected mission (hidden when it has no judgement)
@@ -747,12 +752,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
     }
 
     await mountDynamicSlots({ keepChat });
-    if (el.stopSlot && !el.stopSlot.dataset?.stopMounted) {
-      stopHandle = (opts.mountStop ?? mountStop)(el.stopSlot, { doc, fetch: activeFetch(), EventSource: activeES() });
-    }
-    if (!state.sampleMode && stopHandle?.controller?.refresh) {
-      await stopHandle.controller.refresh().catch(() => {});
-    }
+    syncStopMission();
+    if (!state.sampleMode) await stopHandle?.controller?.refresh?.().catch(() => {});
     panes.renderNow();
     drawer.mountTabs();
   }
@@ -885,8 +886,13 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.waiting = list.filter((w) => typeof w?.missionId === "string" && w.missionId).map((w) => ({ missionId: w.missionId, name: String(w.name || "Unnamed mission") }));
     needs.render();
   };
+  const reloadIfLive = () => state.selectedId && !state.sampleMode && !state.starting && void reloadSelectedMission().catch(() => {});
+  const onNeedsYouChat = () => (state.selectedMission?.state === "planned" || state.selectedMission?.state === "blocked") && reloadIfLive();
+  const onMissionStopped = (ev) => (!ev?.detail?.missionId || ev.detail.missionId === state.selectedId) && reloadIfLive();
+  doc.addEventListener?.("kheira:chat-needs-you", onNeedsYouChat);
   bus?.addEventListener(MISSION_SELECTED, onMissionSelected);
   bus?.addEventListener(MISSIONS_WAITING, onMissionsWaiting);
+  bus?.addEventListener("kheira:mission-stopped", onMissionStopped);
 
   // The embedded canvas asks for "Try again" with a postMessage (it cannot reach this page's state).
   const onMessage = (ev) => {
@@ -956,6 +962,8 @@ export function mountOperate(rootOrDoc, opts = {}) {
       win?.removeEventListener?.("message", onMessage);
       bus?.removeEventListener?.(MISSION_SELECTED, onMissionSelected);
       bus?.removeEventListener?.(MISSIONS_WAITING, onMissionsWaiting);
+      bus?.removeEventListener?.("kheira:mission-stopped", onMissionStopped);
+      doc.removeEventListener?.("kheira:chat-needs-you", onNeedsYouChat);
       unsubMission?.();
       kanbanHandle?.close?.();
       stopHandle?.close?.();

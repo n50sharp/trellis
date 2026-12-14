@@ -186,3 +186,37 @@ test("a progress note without a step number on a continued task still names the 
   assert.equal(blocked!.payload["steps"], 5);
   assert.match(String(blocked!.payload["detail"]), /step 3 of 5/);
 });
+
+test("K4: blockOf returns a resumable block for a stopped mission (never approval/question) and undefined for a really failed mission", () => {
+  const stoppedRun = blockOf({
+    state: "failed",
+    reason: "stopped by alice: the mission was stopped while it was running",
+    blocked: [{ task_id: "t1", reason: "cancelled", detail: "stopped by alice", step: 2, steps: 5, node: "n1" }],
+  });
+  assert.ok(stoppedRun);
+  assert.equal(stoppedRun.kind, "error");
+  assert.equal(stoppedRun.task_id, "t1");
+  assert.equal(stoppedRun.node, "n1");
+  assert.equal(stoppedRun.step, 2);
+  assert.equal(stoppedRun.steps, 5);
+
+  const stoppedApproval = blockOf({
+    state: "failed",
+    reason: "stopped by alice: Waiting for you",
+    blocked: [{ task_id: "t2", reason: "capability_gap", detail: "needs tool", step: 3, steps: 5, node: "n1" }],
+    approval: { task_id: "t2", node: "n1" },
+  });
+  assert.ok(stoppedApproval);
+  assert.equal(stoppedApproval.kind, "error", "a stopped mission is no longer waiting on approval");
+
+  const stoppedQuestion = blockOf({
+    state: "failed",
+    reason: "stopped by alice: question",
+    blocked: [{ task_id: "t3", reason: "owner_question@r1", detail: "Retry?", step: 4, steps: 5, node: "n1" }],
+  });
+  assert.ok(stoppedQuestion);
+  assert.equal(stoppedQuestion.kind, "error", "a stopped mission is no longer waiting on a question");
+
+  assert.equal(blockOf({ state: "failed", reason: "minion crashed", blocked: [{ task_id: "t4", reason: "agent_crash", step: 2, steps: 5, node: "n1" }] }), undefined);
+  assert.equal(blockOf({ state: "failed", blocked: [{ task_id: "t5", reason: "error", node: "n1" }] }), undefined);
+});

@@ -2284,12 +2284,12 @@ test("R87: startAvailability keeps approval text for approval/missing block and 
   assert.equal(noBlock.canStart, false);
   assert.equal(noBlock.reason, "It is blocked and waiting for you. Approve or deny it in Agent Chat.");
   assert.equal(Boolean(noBlock.canContinue), false);
-  assert.equal(Boolean(noBlock.canStop), false);
+  assert.equal(noBlock.canStop, true);
 
   const approval = startAvailability({ state: "blocked", block: { kind: "approval", text: "Waiting for you: approve or deny it in Agent Chat.", task_id: "t1", node: "ryzen", step: 1, steps: 2 } });
   assert.equal(approval.reason, "It is blocked and waiting for you. Approve or deny it in Agent Chat.");
   assert.equal(Boolean(approval.canContinue), false);
-  assert.equal(Boolean(approval.canStop), false);
+  assert.equal(approval.canStop, true);
 
   const capLine = "Ran out of time on step 2 of 5 (Verify checkout) after 10 minutes";
   const cap = startAvailability({ state: "blocked", block: { kind: "cap", text: capLine, task_id: "t1", node: "effibit01", step: 2, steps: 5 } });

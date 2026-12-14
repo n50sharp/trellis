@@ -1521,6 +1521,78 @@ test("M10: replay of 40 old ended missions keeps none in memory; their chat, boa
         fs.rmSync(dir, { recursive: true, force: true });
       }
     });
+
+    test("K4: stopped mission (remote or local n-local) continues from stopped step; really failed cannot; approval stop refuses 409", async () => {
+      const steps = [
+        { instruction: "Open app", assignee: "minion:n-eff", app_origin: MAP },
+        { instruction: "Click layer", assignee: "minion:n-eff", app_origin: MAP },
+        { instruction: "Watch flight", assignee: "minion:n-eff", app_origin: MAP },
+      ];
+      const core = new FakeMissionsCore("overlord", "n-local", { nodes: [workNode("n-eff", "effibit01", MAP)], ts: "2026-12-14T10:00:00Z" });
+      const { dir, h, id } = await bootPlanned("k4-", core, "Changi K4", steps);
+      const queue = new FleetTasks({ store: new TaskStore(path.join(dir, "fleet.db")), append: (evs) => core.ledgerAppend(evs as never) as never });
+      try {
+        // 1) Running mission stopped on step 2 of 3 -> getPlan shows stopped:true and block at step 2 -> continueMission resumes from step 2
+        await h.web!.startMission(id, "human:cheng");
+        const t1 = String(core.ledger.find((e) => e.kind === "task_assigned" && e.payload.mission_id === id)!.payload.task_id);
+        await queue.record("task_claimed", { task_id: t1, run_id: "r-k4-1", claimed_by: "n-eff", lease_expires: "2026-12-14T10:05:00Z" });
+        await queue.record("task_progress", { task_id: t1, run_id: "r-k4-1", text: "Step 2 of 3: Click layer" });
+        await h.poll();
+        await h.web!.stopMission!(id, "human:cheng");
+        await h.poll();
+
+        const view = h.web!.getPlan(id) as { mission: { state: string; stopped?: boolean; block?: { task_id: string; node: string; step: number; steps: number } } };
+        assert.equal(view.mission.state, "failed");
+        assert.equal(view.mission.stopped, true);
+        assert.equal(view.mission.block?.task_id, t1);
+        assert.equal(view.mission.block?.node, "n-eff");
+        assert.equal(view.mission.block?.step, 2);
+        assert.equal(view.mission.block?.steps, 3);
+
+        const cont = await h.web!.continueMission!(id, "human:cheng");
+        assert.equal(cont.state, "running");
+        assert.equal(cont.step, 2);
+        assert.equal(cont.node, "n-eff");
+        assert.notEqual(cont.task_id, t1);
+        await h.poll();
+        assert.equal((h.web!.getPlan(id) as { mission: { state: string; stopped?: boolean } }).mission.state, "running");
+        assert.equal((h.web!.getPlan(id) as { mission: { stopped?: boolean } }).mission.stopped, undefined);
+
+        // 2) Local n-local task stopped on step 1 of 2 and continued
+        const own = (await queue.create({ idempotency_key: "k-own-k4", title: "local", body: JSON.stringify({ mission_id: id, instruction: "Do", steps: ["A", "B"] }), assignee: "minion:n-local", mission_id: id } as never)).task.task_id;
+        await queue.record("task_claimed", { task_id: own, run_id: "r-k4-local", claimed_by: "n-local", lease_expires: "2026-12-14T10:05:00Z" });
+        await queue.record("task_progress", { task_id: own, run_id: "r-k4-local", text: "Step 1 of 2: A" });
+        await h.poll();
+        await h.web!.stopMission!(id, "human:cheng");
+        await h.poll();
+        const contLocal = await h.web!.continueMission!(id, "human:cheng");
+        assert.equal(contLocal.node, "n-local");
+        assert.equal(contLocal.step, 1);
+
+        // 3) Approval-blocked mission keeps block.kind === "approval" and refuses direct stop (R87: approve/deny in chat)
+        const created2 = (await h.web!.createMission({ text: "Approval test", objective: "Approval test", fields: { machines: ["effibit01"], systems: [MAP] } as never }, "human:cheng")) as { mission: { mission_id: string } };
+        const id2 = created2.mission.mission_id;
+        for (let i = 0; i < 100; i++) {
+          if ((h.web!.getPlan(id2) as { mission: { state: string } } | null)?.mission.state === "planned") break;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        await h.web!.startMission(id2, "human:cheng");
+        const t2 = String(core.ledger.find((e) => e.kind === "task_assigned" && e.payload.mission_id === id2)!.payload.task_id);
+        await queue.record("task_claimed", { task_id: t2, run_id: "r-k4-2", claimed_by: "n-eff", lease_expires: "2026-12-14T10:05:00Z" });
+        await queue.record("task_blocked", { task_id: t2, run_id: "r-k4-2", mission_id: id2, block_reason: "wall_cap", detail: "Ran out of time", step: 1, steps: 3 });
+        const { approval } = runApprovals.request({ mission_id: id2, task_id: t2, minion: "n-eff", what: "Run terminal" });
+        try {
+          await h.poll();
+          assert.equal((h.web!.getPlan(id2) as { mission: { block?: { kind: string } } }).mission.block?.kind, "approval");
+          await assert.rejects(Promise.resolve().then(() => h.web!.stopMission!(id2, "human:cheng")), { code: "E_CONFLICT" });
+        } finally {
+          runApprovals.cancelTask(approval.task_id);
+        }
+      } finally {
+        await h.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
   }
 }
 

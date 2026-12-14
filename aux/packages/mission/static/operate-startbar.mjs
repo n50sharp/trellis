@@ -23,17 +23,24 @@ export function isOpenMission(m) {
   return Boolean(m) && m.state !== "done" && !m.archived;
 }
 
+/** True when a failed mission ended only because the owner stopped it (it can Continue from the step it stopped at). */
+export function isStoppedMission(m) {
+  return Boolean(m) && m.state === "failed" && !m.archived && (m.stopped === true || /^stopped by /i.test(String(m.state_reason || m.reason || "").trim()));
+}
+
 /** The status pill of a row in the header list, in the words of r198-mission-select-open.png. */
 const ROW_PILL_WORDS = { draft: "draft", planned: "ready", running: "running", blocked: "paused", judging: "checking", done: "done", failed: "failed" };
 export function missionRowPill(m) {
   if (m?.archived) return "archived";
+  if (isStoppedMission(m)) return "stopped";
   return ROW_PILL_WORDS[m?.state] ?? (m?.state ? String(m.state) : "draft");
 }
 /** The one line of detail under a row's name: its mode, what it is doing, where it runs (only what the list knows). */
 const ROW_DETAIL_WORDS = { draft: "not planned yet", planned: "not started", running: "running now", blocked: "waiting", judging: "checking the result", done: "achieved", failed: "ended with a problem" };
 export function missionRowDetail(m) {
   const where = String(m?.machine_name || "").trim();
-  return [MODE_LABELS[m?.mode] ?? "", m?.archived ? "archived, read only" : ROW_DETAIL_WORDS[m?.state] ?? "", where ? `on ${where}` : ""].filter(Boolean).join(" · ");
+  const stateLine = m?.archived ? "archived, read only" : isStoppedMission(m) ? "stopped by you" : (ROW_DETAIL_WORDS[m?.state] ?? "");
+  return [MODE_LABELS[m?.mode] ?? "", stateLine, where ? `on ${where}` : ""].filter(Boolean).join(" · ");
 }
 
 /** The mission's whole name for the tooltip (the list cuts long names); never its id. */
@@ -57,6 +64,13 @@ export function missionStateWord(state) {
   return STATE_WORDS[state] ?? (state ? String(state) : "No mission");
 }
 
+function continueHintOf(block) {
+  if (block?.node && block?.step) return `Runs again on ${block.node} from step ${block.step} with a fresh time limit`;
+  if (block?.node) return `Runs again on ${block.node} with a fresh time limit`;
+  if (block?.step) return `Runs again from step ${block.step} with a fresh time limit`;
+  return "Runs again with a fresh time limit";
+}
+
 /**
  * Can the selected mission start, and if not, why in a sentence. A draft is planned first, then started.
  * Returns { word, canStart, reason, hint }: `reason` explains a disabled Start, `hint` is a note beside an enabled one.
@@ -77,7 +91,7 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
     case "blocked": {
       const block = mission.block;
       if (!block || block.kind === "approval") {
-        return { word, canStart: false, reason: "It is blocked and waiting for you. Approve or deny it in Agent Chat.", hint: "", canContinue: false, canStop: false, continueHint: "" };
+        return { word, canStart: false, reason: "It is blocked and waiting for you. Approve or deny it in Agent Chat.", hint: "", canContinue: false, canStop: true, continueHint: "" };
       }
       if (block.kind === "question") {
         // A step waits for the owner's Retry / Skip / Stop in Agent Chat; Continue would start the step a second time, Stop ends the mission
@@ -85,14 +99,7 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
       }
       const reason = String(block.text || "").trim() || "This mission is blocked.";
       const canContinue = block.task_id !== "" || Boolean(block.node);
-      const continueHint = block.node && block.step
-        ? `Runs again on ${block.node} from step ${block.step} with a fresh time limit`
-        : block.node
-          ? `Runs again on ${block.node} with a fresh time limit`
-          : block.step
-            ? `Runs again from step ${block.step} with a fresh time limit`
-            : "Runs again with a fresh time limit";
-      return { word, canStart: false, reason, hint: "", canContinue, canStop: true, continueHint };
+      return { word, canStart: false, reason, hint: "", canContinue, canStop: true, continueHint: continueHintOf(block) };
     }
     case "judging":
       // A mission that waits for the owner says so; "Checking result..." only while the judge turn runs.
@@ -101,6 +108,12 @@ export function startAvailability(mission, { sampleMode = false, judgement = nul
     case "done":
       return { word, canStart: false, reason: "It is finished. Create a new mission to run it again.", hint: "" };
     case "failed":
+      if (isStoppedMission(mission)) {
+        const block = mission.block;
+        const canContinue = block ? (block.task_id !== "" || Boolean(block.node)) : true;
+        const reason = String(block?.text || mission.state_reason || "").trim() || "Stopped by you.";
+        return { word: "Stopped", canStart: false, reason, hint: "", canContinue, canStop: false, continueHint: continueHintOf(block) };
+      }
       // No retry offer; the owner starts a new mission (the canvas header shows a plain New mission)
       return { word, canStart: false, reason: 'Failed · it cannot be restarted. Say "new mission" to try again.', hint: "" };
     default:
@@ -130,14 +143,15 @@ export function createStartBarController({ doc, api, state, opts, refresh, toggl
   function render() {
     const mission = state.selectedMission;
     const stateNow = mission?.state || "";
+    const stopped = isStoppedMission(mission);
     if (el.pill) {
-      el.pill.textContent = stateNow || "No mission";
+      el.pill.textContent = stopped ? "stopped" : (stateNow || "No mission");
       el.pill.className = `status-pill state-${stateNow || "draft"}`;
     }
     const a = startAvailability(mission, { sampleMode: state.sampleMode, judgement: state.judgement });
-    // The bar is contextual: Start only while the mission can start, Continue only when it can continue; a failed or
-    // finished mission shows a plain New mission (never a primary Start, never a retry); Stop is the header's (stop.mjs) or the chat's.
-    const closed = Boolean(mission) && !state.sampleMode && (stateNow === "failed" || stateNow === "done");
+    // The bar is contextual: Start only while the mission can start, Continue only when it can continue (blocked or stopped);
+    // a really failed or finished mission shows a plain New mission (never a primary Start, never a retry); Stop is the header's (stop.mjs) or the chat's.
+    const closed = Boolean(mission) && !state.sampleMode && ((stateNow === "failed" && !a.canContinue) || stateNow === "done");
     if (el.word) {
       el.word.textContent = a.word;
       // The "Checking result" state opens the goal check beside the mission picker
@@ -373,7 +387,11 @@ export function createMissionPickerController({ doc, api, state, navigate, choos
     const name = shown ? missionLabel(shown) : "No mission";
     if (nameEl) nameEl.textContent = name;
     picker.value = state.selectedId;
-    picker.dataset.missionName = shown ? name : "";
+    if (picker.dataset) {
+      picker.dataset.missionId = state.selectedId;
+      picker.dataset.missionName = shown ? name : "";
+    }
+    picker.setAttribute?.("data-mission-id", state.selectedId);
     picker.setAttribute("title", `Mission: ${shown ? missionFullName(shown) : "No mission"}. Pick a mission: it shows on this page and its chat opens in Talk to.`);
     if (!listEl) return;
     rows = listRows();

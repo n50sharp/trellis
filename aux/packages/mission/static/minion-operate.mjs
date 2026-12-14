@@ -45,7 +45,8 @@ const DRAFT_STORAGE_PREFIX = "kheira.minion.draft.";
 const MACHINE_TARGET_ID = "machine";
 const MACHINE_TARGET_NAME = "This machine";
 const MODE_DETAIL = { advisor: "Apprentice asks before each step", operator: "Operator", supervisor: "Supervisor" };
-const MISSION_STATE_WORDS = { queued: "waiting to start", running: "working", blocked: "paused", paused: "paused", done: "done", failed: "failed" };
+const MISSION_STATE_WORDS = { queued: "waiting to start", running: "working", blocked: "paused", paused: "paused", done: "done", failed: "failed", stopped: "stopped" };
+const isStoppedMission = (m) => Boolean(m) && m.state === "failed" && (m.stopped === true || /^stopped by /i.test(String(m.state_reason || m.reason || "").trim()));
 
 const STATE_LABEL = { queued: "Waiting", running: "Working", done: "Done", blocked: "Blocked" };
 const LINK_LABEL = { none: "Not joined", pending: "Waiting", joined: "Joined" };
@@ -576,7 +577,8 @@ export function mountMinionOperate(opts = {}) {
         dom.canvasNow.textContent = formatCanvasNowLine({ stopped: false, tasks: vt, machineName: machineName || "" });
         return;
       }
-      const stWords = MISSION_STATE_WORDS[m?.state] || m?.state || "ready";
+      const stateKey = isStoppedMission(m) ? "stopped" : m?.state;
+      const stWords = MISSION_STATE_WORDS[stateKey] || m?.state || "ready";
       dom.canvasNow.textContent = `${targetName(pickedId)} · ${stWords}`;
       return;
     }
@@ -657,7 +659,7 @@ export function mountMinionOperate(opts = {}) {
     const parts = [];
     if (typeof m?.step === "number" && typeof m?.steps === "number") parts.push(`step ${m.step} of ${m.steps}`);
     else if (typeof m?.step === "string" && m.step.trim()) parts.push(m.step.trim());
-    else if (m?.state) parts.push(MISSION_STATE_WORDS[m.state] || m.state);
+    else if (m?.state) parts.push(MISSION_STATE_WORDS[isStoppedMission(m) ? "stopped" : m.state] || m.state);
     const modeWords = typeof m?.mode === "string" ? (MODE_DETAIL[m.mode] || MODE_LABELS[m.mode] || "") : "";
     if (modeWords) parts.push(modeWords);
     return parts.join(" · ");
@@ -669,6 +671,7 @@ export function mountMinionOperate(opts = {}) {
     if (m?.state === "running") return { text: "running", cls: "pill-running", dot: false };
     if (m?.state === "queued") return { text: "waiting", cls: "pill-queued", dot: false };
     if (m?.state === "blocked" || m?.state === "paused") return { text: "paused", cls: "pill-paused", dot: false };
+    if (isStoppedMission(m)) return { text: "stopped", cls: "pill-failed", dot: false };
     if (m?.state === "failed") return { text: "failed", cls: "pill-failed", dot: false };
     if (m?.state === "done") return { text: "done", cls: "pill-done", dot: false };
     return { text: String(m?.state || "running"), cls: "", dot: false };

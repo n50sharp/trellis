@@ -106,7 +106,7 @@ function readPickerMission(doc) {
   }
   const id = String(picker.dataset?.missionId ?? picker.getAttribute?.("data-mission-id") ?? "").trim();
   const rawTitle = String(picker.getAttribute?.("title") ?? picker.title ?? "").replace(/^Mission:\s*/i, "").trim();
-  const nameEl = picker.querySelector?.(".mission-picker-name");
+  const nameEl = picker.querySelector?.(".mission-picker-name") ?? picker.querySelector?.(".mission-select-name");
   const name = id ? (rawTitle || String(nameEl?.textContent ?? picker.textContent ?? "").trim()) : "";
   return id ? { missionId: id, missionName: name } : null;
 }
@@ -233,14 +233,17 @@ export function createStopController(opts = {}) {
     emit();
   }
 
-  function setMission(nextId, nextName) {
+  const win = typeof opts.window === "object" && opts.window ? opts.window : null;
+
+  function setMission(nextId, nextName, nextMissionState) {
     const cleanId = String(nextId ?? "").trim();
     const cleanName = nextName !== undefined ? String(nextName ?? "").trim() : (cleanId === state.missionId ? state.missionName : "");
-    if (cleanId === state.missionId && cleanName === state.missionName) return snapshot();
+    const reopened = Boolean(cleanId && cleanId === state.stoppedMissionId && (nextMissionState === "running" || nextMissionState === "blocked"));
+    if (cleanId === state.missionId && cleanName === state.missionName && !reopened) return snapshot();
     const idChanged = cleanId !== state.missionId;
     state.missionId = cleanId;
     state.missionName = cleanName;
-    if (idChanged && state.stopped && !state.fleetStopped) {
+    if ((idChanged || reopened) && state.stopped && !state.fleetStopped) {
       state.stopped = false;
       state.scope = "";
       state.stoppedMissionId = "";
@@ -313,6 +316,10 @@ export function createStopController(opts = {}) {
       state.phase = "stopped";
       syncPolling();
       emit();
+      if (win?.dispatchEvent) {
+        const Ev = typeof CustomEvent === "function" ? CustomEvent : null;
+        win.dispatchEvent(Ev ? new Ev("kheira:mission-stopped", { detail: { missionId: targetId } }) : { type: "kheira:mission-stopped", detail: { missionId: targetId } });
+      }
     } catch (err) {
       applyError(err, "idle");
     }
@@ -467,6 +474,9 @@ function insertBanner(doc, slotEl, banner, bannerHostOpt) {
 
 /** Mount the Stop button into `slotEl` (#stop-slot), plus the full-width stopped banner and Resume confirm sheet. */
 export function mountStop(slotEl, opts = {}) {
+  if (slotEl._stopHandle && typeof slotEl._stopHandle.destroy === "function") {
+    slotEl._stopHandle.destroy();
+  }
   const doc = opts.doc ?? slotEl.ownerDocument;
   const win = opts.window ?? doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
   ensureCss(doc, "stop.css", "data-trellis-stop-css");
@@ -644,6 +654,7 @@ export function mountStop(slotEl, opts = {}) {
 
   ctrl = createStopController({
     ...opts,
+    ...(win ? { window: win } : {}),
     missionId: initialMissionId,
     missionName: initialMissionName,
     onChange: render,
@@ -702,9 +713,9 @@ export function mountStop(slotEl, opts = {}) {
   render(ctrl.getState());
   if (opts.autoRefresh !== false) void ctrl.refresh();
 
-  return {
+  const handle = {
     controller: ctrl,
-    setMission: (id, name) => ctrl.setMission(id, name),
+    setMission: (id, name, missionState) => ctrl.setMission(id, name, missionState),
     destroy() {
       ctrl.destroy();
       if (typeof doc.removeEventListener === "function") {
@@ -717,11 +728,14 @@ export function mountStop(slotEl, opts = {}) {
       modalOverlay.remove();
       slotEl.replaceChildren();
       delete slotEl.dataset.stopMounted;
+      if (slotEl._stopHandle === handle) delete slotEl._stopHandle;
     },
     close() {
       this.destroy();
     },
   };
+  slotEl._stopHandle = handle;
+  return handle;
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {

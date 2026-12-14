@@ -70,6 +70,8 @@ export interface Mission {
   planned_by: string | null;
   created_by: string | null;
   report_ref: string | null;
+  /** Why the mission ended (e.g. "stopped by <login>: ..."); present when set on failed. */
+  state_reason?: string;
   /** Why the last planning attempt failed (plain words); cleared when the setup is edited or a plan is saved. */
   plan_error?: string;
   archived?: boolean;
@@ -144,6 +146,7 @@ CREATE TABLE IF NOT EXISTS missions (
   planned_by TEXT,
   created_by TEXT,
   report_ref TEXT,
+  state_reason TEXT,
   plan_error TEXT,
   archived INTEGER NOT NULL DEFAULT 0,
   archived_at TEXT,
@@ -215,6 +218,7 @@ function toMission(r: Row): Mission {
     planned_by: strOrNull(r.planned_by),
     created_by: strOrNull(r.created_by),
     report_ref: strOrNull(r.report_ref),
+    ...(typeof r.state_reason === "string" && r.state_reason !== "" ? { state_reason: r.state_reason } : {}),
     ...(typeof r.plan_error === "string" && r.plan_error !== "" ? { plan_error: r.plan_error } : {}),
     ...(Number(r.archived) === 1 ? { archived: true } : {}),
     ...(typeof r.archived_at === "string" && r.archived_at !== "" ? { archived_at: r.archived_at } : {}),
@@ -317,6 +321,7 @@ export class MissionStore {
     const cols = (this.db.prepare("PRAGMA table_info(missions)").all() as Row[]).map((c) => String(c.name));
     for (const [c, ddl] of [
       ["name", "TEXT"],
+      ["state_reason", "TEXT"],
       ["plan_error", "TEXT"],
       ["sub_objectives", "TEXT NOT NULL DEFAULT '[]'"],
       ["roles", "TEXT NOT NULL DEFAULT '[]'"],
@@ -451,8 +456,8 @@ export class MissionStore {
     );
   }
 
-  setState(missionId: string, state: MissionState, at: string): void {
-    this.stmt("UPDATE missions SET state = ?, updated_at = ? WHERE mission_id = ?").run(state, at, missionId);
+  setState(missionId: string, state: MissionState, at: string, reason: string | null = null): void {
+    this.stmt("UPDATE missions SET state = ?, state_reason = ?, updated_at = ? WHERE mission_id = ?").run(state, reason, at, missionId);
   }
 
   /**

@@ -484,3 +484,41 @@ test("archive works for a mission stuck in judging: it moves to failed, then is 
   });
 });
 
+test("K4: state_reason persists across rebuild; a stopped mission can move failed -> running, while a really failed mission cannot", async () => {
+  await withApi(async (api, core, dir) => {
+    const stopped = await api.create({ text: "stopped run" });
+    const failed = await api.create({ text: "crashed run" });
+    for (const m of [stopped.mission, failed.mission]) {
+      await api.transition({ mission_id: m.mission_id, to: "planned" });
+      await api.transition({ mission_id: m.mission_id, to: "running" });
+    }
+    await api.transition({ mission_id: stopped.mission.mission_id, to: "failed", reason: "stopped by cheng: stopped while running", by: "human:cheng" });
+    await api.transition({ mission_id: failed.mission.mission_id, to: "failed", reason: "minion crashed", by: "overlord" });
+
+    assert.equal(api.store.get(stopped.mission.mission_id)!.state_reason, "stopped by cheng: stopped while running");
+    assert.equal(api.store.get(failed.mission.mission_id)!.state_reason, "minion crashed");
+
+    // A really failed mission still cannot move failed -> running
+    await assert.rejects(
+      api.transition({ mission_id: failed.mission.mission_id, to: "running", by: "human:cheng" }),
+      (e: unknown) => e instanceof CoreError && e.code === "E_CONFLICT",
+    );
+    assert.equal(canTransition("failed", "running"), false);
+
+    // Rebuild keeps state_reason identical
+    const live = api.store.dump();
+    const rebuilt = new MissionStore(join(dir, "rebuilt-stopped.db"));
+    try {
+      new MissionProjection(rebuilt).rebuild(core.events);
+      assert.deepEqual(rebuilt.dump(), live);
+    } finally {
+      rebuilt.close();
+    }
+
+    // A stopped mission CAN continue (failed -> running), clearing state_reason
+    const resumed = await api.transition({ mission_id: stopped.mission.mission_id, to: "running", reason: "cheng continued from step 2", by: "human:cheng" });
+    assert.equal(resumed.mission.state, "running");
+    assert.equal(resumed.mission.state_reason, undefined);
+  });
+});
+

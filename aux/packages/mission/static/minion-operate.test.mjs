@@ -1176,6 +1176,48 @@ test("Stop stops this machine only: with pollMs 0 a stopped machine starts no St
   page.close();
 });
 
+test("K4: minion page shows #estop in #minion-stop-slot whenever the picked mission is running or blocked, and labels stopped missions 'stopped'", async () => {
+  const d = makeDom();
+  for (const tag of ["div", "div"]) {
+    void tag;
+  }
+  const add = (tag, id, parent = d.doc.body, hidden = false) => {
+    const el = d.doc.createElement(tag);
+    el.id = id;
+    el.hidden = hidden;
+    parent.appendChild(el);
+    return el;
+  };
+  const select = add("div", "mission-select");
+  add("button", "mission-picker", select);
+  add("span", "mission-select-name", select);
+  add("div", "mission-list", d.doc.body, true);
+  const missions = [
+    { mission_id: "m-run", name: "Run flights", state: "running" },
+    { mission_id: "m-app", name: "Wait approval", state: "blocked" },
+    { mission_id: "m-stop", name: "Stopped flights", state: "failed", stopped: true, state_reason: "stopped by cheng: stopped" },
+  ];
+  const f = fakeFetch({
+    "GET /ops/stop": () => ({ status: 200, body: { stopped: false } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { login: "cheng", join: { state: "joined", overlord: "ov" } } }),
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: [] } }),
+    "GET /mission/api/minion/missions": () => ({ status: 200, body: { missions } }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { node_id: "n-1", node_name: "effibit01", panes: [] } }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null, mountAssist: () => ({ close() {} }) });
+  await page.ready;
+  await flush();
+
+  for (let i = 1; i <= 3; i++) {
+    d.doc.getElementById(`minion-opt-${i}`).click();
+    const estop = d.stopSlot.querySelector("#estop");
+    assert.ok(estop && !estop.hidden && !estop.disabled, `estop visible and enabled on minion page for row ${i}`);
+  }
+  const stopPill = d.doc.getElementById("minion-opt-3").querySelector(".mission-row-pill");
+  assert.equal(stopPill.textContent, "stopped", "stopped mission pill reads stopped, not failed");
+  page.close();
+});
+
 // ---- R198-D: unified canvas source picker, embedded Tasks & calls-only Terminal, and #canvas-now ----
 
 function makeD198MinionDom(doc = makeDoc()) {

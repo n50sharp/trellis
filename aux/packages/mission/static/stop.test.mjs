@@ -588,3 +588,65 @@ test("D41: an accepted Stop closes every approval request still open in Agent Ch
     ["/ops/stop"],
   );
 });
+
+test("K4: setMission with running state clears a mission-only stop so #estop re-enables and banner hides", async () => {
+  const doc = makeTestDoc();
+  const fakeWin = makeFakeWindow();
+  const slot = doc.createElement("div");
+  slot.id = "stop-slot";
+  doc.body.append(slot);
+
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    if (method === "GET" && url === "/ops/stop") return jsonResponse(200, { stopped: false, nodes: [] });
+    if (method === "POST" && url === "/mission/api/m-1/stop") return jsonResponse(200, { ok: true, mission_id: "m-1", state: "failed" });
+    if (method === "POST" && url === APPROVALS_ROUTE) return jsonResponse(200, { cancelled: 0 });
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+
+  const mounted = mountStop(slot, { fetch, window: fakeWin, missionId: "m-1", missionName: "Watch Changi" });
+  await flushMicrotasks();
+
+  const stopBtn = slot.querySelector("#estop");
+  const banner = doc.body.querySelector("#stop-banner");
+  stopBtn.click();
+  await flushMicrotasks();
+
+  assert.equal(stopBtn.disabled, true);
+  assert.equal(banner.hidden, false);
+
+  // Mission continued -> setMission with running state clears mission stop
+  mounted.setMission("m-1", "Watch Changi", "running");
+  assert.equal(stopBtn.disabled, false, "#estop re-enables when mission runs again");
+  assert.equal(stopBtn.querySelector(".stop-label").textContent, "Stop");
+  assert.equal(banner.hidden, true, "stop banner hides when mission runs again");
+  mounted.destroy();
+});
+
+test("K4: mounting Stop on a slot that already auto-mounted replaces it cleanly with one #estop and one #stop-banner", async () => {
+  const doc = makeTestDoc();
+  const fakeWin = makeFakeWindow();
+  const slot = doc.createElement("div");
+  slot.id = "stop-slot";
+  doc.body.append(slot);
+
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    calls.push({ method, url });
+    if (method === "GET" && url === "/ops/stop") return jsonResponse(200, { stopped: false, nodes: [] });
+    if (method === "POST" && url === "/mission/api/m-1/stop") return jsonResponse(200, { ok: true, mission_id: "m-1", state: "failed" });
+    if (method === "POST" && url === APPROVALS_ROUTE) return jsonResponse(200, { cancelled: 0 });
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+
+  mountStop(slot, { doc, fetch, autoRefresh: false });
+  const mounted = mountStop(slot, { doc, window: fakeWin, fetch, missionId: "m-1", missionName: "Changi", autoRefresh: false });
+
+  assert.equal(doc.body.querySelectorAll("#estop").length, 1, "one #estop");
+  assert.equal(doc.body.querySelectorAll("#stop-banner").length, 1, "one #stop-banner");
+  slot.querySelector("#estop").click();
+  await flushMicrotasks();
+  assert.equal(calls.some((c) => c.method === "POST" && c.url === "/mission/api/m-1/stop"), true);
+  mounted.destroy();
+});
