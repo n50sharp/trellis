@@ -1004,7 +1004,8 @@ el.overlayCanvas.addEventListener("mousedown", (ev) => {
     }
     return;
   }
-  el.overlayCanvas.focus();
+  // never scroll the page that frames the canvas: the lease bar (Hand back) would leave the screen
+  el.overlayCanvas.focus({ preventScroll: true });
   inputBatcher.push({
     type: "down",
     x: pos.x,
