@@ -16,6 +16,7 @@ import { looksLikeAddress } from "../learn/app_name.ts";
 import { applyTestRunsToCoverage, formatCoverageReport } from "../learn/coverage.ts";
 import { continuedLine, triesLine, type Continued, type RecheckRun } from "../learn/explore_skill.ts";
 import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, skippedMessage, type SweepResult } from "../learn/explore.ts";
+import { keptMessage } from "../learn/objective.ts";
 import { onExploreStop } from "../learn/explore_stop.ts";
 import { chatSessionKey, heldElsewhereText, nodeHolds, type TabHolds } from "../browserext/holds.ts";
 
@@ -382,7 +383,7 @@ export function testsMessage(tests: readonly SkillTestRun[]): string {
 }
 
 /** The plain closing message: what was saved, by name. */
-export type SweepSummary = Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[]; alreadyCovered?: ReadonlyArray<{ name: string; skill: string }>; viaTool?: ReadonlyArray<{ name: string; words: string }> };
+export type SweepSummary = Pick<SweepResult, "skipped" | "timeUp"> & Partial<SweepResult> & { updated?: readonly string[]; kept?: readonly string[]; keptSummary?: readonly string[]; alreadyCovered?: ReadonlyArray<{ name: string; skill: string }>; viaTool?: ReadonlyArray<{ name: string; words: string }> };
 
 /** "I used 3 of the 8 minutes you gave me." (rounded to whole minutes; under half a minute is said as such). */
 export function usedMessage(usedMs: number, givenMinutes: number): string {
@@ -409,8 +410,9 @@ export function exploreClosing(app: string, end: ExploreEnded, agentSaid = "", f
   } else if (sweep) {
     // The feature sweep's last words: what it did not cover, by name and why (or that it covered every feature it found)
     const left = skippedMessage(sweep.skipped, sweep.timeUp);
-    // An objective the app already had a skill for is updated, not added again
+    // An objective the app already had a skill for is updated, not added again (or kept untouched when a clean working skill won the duel)
     if (sweep.updated && sweep.updated.length > 0) lines.push(`I updated ${sweep.updated.length === 1 ? "one skill I already had" : `${sweep.updated.length} skills I already had`} (same objective, so no copy): ${sweep.updated.join(", ")}.`);
+    if (sweep.kept && sweep.kept.length > 0) lines.push(keptMessage(sweep.kept, sweep.keptSummary));
     // What a working skill already covers is left alone, and said
     if (sweep.alreadyCovered && sweep.alreadyCovered.length > 0) lines.push(`Already covered by a working skill, so I left ${sweep.alreadyCovered.length === 1 ? "it" : "them"} alone: ${sweep.alreadyCovered.slice(0, 8).map((a) => `${a.name} (by ${a.skill})`).join("; ")}${sweep.alreadyCovered.length > 8 ? `; and ${sweep.alreadyCovered.length - 8} more` : ""}.`);
     // Which skills reach the app through its own tools (not clicks), and that a change always asks first
@@ -453,10 +455,14 @@ export function mergeSweeps(a: SweepSummary | undefined, b: SweepSummary): Sweep
   const cov = [...(a.coverage ?? [])];
   for (const c of b.coverage ?? []) if (!cov.some((x) => x.name === c.name)) cov.push(c);
   const saved = [...a.saved, ...b.saved];
-  const names = new Set([...saved, ...(a.updated ?? []), ...(b.updated ?? [])]);
+  const kept = [...(a.kept ?? []), ...(b.kept ?? [])];
+  const keptSummary = [...(a.keptSummary ?? []), ...(b.keptSummary ?? [])];
+  const names = new Set([...saved, ...(a.updated ?? []), ...(b.updated ?? []), ...kept]);
   return {
     saved,
     updated: [...(a.updated ?? []), ...(b.updated ?? [])],
+    ...(kept.length > 0 ? { kept } : {}),
+    ...(keptSummary.length > 0 ? { keptSummary } : {}),
     viaTool: [...(a.viaTool ?? []), ...(b.viaTool ?? [])],
     alreadyCovered: [...(a.alreadyCovered ?? []), ...(b.alreadyCovered ?? [])],
     // a feature skipped in an earlier pass that a later pass saved is not skipped any more
@@ -670,7 +676,7 @@ export function createExploreChat(deps: ExploreChatDeps): (i: { text: string; se
         }
         const r = await Promise.race([deps.session.sweep!(s.session_id, Math.max(0, until - reserveMs - now()), round), stopSignal]);
         if (r === "stop") return ownerStop();
-        const progressed = r.saved.length > 0 || r.skipped.length > 0 || (r as SweepSummary).updated?.length || (r as SweepSummary).alreadyCovered?.length || (r as SweepSummary).viaTool?.length || deps.session.status(s.session_id).steps > stepsBefore;
+        const progressed = r.saved.length > 0 || r.skipped.length > 0 || (r as SweepSummary).updated?.length || (r as SweepSummary).kept?.length || (r as SweepSummary).alreadyCovered?.length || (r as SweepSummary).viaTool?.length || deps.session.status(s.session_id).steps > stepsBefore;
         sweep = mergeSweeps(sweep, r);
         if (r.timeUp || r.notRun) break;
         if (until - reserveMs - now() < (deps.minRoundMs ?? 45_000)) break;

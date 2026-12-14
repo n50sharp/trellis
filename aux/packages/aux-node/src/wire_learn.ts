@@ -1,13 +1,15 @@
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type http from "node:http";
 import { parseSkillText, SkillStore, SKILL_FILE } from "@trellis/skills";
 // same module as @trellis/skills uses (one write-origin store); not re-exported by its index (agent-runtime review.ts imports it the same way)
 import { withWriteOrigin } from "../../skills/src/provenance.ts";
 import { ApiLearnService, LearnError, LearnService, appDisplayName, handleLearnHttp, learnVocabFromSeed, pickVocab, vocabFileStore, vocabText, type AppAddressVocab, type LearnStorePort, type ReplayResult, type StoredSkill } from "../../mission/src/learn/index.ts";
+import { skillRunsReader, type SkillRunCheck } from "../../mission/src/learn/skill_duel.ts";
 import { clearCoverWith } from "../../mission/src/learn/blocker.ts";
 import type { SourceTarget } from "../../mission/src/assist/source_chat.ts";
 import { collectSeed, fetchSeedProbe, pickSeed, seedFileStore, seedText, type SeedList } from "../../mission/src/learn/seed.ts";
@@ -327,6 +329,27 @@ export interface LearnWiringOptions {
   logger?: Pick<Logger, "info">;
 }
 
+function nodeSkillRuns(stateDir: string): (skill: string) => SkillRunCheck[] {
+  const dbPath = path.join(stateDir, "node.db");
+  return (skill) => {
+    if (!existsSync(dbPath)) return [];
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(dbPath);
+      db.exec("PRAGMA busy_timeout = 1000");
+      return skillRunsReader({ stmt: (sql) => db!.prepare(sql) })(skill);
+    } catch {
+      return [];
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // ignore close error
+      }
+    }
+  };
+}
+
 /** Null when this node has no pane controller (or browser extension) or no state dir (nothing to watch, nowhere to save). */
 export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   const auxLog = o.logger ?? createLogger();
@@ -350,6 +373,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
     panes,
     store: learnStorePort({ stateDir, append: o.append }),
     run: appendRun,
+    runs: nodeSkillRuns(stateDir),
     machine: machineName,
     vocab: vocabStore,
     // A near-copy merged away is removed on every machine and never installed here again (skills_sync.ts merged)

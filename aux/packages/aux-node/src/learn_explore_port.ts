@@ -85,6 +85,8 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
     rechecked?: RecheckRun[];
   }
   const exploreRuns = new Map<string, ExploreRun>();
+  /** Skills already duel-verified during this session's sweep so verify() does not run them a third time. */
+  const duelVerified = new Map<string, Set<string>>();
   const explorePort: ExploreSessionPort = {
     seedList: seedAnswer,
     panes() {
@@ -206,8 +208,23 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
         save: async (name, goal) => {
           if (!goal) return surface.save(name);
           const r = await service.cut(w.sessionId, name, goal);
-          if (!w.kept.some((k) => k.id === r.skill.id)) w.kept.push(r.skill);
-          return { name: r.skill.name, updated: r.updated === true };
+          if (!r.kept) {
+            if (!w.kept.some((k) => k.id === r.skill.id)) w.kept.push(r.skill);
+            if (r.updated && r.skill.test?.status === "working") {
+              let set = duelVerified.get(w.sessionId);
+              if (!set) {
+                if (duelVerified.size >= ENDED_CAP) duelVerified.delete(duelVerified.keys().next().value!);
+                duelVerified.set(w.sessionId, (set = new Set()));
+              }
+              set.add(r.skill.id);
+            }
+          }
+          return {
+            name: r.skill.name,
+            updated: r.updated === true && !r.kept,
+            ...(r.kept ? { kept: true } : {}),
+            ...(r.summary ? { summary: r.summary } : {}),
+          };
         },
         drop: () => service.drop(w.sessionId),
       };
@@ -325,6 +342,8 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
      */
     async verify(sessionId, limitMs): Promise<SkillTestRun[]> {
       const saved = ended.get(sessionId)?.saved ?? [];
+      const alreadyTested = duelVerified.get(sessionId);
+      duelVerified.delete(sessionId);
       const paneId = endedPane.get(sessionId);
       const t0 = now();
       const out: SkillTestRun[] = [];
@@ -345,6 +364,10 @@ export function createExplorePort(d: ExplorePortDeps): ExplorePort {
           // gone (the owner deleted it already)
         }
         if (!data) continue;
+        if (alreadyTested?.has(id) && data.test?.status === "working") {
+          out.push(row(data.test));
+          continue;
+        }
         // an unsafe skill is never run, and says so even when the time is up
         if (left <= 0 && !unsafeReason(data)) {
           out.push(row({ status: "untested", reason: "the time was up" }));

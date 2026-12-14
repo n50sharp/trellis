@@ -26,6 +26,7 @@ import { inPaneTurn, withinBound } from "./pane_turn.ts";
 import { nearCopy, nearCopyGroups } from "./near_copy.ts";
 import { appOf, recordRun, skillRunOf, type RunCtx, type RunRes } from "./skill_run.ts";
 import { mayRun, type GuardVerdict, type HeldInfo, type HoldRead } from "./health_guard.ts";
+import { isCleanSkill, runSkillDuel, type SkillRunCheck } from "./skill_duel.ts";
 import { skillHash } from "../../../aux-sdk/src/fingerprint.ts";
 import type { SkillHoldLiftedPayload, SkillRunPayload, SkillRunVia } from "../../../aux-sdk/src/types.ts";
 import type { VocabStore } from "./vocab.ts";
@@ -123,6 +124,11 @@ export interface LearnServiceDeps {
    * ever held. A lifted hold (7 days, skill or app changed) is written as one `skill_hold_lifted` through `audit`.
    */
   health?: HoldRead;
+  /**
+   * Reads the run records of one skill (for deciding whether a working skill is clean before replacing it).
+   * Combined with the runs recorded through this service instance.
+   */
+  runs?: (skill: string) => readonly SkillRunCheck[] | Promise<readonly SkillRunCheck[]>;
 }
 
 /** What the learn service needs of skill sharing when it merges a copy away. */
@@ -202,9 +208,21 @@ export class LearnService {
   private readonly deferred = new Map<string, { skill: string; res: RunRes; ctx: RunCtx; held?: true }>();
   /** Holds already written as lifted (skill + held_since), so a lift is written once, not on every run. */
   private readonly lifted = new Set<string>();
+  /** Run records observed by this service instance (fallback when deps.runs is absent). */
+  private readonly runHistory = new Map<string, SkillRunPayload[]>();
+  /** Sessions currently running a K1 duel (events from hookActor during the duel are ignored). */
+  private readonly dueling = new Set<string>();
 
   constructor(deps: LearnServiceDeps) {
     this.deps = deps;
+  }
+
+  private noteHistory(p: SkillRunPayload | undefined): void {
+    if (!p) return;
+    const list = this.runHistory.get(p.skill) ?? [];
+    list.push(p);
+    if (list.length > 50) list.splice(0, list.length - 50);
+    this.runHistory.set(p.skill, list);
   }
 
   /** The node gives the service its way to reach an app's own tools once the panes and the approvals exist. */
@@ -288,12 +306,13 @@ export class LearnService {
     const l = this.session(id);
     if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is ${l.info.state}`);
     if (!Array.isArray(events)) throw new LearnError("E_BAD_REQUEST", "events must be a list");
+    if (this.dueling.has(id)) return this.status(id);
     await l.rec.feed(events.filter(validEvent) as RecInputEvent[], at);
     return this.status(id);
   }
 
   /** Saves one skill from the steps recorded and not yet taken, keeps the recording running for the next. */
-  private async saveSteps(l: Live, stepsIn: LearnStep[], nameRaw: unknown, objective?: ObjectiveGoal): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated?: boolean }> {
+  private async saveSteps(l: Live, stepsIn: LearnStep[], nameRaw: unknown, objective?: ObjectiveGoal): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated?: boolean; kept?: boolean; summary?: string }> {
     // A skill never starts with a click that only opened a popover or menu its next step did not use
     const { steps, lead } = dropIdleOpeners(stepsIn);
     const name = cleanName(nameRaw);
@@ -332,14 +351,14 @@ export class LearnService {
       const mine = { objective: objective.objective, ...(goal.check ? { check: goal.check } : {}) };
       // A name merged into a skill (its alias) is that skill's objective too: exploring finding it again updates the merged skill
       const dup = everything.find((s) => s.info.app.origin === data.app.origin && (sameObjective(mine, { objective: s.data.goal?.objective ?? s.data.name, ...(s.data.goal?.check ? { check: s.data.goal.check } : {}) }) || (s.data.aliases ?? []).some((a) => sameObjective(mine, { objective: a }))));
-      if (dup) return this.updateObjective(dup, data, l.rec.startUrl);
+      if (dup) return this.updateObjective(dup, data, l.rec.startUrl, l.info.pane_id, l.info.id);
     }
     // A near-copy of a skill of this app (the same objective in other words) is never a second skill: a WORKING one stays as it is
     // (the new name becomes another name of it), any other is updated with these steps (kept older steps, test cleared: tested again)
     const candidate = { info: { id: "", title: titleOf(data.app, data.name), name: data.name, app: data.app, steps: steps.length }, data };
     const near = everything.find((s) => nearCopy(candidate, s));
     if (near && near.data.test?.status === "working") return this.keepWorking(near, data.name);
-    if (near && this.deps.store.writeFile) return this.updateObjective(near, data, l.rec.startUrl);
+    if (near && this.deps.store.writeFile) return this.updateObjective(near, data, l.rec.startUrl, l.info.pane_id, l.info.id);
     let sid = skillId(data.app, data.name);
     let taken = everything.find((s) => s.info.id === sid || (norm(s.info.name) === norm(data.name) && s.info.app.origin === data.app.origin));
     if (taken && objective) {
@@ -384,16 +403,16 @@ export class LearnService {
    * Save the steps recorded since the last save as a skill with this name and keep recording (an exploring agent saves one
    * skill per useful path it finds). The next skill starts on the page the app is on now.
    */
-  async cut(id: string, name: unknown, objective?: ObjectiveGoal): Promise<{ session: LearnSession; skill: LearnedSkillInfo; updated?: boolean }> {
+  async cut(id: string, name: unknown, objective?: ObjectiveGoal): Promise<{ session: LearnSession; skill: LearnedSkillInfo; updated?: boolean; kept?: boolean; summary?: string }> {
     const l = this.session(id);
     if (l.info.state !== "recording") throw new LearnError("E_CONFLICT", `this recording is already ${l.info.state}`);
     const all = await l.rec.finish();
     // A skill whose first way is the app's own tool needs no recorded step
     const fresh = objective?.tool ? [] : all.slice(l.cutAt);
     if (fresh.length === 0 && !objective?.tool) throw new LearnError("E_BAD_REQUEST", "nothing new was recorded since the last saved skill: do the path in the app, then save it");
-    const { skill, updated } = await this.saveSteps(l, fresh, name, objective);
+    const { skill, updated, kept, summary } = await this.saveSteps(l, fresh, name, objective);
     await this.moveCut(l, objective?.tool ? l.cutAt : all.length);
-    return { session: this.status(id), skill, ...(updated ? { updated: true } : {}) };
+    return { session: this.status(id), skill, ...(updated ? { updated: true } : {}), ...(kept ? { kept: true } : {}), ...(summary ? { summary } : {}) };
   }
 
   private async moveCut(l: Live, at: number): Promise<void> {
@@ -413,24 +432,71 @@ export class LearnService {
   }
 
   /**
-   * The exploring pass found an objective this app already has a skill for: its steps, goal and done-check are replaced by the new
-   * ones, the old steps are kept (references/steps-v<n>.json), the version goes up and the test result is cleared (a new test run follows).
+   * The exploring pass found an objective this app already has a skill for. If the existing skill is clean and working (no failed
+   * run on its current steps_version), both old and candidate are dueled twice on the same pane and the better one stays; otherwise
+   * it is replaced as today (old steps kept in references/steps-v<n>.json, version + 1, test cleared).
    */
-  private async updateObjective(dup: { info: LearnedSkillInfo; data: LearnedSkillData }, fresh: LearnedSkillData, startUrl: string): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated: boolean }> {
+  private async updateObjective(
+    dup: { info: LearnedSkillInfo; data: LearnedSkillData },
+    fresh: LearnedSkillData,
+    startUrl: string,
+    paneId?: string,
+    sessionId?: string,
+  ): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated: boolean; kept?: boolean; summary?: string }> {
     const write = this.deps.store.writeFile;
     if (!write) throw new LearnError("E_CONFLICT", `"${dup.info.title}" already has this objective, and the old steps cannot be kept, so I left it as it is`);
     const was = dup.data;
     const version = was.steps_version ?? 1;
     const { direct: _d, test: _t, inputs: _i, tool: _tw, ...rest } = was;
     const goal: LearnGoal = { ...fresh.goal!, text: was.goal?.text ?? was.name, objective: was.goal?.objective ?? fresh.goal?.objective ?? was.name };
-    const next = withObjectiveInputs(applySkillBlanks({ ...rest, ...(fresh.tool ? { tool: fresh.tool } : {}), start_url: fresh.start_url || startUrl, steps: fresh.steps, goal, steps_version: version + 1, repaired: { at: this.now().toISOString(), why: "exploring found the same objective again" } }), fresh.inputs?.filter((i) => i.source === "item"));
+    const nextBase = withObjectiveInputs(applySkillBlanks({ ...rest, ...(fresh.tool ? { tool: fresh.tool } : {}), ...(fresh.direct ? { direct: fresh.direct } : {}), start_url: fresh.start_url || startUrl, steps: fresh.steps, goal, steps_version: version + 1, repaired: { at: this.now().toISOString(), why: "exploring found the same objective again" } }), fresh.inputs?.filter((i) => i.source === "item"));
+
+    let duelTest: SkillTest | undefined;
+    const dbRuns = this.deps.runs ? await this.deps.runs(dup.info.id) : [];
+    const memRuns = this.runHistory.get(dup.info.id) ?? [];
+    const runs = [...dbRuns, ...memRuns];
+    if (isCleanSkill(was, runs, this.texts.get(dup.info.id))) {
+      const app = paneId ? this.deps.panes.app(paneId) : null;
+      const appOpen = !!app && dup.info.app.origin === originOf(app.origin);
+      if (sessionId) this.dueling.add(sessionId);
+      try {
+        const duel = await runSkillDuel({
+          title: dup.info.title,
+          oldData: was,
+          newData: nextBase,
+          appOpen,
+          verify: (data, inputs) => this.verify(dup.info.id, paneId!, { data, ...(inputs ? { inputs } : {}) }),
+          now: () => this.now().getTime(),
+        });
+        if (duel.winner === "old") {
+          this.deps.audit?.("learn_kept", { skill: dup.info.id, old: duel.old, new: duel.new, reason: duel.reason });
+          return { skill: dup.info, data: dup.data, updated: false, kept: true, summary: duel.summary };
+        }
+        duelTest = { status: "working", at: this.now().toISOString(), reason: duel.reason };
+      } finally {
+        if (sessionId) this.dueling.delete(sessionId);
+      }
+    }
+
+    const next: LearnedSkillData = duelTest ? { ...nextBase, test: duelTest } : nextBase;
     await write.call(this.deps.store, dup.info.id, keptStepsPath(version), keptStepsText(was));
     const stored = (await this.deps.store.list()).find((x) => x.id === dup.info.id);
     if (!stored) throw new LearnError("E_NOT_FOUND", "the skill is gone");
-    await this.deps.store.patch(dup.info.id, stored.text, repairedText(stored.text, was, next));
+    const newText = repairedText(stored.text, was, next);
+    await this.deps.store.patch(dup.info.id, stored.text, newText);
+    this.texts.set(dup.info.id, newText);
     this.deps.audit?.("learn_updated", { skill: dup.info.id, version: version + 1, steps: next.steps.length });
     this.deps.onSaved?.(dup.info.id);
-    return { skill: { ...dup.info, steps: next.steps.length, ...(next.inputs?.length ? { inputs: next.inputs } : {}) }, data: next, updated: true };
+    return {
+      skill: {
+        ...dup.info,
+        steps: next.steps.length,
+        ...(duelTest ? { test: duelTest, test_words: testWords(duelTest) } : {}),
+        ...(next.inputs?.length ? { inputs: next.inputs } : {}),
+      },
+      data: next,
+      updated: true,
+    };
   }
 
   /** Stop and save as a skill tied to the app's origin (or discard). `name` names the last skill; steps earlier cuts took are not saved twice. */
@@ -754,11 +820,10 @@ export class LearnService {
     if (!verdict.run) return this.heldRun(s, paneId, as, via, opts.run, t0, inputs, verdict);
     // One record per run, written after it and never awaited; a mission run's record waits for the step's proof
     const noteRun = (r: RunRes): void => {
-      if (!this.deps.run) return;
       try {
         const ctx = this.runCtx(s, via, opts.run, t0, inputs);
         if (opts.run?.defer) this.deferred.set(paneId, { skill: s.info.id, res: r, ctx });
-        else recordRun(r, ctx);
+        else this.noteHistory(recordRun(r, ctx));
       } catch {
         // a run record never breaks a run
       }
@@ -1016,7 +1081,7 @@ export class LearnService {
    * a test that really ran writes one `skill_run` (via `o.via`, else check-up for a hand-over run, else test); one that ran
    * nothing (may change data, app not open, pane busy or not answering) writes none.
    */
-  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean; via?: "test" | "checkup" | "share_test"; data?: LearnedSkillData } = {}): Promise<SkillTest> {
+  async verify(id: string, paneId: string, o: { port?: LearnPanePort; limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean; via?: "test" | "checkup" | "share_test"; data?: LearnedSkillData; inputs?: Record<string, string> } = {}): Promise<SkillTest> {
     const cur = await this.get(id);
     // `data` = run these steps instead of the file's (the rollback check): nothing is written, no record, no hand-over
     const dry = o.data !== undefined;
@@ -1045,9 +1110,9 @@ export class LearnService {
       }
     }
     if (dry) return result;
-    if (this.deps.run && (ran.res || ran.threw !== undefined) && !NOT_RUN.has(result.reason ?? "")) {
+    if ((ran.res || ran.threw !== undefined) && !NOT_RUN.has(result.reason ?? "")) {
       try {
-        recordRun({ test: result, ...(ran.res ? { replay: ran.res } : {}), ...(ran.threw !== undefined ? { error: ran.threw } : {}) }, this.runCtx(s, o.via ?? (o.handOver ? "checkup" : "test"), undefined, t0));
+        this.noteHistory(recordRun({ test: result, ...(ran.res ? { replay: ran.res } : {}), ...(ran.threw !== undefined ? { error: ran.threw } : {}) }, this.runCtx(s, o.via ?? (o.handOver ? "checkup" : "test"), undefined, t0, o.inputs)));
       } catch {
         // a run record never breaks a test
       }
@@ -1063,7 +1128,7 @@ export class LearnService {
   }
 
   /** The run of one test inside its turn on the pane (verify's body): retried while the pane is busy; stops when `gone` says the turn was given up. */
-  private async testTurn(s: { info: LearnedSkillInfo; data: LearnedSkillData }, paneId: string, port: LearnPanePort, nap: (ms: number) => Promise<void>, o: { limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean }, at: string, gone: AbortSignal, ran: { res?: ReplayResult; threw?: string } = {}): Promise<SkillTest> {
+  private async testTurn(s: { info: LearnedSkillInfo; data: LearnedSkillData }, paneId: string, port: LearnPanePort, nap: (ms: number) => Promise<void>, o: { limitMs?: number; signal?: AbortSignal; handOver?: boolean; stay?: boolean; inputs?: Record<string, string> }, at: string, gone: AbortSignal, ran: { res?: ReplayResult; threw?: string } = {}): Promise<SkillTest> {
     const t0 = this.now().getTime();
     for (let n = 1; ; n++) {
       const left = o.limitMs === undefined ? undefined : o.limitMs - (this.now().getTime() - t0);
@@ -1096,6 +1161,7 @@ export class LearnService {
           ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
           ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
           ...(signal ? { signal } : {}),
+          ...(o.inputs ? { inputs: o.inputs } : {}),
           ...(s.data.tool ? (() => { const t = this.toolsFor(s.info.app.origin, paneId, { id: s.info.id, title: s.info.title, app: s.info.app.name }, false); return t ? { tools: t } : {}; })() : {}),
         });
         if (!gone.aborted) ran.res = res;
@@ -1128,14 +1194,14 @@ export class LearnService {
       const s = await this.get(id);
       for (const p of testPatches(s.data, result)) await this.deps.store.patch(id, p.from, p.to);
       this.deps.audit?.("learn_tested", { skill: id, status: result.status });
-      if (run && this.deps.run) {
+      if (run) {
         const waiting = run.pane_id !== undefined ? this.deferred.get(run.pane_id) : undefined;
         if (waiting && waiting.skill === id) {
           this.deferred.delete(run.pane_id!);
           // A held run already wrote its one record
-          if (!waiting.held) recordRun({ ...waiting.res, test: result }, waiting.ctx);
+          if (!waiting.held) this.noteHistory(recordRun({ ...waiting.res, test: result }, waiting.ctx));
         } else {
-          recordRun({ test: result }, this.runCtx(s, run.via ?? "mission", run, this.now().getTime()));
+          this.noteHistory(recordRun({ test: result }, this.runCtx(s, run.via ?? "mission", run, this.now().getTime())));
         }
       }
     } catch {

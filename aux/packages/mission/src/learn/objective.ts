@@ -50,8 +50,8 @@ export const SAVED_STATE_NOT_PUT_BACK: SweepSkip = { name: "the app's saved sett
 
 /** What an objective run needs of the app: the sweep's look / act, a save that takes the goal, and (optionally) a read-only tool call and a way to drop steps. */
 export interface ObjectiveSurface extends Omit<SweepSurface, "save"> {
-  /** Saves the steps recorded since the last skill under this name and goal. `updated` = it replaced the skill of the same objective instead of adding one. */
-  save(name: string, goal?: ObjectiveGoal): Promise<string | { name: string; updated: boolean }>;
+  /** Saves the steps recorded since the last skill under this name and goal. `updated` = it replaced the skill of the same objective instead of adding one; `kept` = an existing clean working skill stayed untouched. */
+  save(name: string, goal?: ObjectiveGoal): Promise<string | { name: string; updated: boolean; kept?: boolean; summary?: string }>;
   /** Forgets the steps recorded since the last skill (a press that led nowhere must not leak into the next skill). */
   drop?(): Promise<void>;
   /**
@@ -112,6 +112,10 @@ export interface ObjectiveOptions {
 export interface ObjectiveResult extends SweepResult {
   /** Objectives whose saved skill was updated instead of a new one added. */
   updated: string[];
+  /** Existing clean working skills kept untouched because the new candidate did not test better. */
+  kept?: string[];
+  /** Plain-word duel summaries explaining why each kept working skill stayed untouched. */
+  keptSummary?: string[];
   /** The objectives saved with the app's own tool as their first way (new or updated), each with how it runs, in plain words. */
   viaTool: Array<{ name: string; words: string }>;
   /** What was left alone because a working skill already covers it (the feature, and the skill's name). */
@@ -174,8 +178,8 @@ async function missingAtStart(run: ExploreRun, startNames: readonly Feature[]): 
 
 /** The result of a run, with the closing message. */
 function finish(run: ExploreRun, seedItems: readonly SeedItem[], startViewMissing: string[]): ObjectiveResult {
-  const { saved, updated, viaTool, alreadyCovered, rechecks, appWide, appChanged, tried, untried, skipped, timeUp, coverage } = run;
-  const head = objectiveMessage(saved, updated);
+  const { saved, updated, kept, keptSummary, keptTrail, viaTool, alreadyCovered, rechecks, appWide, appChanged, tried, untried, skipped, timeUp, coverage } = run;
+  const head = objectiveMessage(saved, updated, kept, keptSummary);
   const tail = skipped.length === 0 ? "I went through every objective I found; nothing skipped." : `${skippedMessage(skipped, timeUp)} Ask me to explore again to cover them.`;
   const toolLine = viaTool.length === 0 ? "" : ` ${viaTool.length === 1 ? "One skill uses" : `${viaTool.length} skills use`} the app's own tools, not clicks: ${viaTool.map((v) => `${v.name} (${v.words.replace(/^uses the app's own tools? /, "")})`).join("; ")}.`;
   const coveredLine = alreadyCovered.length === 0 ? "" : ` Already covered by a working skill, so I left ${alreadyCovered.length === 1 ? "it" : "them"} alone: ${alreadyCovered.slice(0, 8).map((a) => `${a.name} (by ${a.skill})`).join("; ")}${alreadyCovered.length > 8 ? `; and ${alreadyCovered.length - 8} more` : ""}.`;
@@ -196,11 +200,49 @@ function finish(run: ExploreRun, seedItems: readonly SeedItem[], startViewMissin
     ...(c.earlier ? { earlier: c.earlier } : {}),
     ...(c.control ? { control: c.control } : {}),
   }));
-  return { saved, updated, viaTool, alreadyCovered, rechecks, appWide, appChanged, startViewMissing, tried, untried, trail: [...seedTrail, ...run.featureTrail], skipped, timeUp, coverage: sortCoverageMostUsefulFirst(coverage, seedItems), message: `${head}${toolLine}${coveredLine}${appLine}${changedLine} ${tail}` };
+  const rawTrail: ItemTrail[] = [...seedTrail, ...run.featureTrail];
+  const trail =
+    keptTrail.size === 0
+      ? rawTrail
+      : rawTrail.map((t) => (t.outcome === "covered" && !t.skipped && t.skill && keptTrail.has(t.skill) ? { ...t, kept: true } : t));
+  return {
+    saved,
+    updated,
+    ...(kept.length > 0 ? { kept } : {}),
+    ...(keptSummary.length > 0 ? { keptSummary } : {}),
+    viaTool,
+    alreadyCovered,
+    rechecks,
+    appWide,
+    appChanged,
+    startViewMissing,
+    tried,
+    untried,
+    trail,
+    skipped,
+    timeUp,
+    coverage: sortCoverageMostUsefulFirst(coverage, seedItems),
+    message: `${head}${toolLine}${coveredLine}${appLine}${changedLine} ${tail}`,
+  };
 }
 
-function objectiveMessage(saved: readonly string[], updated: readonly string[]): string {
-  if (updated.length === 0) return sweepMessage(saved, [], false).replace(/ I went through every clickable feature I found; nothing skipped\.$/, "");
-  const upd = `I updated ${updated.length === 1 ? "one skill I already had" : `${updated.length} skills I already had`} (same objective, so no copy): ${updated.join(", ")}.`;
-  return saved.length === 0 ? upd : `${sweepMessage(saved, [], false).replace(/ I went through every clickable feature I found; nothing skipped\.$/, "")} ${upd}`;
+/** Plain-word summary line when existing clean working skills won the duel and stayed untouched. */
+export function keptMessage(kept: readonly string[], keptSummary: readonly string[] = []): string {
+  if (keptSummary.length === kept.length && keptSummary.length > 0) return keptSummary.join(" ");
+  if (keptSummary.length > 0) return `${keptSummary.join(" ")} Kept ${kept.length} working ${kept.length === 1 ? "skill" : "skills"} as-is: ${kept.join(", ")}.`;
+  return `Kept ${kept.length === 1 ? "one working skill" : `${kept.length} working skills`} as-is: ${kept.join(", ")}.`;
+}
+
+function objectiveMessage(saved: readonly string[], updated: readonly string[], kept: readonly string[], keptSummary: readonly string[]): string {
+  const parts: string[] = [];
+  if (saved.length > 0 || (updated.length === 0 && kept.length === 0)) {
+    parts.push(sweepMessage(saved, [], false).replace(/ I went through every clickable feature I found; nothing skipped\.$/, ""));
+  }
+  if (updated.length > 0) {
+    parts.push(`I updated ${updated.length === 1 ? "one skill I already had" : `${updated.length} skills I already had`} (same objective, so no copy): ${updated.join(", ")}.`);
+  }
+  if (kept.length > 0) {
+    parts.push(keptMessage(kept, keptSummary));
+  }
+  return parts.join(" ");
 }

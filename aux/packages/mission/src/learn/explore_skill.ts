@@ -398,6 +398,8 @@ export interface ItemTrail {
    * time was up (or the skill could not be found or run), "unsafe" = its test would change the app's data, so it is never re-run.
    */
   recheck?: "not_reached" | "unsafe";
+  /** Existing clean working skill was kept as-is when a new run did not test better. */
+  kept?: boolean;
 }
 
 /** The journal after a run: an attempt added per item that was tried, last outcomes updated, gave-up worked out. */
@@ -970,6 +972,8 @@ export interface Continued {
   version: number;
   /** The run's tries (re-checks of saved skills included). */
   tries?: TriesCount;
+  /** Existing clean working skills kept as-is when a new run did not test better. */
+  kept?: number;
 }
 
 export function continuedFrom(plan: ExplorePlan | undefined, trail: readonly ItemTrail[], saved: SavedRun): Continued {
@@ -980,26 +984,29 @@ export function continuedFrom(plan: ExplorePlan | undefined, trail: readonly Ite
   let newSkills = 0;
   let newWay = 0;
   let known = 0;
+  let kept = 0;
   for (const t of trail) {
     if (t.skipped) {
       // A re-check that was due but not reached is counted as not reached, not as already known
       if (t.recheck !== "not_reached") known++;
       continue;
     }
-    // A re-check that still works is not a new skill
-    if (t.outcome === "covered" && t.way !== "recheck" && was(t)?.last !== "covered") newSkills++;
+    if (t.kept) kept++;
+    // A re-check that still works (or an existing working skill kept as-is) is not a new skill
+    if (t.outcome === "covered" && t.way !== "recheck" && !t.kept && was(t)?.last !== "covered") newSkills++;
     const e = was(t);
     // tried by a way none of its earlier attempts used
     if (t.way && e && e.ways.length > 0 && decided.get(journalKey(t.kind, t.name))?.newWay && !e.ways.some((a) => a.way === t.way)) newWay++;
   }
   const left = Object.values(saved.journal.items).filter((i) => (i.last === "failed" || i.last === "not_reached") && !i.gave_up).length;
-  return { firstTime: first, newSkills, newWay, alreadyKnown: known, left, changes: saved.changes, version: saved.version, tries: triesOf(trail) };
+  return { firstTime: first, newSkills, newWay, alreadyKnown: known, left, changes: saved.changes, version: saved.version, tries: triesOf(trail), ...(kept > 0 ? { kept } : {}) };
 }
 
 /** The line the owner reads at the end of a run. */
 export function continuedLine(c: Continued, app: string): string {
   const what = c.changes.length ? `the exploring method was updated (${c.changes.slice(0, 3).join("; ")}${c.changes.length > 3 ? `; and ${c.changes.length - 3} more` : ""})` : "the exploring method stayed the same";
-  if (c.firstTime) return `This was my first time exploring ${app}, so there was nothing to continue from. I wrote down what I tried; ${what}.`;
   const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
-  return `Continued from last time: ${n(c.newSkills, "new skill", "new skills")}, ${c.newWay} tried a new way, ${c.alreadyKnown} skipped as already known, ${c.left} still left; ${what}.`;
+  const keptNote = c.kept && c.kept > 0 ? `; ${n(c.kept, "working skill", "working skills")} kept as-is` : "";
+  if (c.firstTime) return `This was my first time exploring ${app}, so there was nothing to continue from. I wrote down what I tried; ${what}${keptNote}.`;
+  return `Continued from last time: ${n(c.newSkills, "new skill", "new skills")}, ${c.newWay} tried a new way, ${c.alreadyKnown} skipped as already known, ${c.left} still left; ${what}${keptNote}.`;
 }

@@ -18,6 +18,7 @@ import {
   continuedFrom,
   continuedLine,
   defaultMethod,
+  emptyJournal,
   exploreSkillId,
   failedTimes,
   foldAttempt,
@@ -36,6 +37,7 @@ import {
   type ExploreSkillPort,
   type ItemTrail,
   type LoadedExplore,
+  type SavedRun,
 } from "./explore_skill.ts";
 import { exploreObjectives, type ObjectiveSurface } from "./objective.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
@@ -409,4 +411,32 @@ test("C15: foldAttempt folds only identical failed attempts of the same way; cov
   assert.equal(ways.length, 4);
   assert.deepEqual([ways[3]!.way, ways[3]!.n], ["read", 3]);
   assert.equal(failedTimes(ways, "click"), 3, "n=2 plus the test_failed one");
+});
+
+test("K1: continuedLine mentions kept clean working skills in plain words when present", () => {
+  const base = { firstTime: false, newSkills: 1, newWay: 0, alreadyKnown: 2, left: 0, changes: [], version: 2 };
+  assert.equal(continuedLine(base, "World map"), "Continued from last time: 1 new skill, 0 tried a new way, 2 skipped as already known, 0 still left; the exploring method stayed the same.");
+  assert.match(continuedLine({ ...base, kept: 2 }, "World map"), /2 working skills kept as-is/);
+});
+
+test("K1: continuedFrom counts kept items from trail (not as newSkills) so continuedLine reports them", () => {
+  const nowIso = "2026-12-06T10:00:00Z";
+  const method = defaultMethod();
+  const prior = recordRun(
+    emptyJournal("World map", nowIso),
+    [{ name: "Weather", kind: "ability", way: "click", outcome: "covered", presses: 1 }],
+    { nowIso },
+  );
+  const plan = new ExplorePlan(prior, method, { now: T0 });
+  const trail: ItemTrail[] = [
+    { name: "Traffic", kind: "ability", way: "click", outcome: "covered", presses: 1 },
+    { name: "Cloud layer", kind: "ability", way: "click", outcome: "covered", presses: 1, kept: true },
+    { name: "Grid", kind: "feature", way: "click", outcome: "covered", presses: 1, kept: true },
+  ];
+  const journal = recordRun(prior, trail, { nowIso });
+  const saved: SavedRun = { journal, method, changes: [], version: 2, first: false };
+  const c = continuedFrom(plan, trail, saved);
+  assert.equal(c.kept, 2);
+  assert.equal(c.newSkills, 1);
+  assert.match(continuedLine(c, "World map"), /2 working skills kept as-is/);
 });

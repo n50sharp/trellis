@@ -7,9 +7,9 @@ import { isChrome } from "./appwide.ts";
 import { agentEvents, FeatureList, type ExploreView } from "./explore.ts";
 import { LearnService } from "./index.ts";
 import { MemStore } from "./fixture.test-util.ts";
-import { checkWords, dataFields, deriveCheck, evaluateCheck, exploreObjectives, sameObjective, vagueTitle, type DoneCheck, type KnownSkill, type ObjectiveSurface } from "./objective.ts";
+import { checkWords, dataFields, deriveCheck, evaluateCheck, exploreObjectives, sameObjective, vagueTitle, type DoneCheck, type KnownSkill, type ObjectiveResult, type ObjectiveSurface } from "./objective.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
-import type { ExplorePlan } from "./explore_skill.ts";
+import { continuedFrom, continuedLine, type ExplorePlan } from "./explore_skill.ts";
 import type { ExecAction, ExecResult, LearnPanePort, PaneRef, PaneView, ToolWay } from "./types.ts";
 
 const settle = { settleMs: 0, sleep: async () => {} };
@@ -83,9 +83,9 @@ const ITEMS = [
   { name: 'Remembered setting "lastView"', kind: "change" as const, evidence: [{ source: "storage" as const, text: "lastView (kept by the page)" }] },
 ];
 
-async function makeLearnRig<T extends LearnPanePort & { exec(paneId: string, a: ExecAction): Promise<ExecResult> }>(app: T, name: string, newId: () => string) {
+async function makeLearnRig<T extends LearnPanePort & { exec(paneId: string, a: ExecAction): Promise<ExecResult> }>(app: T, name: string, newId: () => string, opts?: { now?: () => Date }) {
   const store = new MemStore();
-  const svc = new LearnService({ panes: app, store, ...settle, newId });
+  const svc = new LearnService({ panes: app, store, ...settle, newId, ...(opts?.now ? { now: opts.now } : {}) });
   const sid = (await svc.start({ name, pane_id: "p1" })).id;
   const look = async (): Promise<ExploreView> => (await app.view()) as ExploreView;
   const surface: ObjectiveSurface = {
@@ -98,7 +98,7 @@ async function makeLearnRig<T extends LearnPanePort & { exec(paneId: string, a: 
     },
     save: async (skName, goal) => {
       const r = await svc.cut(sid, skName, goal);
-      return { name: r.skill.name, updated: r.updated === true };
+      return { name: r.skill.name, updated: r.updated === true, ...(r.kept ? { kept: true } : {}), ...(r.summary ? { summary: r.summary } : {}) } as never;
     },
     drop: async () => svc.drop(sid),
   };
@@ -106,7 +106,8 @@ async function makeLearnRig<T extends LearnPanePort & { exec(paneId: string, a: 
 }
 
 async function setup() {
-  const base = await makeLearnRig(new FakeApp(), "Fake shop", () => "lr-1");
+  let tick = Date.parse("2026-12-14T00:00:00Z");
+  const base = await makeLearnRig(new FakeApp(), "Fake shop", () => "lr-1", { now: () => new Date((tick += 10)) });
   const features = async (): Promise<FeatureList> => {
     const f = new FeatureList(ORIGIN);
     f.add(await base.look());
@@ -173,11 +174,46 @@ test("R115: the same objective found again updates the saved skill instead of ad
   assert.ok([...t.store.extra.keys()].some((k) => k.endsWith("steps-v1.json")), "the old steps are kept");
   // and the updated skill still passes its test run
   assert.equal((await t.svc.verify(orders.info.id, "p1")).status, "working");
-  // the same words again also update
-  const third = await run(t, [ITEMS[0]!], await t.features());
-  assert.ok(third.updated.includes("List orders"), third.message);
+  // the same words again keep the clean working skill instead of overwriting it
+  const third = (await run(t, [ITEMS[0]!], await t.features())) as ObjectiveResult & { kept?: string[] };
+  assert.ok(third.kept?.includes("List orders"), third.message);
+  assert.ok(!third.updated.includes("List orders"), third.message);
+  assert.match(third.message, /Kept .*List orders as it is/);
   assert.deepEqual(third.saved, []);
   assert.equal((await t.svc.listWithData()).length, 2);
+});
+
+test("K1: re-exploring a clean working skill that ties keeps it as-is, reports kept/keptSummary, and marks trail.kept", async () => {
+  let tick = Date.parse("2026-12-14T00:00:00Z");
+  const app = new FakeApp();
+  const origView = app.view.bind(app);
+  app.view = async () => {
+    const v = await origView();
+    return { ...v, refs: v.refs.filter((r) => r.name === "Orders" || r.name === "Order list") };
+  };
+  const t = await makeLearnRig(app, "Fake shop", () => "lr-1", { now: () => new Date((tick += 10)) });
+  const oneFeature = () => {
+    const f = new FeatureList(ORIGIN);
+    f.add({ url: `${ORIGIN}/app`, title: "Fake shop", viewport: { w: 1280, h: 720 }, refs: [{ ref: "e1", role: "button", name: "Orders", box: { x: 20, y: 20, w: 120, h: 30 } }] });
+    return f;
+  };
+  await exploreObjectives({ readyGapMs: 0, seed: seed([ITEMS[0]!]), features: oneFeature(), surface: t.surface, limitMs: 60_000, now: Date.now });
+  const [orders] = await t.svc.listWithData();
+  assert.ok(orders);
+  assert.equal((await t.svc.verify(orders.info.id, "p1")).status, "working");
+
+  const out = (await exploreObjectives({ readyGapMs: 0, seed: seed([ITEMS[0]!]), features: oneFeature(), surface: t.surface, limitMs: 60_000, now: Date.now })) as ObjectiveResult & { kept?: string[]; keptSummary?: string[] };
+  assert.ok(out.kept?.includes("List orders"), out.message);
+  assert.ok((out.keptSummary?.length ?? 0) >= 1 && /Kept .*List orders as it is/.test(out.keptSummary![0]!), out.message);
+  assert.ok(!out.updated.includes("List orders"), out.message);
+  assert.ok(!out.saved.includes("List orders"), out.message);
+  assert.ok(out.message.includes(out.keptSummary![0]!), out.message);
+  assert.doesNotMatch(out.message, /I updated/);
+  assert.ok(out.trail.some((tr) => tr.name === ITEMS[0]!.name && tr.kept === true), JSON.stringify(out.trail));
+  const cont = continuedFrom(undefined, out.trail, { first: false, version: 1, changes: [], journal: { v: 1, app: "Fake shop", runs: 1, updated_at: "", items: {} } } as never);
+  assert.equal(cont.kept, 1);
+  assert.equal(cont.newSkills, 0);
+  assert.match(continuedLine(cont, "Fake shop"), /1 working skill kept as-is/);
 });
 
 test("R115: visible features that no seed names get their own objective too; one that changes nothing is skipped", async () => {

@@ -265,6 +265,9 @@ export function newRun(o: ObjectiveOptions) {
     startPage: o.features.pending().find((f) => (f.path ?? []).length === 0)?.url,
     saved: [] as string[],
     updated: [] as string[],
+    kept: [] as string[],
+    keptSummary: [] as string[],
+    keptTrail: new Set<string>(),
     viaTool: [] as ObjectiveResult["viaTool"],
     skipped: [] as SweepSkip[],
     coverage: [] as SeedCoverageItem[],
@@ -306,7 +309,12 @@ export async function save(run: ExploreRun, name: string, goal: ObjectiveGoal): 
   try {
     const r = await s.save(name, goal);
     if (typeof r === "string") run.saved.push(r);
-    else (r.updated ? run.updated : run.saved).push(r.name);
+    else if (r.kept) {
+      run.kept.push(r.name);
+      if (r.summary) run.keptSummary.push(r.summary);
+      run.keptTrail.add(name);
+      run.keptTrail.add(r.name);
+    } else (r.updated ? run.updated : run.saved).push(r.name);
     return undefined;
   } catch (e) {
     const why = (e as Error)?.message?.trim() ?? "";

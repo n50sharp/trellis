@@ -830,6 +830,52 @@ test("R115: with nothing updated and nothing skipped the closing message is the 
   assert.match(msg, /nothing skipped/);
 });
 
+test("K1: exploreClosing shows keptSummary in plain words and does not say 'I updated'", () => {
+  const summary = "Kept Fake map: Show cloud as it is (2 steps, 20 ms, 2/2 passed) over the new path (3 steps, 30 ms, 2/2 passed): takes more steps (3 vs 2).";
+  const msg = exploreClosing("Fake map", objEnd as never, "", undefined, {
+    skipped: [],
+    timeUp: false,
+    updated: [],
+    kept: ["Show cloud"],
+    keptSummary: [summary],
+  } as never);
+  assert.ok(msg.includes(summary), msg);
+  assert.doesNotMatch(msg, /I updated/);
+});
+
+test("K1: exploreClosing falls back to plain kept line when keptSummary is absent", () => {
+  const msg = exploreClosing("Fake map", objEnd as never, "", undefined, {
+    skipped: [],
+    timeUp: false,
+    updated: [],
+    kept: ["Show cloud"],
+  } as never);
+  assert.ok(msg.includes("Kept one working skill as-is: Show cloud."), msg);
+  assert.doesNotMatch(msg, /I updated/);
+});
+
+test("K1: mergeSweeps preserves and merges kept and keptSummary across rounds", () => {
+  const a = {
+    saved: ["A"],
+    skipped: [],
+    timeUp: false,
+    message: "m1",
+    kept: ["Show cloud"],
+    keptSummary: ["Kept Fake map: Show cloud as it is."],
+  } as never;
+  const b = {
+    saved: [],
+    skipped: [],
+    timeUp: false,
+    message: "m2",
+    kept: ["Show wind"],
+    keptSummary: ["Kept Fake map: Show wind as it is."],
+  } as never;
+  const m = mergeSweeps(a, b) as unknown as { kept?: string[]; keptSummary?: string[] };
+  assert.deepEqual(m.kept, ["Show cloud", "Show wind"]);
+  assert.deepEqual(m.keptSummary, ["Kept Fake map: Show cloud as it is.", "Kept Fake map: Show wind as it is."]);
+});
+
 // ---- R110b: limits and feature sweep (merged from explore_chat_r110.test.ts) ----
 
 test("R110b: every explore path has the same limits: chat default 15 and max 30 minutes, equal to the session's exploreLimitMs", () => {
