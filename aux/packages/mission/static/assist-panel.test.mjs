@@ -4278,4 +4278,20 @@ test(
     }
   },
 );
+
+test("assist-panel mounts live .assist-status line and keeps .assist-thinking working", async () => {
+  const ctx = await setupMount({ screen: "operate", missionId: "m1" });
+  try {
+    const statusEl = ctx.host.querySelector(".assist-status");
+    assert.ok(statusEl, "expected .assist-status element");
+    assert.equal(statusEl.hidden, true, "expected .assist-status hidden when idle");
+
+    await ctx.submit("Start turn");
+    assert.ok(ctx.host.querySelector(".assist-thinking"), "expected .assist-thinking to keep working");
+    assert.equal(statusEl.hidden, false, "expected .assist-status visible when working");
+    assert.match(statusEl.textContent, /Waiting for the model's reply/);
+  } finally {
+    ctx.cleanup();
+  }
+});
 }

@@ -10,6 +10,7 @@ import { createVoice, detectLang, pickBrowserVoice, splitSentences } from "./voi
 import { approvalIsOpen, approvalNote, createChatCards, orderRowMessages } from "./chat-cards.mjs";
 import { createTalkTo, friendly, handleOf, targetLabel } from "./talk-to.mjs";
 import { ensureCss, node } from "./page-kit.mjs";
+import { formatAssistStatus } from "./assist-status.mjs";
 
 export { approvalIsOpen, approvalNote };
 
@@ -284,6 +285,8 @@ export function mountAssist(el, opts = {}) {
   newMsgChip.setAttribute("title", "Jump to the newest message");
   newMsgChip.type = "button";
   newMsgChip.hidden = true;
+  const statusLine = node(doc, "div", "assist-status");
+  statusLine.hidden = true;
 
   const suggestionsRow = node(doc, "div", "assist-suggestions");
   suggestionsRow.hidden = true;
@@ -339,7 +342,7 @@ export function mountAssist(el, opts = {}) {
   inputBox.append(input, talkBtn);
   form.append(mentionList, slashList, inputBox, sendBtn);
 
-  el.replaceChildren(header, talkRow, talkHint, pinBox, log, newMsgChip, suggestionsRow, errorLine, resumeRow, voiceRow, form, mentionHint);
+  el.replaceChildren(header, talkRow, talkHint, pinBox, log, newMsgChip, statusLine, suggestionsRow, errorLine, resumeRow, voiceRow, form, mentionHint);
   el.dataset.assistMounted = "1";
   drawMentionHint();
 
@@ -484,14 +487,50 @@ export function mountAssist(el, opts = {}) {
    * Tells the page (floating.mjs) how many approvals in this chat wait for the owner, once per change, so the floating
    * panel turns solid. Only an event: nothing here ever moves the keyboard focus (the owner may be typing in the app).
    */
+  function openApprovals() {
+    const now = nowMs();
+    return messages.filter((m) => m?.role === "agent" && m.approval && typeof m.approval === "object" && approvalIsOpen(m.approval, now));
+  }
+
   let lastNeedsYou = 0;
   function announceNeedsYou() {
-    const open = messages.filter((m) => m?.role === "agent" && m.approval && typeof m.approval === "object" && approvalIsOpen(m.approval, nowMs()));
+    const open = openApprovals();
     if (open.length === lastNeedsYou) return;
     lastNeedsYou = open.length;
     if (typeof doc?.dispatchEvent !== "function" || typeof CustomEvent !== "function") return;
     const first = String(open[0]?.text ?? "").split("\n")[0].trim().slice(0, 60);
     doc.dispatchEvent(new CustomEvent("kheira:chat-needs-you", { detail: { count: open.length, text: first } }));
+  }
+
+  let workStartedAt = null;
+  let statusTimer = null;
+  function stopStatusTimer() {
+    if (statusTimer !== null) {
+      clearInterval(statusTimer);
+      statusTimer = null;
+    }
+  }
+  function updateStatusLine() {
+    const busy = waiting || remoteWorking;
+    if (busy) {
+      if (workStartedAt === null) workStartedAt = nowMs();
+      if (statusTimer === null && !closed) {
+        statusTimer = setInterval(updateStatusLine, 1000);
+        statusTimer?.unref?.();
+      }
+    } else {
+      workStartedAt = null;
+      stopStatusTimer();
+    }
+    const text = formatAssistStatus({
+      steps: liveSteps,
+      working: busy,
+      approvals: openApprovals(),
+      now: nowMs(),
+      startedAt: workStartedAt,
+    });
+    statusLine.textContent = text;
+    statusLine.hidden = !text;
   }
 
   function draw(forceScroll = false) {
@@ -513,6 +552,7 @@ export function mountAssist(el, opts = {}) {
     if (banner) nodes.push(banner);
     log.replaceChildren(...nodes);
     announceNeedsYou();
+    updateStatusLine();
 
     if (!hasLoadedOnce || forceScroll) {
       hasLoadedOnce = true;
@@ -1831,6 +1871,7 @@ export function mountAssist(el, opts = {}) {
     },
     close() {
       closed = true;
+      stopStatusTimer();
       stopTalking();
       resetPartial();
       if (pollTimer !== null) {
