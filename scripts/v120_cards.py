@@ -1087,7 +1087,7 @@ CARDS += [
          TESTS1ST],
   test="operate-startbar.test.mjs + stop.test.mjs: stopped mission offers Continue; Stop visible in every running/blocked state",
   out="after Stop the owner can Continue; the Stop button is always there while a mission runs."),
- TNC(key="k5", who="t3-agy", pts=3, wave=15, after=["k4"],
+ TNC(key="k5", who="t3-agy", pts=3, wave=15, after=["k3"],
   title="v1.2.0 K5 minion page: Take over keeps Take over / Pause / Hand back on screen so the owner can hand back",
   owns=[ST + "minion-operate.mjs", ST + "minion-operate.css", ST + "minion-operate.html", ST + "minion-operate.test.mjs", "aux/packages/canvas/static/app.mjs",
         "aux/packages/canvas/static/app.css", "aux/packages/canvas/static/app.test.mjs", MI + "ui/minion_takeover.static.test.ts", LEARN],
