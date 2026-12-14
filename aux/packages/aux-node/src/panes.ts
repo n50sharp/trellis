@@ -1225,11 +1225,12 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     controller.onModeGate = (g) => {
       nodeGate = g;
     };
+    const leaseTarget = withTabs(controller!);
     unsubLease = coreApi.subscribe(["live.lease"], (m) => {
       void (async () => {
         try {
           const req = decodeJsonBody(m.body) as LeaseRequest;
-          const reply = await controller!.applyLease(req);
+          const reply = await leaseTarget.applyLease(req);
           if (m.header.corr_id) {
             await coreApi.call("live.reply", { corr_id: m.header.corr_id, payload: reply });
           }
@@ -1255,9 +1256,24 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     }
   } else {
     // No CDP on this node: the agent still reaches the owner's attached browser tabs through the pane tools.
+    const noCdpPanes = withTabs<PaneRpcController>(null);
+    unsubLease = coreApi.subscribe(["live.lease"], (m) => {
+      void (async () => {
+        try {
+          const req = decodeJsonBody(m.body) as LeaseRequest;
+          const reply = await noCdpPanes.applyLease(req);
+          if (m.header.corr_id) {
+            await coreApi.call("live.reply", { corr_id: m.header.corr_id, payload: reply });
+          }
+        } catch (err) {
+          ctx.onError?.(err);
+        }
+      })();
+    });
+    await coreApi.connectLive(["live.lease"]).catch(() => {});
     const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
     try {
-      paneSocket = await startPaneSocket(withTabs<PaneRpcController>(null), sockPath, { desktop });
+      paneSocket = await startPaneSocket(noCdpPanes, sockPath, { desktop });
     } catch (err) {
       ctx.onError?.(err);
     }

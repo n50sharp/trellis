@@ -529,6 +529,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     snapshot?: (paneId: string, agentId: string, opts?: { full?: boolean }) => Promise<unknown>;
     act?: (paneId: string, agentId: string, request: Record<string, unknown>, opts?: { intent?: string; signal?: AbortSignal }) => Promise<unknown>;
     yieldLease?: (paneId: string, agentId: string, reason?: string) => Promise<unknown>;
+    applyLease?: (req: { pane_id: string; op: string; login?: string; role?: string; note?: string; lease_id?: string }) => Promise<unknown>;
     close?: (paneId: string, reason?: string) => Promise<void>;
     setCanvas?: (slots: { main?: string | null; second?: string | null }) => void;
   };
@@ -714,6 +715,13 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             return b.yieldLease(paneId, agentId, reason);
           }
           throw Object.assign(new Error("a tab the owner attached cannot be yielded; the owner detaches it in the extension"), { code: "E_FORBIDDEN" });
+        },
+        async applyLease(req) {
+          if (!service.isExtId(req.pane_id)) {
+            if (!b.applyLease) throw unavailable("pane_lease");
+            return b.applyLease(req);
+          }
+          return service.applyLease(req);
         },
         // Close app on an attached add-on tab detaches it from Kheira (releasePane) and leaves the tab open in Edge.
         async close(paneId, reason) {

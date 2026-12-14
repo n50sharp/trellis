@@ -121,7 +121,7 @@ export interface ExtPaneView {
   opened_by: string;
   opened_at: string;
   in_canvas: "main" | "second" | "none";
-  lease: { state: "agent"; holder: string };
+  lease: { state: "agent" | "human" | "paused"; holder: string; lease_id?: string };
   next_step: number;
   /** The version and browser the add-on this tab came through said in its hello (the canvas says when it is older than Kheira). */
   ext_version?: string;
@@ -456,7 +456,7 @@ export class BrowserExtService {
       opened_by: "owner",
       opened_at: t.openedAt,
       in_canvas: this.canvas.main === pid ? "main" : this.canvas.second === pid ? "second" : "none",
-      lease: { state: "agent", holder: "agent" },
+      lease: this.holds.leaseOf(pid),
       next_step: t.step,
       ...(s.extVersion ? { ext_version: s.extVersion } : {}),
       ...(s.browser ? { ext_browser: s.browser } : {}),
@@ -1080,6 +1080,41 @@ export class BrowserExtService {
     return { text, url: tab?.url ?? "", title: tab?.title ?? "" };
   }
 
+  async applyLease(req: {
+    pane_id: string;
+    op: string;
+    login?: string;
+    role?: string;
+    note?: string;
+    lease_id?: string;
+  }): Promise<
+    | { ok: true; state: "agent" | "human" | "paused"; holder: string; lease_id: string; since: string; event_id: string }
+    | { ok: false; error: "E_NOT_FOUND" }
+  > {
+    if (!this.isExtId(req.pane_id)) return { ok: false, error: "E_NOT_FOUND" };
+    try {
+      this.target(req.pane_id);
+    } catch {
+      return { ok: false, error: "E_NOT_FOUND" };
+    }
+    const nowMs = this.now();
+    const since = new Date(nowMs).toISOString();
+    const event_id = `ext-evt-${nowMs}`;
+    const holder = req.login?.trim() || "owner";
+    if (req.op === "take_over" || req.op === "resume_human") {
+      const lease_id = `ext-lease-${nowMs}`;
+      const entry = this.holds.setOwnerHold(req.pane_id, "human", holder, lease_id);
+      return { ok: true, state: "human", holder: entry.holder, lease_id, since: entry.since, event_id };
+    }
+    if (req.op === "pause") {
+      const lease_id = req.lease_id || `ext-lease-${nowMs}`;
+      const entry = this.holds.setOwnerHold(req.pane_id, "paused", holder, lease_id);
+      return { ok: true, state: "paused", holder: entry.holder, lease_id, since: entry.since, event_id };
+    }
+    this.holds.clearOwnerHold(req.pane_id, req.note);
+    return { ok: true, state: "agent", holder: "agent", lease_id: req.lease_id || `ext-lease-${nowMs}`, since, event_id };
+  }
+
   /** One action (or a batch) on the tab, answered from the extension and recorded. */
   async act(paneId: string, agentId: string, request: Record<string, unknown>, opts: { intent?: string; signal?: AbortSignal } = {}): Promise<ExtActView> {
     const { s, tabId } = this.target(paneId);
@@ -1108,6 +1143,9 @@ export class BrowserExtService {
     let snapshot: { text: string } | undefined;
     let outSummary = summary;
     try {
+      if (this.holds.isOwnerHeld(paneId)) {
+        throw new BrowserExtError("E_PAUSED", "This is a tab of your own browser: use it directly; the agent is paused");
+      }
       if (opts.signal?.aborted) throw new BrowserExtError("timeout", "the request was cancelled");
       if (secretTarget) throw new BrowserExtError("E_FORBIDDEN", "refused: the agent never types into a password, payment or one-time-code field; ask the owner to type it");
       if (kind === "wait") {
@@ -1173,6 +1211,8 @@ export class BrowserExtService {
       error = { code, message: msg };
       result = code === "E_FORBIDDEN" || code === "approval_denied" ? "denied" : "failed";
     }
+    const handbackNote = ok ? this.holds.consumeNote(paneId) : undefined;
+    if (handbackNote) outSummary = `[Owner note: ${handbackNote}] ${outSummary}`;
     const view: ExtActView = { ok, step, kind, summary: outSummary, result, ...(error ? { error } : {}), ...(snapshot ? { snapshot } : {}) };
     // The record of the act (actor, tab url, action, result): a failed append never hides the act's own answer.
     const payload = {

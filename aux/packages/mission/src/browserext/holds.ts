@@ -47,6 +47,8 @@ export class TabHolds {
   readonly #now: () => number;
   readonly #staleMs: number;
   readonly #holds = new Map<string, { s: PaneSession; seen: number }>(); // pane_id -> holder
+  readonly #ownerHolds = new Map<string, { state: "human" | "paused"; holder: string; lease_id: string; since: string }>();
+  readonly #pendingNotes = new Map<string, string>();
   readonly #labels = new Map<string, string>(); // session key -> label
   /** An agent's turns that belong to a session other than its mission or chat (an exploring run), while it runs. */
   readonly #agents = new Map<string, PaneSession>();
@@ -157,6 +159,38 @@ export class TabHolds {
   decorate<T extends { pane_id: string }>(row: T): T & { session?: PaneSession; session_name?: string } {
     const h = this.holderOf(row.pane_id);
     return h ? { ...row, session: h, session_name: h.label } : row;
+  }
+
+  /** Sets the owner's hold (take_over -> human, pause -> paused) on an add-on tab. */
+  setOwnerHold(pane_id: string, state: "human" | "paused", holder: string, lease_id: string): { state: "human" | "paused"; holder: string; lease_id: string; since: string } {
+    const entry = { state, holder: holder || "owner", lease_id, since: new Date(this.#now()).toISOString() };
+    this.#ownerHolds.set(pane_id, entry);
+    return entry;
+  }
+
+  /** Releases the owner's hold (hand_back / resume_agent) and queues any hand-back note for the agent. */
+  clearOwnerHold(pane_id: string, note?: string): void {
+    this.#ownerHolds.delete(pane_id);
+    const trimmed = note?.trim();
+    if (trimmed) this.#pendingNotes.set(pane_id, trimmed);
+  }
+
+  /** Consumes and returns any queued hand-back note for `pane_id`. */
+  consumeNote(pane_id: string): string | undefined {
+    const note = this.#pendingNotes.get(pane_id);
+    if (note !== undefined) this.#pendingNotes.delete(pane_id);
+    return note;
+  }
+
+  /** True when the owner currently holds or paused the tab. */
+  isOwnerHeld(pane_id: string): boolean {
+    return this.#ownerHolds.has(pane_id);
+  }
+
+  /** Current lease view for an add-on tab. */
+  leaseOf(pane_id: string): { state: "agent" | "human" | "paused"; holder: string; lease_id?: string } {
+    const h = this.#ownerHolds.get(pane_id);
+    return h ? { state: h.state, holder: h.holder, lease_id: h.lease_id } : { state: "agent", holder: "agent" };
   }
 }
 

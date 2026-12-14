@@ -1655,3 +1655,43 @@ test("x6: createLearnWiring + nodeExploreSession().start with paired browserExt 
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test("wrapPanes applyLease routes ext- panes to BrowserExtService and forwards others", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ext-wrap-lease-"));
+  const ext = createBrowserExt({ stateDir: dir, publisher: { publish: async () => {} } as never });
+  let baseCalled = 0;
+  try {
+    const { session_token: token } = ext.service.pair(ext.service.issueTicket().ticket);
+    let onMsg: ((text: string) => void) | undefined;
+    ext.service.connect(
+      token,
+      {
+        send() {},
+        close() {},
+        onMessage(cb) { onMsg = cb; },
+        onClose() {},
+      },
+    );
+    onMsg?.(JSON.stringify({ type: "hello", ext_version: "1.0.0", browser: "Edge" }));
+    onMsg?.(JSON.stringify({ type: "tab_attached", tab: { tab_id: 3, url: "https://app.example/", title: "App" } }));
+    const paneId = ext.service.list()[0]!.pane_id;
+
+    const wrapped = ext.panes({
+      applyLease: async () => {
+        baseCalled++;
+        return { ok: false, error: "E_NOT_FOUND" };
+      },
+    } as { applyLease: (req: unknown) => Promise<unknown> });
+
+    const r = (await wrapped.applyLease({ pane_id: paneId, op: "take_over", login: "cheng", role: "owner" })) as { ok: boolean; state?: string };
+    assert.equal(r.ok, true);
+    assert.equal(r.state, "human");
+    assert.equal(baseCalled, 0);
+
+    await wrapped.applyLease({ pane_id: "p-other", op: "take_over", login: "cheng", role: "owner" });
+    assert.equal(baseCalled, 1);
+  } finally {
+    ext.service.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -256,6 +256,45 @@ describe("startPanes", () => {
     assert.deepEqual((reply.params as { payload: { ok: boolean; error: string } }).payload, { ok: false, error: "E_NOT_FOUND" });
   });
 
+  it("routes live.lease for ext- tabs through browserExt instead of E_NOT_FOUND", async () => {
+    const coreSrv = await startCoreSrv(handles, { role: "minion", paneEnabled: true, liveEnabled: true });
+    handles.push(() => coreSrv.close());
+    const client = new CoreClient({ endpoint: coreSrv.endpoint });
+    handles.push(() => client.close());
+
+    const sockDir = makeTempDir("trellis-panesock-ext-");
+    handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
+    const paneSocketPath = path.join(sockDir, "pane.sock");
+    const h = (await startPanes({ core: client, paneSocketPath })) as PanesHandle;
+    handles.push(() => h.close());
+
+    const { session_token } = h.browserExt.service.pair(h.browserExt.service.issueTicket().ticket);
+    let onMsg: ((text: string) => void) | undefined;
+    h.browserExt.service.connect(session_token, {
+      send: () => {},
+      close: () => {},
+      onMessage: (fn) => { onMsg = fn; },
+      onClose: () => {},
+    });
+    assert.ok(onMsg, "expected onMessage handler");
+    onMsg(JSON.stringify({ type: "tab_attached", tab: { tab_id: "tab-live", title: "Live", url: "https://example.com" } }));
+    const paneId = h.controller!.list().find((p) => p.source === "browser_ext")?.pane_id;
+    assert.ok(paneId, "expected browser_ext pane");
+
+    const bodyB64 = Buffer.from(JSON.stringify({ pane_id: paneId, op: "take_over", login: "cheng@example.com", role: "owner" })).toString("base64");
+    coreSrv.pushLive({
+      header: { kind: "live.lease", origin: "core", pane_id: paneId, corr_id: "corr-ext-1" },
+      body: bodyB64,
+    });
+
+    await new Promise((r) => setTimeout(r, 80));
+    const reply = coreSrv.requests.find((r) => r.method === "live.reply" && (r.params as { corr_id?: string }).corr_id === "corr-ext-1");
+    assert.ok(reply, "expected live.reply call for ext- tab");
+    const payload = (reply.params as { payload: { ok: boolean; state?: string; error?: string } }).payload;
+    assert.equal(payload.ok, true);
+    assert.equal(payload.state, "human");
+  });
+
   it("starts canvas server on overlord and A10 when [pane] is enabled", async () => {
     const coreSrv = await startCoreSrv(handles, { role: "overlord", paneEnabled: true, liveEnabled: true });
     handles.push(() => coreSrv.close());

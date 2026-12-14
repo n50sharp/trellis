@@ -885,7 +885,10 @@ async function sendLeaseOp(op) {
     if (op === "hand_back") {
       el.handbackNote.value = "";
     }
-    el.leaseFeedback.textContent = `Lease updated: ${state.lease.state}`;
+    el.leaseFeedback.textContent =
+      op === "take_over" && state.selectedPane.startsWith("x-")
+        ? "This is a tab of your own browser: use it directly; the agent is paused"
+        : `Lease updated: ${state.lease.state}`;
     updateLeaseUi();
     appendChatMessage("lease", "Lease", `${op} -> ${state.lease.state} (${state.lease.holder})`);
   } catch (err) {
@@ -944,6 +947,14 @@ window.addEventListener?.("message", (ev) => {
 
 async function sendInputBatch(batch) {
   if (!state.selectedNode || !state.selectedPane || !isHumanLeaseActive()) return;
+  if (state.selectedPane.startsWith("x-")) {
+    const now = Date.now();
+    if (now - lastInputRefusalAt >= 1000) {
+      lastInputRefusalAt = now;
+      el.leaseFeedback.textContent = "This is a tab of your own browser: use it directly; the agent is paused";
+    }
+    return;
+  }
   const { login: _omitLogin, seq: _omitSeq, ...wireBatch } = batch;
   if (learnTap.active()) await learnTap.tap(wireBatch.events);
   // The core route reads the lease from the query only (canvasState.input).
