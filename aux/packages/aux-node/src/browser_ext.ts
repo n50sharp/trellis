@@ -72,10 +72,21 @@ function askedCanvas(p: { canvas?: unknown; stamp?: unknown }): "main" | "canvas
   return slot === "main" ? "main" : slot === "second" || slot === "canvas2" ? "canvas2" : undefined;
 }
 
-/** A stamp that only says which canvas slot to show the page in is still the agent's own plain open; any other stamp field is another caller's. */
+const MISSION_STAMP_FIELDS = new Set(["mission_id", "task_id", "in_canvas"]);
+
+function isMissionStamp(stamp: unknown): boolean {
+  if (!stamp || typeof stamp !== "object" || Array.isArray(stamp)) return false;
+  const s = stamp as { mission_id?: unknown; task_id?: unknown };
+  return (typeof s.mission_id === "string" || typeof s.task_id === "string") &&
+    Object.keys(stamp).every((k) => MISSION_STAMP_FIELDS.has(k));
+}
+
+/** A stamp that only says which canvas slot to show the page in, or a mission task's open, follows the agent's plain-open rule; any other stamp is another caller's. */
 function plainStamp(stamp: unknown): boolean {
   if (stamp === undefined) return true;
-  return !!stamp && typeof stamp === "object" && !Array.isArray(stamp) && Object.keys(stamp).every((k) => k === "in_canvas");
+  if (!stamp || typeof stamp !== "object" || Array.isArray(stamp)) return false;
+  if (isMissionStamp(stamp)) return true;
+  return Object.keys(stamp).every((k) => k === "in_canvas");
 }
 
 /** Plain message when the paired browser add-on is not connected (Edge is not running or closed). */
@@ -656,6 +667,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           // hidden Trellis pane the owner could not see, or the agent navigated an attached tab away). real_browser false asks for Kheira's own
           // browser; an open that carries more than the plain fields (a stamp, a mission, a desktop command) is not the agent's page open.
           const plain = Object.keys(p).every((k) => PLAIN_OPEN_FIELDS.has(k)) && plainStamp((p as { stamp?: unknown }).stamp);
+          const missionOpen = isMissionStamp((p as { stamp?: unknown }).stamp);
           const canvas = askedCanvas(p as { canvas?: unknown; stamp?: unknown });
           const implicitReal = web && plain && p.real_browser === undefined && service.isPaired();
           if ((p.real_browser === true && web) || implicitReal) {
@@ -669,12 +681,19 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
                 if (canvas === "main") service.setCanvas({ main: v.pane_id });
                 else if (canvas === "canvas2") service.setCanvas({ second: v.pane_id });
                 const snap = await service.snapshot(v.pane_id).then((r) => fenceUntrustedPageText(r.text), () => undefined);
-                return { pane: { ...v, in_canvas: canvas === "main" ? "main" : canvas === "canvas2" ? "second" : v.in_canvas }, ...(snap ? { snapshot: snap } : {}) };
+                return {
+                  pane: {
+                    ...v,
+                    ...(p.stamp !== undefined ? { stamp: p.stamp } : {}),
+                    in_canvas: canvas === "main" ? "main" : canvas === "canvas2" ? "second" : v.in_canvas,
+                  },
+                  ...(snap ? { snapshot: snap } : {}),
+                };
               } catch (err) {
-                if ((err as { code?: unknown } | null)?.code === "E_BAD_REQUEST" || (!b.open && !implicitReal)) throw err;
+                if ((err as { code?: unknown } | null)?.code === "E_BAD_REQUEST" || (!b.open && (!implicitReal || missionOpen))) throw err;
                 // The owner did not ask for Kheira's own browser, so a page that could not open in their Edge is not opened somewhere else
-                // and called done: the answer says plainly that nothing was opened.
-                if (implicitReal) throw Object.assign(new Error(notOpenedText(url, err)), { code: "E_UNAVAILABLE" });
+                // and called done: the answer says plainly that nothing was opened (except mission opens, which fall back to Kheira's own pane).
+                if (implicitReal && !missionOpen) throw Object.assign(new Error(notOpenedText(url, err)), { code: "E_UNAVAILABLE" });
                 note = noAnswerNote(machine);
               }
             } else if (b.open) note = notSetUpNote(machine);

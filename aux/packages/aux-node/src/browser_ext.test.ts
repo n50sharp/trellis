@@ -753,11 +753,11 @@ function fakeSocketRig(caps: string[], o: { openAnswer?: "ok" | "error"; offline
     },
     onClose() {},
   };
-  if (o.offline) return { ext, sent, opened: [] as Array<Record<string, unknown>>, launched, panes: ext.panes<any>({ open: async () => ({}), list: () => [] } as never), close: () => ext.service.close() };
+  const opened: Array<Record<string, unknown>> = [];
+  if (o.offline) return { ext, sent, opened, launched, panes: ext.panes<any>({ open: async (p: Record<string, unknown>) => { opened.push(p); return { pane: { pane_id: "p-own", ...p } }; }, list: () => [] } as never), close: () => ext.service.close() };
   ext.service.connect(session_token, ws);
   onMsg(JSON.stringify({ type: "hello", ext_version: "1.0.4", browser: "Edge 140", caps }));
   onMsg(JSON.stringify({ type: "tab_attached", tab: { tab_id: 7, title: "Inbox", url: OWNER_URL } }));
-  const opened: Array<Record<string, unknown>> = [];
   const base = { open: async (p: Record<string, unknown>) => (opened.push(p), { pane: { pane_id: "p-1", app: "example.org", url: String(p["url"]), lease: { state: "agent", holder: "ag" } } }), list: () => [] };
   return { ext, sent, opened, launched, panes: ext.panes<any>(base as never), close: () => ext.service.close() };
 }
@@ -850,14 +850,54 @@ test("D104 (B9): the open the pane.open RPC sends (canvas as stamp.in_canvas) st
   }
 });
 
-test("D104 (B9): an open that carries another caller's stamp (not just a canvas slot) is not the agent's page open", async () => {
-  const r = fakeSocketRig(["open_tab"]);
-  try {
-    await r.panes.open({ agentId: "ag", url: "https://example.org/", stamp: { source: "mission_task", in_canvas: "main" } });
-    assert.equal(r.sent.filter((m) => m["type"] === "open_tab").length, 0);
-    assert.equal(r.opened.length, 1);
-  } finally {
-    r.close();
+test("K12: a mission-stamped pane_open with the add-on paired opens a new real-browser tab and keeps its mission stamp; not paired, paired-but-silent, or real_browser:false opens own pane", async () => {
+  // 1. Paired add-on: opens a new real-browser tab (never reuses an attached owner tab) and keeps mission stamp
+  {
+    const r = fakeSocketRig(["open_tab", "shot"]);
+    try {
+      const missionStamp = { mission_id: "m1", task_id: "t1", in_canvas: "main" };
+      const out = await r.panes.open({ agentId: "ag", url: "https://example.org/", stamp: missionStamp });
+      assert.equal(r.sent.filter((m) => m["type"] === "open_tab").length, 1, "opens a new real-browser tab");
+      assert.equal(r.opened.length, 0, "does not open own pane");
+      assert.match(out.pane.pane_id, /^x-88-/);
+      assert.deepEqual((out.pane as { stamp?: unknown }).stamp, missionStamp, "keeps mission stamp on pane");
+    } finally {
+      r.close();
+    }
+  }
+  // 2. Add-on paired but not connected (does not answer): falls back to own pane
+  {
+    const r = fakeSocketRig(["open_tab"], { offline: true });
+    try {
+      const missionStamp = { mission_id: "m1", task_id: "t1" };
+      await r.panes.open({ agentId: "ag", url: "https://example.org/", stamp: missionStamp });
+      assert.equal(r.opened.length, 1, "falls back to own pane when add-on does not answer");
+    } finally {
+      r.close();
+    }
+  }
+  // 3. Add-on not paired: opens own pane as today
+  {
+    const r = fakeSocketRig(["open_tab"]);
+    try {
+      r.ext.service.unpair();
+      await r.panes.open({ agentId: "ag", url: "https://example.org/", stamp: { mission_id: "m1", task_id: "t1" } });
+      assert.equal(r.sent.filter((m) => m["type"] === "open_tab").length, 0);
+      assert.equal(r.opened.length, 1);
+    } finally {
+      r.close();
+    }
+  }
+  // 4. real_browser: false: opens own pane
+  {
+    const r = fakeSocketRig(["open_tab"]);
+    try {
+      await r.panes.open({ agentId: "ag", url: "https://example.org/", real_browser: false, stamp: { mission_id: "m1", task_id: "t1" } });
+      assert.equal(r.sent.filter((m) => m["type"] === "open_tab").length, 0);
+      assert.equal(r.opened.length, 1);
+    } finally {
+      r.close();
+    }
   }
 });
 
