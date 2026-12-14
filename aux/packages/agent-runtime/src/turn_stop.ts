@@ -2,7 +2,9 @@
 // stopped is one value. It replaces eight flags (budgetStop, capHit, wallCapHit, denialBreakerDetail, visionStopDetail,
 // errorResult, cancelled, clarifyText) whose if/else order in finalizeTurn was the policy. STOP_TABLE below is that order
 // and says, per cause, the stop reason, the closing text, the guard notice and the error event (turn_stop.test.ts pins it).
+import type { Agent, AgentEvent } from "@earendil-works/pi-agent-core";
 import type { TextContent } from "@earendil-works/pi-ai";
+import { redactSecrets } from "@trellis/aux-sdk";
 import { isWaitCall, type GuardNotice } from "@trellis/tools";
 import { NO_VISION_DETAILS_KEY } from "../../tools/src/vision.ts";
 import { CARRY_ON_TIMES, keepGoingLine, stillWorkingLine } from "./carry_on.ts";
@@ -30,6 +32,10 @@ export type TurnStop =
   | { kind: "denial"; limit: number }
   /** R87: the agent kept looking at the screen with no image model. */
   | { kind: "vision" }
+  /** K16: the same look-only call was refused as a duplicate, or a tool failed the same way, three times in a row. */
+  | { kind: "repeat"; text: string }
+  /** K16: no step and no model output arrived within STALL_LIMIT_MS. */
+  | { kind: "stall" }
   | { kind: "error"; error: TurnError }
   | { kind: "cancelled" }
   | { kind: "clarify"; text: string };
@@ -53,6 +59,14 @@ export interface StopTurnView {
 export const VISION_STOP_TEXT =
   "No model on this machine can read images, so I stopped looking at the screen. Add an image model (Welcome page / models list) if you want me to look at pages.";
 
+/** K16: how long a turn may go without a step or model output before being ended. */
+export const STALL_LIMIT_MS = 120_000;
+/** K16: consecutive identical duplicate refusals or tool failures before ending the turn. */
+export const REPEAT_FAIL_LIMIT = 3;
+/** K16: what the owner sees when a turn goes quiet for STALL_LIMIT_MS. */
+export const STALL_STOP_TEXT =
+  "The agent stopped answering and was ended; your last message was not done. Send it again.";
+
 type Row<K extends TurnStop["kind"]> = (stop: Extract<TurnStop, { kind: K }>, turn: StopTurnView) => StopPlan;
 
 /** One row per cause, strongest first: when a turn has two causes the earlier row decides. */
@@ -73,6 +87,8 @@ const STOP_TABLE: { [K in TurnStop["kind"]]: Row<K> } = {
   }),
   denial: (s) => ({ reason: "end", text: denialBreakerMessage(s.limit) }),
   vision: () => ({ reason: "end", text: VISION_STOP_TEXT }),
+  repeat: (s) => ({ reason: "end", text: s.text }),
+  stall: () => ({ reason: "end", text: STALL_STOP_TEXT }),
   error: (s) => ({ reason: "error", error: s.error }),
   cancelled: () => ({ reason: "cancelled" }),
   clarify: (s) => ({ reason: "clarify", text: s.text }),
@@ -164,12 +180,178 @@ export function limitsOf(rt: AgentRuntime, turn: ActiveTurnState): { steps: numb
   };
 }
 
+const TOOL_LABELS: Record<string, string> = {
+  pane_list: "read the open apps",
+  pane_snapshot: "read the page",
+  desktop_snapshot: "read the screen",
+  read_display: "read the display",
+  read_file: "read that file",
+  list_dir: "list that folder",
+  search_files: "search files",
+  web_fetch: "fetch that page",
+  vision_analyze: "look at the image",
+  skills_list: "look through skills",
+  skill_view: "open that skill",
+  history_search: "search past history",
+  history_grep: "search past history",
+  history_expand: "read past history",
+  escalation_status: "check that request",
+  mcp_tool_search: "look up tools",
+  pane_open: "open the page",
+  pane_act: "act on the page",
+  app_op: "read from the app",
+  run_skill: "run that skill",
+  shell: "run that command",
+  execute_code: "run that code",
+  write_file: "write that file",
+  edit_file: "edit that file",
+};
+const PAGE_TOOLS = new Set(["pane_list", "pane_snapshot", "pane_open", "pane_act", "desktop_snapshot", "read_display", "vision_analyze", "app_op"]);
+const toolLabel = (name: string): string => TOOL_LABELS[name] ?? name.replace(/_/g, " ");
+
+function repeatDuplicateMessage(toolName: string): string {
+  return `I could not ${toolLabel(toolName)} three times; nothing changed${PAGE_TOOLS.has(toolName) ? " on the page" : ""}. Tell me what to do next.`;
+}
+
+function normalizeToolError(raw: string): string {
+  return raw.replace(/\n\n\[Kheira note:[\s\S]*$/, "").replace(/\s+/g, " ").trim();
+}
+
+function repeatFailureMessage(toolName: string, rawError: string): string {
+  const clean = redactSecrets(normalizeToolError(rawError).replace(/^E_[A-Z_]+:?\s*/, "")).trim();
+  const why = clean.length > 120 ? `${clean.slice(0, 117)}...` : clean;
+  return `I could not ${toolLabel(toolName)} three times${why ? ` (${why})` : "; the same error happened each time"}. Tell me what to do next.`;
+}
+
+interface TurnWatchState {
+  dupKey?: string;
+  dupCount: number;
+  failKey?: string;
+  failCount: number;
+  waitCalls: Set<string>;
+  approvalDepth: number;
+  stallTimer?: NodeJS.Timeout;
+  onStall?: () => void;
+}
+
+const turnWatches = new WeakMap<ActiveTurnState, TurnWatchState>();
+
+function watchOf(turn: ActiveTurnState): TurnWatchState {
+  let s = turnWatches.get(turn);
+  if (!s) {
+    s = { dupCount: 0, failCount: 0, waitCalls: new Set(), approvalDepth: 0 };
+    turnWatches.set(turn, s);
+  }
+  return s;
+}
+
+const isWaiting = (s: TurnWatchState): boolean => s.approvalDepth > 0 || s.waitCalls.size > 0;
+
+function armStallTimer(turn: ActiveTurnState, s: TurnWatchState): void {
+  if (s.stallTimer) {
+    clearTimeout(s.stallTimer);
+    s.stallTimer = undefined;
+  }
+  if (!s.onStall || turn.explore || turn.stop || isWaiting(s)) return;
+  s.stallTimer = setTimeout(() => {
+    s.stallTimer = undefined;
+    if (turn.explore || turn.stop || isWaiting(s)) return;
+    s.onStall?.();
+  }, STALL_LIMIT_MS);
+  s.stallTimer.unref();
+}
+
+/** K16: watches a turn for STALL_LIMIT_MS of silence (no step and no model output), except exploring and approval/in-flight-tool waits. */
+export function armTurnStall(
+  agent: Agent,
+  turn: ActiveTurnState,
+  graceMs: number,
+): { hardStop: Promise<"hard">; stop: () => void } {
+  if (turn.explore) return { hardStop: new Promise<"hard">(() => {}), stop: () => {} };
+  let stallHardTimer: NodeJS.Timeout | undefined;
+  let resolveHard: (() => void) | undefined;
+  const hardStop = new Promise<"hard">((resolve) => {
+    resolveHard = () => resolve("hard");
+  });
+  const s = watchOf(turn);
+  s.onStall = () => {
+    stopTurn(turn, { kind: "stall" });
+    turn.abortAll();
+    stallHardTimer = setTimeout(() => resolveHard?.(), graceMs);
+    stallHardTimer.unref();
+  };
+  armStallTimer(turn, s);
+  const unsub = agent.subscribe((ev: AgentEvent) => {
+    // Pause the stall timer while any tool call is in flight (pi emits nothing between start and end) and resume when it ends.
+    if (ev.type === "tool_execution_start") {
+      enterTurnWait(turn, ev.toolCallId);
+      return;
+    }
+    if (ev.type === "tool_execution_end") {
+      leaveTurnWait(turn, ev.toolCallId);
+      return;
+    }
+    if (
+      ev.type === "message_update" ||
+      (ev.type === "message_end" && ev.message.role === "assistant" && ev.message.stopReason !== "error" && ev.message.stopReason !== "aborted")
+    ) {
+      touchTurnActivity(turn);
+    }
+  });
+  return {
+    hardStop,
+    stop: () => {
+      if (s.stallTimer) {
+        clearTimeout(s.stallTimer);
+        s.stallTimer = undefined;
+      }
+      if (stallHardTimer) {
+        clearTimeout(stallHardTimer);
+        stallHardTimer = undefined;
+      }
+      s.onStall = undefined;
+      s.waitCalls.clear();
+      unsub();
+    },
+  };
+}
+
+/** Resets the stall timer when a step or model output happens. */
+export function touchTurnActivity(turn: ActiveTurnState | undefined): void {
+  if (!turn || turn.explore || turn.stop) return;
+  const s = turnWatches.get(turn);
+  if (s?.onStall) armStallTimer(turn, s);
+}
+
+/** Pauses the stall timer while a turn waits on owner approval or an in-flight tool call. */
+export function enterTurnWait(turn: ActiveTurnState | undefined, callId?: string): void {
+  if (!turn) return;
+  const s = watchOf(turn);
+  if (callId !== undefined) s.waitCalls.add(callId);
+  else s.approvalDepth++;
+  if (s.stallTimer) {
+    clearTimeout(s.stallTimer);
+    s.stallTimer = undefined;
+  }
+}
+
+/** Resumes the stall timer when an approval wait or in-flight tool call finishes. */
+export function leaveTurnWait(turn: ActiveTurnState | undefined, callId?: string): void {
+  if (!turn) return;
+  const s = turnWatches.get(turn);
+  if (!s) return;
+  if (callId !== undefined) s.waitCalls.delete(callId);
+  else if (s.approvalDepth > 0) s.approvalDepth--;
+  armStallTimer(turn, s);
+}
+
 /**
  * Counts one step that is about to start (the caller has checked the limit). The first step past caps.tool_calls says
  * "still working on" once: to the screens and the ledger only, never into the model's transcript (it would sit between a
  * tool call and its result), so the rebuild skips it too (payload `progress`).
  */
 export async function countStep(rt: AgentRuntime, turn: ActiveTurnState): Promise<void> {
+  touchTurnActivity(turn);
   const cap = rt.profile.caps?.tool_calls;
   const used = turn.toolCallsStarted++;
   if (cap === undefined || turn.explore || !turn.ownerChat || turn.stillWorkingSaid || used < cap) return;
@@ -198,9 +380,23 @@ export async function beforeTool(
     return { block: true, reason: `E_CAP_REACHED wall time cap (${turn.wallS}s) reached`, terminate: true };
   }
   // R181: the same call twice in one reply (seen: pane_snapshot of one pane, twice) runs once; the copy is answered without running
-  // and is not counted as a step
+  // and is not counted as a step. K16: three identical duplicate refusals in a row end the turn (except exploring / approval waits).
   const twin = sameCallEarlier(reply, call);
-  if (twin) return { block: true, reason: duplicateCallReason(twin) };
+  if (twin) {
+    const s = watchOf(turn);
+    if (!turn.explore && s.approvalDepth === 0 && call.name !== "escalation_status") {
+      const key = `${call.name}\0${stableArgs(call.arguments ?? {})}`;
+      s.failKey = undefined;
+      s.failCount = 0;
+      s.dupCount = s.dupKey === key ? s.dupCount + 1 : 1;
+      s.dupKey = key;
+      if (s.dupCount >= REPEAT_FAIL_LIMIT) {
+        stopTurn(turn, { kind: "repeat", text: repeatDuplicateMessage(twin.name) });
+        return { block: true, reason: duplicateCallReason(twin), terminate: true };
+      }
+    }
+    return { block: true, reason: duplicateCallReason(twin) };
+  }
   // D73: inside an exploring session the turn runs by time, not by steps: no tool_calls cap, a hard stop at the session's limit,
   // and the agent's own skill tool is refused (what it finds is saved with app_learn save, into Learned skills)
   if (turn.explore) {
@@ -225,6 +421,9 @@ export async function beforeTool(
   }
   if (!wait) await countStep(rt, turn);
   if (turn.unattended && call.name === "clarify") return { block: true, reason: CRON_CLARIFY_REFUSAL };
+  const s = watchOf(turn);
+  s.dupKey = undefined;
+  s.dupCount = 0;
   return undefined;
 }
 
@@ -255,7 +454,7 @@ export function finishCheck(rt: AgentRuntime, turn: ActiveTurnState, hadToolResu
  * T078 denial breaker counts denials and, on the tripping one, sends guard_notice {denial_breaker}, adds the fixed
  * stop-and-ask text for the model and marks the result terminating so the turn ends.
  */
-export function afterTool<R extends { content: Array<{ type: string; text?: string } | Record<string, unknown>>; details?: unknown; terminate?: boolean }>(
+export function afterTool<R extends { content: Array<{ type: string; text?: string } | Record<string, unknown>>; details?: unknown; isError?: boolean; terminate?: boolean }>(
   turn: ActiveTurnState | undefined,
   toolName: string,
   r: R,
@@ -264,8 +463,33 @@ export function afterTool<R extends { content: Array<{ type: string; text?: stri
   if (!turn) return r;
   const data = (r.details as { data?: Record<string, unknown> } | undefined)?.data;
   if (toolName === "vision_analyze" && data?.[NO_VISION_DETAILS_KEY] === true) turn.noVisionAnswers++;
-  if (!turn.denials.record(isDenial(toolName, r as never))) return r;
-  stopTurn(turn, { kind: "denial", limit: turn.denials.limit });
-  notice({ kind: "denial_breaker", detail: `${turn.denials.limit} denied tool calls in a row; last ${toolName} ${resultCode(r as never) ?? "denied"}` });
-  return { ...r, content: [...r.content, { type: "text", text: DENIAL_BREAKER_TEXT }], terminate: true };
+  const denied = isDenial(toolName, r as never);
+  if (turn.denials.record(denied)) {
+    stopTurn(turn, { kind: "denial", limit: turn.denials.limit });
+    notice({ kind: "denial_breaker", detail: `${turn.denials.limit} denied tool calls in a row; last ${toolName} ${resultCode(r as never) ?? "denied"}` });
+    return { ...r, content: [...r.content, { type: "text", text: DENIAL_BREAKER_TEXT }], terminate: true };
+  }
+  const isErr = r.isError === true || (r.details as { isError?: boolean } | undefined)?.isError === true;
+  const s = watchOf(turn);
+  if (!isErr || denied) {
+    s.failKey = undefined;
+    s.failCount = 0;
+    s.dupKey = undefined;
+    s.dupCount = 0;
+    return r;
+  }
+  if (!turn.explore && s.approvalDepth === 0) {
+    const raw = r.content.map((b) => (typeof b.text === "string" ? b.text : "")).join("\n");
+    const norm = normalizeToolError(raw);
+    const key = `${toolName}\0${norm}`;
+    s.dupKey = undefined;
+    s.dupCount = 0;
+    s.failCount = s.failKey === key ? s.failCount + 1 : 1;
+    s.failKey = key;
+    if (s.failCount >= REPEAT_FAIL_LIMIT) {
+      stopTurn(turn, { kind: "repeat", text: repeatFailureMessage(toolName, raw) });
+      return { ...r, terminate: true };
+    }
+  }
+  return r;
 }

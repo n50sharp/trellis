@@ -52,7 +52,7 @@ import { isTrivialPrompt } from "./retrieval.ts";
 import { assistantText } from "./review.ts";
 import { checkpointerFor, getOrCreateSession, provenanceFor, provenanceTable, refreshSkillIndex, stopSession, type ActiveTurnState, type SessionEntry, type TurnTiming } from "./session_store.ts";
 import { btwTurn, keepLateSteers, steerTurn, withFollowUps } from "./steer.ts";
-import { countStep, limitsOf, stopPlan, stopTurn, wallCap } from "./turn_stop.ts";
+import { armTurnStall, countStep, enterTurnWait, leaveTurnWait, limitsOf, stopPlan, stopTurn, touchTurnActivity, wallCap } from "./turn_stop.ts";
 import { fenceFleetText, FLEET_TRIGGER, type ProvenanceTable } from "./untrusted.ts";
 import { DEFAULT_MAX_CALLS_PER_TURN, effectiveTurnInputCap, resolveMaxOutput, resolveWindow } from "./model_table.ts";
 import {
@@ -71,7 +71,7 @@ import {
 } from "./types.ts";
 import { emptyTurnUsage, type UsageEventPayload } from "./usage.ts";
 
-export { CRON_CLARIFY_REFUSAL, duplicateCallReason, sameCallEarlier } from "./turn_stop.ts";
+export { CRON_CLARIFY_REFUSAL, duplicateCallReason, sameCallEarlier, STALL_LIMIT_MS, STALL_STOP_TEXT } from "./turn_stop.ts";
 export { TOOL_BUS_METHODS } from "./session_store.ts";
 export { MAIN_LANE } from "./model_call.ts";
 
@@ -413,6 +413,8 @@ export class AgentRuntime {
    */
   askOwnerToRun(sessionId: string, r: { command: string; workspace: string; signal?: AbortSignal }): Promise<{ approved: boolean; message?: string }> {
     const bus = this.bus;
+    const turn = this.sessions.get(sessionId)?.activeTurn;
+    enterTurnWait(turn);
     return askOwnerToRun(
       {
         call: (m, p, t) => this.broker.call(m, p, t),
@@ -433,7 +435,7 @@ export class AgentRuntime {
         },
       },
       { command: r.command, agentId: this.agentId, sessionId, workspace: r.workspace, ...(r.signal ? { signal: r.signal } : {}) },
-    );
+    ).finally(() => leaveTurnWait(turn));
   }
 
   async close(): Promise<void> {
@@ -661,6 +663,7 @@ export class AgentRuntime {
         hardTimer.unref();
       });
     }
+    const stall = armTurnStall(session.agent, turn, this.wallGraceMs);
 
     try {
       const work = (async (): Promise<void> => {
@@ -745,21 +748,20 @@ export class AgentRuntime {
         // a cancel that came before the first call still ends the pre time here (executeWithRetryAndFallback returns at once)
         if (turn.stop?.kind !== "cap") {
           timing.preEndedAt = performance.now();
+          touchTurnActivity(turn);
           await executeWithRetryAndFallback(this, session, turn, promptText);
         }
       })();
 
-      let outcome: "done" | "hard" = "done";
-      if (hardStop) outcome = await Promise.race([work.then(() => "done" as const), hardStop]);
-      else await work;
+      const outcome = await Promise.race([work.then(() => "done" as const), stall.hardStop, ...(hardStop ? [hardStop] : [])]);
       if (outcome === "hard") {
         // The cap's abort did not end the turn within the grace: end it now. The call that still hangs may finish later; its
         // events are dropped (no active turn) and the session's next turn starts on a fresh agent rebuilt from the ledger.
         hardStopped = true;
         void work.catch(() => undefined);
-        stopTurn(turn, wallCap(wallS));
+        if (turn.stop?.kind !== "stall") stopTurn(turn, wallCap(wallS));
         turn.abortAll();
-        console.error(`[agent] turn ${turn.turnId} of session ${turn.sessionId}: a call did not return ${Math.round(this.wallGraceMs / 1000)} s after the wall time cap (${wallS}s); the turn ends without it`);
+        console.error(`[agent] turn ${turn.turnId} of session ${turn.sessionId}: a call did not return ${Math.round(this.wallGraceMs / 1000)} s after the stop; the turn ends without it`);
       }
 
       return await this.finalizeTurn(session, turn);
@@ -769,6 +771,7 @@ export class AgentRuntime {
       this.recordOutcome(turn, "error"); // C4: a turn that threw has its outcome record too
       return { stop_reason: "error", usage: turn.turnUsage };
     } finally {
+      stall.stop();
       if (wallTimer) clearTimeout(wallTimer);
       if (hardTimer) clearTimeout(hardTimer);
       session.toolCtxState.onGuardNotice = undefined;
