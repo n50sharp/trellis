@@ -228,6 +228,17 @@ test("R194: a card shows only in the chat it was asked in", async () => {
   await a.handle({ text: "archive this mission", chat: "operate|m-changi", by: "ana" });
   assert.equal(a.messages("operate|m-changi").length, 2);
   assert.equal(a.messages("operate|").length, 0);
+});
+
+test("K6 rework: bare close, help hints, and openApps in handle()", async () => {
+  const { host } = fakeHost();
+  const a = actions(host);
+  const bare = await a.handle({ text: "close", chat: "operate|", by: "ana" });
+  assert.equal(bare?.reply.page_action, "close_app");
+  const help = await a.handle({ text: "help", chat: "operate|", by: "ana" });
+  assert.ok(help?.reply.text.includes("close the app"));
+  const matched = await a.handle({ text: "close calc", chat: "operate|", by: "ana", openApps: ["Calculator", "Notepad"] } as never);
+  assert.equal(matched?.reply.page_action, "close_app");
   assert.equal(a.messages("operate|m-port").length, 0);
 });
 
@@ -250,6 +261,12 @@ const cases: Array<[row: string, said: string, action: string, args: Record<stri
   ["N15", "open notepad", "open_app", { app: "notepad" }],
   ["O37", 'open "Visual Studio Code" on effibit01', "open_app", { app: "Visual Studio Code", machine: "effibit01" }],
   ["O37", "close the app", "close_app", {}],
+  ["K6", "close it", "close_app", {}],
+  ["K6", "close this", "close_app", {}],
+  ["K6", "close that", "close_app", {}],
+  ["K6", "close app", "close_app", {}],
+  ["K6", "close the app in the canvas", "close_app", {}],
+  ["K6", "close notepad", "close_app", {}],
   // O36 / N13 Watch/Learn
   ["O36", "watch me do 'show cloud layer'", "learn_start", { name: "show cloud layer" }],
   ["O36", "watch me", "learn_start", {}],
@@ -388,4 +405,12 @@ test("R198-A2: through the real POST /mission/api/assist the model is never aske
   } finally {
     server.close();
   }
+});
+
+test("K6: close do-not-match cases stay undefined; openApps matches only when unique", () => {
+  for (const s of ["close the gap", "please close the gap", "close mission Changi", "close notes.txt"]) {
+    assert.equal(pageActionOf(s), undefined, s);
+  }
+  assert.deepEqual(pageActionOf("close calc", ["Calculator", "Notepad"])?.page_action, "close_app");
+  assert.equal(pageActionOf("close note", ["Notepad", "OneNote"]), undefined);
 });

@@ -5,6 +5,7 @@
 // on the card's red button (POST /mission/api/assist/action, api.ts) acts. A typed "yes" is ordinary chat and never decides a card.
 // A sentence the grammar half-reads (unknown name, two missions with one name, a running mission) gets one plain line and never acts.
 // Stop is not here: it acts at once (api.ts STOP_WORD).
+import { chatHintsReply } from "./chat_hints.ts";
 //
 // Source: the pending-confirm store is ported from Hermes Agent approval/slash_confirm.py (MIT, Nous Research): one pending confirm
 // per chat, a newer one supersedes the older, it is popped BEFORE its action runs so a double click cannot run it twice, and a stale
@@ -118,7 +119,7 @@ function appOf(raw: string): string | undefined {
 }
 
 /** The page words in a chat message, or undefined when it is anything else (the model answers it as before). */
-export function pageActionOf(text: unknown): PageActionWords | undefined {
+export function pageActionOf(text: unknown, openApps?: readonly string[]): PageActionWords | undefined {
   if (typeof text !== "string") return undefined;
   let t = text.trim().replace(/\s+/g, " ");
   if (!t || t.length > 200 || PAGE_NEVER.test(t)) return undefined;
@@ -194,7 +195,20 @@ export function pageActionOf(text: unknown): PageActionWords | undefined {
     return r("minion_mode", { machine: m[1]!, mode: null }, `${m[1]} back to the mission's mode.`);
   }
   // Open / close app
-  if (/^close\s+(?:the\s+)?app$/i.test(t)) return r("close_app", {}, "Closing the app in the canvas.");
+  if (/^close(?:\s+(?:it|this|that|(?:the\s+)?app(?:\s+in\s+(?:the\s+)?canvas)?))?$/i.test(t)) return r("close_app", {}, "Closing the app in the canvas.");
+  if ((m = /^close\s+(.+)$/i.exec(t))) {
+    const raw = m[1]!.trim();
+    const app = appOf(raw);
+    if (app && !/^mission\b/i.test(raw)) {
+      if (openApps && openApps.length > 0) {
+        const lower = app.toLowerCase();
+        const matches = openApps.filter((a) => a.toLowerCase() === lower || a.toLowerCase().includes(lower));
+        if (matches.length === 1) return r("close_app", {}, "Closing the app in the canvas.");
+      } else if (KNOWN_PROGRAMS.has(app.toLowerCase()) || /\.exe$/i.test(app)) {
+        return r("close_app", {}, "Closing the app in the canvas.");
+      }
+    }
+  }
   if ((m = new RegExp(`^open\\s+(.+?)\\s+on\\s+(?:the\\s+)?(?:machine\\s+)?${MACHINE}$`, "i").exec(t))) {
     const app = appOf(m[1]!);
     if (app) return r("open_app", { app, machine: m[2]! }, `Opening ${app} on ${m[2]}.`);
@@ -233,8 +247,8 @@ export function replyIdPayload(msgId: string): { page_action: PageAction; args: 
  * The answer to page words with no store behind it, for a chat route that is not api.ts (the minion page's own POST
  * /mission/api/assist in aux-node wire_ui_minion.ts): {msg_id, say, page_action, args}, or undefined for any other words.
  */
-export function pageActionReply(text: unknown, newId: () => string = () => `pa_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`): { msg_id: string; say: string; page_action: PageAction; args: PageActionArgs } | undefined {
-  const w = pageActionOf(text);
+export function pageActionReply(text: unknown, newId: () => string = () => `pa_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, openApps?: readonly string[]): { msg_id: string; say: string; page_action: PageAction; args: PageActionArgs } | undefined {
+  const w = pageActionOf(text, openApps);
   if (!w) return undefined;
   return { msg_id: replyId(newId(), { page_action: w.page_action, args: w.args }), say: w.say, page_action: w.page_action, args: w.args };
 }
@@ -487,13 +501,21 @@ export function createChatActions(o: { host?: () => ChatActionHost | null; now?:
   }
 
   return {
-    async handle({ text, chat }) {
+    async handle({ text, chat, openApps }: { text: string; chat: string; openApps?: readonly string[] }) {
       const words = chatActionOf(text);
       const r = words ? await reply(words, chat) : undefined;
       const t = now();
       if (!r) {
+        const hints = chatHintsReply(text);
+        if (hints) {
+          const id = newId();
+          const owner: ChatActionMessage = { msg_id: `actq-${id}`, role: "owner", text: text.trim(), at: iso(t) };
+          const msg: ChatActionMessage = { msg_id: replyId(id), role: "agent", text: hints, at: iso(t + 1) };
+          push(chat, owner, msg);
+          return { owner, reply: msg };
+        }
         // Page words (no store entry: the page runs them, the line only records what was said)
-        const p = pageActionOf(text);
+        const p = pageActionOf(text, openApps);
         if (!p) return undefined;
         const id = newId();
         const owner: ChatActionMessage = { msg_id: `actq-${id}`, role: "owner", text: text.trim(), at: iso(t) };
