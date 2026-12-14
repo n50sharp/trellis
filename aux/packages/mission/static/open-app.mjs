@@ -103,8 +103,8 @@ export function browserAppLine(line) {
 /** What the form says for a browser app on a minion. */
 export const BROWSER_APP_NOTE = "Opens in your browser with the add-on";
 
-// "<address> in the canvas" (or "in Kheira") asks for Kheira's own browser; the chat puts exactly that in the App field
-const IN_CANVAS = /\s+in\s+(?:the\s+canvas|kheira)$/i;
+// "<address> in/inside/within/on [the] [Kheira['s]] canvas / Kheira" asks for Kheira's own browser; chat_actions.ts reads the same words
+const IN_CANVAS = /(?:,\s*)?\s+(?:in|inside|within|on)\s+(?:the\s+)?(?:kheira(?:'s)?\s+canvas|kheira|canvas)\b(?:\s*,?\s*(?:please|not\s+(?:in\s+)?(?:a\s+)?browser\w*))?/i;
 
 /** The allow box is needed when the address is a valid http(s) address whose host:port the fleet does not know for this machine. */
 export function needsAllow(url, knownApps, protoOpen = false) {
@@ -249,7 +249,7 @@ export function mountOpenApp(doc, slot, opts = {}) {
   const node = () => machineSel.value || "";
   const typed = () => String(urlIn.value || "").trim();
   const inCanvas = () => IN_CANVAS.test(typed()) && isWebAddress(typed());
-  const url = () => (inCanvas() ? typed().replace(IN_CANVAS, "") : typed());
+  const url = () => (inCanvas() ? typed().replace(IN_CANVAS, "").trim() : typed());
   const allowNeeded = () => needsAllow(url(), s.known, s.proto);
 
   // A browser app (--app-id, --app=URL or an address after a browser program) picked for a minion

@@ -426,3 +426,24 @@ test("K7: open <address> in the canvas says where it opens", () => {
   assert.equal(pageActionOf("open example.com in the canvas")?.say, "Opening https://example.com in the canvas.");
   assert.equal(pageActionOf("open https://example.com in Kheira on effibit01")?.say, "Opening https://example.com in the canvas on effibit01.");
 });
+
+test("K9: natural in canvas / in Kheira wordings", () => {
+  const cases: Array<[string, Record<string, string>]> = [
+    ["open example.com in canvas", { app: "https://example.com in the canvas" }],
+    ["open example.com in the kheira canvas", { app: "https://example.com in the canvas" }],
+    ["open example.com in kheira canvas", { app: "https://example.com in the canvas" }],
+    ["open example.com inside kheira", { app: "https://example.com in the canvas" }],
+    ["open example.com within kheira", { app: "https://example.com in the canvas" }],
+    ["open example.com in kheira please", { app: "https://example.com in the canvas" }],
+    ["open example.com in the canvas, not a browser", { app: "https://example.com in the canvas" }],
+    ["open in the kheira canvas example.com", { app: "https://example.com in the canvas" }],
+    ["open example.com in the kheira canvas on effibit01", { app: "https://example.com in the canvas", machine: "effibit01" }],
+  ];
+  for (const [said, args] of cases) {
+    const got = pageActionOf(said);
+    assert.equal(got?.page_action, "open_app", said);
+    assert.deepEqual(got?.args, args, said);
+  }
+  assert.equal(pageActionOf("open example.com"), undefined, "open example.com");
+  assert.equal(pageActionOf("open canvases.com"), undefined, "open canvases.com");
+});

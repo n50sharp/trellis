@@ -110,8 +110,8 @@ const MODE_WORD: Record<string, string> = { advisor: "Apprentice", operator: "Op
 const DRAWER_WORD: Record<string, string> = { plan: "plan", "mission plan": "plan", audit: "audit", "audit log": "audit", findings: "findings", rules: "rules" };
 const MACHINE = "([A-Za-z0-9][\\w.-]*)";
 
-/** "... in the canvas" / "... in Kheira": Kheira's own browser, not the owner's. static/open-app.mjs reads the same words. */
-const IN_CANVAS = /\s+in\s+(?:the\s+canvas|kheira)(?=\s+on\s|$)/i;
+/** "... in/inside/within/on [the] [Kheira['s]] canvas / Kheira": Kheira's own browser, not the owner's. static/open-app.mjs reads the same words. */
+const IN_CANVAS = /(?:,\s*)?\s+(?:in|inside|within|on)\s+(?:the\s+)?(?:kheira(?:'s)?\s+canvas|kheira|canvas)\b(?:\s*,?\s*(?:please|not\s+(?:in\s+)?(?:a\s+)?browser\w*))?/i;
 /** A web address said without http(s)://, known by its ending (so "report.pdf" is not one). */
 const BARE_HOST = /^(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|ai|co|sg|gov|edu|uk)(?:[:/]\S*)?$/i;
 
@@ -127,7 +127,7 @@ function appOf(raw: string): string | undefined {
 export function pageActionOf(text: unknown, openApps?: readonly string[]): PageActionWords | undefined {
   if (typeof text !== "string") return undefined;
   let t = text.trim().replace(/\s+/g, " ");
-  if (!t || t.length > 200 || PAGE_NEVER.test(t)) return undefined;
+  if (!t || t.length > 200 || PAGE_NEVER.test(t.replace(IN_CANVAS, ""))) return undefined;
   t = t.replace(/[.!?]+$/, "").trim().replace(POLITE_HEAD, "").replace(POLITE_TAIL, "").trim();
   if (!t || t.split(" ").length > PAGE_MAX_WORDS) return undefined;
   const r = (page_action: PageAction, args: PageActionArgs, say: string): PageActionWords => ({ page_action, args, say });
