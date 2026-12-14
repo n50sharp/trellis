@@ -22,9 +22,9 @@
   <body>
     <div id="flow-slot"></div>
 
-    <!-- The page keeps only what the chat cannot do for the owner.
-         Gone (said in the chat instead, docs/design/2026-12-11-r198-chat-words.md): the archived checkbox, the reload button, Restore, the
-         archive / clean up / delete / new mission menu items and their dialogs, the Missions link, the Stop mission strip,
+    <!-- The page keeps only what the chat cannot do for the owner; the mission rows of Settings are back (K3).
+         Gone (said in the chat instead, docs/design/2026-12-11-r198-chat-words.md): the archived checkbox, the reload button, Restore,
+         the Stop mission strip,
          card sizes, the Terminal card, the chat's Maximize. Kept for the chat's own hands (chat-cards.mjs createPageActions
          presses them): #drawer-toggle-btn and #mode-slot (both never shown), and the Open app / Watch / Memory panels, whose
          buttons are hidden (.chat-tools). -->
@@ -74,7 +74,8 @@
               <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
             </svg>
           </button>
-          <!-- Settings order: e-mail, Owner and AI, Plan & alerts, Team, Connect my browser, Restart agents, Restart Kheira, Start setup again -->
+          <!-- Settings order: e-mail, Owner and AI, Plan & alerts, the mission rows, Team, Connect my browser, Restart agents, Restart Kheira,
+               Start setup again -->
           <div id="operate-menu" class="operate-menu card" role="menu" aria-label="Settings" hidden>
             <span id="owner-login" class="owner-badge menu-owner" title="Signed in as">—</span>
             <div class="menu-divider" role="separator"></div>
@@ -82,6 +83,14 @@
             <button id="menu-drawer-btn" type="button" class="menu-item menu-drawer-item" role="menuitem">
               <span>Plan &amp; alerts</span>
             </button>
+            <div class="menu-divider" role="separator"></div>
+            <button id="menu-settings-missions" type="button" class="menu-item" role="menuitem">Missions</button>
+            <a id="menu-new-mission" class="menu-item" role="menuitem" href="./mission-setup.html?new=1">New mission</a>
+            <button id="menu-archive-mission-btn" type="button" class="menu-item" role="menuitem">Archive this mission</button>
+            <button id="menu-cleanup-missions-btn" type="button" class="menu-item" role="menuitem">Clean up old missions...</button>
+            <button id="menu-delete-mission-btn" type="button" class="menu-item menu-item-danger" role="menuitem">Delete this mission...</button>
+            <button id="menu-delete-archived-btn" type="button" class="menu-item menu-item-danger" role="menuitem">Delete all archived...</button>
+            <div class="menu-divider" role="separator"></div>
             <a id="menu-settings-team" class="menu-item" role="menuitem" href="./team.html">Team</a>
             <button id="menu-connect-browser-btn" type="button" class="menu-item" role="menuitem">Connect my browser...</button>
             <div class="menu-divider" role="separator"></div>
@@ -196,12 +205,60 @@
       <div id="ops-tabs" class="ops-tabs"></div>
     </aside>
 
+    <div id="archive-dialog-backdrop" class="dialog-backdrop" hidden>
+      <section
+        id="archive-dialog"
+        class="card confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="archive-dialog-title"
+        aria-describedby="archive-dialog-message"
+      >
+        <h2 id="archive-dialog-title">Archive mission</h2>
+        <p id="archive-dialog-message">Archive this mission?</p>
+        <p id="archive-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
+        <div class="dialog-actions">
+          <button id="archive-cancel-btn" type="button" class="btn btn-small">Cancel</button>
+          <button id="archive-confirm-btn" type="button" class="btn btn-small btn-danger">Archive</button>
+        </div>
       </section>
     </div>
 
+    <div id="cleanup-dialog-backdrop" class="dialog-backdrop" hidden>
+      <section
+        id="cleanup-dialog"
+        class="card confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="cleanup-dialog-title"
+        aria-describedby="cleanup-dialog-message"
+      >
+        <h2 id="cleanup-dialog-title">Clean up old missions</h2>
+        <p id="cleanup-dialog-message">Archive old missions?</p>
+        <p id="cleanup-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
+        <div class="dialog-actions">
+          <button id="cleanup-cancel-btn" type="button" class="btn btn-small">Cancel</button>
+          <button id="cleanup-confirm-btn" type="button" class="btn btn-small btn-danger">Archive</button>
+        </div>
       </section>
     </div>
 
+    <div id="delete-dialog-backdrop" class="dialog-backdrop" hidden>
+      <section
+        id="delete-dialog"
+        class="card confirm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-dialog-title"
+        aria-describedby="delete-dialog-message"
+      >
+        <h2 id="delete-dialog-title">Delete mission</h2>
+        <p id="delete-dialog-message">Delete this mission for good?</p>
+        <p id="delete-dialog-error" class="feedback-line" aria-live="polite" hidden></p>
+        <div class="dialog-actions">
+          <button id="delete-cancel-btn" type="button" class="btn btn-small">Cancel</button>
+          <button id="delete-confirm-btn" type="button" class="btn btn-small btn-danger">Delete</button>
+        </div>
       </section>
     </div>
 
@@ -287,9 +344,6 @@
           <button id="browser-new-btn" type="button" class="btn btn-small">New ticket</button>
           <button id="browser-close-btn" type="button" class="btn btn-small btn-primary">Close</button>
         </div>
-      </section>
-    </div>
-
       </section>
     </div>
 

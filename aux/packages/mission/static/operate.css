@@ -695,6 +695,8 @@ select:focus-visible {
   top: calc(100% + 6px);
   min-width: 200px;
   max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
   z-index: 50;
   padding: 6px;
   border-radius: 10px;
@@ -750,8 +752,15 @@ select:focus-visible {
 }
 
 .menu-item[disabled] {
-  opacity: 0.45;
+  flex-wrap: wrap;
   cursor: not-allowed;
+  color: var(--muted);
+}
+
+/* why a mission row is off, on its own line under the label */
+.menu-item-why {
+  flex-basis: 100%;
+  font-size: 11px;
 }
 
 /* Plan & alerts is a Settings row at every width (the header button is gone) */

@@ -478,9 +478,9 @@ test("alerts drawer tab reads bare array from /chat and terminal slot remounts o
 test("operate.html header menu entries, targets, and reset dialog copy match contract", () => {
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
-  // R198-B1: New mission, Missions, Archive, Clean up and Delete are said in the chat; the list's "+ New mission" row and the canvas button open the setup page
+  // the list's "+ New mission" row, the canvas button and Settings (operate-menu-missions.test.mjs) open the setup page
   assert.match(html, /id="canvas-new-mission-btn"[^>]*href="\.\/mission-setup\.html\?new=1"/);
-  for (const gone of ["new-mission-btn", "menu-new-mission", "menu-settings-missions"]) assert.ok(!html.includes(`id="${gone}"`), `#${gone} is gone (R198)`);
+  assert.ok(!html.includes('id="new-mission-btn"'), "no New mission button in the header (R198)");
   assert.match(html, /id="menu-toggle-btn"[^>]*class="btn btn-small ghost icon-btn"[^>]*aria-label="Settings"/);
   assert.ok(!html.includes("☰ Menu"), "the Menu is a Settings icon now");
   assert.match(html, /id="menu-settings-owner"[^>]*href="\.\/welcome\.html"[^>]*>Owner and AI<\/a>/);
@@ -974,13 +974,13 @@ test("operate.css sizes Agent Chat column at fixed var(--chat-w, 420px) (R192) a
   assert.match(canvasCss, /body\.embed\s+\.canvas-stage\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9/s);
 });
 
-// R198-B1: the dialog handles the page used to return; archive / restore / clean up / delete are said in the chat now
+// R198-B1: the dialog handles the page used to return; the Settings rows drive the dialogs themselves (operate-mission-menu.mjs)
 const R198_DIALOG_HANDLES = ["setArchiveDialogOpen", "submitArchive", "setCleanupDialogOpen", "submitCleanup", "restoreSelectedMission", "setDeleteDialogOpen", "submitDelete"];
 
-test("Archive, Show archived, Restore and Clean up are said in the chat (R198); the picker keeps the open missions and one list row reads the archived ones", async () => {
+test("No Show archived or Restore control (R198); the picker keeps the open missions and one list row reads the archived ones", async () => {
   const doc = makeOperateDom();
   const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
-  for (const id of ["menu-archive-mission-btn", "menu-cleanup-missions-btn", "show-archived-toggle", "restore-mission-btn", "archive-dialog-backdrop", "cleanup-dialog-backdrop"]) {
+  for (const id of ["show-archived-toggle", "restore-mission-btn"]) {
     assert.doesNotMatch(html, new RegExp(`id="${id}"`), `#${id} is gone`);
   }
   const store = [
@@ -1829,7 +1829,6 @@ test("R70: operate.html has the Start bar (button, state, reason) and links star
   assert.match(html, /id="start-mission-btn"[^>]*>\s*Start mission\s*</);
   // the ids other scripts use stay
   for (const id of ["mission-state", "stop-slot", "stage-bar", "mission-picker", "assist-panel", "canvas-new-mission-btn", "continue-mission-btn"]) assert.match(html, new RegExp(`id="${id}"`), id);
-  assert.doesNotMatch(html, /id="menu-archive-mission-btn"/, "R198: Archive is said in the chat");
 });
 
 test("R70: the state words are plain and Start says why it is disabled", () => {
@@ -1959,14 +1958,9 @@ test("R70: Start is disabled with a reason for sample data and for an archived m
   op.close();
 });
 
-// ---- R71 (v0.10.15): a real Delete; R198-B1: now said in the chat ("delete <name>", "delete all archived", chat_actions tests) ----
+// ---- R71 (v0.10.15): a real Delete, from the chat's words or from Settings (operate-menu-missions.test.mjs) ----
 
-test("R71 is said in the chat (R198): no Delete this mission / Delete all archived menu items, no delete dialog, no handle to open one", async () => {
-  const html = readFileSync(new URL("./operate.html", import.meta.url), "utf8");
-  for (const id of ["menu-delete-mission-btn", "menu-delete-archived-btn", "delete-dialog-backdrop", "delete-dialog-message", "delete-dialog-error", "delete-cancel-btn", "delete-confirm-btn"]) {
-    assert.doesNotMatch(html, new RegExp(`id="${id}"`), id);
-  }
-  assert.doesNotMatch(html, /Delete this mission|Delete all archived/);
+test("R71: opening the page deletes nothing and the picker keeps the open missions", async () => {
   const doc = makeOperateDom();
   const store = [
     { mission_id: "m-1", text: "old", state: "draft", created_at: "2026-11-25T10:00:00Z" },
@@ -1982,7 +1976,7 @@ test("R71 is said in the chat (R198): no Delete this mission / Delete all archiv
   op.close();
 });
 
-test("R71 is said in the chat (R198): a mission leaves the picker when the server drops it (the chat's delete), no dialog needed", async () => {
+test("R71: a mission leaves the picker when the server drops it (the chat's delete), no dialog needed", async () => {
   const doc = makeOperateDom();
   const store = [
     { mission_id: "m-1", text: "old", state: "draft", created_at: "2026-11-25T10:00:00Z" },
@@ -2745,17 +2739,8 @@ const R198_GONE = [
   "refresh-missions-btn",
   "restore-mission-btn",
   "new-mission-btn",
-  "menu-new-mission",
-  "menu-archive-mission-btn",
-  "menu-cleanup-missions-btn",
-  "menu-delete-mission-btn",
-  "menu-delete-archived-btn",
-  "menu-settings-missions",
   "stop-mission-btn",
   "stop-mission-dialog-backdrop",
-  "archive-dialog-backdrop",
-  "cleanup-dialog-backdrop",
-  "delete-dialog-backdrop",
   "card-size-slot-main",
   "operate-minimized-strip",
   "terminal-panel",
@@ -2796,6 +2781,12 @@ test("R198-B1: the Settings menu holds the rest, in the owner's order, behind on
     "owner-login",
     "menu-settings-owner",
     "menu-drawer-btn",
+    "menu-settings-missions",
+    "menu-new-mission",
+    "menu-archive-mission-btn",
+    "menu-cleanup-missions-btn",
+    "menu-delete-mission-btn",
+    "menu-delete-archived-btn",
     "menu-settings-team",
     "menu-connect-browser-btn",
     "menu-restart-aux-btn",
@@ -2804,12 +2795,12 @@ test("R198-B1: the Settings menu holds the rest, in the owner's order, behind on
   ];
   const at = order.map((id) => menu.indexOf(`id="${id}"`));
   order.forEach((id, i) => assert.ok(at[i] >= 0, `${id} is in Settings`));
-  assert.deepEqual([...at].sort((a, b) => a - b), at, "Settings order: e-mail, Owner and AI, Plan & alerts, Team, Connect my browser, Restart agents, Restart Kheira, Start setup again");
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "Settings order: e-mail, Owner and AI, Plan & alerts, the mission rows, Team, Connect my browser, Restart agents, Restart Kheira, Start setup again");
   const words = ["Owner and AI", "Plan &amp; alerts", "Team", "Connect my browser", "Restart agents", "Restart Kheira", "Start setup again"];
   const wat = words.map((w) => menu.indexOf(w));
   words.forEach((w, i) => assert.ok(wat[i] >= 0, `${w} in Settings`));
   assert.deepEqual([...wat].sort((a, b) => a - b), wat);
-  assert.equal((menu.match(/class="menu-item[^"]*"/g) ?? []).length, 7, "seven rows under the e-mail, nothing else");
+  assert.equal((menu.match(/class="menu-item[^"]*"/g) ?? []).length, 13, "thirteen rows under the e-mail, nothing else");
   // the browser check found the Plan & alerts row hidden at desktop width (it was a phone-only row before)
   const css = readFileSync(new URL("./operate.css", import.meta.url), "utf8");
   assert.doesNotMatch(css.replace(/@media[^{]*\{[\s\S]*?\n\}/g, ""), /\.menu-drawer-item\s*\{\s*display:\s*none/, "Plan & alerts row shown at every width");

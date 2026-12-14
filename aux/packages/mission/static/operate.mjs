@@ -27,6 +27,7 @@ import { createPanesController, renderPlaceholder } from "./operate-panes.mjs";
 import { createMissionPickerController, createStartBarController, isOpenMission, NO_MISSION_PICK } from "./operate-startbar.mjs";
 import { createDrawerController } from "./operate-drawer.mjs";
 import { createResetController } from "./operate-reset.mjs";
+import { createMissionMenuController } from "./operate-mission-menu.mjs";
 
 export { EMPTY_PANE_TEXT, embedCanvasHref, isStaleMissionPane, missionsForMachine, NO_MISSION_APP_ID } from "./operate-panes.mjs";
 export { missionStateWord, NEW_MISSION_HREF, NO_MISSION_PICK, startAvailability } from "./operate-startbar.mjs";
@@ -511,6 +512,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     state.menuOpen = Boolean(open);
     if (el.operateMenu) el.operateMenu.hidden = !state.menuOpen;
     el.menuToggleBtn?.setAttribute("aria-expanded", state.menuOpen ? "true" : "false");
+    if (state.menuOpen) missionMenu.render();
   }
 
   function applySelectedMissionData(got) {
@@ -592,6 +594,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
 
   setMenuOpen(false);
   const reset = createResetController({ doc, api, state, pageLoader, navigate, closeMenu: () => setMenuOpen(false), refresh, opts });
+  const missionMenu = createMissionMenuController({ doc, api, state, pageLoader, navigate, closeMenu: () => setMenuOpen(false), refresh });
   const picker = createMissionPickerController({
     doc,
     api,
@@ -852,6 +855,7 @@ export function mountOperate(rootOrDoc, opts = {}) {
     if (picker.menu.isOpen()) return picker.menu.setOpen(false);
     if (needs.isOpen()) return needs.setOpen(false);
     if (browser.isOpen()) browser.setOpen(false);
+    else if (missionMenu.isOpen()) missionMenu.close();
     else if (state.resetOpen && !state.resetting) reset.setOpen(false);
     else if (state.menuOpen) setMenuOpen(false);
     else if (state.drawerOpen) drawer.setOpen(false);
