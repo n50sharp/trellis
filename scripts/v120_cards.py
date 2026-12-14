@@ -1224,6 +1224,16 @@ CARDS += [
          TESTS1ST],
   test="agent-runtime tests: repeated refused/failed calls and a silent model call each end the turn with a plain message; exploring and approval waits are not cut",
   out="when the chat agent fails over and over or goes quiet, it ends with a plain message instead of hanging."),
+ TNC(key="k17", who="t3-claude", pts=2, wave=21, after=["k10"],
+  title="v1.2.0 K17 the chat shows a live line of what the agent waits on and what keeps failing (owner request)",
+  owns=[ST + "assist-panel.mjs", ST + "assist-status.mjs", ST + "assist-status.test.mjs", ST + "assist-panel.test.mjs", MI + "ui/assist_status.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K17 (owner request, Cheng 14 Dec, after the effibit01 chat hung with no sign of why): 'I do not have visibility on what happened; is there any way to show what the agent is waiting on, or that it keeps trying some tool calls and failing?' A VISIBILITY feature, not a fault fix. What exists today (checked live on effibit01, GET /mission/api/assist?screen=operate): the chat shows 'Thinking' while working, and with steps on a list of {at, kind: action|result, text, ok} lines, failures read like 'failed: Not run: the same pane_list call with the same arguments is already in this reply'. What is missing: what the agent waits on right now, for how long, and that the same thing keeps failing.",
+         "Add ONE live status line under the chat (overlord page, minion page and the add-on side panel use the same assist-panel), visible whether steps are on or off, built ONLY from data the page already polls (working flag, the steps list with timestamps, the pending approvals, the watch state): 'Waiting for the model's reply, 1 min 40 s' (working, last step is a finished result or nothing recent); 'Running: read the open apps, 20 s' (an action without its result); 'Waiting for your approval' / 'Watching the page' when those are what is open; 'Tried to read the open apps 3 times, refused each time' when the last 3 results are the same failure (same tool words, ok false). It updates every second from the clock, clears when the turn ends, never invents a wait (idle chat shows nothing). Put the logic in one small module static/assist-status.mjs (pure function: steps, working, approvals, now -> line or empty) so it is tested without a browser. Do NOT change the agent runtime, its caps or the step events.",
+         "Tests first, each failing before, using the REAL step shapes captured live (use these exact lines: {at, kind:'action', text:'looked at the open apps'}, {kind:'result', text:'failed: Not run: the same pane_list call with the same arguments is already i\u2026', ok:false}): working with no steps for 100 s -> 'Waiting for the model reply, 1 min 40 s'; an action with no result -> 'Running: ...'; 3 identical failed results -> the retry line with the count; pending approval -> approval line; idle -> empty; the panel mounts the line and the existing 'Thinking' keeps working. " + TR("trail grep 'liveSteps' aux/packages", "trail skeleton aux/packages/mission/static/assist-panel.mjs"),
+         TESTS1ST],
+  test="assist-status: the live line says what the agent waits on, for how long, and a repeated failure with its count; empty when idle",
+  out="the chat shows a live line of what the agent is waiting on and when the same thing keeps failing."),
  TNC(key="k8", who="t3-claude", pts=2, wave=13, after=["m8b"],
   title="v1.2.0 K8 Take over on a tab of the owner's own browser: pause the agent and say so, not E_NOT_FOUND",
   owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", MI + "browserext/service.ts", MI + "browserext/service.test.ts", MI + "browserext/holds.ts", MI + "browserext/holds.test.ts",
@@ -1534,7 +1544,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
