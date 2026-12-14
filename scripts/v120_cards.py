@@ -1119,9 +1119,9 @@ CARDS += [
   test="chat_actions.test.ts + chat_hints.test.ts: close phrases, no false match, hint list matches the parser",
   out="typing 'close it' closes the app in the canvas; 'help' lists what can be typed."),
  TNC(key="k7", who="t3-agy", pts=2, wave=15, after=["k6"],
-  title="v1.2.0 K7 Open app defaults to the owner's real browser when the add-on is paired; own browser only as the fallback",
+  title="v1.2.0 K7 apps open in the owner's real browser by default; 'in the canvas' / 'in Kheira' opens the canvas one",
   owns=[MI + "openapp/auto.ts", MI + "openapp/auto.test.ts", MI + "openapp/service.ts", MI + "openapp/service.test.ts", MI + "openapp/minion.ts", MI + "openapp/minion.test.ts",
-        AN + "minion_pages.ts", AN + "wire_open_app*.test.ts", LEARN],
+        AN + "minion_pages.ts", AN + "wire_open_app*.test.ts", MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MI + "assist/prompts.ts", MI + "assist/prompts.test.ts", LEARN],
   accept=ACC("mission", "aux-node"),
   steps=["Why: item K7 (owner decision, Cheng 14 Dec): with the R198 page there is no panel to choose where an app opens, so the default must be the owner's real browser (the Edge add-on), "
          "not Kheira's own browser in the canvas. Today two defaults disagree: the agent's pane_open already opens in the real browser when the add-on is paired and the call says nothing "
@@ -1131,7 +1131,7 @@ CARDS += [
          "existing note (notSetUpNote / noAnswerNote). real_browser: false (and the explicit own-browser open, trellisOnly) still opens the own browser. Desktop programs (.exe) and non-web urls are unchanged. "
          "The canvas still lists the opened tab by selection (owner rule: nothing hidden); only the place it opens changes.",
          "Tests first, each failing before: no flag + paired -> real_browser; no flag + not paired -> own with notSetUpNote; no flag + paired but silent -> own with noAnswerNote; real_browser:false -> own even when paired; "
-         "a desktop exe is unchanged. Flip the existing auto.test.ts case that pins 'absent -> own'. " + TR("trail grep 'browserMode' aux/packages", "trail callers browserMode"),
+         "a desktop exe unchanged; 'open example.com in the canvas' -> own pane even when paired. Flip the auto.test.ts case that pins 'absent -> own'. " + TR("trail grep 'browserMode' aux/packages", "trail callers browserMode"),
          TESTS1ST],
   test="auto.test.ts + service/minion tests: paired -> real browser by default, fallbacks keep their notes",
   out="a mission or Open app on effibit01 opens in the owner's own browser tab when the add-on is paired."),
