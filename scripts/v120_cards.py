@@ -1148,6 +1148,18 @@ CARDS += [
          TESTS1ST],
   test="chat_actions.test.ts: all natural 'in canvas / in Kheira' wordings open the own canvas; plain open stays real browser",
   out="the owner can say 'open <app> in the kheira canvas' (or similar) and it opens in Kheira's canvas, not a browser tab."),
+ TNC(key="k10", who="t3-claude", pts=2, wave=17, after=["k7"],
+  title="v1.2.0 K10 a mission that names a machine which is offline must say so, not run on Ryzen (owner report)",
+  owns=[MI + "plan/turn.ts", MI + "plan/plan_pinned.test.ts", MI + "plan/r144_machines.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K10 (owner report, Cheng 14 Dec): 'in one mission from overlord I asked that effibit be used but the overlord did not and used only its own'. Cause (RUN, not guessed; plan/turn.ts): a machine named only in the mission TEXT is found by namedOnlineMinions, which looks at ONLINE machines only. "
+         "effibit01 was offline (overlord fleet.status: 991 missed heartbeats, last seen 18:45; tailscale offline). Real run of applyNamedMachine with a step planned on the overlord: effibit01 online -> step moves to minion:n_eff; effibit01 offline -> step stays minion:n-local and gaps is EMPTY: no word to the owner. "
+         "A machine PICKED in the mission setup already fails loudly (plan/turn.ts ~line 1014 'pinned_offline'); a machine named in the text does not.",
+         "Make the text-named case behave like the picked case: when the objective or sub-objectives name a machine that the fleet knows but that is offline (registry name, short name, host name; same name rules as namedOnlineMinions / machineNames), the plan must stop with the same plain message (the machine is offline; nothing was planned onto another machine) and the owner is told in the mission chat, never silently planned onto Ryzen. A name that matches no known machine, or a word that only contains it, still pins nothing. If the machine is named AND another named machine is online, keep today's one-named rule.",
+         "Tests first, each failing before: effibit01 named in text + offline -> plan stops with the offline message and no step is assigned to the overlord; same + online -> step moves to effibit01 (unchanged); unknown name -> plan as today; 'xeffibit01x' -> as today; picked-in-setup offline -> unchanged. " + TR("trail grep 'namedOnlineMinions' aux/packages", "trail callers pinnedOffline"),
+         TESTS1ST],
+  test="plan tests: a machine named in the text that is offline stops the plan with a plain offline message; online still moves the steps",
+  out="when the owner names a machine in a mission and it is offline, Kheira says so and does not quietly run the work on the overlord."),
  TNC(key="k8", who="t3-claude", pts=2, wave=13, after=["m8b"],
   title="v1.2.0 K8 Take over on a tab of the owner's own browser: pause the agent and say so, not E_NOT_FOUND",
   owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", MI + "browserext/service.ts", MI + "browserext/service.test.ts", MI + "browserext/holds.ts", MI + "browserext/holds.test.ts",
@@ -1547,7 +1559,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 18), k
+        assert c["wave"] in range(1, 19), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
