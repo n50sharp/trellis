@@ -1010,11 +1010,11 @@ CARDS += [
          TESTS1ST],
   test="version.test.ts: manifest found from both layouts; release test: bundle manifest reachable from the stripped mission package",
   out="the install itself: the release-deploy smoke on Ryzen is the proof."),
- TNC(key="k1", who="t3-claude", pts=3, wave=13, after=["m8b"],
+ TNC(key="k1", who="t3-claude", pts=3, wave=14, after=["m8b", "k2"],
   title="v1.2.0 K1 exploring never overwrites a clean working skill: test old and new, keep the better one",
-  owns=[MI + "learn/service.ts", MI + "learn/service.test.ts", MI + "learn/skill_duel.ts", MI + "learn/skill_duel.test.ts",
-        MI + "learn/near_copy.ts", MI + "learn/near_copy.test.ts", MI + "learn/explore_skill.ts", MI + "learn/explore_skill.test.ts", LEARN],
-  accept=ACC("mission"),
+  owns=[MI + "learn/service*.ts", MI + "learn/skill_duel*.ts", MI + "learn/near_copy*.ts", MI + "learn/explore_skill*.ts", MI + "learn/objective_nav*.ts",
+        MI + "learn/skill_run.ts", AN + "wire_learn.ts", AN + "learn_explore_port.ts", AN + "wire_learn_*.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
   steps=["Why: item K1 (owner rule, Cheng 14 Dec). Today updateObjective() in learn/service.ts (called from the save path when the same objective "
          "exists in the same app, and for a not-working near-copy) ALWAYS replaces the skill's steps with the fresh exploring result, even when the old "
          "skill has always worked; a worse run can overwrite a good skill. Owner rule: if the current skill has worked without failure, do not replace it. "
@@ -1030,7 +1030,7 @@ CARDS += [
          "Tests first, each failing before the change (skill_duel.test.ts + service.test.ts with the fake pane the learn tests already use): clean old + worse new "
          "(more steps) -> old kept, file bytes unchanged, learn_kept audited; clean old + faster/shorter new, both pass twice -> new written, version + 1, old steps kept; "
          "new fails one run -> old kept; old has a failed run on record -> replaced without a duel; app not open or unsafe -> old kept; tie -> old kept. "
-         "Also pin: a new objective still ADDS a skill; near-copies still merge as before. " + TR("trail grep 'updateObjective' aux/packages/mission/src"),
+         "" + TR("trail grep 'updateObjective' aux/packages/mission/src"),
          TESTS1ST],
   test="skill_duel.test.ts + service.test.ts: six cases above, each red before / green after",
   out="exploring over a working skill keeps it unless the new one tests better."),
