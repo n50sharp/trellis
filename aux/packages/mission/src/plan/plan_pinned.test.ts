@@ -105,3 +105,43 @@ test("a mission with no pinned machine plans as before (no pin line in the promp
   const ctx = await missionPlan({ missions: { get: () => ({ mission: { mission_id: "m-1", objective: "x", success_criteria: [], apps: [GEV], constraints: [], state: "draft", plan_revision: 0 }, tasks: [] }) } as never, fleetStatus: async () => status() }, { mission_id: "m-1" });
   assert.doesNotMatch(planningPrompt(ctx), /owner picked/i);
 });
+
+test("K10: a machine named in the text that is offline stops the plan with a plain offline message", async () => {
+  const h = harness(undefined, "Run it on effibit01");
+  const fleetWithOffline = async () => ({
+    nodes: [
+      { node_id: "n-eff", host: "effibit01", state: "active", scopes: ["work"] },
+      ...status(["n-ryz", "n-win"]).nodes,
+    ],
+    health: [{ node_id: "n-eff", state: "offline" }],
+  });
+  const out = await planMission({ ...h.deps(reply("minion:n-ryz")), fleetStatus: fleetWithOffline } as never, "m-1");
+  assert.equal(out.state, "draft");
+  assert.equal(h.prompts.length, 0, "no planning turn is spent on an offline machine");
+  const said = (out as { said: string }).said;
+  assert.match(said, /^I could not plan this mission: /);
+  assert.match(said, /effibit01/);
+  assert.match(said, /offline/);
+  assert.match(said, /nothing was planned onto another machine/);
+  assert.doesNotMatch(said, /you picked/);
+  assert.deepEqual(h.said, [said]);
+  assert.ok(!h.recorded.some((r) => r.kind === "mission_planned"));
+});
+
+test("K10: a machine named in the text that is online still moves steps; unknown or substring names plan as today", async () => {
+  const hOnline = harness(undefined, "Run it on effibit01");
+  const outOnline = await planMission(hOnline.deps(reply("minion:n-ryz")) as never, "m-1");
+  assert.equal(outOnline.state, "planned");
+  assert.deepEqual((outOnline as { steps: Array<{ assignee: string }> }).steps.map((s) => s.assignee), ["minion:n-eff"]);
+
+  for (const obj of ["Run it on effibit02", "Run it on xeffibit01x"]) {
+    const h = harness(undefined, obj);
+    const fleetWithOffline = async () => ({
+      ...status(["n-eff", "n-ryz", "n-win"]),
+      health: [{ node_id: "n-eff", state: "offline" }],
+    });
+    const out = await planMission({ ...h.deps(reply("minion:n-ryz")), fleetStatus: fleetWithOffline } as never, "m-1");
+    assert.equal(out.state, "planned", obj);
+    assert.deepEqual((out as { steps: Array<{ assignee: string }> }).steps.map((s) => s.assignee), ["minion:n-ryz"], obj);
+  }
+});

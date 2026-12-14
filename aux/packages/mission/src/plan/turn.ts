@@ -797,10 +797,9 @@ export function applyPinnedMachines(
  * only as "on <name>" / "machine <name>" ("on the machine web"); a short name with a digit or a hyphen (effibit01) and every name the
  * machine is registered under (trellis-m-web, a host name such as NGOM-RYZEN5800X) count anywhere, so "Open the web app" pins nothing.
  */
-export function namedOnlineMinions(ctx: PlanContext): MinionInfo[] {
-  const texts = [ctx.mission.objective, ...(ctx.mission.sub_objectives ?? [])].filter(Boolean);
+function namedMinionsIn(minions: MinionInfo[], texts: string[]): MinionInfo[] {
   if (texts.length === 0) return [];
-  return ctx.minions.filter((m) => {
+  return minions.filter((m) => {
     // The names the machine is registered under (registry, host, aliases) count anywhere; only a short name made by
     // leaving out the trellis-m- prefix needs "on" / "machine" in front of it when it is a plain word
     const full = new Set([m.name, ...(m.aliases ?? [])].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean));
@@ -813,6 +812,42 @@ export function namedOnlineMinions(ctx: PlanContext): MinionInfo[] {
         return texts.some((t) => re.test(t));
       });
   });
+}
+
+export function namedOnlineMinions(ctx: PlanContext): MinionInfo[] {
+  const texts = [ctx.mission.objective, ...(ctx.mission.sub_objectives ?? [])].filter(Boolean);
+  return namedMinionsIn(ctx.minions, texts);
+}
+
+function namedOfflineMinions(ctx: PlanContext, status: unknown): string[] {
+  const texts = [ctx.mission.objective, ...(ctx.mission.sub_objectives ?? [])].filter(Boolean);
+  if (texts.length === 0) return [];
+  const onlineIds = new Set(ctx.minions.map((m) => m.node_id));
+  const s = (status && typeof status === "object" ? status : {}) as { nodes?: unknown; health?: unknown };
+  const rawNodes = Array.isArray(s.nodes) ? (s.nodes as Record<string, unknown>[]) : [];
+  const health = new Map<string, Record<string, unknown>>();
+  for (const h of Array.isArray(s.health) ? (s.health as Record<string, unknown>[]) : []) {
+    if (typeof h?.node_id === "string") health.set(h.node_id, h);
+  }
+  const offline: MinionInfo[] = [];
+  for (const n of rawNodes) {
+    if (typeof n?.node_id !== "string" || onlineIds.has(n.node_id)) continue;
+    const info = (health.get(n.node_id)?.info ?? {}) as Record<string, unknown>;
+    const caps = Array.isArray(n.capabilities) ? n.capabilities : Array.isArray(info.capabilities) ? info.capabilities : [];
+    const hostCap = caps.find((c): c is string => typeof c === "string" && c.startsWith("host:"))?.slice("host:".length);
+    const candidates = [n.name, n.host, info.name, info.host, hostCap].filter(
+      (x): x is string => typeof x === "string" && x.trim() !== "",
+    );
+    const name = candidates[0];
+    const aliases = [...new Set(candidates.filter((x) => x !== name))];
+    offline.push({
+      node_id: n.node_id,
+      ...(name ? { name } : {}),
+      ...(aliases.length ? { aliases } : {}),
+      capabilities: [],
+    });
+  }
+  return namedMinionsIn(offline, texts).map((n) => n.name ?? n.node_id);
 }
 
 function lackReason(target: MinionInfo, step: PlanStep, ctx: PlanContext): string | null {
@@ -932,6 +967,11 @@ export function plainPlanFailure(reason: string): string {
     const names = off[1]!.split(", ");
     return `I could not plan this mission: ${names.join(" and ")} ${names.length === 1 ? "is" : "are"} not online, and you picked ${names.length === 1 ? "it" : "them"} for this mission.`;
   }
+  const namedOff = /^named_offline: (.+)$/.exec(reason);
+  if (namedOff) {
+    const names = namedOff[1]!.split(", ");
+    return `I could not plan this mission: ${names.join(" and ")} ${names.length === 1 ? "is" : "are"} offline; nothing was planned onto another machine.`;
+  }
   if (/is not an online minion/.test(reason)) {
     return "I could not plan this mission: a step needs a machine that is not online.";
   }
@@ -1012,6 +1052,13 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
   // A machine the owner picked that is not there: say so now, never plan the mission onto another machine
   if ((ctx.mission.machines?.length ?? 0) > 0 && pinnedMinions(ctx).length === 0) {
     return fail(deps, mission_id, `pinned_offline: ${pinnedOffline(ctx).join(", ")}`);
+  }
+  // A machine named in the text that the fleet knows is offline (and no online machine is named): say so now
+  if (pinnedMinions(ctx).length === 0 && namedOnlineMinions(ctx).length === 0) {
+    const offlineNamed = namedOfflineMinions(ctx, await deps.fleetStatus());
+    if (offlineNamed.length > 0) {
+      return fail(deps, mission_id, `named_offline: ${offlineNamed.join(", ")}`);
+    }
   }
   // The owner's changes and Agent Chat instructions are kept as owner lessons of the mission's apps (they lead the next plans too)
   if (ctx.owner_changes?.length || ctx.owner_notes?.length) {
