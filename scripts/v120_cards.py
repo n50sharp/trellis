@@ -1135,6 +1135,22 @@ CARDS += [
          TESTS1ST],
   test="auto.test.ts + service/minion tests: paired -> real browser by default, fallbacks keep their notes",
   out="a mission or Open app on effibit01 opens in the owner's own browser tab when the add-on is paired."),
+ TNC(key="k8", who="t3-claude", pts=2, wave=13, after=["m8b"],
+  title="v1.2.0 K8 Take over on a tab of the owner's own browser: pause the agent and say so, not E_NOT_FOUND",
+  owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", MI + "browserext/service.ts", MI + "browserext/service.test.ts", MI + "browserext/holds.ts", MI + "browserext/holds.test.ts",
+        "aux/packages/canvas/static/app.mjs", "aux/packages/canvas/static/app.test.mjs", MI + "ui/browserext_takeover.static.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: item K8 (owner report, Cheng 14 Dec). On the overlord he opened an app in a browser; Take over answered 'Lease take_over rejected: E_NOT_FOUND'. Cause (read in code, not yet reproduced): Take over / Hand back are "
+         "pane leases and only Kheira's own panes have one: pane/src/controller/pane.ts applyLease answers E_NOT_FOUND for any pane id it does not own, and a tab attached through the add-on (ext- id, "
+         "aux-node/src/browser_ext.ts, row lease fixed at state agent) is not one of them. With K7 (apps open in the real browser by default) this would hit almost every app, so it must work.",
+         "Reproduce first with the fake add-on service: take_over on an ext- pane returns E_NOT_FOUND today (red test). Fix: for an add-on tab, take_over means the agent stops acting on that tab at once and waits "
+         "(use holds.ts: the owner's hold, not a session; the owner keeps using his own browser tab as normal), the row shows lease human, hand_back (with the note) lets the agent continue and delivers the note. "
+         "Pause/Resume likewise. If a canvas action cannot apply to a real tab, answer in plain words ('This is a tab of your own browser: use it directly; the agent is paused'), never an error code.",
+         "Tests first, red before: take_over on an add-on tab -> ok, agent action on it is refused while held, hand_back with note -> agent continues and sees the note; unknown pane id still E_NOT_FOUND. "
+         + TR("trail grep 'applyLease' aux/packages", "trail callers yieldLease"),
+         TESTS1ST],
+  test="browserext_takeover.static.test.ts + browser_ext tests: take over / hand back work on an add-on tab",
+  out="Take over on an app open in the owner's own browser pauses the agent; Hand back resumes it."),
  TNC(key="n30", who="t3-agy", pts=3, wave=7, after=["t4", "n15"],
   title="v1.2.0 N30 mission pages: one page-kit (DOM builder, CSS loader, navigate) instead of ~37 private copies",
   owns=[MS + "page-kit.mjs", MS + "page-kit.test.mjs", MI + "ui/page_kit.static.test.ts", MS + "audit-tab.mjs", MS + "chat-cards.mjs",
