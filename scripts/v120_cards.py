@@ -1192,6 +1192,17 @@ CARDS += [
          TESTS1ST],
   test="assist tests: /stop typed in a mission's chat stops that mission's run; elsewhere it stops only the chat's turn and says so",
   out="/stop in a mission's chat really stops the mission, and the reply says what was stopped."),
+ TNC(key="k14", who="t3-claude", pts=3, wave=19, after=["k11", "k13"],
+  title="v1.2.0 K14 after Stop the owner can cancel the mission and lift the stop; archive clears the banner (owner report)",
+  owns=[ST + "stop.mjs", ST + "stop.test.mjs", ST + "floating.mjs", ST + "minion-operate.mjs", ST + "minion-operate.test.mjs", MI + "ui/*.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K14 (owner report, Cheng 14 Dec): 'when you stop, I am not able to cancel the mission and must only resume. By archiving the mission the resume is still there and it ends in a state of uncertainty. To recover the only option is to restart Kheira.' Seen live (read-only, 14 Dec): effibit01 GET /ops/stop answers {stopped:false, local:true, scope:'machine'}: a machine-wide stop is still engaged there, while Ryzen's answers local:false. On Ryzen the log shows the mission restart failing with 'planner_unavailable: emergency stop is active' at 21:54:08 and the mission archived at 21:54:20. "
+         "In static/stop.mjs the stopped banner offers one action, Resume: confirmResume() lifts the stop (DELETE /ops/stop) and, when state.stoppedMissionId is set, POSTs /missions/<id>/rerun. Nothing in the banner cancels the mission or only lifts the stop, and archiving the mission leaves state.stoppedMissionId pointing at it, so Resume then reruns a mission that is gone.",
+         "Give the stopped banner three honest choices: Resume (lift the stop and run the mission again, as today); Cancel mission (lift the stop and cancel/archive the stopped mission, nothing runs); Lift stop only (nothing re-runs). Archiving or deleting a mission from anywhere clears it from the banner (stoppedMissionId) and, when no other mission is stopped, lets Resume only lift the stop. A stopped state must always be recoverable from the page: never needs a Kheira restart. Applies on the overlord page and the minion page (floating.mjs / minion-operate.mjs banners). Do not change what Stop stops.",
+         "Tests first, each failing before: banner shows the three choices; Cancel mission lifts the stop and calls archive, no rerun; archiving the stopped mission clears stoppedMissionId and Resume then does not call rerun; Lift stop only calls DELETE /ops/stop and nothing else; a failed rerun leaves a clear message and the stop banner, never a silent half state. " + TR("trail grep 'stoppedMissionId' aux/packages", "trail callers confirmResume"),
+         TESTS1ST],
+  test="stop banner: Resume, Cancel mission and Lift stop only all work; archiving the mission clears the banner's mission",
+  out="after Stop the owner can cancel the mission or only lift the stop, and archiving never leaves a dead Resume."),
  TNC(key="k8", who="t3-claude", pts=2, wave=13, after=["m8b"],
   title="v1.2.0 K8 Take over on a tab of the owner's own browser: pause the agent and say so, not E_NOT_FOUND",
   owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", MI + "browserext/service.ts", MI + "browserext/service.test.ts", MI + "browserext/holds.ts", MI + "browserext/holds.test.ts",
@@ -1502,7 +1513,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
