@@ -1087,6 +1087,22 @@ CARDS += [
          TESTS1ST],
   test="operate-startbar.test.mjs + stop.test.mjs: stopped mission offers Continue; Stop visible in every running/blocked state",
   out="after Stop the owner can Continue; the Stop button is always there while a mission runs."),
+ TNC(key="k5", who="t3-agy", pts=3, wave=15, after=["k4"],
+  title="v1.2.0 K5 minion page: Take over keeps Take over / Pause / Hand back on screen so the owner can hand back",
+  owns=[ST + "minion-operate.mjs", ST + "minion-operate.css", ST + "minion-operate.html", ST + "minion-operate.test.mjs", "aux/packages/canvas/static/app.mjs",
+        "aux/packages/canvas/static/app.css", "aux/packages/canvas/static/app.test.mjs", MI + "ui/minion_takeover.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K5 (owner report, Cheng 14 Dec): on a minion's page, after pressing Take over the whole line (Take over, Pause, Hand back) disappears, so the owner cannot hand back. "
+         "Code facts so far: the controls are in the canvas page's #lease-controls (canvas/static/index.html, app.mjs updateLeaseUi sets only .disabled, never hides); when the canvas is embedded "
+         "(body.embed) app.mjs moves #lease-controls to sit above the stage, and the minion page (minion-operate.mjs) posts its height and may scroll or resize the iframe. "
+         "The cause is NOT proven: it could be the embed moving the bar out of view on focus/scroll, the iframe height collapsing, or the minion page re-rendering the embed on the lease change.",
+         "Reproduce first: in the node fake-DOM test, mount the minion page with an embedded canvas, set the lease to human (take over) and assert #lease-controls is still in the DOM, not hidden and "
+         "inside the iframe's visible area, with Hand back enabled; also with the canvas stage focused (take over focuses the overlay canvas). One failing test per way it goes missing you find. "
+         "The overlord's Operation page has the same bar: pin it there too if it shares the code.",
+         "Fix the cause you proved, smallest change. Hand back must stay reachable the whole time the owner holds the lease, even if the frame is tall or scrolled.",
+         TESTS1ST],
+  test="minion_takeover.static.test.ts: after take over, the lease bar is still shown and Hand back works",
+  out="on the minion page the owner can take over and always hand back."),
  TNC(key="n30", who="t3-agy", pts=3, wave=7, after=["t4", "n15"],
   title="v1.2.0 N30 mission pages: one page-kit (DOM builder, CSS loader, navigate) instead of ~37 private copies",
   owns=[MS + "page-kit.mjs", MS + "page-kit.test.mjs", MI + "ui/page_kit.static.test.ts", MS + "audit-tab.mjs", MS + "chat-cards.mjs",
@@ -1381,7 +1397,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
