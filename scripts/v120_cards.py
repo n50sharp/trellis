@@ -1103,6 +1103,21 @@ CARDS += [
          TESTS1ST],
   test="minion_takeover.static.test.ts: after take over, the lease bar is still shown and Hand back works",
   out="on the minion page the owner can take over and always hand back."),
+ TNC(key="k6", who="t3-claude", pts=2, wave=14, after=["m8b"],
+  title="v1.2.0 K6 chat: 'close it' / 'close' closes the shown app; a short list of what the owner can type",
+  owns=[MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MI + "assist/chat_hints.ts", MI + "assist/chat_hints.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K6 (owner report, Cheng 14 Dec). On effibit01 the owner typed 'close it' about an app open in the canvas and the agent answered that the browser panel cannot be hard terminated "
+         "(model free text, not our code: no such words in the source). chat_actions.ts parseChatAction only matches the exact words 'close app' / 'close the app', so 'close it' fell through to the model. "
+         "The R198 minimal page removed the Open app / Close buttons, so these words are now the only way. Apps open in Kheira's canvas, not as tabs of the owner's browser: that is by design.",
+         "Widen the close words in chat_actions.ts (same return: close_app, closing the app in the canvas): close it, close this, close that, close app, close the app, close the app in the canvas, close <app name> when "
+         "exactly one open pane matches. Never match a bare 'close' mid-sentence ('close the gap'), a mission ('close mission X' is not ours) or a file. Add chat_hints.ts: one function returning a 6-line plain list "
+         "('open <app or address> [on <machine>]', 'close the app', 'stop', 'new mission', 'archive mission <name>', 'delete mission <name>') for the chat to show when the owner types 'help' or 'what can I type'.",
+         "Tests first, failing before: each close phrase maps to close_app; the do-not-match cases stay undefined (reach the model); 'help' returns the list and every command in it is accepted by parseChatAction (no dead hint). "
+         + TR("trail grep 'close_app' aux/packages/mission/src", "trail callers parseChatAction"),
+         TESTS1ST],
+  test="chat_actions.test.ts + chat_hints.test.ts: close phrases, no false match, hint list matches the parser",
+  out="typing 'close it' closes the app in the canvas; 'help' lists what can be typed."),
  TNC(key="n30", who="t3-agy", pts=3, wave=7, after=["t4", "n15"],
   title="v1.2.0 N30 mission pages: one page-kit (DOM builder, CSS loader, navigate) instead of ~37 private copies",
   owns=[MS + "page-kit.mjs", MS + "page-kit.test.mjs", MI + "ui/page_kit.static.test.ts", MS + "audit-tab.mjs", MS + "chat-cards.mjs",
