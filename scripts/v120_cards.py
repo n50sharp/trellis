@@ -1171,6 +1171,16 @@ CARDS += [
          TESTS1ST],
   test="minion page: a pane a mission opened shows in the pull-down when that mission is selected",
   out="on the minion page, the pane a mission opened on that machine appears in the pull-down under that mission."),
+ TNC(key="k12", who="t3-claude", pts=2, wave=19, after=["k11"],
+  title="v1.2.0 K12 a page a mission opens goes to the owner's real browser too when it is paired (owner report)",
+  owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", AN + "panes.ts", AN + "panes.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item K12 (owner report, Cheng 14 Dec, mission test1 on effibit01): 'why no browser tab for this test 1?'. Found by READING the code and the live machine (not yet reproduced by a failing test, so step 3 must reproduce it first): in aux-node/src/browser_ext.ts the own.open rule opens a plain page in the owner's Edge tab (implicitReal) only when the open is plain: `plain` is false for any open that carries a stamp field other than in_canvas, and a mission task's pane_open carries its mission stamp (the pane row says opened_by 'mission'). So a mission's open skips the real browser and opens Kheira's own pane (live: effibit01 /mission/api/minion/panes lists p-01M9TCGS... opened_by mission; browser/status says connected:true, tabs:[]).",
+         "Make a page a mission opens follow the same rule as the agent's plain open: while the add-on is paired and answers, open a NEW tab in the owner's real browser (a mission never takes over a tab another session holds: one session per tab); otherwise, or when the owner says in the mission 'in the canvas' / 'in Kheira', or the add-on does not answer, open Kheira's own pane exactly as today, and say which in the step line. Keep the mission stamp on the pane so the minion page still files it under the mission.",
+         "Tests first, each failing before: a mission-stamped pane_open with the add-on paired opens a real-browser tab (not an own pane) and keeps its mission tag; same with the add-on not paired -> own pane as today; with real_browser:false -> own pane; an attached owner tab is never reused. " + TR("trail grep 'implicitReal' aux/packages", "trail callers plainStamp"),
+         TESTS1ST],
+  test="browser_ext tests: a mission's page open goes to a new real-browser tab when the add-on is paired; own pane otherwise",
+  out="a page a mission opens appears as a tab in the owner's real browser when the add-on is paired, as the owner expects."),
  TNC(key="k8", who="t3-claude", pts=2, wave=13, after=["m8b"],
   title="v1.2.0 K8 Take over on a tab of the owner's own browser: pause the agent and say so, not E_NOT_FOUND",
   owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", MI + "browserext/service.ts", MI + "browserext/service.test.ts", MI + "browserext/holds.ts", MI + "browserext/holds.test.ts",
@@ -1570,7 +1580,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 19), k
+        assert c["wave"] in range(1, 20), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
