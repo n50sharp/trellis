@@ -1514,4 +1514,38 @@ test("a node without the missions route keeps the task list, and says the missio
   assert.doesNotMatch(cards[0].textContent, /m-a/);
   page.close();
 });
+
+test("K11: minion page: a pane a mission opened shows in the pull-down when that mission is selected, and owner panes stay under the machine", async () => {
+  const d = makeDom();
+  const missionPicker = d.doc.createElement("button");
+  missionPicker.id = "mission-picker";
+  d.doc.body.appendChild(missionPicker);
+  const missionList = d.doc.createElement("div");
+  missionList.id = "mission-list";
+  d.doc.body.appendChild(missionList);
+  const panePicker = d.doc.createElement("select");
+  panePicker.id = "pane-picker";
+  d.doc.body.appendChild(panePicker);
+  const panes = [
+    { pane_id: "p-m1", title: "Mission Pane", url: "https://example.com/m1", opened_by: "mission", opened_at: "2026-12-14T10:00:00Z", mission_id: "m-a", lease: { state: "agent", holder: "w1" } },
+    { pane_id: "p-own", title: "Owner Pane", url: "https://example.com/own", opened_by: "owner", opened_at: "2026-12-14T09:00:00Z", lease: { state: "human", holder: "owner" } },
+  ];
+  const f = fakeFetch({
+    "GET /mission/api/minion/missions": () => ({ status: 200, body: { missions: [{ mission_id: "m-a", name: "Alpha", state: "running" }] } }),
+    "GET /mission/api/minion/tasks": () => ({ status: 200, body: { tasks: TASKS } }),
+    "GET /mission/api/minion/panes": () => ({ status: 200, body: { panes } }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, navigate: () => {}, pollMs: 0 });
+  await page.ready;
+  d.doc.getElementById("minion-opt-1").click();
+  const picker = d.doc.getElementById("pane-picker");
+  const missionOpts = picker.querySelectorAll("option").map((o) => o.value);
+  assert.ok(missionOpts.some((v) => v.includes("p-m1")), "mission pane should appear in pull-down under its mission");
+  assert.ok(!missionOpts.some((v) => v.includes("p-own")), "owner pane should not appear under mission");
+  d.doc.getElementById("minion-opt-0").click();
+  const machineOpts = picker.querySelectorAll("option").map((o) => o.value);
+  assert.ok(machineOpts.some((v) => v.includes("p-own")), "owner pane should appear under machine");
+  assert.ok(!machineOpts.some((v) => v.includes("p-m1")), "mission pane should not appear under machine");
+  page.close();
+});
 }

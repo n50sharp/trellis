@@ -870,7 +870,12 @@ export function createAddonLink(o: AddonLinkOptions): { wrap: <T extends object>
     const t = now();
     const connected = o.connected();
     if (connected) lastConnectedAt = t;
-    const rows = all as LinkRow[];
+    const rows = (all as LinkRow[]).map((r) => {
+      if (r.mission_id || (r.source !== "mission_task" && r.opened_by !== "mission")) return r;
+      const aid = typeof r.agent_id === "string" ? r.agent_id : "";
+      const mid = aid ? o.missionOfAgent(aid) : undefined;
+      return mid ? { ...r, mission_id: mid } : r;
+    });
     const ext = rows.filter((r) => r.source === "browser_ext" && o.isExtId(r.pane_id));
     const key = agentId ?? "";
     if (connected || ext.length > 0) {

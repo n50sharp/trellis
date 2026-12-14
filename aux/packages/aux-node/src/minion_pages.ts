@@ -139,6 +139,7 @@ export interface MinionPaneRow {
   /** Who opened it: the owner here, the overlord's Open app, or a mission task. */
   opened_by: "owner" | "overlord" | "mission";
   opened_at: string;
+  mission_id?: string;
   lease: { state: "agent" | "human" | "paused"; holder: string; lease_id?: string };
   nav_error?: { code: string; message: string; url: string };
 }

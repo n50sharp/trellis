@@ -936,12 +936,18 @@ export function createMinionPaneHost(d: {
   const forwarders = new Map<string, { fwd: InputForwarder; seq: number }>();
   const row = (p: Record<string, unknown>): MinionPaneRow => {
     const lease = (p.lease ?? {}) as { state?: string; holder?: string; lease_id?: string };
+    const rawMission = typeof p.mission_id === "string" && p.mission_id.trim()
+      ? p.mission_id.trim()
+      : (typeof p.session_id === "string" && p.session_id.startsWith("mission:")
+        ? p.session_id.slice("mission:".length).split(":")[0].trim()
+        : "");
     return {
       pane_id: String(p.pane_id),
       title: String(p.title || p.app || p.url || p.pane_id),
       url: String(p.url || p.app || ""),
       opened_by: paneOpener(p as { source?: unknown; opened_by?: unknown }),
       opened_at: String(p.opened_at ?? ""),
+      ...(rawMission ? { mission_id: rawMission } : {}),
       lease: { state: (lease.state as MinionPaneRow["lease"]["state"]) ?? "agent", holder: lease.holder ?? "", ...(lease.lease_id ? { lease_id: lease.lease_id } : {}) },
       ...(p.nav_error ? { nav_error: p.nav_error as MinionPaneRow["nav_error"] } : {}),
     };

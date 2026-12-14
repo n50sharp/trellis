@@ -1630,3 +1630,51 @@ test("R110b review: the side panel's cap label says 15 min (the limit an explori
   assert.match(html, /<span id="learn-cap" class="sp-learn-cap">15 min cap<\/span>/);
   assert.doesNotMatch(html, /10 min cap/);
 });
+
+test("K11: createMinionPaneHost().list() returns mission_id for real controller mission_task panes via createAddonLink", async () => {
+  const { createMinionPaneHost } = await import("./wire_ui_minion.ts");
+  const { createAddonLink } = await import("./panes.ts");
+  const rawController = {
+    list: () => [
+      {
+        pane_id: "p-01M9TCGS",
+        agent_id: "worker-1",
+        app: "https://example.com/a",
+        title: "Mission Tab",
+        url: "https://example.com/a",
+        source: "mission_task",
+        opened_by: "",
+        opened_at: "2026-12-14T10:00:00Z",
+        lease: { state: "agent", holder: "worker-1" },
+      },
+      {
+        pane_id: "p-owner-1",
+        agent_id: "",
+        app: "https://example.com/b",
+        title: "Owner Tab",
+        url: "https://example.com/b",
+        source: "owner_open_app",
+        opened_by: "owner",
+        opened_at: "2026-12-14T09:00:00Z",
+        lease: { state: "human", holder: "owner" },
+      },
+    ],
+  };
+  const wrapped = createAddonLink({
+    isExtId: () => false,
+    connected: () => false,
+    paired: () => false,
+    missionOfAgent: (a) => (a === "worker-1" ? "m-test1" : undefined),
+  }).wrap(rawController);
+  const host = createMinionPaneHost({
+    panes: wrapped as never,
+    core: { async call() { return {} as never; } },
+    agent: async () => "worker-1",
+  });
+  const rows = host.list();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].pane_id, "p-01M9TCGS");
+  assert.equal(rows[0].mission_id, "m-test1");
+  assert.equal(rows[1].pane_id, "p-owner-1");
+  assert.equal(rows[1].mission_id, undefined);
+});
