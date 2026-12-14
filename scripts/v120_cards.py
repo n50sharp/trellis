@@ -1033,6 +1033,26 @@ CARDS += [
          TESTS1ST],
   test="skill_duel.test.ts + service.test.ts: six cases above, each red before / green after",
   out="exploring over a working skill keeps it unless the new one tests better."),
+ TNC(key="k2", who="t3-claude", pts=3, wave=13, after=["m8b"],
+  title="v1.2.0 K2 exploring typed on the machine starts at once; sent from the overlord to a minion it asks first",
+  owns=[AN + "learn_agent_watch.ts", AN + "learn_agent_watch.test.ts", AN + "wire_learn.ts", AN + "wire_learn_explore_origin.test.ts",
+        AN + "wire_source_chat.ts", MI + "assist/explore_chat.ts", MI + "assist/explore_chat.test.ts", LEARN],
+  accept=ACC("aux-node", "mission"),
+  steps=["Why: item K2 (owner rule, Cheng 14 Dec). B1/R210 removed the exploring approval card for EVERY start: startWatchOnce in learn_agent_watch.ts "
+         "starts at once and never looks at who asked (no origin check; found while reading it for the owner's question). The owner's rule is narrower: "
+         "whatever the owner types on THIS machine's chat is already the approval (no card). A card is needed only when the exploring task is SENT from "
+         "another place (a human or an agent on the overlord, or a mission, sending it by chat to a minion): then the person at the minion's machine must approve.",
+         "Find how the request arrives: the overlord adds a canvas-hint line to the explore message for a minion (assist/explore_chat.ts splitCanvasHint) and "
+         "the work note before 'Owner:' words (wire_source_chat.ts). Carry one fact down to startWatchOnce: asked_here = typed by the owner in this machine's own "
+         "chat; asked_remote = arrived from another machine or an agent's tool call. Do not guess: mark remote whenever the origin is not proven local. "
+         "asked_here starts at once (as B1 does now). asked_remote asks this machine's owner first with the card B1 removed (askOwner, same wording as before B1, "
+         "waits until answered, deny stops), once per start. The overlord's own machine counts as 'here' for what its owner types there.",
+         "Tests first, each failing before the change (wire_learn_explore_origin.test.ts): owner types explore here -> starts, 0 cards; same request arriving "
+         "from the overlord/minion link -> exactly 1 card, nothing starts until approve, deny -> nothing starts; agent tool call with no owner turn -> 1 card; "
+         "origin unknown -> 1 card. The existing B1 tests (owner chat, no card) must still pass. " + TR("trail grep 'startWatchOnce' aux/packages/aux-node/src", "trail callers startWatch"),
+         TESTS1ST],
+  test="wire_learn_explore_origin.test.ts: local owner starts at once; remote or unknown origin asks once",
+  out="exploring typed on effibit01 starts at once; sent from the overlord it asks the person at effibit01."),
  TNC(key="n30", who="t3-agy", pts=3, wave=7, after=["t4", "n15"],
   title="v1.2.0 N30 mission pages: one page-kit (DOM builder, CSS loader, navigate) instead of ~37 private copies",
   owns=[MS + "page-kit.mjs", MS + "page-kit.test.mjs", MI + "ui/page_kit.static.test.ts", MS + "audit-tab.mjs", MS + "chat-cards.mjs",
