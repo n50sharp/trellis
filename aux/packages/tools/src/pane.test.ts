@@ -520,3 +520,21 @@ test("K29: pane_act type reports field value changes in PageViews and drops the 
     rmrf(ws);
   }
 });
+
+test("pane_act tool text tells the model to press Enter and then click the list item; submit has a description", async () => {
+  const s = setup();
+  try {
+    const av = await s.reg.availability(s.ctx);
+    const paneAct = av.available.find((t) => t.name === "pane_act");
+    assert.ok(paneAct, "pane_act should be available");
+    assert.match(paneAct.description, /suggestions|place or address/i);
+    assert.match(paneAct.description, /submit: true/);
+    assert.match(paneAct.description, /Enter/);
+    assert.match(paneAct.description, /click the item in the list/i);
+    assert.match(paneAct.description, /submit.*flag.*Enter/i);
+    const props = (paneAct.schema as { properties?: Record<string, { description?: string }> }).properties;
+    assert.equal(props?.submit?.description, "press Enter after typing");
+  } finally {
+    s.done();
+  }
+});
