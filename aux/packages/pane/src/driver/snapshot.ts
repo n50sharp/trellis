@@ -60,6 +60,7 @@ export interface SnapshotElementInput {
   editable?: boolean;
   hasValue?: boolean;
   checked?: boolean | "mixed";
+  pressed?: boolean | "mixed";
   expanded?: boolean;
   selected?: boolean;
   box?: Box;
@@ -88,6 +89,7 @@ export interface BoundRef {
   editable?: boolean;
   hasValue?: boolean;
   checked?: boolean | "mixed";
+  pressed?: boolean | "mixed";
   expanded?: boolean;
   selected?: boolean;
   box?: Box;
@@ -102,6 +104,11 @@ export interface RenderedRef {
   frameId?: string;
   /** A link's address (absolute http/https, no credentials); only links carry it. */
   href?: string;
+  /** On/off state: exploring reads these refs, not the text, so a press that flips one can be seen. */
+  checked?: boolean | "mixed";
+  pressed?: boolean | "mixed";
+  expanded?: boolean;
+  selected?: boolean;
   box?: Box;
   point?: Point;
 }
@@ -301,6 +308,7 @@ export class RefStore {
       if (node.editable === true) bound.editable = true;
       if (node.hasValue === true && !sensitive) bound.hasValue = true;
       if (node.checked === true || node.checked === false || node.checked === "mixed") bound.checked = node.checked;
+      if (node.pressed === true || node.pressed === false || node.pressed === "mixed") bound.pressed = node.pressed;
       if (node.expanded === true || node.expanded === false) bound.expanded = node.expanded;
       if (node.selected === true || node.selected === false) bound.selected = node.selected;
       if (node.box) bound.box = { ...node.box };
@@ -432,7 +440,9 @@ function elementFlags(node: BoundRef): string[] {
   const flags: string[] = [];
   if (node.disabled === true) flags.push("disabled");
   if (node.checked === true) flags.push("checked");
-  else if (node.checked === "mixed") flags.push("mixed");
+  if (node.pressed === true) flags.push("pressed");
+  else if (node.pressed === false) flags.push("not pressed");
+  if (node.checked === "mixed" || node.pressed === "mixed") flags.push("mixed");
   if (node.expanded === true) flags.push("expanded");
   else if (node.expanded === false) flags.push("collapsed");
   if (node.selected === true) flags.push("selected");
@@ -574,6 +584,10 @@ export function renderSnapshot(
       ...(node.sensitive ? { sensitive: true } : {}),
       ...(node.frameId !== scope.frameId ? { frameId: node.frameId } : {}),
       ...(node.href && !node.sensitive ? { href: node.href } : {}),
+      ...(node.checked !== undefined ? { checked: node.checked } : {}),
+      ...(node.pressed !== undefined ? { pressed: node.pressed } : {}),
+      ...(node.expanded !== undefined ? { expanded: node.expanded } : {}),
+      ...(node.selected !== undefined ? { selected: node.selected } : {}),
       ...(node.box ? { box: node.box } : {}),
       ...(node.point ? { point: node.point } : {}),
     };
@@ -733,6 +747,14 @@ const NON_INTERACTIVE_ROLES = new Set([
 function axProp(node: CdpAxNode, propName: string): unknown {
   const prop = node.properties?.find((p) => p.name === propName);
   return prop?.value?.value;
+}
+
+/** An on/off/mixed state (checked, pressed): Chrome sends it as the words "true", "false" and "mixed". */
+function axTristate(node: CdpAxNode, propName: string): boolean | "mixed" | undefined {
+  const raw = axProp(node, propName);
+  if (raw === true || raw === "true") return true;
+  if (raw === false || raw === "false") return false;
+  return raw === "mixed" ? "mixed" : undefined;
 }
 
 function axString(v?: CdpAxValue): string {
@@ -1139,15 +1161,8 @@ export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "ref
     const disabled = axProp(node, "disabled") === true;
     const focused = axProp(node, "focused") === true;
     const editable = axProp(node, "editable") === true || roleLower === "textbox" || roleLower === "searchbox";
-    const checkedRaw = axProp(node, "checked");
-    const checked =
-      checkedRaw === true || checkedRaw === "true"
-        ? true
-        : checkedRaw === false || checkedRaw === "false"
-          ? false
-          : checkedRaw === "mixed"
-            ? "mixed"
-            : undefined;
+    const checked = axTristate(node, "checked");
+    const pressed = axTristate(node, "pressed");
     const expandedRaw = axProp(node, "expanded");
     const expanded = typeof expandedRaw === "boolean" ? expandedRaw : undefined;
     const selectedRaw = axProp(node, "selected");
@@ -1170,6 +1185,7 @@ export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "ref
       editable,
       hasValue,
       checked,
+      pressed,
       expanded,
       selected,
       box,

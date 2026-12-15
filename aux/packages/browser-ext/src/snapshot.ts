@@ -30,6 +30,7 @@ export interface SnapshotElementInput {
   editable?: boolean;
   hasValue?: boolean;
   checked?: boolean | "mixed";
+  pressed?: boolean | "mixed";
   expanded?: boolean;
   selected?: boolean;
 }
@@ -48,6 +49,7 @@ export interface BoundRef {
   editable?: boolean;
   hasValue?: boolean;
   checked?: boolean | "mixed";
+  pressed?: boolean | "mixed";
   expanded?: boolean;
   selected?: boolean;
 }
@@ -166,6 +168,7 @@ export class RefStore {
         ...(node.editable === true ? { editable: true } : {}),
         ...(node.hasValue === true ? { hasValue: true } : {}),
         ...(node.checked !== undefined ? { checked: node.checked } : {}),
+        ...(node.pressed !== undefined ? { pressed: node.pressed } : {}),
         ...(node.expanded !== undefined ? { expanded: node.expanded } : {}),
         ...(node.selected === true ? { selected: true } : {}),
       };
@@ -278,7 +281,9 @@ function elementFlags(node: BoundRef): string[] {
   const flags: string[] = [];
   if (node.disabled) flags.push("disabled");
   if (node.checked === true) flags.push("checked");
-  else if (node.checked === "mixed") flags.push("mixed");
+  if (node.pressed === true) flags.push("pressed");
+  else if (node.pressed === false) flags.push("not pressed");
+  if (node.checked === "mixed" || node.pressed === "mixed") flags.push("mixed");
   if (node.expanded === true) flags.push("expanded");
   else if (node.expanded === false) flags.push("collapsed");
   if (node.selected) flags.push("selected");

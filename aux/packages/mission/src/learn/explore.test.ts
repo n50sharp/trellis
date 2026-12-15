@@ -1,12 +1,14 @@
 // explore-an-app: the safe-actions guard and the agent-action -> recorder events conversion.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as ext from "../../../browser-ext/src/snapshot.ts";
+import * as pane from "../../../pane/src/driver/snapshot.ts";
 import { EXPLORE_DEFAULT_MS, EXPLORE_MAX_MS, FeatureList, agentEvents, exploreCheck, exploreLimitMs, exploreViewFromText, sweepFeatures, type ExploreView } from "./explore.ts";
 import * as ex from "./explore_skill.ts";
 import { ExplorePlan, appBuild, itemKey, journalKey, loadExplore, recordRun, saveRun, type ExploreSkillPort } from "./explore_skill.ts";
 import { FixturePane, LAYOUT_A, MemStore } from "./fixture.test-util.ts";
 import { buildSkillText, deriveGoal, LearnService, skillId } from "./index.ts";
-import { exploreObjectives, type KnownSkill, type ObjectiveSurface } from "./objective.ts";
+import { deriveCheck, exploreObjectives, type KnownSkill, type ObjectiveSurface } from "./objective.ts";
 import { Recorder } from "./recorder.ts";
 import type { SeedItem, SeedList } from "./seed.ts";
 import type { LearnedApp, LearnedSkillData, LearnPanePort, LearnStep, LearnTarget, PaneView } from "./types.ts";
@@ -489,3 +491,85 @@ test("exploreCheck on the add-on view", () => {
   assert.match(file.ok ? "" : file.reason, /download/i);
   assert.equal(exploreCheck({ kind: "click", ref: "e99" }, ctx).ok, false);
 });
+
+// K23: a toggle's aria-pressed (and the other state flags) reaches exploring, so deriveCheck sees it flip.
+test("K23: the add-on view keeps the state each line's flags say, and only that", () => {
+  const rows: Array<[string, Record<string, unknown>]> = [
+    ["(pressed)", { pressed: true }],
+    ["(not pressed, focused)", { pressed: false }],
+    ["(disabled, pressed)", { pressed: true }],
+    ["(checked)", { checked: true }],
+    ["(mixed)", { checked: "mixed" }],
+    ["(expanded)", { expanded: true }],
+    ["(collapsed)", { expanded: false }],
+    ["(selected)", { selected: true }],
+    ["(focused, has value)", {}],
+    ["(disabled)", {}],
+    ["", {}],
+  ];
+  const v = exploreViewFromText(rows.map(([flags], i) => `[e${i + 1}] button "B${i + 1}" ${flags}`.trimEnd()).join("\n"));
+  assert.equal(v.refs.length, rows.length);
+  const states = v.refs.map((r, i) => [rows[i]![0], Object.fromEntries(Object.entries(r).filter(([k]) => ["pressed", "checked", "expanded", "selected"].includes(k)))]);
+  assert.deepEqual(states, rows);
+});
+
+// The OSIRIS view toggle as really captured (probe of the live app): "2D Map" is pressed, aria-pressed swaps on the two buttons.
+const OSIRIS_URL = "http://osiris.test/";
+const toggle = (backendDOMNodeId: number, name: string, pressed: boolean, focused: boolean) => ({
+  backendDOMNodeId,
+  role: "button",
+  name,
+  disabled: false,
+  focused,
+  editable: false,
+  hasValue: false,
+  selected: false,
+  pressed,
+});
+const OSIRIS_BEFORE = [toggle(2846, "3D Globe", true, false), toggle(70, "2D Map", false, false)];
+const OSIRIS_AFTER = [toggle(2846, "3D Globe", false, false), toggle(70, "2D Map", true, true)];
+
+type ToggleInput = ReturnType<typeof toggle>;
+// Each renderer gives the view exploring really gets: the add-on sends text, a plain pane hands over its snapshot object.
+const RENDERERS: Array<[string, () => (inputs: ToggleInput[]) => ExploreView]> = [
+  [
+    "add-on",
+    () => {
+      const store = new ext.RefStore();
+      return (inputs) => {
+        const { generation, refs } = store.bind(1, inputs);
+        const { text } = ext.renderSnapshot({ url: OSIRIS_URL, title: "OSIRIS", refs, documentGeneration: generation });
+        return exploreViewFromText(text, { url: OSIRIS_URL });
+      };
+    },
+  ],
+  [
+    "pane",
+    () => {
+      const store = new pane.RefStore();
+      const scope = { paneId: "p1", leaseId: "l1", frameId: "main", documentGeneration: 1 };
+      return (inputs) => {
+        const minted = store.replace(scope, inputs);
+        assert.ok(minted.ok);
+        return pane.renderSnapshot({ url: OSIRIS_URL, title: "OSIRIS", viewport: { w: 1280, h: 800 }, nodes: inputs, headings: [], text: "" }, minted.refs, scope) as ExploreView;
+      };
+    },
+  ],
+];
+
+for (const [label, renderer] of RENDERERS) {
+  test(`K23 gate (${label} renderer): the OSIRIS 2D Map toggle press is confirmed as a switch turned on`, () => {
+    const view = renderer();
+    const before = view(OSIRIS_BEFORE);
+    const after = view(OSIRIS_AFTER);
+    assert.deepEqual(after.refs.map((r) => r.name), ["3D Globe", "2D Map"]);
+    assert.deepEqual(deriveCheck(before, after, { name: "2D Map", role: "button" }), { kind: "switch", name: "2D Map", state: "on" });
+  });
+
+  test(`K23 pin (${label} renderer): a press that flips nothing gives no check`, () => {
+    const view = renderer();
+    const before = view(OSIRIS_BEFORE);
+    const after = view([OSIRIS_BEFORE[0]!, { ...OSIRIS_BEFORE[1]!, focused: true }]);
+    assert.equal(deriveCheck(before, after, { name: "2D Map", role: "button" }), null);
+  });
+}

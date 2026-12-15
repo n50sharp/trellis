@@ -75,12 +75,23 @@ export function exploreViewFromText(text: string, fallback: { url?: string; titl
     const el = /^\[@?(e\d+)\]\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+\(([^)]*)\))?\s*$/.exec(line);
     if (!el) continue;
     const name = (el[3] ?? "").replace(/\\"/g, '"');
-    refs.push({ ref: el[1]!, role: el[2]!.toLowerCase(), name, ...(name === "Sensitive field" ? { sensitive: true } : {}) });
+    refs.push({ ref: el[1]!, role: el[2]!.toLowerCase(), name, ...(name === "Sensitive field" ? { sensitive: true } : {}), ...flagStates(el[4]) });
   }
   return { url: url || fallback.url || "", title: title || fallback.title || "", viewport, refs };
 }
 
 type Ref = ExploreView["refs"][number];
+
+/** The on/off states a snapshot line's "(...)" group says (the words elementFlags writes), so a press that flips one can be seen. */
+function flagStates(group = ""): Pick<Ref, "checked" | "pressed" | "expanded" | "selected"> {
+  const flags = new Set(group.split(", "));
+  return {
+    ...(flags.has("checked") ? { checked: true } : flags.has("mixed") ? { checked: "mixed" as const } : {}),
+    ...(flags.has("pressed") || flags.has("not pressed") ? { pressed: flags.has("pressed") } : {}),
+    ...(flags.has("expanded") || flags.has("collapsed") ? { expanded: flags.has("expanded") } : {}),
+    ...(flags.has("selected") ? { selected: true } : {}),
+  };
+}
 
 /** The element an action names: by ref, by its visible words, or by the point. */
 function target(view: ExploreView, a: Record<string, unknown>): Ref | undefined {

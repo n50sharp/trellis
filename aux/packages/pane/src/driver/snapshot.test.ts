@@ -303,3 +303,83 @@ describe("R108: a link's address on the snapshot refs", () => {
     assert.equal(linkTarget("https://x.test/p?q=" + "a".repeat(900), "")?.length, "https://x.test/p".length);
   });
 });
+
+describe("K23 toggle state from the accessibility tree", () => {
+  const scope: RefScope = { paneId: "p-01TEST", leaseId: "lease-1", frameId: "main", documentGeneration: 1 };
+
+  test("captureSnapshot writes the pressed and checked flags for string (real Chrome) and boolean tristate values", async () => {
+    const cases: Array<[string, string, string, unknown, string]> = [
+      ["button", "Str true", "pressed", "true", " (pressed)"],
+      ["button", "Str false", "pressed", "false", " (not pressed)"],
+      ["button", "Str mixed", "pressed", "mixed", " (mixed)"],
+      ["button", "Bool true", "pressed", true, " (pressed)"],
+      ["button", "Bool false", "pressed", false, " (not pressed)"],
+      ["checkbox", "Check true", "checked", "true", " (checked)"],
+      ["checkbox", "Check false", "checked", "false", ""],
+      ["checkbox", "Check mixed", "checked", "mixed", " (mixed)"],
+    ];
+    const axNodes: CdpAxNode[] = cases.map(([role, name, prop, value], i) => ({
+      nodeId: String(i + 1),
+      role: { type: "role", value: role },
+      name: { type: "computedString", value: name },
+      backendDOMNodeId: 201 + i,
+      properties: [{ name: prop, value: { type: "tristate", value } }],
+    }));
+    const domMeta: Record<number, MockNodeMeta> = {};
+    cases.forEach(([role], i) => {
+      domMeta[201 + i] = { quad: quad(20, 20 + 40 * i, 100, 30), tagName: role === "button" ? "BUTTON" : "INPUT" };
+    });
+    const { cdp } = setupCdpFixture({ axNodes, domMeta });
+    const snap = await captureSnapshot({ cdp, refs: new RefStore(), scope });
+    assert.deepEqual(
+      snap.text.split("\n").filter((l) => /^\[e\d+\]/.test(l)),
+      cases.map(([role, name, , , flag], i) => `[e${i + 1}] ${role} "${name}"${flag}`),
+    );
+  });
+
+  // Exploring reads the refs of this object directly on a plain pane, so the state must be on them, not only in the text.
+  const STATE_KEYS = ["pressed", "checked", "expanded", "selected"];
+  const stateOf = (ref: object) => Object.fromEntries(Object.entries(ref).filter(([k]) => STATE_KEYS.includes(k)));
+  const states: Array<[string, Record<string, boolean | "mixed">]> = [
+    ["Pressed on", { pressed: true }],
+    ["Pressed off", { pressed: false }],
+    ["Pressed mixed", { pressed: "mixed" }],
+    ["Checked on", { checked: true }],
+    ["Checked off", { checked: false }],
+    ["Checked mixed", { checked: "mixed" }],
+    ["Expanded", { expanded: true }],
+    ["Collapsed", { expanded: false }],
+    ["Selected", { selected: true }],
+    ["Unselected", { selected: false }],
+    ["Stateless", {}],
+  ];
+
+  test("renderSnapshot refs carry each state exactly as the node has it, and none when it has none", () => {
+    const minted = new RefStore().replace(
+      scope,
+      states.map(([name, state], i) => ({ backendDOMNodeId: 301 + i, role: "button", name, ...state })),
+    );
+    assert.ok(minted.ok);
+    const raw = { url: "http://state.test/", title: "State", viewport: { w: 1280, h: 800 }, nodes: [], headings: [], text: "" };
+    const snap = renderSnapshot(raw, minted.refs, scope);
+    assert.deepEqual(snap.refs.map((r) => [r.name, stateOf(r)]), states);
+  });
+
+  test("captureSnapshot refs carry each state from the accessibility tree, and none when the node has none", async () => {
+    const axNodes: CdpAxNode[] = states.map(([name, state], i) => ({
+      nodeId: String(i + 1),
+      role: { type: "role", value: "button" },
+      name: { type: "computedString", value: name },
+      backendDOMNodeId: 401 + i,
+      properties: Object.entries(state).map(([prop, value]) => ({ name: prop, value: { type: "tristate", value } })),
+    }));
+    const domMeta: Record<number, MockNodeMeta> = {};
+    states.forEach((_, i) => {
+      domMeta[401 + i] = { quad: quad(20, 20 + 40 * i, 100, 30), tagName: "BUTTON" };
+    });
+    const { cdp } = setupCdpFixture({ axNodes, domMeta });
+    const snap = await captureSnapshot({ cdp, refs: new RefStore(), scope });
+    assert.deepEqual(snap.refs.map((r) => [r.name, stateOf(r)]), states);
+    cdp.close();
+  });
+});

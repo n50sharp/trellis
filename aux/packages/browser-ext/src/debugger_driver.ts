@@ -270,6 +270,14 @@ function axProp(node: AXNode, propName: string): unknown {
   return node.properties?.find((p) => p.name === propName)?.value?.value;
 }
 
+/** An on/off/mixed state (checked, pressed): Chrome sends it as the words "true", "false" and "mixed". */
+function axTristate(node: AXNode, propName: string): boolean | "mixed" | undefined {
+  const raw = axProp(node, propName);
+  if (raw === true || raw === "true") return true;
+  if (raw === false || raw === "false") return false;
+  return raw === "mixed" ? "mixed" : undefined;
+}
+
 function parseAttributes(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!Array.isArray(raw)) return out;
@@ -790,7 +798,8 @@ export class DebuggerTabDriver {
       const disabled = axProp(node, "disabled") === true;
       const focused = axProp(node, "focused") === true;
       const editable = axProp(node, "editable") === true;
-      const checked = axProp(node, "checked") as boolean | "mixed" | undefined;
+      const checked = axTristate(node, "checked");
+      const pressed = axTristate(node, "pressed");
       const expanded = axProp(node, "expanded") as boolean | undefined;
       const selected = axProp(node, "selected") === true;
       const val = axProp(node, "value");
@@ -805,6 +814,7 @@ export class DebuggerTabDriver {
         editable,
         hasValue: val !== undefined && val !== "",
         checked,
+        pressed,
         expanded,
         selected,
       });
