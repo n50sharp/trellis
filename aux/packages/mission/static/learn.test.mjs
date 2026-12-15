@@ -1839,4 +1839,138 @@ test("K15: openList says when nothing is learned", async () => {
     );
     allBroken.handle.destroy();
   });
+
+  test("K19: Delete all not working button shows only when N>0, confirm deletes only broken_after_working and never_worked, cancel deletes none", async () => {
+    const workingOnly = k18Mount([makeSkill("w1", "ok")], [{ skill: "w1", state: "working" }]);
+    await flush();
+    await q(workingOnly.slot, ".learn-panel").openList();
+    assert.equal(q(workingOnly.slot, ".learn-delete-all-not-working"), null);
+    workingOnly.handle.destroy();
+
+    const doc = new FakeDocument();
+    const slot = doc.createElement("span");
+    doc.body.append(slot);
+    let currentSkills = [
+      makeSkill("w1", "working-one"),
+      makeSkill("u1", "untested-one"),
+      makeSkill("r1", "retired-one"),
+      makeSkill("b1", "broken-one"),
+      makeSkill("n1", "never-one"),
+    ];
+    let currentHealth = [
+      { skill: "w1", state: "working" },
+      { skill: "u1", state: "untested" },
+      { skill: "r1", state: "retired" },
+      { skill: "b1", state: "broken_after_working" },
+      { skill: "n1", state: "never_worked" },
+    ];
+    const deleted = [];
+    const fetch = async (url, init = {}) => {
+      const method = init.method || "GET";
+      if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+      if (url.endsWith("/learn/skills") && method === "GET") return json(200, { skills: currentSkills, ops: [] });
+      if (url.endsWith("/skills/health") && method === "GET") return json(200, { skills: currentHealth });
+      if (url.endsWith("/assist/learn-reviews") && method === "GET") return json(200, { messages: [] });
+      if (url.includes("/learn/api/status") && method === "GET") return json(200, { learning: false, sessions: [] });
+      if (method === "DELETE") {
+        const id = decodeURIComponent(url.split("/learn/skills/")[1].split("?")[0]);
+        deleted.push(id);
+        currentSkills = currentSkills.filter((s) => s.id !== id);
+        return json(200, { ok: true });
+      }
+      return json(200, {});
+    };
+    const handle = mountLearn(doc, slot, {
+      fetch,
+      alwaysShow: true,
+      missionId: () => "m1",
+      getPane: () => ({ pane_id: "p1", label: "World map" }),
+      pollMs: 0,
+      win: { location: { origin: "http://ui" } },
+    });
+    await flush();
+    await q(slot, ".learn-panel").openList();
+
+    const btn = q(slot, ".learn-delete-all-not-working");
+    assert.ok(btn);
+    assert.equal(btn.textContent, "Delete all not working (2)");
+
+    btn.click();
+    const confirmBox = q(slot, ".learn-delete-all-confirm");
+    assert.ok(confirmBox);
+    assert.equal(confirmBox.hidden, false);
+    assert.match(confirmBox.textContent, /2/);
+    assert.match(confirmBox.textContent, /World map/);
+    assert.match(confirmBox.textContent, /cannot be undone/i);
+
+    q(slot, ".learn-delete-all-confirm-no").click();
+    assert.equal(deleted.length, 0);
+    assert.equal(q(slot, ".learn-delete-all-confirm").hidden, true);
+
+    btn.click();
+    q(slot, ".learn-delete-all-confirm-yes").click();
+    await flush();
+    assert.deepEqual(deleted, ["b1", "n1"]);
+    assert.deepEqual(currentSkills.map((s) => s.id), ["w1", "u1", "r1"]);
+    handle.destroy();
+  });
+
+  test("K19: failed delete keeps going and reports count + names; skill that became working is skipped", async () => {
+    const doc = new FakeDocument();
+    const slot = doc.createElement("span");
+    doc.body.append(slot);
+    let currentSkills = [
+      makeSkill("b1", "broken-one"),
+      makeSkill("b2", "broken-two"),
+      makeSkill("n1", "never-one"),
+    ];
+    let currentHealth = [
+      { skill: "b1", state: "broken_after_working" },
+      { skill: "b2", state: "broken_after_working" },
+      { skill: "n1", state: "never_worked" },
+    ];
+    const deleted = [];
+    const fetch = async (url, init = {}) => {
+      const method = init.method || "GET";
+      if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+      if (url.endsWith("/learn/skills") && method === "GET") return json(200, { skills: currentSkills, ops: [] });
+      if (url.endsWith("/skills/health") && method === "GET") return json(200, { skills: currentHealth });
+      if (url.endsWith("/assist/learn-reviews") && method === "GET") return json(200, { messages: [] });
+      if (url.includes("/learn/api/status") && method === "GET") return json(200, { learning: false, sessions: [] });
+      if (method === "DELETE") {
+        const id = decodeURIComponent(url.split("/learn/skills/")[1].split("?")[0]);
+        if (id === "b1") return json(500, { error: "disk error" });
+        deleted.push(id);
+        currentSkills = currentSkills.filter((s) => s.id !== id);
+        return json(200, { ok: true });
+      }
+      return json(200, {});
+    };
+    const handle = mountLearn(doc, slot, {
+      fetch,
+      alwaysShow: true,
+      missionId: () => "m1",
+      getPane: () => ({ pane_id: "p1", label: "World map" }),
+      pollMs: 0,
+      win: { location: { origin: "http://ui" } },
+    });
+    await flush();
+    await q(slot, ".learn-panel").openList();
+
+    q(slot, ".learn-delete-all-not-working").click();
+    // Before confirming, n1 turns working
+    currentHealth = [
+      { skill: "b1", state: "broken_after_working" },
+      { skill: "b2", state: "broken_after_working" },
+      { skill: "n1", state: "working" },
+    ];
+    q(slot, ".learn-delete-all-confirm-yes").click();
+    await flush();
+
+    assert.deepEqual(deleted, ["b2"]);
+    const msg = q(slot, ".learn-msg")?.textContent ?? "";
+    assert.match(msg, /Deleted 1 of 2; 1 could not be deleted/);
+    assert.match(msg, /broken-one/);
+    handle.destroy();
+  });
 }

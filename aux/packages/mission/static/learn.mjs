@@ -160,6 +160,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     ops: [],
     editing: "", // skill id being renamed
     confirmDelete: "",
+    confirmDeleteAll: false,
     notWorkingOpen: false,
     // This node shares skills with other machines, and the skills still waiting for their app here
     sharing: false,
@@ -246,7 +247,28 @@ export function mountLearn(doc, slot, ctx = {}) {
     notWorkingToggle.setAttribute("aria-expanded", String(st.notWorkingOpen));
     notWorkingList.hidden = !st.notWorkingOpen;
   });
-  notWorkingSection.append(notWorkingToggle, notWorkingList);
+  const deleteAllBtn = el(doc, "button", "btn sm btn-danger learn-delete-all-not-working");
+  deleteAllBtn.type = "button";
+  const deleteAllConfirm = el(doc, "div", "learn-delete-all-confirm");
+  deleteAllConfirm.hidden = true;
+  const deleteAllConfirmText = el(doc, "p", "learn-delete-all-confirm-text");
+  const deleteAllYes = el(doc, "button", "btn sm btn-danger learn-delete-all-confirm-yes", "Confirm delete");
+  deleteAllYes.type = "button";
+  const deleteAllNo = el(doc, "button", "btn sm learn-delete-all-confirm-no", "Cancel");
+  deleteAllNo.type = "button";
+  deleteAllConfirm.append(deleteAllConfirmText, deleteAllYes, deleteAllNo);
+  deleteAllBtn.addEventListener("click", () => {
+    st.confirmDeleteAll = true;
+    renderList();
+  });
+  deleteAllNo.addEventListener("click", () => {
+    st.confirmDeleteAll = false;
+    renderList();
+  });
+  deleteAllYes.addEventListener("click", () => {
+    void removeAllNotWorking();
+  });
+  notWorkingSection.append(notWorkingToggle, deleteAllBtn, deleteAllConfirm, notWorkingList);
   const healthPanel = el(doc, "section", "learn-health-panel");
   healthPanel.setAttribute("aria-label", "Skill health");
   healthPanel.hidden = true;
@@ -399,11 +421,20 @@ export function mountLearn(doc, slot, ctx = {}) {
     if (notWorking.length > 0) {
       notWorkingToggle.textContent = `Not working (${notWorking.length})`;
       notWorkingToggle.setAttribute("aria-expanded", String(st.notWorkingOpen));
+      deleteAllBtn.textContent = `Delete all not working (${notWorking.length})`;
+      deleteAllConfirm.hidden = !st.confirmDeleteAll;
+      if (st.confirmDeleteAll) {
+        const apps = [...new Set(notWorking.map((s) => s.app?.name || s.app_name || "").filter(Boolean))];
+        const appPart = apps.length > 0 ? ` across ${apps.join(", ")}` : "";
+        deleteAllConfirmText.textContent = `Delete ${notWorking.length} not working skill${notWorking.length === 1 ? "" : "s"}${appPart}? This cannot be undone.`;
+      }
       notWorkingList.hidden = !st.notWorkingOpen;
       notWorkingList.replaceChildren(...notWorking.map(renderSkillRow));
       rows.push(notWorkingSection);
     } else {
       st.notWorkingOpen = false;
+      st.confirmDeleteAll = false;
+      deleteAllConfirm.hidden = true;
       notWorkingList.replaceChildren();
     }
     if (rows.length === 0) {
@@ -1484,6 +1515,34 @@ export function mountLearn(doc, slot, ctx = {}) {
       setMsg(e.message, "bad");
       renderList();
     }
+  }
+
+  async function removeAllNotWorking() {
+    st.confirmDeleteAll = false;
+    await refreshSkills();
+    const { notWorking } = splitSkillsByHealth(st.skills, st.healthBySkill);
+    if (notWorking.length === 0) {
+      setMsg("No not working skills to delete.", "ok");
+      renderList();
+      return;
+    }
+    const scope = st.sharing ? "all" : "";
+    let deleted = 0;
+    const failed = [];
+    for (const s of notWorking) {
+      try {
+        await api(doFetch, `${apiBase}/learn/skills/${encodeURIComponent(s.id)}${scope ? `?scope=${scope}` : ""}`, { method: "DELETE" });
+        deleted++;
+      } catch {
+        failed.push(s.title || s.name || s.id);
+      }
+    }
+    if (failed.length > 0) {
+      setMsg(`Deleted ${deleted} of ${notWorking.length}; ${failed.length} could not be deleted (${failed.join(", ")})`, "bad");
+    } else {
+      setMsg(`Deleted ${deleted} of ${notWorking.length} not working skill${notWorking.length === 1 ? "" : "s"}.`, "ok");
+    }
+    await refreshSkills();
   }
 
   toggle.addEventListener("click", () => {
