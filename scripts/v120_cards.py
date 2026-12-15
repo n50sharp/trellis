@@ -1213,6 +1213,37 @@ CARDS += [
          TESTS1ST],
   test="chat: 'show my skills' opens the learned skills list on both pages without starting a recording",
   out="the owner can say 'show my skills' and sees the list of learned skills to review."),
+ TNC(key="k18", who="t3-claude", pts=3, wave=22, after=["k15"],
+  title="v1.2.0 K18 the skills list shows working skills first and the not-working ones collapsed below (owner request)",
+  owns=[ST + "learn.mjs", ST + "learn.test.mjs", ST + "operate.mjs", ST + "operate.html", ST + "operate.test.mjs", ST + "minion-operate.mjs", ST + "minion-operate.html", ST + "minion-operate.test.mjs", MI + "ui/*.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K18 (owner request, Cheng 14-15 Dec, answered by button 15 Dec): 'For the not working skill do all three': (1) working skills first with the not-working ones collapsed below, (2) one 'Delete all not working' button with a confirm (card K19), (3) one 'Try again' button for the not-working group (card K20). NOT WORKING means exactly two health states in static/learn.mjs HEALTH_STATE_LABELS: 'broken_after_working' and 'never_worked' (owner answer, 15 Dec). 'untested' and 'retired' are NOT not-working. Checked live (14 Dec): Ryzen and effibit01 each hold 53 learned skills; the list is the 'Learned skills' list in learn.mjs (listHead h3 near line 187).",
+         "In learn.mjs split the skills the list renders into two groups: first every skill whose health state is not one of the two not-working states (as today, same order, same rows), then a collapsed section titled 'Not working (N)' with the not-working rows inside, closed by default, opened by a click on its title (keyboard operable, aria-expanded). When N is 0 the section does not show. Rows keep every action they have today. Do the grouping in one pure function that K19 and K20 reuse (export it, e.g. splitSkillsByHealth(skills)). The panel is shared by the overlord page and the minion page, so both get it from learn.mjs; touch operate/minion-operate only if the wiring needs it.",
+         "Tests first, each failing before: a list of mixed states renders working/untested/retired first and broken_after_working/never_worked inside the collapsed section with the right count; the section is closed by default and opens on click; N=0 shows no section; order inside each group is unchanged. " + TR("trail grep 'HEALTH_STATE_LABELS' aux/packages/mission", "trail callers healthBadges"),
+         TESTS1ST],
+  test="learn.test.mjs: mixed-state skills list shows working first and the not-working group collapsed below with its count",
+  out="the owner opens the skills list and sees the working skills first; the broken and never-worked ones sit in a collapsed section below."),
+ TNC(key="k19", who="t3-claude", pts=2, wave=23, after=["k18"],
+  title="v1.2.0 K19 one 'Delete all not working' button on the skills list, with a confirm (owner request)",
+  owns=[ST + "learn.mjs", ST + "learn.test.mjs", ST + "operate.mjs", ST + "operate.test.mjs", ST + "minion-operate.mjs", ST + "minion-operate.test.mjs", MI + "ui/*.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K19 (owner request, Cheng 15 Dec): one 'Delete all not working' button with a confirm, for the 'Not working' group built by K18. NOT WORKING = broken_after_working and never_worked only; untested, retired and working skills are never touched.",
+         "Inside the K18 'Not working (N)' section add one button 'Delete all not working (N)'. A click opens a confirm that says in plain words how many skills and which apps will be deleted and that this cannot be undone; only the confirm deletes. Delete through the same call a single row already uses (DELETE learn/skills/<id>, learn.mjs near line 1385, with its scope handling), one skill at a time; if one delete fails keep going, then say 'Deleted X of N; Y could not be deleted' with the failed names, and refresh the list. Re-read the list's health states right before deleting (a skill that turned working meanwhile is skipped). Use the splitSkillsByHealth function from K18, do not copy its rule.",
+         "Tests first, each failing before: the button shows only when N>0 and carries the count; cancel deletes nothing; confirm deletes exactly the not-working ones and no working/untested/retired one; a failed delete does not stop the rest and is reported; a skill that became working before the confirm is skipped. " + TR("trail grep 'method: \"DELETE\"' aux/packages/mission/static", "trail callers mountLearn"),
+         TESTS1ST],
+  test="learn.test.mjs: confirm deletes only the broken_after_working and never_worked skills; cancel deletes none",
+  out="the owner clears all broken and never-worked skills with one button and one confirm."),
+ TNC(key="k20", who="t3-claude", pts=4, wave=24, after=["k19"],
+  title="v1.2.0 K20 one 'Try again' button re-learns every not-working skill from scratch (owner request)",
+  owns=[ST + "learn.mjs", ST + "learn.test.mjs", ST + "operate.mjs", ST + "operate.test.mjs", ST + "minion-operate.mjs", ST + "minion-operate.test.mjs", MI + "learn/*.ts", MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MI + "ui/*.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item K20 (owner request, Cheng 15 Dec, answered by button): a 'Try again' button for the 'Not working' group, and what it does is 'Re-learn the skill from scratch' (his chosen answer, over 're-run the skill check once'). NOT WORKING = broken_after_working and never_worked only.",
+         "FIRST find out what already exists and say it in your result: health_http.ts chatWordsFor() suggests the words 'tell Kheira: relearn <skill>' but we have NOT verified that an executable relearn path exists behind them (trail grep 'relearn' aux/packages/mission, trail callers updateObjective, look at learn/service.ts updateObjective and the explore path). Reuse an existing path if there is one. If there is none, build the smallest one: learn again from the skill's saved start URL and objective in its own pane, by the same learning path a normal watch/explore uses, and write the result through updateObjective. K1's overwrite rule stays: a skill that worked is never replaced by a worse result; for a not-working skill the new result replaces the old only if the new one passes its own check, otherwise the old one stays and is reported as 'still not working: <reason>'.",
+         "In the K18 'Not working (N)' section add 'Try again (N)'. A click confirms in plain words (how many skills, that each is learned again from scratch and it may take several minutes), then runs the skills one at a time (never in parallel). Owner rule (Cheng 15 Dec, confirmed by button): before EVERY relearn, and before every check of the new result, reset the pane to the skill's saved start address (reload that URL; do not continue from wherever the pane was left) and start from there; the retest of the new result is part of this button, not a separate button. Shows progress 'k of N: <skill>', lets the owner stop it, and ends with 'Now working: X, still not working: Y' with reasons. Use splitSkillsByHealth from K18. Do not touch any working skill.",
+         "Tests first, each failing before: the button shows only when N>0; a click asks for confirm and cancel runs nothing; confirm re-learns each not-working skill once in sequence and no working skill; a skill whose new result fails its check keeps the old one; stop ends the run after the current skill. " + TR("trail grep 'relearn' aux/packages/mission", "trail callers updateObjective"),
+         TESTS1ST],
+  test="learn.test.mjs + service test: Try again re-learns only not-working skills one at a time; a failing result keeps the old skill",
+  out="the owner re-learns all broken and never-worked skills with one button."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1544,7 +1575,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -1633,7 +1664,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 22), k
+        assert c["wave"] in range(1, 26), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
