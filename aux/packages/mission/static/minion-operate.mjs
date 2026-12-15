@@ -8,6 +8,7 @@
 // Memory, min/max, the chat's Maximize, the Terminal card, Clear finished, Show older, a link per task to its mission's chat and
 // Join are gone (the chat does them; a mission's chat is in Talk to). Added: Stop for THIS machine with the stopped banner (stop.mjs's
 // controller), and a read-only mode chip ("Mode · set on the overlord"). Task cards name the mission and machine, never ids.
+// The learned skills list opens here when the chat asks for it (K15).
 
 // Header mission picker (#mission-picker / #mission-list): "This machine" first, then one entry per open mission (name, state,
 // needs-you mark, waiting-for-app). Picking switches Agent Chat (#chat-to + scoped /mission/api/assist) and Main Canvas (only that
@@ -26,6 +27,7 @@ import {
   buildCanvasSourceGroups,
   formatCanvasNowLine,
 } from "./canvas-slots.mjs";
+import { mountLearn } from "./learn.mjs";
 import { mountTerminal } from "./terminal.mjs";
 import { renderExtOlderNotice } from "./ext-update.mjs";
 import { mountBrowserConnect } from "./browser-connect.mjs";
@@ -386,6 +388,7 @@ export function mountMinionOperate(opts = {}) {
     sourceList: byId("canvas-source-list"),
     picker: byId("pane-picker"),
     frame: byId("canvas-frame"),
+    learnSlot: byId("learn-slot"),
     extNote: byId("canvas-ext-note"),
     agentNote: byId("canvas-agent-note"),
     canvasEmpty: byId("canvas-empty"),
@@ -1516,6 +1519,27 @@ export function mountMinionOperate(opts = {}) {
     timer?.unref?.();
   }
 
+  // "show my skills" (K15): this page has no Watch/Learn button, so the panel is mounted when the chat first asks for the
+  // learned skills list; nothing loads before that. The event comes just before chat-cards.mjs learn_list looks for the panel.
+  let learnHandle = null;
+  const onPageAction = (ev) => {
+    if (ev?.detail?.page_action !== "learn_list" || learnHandle || !dom.learnSlot || !doFetch) return;
+    learnHandle = mountLearn(doc, dom.learnSlot, {
+      apiBase: "/mission/api",
+      fetch: doFetch,
+      alwaysShow: true,
+      ...(opts.pollMs === 0 ? { pollMs: 0 } : {}),
+      getPane: () => {
+        const p = selected ? panes.find((x) => paneKey(x) === selected) : null;
+        if (!p) return null;
+        return { pane_id: p.pane_id, label: p.title || p.app || p.pane_id, ...(p.source ? { source: p.source } : {}), frame: dom.frame };
+      },
+    });
+    const toggle = dom.learnSlot.querySelector?.(".learn-toggle");
+    if (toggle) toggle.hidden = true;
+  };
+  doc?.addEventListener?.("kheira:page-action", onPageAction);
+
   const onMessage = (ev) => {
     if (ev?.origin && win?.location?.origin && ev.origin !== win.location.origin) return;
     if (ev?.data?.type !== "trellis-canvas-height") return;
@@ -1544,6 +1568,8 @@ export function mountMinionOperate(opts = {}) {
       sourceKeyTarget?.removeEventListener?.("keydown", onSourceKeyDown);
       sourceKeyTarget?.removeEventListener?.("click", onSourceDocClick);
       win?.removeEventListener?.("message", onMessage);
+      doc?.removeEventListener?.("kheira:page-action", onPageAction);
+      learnHandle?.destroy();
       doc?.removeEventListener?.("visibilitychange", onVisibility);
       if (timer !== null) stopEvery?.(timer);
       browser.stopTimers();

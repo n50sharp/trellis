@@ -287,6 +287,11 @@ export function createPageActions(deps) {
       start.click();
       return done(`Watching${name ? ` "${name}"` : ""}. Press Take over in the app and do the task, then say "stop learning".`);
     },
+    async learn_list() {
+      const panel = find(".learn-panel");
+      if (!panel?.openList) return failed("Your learned skills are not on this page.");
+      return done(await panel.openList());
+    },
     async learn_stop() {
       const stop = find(".learn-stop");
       const rec = find(".learn-rec");

@@ -447,3 +447,20 @@ test("K9: natural in canvas / in Kheira wordings", () => {
   assert.equal(pageActionOf("open example.com"), undefined, "open example.com");
   assert.equal(pageActionOf("open canvases.com"), undefined, "open canvases.com");
 });
+
+// K15: the owner reads their learned skills from the chat. These words open the list; only "start learning" watches.
+test("K15: skill list wordings open the list and never start a watch", () => {
+  for (const s of [
+    "show my skills", "Show my skills!", "show learned skills", "show my learned skills", "open skills", "list skills",
+    "review skills", "review my skills", "show me my skills", "show me the list of my learned skills", "list of skills",
+    "open the skills list", "my learned skills", "learned skills", "can you show all my skills please", "show my skills in Kheira",
+  ]) {
+    assert.equal(pageActionOf(s)?.page_action, "learn_list", s);
+  }
+  assert.equal(pageActionReply("show my skills", () => "n1")?.say, "Opening your learned skills.");
+  assert.equal(pageActionOf("start learning")?.page_action, "learn_start");
+  assert.equal(pageActionOf("start watching")?.page_action, "learn_start");
+  for (const s of ["don't show my skills", "delete my skills", "skills", "show me how you learned that skill", "what skills does Changi need"]) {
+    assert.notEqual(pageActionOf(s)?.page_action, "learn_list", s);
+  }
+});

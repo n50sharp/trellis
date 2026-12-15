@@ -23,6 +23,15 @@ async function api(doFetch, url, init) {
   return data;
 }
 
+/** What the chat says when it opens the list: how many skills, and of which apps. */
+function skillsLine(skills) {
+  if (!skills.length) return "The learned skills list is open. Nothing is learned yet.";
+  const apps = new Map();
+  for (const s of skills) apps.set(s.app?.name || "an unnamed app", (apps.get(s.app?.name || "an unnamed app") ?? 0) + 1);
+  const each = [...apps].map(([name, n]) => `${n} in ${name}`).join(", ");
+  return `${skills.length} learned skill${skills.length === 1 ? "" : "s"} to review: ${each}. The list is open.`;
+}
+
 /** Learning lives inside Apprentice mode (wire name "advisor"). */
 export function learnVisible(mode) {
   return mode === "advisor";
@@ -102,11 +111,13 @@ export function mountLearn(doc, slot, ctx = {}) {
   const idleStatusMs = ctx.idleStatusMs ?? 15_000;
   const alwaysShow = Boolean(ctx.alwaysShow);
   const isVisible = (mode = st.mode) => alwaysShow || learnVisible(mode);
+  const shown = () => isVisible() || (st.open && st.listAsked);
   const isHidden = () => doc?.visibilityState === "hidden";
 
   const st = {
     mode: "",
     open: false,
+    listAsked: false, // the chat asked for the skills list: the panel shows in any mode until it is closed
     busy: false,
     apiBusy: false,
     rec: null, // {id, name, steps, secrets, pane_id}
@@ -184,6 +195,9 @@ export function mountLearn(doc, slot, ctx = {}) {
   reviewCard.setAttribute("aria-label", "Review recorded steps and data calls");
   reviewCard.hidden = true;
 
+  const closeBtn = el(doc, "button", "btn sm learn-close", "Close");
+  closeBtn.type = "button";
+  if (closeBtn.style) closeBtn.style.alignSelf = "flex-end";
   const listHead = el(doc, "h3", "learn-list-head", "Learned skills");
   const list = el(doc, "ul", "learn-list");
   const healthPanel = el(doc, "section", "learn-health-panel");
@@ -201,7 +215,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   const planNote = el(doc, "p", "learn-plan-note", "What the mission planner learned from earlier missions in each app. It uses these when it plans; delete one to stop that.");
   const planList = el(doc, "ul", "learn-plan-list");
   planHead.hidden = planNote.hidden = planList.hidden = true;
-  panel.append(reviewCard, msg, intro, startBox, recBox, listHead, list, healthPanel, opsHead, opsList, planHead, planNote, planList);
+  panel.append(closeBtn, reviewCard, msg, intro, startBox, recBox, listHead, list, healthPanel, opsHead, opsList, planHead, planNote, planList);
   root.append(toggle, panel);
   slot.replaceChildren(root);
   slot.dataset.learnMounted = "1";
@@ -733,7 +747,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   }
 
   function fitPanel() {
-    if (!st.open || !isVisible() || !panel.style) return;
+    if (!st.open || !shown() || !panel.style) return;
     const vh = Number(win?.innerHeight) || 0;
     if (vh <= 0) return;
     const top = Number(panel.getBoundingClientRect?.().top);
@@ -745,11 +759,26 @@ export function mountLearn(doc, slot, ctx = {}) {
   function closePanel() {
     if (!st.open) return;
     st.open = false;
+    st.listAsked = false;
     render();
   }
 
+  /** The chat's "show my skills": the panel on the list, never a watch (the toggle would start one). Answers the chat's line. */
+  async function openList() {
+    ctx.onOpen?.();
+    st.open = true;
+    st.listAsked = true;
+    render();
+    const failure = await refreshSkills();
+    if (failure) throw new Error(`I could not load your learned skills (${failure.message})`);
+    render();
+    return skillsLine(st.skills);
+  }
+  panel.openList = openList; // chat-cards.mjs learn_list reaches it here
+  closeBtn.addEventListener("click", closePanel);
+
   function render() {
-    const visible = isVisible();
+    const visible = shown();
     const live = Boolean(st.rec || st.apiRec);
     slot.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(st.open && visible));
@@ -762,7 +791,9 @@ export function mountLearn(doc, slot, ctx = {}) {
     const pane = paneNow();
     appLine.textContent = pane ? `App: ${pane.label || pane.pane_id}` : "Open an app on this machine in the canvas first.";
     startBtn.disabled = st.busy || st.apiBusy || !pane || live;
-    startBox.hidden = live;
+    // the list can be read in any mode (K15); recording stays Apprentice only
+    intro.hidden = !isVisible();
+    startBox.hidden = live || !isVisible();
     recBox.hidden = !live;
     if (live) {
       const parts = [];
@@ -849,8 +880,10 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
   }
 
+  /** Answers the error when the list could not be read (it then stays as it was). */
   async function refreshSkills() {
     if (!doFetch || destroyed) return;
+    let failure;
     try {
       const [data, reviewMessages, healthData] = await Promise.all([
         api(doFetch, `${apiBase}/learn/skills`),
@@ -870,10 +903,11 @@ export function mountLearn(doc, slot, ctx = {}) {
       renderList();
       renderHealth();
       renderOps();
-    } catch {
-      // the list stays as it was
+    } catch (e) {
+      failure = e; // the list stays as it was
     }
     await refreshPlanner();
+    return failure;
   }
 
   // An attached browser tab (add-on id x-<tab>-<hex>) always takes the add-on routes, even when a page forgot its source:
@@ -1401,11 +1435,7 @@ export function mountLearn(doc, slot, ctx = {}) {
       if (st.open) void refreshSkills();
       return;
     }
-    if (st.open) {
-      st.open = false;
-      render();
-      return;
-    }
+    if (st.open) return closePanel();
     if (paneNow()) {
       void start();
       return;

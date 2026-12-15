@@ -5,11 +5,12 @@ export const CHAT_HINTS = [
   "close the app",
   "stop",
   "new chat",
+  "show my skills",
   "archive mission <name>",
   "delete mission <name>",
 ] as const;
 
-/** Returns the 6-line plain list of chat commands, or undefined when the message is not a help request. */
+/** Returns the 7-line plain list of chat commands, or undefined when the message is not a help request. */
 export function chatHintsReply(text: unknown): string | undefined {
   if (typeof text !== "string") return undefined;
   const t = text.trim().replace(/[?!.]+$/, "").replace(/\s+/g, " ").toLowerCase();

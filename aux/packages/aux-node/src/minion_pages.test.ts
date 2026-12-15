@@ -449,7 +449,7 @@ test("D41/R198-E: every file the minion Operation page loads is served, and it n
     for (const m of src.matchAll(/new URL\(\s*["']\.\/([^"']+\.css)["']\s*,\s*import\.meta\.url/g)) wanted.add(m[1]!);
   }
   assert.ok(wanted.has("minion-operate.css") && wanted.has("stop.mjs") && wanted.has("stop.css") && wanted.has("mode.css"), [...wanted].join(","));
-  for (const gone of ["learn.mjs", "learn.css", "memory.mjs", "memory.css", "card-size.mjs", "open-app.mjs", "minion-terminal.mjs"]) {
+  for (const gone of ["memory.mjs", "memory.css", "card-size.mjs", "open-app.mjs", "minion-terminal.mjs"]) { // K15: learn.mjs is back on the minion page (the skills list opens from the chat)
     assert.ok(!wanted.has(gone), `the minion page must not load ${gone}`);
   }
   const missing: string[] = [];
@@ -825,7 +825,7 @@ test("R198-E: every file the minion pages load (scripts, stylesheets, and what t
     assert.ok(seen.has(`/mission/static/${name}`), `the pages import ${name}`);
   }
   for (const name of ["stop.css", "mode.css", "minion-operate.css", "chat.css"]) assert.ok(seen.has(`/mission/static/${name}`), `the pages link ${name}`);
-  for (const gone of ["card-size.mjs", "minion-terminal.mjs", "learn.mjs", "memory.mjs", "open-app.mjs"]) {
+  for (const gone of ["card-size.mjs", "minion-terminal.mjs", "memory.mjs", "open-app.mjs"]) { // K15: learn.mjs is loaded again (the skills list opens from the chat)
     assert.ok(!seen.has(`/mission/static/${gone}`), `no minion page loads ${gone} any more`);
   }
 });

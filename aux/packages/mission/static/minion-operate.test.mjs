@@ -10,6 +10,7 @@ import * as pageMod from "./minion-operate.mjs";
 import { MODE_CHIP_SCOPE, describeTask, embedHref, mountMinionOperate, mountMinionStop, paneKey, paneLabel, taskStateLabel } from "./minion-operate.mjs";
 import { APPROVALS_ROUTE } from "./stop.mjs";
 import { mountAssist } from "./assist-panel.mjs";
+import { createPageActions } from "./chat-cards.mjs";
 import { makeDoc, waitFor } from "./test-kit.mjs";
 
 const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
@@ -727,7 +728,8 @@ test("minion-operate.mjs: Open app, Watch/Learn, Memory, card min/max and the ch
   assert.equal(typeof pageMod.mountMinionStop, "function");
   assert.equal(pageMod.MODE_CHIP_SCOPE, "Mode · set on the overlord");
   const src = code("minion-operate.mjs");
-  for (const mod of ["card-size.mjs", "learn.mjs", "memory.mjs", "open-app.mjs"]) assert.ok(!src.includes(mod), `minion-operate.mjs does not import ${mod}`);
+  // learn.mjs is back for the learned skills list only, mounted when the chat asks (K15)
+  for (const mod of ["card-size.mjs", "memory.mjs", "open-app.mjs"]) assert.ok(!src.includes(mod), `minion-operate.mjs does not import ${mod}`);
   assert.match(src, /from\s+"\.\/stop\.mjs"/, "Stop is the shared createStopController");
   assert.doesNotMatch(src, /tasks\/clear|task-mission-chat|Join link|Show older/);
 });
@@ -1549,3 +1551,31 @@ test("K11: minion page: a pane a mission opened shows in the pull-down when that
   page.close();
 });
 }
+
+test("K15: the chat's 'show my skills' mounts the learned skills list here, only then, and starts no watch", async () => {
+  const d = makeDom();
+  const slot = d.doc.createElement("span");
+  slot.id = "learn-slot";
+  d.doc.body.appendChild(slot);
+  d.doc.dispatchEvent = (ev) => d.doc.dispatchDoc(ev.type, { detail: ev.detail });
+  const f = fakeFetch({
+    "GET /mission/api/learn/skills": () => ({ status: 200, body: { skills: [{ id: "s1", title: "God's Eye View: clouds", name: "clouds", app: { name: "God's Eye View" }, steps: 2 }] } }),
+  });
+  const page = mountMinionOperate({ doc: d.doc, fetch: f, pollMs: 0, stopSetTimer: () => null });
+  await page.ready;
+  assert.equal(f.calls.some((c) => c.url.includes("/learn/")), false, "nothing loads before the chat asks");
+  const actions = createPageActions({ doc: d.doc, find: (sel) => d.doc.body.querySelector(sel) });
+  const r = await actions.run("learn_list");
+  assert.deepEqual(r, { state: "done", said: "1 learned skill to review: 1 in God's Eye View. The list is open." });
+  assert.equal(d.doc.body.querySelector(".learn-panel").hidden, false);
+  assert.equal(d.doc.body.querySelector(".learn-toggle").hidden, true, "no Watch/Learn button appears");
+  assert.equal(d.doc.body.querySelectorAll(".learn-item").length, 1);
+  assert.equal(f.calls.some((c) => c.method === "POST" && c.url.includes("/learn/")), false, "nothing started");
+  await actions.run("learn_list");
+  assert.equal(d.doc.body.querySelectorAll(".learn-panel").length, 1, "mounted once");
+  page.close();
+});
+
+test("K15: minion-operate.html has the slot the list opens in", () => {
+  assert.match(read("minion-operate.html"), /<span id="learn-slot" class="learn-slot" hidden><\/span>/);
+});

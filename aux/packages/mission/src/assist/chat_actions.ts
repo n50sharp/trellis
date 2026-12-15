@@ -85,7 +85,7 @@ function norm(v: string): string {
 
 /** What a page does for chat words (static/chat-cards.mjs runPageAction runs each one). */
 export type PageAction =
-  | "open_app" | "close_app" | "learn_start" | "learn_stop" | "memory_search" | "new_chat" | "steps" | "show" | "hide_drawer"
+  | "open_app" | "close_app" | "learn_start" | "learn_stop" | "learn_list" | "memory_search" | "new_chat" | "steps" | "show" | "hide_drawer"
   | "minion_mode" | "terminal_filter" | "terminal_machine" | "terminal_run" | "terminal_clear" | "tasks_clear" | "tasks_older"
   | "full_screen" | "see_through";
 
@@ -157,6 +157,10 @@ export function pageActionOf(text: unknown, openApps?: readonly string[]): PageA
     return r("memory_search", { query }, `Looking in my memory for "${query}".`);
   }
   if (/^(?:show|open)\s+(?:the\s+|your\s+|my\s+)?memory$/i.test(t)) return r("memory_search", { query: "" }, "Opening my memory.");
+  // The learned skills list, to read it (K15): never starts a watch. "in Kheira" / "on the canvas" may follow.
+  if (/^(?:(?:show|open|list|review|see|view)\s+(?:me\s+)?(?:(?:the\s+)?list\s+of\s+)?(?:(?:all|the|my)\s+)*(?:(?:learned|learnt)\s+)?skills(?:\s+list)?|list\s+of\s+(?:my\s+)?skills|(?:my\s+)?(?:learned|learnt)\s+skills)$/i.test(t.replace(IN_CANVAS, ""))) {
+    return r("learn_list", {}, "Opening your learned skills.");
+  }
   // Watch/Learn. Bare "stop watching" stays a chat watch job's stop word (api.ts STOP_WORD).
   if ((m = /^watch\s+me(?:\s+do)?(?:\s+(.+))?$/i.exec(t))) {
     const name = m[1] ? unquote(m[1]) : "";

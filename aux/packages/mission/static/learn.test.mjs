@@ -1496,13 +1496,13 @@ test("R158: a planning machine with nothing learned yet says so", async () => {
 {
 // Review t_8abcdbbb (independent reviewer) repro, turned around by card t_13f3b8df (v1.0.12 item 2): the overlord's Operation page
 // (operate.mjs) passes the pane's `source`, and an attached browser-add-on tab always takes the add-on Watch/Learn route.
-test("operate.mjs getPane passes the pane's `source`; R198-E: the minion page has no Watch/Learn", () => {
+test("both pages' getPane passes the pane's `source` (the minion page mounts the panel since K15)", () => {
   const op = readFileSync(new URL("./operate.mjs", import.meta.url), "utf8");
   const line = op.split("\n").find((l) => l.includes("return { pane_id: key.split"));
   assert.ok(line, "found operate.mjs getPane return");
   assert.equal(/source: pane.source/.test(line), true, `operate.mjs getPane: ${line.trim()}`);
   const mi = readFileSync(new URL("./minion-operate.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(mi, /learn\.mjs|mountLearn/, "R198-E: the minion page mounts no Watch/Learn");
+  assert.match(mi, /pane_id: p\.pane_id, label: [^\n]*source: p\.source/, "minion-operate.mjs getPane");
 });
 
 test("Watch/Learn on the owner's attached tab posts /browser/learn/watch/start, never the local routes (even with no source given)", async () => {
@@ -1620,3 +1620,36 @@ test("Cancel deletes nothing; a node that does not share still asks 'Really dele
   alone.handle.destroy();
 });
 }
+
+test("K15: openList opens the learned skills list in any mode, never starts a watch, and Close puts it away", async () => {
+  for (const mode of ["advisor", "operator"]) {
+    const f = fixture({ mode });
+    f.server.skills = [
+      { id: "s1", title: "God's Eye View: clouds", name: "clouds", app: { name: "God's Eye View" }, steps: 2 },
+      { id: "s2", title: "God's Eye View: ships", name: "ships", app: { name: "God's Eye View" }, steps: 3 },
+      { id: "s3", title: "Notepad: save", name: "save", app: { name: "Notepad" }, steps: 1 },
+    ];
+    await flush();
+    const panel = q(f.slot, ".learn-panel");
+    const said = await panel.openList();
+    assert.equal(said, "3 learned skills to review: 2 in God's Eye View, 1 in Notepad. The list is open.", mode);
+    assert.equal(f.slot.hidden, false, mode);
+    assert.equal(panel.hidden, false, mode);
+    assert.equal(f.slot.querySelectorAll(".learn-item").length, 3, mode);
+    assert.equal(q(f.slot, ".learn-start").hidden, mode === "operator", "Start is offered in Apprentice mode only");
+    assert.equal(f.calls.some((c) => /\/learn\/(api\/)?start$/.test(c.url)), false, "no watch started");
+    await f.handle.refresh();
+    assert.equal(panel.hidden, false, "the mode poll keeps the list open");
+    q(f.slot, ".learn-close").click();
+    assert.equal(panel.hidden, true, mode);
+    assert.equal(f.slot.hidden, mode === "operator", "closed: the mode rule applies again");
+    f.handle.destroy();
+  }
+});
+
+test("K15: openList says when nothing is learned", async () => {
+  const f = fixture();
+  await flush();
+  assert.equal(await q(f.slot, ".learn-panel").openList(), "The learned skills list is open. Nothing is learned yet.");
+  f.handle.destroy();
+});
