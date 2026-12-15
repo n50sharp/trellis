@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { compile, type Validator } from "@earendil-works/pi-schema";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { LoopGuard, type GuardNotice } from "./guard.ts";
+export { sameResultText } from "./guard.ts";
 import type { PageViews } from "./page_view.ts";
 import { decideToolCall, type PolicyAnswer, type PolicyRequest, type ToolPolicy } from "./policy.ts";
 

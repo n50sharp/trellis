@@ -16,6 +16,7 @@
 //   - side-effect tools: after 2 identical SUCCESSFUL calls (same result apart from ids and timestamps) the 3rd is
 //     refused as a duplicate (E_CAP_REACHED);
 //   - an A-B-A-B-A-B cycle (period 2..4, identical arguments and results) is steered on its 3rd lap.
+// A result is compared without its step numbers, clock times and view ids (sameResultText).
 // Every steer or refusal raises a `guard_notice` payload {kind: "loop", detail, count} (schema/v1/events.json).
 
 import { createHash } from "node:crypto";
@@ -142,7 +143,7 @@ export class LoopGuard {
   after(tool: string, args: unknown, result: GuardResult, replay?: "safe" | "unsafe"): GuardSeen {
     const cls = classifyTool(tool, args, replay);
     const sig = signature(tool, args);
-    const hash = sha256(`${result.isError ? "err" : "ok"}\u0000${result.text}`);
+    const hash = sha256(`${result.isError ? "err" : "ok"}\u0000${sameResultText(result.text)}`);
 
     if (this.identical && this.identical.sig === sig && this.identical.hash === hash) this.identical.count++;
     else this.identical = { sig, hash, count: 1 };
@@ -231,6 +232,18 @@ function withoutIdentifiers(v: unknown): unknown {
     return out;
   }
   return v;
+}
+
+/**
+ * v1.2.0 K26: a result text for comparing two results only (the model keeps the original). A page tool result carries text that
+ * is new on every call, so two identical results never matched: the step number of a step line (pane.ts stepLine), and the
+ * clock and view ids of a page view header (page_view.ts). Those become fixed tokens; page content is never touched.
+ */
+export function sameResultText(text: string): string {
+  return text
+    .replace(/^step \d+ (?=[a-z_]+:)/gm, "step # ")
+    .replace(/^(page (?:view|changes) of \S+(?: since your last read,)? at) \d\d:\d\d:\d\d \[view [^\]\s]+(?: after [^\]\s]+)?\]/gm, "$1 # [view #]")
+    .replace(/^(no change in \S+ since your last read) \(\d\d:\d\d:\d\d\)/gm, "$1 (#)");
 }
 
 /** Hermes _replay_result_hash: a JSON result is compared without its ids and timestamps; plain text as is. */

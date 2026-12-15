@@ -456,6 +456,88 @@ describe("K16: stuck-turn guards (duplicate looks, identical tool failures, and 
     }
   });
 
+  // v1.2.0 K26: pane results carry text that is new on every call (step N, the clock, view ids); a repeat must still count.
+  const k26Host = (messages: string[]): PaneToolHost => {
+    let step = 3;
+    return {
+      ...failingPaneHost(),
+      snapshot: async () => ({ text: "Colour\n- option Blue\n- option Red", url: "http://example.test", title: "Test" }),
+      act: async () => ({
+        ok: false,
+        step: ++step,
+        kind: "click",
+        summary: "click failed",
+        error: { code: "E_UPSTREAM", message: messages[step - 4] ?? messages.at(-1)! },
+        snapshot: { text: "Colour\n- option Blue\n- option Red", url: "http://example.test", title: "Test" },
+      }),
+    };
+  };
+  const k26Act = (id: string) => ({ type: "anthropic_tool_calls" as const, calls: [{ id, name: "pane_act", input: { pane_id: "p-1", kind: "click", ref: "e1" } }] });
+  const k26Look = (id: string) => ({ type: "anthropic_tool_calls" as const, calls: [{ id, name: "pane_snapshot", input: { pane_id: "p-1" } }] });
+
+  test("K26-1. a pane_act failing the same way with new step numbers and view ids is ONE repeated failure: the turn ends at the 3rd", async () => {
+    const h = await createK16Harness({ toolsets: ["files", "pane"], paneHost: k26Host(["Could not compute box model"]) });
+    try {
+      h.fake.enqueueStep(k26Look("tc-0")); // the first look gives the full page view; later answers say "no change"
+      for (const id of ["tc-1", "tc-2", "tc-3"]) h.fake.enqueueStep(k26Act(id));
+      h.fake.enqueueStep({ type: "anthropic_text", chunks: ["must not reach"] });
+      const res = (await h.auxBus.call("turn.run", { session_id: "s-k26-1", turn_id: "t-k26-1", text: "hi" })) as TurnRunResult;
+      assert.equal(res.stop_reason, "end");
+      assert.equal(h.fake.upstreamRequests.length, 4);
+      assert.match(lastAssistantLedgerText(h.fake, "t-k26-1"), /I could not act on the page three times.*Tell me what to do next\./);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  test("K26-2. positive control: the 3rd failure says something else, so it is not a repeat and the turn goes on", async () => {
+    const h = await createK16Harness({ toolsets: ["files", "pane"], paneHost: k26Host(["Could not compute box model", "Could not compute box model", "Node is detached"]) });
+    try {
+      h.fake.enqueueStep(k26Look("tc-0"));
+      for (const id of ["tc-1", "tc-2", "tc-3"]) h.fake.enqueueStep(k26Act(id));
+      h.fake.enqueueStep({ type: "anthropic_text", chunks: ["recovered"] });
+      const res = (await h.auxBus.call("turn.run", { session_id: "s-k26-2", turn_id: "t-k26-2", text: "hi" })) as TurnRunResult;
+      assert.equal(res.stop_reason, "end");
+      assert.equal(h.fake.upstreamRequests.length, 5);
+      assert.ok(lastAssistantLedgerText(h.fake, "t-k26-2").includes("recovered"));
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  test("K26-3. a page read that gave the same answer, steered by the guard, then 3 more times: the turn ends with the plain 'six times' line", async () => {
+    const h = await createK16Harness({ toolsets: ["files", "pane"], paneHost: k26Host(["x"]) });
+    try {
+      for (let i = 1; i <= 7; i++) h.fake.enqueueStep(k26Look(`tc-${i}`));
+      h.fake.enqueueStep({ type: "anthropic_text", chunks: ["must not reach"] });
+      const res = (await h.auxBus.call("turn.run", { session_id: "s-k26-3", turn_id: "t-k26-3", text: "hi" })) as TurnRunResult;
+      assert.equal(res.stop_reason, "end");
+      assert.equal(h.fake.upstreamRequests.length, 7);
+      assert.ok(lastAssistantLedgerText(h.fake, "t-k26-3").includes("I could not read the page six times; nothing changed on the page. Tell me what to do next."));
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  test("K26-4. an exploring turn is not cut by the repeated page read", async () => {
+    const h = await createK16Harness({ toolsets: ["files", "pane"], paneHost: k26Host(["x"]) });
+    try {
+      for (let i = 1; i <= 7; i++) h.fake.enqueueStep(k26Look(`tc-${i}`));
+      h.fake.enqueueStep({ type: "anthropic_text", chunks: ["still exploring"] });
+      const res = (await h.auxBus.call("turn.run", {
+        session_id: "s-k26-4",
+        turn_id: "t-k26-4",
+        text: `${exploreMark("s-exp", Date.now() + 600_000)}\nexplore`,
+        recall_text: "hi",
+      })) as TurnRunResult;
+      assert.equal(res.stop_reason, "end");
+      assert.equal(h.fake.upstreamRequests.length, 8);
+      assert.ok(lastAssistantLedgerText(h.fake, "t-k26-4").includes("still exploring"));
+    } finally {
+      await h.cleanup();
+    }
+  });
+
   test("3. a model call that never answers is ended at 120_000 ms, clears working, and allows the next turn", async (t: TestContext) => {
     const h = await createK16Harness();
     await h.auxBus.call("session.warm", { session_id: "s-k16-3" });

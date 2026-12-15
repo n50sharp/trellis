@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { obj } from "@earendil-works/pi-schema";
-import { LoopGuard, canonicalJson, classifyTool, type GuardNotice } from "./guard.ts";
+import { LoopGuard, canonicalJson, classifyTool, sameResultText, type GuardNotice } from "./guard.ts";
 import { Registry, type ToolOutput, type ToolSpec } from "./registry.ts";
 import { makeCtx, text } from "./testutil.ts";
 
@@ -228,4 +228,50 @@ test("a throwing guard observer does not break the call", async () => {
   const res = await r.runTool("list_dir", { q: "x" }, ctx);
   assert.equal(res.isError, true);
   assert.match(text(res), /^Not run again/);
+});
+
+// v1.2.0 K26: the real result shapes of pane.ts stepLine and page_view.ts (view header, clock, view ids).
+const CLOCK = (n: number) => `10:15:${String(10 + n).padStart(2, "0")}`;
+const pageChanges = (n: number, option = "option Blue") =>
+  `page changes of p-1 since your last read, at ${CLOCK(n)} [view ab12cd-${n} after ab12cd-${n - 1}]\n<untrusted source="pane">\n+ ${option}\n+ option Red\n</untrusted>`;
+
+test("sameResultText: step numbers, clocks and view ids become fixed tokens, nothing else", () => {
+  assert.equal(sameResultText(`step 4 click: click failed\nerror E_UPSTREAM: Could not compute box model\n\n${pageChanges(1)}`), sameResultText(`step 9 click: click failed\nerror E_UPSTREAM: Could not compute box model\n\n${pageChanges(5)}`));
+  assert.equal(sameResultText(`page view of p-1 at ${CLOCK(1)} [view ab12cd-1]\nbody`), sameResultText(`page view of p-1 at ${CLOCK(7)} [view ab12cd-7]\nbody`));
+  assert.equal(sameResultText(`no change in p-1 since your last read (${CLOCK(1)})`), sameResultText(`no change in p-1 since your last read (${CLOCK(8)})`));
+  // page content is never touched: a step number or a time written on the page still tells two pages apart
+  assert.notEqual(sameResultText(`page view of p-1 at ${CLOCK(1)} [view ab12cd-1]\nStep 1 of 3\nstep 2 of 3`), sameResultText(`page view of p-1 at ${CLOCK(1)} [view ab12cd-1]\nStep 2 of 3\nstep 3 of 3`));
+  assert.notEqual(sameResultText("Opens at 10:15:11 sharp"), sameResultText("Opens at 10:15:12 sharp"));
+  assert.equal(sameResultText("[e1] Same page"), "[e1] Same page");
+});
+
+test("K26: a pane_snapshot 'page changes' with the same body but new step, clock and view ids is steered at the 3rd, and the model sees the original text", async () => {
+  let n = 0;
+  const s = setup(mk("pane_snapshot", "safe", () => `step ${3 + ++n} look: read\n${pageChanges(n)}`));
+  const r1 = await s.call("pane_snapshot");
+  const r2 = await s.call("pane_snapshot");
+  assert.equal(text(r1), `step 4 look: read\n${pageChanges(1)}`);
+  assert.equal(text(r2), `step 5 look: read\n${pageChanges(2)}`);
+  assert.deepEqual(s.notices, []);
+  const r3 = await s.call("pane_snapshot");
+  assert.ok(text(r3).startsWith(`step 6 look: read\n${pageChanges(3)}\n\n[Kheira note: you called pane_snapshot 3 times in a row`));
+  assert.deepEqual(r3.details.steer, { count: 3 });
+  assert.equal(s.notices.length, 1);
+  assert.equal(s.notices[0]!.kind, "loop");
+});
+
+test("K26: the same body with ONE changed option line is not a repeat", async () => {
+  let n = 0;
+  const s = setup(mk("pane_snapshot", "safe", () => (++n, pageChanges(n, n === 3 ? "option Green" : "option Blue"))));
+  for (let i = 1; i <= 3; i++) assert.equal((await s.call("pane_snapshot")).details.steer, undefined, `call ${i}`);
+  assert.deepEqual(s.notices, []);
+});
+
+test("K26: a pane_act failing the same way with new step numbers and clocks is steered at the 3rd", async () => {
+  let n = 3;
+  const s = setup(mk("pane_act", "unsafe", () => ({ text: `step ${++n} click: click failed\nerror E_UPSTREAM: Could not compute box model\n\nno change in p-1 since your last read (${CLOCK(n)})`, isError: true })));
+  await s.call("pane_act", { kind: "click", ref: "e1" });
+  await s.call("pane_act", { kind: "click", ref: "e1" });
+  const r3 = await s.call("pane_act", { kind: "click", ref: "e1" });
+  assert.deepEqual(r3.details.steer, { count: 3 });
 });

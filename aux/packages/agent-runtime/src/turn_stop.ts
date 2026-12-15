@@ -5,7 +5,7 @@
 import type { Agent, AgentEvent } from "@earendil-works/pi-agent-core";
 import type { TextContent } from "@earendil-works/pi-ai";
 import { redactSecrets } from "@trellis/aux-sdk";
-import { isWaitCall, type GuardNotice } from "@trellis/tools";
+import { isWaitCall, sameResultText, type GuardNotice } from "@trellis/tools";
 import { NO_VISION_DETAILS_KEY } from "../../tools/src/vision.ts";
 import { CARRY_ON_TIMES, keepGoingLine, stillWorkingLine } from "./carry_on.ts";
 import { DENIAL_BREAKER_TEXT, denialBreakerMessage, isDenial, resultCode } from "./denial.ts";
@@ -63,6 +63,8 @@ export const VISION_STOP_TEXT =
 export const STALL_LIMIT_MS = 120_000;
 /** K16: consecutive identical duplicate refusals or tool failures before ending the turn. */
 export const REPEAT_FAIL_LIMIT = 3;
+/** K26: after the loop guard steered a page tool, this many more identical results in a row end the turn. */
+export const STEER_REPEAT_LIMIT = 3;
 /** K16: what the owner sees when a turn goes quiet for STALL_LIMIT_MS. */
 export const STALL_STOP_TEXT =
   "The agent stopped answering and was ended; your last message was not done. Send it again.";
@@ -209,13 +211,15 @@ const TOOL_LABELS: Record<string, string> = {
 const PAGE_TOOLS = new Set(["pane_list", "pane_snapshot", "pane_open", "pane_act", "desktop_snapshot", "read_display", "vision_analyze", "app_op"]);
 const toolLabel = (name: string): string => TOOL_LABELS[name] ?? name.replace(/_/g, " ");
 
-function repeatDuplicateMessage(toolName: string): string {
-  return `I could not ${toolLabel(toolName)} three times; nothing changed${PAGE_TOOLS.has(toolName) ? " on the page" : ""}. Tell me what to do next.`;
+function repeatDuplicateMessage(toolName: string, times = "three"): string {
+  return `I could not ${toolLabel(toolName)} ${times} times; nothing changed${PAGE_TOOLS.has(toolName) ? " on the page" : ""}. Tell me what to do next.`;
 }
 
-function normalizeToolError(raw: string): string {
-  return raw.replace(/\n\n\[Kheira note:[\s\S]*$/, "").replace(/\s+/g, " ").trim();
-}
+const withoutNote = (raw: string): string => raw.replace(/\n\n\[Kheira note:[\s\S]*$/, "");
+const squash = (s: string): string => s.replace(/\s+/g, " ").trim();
+const normalizeToolError = (raw: string): string => squash(withoutNote(raw));
+/** K26: what two results of one tool are compared by: the text without its note, step numbers, clocks and view ids. */
+const resultKey = (raw: string): string => squash(sameResultText(withoutNote(raw)));
 
 function repeatFailureMessage(toolName: string, rawError: string): string {
   const clean = redactSecrets(normalizeToolError(rawError).replace(/^E_[A-Z_]+:?\s*/, "")).trim();
@@ -228,6 +232,9 @@ interface TurnWatchState {
   dupCount: number;
   failKey?: string;
   failCount: number;
+  /** K26: the result of a page tool the guard steered, and how many times it came again after that. */
+  steerKey?: string;
+  steerCount: number;
   waitCalls: Set<string>;
   approvalDepth: number;
   stallTimer?: NodeJS.Timeout;
@@ -239,7 +246,7 @@ const turnWatches = new WeakMap<ActiveTurnState, TurnWatchState>();
 function watchOf(turn: ActiveTurnState): TurnWatchState {
   let s = turnWatches.get(turn);
   if (!s) {
-    s = { dupCount: 0, failCount: 0, waitCalls: new Set(), approvalDepth: 0 };
+    s = { dupCount: 0, failCount: 0, steerCount: 0, waitCalls: new Set(), approvalDepth: 0 };
     turnWatches.set(turn, s);
   }
   return s;
@@ -471,6 +478,21 @@ export function afterTool<R extends { content: Array<{ type: string; text?: stri
   }
   const isErr = r.isError === true || (r.details as { isError?: boolean } | undefined)?.isError === true;
   const s = watchOf(turn);
+  const watching = !turn.explore && s.approvalDepth === 0;
+  const raw = r.content.map((b) => (typeof b.text === "string" ? b.text : "")).join("\n");
+  const key = `${toolName}\0${resultKey(raw)}`;
+  // K26: the guard steered this page tool (a note is on its result) and the same result came 3 more times: end the turn.
+  if (watching) {
+    if (s.steerKey === key) {
+      if (++s.steerCount >= STEER_REPEAT_LIMIT) {
+        stopTurn(turn, { kind: "repeat", text: repeatDuplicateMessage(toolName, "six") });
+        return { ...r, terminate: true };
+      }
+    } else {
+      s.steerKey = PAGE_TOOLS.has(toolName) && (r.details as { steer?: unknown } | undefined)?.steer ? key : undefined;
+      s.steerCount = 0;
+    }
+  }
   if (!isErr || denied) {
     s.failKey = undefined;
     s.failCount = 0;
@@ -478,10 +500,7 @@ export function afterTool<R extends { content: Array<{ type: string; text?: stri
     s.dupCount = 0;
     return r;
   }
-  if (!turn.explore && s.approvalDepth === 0) {
-    const raw = r.content.map((b) => (typeof b.text === "string" ? b.text : "")).join("\n");
-    const norm = normalizeToolError(raw);
-    const key = `${toolName}\0${norm}`;
+  if (watching) {
     s.dupKey = undefined;
     s.dupCount = 0;
     s.failCount = s.failKey === key ? s.failCount + 1 : 1;
