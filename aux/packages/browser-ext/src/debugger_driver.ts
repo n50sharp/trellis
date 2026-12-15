@@ -36,6 +36,18 @@ const KEEP_LIVE_MS = 120_000;
 const STALE_NODE_RE =
   /could not find node|no node with given id|node with given id|node is detached|does not belong to the document|no node found for given backend id|could not find object/i;
 
+const NO_BOX_RE = /could not compute box model/i;
+
+/** The node exists but has no layout box (hidden or being redrawn): the act heals like a stale ref, then says this. */
+class NoBoxError extends ExtError {
+  constructor(ref: string) {
+    super(
+      "stale_ref",
+      `Element ${ref} has no place on the page right now (hidden or being redrawn), so nothing was clicked or typed. Read the page again with pane_snapshot and use the ref it gives, or focus the field with the keyboard (key Tab) and type, or use another element.`,
+    );
+  }
+}
+
 const WATCH_ME_BINDING = "__trellisLearnRec";
 const WATCH_ME_SCRIPT = `(() => {
   window.__trellisLearnRecActive = true;
@@ -871,18 +883,20 @@ export class DebuggerTabDriver {
         throw new ExtError("ambiguous_target", `"${want}" matches ${hits.length} elements: ${hits.slice(0, 12).map(label).join("; ")}. Click one by ref.`);
       }
       const bound = hits[0]!;
-      return { bound, center: await this.getElementCenter(tabId, bound.backendDOMNodeId ?? 0) };
+      return { bound, center: await this.getElementCenter(tabId, bound.backendDOMNodeId ?? 0, bound.ref) };
     }
 
     const canonical = normalizeRef(action.ref);
     if (!isRefFormat(canonical)) throw new ExtError("stale_ref", `Missing or invalid ref: ${String(action.ref ?? "")}`);
     let old = this.refStore.resolve(tabId, canonical);
+    let noBox: NoBoxError | undefined;
     if (old) {
       if (!old.backendDOMNodeId) throw new ExtError("stale_ref", `Ref ${old.ref} has no DOM node`);
       try {
-        return { bound: old, center: await this.getElementCenter(tabId, old.backendDOMNodeId) };
+        return { bound: old, center: await this.getElementCenter(tabId, old.backendDOMNodeId, canonical) };
       } catch (err) {
         if ((err as ExtError)?.code !== "stale_ref") throw err;
+        if (err instanceof NoBoxError) noBox = err;
       }
     } else {
       old = this.refStore.lookupBound(tabId, canonical) ?? undefined;
@@ -898,12 +912,14 @@ export class DebuggerTabDriver {
     }
     if (cands.length === 1 && cands[0]!.backendDOMNodeId) {
       try {
-        return { bound: cands[0]!, center: await this.getElementCenter(tabId, cands[0]!.backendDOMNodeId), healed: { from: canonical, to: cands[0]!.ref } };
+        return { bound: cands[0]!, center: await this.getElementCenter(tabId, cands[0]!.backendDOMNodeId, canonical), healed: { from: canonical, to: cands[0]!.ref } };
       } catch (err) {
         if ((err as ExtError)?.code !== "stale_ref") throw err;
+        if (err instanceof NoBoxError) noBox = err;
         cands = [];
       }
     }
+    if (noBox) throw noBox;
     const why = cands.length === 0 ? "no element has that role and name now" : `${cands.length} elements have that role and name now (${cands.slice(0, 8).map(label).join("; ")})`;
     throw new ExtError("stale_ref", `Ref ${canonical} (${old.role}${oldName ? ` "${compactText(oldName, 80)}"` : ""}) is stale and ${why}. Pick a ref from this fresh snapshot:\n${fresh.text.slice(0, 2500)}`);
   }
@@ -945,13 +961,14 @@ export class DebuggerTabDriver {
     await this.assertNotSensitiveDomNode(tabId, { sensitive: false, backendDOMNodeId: backendNodeId } as BoundRef);
   }
 
-  private async getElementCenter(tabId: number, backendNodeId: number): Promise<{ x: number; y: number }> {
+  private async getElementCenter(tabId: number, backendNodeId: number, ref: string): Promise<{ x: number; y: number }> {
     await this.send(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId }).catch(() => {});
-    const box = await this.send(tabId, "DOM.getBoxModel", { backendNodeId });
+    const box = await this.send(tabId, "DOM.getBoxModel", { backendNodeId }).catch((err) => {
+      if (NO_BOX_RE.test((err as Error)?.message ?? "")) throw new NoBoxError(ref);
+      throw err;
+    });
     const content = (box.model as { content?: number[] } | undefined)?.content;
-    if (!Array.isArray(content) || content.length < 8) {
-      throw new ExtError("stale_ref", "Element has no layout box");
-    }
+    if (!Array.isArray(content) || content.length < 8) throw new NoBoxError(ref);
     const x = (content[0] + content[2] + content[4] + content[6]) / 4;
     const y = (content[1] + content[3] + content[5] + content[7]) / 4;
     return { x: Math.round(x), y: Math.round(y) };
