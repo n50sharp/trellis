@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs, { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { FakeDocument } from "../src/kanban/fakedom.ts";
-import { learnVisible, mountLearn, stepsText } from "./learn.mjs";
+import { learnVisible, mountLearn, splitSkillsByHealth, stepsText } from "./learn.mjs";
 import { spawn } from "node:child_process";
 import http from "node:http";
 import path from "node:path";
@@ -1653,3 +1653,190 @@ test("K15: openList says when nothing is learned", async () => {
   assert.equal(await q(f.slot, ".learn-panel").openList(), "The learned skills list is open. Nothing is learned yet.");
   f.handle.destroy();
 });
+
+{
+  function k18Mount(skills, healthSkills) {
+    const doc = new FakeDocument();
+    const slot = doc.createElement("span");
+    doc.body.append(slot);
+    let currentSkills = skills.slice();
+    const fetch = async (url, init = {}) => {
+      const method = init.method || "GET";
+      const body = init.body ? JSON.parse(init.body) : undefined;
+      if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+      if (url.endsWith("/learn/skills") && method === "GET") return json(200, { skills: currentSkills, ops: [] });
+      if (url.endsWith("/skills/health") && method === "GET") return json(200, { skills: healthSkills });
+      if (url.endsWith("/assist/learn-reviews") && method === "GET") return json(200, { messages: [] });
+      if (url.includes("/learn/api/status") && method === "GET") return json(200, { learning: false, sessions: [] });
+      if (url.endsWith("/rename") && method === "POST") {
+        currentSkills = currentSkills.map((s) => (url.includes(s.id) ? { ...s, name: body.name, title: `${s.app?.name ?? "App"}: ${body.name}` } : s));
+        return json(200, { skill: currentSkills[0] });
+      }
+      if (method === "DELETE") {
+        currentSkills = currentSkills.filter((s) => !url.includes(s.id));
+        return json(200, { ok: true });
+      }
+      return json(200, {});
+    };
+    const handle = mountLearn(doc, slot, {
+      fetch,
+      alwaysShow: true,
+      missionId: () => "m1",
+      getPane: () => ({ pane_id: "p1", label: "World map" }),
+      pollMs: 0,
+      win: { location: { origin: "http://ui" } },
+    });
+    return { doc, slot, handle };
+  }
+
+  function makeSkill(id, name) {
+    return { id, title: `World map: ${name}`, name, app: { name: "World map", origin: "http://m" }, steps: 2 };
+  }
+
+  test("K18: splitSkillsByHealth puts working, untested, and retired first and broken_after_working and never_worked in notWorking, preserving order", () => {
+    const skills = [
+      makeSkill("s1", "one"),
+      makeSkill("s2", "two"),
+      makeSkill("s3", "three"),
+      makeSkill("s4", "four"),
+      makeSkill("s5", "five"),
+      makeSkill("s6", "six"),
+      makeSkill("s7", "missing-health"),
+    ];
+    const healthBySkill = new Map([
+      ["s1", { skill: "s1", state: "working" }],
+      ["s2", { skill: "s2", state: "broken_after_working" }],
+      ["s3", { skill: "s3", state: "untested" }],
+      ["s4", { skill: "s4", state: "never_worked" }],
+      ["s5", { skill: "s5", state: "retired" }],
+      ["s6", { skill: "s6", state: "broken_after_working" }],
+    ]);
+
+    const { working, notWorking } = splitSkillsByHealth(skills, healthBySkill);
+    assert.deepEqual(
+      working.map((s) => s.id),
+      ["s1", "s3", "s5", "s7"],
+    );
+    assert.deepEqual(
+      notWorking.map((s) => s.id),
+      ["s2", "s4", "s6"],
+    );
+  });
+
+  test("K18: mixed-state skills list shows working first and the not-working group collapsed below with its count", async () => {
+    const skills = [
+      makeSkill("s1", "alpha"),
+      makeSkill("s2", "bravo"),
+      makeSkill("s3", "charlie"),
+      makeSkill("s4", "delta"),
+      makeSkill("s5", "echo"),
+      makeSkill("s6", "foxtrot"),
+    ];
+    const health = [
+      { skill: "s1", state: "working" },
+      { skill: "s2", state: "broken_after_working" },
+      { skill: "s3", state: "untested" },
+      { skill: "s4", state: "never_worked" },
+      { skill: "s5", state: "retired" },
+      { skill: "s6", state: "broken_after_working" },
+    ];
+    const { slot, handle } = k18Mount(skills, health);
+    await flush();
+    await q(slot, ".learn-panel").openList();
+
+    const listEl = q(slot, ".learn-list");
+    const directWorking = listEl.children.filter((el) => el.classList.contains("learn-item"));
+    assert.deepEqual(
+      directWorking.map((el) => el.dataset.skill),
+      ["s1", "s3", "s5"],
+      "working, untested, and retired rows appear first in original order",
+    );
+
+    const notWorkingSection = q(slot, ".learn-not-working");
+    assert.ok(notWorkingSection, ".learn-not-working section exists");
+    assert.equal(listEl.children.at(-1), notWorkingSection, ".learn-not-working sits after working rows inside .learn-list");
+
+    const toggle = q(slot, ".learn-not-working-toggle");
+    assert.equal(toggle.tagName, "BUTTON");
+    assert.equal(toggle.getAttribute("type"), "button");
+    assert.equal(toggle.textContent, "Not working (3)");
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+
+    const notWorkingList = q(slot, ".learn-not-working-list");
+    assert.equal(notWorkingList.hidden, true);
+
+    toggle.click();
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(notWorkingList.hidden, false);
+
+    const notWorkingRows = notWorkingList.querySelectorAll(".learn-item");
+    assert.deepEqual(
+      notWorkingRows.map((el) => el.dataset.skill),
+      ["s2", "s4", "s6"],
+      "not-working rows appear in original order",
+    );
+
+    for (const row of notWorkingRows) {
+      assert.ok(q(row, ".learn-replay"), "not-working row has replay button");
+      assert.ok(q(row, ".learn-rename"), "not-working row has rename button");
+      assert.ok(q(row, ".learn-delete"), "not-working row has delete button");
+      assert.ok(q(row, ".learn-health-badge"), "not-working row has health badge");
+    }
+
+    q(notWorkingRows[0], ".learn-delete").click();
+    const reopenedList = q(slot, ".learn-not-working-list");
+    const reopenedToggle = q(slot, ".learn-not-working-toggle");
+    assert.equal(reopenedList.hidden, false, ".learn-not-working-list stays open after clicking Delete");
+    assert.equal(reopenedToggle.getAttribute("aria-expanded"), "true");
+    assert.equal(q(reopenedList.querySelectorAll(".learn-item")[0], ".learn-delete").textContent, "Really delete?");
+
+    reopenedToggle.click();
+    assert.equal(q(slot, ".learn-not-working-toggle").getAttribute("aria-expanded"), "false");
+    assert.equal(q(slot, ".learn-not-working-list").hidden, true);
+
+    handle.destroy();
+  });
+
+  test("K18: N=0 shows no Not working section, and all-not-working list does not show Nothing learned yet", async () => {
+    const workingOnly = k18Mount(
+      [makeSkill("s1", "one"), makeSkill("s2", "two"), makeSkill("s3", "three")],
+      [
+        { skill: "s1", state: "working" },
+        { skill: "s2", state: "untested" },
+        { skill: "s3", state: "retired" },
+      ],
+    );
+    await flush();
+    await q(workingOnly.slot, ".learn-panel").openList();
+    assert.equal(workingOnly.slot.querySelector(".learn-not-working"), null);
+    assert.equal(workingOnly.slot.querySelector(".learn-not-working-toggle"), null);
+    assert.deepEqual(
+      q(workingOnly.slot, ".learn-list").children.map((el) => el.dataset.skill),
+      ["s1", "s2", "s3"],
+    );
+    workingOnly.handle.destroy();
+
+    const allBroken = k18Mount(
+      [makeSkill("b1", "broken"), makeSkill("b2", "never")],
+      [
+        { skill: "b1", state: "broken_after_working" },
+        { skill: "b2", state: "never_worked" },
+      ],
+    );
+    await flush();
+    await q(allBroken.slot, ".learn-panel").openList();
+    assert.equal(q(allBroken.slot, ".learn-list").querySelector(".learn-empty"), null);
+    const toggle = q(allBroken.slot, ".learn-not-working-toggle");
+    assert.equal(toggle.textContent, "Not working (2)");
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(q(allBroken.slot, ".learn-not-working-list").hidden, true);
+    toggle.click();
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(q(allBroken.slot, ".learn-not-working-list").hidden, false);
+    assert.deepEqual(
+      q(allBroken.slot, ".learn-not-working-list").querySelectorAll(".learn-item").map((el) => el.dataset.skill),
+      ["b1", "b2"],
+    );
+    allBroken.handle.destroy();
+  });
+}

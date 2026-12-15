@@ -45,6 +45,37 @@ const HEALTH_STATE_LABELS = {
   untested: "untested",
 };
 
+const NOT_WORKING_HEALTH_STATES = new Set(["broken_after_working", "never_worked"]);
+
+let nextNotWorkingListId = 0;
+
+function skillHealthState(skill, healthBySkill) {
+  const id = skill?.id ?? skill?.skill;
+  const h = healthBySkill instanceof Map
+    ? healthBySkill.get(id)
+    : healthBySkill && typeof healthBySkill === "object"
+      ? healthBySkill[id]
+      : undefined;
+  return String(h?.state ?? skill?.health?.state ?? skill?.health_state ?? skill?.state ?? "untested") || "untested";
+}
+
+/**
+ * Split learned skills into { working, notWorking } preserving original order in each group.
+ * Only "broken_after_working" and "never_worked" are not-working; "untested" and "retired" stay in working.
+ */
+export function splitSkillsByHealth(skills, healthBySkill) {
+  const working = [];
+  const notWorking = [];
+  for (const s of Array.isArray(skills) ? skills : []) {
+    if (NOT_WORKING_HEALTH_STATES.has(skillHealthState(s, healthBySkill))) {
+      notWorking.push(s);
+    } else {
+      working.push(s);
+    }
+  }
+  return { working, notWorking };
+}
+
 function healthStateLabel(state) {
   const s = String(state || "untested");
   return HEALTH_STATE_LABELS[s] ?? s.replace(/_/g, " ");
@@ -129,6 +160,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     ops: [],
     editing: "", // skill id being renamed
     confirmDelete: "",
+    notWorkingOpen: false,
     // This node shares skills with other machines, and the skills still waiting for their app here
     sharing: false,
     waiting: [],
@@ -149,6 +181,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   let apiTimer = null;
   let unsubMode = null;
   let lastApiStatusAt = -Infinity;
+  const notWorkingListId = `learn-not-working-list-${++nextNotWorkingListId}`;
 
   const root = el(doc, "span", "learn");
   const toggle = el(doc, "button", "btn btn-small learn-toggle", "Watch/Learn");
@@ -200,6 +233,20 @@ export function mountLearn(doc, slot, ctx = {}) {
   if (closeBtn.style) closeBtn.style.alignSelf = "flex-end";
   const listHead = el(doc, "h3", "learn-list-head", "Learned skills");
   const list = el(doc, "ul", "learn-list");
+  const notWorkingSection = el(doc, "li", "learn-not-working");
+  const notWorkingToggle = el(doc, "button", "btn sm learn-not-working-toggle");
+  notWorkingToggle.type = "button";
+  notWorkingToggle.setAttribute("aria-expanded", "false");
+  notWorkingToggle.setAttribute("aria-controls", notWorkingListId);
+  const notWorkingList = el(doc, "ul", "learn-list learn-not-working-list");
+  notWorkingList.id = notWorkingListId;
+  notWorkingList.hidden = true;
+  notWorkingToggle.addEventListener("click", () => {
+    st.notWorkingOpen = !st.notWorkingOpen;
+    notWorkingToggle.setAttribute("aria-expanded", String(st.notWorkingOpen));
+    notWorkingList.hidden = !st.notWorkingOpen;
+  });
+  notWorkingSection.append(notWorkingToggle, notWorkingList);
   const healthPanel = el(doc, "section", "learn-health-panel");
   healthPanel.setAttribute("aria-label", "Skill health");
   healthPanel.hidden = true;
@@ -280,71 +327,84 @@ export function mountLearn(doc, slot, ctx = {}) {
     return box;
   }
 
-  function renderList() {
-    const rows = st.skills.map((s) => {
-      const li = el(doc, "li", "learn-item");
-      li.dataset.skill = s.id;
-      if (st.editing === s.id) {
-        const input = el(doc, "input", "learn-rename-input");
-        input.type = "text";
-        input.value = s.name;
-        input.setAttribute("aria-label", `New name for ${s.title}`);
-        const save = el(doc, "button", "btn sm btn-primary learn-rename-save", "Save");
-        save.type = "button";
-        const cancel = el(doc, "button", "btn sm learn-rename-cancel", "Cancel");
-        cancel.type = "button";
-        save.addEventListener("click", () => void rename(s, input.value));
-        cancel.addEventListener("click", () => {
-          st.editing = "";
-          renderList();
-        });
-        li.append(el(doc, "span", "learn-app-name", `${s.app?.name ?? ""}:`), input, save, cancel);
-        return li;
-      }
-      const title = el(doc, "span", "learn-title", s.title);
-      const meta = el(doc, "span", "learn-meta", stepsText(s.steps));
-      // The skill's one test run, in plain words: working / not working yet: <reason> / untested: may change data
-      const test = el(doc, "span", "learn-test", typeof s.test_words === "string" && s.test_words ? s.test_words : "untested");
-      test.setAttribute("data-test", s.test?.status ?? "untested");
-      if (st.sharing && st.confirmDelete === s.id) {
-        li.append(title, askWhere(s));
-        return li;
-      }
-      const acts = el(doc, "span", "learn-item-actions");
-      const replay = el(doc, "button", "btn sm learn-replay", "Replay");
-      replay.type = "button";
-      replay.disabled = st.busy || !paneNow();
-      replay.addEventListener("click", () => void replayIt(s));
-      const ren = el(doc, "button", "btn sm learn-rename", "Rename");
-      ren.type = "button";
-      ren.addEventListener("click", () => {
-        st.editing = s.id;
-        st.confirmDelete = "";
+  function renderSkillRow(s) {
+    const li = el(doc, "li", "learn-item");
+    li.dataset.skill = s.id;
+    if (st.editing === s.id) {
+      const input = el(doc, "input", "learn-rename-input");
+      input.type = "text";
+      input.value = s.name;
+      input.setAttribute("aria-label", `New name for ${s.title}`);
+      const save = el(doc, "button", "btn sm btn-primary learn-rename-save", "Save");
+      save.type = "button";
+      const cancel = el(doc, "button", "btn sm learn-rename-cancel", "Cancel");
+      cancel.type = "button";
+      save.addEventListener("click", () => void rename(s, input.value));
+      cancel.addEventListener("click", () => {
+        st.editing = "";
         renderList();
       });
-      const del = el(doc, "button", "btn sm learn-delete", st.confirmDelete === s.id ? "Really delete?" : "Delete");
-      del.type = "button";
-      if (st.confirmDelete === s.id) del.classList.add("btn-danger");
-      del.addEventListener("click", () => void remove(s));
-      acts.append(replay, ren, del);
-      const h = st.healthBySkill.get(s.id);
-      if (h) {
-        const badges = el(doc, "span", "learn-health-badges");
-        for (const b of healthBadges(h)) {
-          badges.append(el(doc, "span", `learn-health-badge ${b.cls}`, b.label));
-        }
-        li.append(title, meta, test, badges, ...origin(s), acts);
-      } else {
-        li.append(title, meta, test, ...origin(s), acts);
-      }
-      if (s.share_note) li.append(el(doc, "span", "learn-share-note", s.share_note));
+      li.append(el(doc, "span", "learn-app-name", `${s.app?.name ?? ""}:`), input, save, cancel);
       return li;
+    }
+    const title = el(doc, "span", "learn-title", s.title);
+    const meta = el(doc, "span", "learn-meta", stepsText(s.steps));
+    // The skill's one test run, in plain words: working / not working yet: <reason> / untested: may change data
+    const test = el(doc, "span", "learn-test", typeof s.test_words === "string" && s.test_words ? s.test_words : "untested");
+    test.setAttribute("data-test", s.test?.status ?? "untested");
+    if (st.sharing && st.confirmDelete === s.id) {
+      li.append(title, askWhere(s));
+      return li;
+    }
+    const acts = el(doc, "span", "learn-item-actions");
+    const replay = el(doc, "button", "btn sm learn-replay", "Replay");
+    replay.type = "button";
+    replay.disabled = st.busy || !paneNow();
+    replay.addEventListener("click", () => void replayIt(s));
+    const ren = el(doc, "button", "btn sm learn-rename", "Rename");
+    ren.type = "button";
+    ren.addEventListener("click", () => {
+      st.editing = s.id;
+      st.confirmDelete = "";
+      renderList();
     });
+    const del = el(doc, "button", "btn sm learn-delete", st.confirmDelete === s.id ? "Really delete?" : "Delete");
+    del.type = "button";
+    if (st.confirmDelete === s.id) del.classList.add("btn-danger");
+    del.addEventListener("click", () => void remove(s));
+    acts.append(replay, ren, del);
+    const h = st.healthBySkill.get(s.id);
+    if (h) {
+      const badges = el(doc, "span", "learn-health-badges");
+      for (const b of healthBadges(h)) {
+        badges.append(el(doc, "span", `learn-health-badge ${b.cls}`, b.label));
+      }
+      li.append(title, meta, test, badges, ...origin(s), acts);
+    } else {
+      li.append(title, meta, test, ...origin(s), acts);
+    }
+    if (s.share_note) li.append(el(doc, "span", "learn-share-note", s.share_note));
+    return li;
+  }
+
+  function renderList() {
+    const { working, notWorking } = splitSkillsByHealth(st.skills, st.healthBySkill);
+    const rows = working.map(renderSkillRow);
     for (const w of st.waiting) {
       const li = el(doc, "li", "learn-item learn-item-waiting");
       li.dataset.skill = w.skill;
       li.append(el(doc, "span", "learn-title", w.title), ...origin(w), el(doc, "span", "learn-share-note", w.reason));
       rows.push(li);
+    }
+    if (notWorking.length > 0) {
+      notWorkingToggle.textContent = `Not working (${notWorking.length})`;
+      notWorkingToggle.setAttribute("aria-expanded", String(st.notWorkingOpen));
+      notWorkingList.hidden = !st.notWorkingOpen;
+      notWorkingList.replaceChildren(...notWorking.map(renderSkillRow));
+      rows.push(notWorkingSection);
+    } else {
+      st.notWorkingOpen = false;
+      notWorkingList.replaceChildren();
     }
     if (rows.length === 0) {
       const empty = el(doc, "li", "learn-empty", "Nothing learned yet.");
