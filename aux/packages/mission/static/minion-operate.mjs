@@ -1534,6 +1534,15 @@ export function mountMinionOperate(opts = {}) {
         if (!p) return null;
         return { pane_id: p.pane_id, label: p.title || p.app || p.pane_id, ...(p.source ? { source: p.source } : {}), frame: dom.frame };
       },
+      getPanes: () =>
+        panes
+          .filter((p) => p?.pane_id)
+          .map((p) => ({
+            pane_id: p.pane_id,
+            origin: p.url || p.app || "",
+            label: p.title || p.app || p.pane_id,
+            ...(p.source ? { source: p.source } : {}),
+          })),
     });
     const toggle = dom.learnSlot.querySelector?.(".learn-toggle");
     if (toggle) toggle.hidden = true;

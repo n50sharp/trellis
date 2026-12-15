@@ -159,6 +159,16 @@ export async function handleLearnHttp(
         const b = await body(req);
         return send(200, await svc.replay(id, String(b.pane_id ?? ""), "owner", undefined, undefined, parseInputs(b.inputs))), true;
       }
+      if (id && parts[2] === "relearn" && parts.length === 3 && m === "POST") {
+        const b = await body(req);
+        const paneId = String(b.pane_id ?? "");
+        const release = paneId ? api?.hold(paneId) : undefined;
+        try {
+          return send(200, await svc.relearn(id, paneId)), true;
+        } finally {
+          release?.();
+        }
+      }
     } else if (parts[0] === "start" && parts.length === 1 && m === "POST") {
       const b = await body(req);
       return send(200, { session: await svc.start({ name: b.name, pane_id: b.pane_id, app_name: b.app_name }) }), true;

@@ -161,6 +161,10 @@ export function mountLearn(doc, slot, ctx = {}) {
     editing: "", // skill id being renamed
     confirmDelete: "",
     confirmDeleteAll: false,
+    confirmTryAgain: false,
+    tryAgainRunning: false,
+    tryAgainStop: false,
+    tryAgainProgress: "",
     notWorkingOpen: false,
     // This node shares skills with other machines, and the skills still waiting for their app here
     sharing: false,
@@ -247,6 +251,40 @@ export function mountLearn(doc, slot, ctx = {}) {
     notWorkingToggle.setAttribute("aria-expanded", String(st.notWorkingOpen));
     notWorkingList.hidden = !st.notWorkingOpen;
   });
+  const tryAgainBtn = el(doc, "button", "btn sm btn-primary learn-try-again-not-working");
+  tryAgainBtn.type = "button";
+  const tryAgainConfirm = el(doc, "div", "learn-try-again-confirm");
+  tryAgainConfirm.hidden = true;
+  const tryAgainConfirmText = el(doc, "p", "learn-try-again-confirm-text");
+  const tryAgainYes = el(doc, "button", "btn sm btn-primary learn-try-again-confirm-yes", "Confirm");
+  tryAgainYes.type = "button";
+  const tryAgainNo = el(doc, "button", "btn sm learn-try-again-confirm-no", "Cancel");
+  tryAgainNo.type = "button";
+  tryAgainConfirm.append(tryAgainConfirmText, tryAgainYes, tryAgainNo);
+  const tryAgainProgress = el(doc, "div", "learn-try-again-progress");
+  tryAgainProgress.hidden = true;
+  const tryAgainStatus = el(doc, "p", "learn-try-again-status");
+  tryAgainStatus.setAttribute("role", "status");
+  const tryAgainStopBtn = el(doc, "button", "btn sm btn-danger learn-try-again-stop", "Stop");
+  tryAgainStopBtn.type = "button";
+  tryAgainProgress.append(tryAgainStatus, tryAgainStopBtn);
+  tryAgainBtn.addEventListener("click", () => {
+    st.confirmTryAgain = true;
+    st.confirmDeleteAll = false;
+    renderList();
+  });
+  tryAgainNo.addEventListener("click", () => {
+    st.confirmTryAgain = false;
+    renderList();
+  });
+  tryAgainYes.addEventListener("click", () => {
+    void tryAgainNotWorking();
+  });
+  tryAgainStopBtn.addEventListener("click", () => {
+    st.tryAgainStop = true;
+    tryAgainStopBtn.disabled = true;
+    tryAgainStatus.textContent = st.tryAgainProgress ? `Stopping after ${st.tryAgainProgress.replace(/^\d+ of \d+:\s*/, "")}…` : "Stopping…";
+  });
   const deleteAllBtn = el(doc, "button", "btn sm btn-danger learn-delete-all-not-working");
   deleteAllBtn.type = "button";
   const deleteAllConfirm = el(doc, "div", "learn-delete-all-confirm");
@@ -259,6 +297,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   deleteAllConfirm.append(deleteAllConfirmText, deleteAllYes, deleteAllNo);
   deleteAllBtn.addEventListener("click", () => {
     st.confirmDeleteAll = true;
+    st.confirmTryAgain = false;
     renderList();
   });
   deleteAllNo.addEventListener("click", () => {
@@ -268,7 +307,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   deleteAllYes.addEventListener("click", () => {
     void removeAllNotWorking();
   });
-  notWorkingSection.append(notWorkingToggle, deleteAllBtn, deleteAllConfirm, notWorkingList);
+  notWorkingSection.append(notWorkingToggle, tryAgainBtn, deleteAllBtn, tryAgainConfirm, tryAgainProgress, deleteAllConfirm, notWorkingList);
   const healthPanel = el(doc, "section", "learn-health-panel");
   healthPanel.setAttribute("aria-label", "Skill health");
   healthPanel.hidden = true;
@@ -381,7 +420,7 @@ export function mountLearn(doc, slot, ctx = {}) {
     const acts = el(doc, "span", "learn-item-actions");
     const replay = el(doc, "button", "btn sm learn-replay", "Replay");
     replay.type = "button";
-    replay.disabled = st.busy || !paneNow();
+    replay.disabled = st.busy || st.tryAgainRunning || !paneNow();
     replay.addEventListener("click", () => void replayIt(s));
     const ren = el(doc, "button", "btn sm learn-rename", "Rename");
     ren.type = "button";
@@ -421,11 +460,23 @@ export function mountLearn(doc, slot, ctx = {}) {
     if (notWorking.length > 0) {
       notWorkingToggle.textContent = `Not working (${notWorking.length})`;
       notWorkingToggle.setAttribute("aria-expanded", String(st.notWorkingOpen));
+      tryAgainBtn.textContent = `Try again (${notWorking.length})`;
+      tryAgainBtn.disabled = st.busy || st.apiBusy || st.tryAgainRunning;
       deleteAllBtn.textContent = `Delete all not working (${notWorking.length})`;
-      deleteAllConfirm.hidden = !st.confirmDeleteAll;
-      if (st.confirmDeleteAll) {
-        const apps = [...new Set(notWorking.map((s) => s.app?.name || s.app_name || "").filter(Boolean))];
-        const appPart = apps.length > 0 ? ` across ${apps.join(", ")}` : "";
+      deleteAllBtn.disabled = st.tryAgainRunning;
+      const apps = [...new Set(notWorking.map((s) => s.app?.name || s.app_name || "").filter(Boolean))];
+      const appPart = apps.length > 0 ? ` across ${apps.join(", ")}` : "";
+      tryAgainConfirm.hidden = !st.confirmTryAgain || st.tryAgainRunning;
+      if (st.confirmTryAgain && !st.tryAgainRunning) {
+        tryAgainConfirmText.textContent = `Learn ${notWorking.length} not working skill${notWorking.length === 1 ? "" : "s"} again from scratch${appPart}? Each starts over from its saved page and is checked again; this may take several minutes.`;
+      }
+      tryAgainProgress.hidden = !st.tryAgainRunning;
+      if (st.tryAgainRunning) {
+        tryAgainStatus.textContent = st.tryAgainProgress;
+        tryAgainStopBtn.disabled = st.tryAgainStop;
+      }
+      deleteAllConfirm.hidden = !st.confirmDeleteAll || st.tryAgainRunning;
+      if (st.confirmDeleteAll && !st.tryAgainRunning) {
         deleteAllConfirmText.textContent = `Delete ${notWorking.length} not working skill${notWorking.length === 1 ? "" : "s"}${appPart}? This cannot be undone.`;
       }
       notWorkingList.hidden = !st.notWorkingOpen;
@@ -433,7 +484,10 @@ export function mountLearn(doc, slot, ctx = {}) {
       rows.push(notWorkingSection);
     } else {
       st.notWorkingOpen = false;
+      st.confirmTryAgain = false;
       st.confirmDeleteAll = false;
+      tryAgainConfirm.hidden = true;
+      tryAgainProgress.hidden = true;
       deleteAllConfirm.hidden = true;
       notWorkingList.replaceChildren();
     }
@@ -878,10 +932,10 @@ export function mountLearn(doc, slot, ctx = {}) {
     fitPanel();
     toggle.className = `btn btn-small learn-toggle${live ? " btn-primary learn-live" : st.open ? " btn-primary" : ""}`;
     toggle.textContent = live ? "Watching/Learning…" : "Watch/Learn";
-    toggle.disabled = st.busy || st.apiBusy;
+    toggle.disabled = st.busy || st.apiBusy || st.tryAgainRunning;
     const pane = paneNow();
     appLine.textContent = pane ? `App: ${pane.label || pane.pane_id}` : "Open an app on this machine in the canvas first.";
-    startBtn.disabled = st.busy || st.apiBusy || !pane || live;
+    startBtn.disabled = st.busy || st.apiBusy || st.tryAgainRunning || !pane || live;
     // the list can be read in any mode (K15); recording stays Apprentice only
     intro.hidden = !isVisible();
     startBox.hidden = live || !isVisible();
@@ -1517,6 +1571,91 @@ export function mountLearn(doc, slot, ctx = {}) {
     }
   }
 
+  function originOfUrl(u) {
+    try {
+      return u ? new URL(u).origin : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function pickPaneForSkill(s) {
+    const want = originOfUrl(s?.app?.origin);
+    const all = typeof ctx.getPanes === "function" ? ctx.getPanes() : [];
+    if (Array.isArray(all) && want) {
+      const hit = all.find((p) => p?.pane_id && originOfUrl(p.origin || p.url || p.app) === want);
+      if (hit) return hit.pane_id;
+    }
+    const cur = paneNow();
+    if (cur?.pane_id) {
+      const curOrigin = originOfUrl(cur.origin || cur.url || cur.app);
+      if (!curOrigin || !want || curOrigin === want) return cur.pane_id;
+    }
+    return "";
+  }
+
+  async function tryAgainNotWorking() {
+    if (!doFetch || st.tryAgainRunning) return;
+    st.confirmTryAgain = false;
+    st.confirmDeleteAll = false;
+    st.tryAgainRunning = true;
+    st.tryAgainStop = false;
+    st.tryAgainProgress = "";
+    render();
+    await refreshSkills();
+    if (destroyed) return;
+    const { notWorking } = splitSkillsByHealth(st.skills, st.healthBySkill);
+    if (notWorking.length === 0) {
+      st.tryAgainRunning = false;
+      setMsg("No not working skills to try again.", "ok");
+      render();
+      return;
+    }
+    const nowWorking = [];
+    const stillNotWorking = [];
+    for (let i = 0; i < notWorking.length; i++) {
+      if (destroyed || st.tryAgainStop) break;
+      const s = notWorking[i];
+      const label = s.title || s.name || s.id;
+      st.tryAgainProgress = `${i + 1} of ${notWorking.length}: ${label}`;
+      setMsg(st.tryAgainProgress, "");
+      renderList();
+      const paneId = pickPaneForSkill(s);
+      if (!paneId) {
+        stillNotWorking.push({ name: label, reason: `open ${s.app?.name || "the app"} in the canvas first` });
+        continue;
+      }
+      try {
+        const r = await api(doFetch, `${apiBase}/learn/skills/${encodeURIComponent(s.id)}/relearn`, {
+          method: "POST",
+          body: JSON.stringify({ pane_id: paneId }),
+        });
+        if (r?.status === "working") {
+          nowWorking.push(label);
+        } else {
+          stillNotWorking.push({ name: label, reason: r?.reason || "did not pass its check" });
+        }
+      } catch (e) {
+        stillNotWorking.push({ name: label, reason: e?.message || "re-learn failed" });
+      }
+    }
+    if (destroyed) return;
+    const stopped = st.tryAgainStop;
+    st.tryAgainRunning = false;
+    st.tryAgainStop = false;
+    st.tryAgainProgress = "";
+    await refreshSkills();
+    if (destroyed) return;
+    const head = `${stopped ? "Stopped. " : ""}Now working: ${nowWorking.length}, still not working: ${stillNotWorking.length}`;
+    if (stillNotWorking.length > 0) {
+      const reasons = stillNotWorking.map((x) => `${x.name} (still not working: ${x.reason})`).join("; ");
+      setMsg(`${head}: ${reasons}.`, "bad");
+    } else {
+      setMsg(`${head}.`, "ok");
+    }
+    render();
+  }
+
   async function removeAllNotWorking() {
     st.confirmDeleteAll = false;
     await refreshSkills();
@@ -1546,7 +1685,7 @@ export function mountLearn(doc, slot, ctx = {}) {
   }
 
   toggle.addEventListener("click", () => {
-    if (st.busy || st.apiBusy) return;
+    if (st.busy || st.apiBusy || st.tryAgainRunning) return;
     if (st.rec || st.apiRec || st.review) {
       st.open = !st.open;
       if (st.open) ctx.onOpen?.();

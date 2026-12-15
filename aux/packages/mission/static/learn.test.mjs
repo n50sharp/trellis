@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import http from "node:http";
 import path from "node:path";
 import { mountMemory } from "./memory.mjs";
-import { collectButtons, jsonResponse as json, tick as flush } from "./test-kit.mjs";
+import { collectButtons, jsonResponse as json, tick as flush, waitFor } from "./test-kit.mjs";
 
 function fixture({ mode = "advisor", alwaysShow = false, pane = { pane_id: "p1", label: "World map" }, failApiStart = false, failStepStart = false, setInterval, clearInterval } = {}) {
   const doc = new FakeDocument();
@@ -1971,6 +1971,282 @@ test("K15: openList says when nothing is learned", async () => {
     const msg = q(slot, ".learn-msg")?.textContent ?? "";
     assert.match(msg, /Deleted 1 of 2; 1 could not be deleted/);
     assert.match(msg, /broken-one/);
+    handle.destroy();
+  });
+
+  test("K20: Try again button shows only when N>0, click asks for confirm in plain words, cancel runs nothing", async () => {
+    const workingOnly = k18Mount(
+      [makeSkill("w1", "ok"), makeSkill("u1", "untested"), makeSkill("r1", "retired")],
+      [
+        { skill: "w1", state: "working" },
+        { skill: "u1", state: "untested" },
+        { skill: "r1", state: "retired" },
+      ],
+    );
+    await flush();
+    await q(workingOnly.slot, ".learn-panel").openList();
+    assert.equal(workingOnly.slot.querySelector(".learn-try-again-not-working"), null);
+    workingOnly.handle.destroy();
+
+    const doc = new FakeDocument();
+    const slot = doc.createElement("span");
+    doc.body.append(slot);
+    const currentSkills = [
+      makeSkill("w1", "working-one"),
+      makeSkill("u1", "untested-one"),
+      makeSkill("r1", "retired-one"),
+      makeSkill("b1", "broken-one"),
+      makeSkill("n1", "never-one"),
+    ];
+    const currentHealth = [
+      { skill: "w1", state: "working" },
+      { skill: "u1", state: "untested" },
+      { skill: "r1", state: "retired" },
+      { skill: "b1", state: "broken_after_working" },
+      { skill: "n1", state: "never_worked" },
+    ];
+    const relearnCalls = [];
+    const fetch = async (url, init = {}) => {
+      const method = init.method || "GET";
+      if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+      if (url.endsWith("/learn/skills") && method === "GET") return json(200, { skills: currentSkills, ops: [] });
+      if (url.endsWith("/skills/health") && method === "GET") return json(200, { skills: currentHealth });
+      if (url.endsWith("/assist/learn-reviews") && method === "GET") return json(200, { messages: [] });
+      if (url.includes("/learn/api/status") && method === "GET") return json(200, { learning: false, sessions: [] });
+      if (method === "POST" && url.includes("/relearn")) {
+        relearnCalls.push(url);
+        return json(200, { ok: true });
+      }
+      return json(200, {});
+    };
+    const handle = mountLearn(doc, slot, {
+      fetch,
+      alwaysShow: true,
+      missionId: () => "m1",
+      getPane: () => ({ pane_id: "p1", label: "World map" }),
+      pollMs: 0,
+      win: { location: { origin: "http://ui" } },
+    });
+    await flush();
+    await q(slot, ".learn-panel").openList();
+
+    const btn = q(slot, ".learn-try-again-not-working");
+    assert.ok(btn);
+    assert.equal(btn.textContent, "Try again (2)");
+
+    btn.click();
+    const confirmBox = q(slot, ".learn-try-again-confirm");
+    assert.ok(confirmBox);
+    assert.equal(confirmBox.hidden, false);
+    assert.match(confirmBox.textContent, /2/);
+    assert.match(confirmBox.textContent, /from scratch/i);
+    assert.match(confirmBox.textContent, /several minutes/i);
+
+    q(slot, ".learn-try-again-confirm-no").click();
+    assert.equal(q(slot, ".learn-try-again-confirm").hidden, true);
+    assert.equal(relearnCalls.length, 0);
+    handle.destroy();
+  });
+
+  test("K20: confirm re-learns each not-working skill once in sequence and no working skill, shows progress k of N, and reports Now working / still not working with reasons", async () => {
+    const doc = new FakeDocument();
+    const slot = doc.createElement("span");
+    doc.body.append(slot);
+    const currentSkills = [
+      makeSkill("w1", "working-one"),
+      makeSkill("u1", "untested-one"),
+      makeSkill("r1", "retired-one"),
+      makeSkill("b1", "broken-one"),
+      makeSkill("n1", "never-one"),
+    ];
+    let currentHealth = [
+      { skill: "w1", state: "working" },
+      { skill: "u1", state: "untested" },
+      { skill: "r1", state: "retired" },
+      { skill: "b1", state: "broken_after_working" },
+      { skill: "n1", state: "never_worked" },
+    ];
+    const relearnedIds = [];
+    let inFlight = 0;
+    const resolvers = new Map();
+    const fetch = async (url, init = {}) => {
+      const method = init.method || "GET";
+      if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+      if (url.endsWith("/learn/skills") && method === "GET") return json(200, { skills: currentSkills, ops: [] });
+      if (url.endsWith("/skills/health") && method === "GET") return json(200, { skills: currentHealth });
+      if (url.endsWith("/assist/learn-reviews") && method === "GET") return json(200, { messages: [] });
+      if (url.includes("/learn/api/status") && method === "GET") return json(200, { learning: false, sessions: [] });
+      if (method === "POST" && url.includes("/learn/skills/") && url.split("?")[0].endsWith("/relearn")) {
+        const id = decodeURIComponent(url.split("/learn/skills/")[1].split("/")[0]);
+        assert.equal(inFlight, 0, "relearn requests must execute sequentially");
+        inFlight += 1;
+        relearnedIds.push(id);
+        const res = await new Promise((resolve) => {
+          resolvers.set(id, resolve);
+        });
+        inFlight -= 1;
+        return res;
+      }
+      return json(200, {});
+    };
+    const handle = mountLearn(doc, slot, {
+      fetch,
+      alwaysShow: true,
+      missionId: () => "m1",
+      getPane: () => ({ pane_id: "p1", label: "World map" }),
+      pollMs: 0,
+      win: { location: { origin: "http://ui" } },
+    });
+    await flush();
+    await q(slot, ".learn-panel").openList();
+
+    q(slot, ".learn-try-again-not-working").click();
+    q(slot, ".learn-try-again-confirm-yes").click();
+
+    await waitFor(() => relearnedIds.length >= 1, "b1 relearn started", 500);
+    assert.equal(relearnedIds[0], "b1");
+    assert.match(q(slot, ".learn-try-again-status")?.textContent ?? "", /1 of 2:/);
+
+    currentHealth = currentHealth.map((h) => (h.skill === "b1" ? { skill: "b1", state: "working" } : h));
+    resolvers.get("b1")(json(200, { skill: currentSkills.find((s) => s.id === "b1"), status: "working", replaced: true }));
+
+    await waitFor(() => relearnedIds.length >= 2, "n1 relearn started", 500);
+    assert.equal(relearnedIds[1], "n1");
+    assert.match(q(slot, ".learn-try-again-status")?.textContent ?? "", /2 of 2:/);
+
+    resolvers.get("n1")(
+      json(200, {
+        skill: currentSkills.find((s) => s.id === "n1"),
+        status: "still_not_working",
+        replaced: false,
+        reason: "button gone",
+      }),
+    );
+
+    await flush();
+    await waitFor(() => /Now working:/.test(q(slot, ".learn-msg")?.textContent ?? ""), "final summary message", 500);
+    assert.deepEqual(relearnedIds, ["b1", "n1"]);
+    const msg = q(slot, ".learn-msg")?.textContent ?? "";
+    assert.match(msg, /Now working: 1, still not working: 1/);
+    assert.match(msg, /button gone/);
+    assert.match(msg, /never-one/);
+    handle.destroy();
+  });
+
+  test("K20: stop ends the run after the current skill", async () => {
+    const doc = new FakeDocument();
+    const slot = doc.createElement("span");
+    doc.body.append(slot);
+    const currentSkills = [
+      makeSkill("b1", "broken-one"),
+      makeSkill("b2", "broken-two"),
+      makeSkill("n1", "never-one"),
+    ];
+    let currentHealth = [
+      { skill: "b1", state: "broken_after_working" },
+      { skill: "b2", state: "broken_after_working" },
+      { skill: "n1", state: "never_worked" },
+    ];
+    const relearnedIds = [];
+    const resolvers = new Map();
+    const fetch = async (url, init = {}) => {
+      const method = init.method || "GET";
+      if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+      if (url.endsWith("/learn/skills") && method === "GET") return json(200, { skills: currentSkills, ops: [] });
+      if (url.endsWith("/skills/health") && method === "GET") return json(200, { skills: currentHealth });
+      if (url.endsWith("/assist/learn-reviews") && method === "GET") return json(200, { messages: [] });
+      if (url.includes("/learn/api/status") && method === "GET") return json(200, { learning: false, sessions: [] });
+      if (method === "POST" && url.includes("/learn/skills/") && url.split("?")[0].endsWith("/relearn")) {
+        const id = decodeURIComponent(url.split("/learn/skills/")[1].split("/")[0]);
+        relearnedIds.push(id);
+        return await new Promise((resolve) => {
+          resolvers.set(id, resolve);
+        });
+      }
+      return json(200, {});
+    };
+    const handle = mountLearn(doc, slot, {
+      fetch,
+      alwaysShow: true,
+      missionId: () => "m1",
+      getPane: () => ({ pane_id: "p1", label: "World map" }),
+      pollMs: 0,
+      win: { location: { origin: "http://ui" } },
+    });
+    await flush();
+    await q(slot, ".learn-panel").openList();
+
+    q(slot, ".learn-try-again-not-working").click();
+    q(slot, ".learn-try-again-confirm-yes").click();
+
+    await waitFor(() => relearnedIds.length >= 1, "b1 relearn started", 500);
+    q(slot, ".learn-try-again-stop").click();
+
+    currentHealth = currentHealth.map((h) => (h.skill === "b1" ? { skill: "b1", state: "working" } : h));
+    resolvers.get("b1")(json(200, { skill: currentSkills.find((s) => s.id === "b1"), status: "working", replaced: true }));
+    await flush();
+
+    assert.deepEqual(relearnedIds, ["b1"]);
+    const msg = q(slot, ".learn-msg")?.textContent ?? "";
+    assert.match(msg, /Now working: 1, still not working: 0/);
+    handle.destroy();
+  });
+
+  test("K20: Try again skips skill that turned working before confirm and uses getPanes origin match", async () => {
+    const doc = new FakeDocument();
+    const slot = doc.createElement("span");
+    doc.body.append(slot);
+    const currentSkills = [
+      { ...makeSkill("b1", "broken-a"), title: "App A: broken-a", app: { name: "App A", origin: "http://app-a.test" } },
+      { ...makeSkill("b2", "broken-b"), title: "App B: broken-b", app: { name: "App B", origin: "http://app-b.test" } },
+    ];
+    let currentHealth = [
+      { skill: "b1", state: "broken_after_working" },
+      { skill: "b2", state: "broken_after_working" },
+    ];
+    const relearnCalls = [];
+    const fetch = async (url, init = {}) => {
+      const method = init.method || "GET";
+      const body = init.body ? JSON.parse(init.body) : undefined;
+      if (url.endsWith("/mode")) return json(200, { mode: "advisor" });
+      if (url.endsWith("/learn/skills") && method === "GET") return json(200, { skills: currentSkills, ops: [] });
+      if (url.endsWith("/skills/health") && method === "GET") return json(200, { skills: currentHealth });
+      if (url.endsWith("/assist/learn-reviews") && method === "GET") return json(200, { messages: [] });
+      if (url.includes("/learn/api/status") && method === "GET") return json(200, { learning: false, sessions: [] });
+      if (method === "POST" && url.includes("/learn/skills/") && url.split("?")[0].endsWith("/relearn")) {
+        const id = decodeURIComponent(url.split("/learn/skills/")[1].split("/")[0]);
+        relearnCalls.push({ id, body });
+        currentHealth = currentHealth.map((h) => (h.skill === id ? { skill: id, state: "working" } : h));
+        return json(200, { skill: currentSkills.find((s) => s.id === id), status: "working", replaced: true });
+      }
+      return json(200, {});
+    };
+    const handle = mountLearn(doc, slot, {
+      fetch,
+      alwaysShow: true,
+      missionId: () => "m1",
+      getPanes: () => [
+        { pane_id: "p-a", origin: "http://app-a.test" },
+        { pane_id: "p-b", origin: "http://app-b.test" },
+      ],
+      getPane: () => ({ pane_id: "p-a", origin: "http://app-a.test", label: "App A" }),
+      pollMs: 0,
+      win: { location: { origin: "http://ui" } },
+    });
+    await flush();
+    await q(slot, ".learn-panel").openList();
+
+    q(slot, ".learn-try-again-not-working").click();
+    currentHealth = [
+      { skill: "b1", state: "working" },
+      { skill: "b2", state: "broken_after_working" },
+    ];
+    q(slot, ".learn-try-again-confirm-yes").click();
+
+    await waitFor(() => /Now working:/.test(q(slot, ".learn-msg")?.textContent ?? ""), "final summary message", 500);
+    assert.equal(relearnCalls.length, 1);
+    assert.equal(relearnCalls[0].id, "b2");
+    assert.equal(relearnCalls[0].body.pane_id, "p-b");
     handle.destroy();
   });
 }

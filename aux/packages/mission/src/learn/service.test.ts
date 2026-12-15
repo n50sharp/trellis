@@ -2,6 +2,7 @@
 // keeping the old skill on loss/tie/error/unsafe/closed-pane and promoting the new one when clearly better.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,17 +11,19 @@ import { applySkillEvent } from "../../../memory/src/skill_runs.ts";
 import {
   buildSkillText,
   deriveGoal,
+  handleLearnHttp,
   LearnService,
   neverTried,
   parseSkillText,
   skillId,
+  type ApiLearnService,
   type LearnedSkillData,
   type LearnStep,
   type ObjectiveGoal,
   type RecInputEvent,
   type SkillTest,
 } from "./index.ts";
-import { FixturePane, LAYOUT_A, MemStore, type El } from "./fixture.test-util.ts";
+import { FixturePane, LAYOUT_A, LAYOUT_B, MemStore, type El } from "./fixture.test-util.ts";
 import { skillRunsReader, type SkillRunCheck } from "./skill_duel.ts";
 import type { ExecAction, ExecResult, PaneView, ReplayAs } from "./types.ts";
 
@@ -523,4 +526,130 @@ test("K1 near-copy not_working: replaces via updateObjective without a duel", as
   assert.equal(updated.data.test, undefined);
   assert.ok(store.extra.has(`${id}/references/steps-v1.json`));
   assert.ok(audits.some((a) => a.what === "learn_updated" && a.detail["skill"] === id));
+});
+
+test("K20: LearnService.relearn resets pane to saved start_url before relearning and verifying, replaces not-working skill on pass, keeps old on fail", async () => {
+  const { pane, store, svc } = setupService();
+
+  const s1 = await recordClicks(svc, pane, [CLOUD_POS.layers, CLOUD_POS.cloud], "Explore 1");
+  const c1 = await svc.cut(s1, "Show the cloud layer", CLOUD_OBJ);
+  await svc.stop(s1, false);
+  const id = c1.skill.id;
+  await svc.markTest(id, { status: "not_working", reason: "old layout" });
+
+  pane.url = `${ORIGIN}/other`;
+  pane.elements = LAYOUT_B;
+  pane.cloud = false;
+  pane.menuOpen = false;
+  pane.navigated = [];
+
+  const res = await (svc as unknown as { relearn: (id: string, paneId: string) => Promise<{ status: string; replaced: boolean; reason?: string }> }).relearn(id, "p1");
+  assert.ok(pane.navigated.length >= 2);
+  assert.ok(pane.navigated.every((u) => u === `${ORIGIN}/world`));
+  assert.equal(res.status, "working");
+  assert.equal(res.replaced, true);
+  const updated = await svc.get(id);
+  assert.equal(updated.data.steps_version, 2);
+  assert.equal(updated.data.test?.status, "working");
+  assert.ok(store.extra.has(`${id}/references/steps-v1.json`));
+
+  pane.elements = DUEL_LAYOUT;
+  pane.url = `${ORIGIN}/world`;
+  pane.cloud = false;
+  pane.traffic = false;
+  pane.menuOpen = false;
+
+  const s2 = await recordClicks(svc, pane, [CLOUD_POS.trafficMode], "Explore 2");
+  const c2 = await svc.cut(s2, "Show the traffic mode", TRAFFIC_OBJ);
+  await svc.stop(s2, false);
+  const id2 = c2.skill.id;
+  await svc.markTest(id2, { status: "not_working", reason: "traffic broken" });
+  const oldText = store.files.get(id2)!;
+
+  pane.elements = DUEL_LAYOUT.filter((e) => e.name !== "Traffic mode");
+  pane.traffic = false;
+  pane.cloud = false;
+  pane.menuOpen = false;
+  pane.url = `${ORIGIN}/other`;
+  pane.navigated = [];
+
+  const failRes = await (svc as unknown as { relearn: (id: string, paneId: string) => Promise<{ status: string; replaced: boolean; reason?: string }> }).relearn(id2, "p1");
+  assert.equal(pane.navigated[0], `${ORIGIN}/world`);
+  assert.equal(failRes.status, "still_not_working");
+  assert.equal(failRes.replaced, false);
+  assert.equal(typeof failRes.reason, "string");
+  assert.ok((failRes.reason ?? "").length > 0);
+  assert.equal(store.files.get(id2), oldText);
+  assert.equal((await svc.get(id2)).data.steps_version, undefined);
+  assert.equal(store.extra.has(`${id2}/references/steps-v1.json`), false);
+});
+
+test("K20: relearn keeps an existing working skill untouched when candidate is worse or fails (K1 rule)", async () => {
+  const { pane, store, svc } = setupService();
+  const { id, beforeText } = await seedWorkingCloudSkill(svc, pane, store);
+
+  // 1) Candidate with Extra step + Layers + Cloud layer is kept untouched by K1 duel
+  pane.elements = [
+    { ref: "e7", role: "button", name: "Extra step", box: { x: 520, y: 20, w: 100, h: 30 } },
+    { ref: "e1", role: "button", name: "Layers", box: { x: 20, y: 20, w: 80, h: 30 } },
+    { ref: "e4", role: "option", name: "Cloud layer", box: { x: 20, y: 60, w: 120, h: 24 }, inMenu: true },
+  ];
+  pane.cloud = false;
+  pane.menuOpen = false;
+  const worseRes = await svc.relearn(id, "p1");
+  assert.equal(worseRes.status, "working");
+  assert.equal(worseRes.replaced, false);
+  assert.equal(worseRes.kept, true);
+  assert.equal(store.files.get(id), beforeText);
+
+  // 2) Broken pane (Cloud layer missing so Cloud layer on never appears) keeps working skill untouched
+  pane.elements = pane.elements.filter((e) => e.name !== "Cloud layer");
+  pane.cloud = false;
+  pane.menuOpen = false;
+  const failRes = await svc.relearn(id, "p1");
+  assert.equal(failRes.status, "working");
+  assert.equal(failRes.replaced, false);
+  assert.equal(failRes.kept, true);
+  assert.equal(store.files.get(id), beforeText);
+});
+
+test("K20: POST /mission/api/learn/skills/<id>/relearn calls LearnService.relearn and holds api capture", async () => {
+  const { pane, svc } = setupService();
+  const s1 = await recordClicks(svc, pane, [CLOUD_POS.layers, CLOUD_POS.cloud], "Explore 1");
+  const c1 = await svc.cut(s1, "Show the cloud layer", CLOUD_OBJ);
+  await svc.stop(s1, false);
+  const id = c1.skill.id;
+  await svc.markTest(id, { status: "not_working", reason: "old layout" });
+
+  pane.elements = LAYOUT_B;
+  pane.cloud = false;
+  pane.menuOpen = false;
+
+  const held: string[] = [];
+  const api = {
+    hold: (paneId: string) => {
+      held.push(paneId);
+      return () => {
+        held.push("release:" + paneId);
+      };
+    },
+  } as unknown as ApiLearnService;
+
+  const server = http.createServer((req, res) => void handleLearnHttp(svc, req, res, api).then((h) => h || (res.writeHead(404), res.end())));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const port = (server.address() as { port: number }).port;
+    const res = await fetch(`http://127.0.0.1:${port}/mission/api/learn/skills/${encodeURIComponent(id)}/relearn`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pane_id: "p1" }),
+    });
+    const body = (await res.json()) as { status: string; replaced: boolean };
+    assert.equal(res.status, 200);
+    assert.equal(body.status, "working");
+    assert.equal(body.replaced, true);
+    assert.deepEqual(held, ["p1", "release:p1"]);
+  } finally {
+    server.close();
+  }
 });

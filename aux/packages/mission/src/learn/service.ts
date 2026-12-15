@@ -11,13 +11,12 @@ import { looksLikeAddress } from "./app_name.ts";
 import { panelLines, readoutLines } from "../runner/positions.ts";
 import { mergeDirectWays } from "./direct.ts";
 import { Recorder, type RecInputEvent } from "./recorder.ts";
-import type { ExploreView } from "./explore.ts";
-import { isPopupDismiss } from "./appwide.ts";
 import { replaySkill } from "./replay.ts";
 import { deriveGoal, goalStepIndex } from "./goal.ts";
 import { applySkillBlanks, plannerSkillCard, unblankName, withObjectiveInputs } from "./params.ts";
 import type { ToolApproval, ToolClient } from "./tool_way.ts";
-import { pageReady, sameObjective } from "./objective.ts";
+import { sameObjective } from "./objective.ts";
+import { learnCandidateFromScratch, loadStartPage } from "./relearn.ts";
 import { REPAIR_MAX_ACTS, REPAIR_WINDOW_MS, confirmsGoal, keptStepsPath, keptStepsText, repairedSteps, repairedWords } from "./repair.ts";
 import { aliasPatches, buildSkillText, cleanName, legacyBlankPatches, parseSkillText, refilePatches, renamePatches, repairedText, skillId, stepWords, testPatches, titleOf } from "./skillfile.ts";
 import { outcomeOfReplay, testWords, unsafeReason } from "./skilltest.ts";
@@ -129,6 +128,16 @@ export interface LearnServiceDeps {
    * Combined with the runs recorded through this service instance.
    */
   runs?: (skill: string) => readonly SkillRunCheck[] | Promise<readonly SkillRunCheck[]>;
+}
+
+/** Outcome of re-learning one skill from scratch on a pane (K20). */
+export interface RelearnResult {
+  skill: LearnedSkillInfo;
+  status: "working" | "still_not_working";
+  replaced: boolean;
+  kept?: boolean;
+  reason?: string;
+  test?: SkillTest;
 }
 
 /** What the learn service needs of skill sharing when it merges a copy away. */
@@ -311,40 +320,75 @@ export class LearnService {
     return this.status(id);
   }
 
+  private buildRecordedSkill(o: {
+    rec: Recorder;
+    cutAt: number;
+    startUrl: string;
+    app: LearnedApp;
+    stepsIn: LearnStep[];
+    nameRaw: unknown;
+    objective?: ObjectiveGoal;
+  }): LearnedSkillData {
+    // A skill never starts with a click that only opened a popover or menu its next step did not use
+    const { steps, lead } = dropIdleOpeners(o.stepsIn);
+    const name = cleanName(o.nameRaw);
+    const derived = deriveGoal(name, steps);
+    // An exploring objective keeps its plain words and (unless the goal is a switch end state) its done-check
+    const goal: LearnGoal = o.objective ? { ...derived, objective: o.objective.objective, ...(o.objective.check && !derived.end ? { check: o.objective.check } : {}) } : derived;
+    // The direct way (1 to 3 address parameters) of the control step(s) in this skill, when the recording saw them work
+    const gi = goalStepIndex(steps);
+    const cutDirects: DirectWay[] = [];
+    for (let idx = 0; idx < steps.length; idx++) {
+      const d = o.rec.direct.get(o.cutAt + lead + idx);
+      if (d) cutDirects.push(d);
+    }
+    const direct =
+      (goal.end || (goal.check && goal.check.kind !== "data")) && cutDirects.length > 0
+        ? mergeDirectWays(cutDirects) ?? (gi >= 0 ? o.rec.direct.get(o.cutAt + lead + gi) : undefined)
+        : undefined;
+    if (this.deps.vocab) {
+      const entries: AddressVocabEntry[] = [];
+      for (let idx = 0; idx < steps.length; idx++) {
+        const es = o.rec.vocab.get(o.cutAt + lead + idx);
+        if (es) entries.push(...es);
+      }
+      if (entries.length > 0) this.deps.vocab.merge(o.app.origin, o.app.name, entries);
+    }
+    // Extract inputs (blanks) from typed values and address values; update the skill title with [blank]
+    return withObjectiveInputs(
+      applySkillBlanks({
+        v: 1,
+        app: o.app,
+        name,
+        start_url: o.objective?.start ?? o.startUrl,
+        steps,
+        goal,
+        ...(direct ? { direct } : {}),
+        ...(o.objective?.tool ? { tool: o.objective.tool } : {}),
+      }),
+      o.objective?.inputs,
+    );
+  }
+
   /** Saves one skill from the steps recorded and not yet taken, keeps the recording running for the next. */
   private async saveSteps(l: Live, stepsIn: LearnStep[], nameRaw: unknown, objective?: ObjectiveGoal): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated?: boolean; kept?: boolean; summary?: string }> {
-    // A skill never starts with a click that only opened a popover or menu its next step did not use
-    const { steps, lead } = dropIdleOpeners(stepsIn);
-    const name = cleanName(nameRaw);
     // A title that arrived after the watch began names the app now, so the skill is filed under it
     if (l.autoName) {
       const now = this.deps.panes.app(l.info.pane_id);
       if (now && now.name && originOf(now.origin) === l.info.app.origin) l.info.app = { ...l.info.app, name: now.name };
     }
-    const derived = deriveGoal(name, steps);
-    // An exploring objective keeps its plain words and (unless the goal is a switch end state) its done-check
-    const goal: LearnGoal = objective ? { ...derived, objective: objective.objective, ...(objective.check && !derived.end ? { check: objective.check } : {}) } : derived;
-    // The direct way (1 to 3 address parameters) of the control step(s) in this skill, when the recording saw them work
-    const gi = goalStepIndex(steps);
-    const cutDirects: DirectWay[] = [];
-    for (let idx = 0; idx < steps.length; idx++) {
-      const d = l.rec.direct.get(l.cutAt + lead + idx);
-      if (d) cutDirects.push(d);
-    }
-    const direct =
-      (goal.end || (goal.check && goal.check.kind !== "data")) && cutDirects.length > 0
-        ? mergeDirectWays(cutDirects) ?? (gi >= 0 ? l.rec.direct.get(l.cutAt + lead + gi) : undefined)
-        : undefined;
-    if (this.deps.vocab) {
-      const entries: AddressVocabEntry[] = [];
-      for (let idx = 0; idx < steps.length; idx++) {
-        const es = l.rec.vocab.get(l.cutAt + lead + idx);
-        if (es) entries.push(...es);
-      }
-      if (entries.length > 0) this.deps.vocab.merge(l.info.app.origin, l.info.app.name, entries);
-    }
-    // Extract inputs (blanks) from typed values and address values; update the skill title with [blank]
-    const data = withObjectiveInputs(applySkillBlanks({ v: 1, app: l.info.app, name, start_url: objective?.start ?? l.cutUrl ?? l.rec.startUrl, steps, goal, ...(direct ? { direct } : {}), ...(objective?.tool ? { tool: objective.tool } : {}) }), objective?.inputs);
+    const data = this.buildRecordedSkill({
+      rec: l.rec,
+      cutAt: l.cutAt,
+      startUrl: l.cutUrl ?? l.rec.startUrl,
+      app: l.info.app,
+      stepsIn,
+      nameRaw,
+      ...(objective ? { objective } : {}),
+    });
+    const steps = data.steps;
+    const goal = data.goal!;
+    const name = data.name;
     const everything = await this.all();
     // The same objective in the same app is updated, never saved twice
     if (objective) {
@@ -442,6 +486,7 @@ export class LearnService {
     startUrl: string,
     paneId?: string,
     sessionId?: string,
+    verifiedTest?: SkillTest,
   ): Promise<{ skill: LearnedSkillInfo; data: LearnedSkillData; updated: boolean; kept?: boolean; summary?: string }> {
     const write = this.deps.store.writeFile;
     if (!write) throw new LearnError("E_CONFLICT", `"${dup.info.title}" already has this objective, and the old steps cannot be kept, so I left it as it is`);
@@ -478,25 +523,150 @@ export class LearnService {
       }
     }
 
-    const next: LearnedSkillData = duelTest ? { ...nextBase, test: duelTest } : nextBase;
+    const testToSave = duelTest ?? verifiedTest;
+    const next: LearnedSkillData = testToSave ? { ...nextBase, test: testToSave } : nextBase;
     await write.call(this.deps.store, dup.info.id, keptStepsPath(version), keptStepsText(was));
     const stored = (await this.deps.store.list()).find((x) => x.id === dup.info.id);
     if (!stored) throw new LearnError("E_NOT_FOUND", "the skill is gone");
     const newText = repairedText(stored.text, was, next);
     await this.deps.store.patch(dup.info.id, stored.text, newText);
     this.texts.set(dup.info.id, newText);
+    if (verifiedTest && !duelTest) {
+      try {
+        this.noteHistory(recordRun({ test: verifiedTest }, this.runCtx({ info: dup.info, data: next }, "test", undefined, this.now().getTime())));
+      } catch {
+        // a run record never breaks an update
+      }
+    }
     this.deps.audit?.("learn_updated", { skill: dup.info.id, version: version + 1, steps: next.steps.length });
     this.deps.onSaved?.(dup.info.id);
     return {
       skill: {
         ...dup.info,
         steps: next.steps.length,
-        ...(duelTest ? { test: duelTest, test_words: testWords(duelTest) } : {}),
+        ...(testToSave ? { test: testToSave, test_words: testWords(testToSave) } : {}),
         ...(next.inputs?.length ? { inputs: next.inputs } : {}),
       },
       data: next,
       updated: true,
     };
+  }
+
+  /**
+   * K20: Re-learn a saved skill from scratch on `paneId`, resetting to its saved start URL before relearning and before verifying.
+   * K1's overwrite rule stays: a working skill is never replaced by a worse result; a not-working skill is replaced only when
+   * the new result passes its own check (`verify`), otherwise the old skill stays unchanged.
+   */
+  async relearn(id: string, paneId: string, o: { limitMs?: number; signal?: AbortSignal } = {}): Promise<RelearnResult> {
+    const cur = await this.get(id);
+    if (!paneId) throw new LearnError("E_BAD_REQUEST", "pane_id is required");
+    const app = this.deps.panes.app(paneId);
+    if (!app) throw new LearnError("E_NOT_FOUND", "that pane is not open here");
+    if (cur.info.app.origin !== originOf(app.origin)) {
+      throw new LearnError("E_BAD_REQUEST", `"${cur.info.title}" belongs to ${cur.info.app.origin}; this pane shows ${originOf(app.origin)}`);
+    }
+    if (this.recordingOn(paneId)) throw new LearnError("E_CONFLICT", "already watching or learning in this pane");
+    if (!this.deps.store.writeFile) throw new LearnError("E_CONFLICT", `"${cur.info.title}" cannot keep its old steps, so I left it as it is`);
+
+    const wasWorking = cur.data.test?.status === "working";
+    const unsafe = unsafeReason(cur.data);
+    if (unsafe) {
+      return { skill: cur.info, status: wasWorking ? "working" : "still_not_working", replaced: false, ...(wasWorking ? { kept: true } : {}), reason: `may change data (${unsafe})` };
+    }
+
+    const startUrl = cur.data.start_url || cur.info.app.origin;
+    const loadDeps = {
+      now: () => this.now(),
+      ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
+      ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+    };
+    try {
+      await loadStartPage(this.deps.panes, paneId, startUrl, loadDeps, {
+        skill: cur.info.id,
+        title: cur.info.title,
+        step: -1,
+        steps: cur.data.steps.length,
+      });
+    } catch (e) {
+      return {
+        skill: cur.info,
+        status: wasWorking ? "working" : "still_not_working",
+        replaced: false,
+        ...(wasWorking ? { kept: true } : {}),
+        reason: (e as Error).message,
+      };
+    }
+
+    const candidate = await learnCandidateFromScratch(
+      cur,
+      paneId,
+      startUrl,
+      {
+        panes: this.deps.panes,
+        now: () => this.now(),
+        ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
+        ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+        buildCandidate: (input) => this.buildRecordedSkill({ ...input, app: cur.info.app }),
+      },
+      o,
+    );
+
+    if (!candidate && cur.data.tool && !o.signal?.aborted) {
+      const t = await this.verify(cur.info.id, paneId, { data: { ...cur.data, start_url: startUrl }, ...(o.signal ? { signal: o.signal } : {}) });
+      if (t.status === "working") {
+        await this.markTest(cur.info.id, t, { via: "test" });
+        const latest = await this.get(cur.info.id);
+        return { skill: latest.info, status: "working", replaced: false, test: t };
+      }
+      return { skill: cur.info, status: wasWorking ? "working" : "still_not_working", replaced: false, ...(wasWorking ? { kept: true } : {}), reason: t.reason ?? "the skill did not pass its check", test: t };
+    }
+
+    if (!candidate) {
+      return {
+        skill: cur.info,
+        status: wasWorking ? "working" : "still_not_working",
+        replaced: false,
+        ...(wasWorking ? { kept: true } : {}),
+        reason: "could not find a working way for this skill on the page",
+      };
+    }
+
+    if (wasWorking) {
+      const dbRuns = this.deps.runs ? await this.deps.runs(cur.info.id) : [];
+      const memRuns = this.runHistory.get(cur.info.id) ?? [];
+      if (!isCleanSkill(cur.data, [...dbRuns, ...memRuns], this.texts.get(cur.info.id))) {
+        if (candidate.steps.some((x) => x.kind === "navigate")) {
+          await loadStartPage(this.deps.panes, paneId, startUrl, loadDeps).catch(() => undefined);
+        }
+        const check = await this.verify(cur.info.id, paneId, { data: candidate, ...(o.signal ? { signal: o.signal } : {}) });
+        if (check.status !== "working") {
+          return { skill: cur.info, status: "working", replaced: false, kept: true, reason: check.reason ?? "new path did not pass its check", test: check };
+        }
+      }
+      const res = await this.updateObjective(cur, candidate, startUrl, paneId);
+      if (res.kept) {
+        return { skill: cur.info, status: "working", replaced: false, kept: true, ...(res.summary ? { reason: res.summary } : {}) };
+      }
+      const finalTest = res.skill.test ?? (await this.verify(cur.info.id, paneId, { ...(o.signal ? { signal: o.signal } : {}) }));
+      return { skill: (await this.get(cur.info.id)).info, status: "working", replaced: true, test: finalTest };
+    }
+
+    if (candidate.steps.some((x) => x.kind === "navigate")) {
+      await loadStartPage(this.deps.panes, paneId, startUrl, loadDeps).catch(() => undefined);
+    }
+    const testRes = await this.verify(cur.info.id, paneId, { data: candidate, ...(o.signal ? { signal: o.signal } : {}) });
+    if (testRes.status !== "working") {
+      return {
+        skill: cur.info,
+        status: "still_not_working",
+        replaced: false,
+        reason: testRes.reason || "the new skill did not pass its check",
+        test: testRes,
+      };
+    }
+
+    const updated = await this.updateObjective(cur, candidate, startUrl, paneId, undefined, testRes);
+    return { skill: updated.skill, status: "working", replaced: true, test: testRes };
   }
 
   /** Stop and save as a skill tied to the app's origin (or discard). `name` names the last skill; steps earlier cuts took are not saved twice. */
@@ -1143,18 +1313,17 @@ export class LearnService {
       try {
         // fresh start: the skill's own start address, even when the pane is on it already (a panel may be open, a switch already flipped)
         if (s.data.start_url && !o.stay && !s.data.steps.some((x) => x.kind === "navigate")) {
-          const r = await port.exec(paneId, { kind: "navigate", url: s.data.start_url }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
-          if (!r.ok) throw new Error(`could not open the start page: ${r.error}`);
-          await nap(this.deps.settleMs ?? 250);
-          // And the page is ready before the first step: an app still starting shows its buttons but does not act on a click yet
-          const look = async () => (await port.view(paneId, { refs: true })) as unknown as ExploreView;
-          const ready = pageReady({ surface: { look, act: async () => ({ ok: true }), save: async () => "" }, now: () => this.now().getTime(), ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}), ...(this.deps.settleMs === 0 ? { readyGapMs: 0 } : {}) });
-          const shown = await ready().catch(() => undefined);
-          // a fresh copy of the app may show its first-visit card over everything: Escape puts it away, as it had been while exploring
-          if (shown?.refs.some((x) => isPopupDismiss(x.name))) {
-            await port.exec(paneId, { kind: "key", key: "Escape" }, "agent", { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length });
-            await ready().catch(() => undefined);
-          }
+          await loadStartPage(
+            port,
+            paneId,
+            s.data.start_url,
+            {
+              now: () => this.now(),
+              ...(this.deps.settleMs !== undefined ? { settleMs: this.deps.settleMs } : {}),
+              ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+            },
+            { skill: s.info.id, title: s.info.title, step: -1, steps: s.data.steps.length },
+          );
         }
         const res = await replaySkill(port, paneId, { id: s.info.id, title: s.info.title, data: s.data }, {
           as: "agent",

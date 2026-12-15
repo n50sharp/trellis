@@ -828,6 +828,15 @@ export function mountOperate(rootOrDoc, opts = {}) {
         // The pane's source goes with it (as minion-operate.mjs does), so an attached browser tab uses the add-on's Watch/Learn routes
         return { pane_id: key.split("\0")[1] || key, label: pane ? pane.title || pane.app || pane.pane_id : "", ...(pane?.source ? { source: pane.source } : {}), frame: panes.el.frame };
       },
+      getPanes: () =>
+        [...state.panes, ...state.ownerPanes, ...state.agentPanes]
+          .filter((p) => p?.pane_id)
+          .map((p) => ({
+            pane_id: p.pane_id,
+            origin: p.url || p.app || "",
+            label: p.title || p.app || p.pane_id,
+            ...(p.source ? { source: p.source } : {}),
+          })),
     });
   }
 
