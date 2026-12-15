@@ -174,6 +174,24 @@ function sanitizeFusedMessage(msg: AssistantMessage): AssistantMessage {
   return { ...msg, content: kept, stopReason: msg.stopReason === "length" ? "length" : keptToolCall ? "toolUse" : msg.stopReason };
 }
 
+/**
+ * K39: the reply the guard cut, up to its first tool call, or undefined when that call is not complete yet (its
+ * `toolcall_end` was not seen and its argument text does not parse), so nothing half-written is ever run. Only the first call
+ * is kept; the text before the separator comes from sanitizeFusedMessage.
+ */
+function keepUpToFirstCall(partial: AssistantMessage, ended: ReadonlySet<number>, argText: ReadonlyMap<number, string>): AssistantMessage | undefined {
+  const at = partial.content.findIndex((b) => b.type === "toolCall");
+  if (at === -1) return undefined;
+  if (!ended.has(at)) {
+    try {
+      if (typeof JSON.parse(argText.get(at) ?? "") !== "object") return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return sanitizeFusedMessage({ ...partial, content: partial.content.slice(0, at + 1).map((b) => ({ ...b })), stopReason: "toolUse" });
+}
+
 function errorAssistant(m: CatalogModel, stopReason: "error" | "aborted", errorMessage: string): AssistantMessage {
   return { role: "assistant", content: [], api: m.api, provider: m.provider, model: m.id, usage: ZERO_USAGE(), stopReason, errorMessage, timestamp: Date.now() };
 }
@@ -221,11 +239,18 @@ export function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, co
     let allText = "";
     let afterToolText = "";
     let abortedByGuard: string | undefined;
+    let keptReply: AssistantMessage | undefined;
+    const endedCalls = new Set<number>();
+    const callArgText = new Map<number, string>();
     try {
       for await (const ev of inner) {
         if (ev.type === "toolcall_start") {
           toolCallsSeen++;
           afterToolText = "";
+        } else if (ev.type === "toolcall_delta") {
+          callArgText.set(ev.contentIndex, (callArgText.get(ev.contentIndex) ?? "") + ev.delta);
+        } else if (ev.type === "toolcall_end") {
+          endedCalls.add(ev.contentIndex);
         } else if (ev.type === "text_start" && toolCallsSeen > 0) {
           afterToolText = "";
         } else if (ev.type === "text_delta" && ev.delta.length > 0) {
@@ -235,6 +260,7 @@ export function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, co
             const reason = detectStreamRunaway(afterToolText, allText);
             if (reason) {
               abortedByGuard = reason;
+              keptReply = keepUpToFirstCall(ev.partial, endedCalls, callArgText);
               innerAbort.abort();
               break;
             }
@@ -253,11 +279,13 @@ export function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, co
       }
       if (abortedByGuard && !callerSignal?.aborted) {
         try {
-          await rt.appendLedger?.("guard_notice", { kind: "loop", detail: abortedByGuard }, turn?.sessionId ?? entry.sessionId, turn?.turnId ?? null);
+          const detail = keptReply ? `${abortedByGuard}; reply kept up to its first tool call` : abortedByGuard;
+          await rt.appendLedger?.("guard_notice", { kind: "loop", detail }, turn?.sessionId ?? entry.sessionId, turn?.turnId ?? null);
         } catch {
-          // best-effort ledger note; the retry proceeds
+          // best-effort ledger note; the turn proceeds
         }
-        outer.push({ type: "error", reason: "error", error: errorAssistant(m, "error", `stream was interrupted: ${abortedByGuard}`) });
+        if (keptReply) outer.push({ type: "done", reason: "toolUse", message: keptReply });
+        else outer.push({ type: "error", reason: "error", error: errorAssistant(m, "error", `stream was interrupted: ${abortedByGuard}`) });
         outer.end();
         return;
       }

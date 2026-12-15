@@ -322,6 +322,10 @@ function assistantText(ev: StoredLedgerEvent): string {
 function openAiDeltaStream(opts: {
   preText: string;
   toolCall?: { id: string; name: string; arguments: Record<string, unknown> };
+  /** K39: more complete calls after `toolCall`, before the runaway text. */
+  moreCalls?: Array<{ id: string; name: string; arguments: Record<string, unknown> }>;
+  /** K39: send only the first half of the first call's arguments (a call still being written when the guard fires). */
+  cutArguments?: boolean;
   postDeltas: Array<Record<string, unknown>>;
   holdOpenMs?: number;
 }): ProxySseScript {
@@ -337,10 +341,11 @@ function openAiDeltaStream(opts: {
     await sleep(5);
     if (!alive()) return;
 
-    if (opts.toolCall) {
-      const argsJson = JSON.stringify(opts.toolCall.arguments);
-      chunk({ tool_calls: [{ index: 0, id: opts.toolCall.id, type: "function", function: { name: opts.toolCall.name, arguments: "" } }] });
-      chunk({ tool_calls: [{ index: 0, function: { arguments: argsJson } }] });
+    const calls = opts.toolCall ? [opts.toolCall, ...(opts.moreCalls ?? [])] : [];
+    for (const [index, call] of calls.entries()) {
+      const argsJson = JSON.stringify(call.arguments);
+      chunk({ tool_calls: [{ index, id: call.id, type: "function", function: { name: call.name, arguments: "" } }] });
+      chunk({ tool_calls: [{ index, function: { arguments: opts.cutArguments ? argsJson.slice(0, Math.ceil(argsJson.length / 2)) : argsJson } }] });
       await sleep(5);
       if (!alive()) return;
     }
@@ -364,7 +369,7 @@ function openAiDeltaStream(opts: {
   };
 }
 
-test("K37 (a) (i): deepseek cryptocurrency chunk after tool call aborts Stream 1 early, logs loop guard_notice, and retries cleanly", async () => {
+test("K37 (a) (i) + K39: deepseek cryptocurrency chunk after a complete tool call cuts Stream 1 early, logs loop guard_notice, and keeps the first call", async () => {
   const h = await createRuntimeHarness();
   h.proxy.enqueueSse(
     openAiDeltaStream({
@@ -384,12 +389,17 @@ test("K37 (a) (i): deepseek cryptocurrency chunk after tool call aborts Stream 1
   assert.equal(res.stop_reason, "end");
   assert.equal(h.proxy.requests.length, 2);
   assert.equal(h.proxy.requests[0]?.closedEarly, true);
-  assert.equal(h.ledgerEvents("tool_call").length, 0);
-  assert.equal(h.ledgerEvents("tool_result").length, 0);
+  assert.equal(h.ledgerEvents("tool_call").length, 1);
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
 
   const msgs = h.ledgerEvents("assistant_msg");
-  assert.equal(msgs.length, 1);
-  assert.equal(assistantText(msgs[0]!), "Bangkok search panel opened.");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), "I'll search for Bangkok in the OSIRIS Search places box. Let me open the Search panel.");
+  assert.deepEqual(
+    assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").map((b) => b.id),
+    ["call_1"],
+  );
+  assert.equal(assistantText(msgs[1]!), "Bangkok search panel opened.");
 
   const guards = h.ledgerEvents("guard_notice");
   assert.equal(guards.length, 1);
@@ -403,11 +413,19 @@ for (const variant of [
   {
     name: "nope",
     postDeltas: [{ content: "\n\n\nnope\nThe Search panel is open. I'll type Bangkok.\n\n" }],
+    keptText: "Opening Search panel to check the file.",
     retryText: "Clean reply after nope.",
+  },
+  {
+    name: "turns",
+    postDeltas: [{ content: "\n\n\nturns\nThe Search panel is open. I'll type Bangkok.\n\n" }],
+    keptText: "Opening Search panel to check the file.",
+    retryText: "Clean reply after turns.",
   },
   {
     name: "tool_result",
     postDeltas: [{ content: '\n\n\ntool_result\n{"content":"alpha"}\n\n' }],
+    keptText: "Opening Search panel to check the file.",
     retryText: "Clean reply after tool_result.",
   },
   {
@@ -416,6 +434,7 @@ for (const variant of [
       { reasoning_content: "Checking the dropdown after opening Search." },
       { content: "\n\n\ncryptocurrencyThe dropdown shows Bangkok." },
     ],
+    keptText: "Opening Search panel to check the file.",
     retryText: "Clean reply after thinking-then-content.",
   },
   {
@@ -425,10 +444,11 @@ for (const variant of [
       { content: "\n\nThe Search panel is open." },
       { content: "\n\nThe Search panel is open." },
     ],
+    keptText: "Opening Search panel to check the file.\n\nThe Search panel is open.",
     retryText: "Clean reply after repeat.",
   },
 ]) {
-  test(`K37 (a) (ii): deepseek ${variant.name} aborts Stream 1 early, logs 1 guard_notice, and retries cleanly`, async () => {
+  test(`K37 (a) (ii) + K39: deepseek ${variant.name} cuts Stream 1 early, logs 1 guard_notice, and keeps the first call`, async () => {
     const h = await createRuntimeHarness();
     h.proxy.enqueueSse(
       openAiDeltaStream({
@@ -450,16 +470,18 @@ for (const variant of [
     assert.equal(res.stop_reason, "end");
     assert.equal(h.proxy.requests.length, 2);
     assert.equal(h.proxy.requests[0]?.closedEarly, true);
-    assert.equal(h.ledgerEvents("tool_call").length, 0);
-    assert.equal(h.ledgerEvents("tool_result").length, 0);
+    assert.equal(h.ledgerEvents("tool_call").length, 1);
+    assert.equal(h.ledgerEvents("tool_result").length, 1);
 
     const guards = h.ledgerEvents("guard_notice");
     assert.equal(guards.length, 1);
     assert.equal((guards[0]!.payload as { kind?: unknown }).kind, "loop");
 
     const msgs = h.ledgerEvents("assistant_msg");
-    assert.equal(msgs.length, 1);
-    assert.equal(assistantText(msgs[0]!), variant.retryText);
+    assert.equal(msgs.length, 2);
+    assert.equal(assistantText(msgs[0]!), variant.keptText);
+    assert.equal(assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").length, 1);
+    assert.equal(assistantText(msgs[1]!), variant.retryText);
   });
 }
 
@@ -593,6 +615,154 @@ test("K37 (b): normal multi-call reply without fused signature is stored whole w
   assert.equal(h.ledgerEvents("tool_call").length, 2);
   assert.equal(h.ledgerEvents("tool_result").length, 2);
   assert.equal(assistantText(msgs[1]!), "Both files read.");
+});
+
+test("K39 (b): guard cut after TWO complete calls keeps only the first call", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText: "I'll read both files.",
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      moreCalls: [{ id: "call_2", name: "read_file", arguments: { path: "b.txt" } }],
+      postDeltas: [{ content: "\n\n\ncryptocurrencyThe Search panel is open with the Search places box focused.\n\n" }],
+      holdOpenMs: 500,
+    }),
+  );
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Read a.txt."] });
+
+  const res = await h.runTurn({ session_id: "s-k39-b", turn_id: "t-k39-b", text: "Read both workspace files" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.proxy.requests.length, 2);
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
+  const toolCalls = h.ledgerEvents("tool_call");
+  assert.equal(toolCalls.length, 1);
+  assert.equal((toolCalls[0]!.payload as { tool_call_id?: unknown }).tool_call_id, "call_1");
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+  assert.equal(h.ledgerEvents("guard_notice").length, 1);
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), "I'll read both files.");
+  assert.deepEqual(
+    assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").map((b) => b.id),
+    ["call_1"],
+  );
+});
+
+test("K39 (c): positive control: guard cut while the first call is still being written errors and retries, nothing half-parsed runs", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText: "I'll read the file.",
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      cutArguments: true,
+      postDeltas: [{ content: "\n\n\ncryptocurrencyThe Search panel is open with the Search places box focused.\n\n" }],
+      holdOpenMs: 500,
+    }),
+  );
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Clean reply after the cut call."] });
+
+  const res = await h.runTurn({ session_id: "s-k39-c", turn_id: "t-k39-c", text: "Read the workspace file" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.proxy.requests.length, 2);
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
+  assert.equal(h.ledgerEvents("tool_call").length, 0);
+  assert.equal(h.ledgerEvents("tool_result").length, 0);
+  assert.equal(h.ledgerEvents("guard_notice").length, 1);
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 1);
+  assert.equal(assistantText(msgs[0]!), "Clean reply after the cut call.");
+});
+
+test("K39 (a): anthropic stream: guard cut after a call that ended (toolcall_end) keeps text and that call, stop reason toolUse", async () => {
+  const h = await createRuntimeHarness({ model: "claude-test" });
+  h.proxy.enqueueSse(async (res, req, alive) => {
+    const model = String(req.parsedBody?.model ?? "claude-test");
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "request-id": "req_k39_ant" });
+    writeSse(res, "message_start", {
+      type: "message_start",
+      message: {
+        id: "msg_k39_1",
+        type: "message",
+        role: "assistant",
+        model,
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    });
+    writeSse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    writeSse(res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Opening the Search panel." } });
+    writeSse(res, "content_block_stop", { type: "content_block_stop", index: 0 });
+    writeSse(res, "content_block_start", { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "tu-1", name: "read_file", input: {} } });
+    writeSse(res, "content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: JSON.stringify({ path: "a.txt" }) } });
+    writeSse(res, "content_block_stop", { type: "content_block_stop", index: 1 });
+    writeSse(res, "content_block_start", { type: "content_block_start", index: 2, content_block: { type: "text", text: "" } });
+    await sleep(5);
+    writeSse(res, "content_block_delta", {
+      type: "content_block_delta",
+      index: 2,
+      delta: { type: "text_delta", text: "\n\n\ncryptocurrencyThe Search panel is open with the Search places box focused.\n\n" },
+    });
+    for (let i = 0; i < 50 && alive(); i++) await sleep(10);
+    if (!alive()) return;
+    writeSse(res, "message_delta", {
+      type: "message_delta",
+      delta: { stop_reason: "end_turn", stop_sequence: null },
+      usage: { input_tokens: 100, output_tokens: 45, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    });
+    writeSse(res, "message_stop", { type: "message_stop" });
+    res.end();
+  });
+  h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Panel opened."] });
+
+  const res = await h.runTurn({ session_id: "s-k39-a", turn_id: "t-k39-a", text: "Open the Search panel" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.proxy.requests.length, 2);
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
+  assert.equal(h.ledgerEvents("tool_call").length, 1);
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+  assert.equal(h.ledgerEvents("guard_notice").length, 1);
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), "Opening the Search panel.");
+  assert.deepEqual(
+    assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").map((b) => b.id),
+    ["tu-1"],
+  );
+  assert.equal(assistantText(msgs[1]!), "Panel opened.");
+});
+
+test("K39 (d): a normal openai reply with 3 calls in a row is stored whole, no guard notice", async () => {
+  const h = await createRuntimeHarness();
+  h.fake.enqueueStep({
+    type: "openai_tool_calls",
+    textBefore: ["I'll read the three files."],
+    calls: [
+      { id: "tc-1", name: "read_file", arguments: { path: "a.txt" } },
+      { id: "tc-2", name: "read_file", arguments: { path: "b.txt" } },
+      { id: "tc-3", name: "read_file", arguments: { path: "c.txt" } },
+    ],
+  });
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["All three read."] });
+
+  const res = await h.runTurn({ session_id: "s-k39-d", turn_id: "t-k39-d", text: "Read the three workspace files" });
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.ledgerEvents("guard_notice").length, 0);
+  assert.equal(h.ledgerEvents("tool_result").length, 3);
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.deepEqual(
+    assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").map((b) => b.id),
+    ["tc-1", "tc-2", "tc-3"],
+  );
 });
 
 test("K36 (c): default agent turn caps max_tokens to 8192 for deepseek and anthropic-messages", async () => {
