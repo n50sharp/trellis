@@ -1377,6 +1377,26 @@ CARDS += [
          TESTS1ST],
   test="model_call tests: anything after the first finished call is cut, kept replies store no junk, no word lists remain",
   out="the K16 silence guard; prompting the model; why the model runs away; the add-on."),
+ TNC(key="k45", who="t3-claude", pts=3, wave=34, after=["k41"],
+  title="v1.2.0 K45 the minion page chat keeps its session and shows its last messages after a restart (backlog t_f8b47f85)",
+  owns=[AN + "wire_ui_minion.ts", AN + "wire_ui_minion.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item K45, owner Cheng 16 Dec ('add in the two backlog of reset and enter and click'; owner rule: one session per mission, the chat he sees stays the same). PROVEN live: createMinionChat (wire_ui_minion.ts ~L564-610) holds `sessionId = \"minion-page\"` and its `log` only in memory. After the 1.2.5 install restart the page showed session `minion-page` with 0 messages, while his open chat had been `minion-page-3-mxokkr66` (New chat makes a new id and nothing stores it); after every later install restart (1.2.7, 1.2.8, 1.2.9) GET /mission/api/assist again returned `minion-page` and 0 messages although the session on disk had 5,000+ events (K38, K40, K43 reports in docs/e2e-effibit01/2026-12-16/ of the harness repo, section 0). So a restart drops the id of the current chat and the chat text on screen. The cause is exactly those two in-memory values.",
+         "In createMinionChat (it already gets deps.stateDir): keep the current session id and its generation in one small file in the aux state dir, written whenever New chat changes them and read once at start, so after a restart the page keeps talking to the same session (default stays `minion-page` when there is no file). On start, fill `log` with the last few messages of that session (the owner/agent text lines the chat shows, at most `max`), read from the session store the agent already uses (find the reader with trail; no new storage, no new endpoint). A missing or unreadable file or session is the old behaviour (fresh `minion-page`, empty log), never an error. New chat keeps working: new id, written to the file. The chat must not read or print any approval or secret text from history.",
+         "Tests first, each failing before: (a) a chat with stateDir: New chat, then a new createMinionChat on the same stateDir reports the same session id (today: minion-page); (b) with an existing session of three owner/agent messages the new chat's GET shows them; (c) no file / corrupt file / missing session -> minion-page and an empty log, no throw; (d) New chat after a restart writes the new id. Run on Ryzen only. " + TR("trail callers createMinionChat", "trail ask 'where is the page chat session history stored'"),
+         TESTS1ST],
+  test="wire_ui_minion tests: a restart keeps the page chat session id and shows its last messages; bad state falls back to a fresh chat",
+  out="the overlord page chat, the add-on side panel chat, session compaction, the agent's memory."),
+ TNC(key="k46", who="t3-claude", pts=2, wave=34, after=["k41"],
+  title="v1.2.0 K46 the model is told: type a place, press Enter, then click the list item (backlog t_d290a90d)",
+  owns=["aux/packages/tools/src/pane.ts", "aux/packages/tools/src/pane.test.ts", LEARN],
+  accept=ACC("tools"),
+  steps=["Why: item K46, owner Cheng 15 Dec verbatim: 'You need to press enter whenever you typed in. Else will fail' and 'The directions panel required an enter plus another mouse selection in the list'. Evidence (docs/e2e-effibit01/2026-12-15/k33-verify-125.md section 4, 36 type acts on the real model): `submit` (pane.ts L87 `submit: opt(bool())`) has no description, so the model never learns it exists and was used 0 times; when it pressed Enter it used a separate `key Enter` act, and in 3 turns it skipped Enter (type, then the list click) and in a2 it skipped the list click and asked the owner a question. Enter alone never set a point; Enter then a click on the list item did. The model should always follow the owner's order.",
+         "In pane.ts, in the pane_act tool description (the text the model reads, ~L322) add two short plain sentences, nothing else: (1) after typing into a field that opens a list of suggestions (a place or address search box), send `submit: true` with the type or a key Enter, then click the item in the list; the typed text alone does not set it; (2) type has a `submit` flag that presses Enter after the text. Add the description to the `submit` field itself (`press Enter after typing`). No new option, no default behaviour change, no add-on change.",
+         "Tests first, each failing before: the pane_act description contains both sentences and the submit field carries its description (assert on the tool spec the model gets); the existing pane tests stay unchanged and green. Run on Ryzen only. " + TR("trail callers paneAct", "trail skeleton aux/packages/tools/src/pane.ts"),
+         TESTS1ST],
+  test="pane tests: the tool text tells the model to press Enter and then click the list item; submit has a description",
+  out="the add-on, skills, default Enter behaviour, the chat session (K45)."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1797,7 +1817,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 34), k
+        assert c["wave"] in range(1, 35), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
