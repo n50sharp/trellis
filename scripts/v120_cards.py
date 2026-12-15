@@ -1347,6 +1347,16 @@ CARDS += [
          TESTS1ST],
   test="model_call tests: a reply writing on after its tool call is aborted and retried; a fused reply is stored cut; every request carries an output limit",
   out="the K16 silence guard (a decision for later); prompting the model not to do it; the core egress 120 s timeout."),
+ TNC(key="k39", who="t3-claude", pts=3, wave=31, after=["k37"],
+  title="v1.2.0 K39 a runaway reply cut by the guard keeps its first tool call instead of a same-request retry (K38)",
+  owns=[AR + "model_call.ts", AR + "model_call.test.ts", LEARN],
+  accept=ACC("agent-runtime"),
+  steps=["Why: item K39 (PROVEN live, docs/e2e-effibit01/2026-12-16/k38-verify-127.md in the harness repo, findings 3 and 5, design note section 3). On 1.2.7 the K37 guard cuts every runaway reply within 1.6-6.8 s (0 cuts at 120 s), but it then ends the stream with an error and the retry sends the SAME request; after one cut the retry ran away again in 19 of 26 cases (73%), so 6 of 12 turns hit 4 cuts in a row and ended with the closing line and the route not found (3 of 8 route turns found the route, K33 had 6 of 13). The cut stream already holds a usable reply: its text before the separator and its first COMPLETE tool call, which is exactly what sanitizeFusedMessage keeps for a reply that finishes.",
+         "In model_call.ts modelStream (the loop around the guard, abortedByGuard, L222-263): when the guard fires AND at least one tool call of this reply has completed (its toolcall_end was seen, with its arguments parsed), do not push an error. Build the final assistant message from the partial message the stream already carries (content seen so far), run it through sanitizeFusedMessage's rule (text before the separator, thinking before it, ONLY the first tool call), set stopReason toolUse, push `done` with it and end the outer stream, so the turn continues from that one call's result. Still write the ONE guard_notice ledger line (it now says the reply was kept up to its first call). When the guard fires BEFORE any tool call completed (nothing usable), keep today's behaviour: error plus the K35 per-request retry. A caller abort still wins. No new option or flag; the K35 retry budget and the 8192 output limit stay as they are.",
+         "Tests first, each failing before, REAL shapes from the K36/K38 excerpts: (a) a fake stream: text, one complete tool call, then `cryptocurrencyThe Search panel is open...` -> the turn gets a done message with the text, that ONE tool call, stopReason toolUse, and no error; also `turns` and `tool_result`; (b) a stream with TWO complete calls before the separator keeps only the first; (c) a stream whose tool call is still incomplete (toolcall_start, arguments cut) when the guard fires still ends as error plus retry (positive control, nothing half-parsed is run); (d) a normal reply with 3 calls in a row is untouched. Run on Ryzen only. " + TR("trail callers modelStream", "trail callers sanitizeFusedMessage"),
+         TESTS1ST],
+  test="model_call tests: a guard cut with a complete first tool call finishes the reply at that call; an incomplete call still errors and retries",
+  out="the K16 silence guard; prompting the model; why the model runs away (38% of requests, unchanged)."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1767,7 +1777,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 31), k
+        assert c["wave"] in range(1, 32), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
