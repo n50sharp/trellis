@@ -1367,6 +1367,16 @@ CARDS += [
          TESTS1ST],
   test="pane tests: an actions-only click runs as a batch; a click with nothing to click fails with a plain message before the add-on",
   out="the add-on driver, the schema shape in the model's tool list, skills, the closing-line wording."),
+ TNC(key="k44", who="t3-claude", pts=4, wave=33, after=["k41"],
+  title="v1.2.0 K44 any text after a finished tool call is cut at once; no separator word lists (K43)",
+  owns=[AR + "model_call.ts", AR + "model_call.test.ts", LEARN],
+  accept=ACC("agent-runtime"),
+  steps=["Why: item K44 (PROVEN live, docs/e2e-effibit01/2026-12-16/k43-verify-129.md in the harness repo, findings 2 and 3, on 1.2.9). K39's keep path works (22 live cuts, each continued with exactly one complete call). But K37's detector recognises only listed junk: GLUED_SEPARATOR_RE, BARE_SEPARATOR_RE (`cryptocurrency|nope|turns`) and repeatedUnits (lines of 16+ chars). The model now writes other junk: a bare `criatura` line (8 chars) and one 16 KB line of `tick` x4030. Result: 12 of 22 kept replies still store the separator text; 3 runaways finished with no cut: b2 one reply of 74 identical type calls (refused by the output limit, 29 s), m2 four replies of 16 KB `tick...` (26-42 s each, all stored, about 64 KB of junk), a2 two identical `type e604 \"Woodland Road\"` calls that BOTH ran (the field read `Woodland RoadWoodland Road`). Every list will be out of date the next time the model changes its junk word.",
+         "Replace the word lists with one structural rule in modelStream and sanitizeFusedMessage: a reply is over at its first complete tool call. Once a tool call of this reply has completed (toolcall_end seen), any later text delta that contains a non-space character, and any later toolcall_start, aborts the model call at that point (the K39 keep path: keep the thinking and text before the call and that first call, stopReason toolUse, one plain guard_notice line saying what was cut). Whitespace-only deltas after the call are ignored. Delete GLUED_SEPARATOR_RE, BARE_SEPARATOR_RE, repeatedUnits, findSeparatorOffset and detectStreamRunaway if nothing else uses them (same behaviour for the replies they caught, fewer lines). sanitizeFusedMessage for a finished reply uses the same rule: keep text before the first call and only that call; drop everything after it, including a second call. Keep the 8192 output limit and the K35 retry budget as they are. No new option or flag.",
+         "Tests first, each failing before, REAL shapes from the K43 excerpts: (a) text + one complete call + `\\n\\n\\ncriatura\\ncriatura\\ncriatura response` -> kept as text + that call, stored text has no `criatura`; (b) text + call + one line of `tick` x4030 -> cut within the first delta, stored text clean; (c) text + call + a second identical call -> only the first kept (the a2 case: it runs once); (d) the old shapes still cut: `cryptocurrencyThe Search panel...`, `turns`, `nope`, literal `tool_result`; (e) a call whose arguments are still incomplete when text arrives is NOT kept (error + K35 retry); (f) controls: text then ONE call then end; thinking then call; whitespace after the call. Run on Ryzen only. " + TR("trail callers modelStream", "trail callers sanitizeFusedMessage"),
+         TESTS1ST],
+  test="model_call tests: anything after the first finished call is cut, kept replies store no junk, no word lists remain",
+  out="the K16 silence guard; prompting the model; why the model runs away; the add-on."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1787,7 +1797,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 33), k
+        assert c["wave"] in range(1, 34), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
