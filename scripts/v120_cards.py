@@ -1337,6 +1337,16 @@ CARDS += [
          TESTS1ST],
   test="model_call + wire_ui_minion tests: the retry budget resets after an answer; the chat line names the cut, not the connection",
   out="the K16 silence guard (K34: it cannot see a streaming reply, a separate decision); the cause of the runaway stream (K36 capture)."),
+ TNC(key="k37", who="t3-claude", pts=4, wave=30, after=["k35"],
+  title="v1.2.0 K37 a reply that writes on after its tool call is cut and retried; every reply has an output limit (K36)",
+  owns=[AR + "model_call.ts", AR + "model_call.test.ts", LEARN],
+  accept=ACC("agent-runtime"),
+  steps=["Why: item K37 (PROVEN by replay, docs/e2e-effibit01/2026-12-15/k36-cut-stream.md in the harness repo, 'Short answer' and 'Recommended product change'). deepseek-v4-flash sometimes does not stop after its own tool call: it writes a glued separator word (`cryptocurrency`, `turns`, `nope`, or a literal `tool_result`), then a MADE-UP tool result and the next step and tool call, again and again, one fake turn about every 0.9 s, until the core egress cuts it at 120 s (40% of 30 replays). The stream never goes quiet, so K16 never fires. Kheira sends no max_tokens. A fused reply that ends before 120 s is stored and ALL its tool calls run with refs the model guessed, which then teaches the model to do it again (40% down to 3% without one).",
+         "In model_call.ts modelStream (it already wraps every model stream), three small changes, no new option or flag: (a) while streaming, once a tool call has been completed in this reply and more text or thinking-then-content arrives after it that starts with a non-space glued word followed by prose, or the literal `tool_result`, or repeats an earlier block of the same reply at least 3 times, abort that model call at once and let the K35 per-request retry run it again as a fresh request (1-4 s, not 120 s); write ONE plain ledger line saying why. (b) A finished reply with the same signature is never stored or run as it came: keep only the text before the first separator and its FIRST tool call, drop the rest, and continue the turn from the result of that one call. (c) Send a max output limit on every model request: the profile's own value when set, otherwise 8192 tokens for agent turns (the catalog maximum 65,536 stays only for an explicit summary or compaction call), so a runaway the detector misses ends in about 30-40 s with finish reason length, which the existing error path already handles.",
+         "Tests first, each failing before, REAL shapes taken from the replay excerpts in the K36 report: (a) a fake stream: text, one tool call, then `cryptocurrencyThe Search panel is open...` -> the call is aborted after the separator and the turn retries and answers; a normal reply with 3 tool calls in a row and ordinary prose between them passes untouched (positive control);; also `nope` and `tool_result`. (b) a finished fused reply is stored cut to its first tool call; a normal reply is stored whole. (c) the options passed to the stream carry the output limit (8192 default, profile value when set, summary call keeps its own). Run on Ryzen only. " + TR("trail callers modelStream", "trail callers executeWithRetryAndFallback"),
+         TESTS1ST],
+  test="model_call tests: a reply writing on after its tool call is aborted and retried; a fused reply is stored cut; every request carries an output limit",
+  out="the K16 silence guard (a decision for later); prompting the model not to do it; the core egress 120 s timeout."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1757,7 +1767,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 30), k
+        assert c["wave"] in range(1, 31), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
