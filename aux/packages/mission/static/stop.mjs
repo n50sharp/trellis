@@ -1,5 +1,5 @@
-// One Stop button (#estop) that acts at once on the shown mission (fleet-wide when none), stopped banner with Resume and
-// "Stop everything too", and pending-approval withdrawal.
+// One Stop button (#estop) that acts at once on the shown mission (fleet-wide when none), stopped banner with Resume,
+// Cancel mission, Lift stop only (K14) and "Stop everything too", and pending-approval withdrawal.
 // Implements:
 // - docs/ux/v112/r198-spec.md sections 1-3 card C, 6 (one #estop, immediate stop, Resume + Stop everything too)
 // - specs/010-ops-setup/tasks.md "HTTP shapes" (/ops/stop: GET, POST {kill_inflight: true}, DELETE)
@@ -14,6 +14,8 @@ export const STOP_ROUTE = "/ops/stop";
 export const APPROVALS_ROUTE = "/mission/api/assist/approval";
 export const POLL_INTERVAL_MS = 3000;
 export const MISSION_SELECTED_EVENT = "kheira:mission-selected";
+/** A request of this page is under way: no second one starts and no poll overwrites it. */
+const isBusy = (phase) => phase === "stopping" || phase === "resuming" || phase === "lifting";
 
 export function formatStopTime(at) {
   if (!at) return "now";
@@ -113,7 +115,7 @@ function readPickerMission(doc) {
 
 /**
  * DOM-free state machine for one Stop:
- * idle -> stopping -> stopped -> confirm_resume -> resuming -> resumed.
+ * idle -> stopping -> stopped -> confirm_resume -> resuming -> resumed (Cancel mission and Lift stop only: lifting -> resumed).
  * Stops the shown mission when missionId is set (with "Stop everything too" available on the banner),
  * or fleet-wide (/ops/stop) when no mission is shown.
  */
@@ -121,7 +123,12 @@ export function createStopController(opts = {}) {
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const onChange = typeof opts.onChange === "function" ? opts.onChange : () => {};
   const pollMs = typeof opts.pollMs === "number" && opts.pollMs > 0 ? opts.pollMs : POLL_INTERVAL_MS;
-  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  // unref: a pending poll must never keep a node test run alive
+  const setTimer = opts.setTimer ?? ((fn, ms) => {
+    const t = setTimeout(fn, ms);
+    t?.unref?.();
+    return t;
+  });
   const clearTimer = opts.clearTimer ?? ((id) => clearTimeout(id));
   const apiBase = opts.apiBase ?? "/mission/api";
   // After a Stop was accepted, close the approval requests that are still open in Agent Chat (on by default; approvalsRoute: null turns it off).
@@ -185,11 +192,49 @@ export function createStopController(opts = {}) {
 
   function syncPolling() {
     stopPolling();
-    if (destroyed || !state.fleetStopped) return;
+    if (destroyed || !state.stopped) return;
     pollId = setTimer(() => {
       pollId = null;
       return refresh();
     }, pollMs);
+  }
+
+  /** Nothing is stopped any more: forget the stopped mission and who stopped. */
+  function clearStop(phase) {
+    state.stopped = false;
+    state.fleetStopped = false;
+    state.scope = "";
+    state.stoppedMissionId = "";
+    state.stoppedMissionName = "";
+    state.approvalsWithdrawn = 0;
+    state.by = "";
+    state.at = "";
+    state.phase = phase;
+  }
+
+  /** A stopped mission the owner has archived or deleted since (from any screen) is not one to run again: forget it. */
+  async function dropGoneMission() {
+    const id = state.stoppedMissionId;
+    if (!id) return;
+    let res;
+    try {
+      res = await doFetch(`${apiBase}/missions/${encodeURIComponent(id)}`, { headers: { Accept: "application/json" } });
+    } catch {
+      return; // cannot tell: keep it
+    }
+    const gone = res.status === 404 || (res.ok && (await parseJsonSafe(res))?.mission?.archived === true);
+    if (gone && id === state.stoppedMissionId) {
+      state.stoppedMissionId = "";
+      state.stoppedMissionName = "";
+    }
+  }
+
+  /** Tells the page a mission changed under it, so it reloads (operate.mjs listens). */
+  function announce(missionId) {
+    if (!win?.dispatchEvent) return;
+    const type = "kheira:mission-stopped";
+    const detail = { missionId };
+    win.dispatchEvent(typeof CustomEvent === "function" ? new CustomEvent(type, { detail }) : { type, detail });
   }
 
   function applyFleetStatus(data, nextPhaseWhenIdle) {
@@ -197,7 +242,6 @@ export function createStopController(opts = {}) {
     state.killInflight = data?.kill_inflight !== undefined ? Boolean(data.kill_inflight) : true;
     state.local = Boolean(data?.local);
     state.nodes = normalizeNodes(data?.nodes);
-    state.error = "";
 
     if (state.fleetStopped) {
       state.stopped = true;
@@ -210,15 +254,7 @@ export function createStopController(opts = {}) {
       state.scope = "mission";
       state.phase = state.phase === "confirm_resume" ? "confirm_resume" : "stopped";
     } else {
-      state.stopped = false;
-      state.scope = "";
-      state.by = "";
-      state.at = "";
-      if (nextPhaseWhenIdle) {
-        state.phase = nextPhaseWhenIdle;
-      } else {
-        state.phase = state.phase === "resumed" ? "resumed" : "idle";
-      }
+      clearStop(nextPhaseWhenIdle || (state.phase === "resumed" ? "resumed" : "idle"));
     }
     syncPolling();
     emit();
@@ -244,22 +280,15 @@ export function createStopController(opts = {}) {
     state.missionId = cleanId;
     state.missionName = cleanName;
     if ((idChanged || reopened) && state.stopped && !state.fleetStopped) {
-      state.stopped = false;
-      state.scope = "";
-      state.stoppedMissionId = "";
-      state.stoppedMissionName = "";
-      state.approvalsWithdrawn = 0;
-      state.by = "";
-      state.at = "";
+      clearStop("idle");
       state.error = "";
-      state.phase = "idle";
     }
     emit();
     return snapshot();
   }
 
   async function stopAll() {
-    if (!doFetch || state.phase === "stopping" || state.phase === "resuming") return snapshot();
+    if (!doFetch || isBusy(state.phase)) return snapshot();
     state.phase = "stopping";
     state.error = "";
     emit();
@@ -285,7 +314,7 @@ export function createStopController(opts = {}) {
   }
 
   async function stopShownMission() {
-    if (!doFetch || !state.missionId || state.phase === "stopping" || state.phase === "resuming") return snapshot();
+    if (!doFetch || !state.missionId || isBusy(state.phase)) return snapshot();
     const targetId = state.missionId;
     const targetName = state.missionName;
     state.phase = "stopping";
@@ -316,10 +345,7 @@ export function createStopController(opts = {}) {
       state.phase = "stopped";
       syncPolling();
       emit();
-      if (win?.dispatchEvent) {
-        const Ev = typeof CustomEvent === "function" ? CustomEvent : null;
-        win.dispatchEvent(Ev ? new Ev("kheira:mission-stopped", { detail: { missionId: targetId } }) : { type: "kheira:mission-stopped", detail: { missionId: targetId } });
-      }
+      announce(targetId);
     } catch (err) {
       applyError(err, "idle");
     }
@@ -327,7 +353,7 @@ export function createStopController(opts = {}) {
   }
 
   function confirmStop() {
-    if (state.stopped || state.phase === "stopping" || state.phase === "resuming") return Promise.resolve(snapshot());
+    if (state.stopped || isBusy(state.phase)) return Promise.resolve(snapshot());
     if (state.missionId) return stopShownMission();
     return stopAll();
   }
@@ -337,7 +363,7 @@ export function createStopController(opts = {}) {
   }
 
   function requestResume() {
-    if (!state.stopped || state.phase === "stopping" || state.phase === "resuming") return snapshot();
+    if (!state.stopped || isBusy(state.phase)) return snapshot();
     state.phase = "confirm_resume";
     emit();
     return snapshot();
@@ -358,71 +384,74 @@ export function createStopController(opts = {}) {
     return snapshot();
   }
 
+  /** The fleet stop as the server has it now; throws its message when it cannot be read. */
+  async function readStop() {
+    const res = await doFetch(STOP_ROUTE, { headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error(await extractErrorMessage(res));
+    return (await parseJsonSafe(res)) ?? {};
+  }
+
+  let pollFailed = false; // only a poll's own error is cleared by the next good poll; an action's stays until the owner acts
   async function refresh() {
-    if (destroyed || !doFetch) return snapshot();
-    if (state.phase === "stopping" || state.phase === "resuming") return snapshot();
+    if (destroyed || !doFetch || isBusy(state.phase)) return snapshot();
     try {
-      const res = await doFetch(STOP_ROUTE, { headers: { Accept: "application/json" } });
-      if (!res.ok) {
-        const msg = await extractErrorMessage(res);
-        applyError(msg);
-        return snapshot();
-      }
-      const data = await parseJsonSafe(res);
-      applyFleetStatus(data ?? {});
+      const data = await readStop();
+      await dropGoneMission();
+      if (isBusy(state.phase)) return snapshot(); // an action started meanwhile: it owns the state now
+      if (pollFailed) state.error = "";
+      pollFailed = false;
+      applyFleetStatus(data);
     } catch (err) {
+      pollFailed = true;
       applyError(err);
     }
     return snapshot();
   }
 
-  async function confirmResume() {
-    if (!doFetch || state.phase === "stopping" || state.phase === "resuming") return snapshot();
-    state.phase = "resuming";
+  /**
+   * The stopped banner's three ways out. "resume": lift the fleet stop and run the stopped mission again.
+   * "cancel": lift the stop and archive that mission. "lift": lift the stop and nothing else.
+   * Whatever fails, the banner stays and says what was and was not done.
+   */
+  async function recover(action) {
+    if (!doFetch || isBusy(state.phase)) return snapshot();
+    state.phase = action === "resume" ? "resuming" : "lifting";
     state.error = "";
+    pollFailed = false;
     emit();
+    let lifted = false;
+    let failed = "";
     try {
-      if (state.fleetStopped) {
-        const res = await doFetch(STOP_ROUTE, {
-          method: "DELETE",
-          headers: { Accept: "application/json" },
-        });
-        if (!res.ok) {
-          const msg = await extractErrorMessage(res);
-          applyError(msg, "stopped");
-          return snapshot();
-        }
+      // Lift only a real fleet stop: lifting also resumes every minion, one its owner stopped by hand included.
+      // Cancel and Lift ask first, as the page may not have heard of a fleet stop yet.
+      if (state.fleetStopped || (action !== "resume" && (await readStop()).stopped)) {
+        const res = await doFetch(STOP_ROUTE, { method: "DELETE", headers: { Accept: "application/json" } });
+        if (!res.ok) throw new Error(await extractErrorMessage(res));
         const data = await parseJsonSafe(res);
         state.fleetStopped = Boolean(data?.stopped);
         state.local = Boolean(data?.local);
         state.nodes = normalizeNodes(data?.nodes);
+        lifted = true;
       }
-      if (state.stoppedMissionId) {
-        const res = await doFetch(`${apiBase}/${encodeURIComponent(state.stoppedMissionId)}/rerun`, {
+      if (action !== "lift") await dropGoneMission();
+      const id = action === "lift" ? "" : state.stoppedMissionId;
+      if (id) {
+        const what = action === "cancel" ? "was not cancelled" : "did not start again";
+        failed = `${lifted ? "The stop is lifted, but the" : "The"} mission ${what}: `;
+        const path = action === "cancel" ? `missions/${encodeURIComponent(id)}/archive` : `${encodeURIComponent(id)}/rerun`;
+        const res = await doFetch(`${apiBase}/${path}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: "{}",
         });
-        if (!res.ok) {
-          const msg = await extractErrorMessage(res);
-          applyError(msg, "stopped");
-          return snapshot();
-        }
+        if (!res.ok) throw new Error(await extractErrorMessage(res));
+        if (action === "cancel") announce(id);
       }
-      state.stopped = false;
-      state.fleetStopped = false;
-      state.scope = "";
-      state.stoppedMissionId = "";
-      state.stoppedMissionName = "";
-      state.approvalsWithdrawn = 0;
-      state.by = "";
-      state.at = "";
-      state.error = "";
-      state.phase = "resumed";
+      clearStop("resumed");
       syncPolling();
       emit();
     } catch (err) {
-      applyError(err, "stopped");
+      applyError(`${failed}${err?.message ?? err}`, "stopped");
     }
     return snapshot();
   }
@@ -442,7 +471,9 @@ export function createStopController(opts = {}) {
     clearError,
     refresh,
     confirmStop,
-    confirmResume,
+    confirmResume: () => recover("resume"),
+    cancelMission: () => recover("cancel"),
+    liftStop: () => recover("lift"),
     destroy,
   };
 }
@@ -512,7 +543,7 @@ export function mountStop(slotEl, opts = {}) {
   let ctrl;
 
   function render(st) {
-    const busy = st.phase === "stopping" || st.phase === "resuming";
+    const busy = isBusy(st.phase);
     stopBtn.disabled = st.stopped || busy;
     stopLabel.textContent = st.stopped ? "Stopped" : st.phase === "stopping" ? "Stopping..." : "Stop";
     const stopTarget = st.missionId ? (st.missionName || "this mission") : "everything on every machine";
@@ -569,24 +600,23 @@ export function mountStop(slotEl, opts = {}) {
       }
 
       const actions = node(doc, "div", "stop-banner-actions");
-      const resumeBtn = node(doc, "button", "stop-resume-btn", st.phase === "resuming" ? "Resuming..." : "Resume");
-      resumeBtn.type = "button";
-      resumeBtn.disabled = busy;
-      resumeBtn.addEventListener("click", () => {
+      const offer = (cls, text, onClick) => {
+        const btn = node(doc, "button", cls, text);
+        btn.type = "button";
+        btn.disabled = busy;
+        btn.addEventListener("click", onClick);
+        actions.append(btn);
+      };
+      offer("stop-resume-btn", st.phase === "resuming" ? "Resuming..." : "Resume", () => {
         ctrl.requestResume();
         modalCard.querySelector?.(".stop-cancel-btn")?.focus?.();
       });
-      actions.append(resumeBtn);
-
-      if (!st.fleetStopped) {
-        const stopAllBtn = node(doc, "button", "stop-all-btn", "Stop everything too");
-        stopAllBtn.type = "button";
-        stopAllBtn.disabled = busy;
-        stopAllBtn.addEventListener("click", () => {
-          void ctrl.stopAll();
-        });
-        actions.append(stopAllBtn);
+      // with no stopped mission, Resume already only lifts the stop
+      if (st.stoppedMissionId) {
+        offer("stop-cancel-btn stop-cancel-mission-btn", "Cancel mission", () => void ctrl.cancelMission());
+        offer("stop-cancel-btn stop-lift-btn", "Lift stop only", () => void ctrl.liftStop());
       }
+      if (!st.fleetStopped) offer("stop-all-btn", "Stop everything too", () => void ctrl.stopAll());
       main.append(actions);
 
       bannerChildren.push(main);

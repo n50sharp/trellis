@@ -11,7 +11,8 @@ import {
   formatNodeEntry,
   mountStop,
 } from "./stop.mjs";
-import { jsonResponse, makeDoc as makeTestDoc, makeFakeWindow, tick as flushMicrotasks } from "./test-kit.mjs";
+import { domStop, mountFloating } from "./floating.mjs";
+import { jsonResponse, makeDoc as makeTestDoc, makeFakeWindow, makeMemoryStorage, tick as flushMicrotasks } from "./test-kit.mjs";
 
 function deferred() {
   let resolve, reject;
@@ -123,6 +124,7 @@ test("R198-C2 state machine: requestStop acts at once (idle -> stopping -> stopp
       mStopDef = deferred();
       return mStopDef.promise;
     }
+    if (url === "/mission/api/missions/m-1") return Promise.resolve(jsonResponse(200, { mission: { archived: false } }));
     if (url === "/mission/api/m-1/rerun" && init.method === "POST") {
       mRerunDef = deferred();
       return mRerunDef.promise;
@@ -155,8 +157,8 @@ test("R198-C2 state machine: requestStop acts at once (idle -> stopping -> stopp
 
   const mResumePromise = missionCtrl.confirmResume();
   assert.equal(missionCtrl.getState().phase, "resuming");
-  assert.equal(missionCalls[1].method, "POST");
-  assert.equal(missionCalls[1].url, "/mission/api/m-1/rerun");
+  await flushMicrotasks();
+  assert.equal(missionCalls.find((c) => c.url === "/mission/api/m-1/rerun")?.method, "POST");
 
   mRerunDef.resolve(jsonResponse(200, { ok: true, mission_id: "m-1", state: "running" }));
   await mResumePromise;
@@ -649,4 +651,267 @@ test("K4: mounting Stop on a slot that already auto-mounted replaces it cleanly 
   await flushMicrotasks();
   assert.equal(calls.some((c) => c.method === "POST" && c.url === "/mission/api/m-1/stop"), true);
   mounted.destroy();
+});
+
+// K14: the stopped banner's three choices (Resume, Cancel mission, Lift stop only)
+
+const DEL = "DELETE /ops/stop";
+const GET_STOP = "GET /ops/stop";
+const GET_MISSION = "GET /mission/api/missions/m-1";
+const ARCHIVE = "POST /mission/api/missions/m-1/archive";
+const RERUN = "POST /mission/api/m-1/rerun";
+
+async function settle() {
+  for (let i = 0; i < 5; i++) await flushMicrotasks();
+}
+
+/**
+ * A mounted Stop with mission m-1 stopped (fleet: true also taps "Stop everything too"; mission: false is a fleet stop
+ * with no mission shown). `server` is the fake hub: change it to archive/delete the mission or make a call fail.
+ */
+async function stoppedPage({ fleet = false, mission = true } = {}) {
+  const server = { fleet: false, mission: "live", failDelete: "", failArchive: "", failRerun: "" };
+  const calls = [];
+  const status = () => jsonResponse(200, { stopped: server.fleet, by: "owner", at: "2026-11-24T14:02:05Z", nodes: [] });
+  const fail = (message) => jsonResponse(503, { ok: false, message });
+  const ok = () => jsonResponse(200, { ok: true });
+  const routes = {
+    "GET /ops/stop": status,
+    "POST /ops/stop": () => ((server.fleet = true), status()),
+    [DEL]: () => (server.failDelete ? fail(server.failDelete) : ((server.fleet = false), status())),
+    [`POST ${APPROVALS_ROUTE}`]: () => jsonResponse(200, { cancelled: 0 }),
+    "POST /mission/api/m-1/stop": ok,
+    [GET_MISSION]: () =>
+      server.mission === "gone"
+        ? jsonResponse(404, { error: { code: "E_NOT_FOUND", message: "not found" } })
+        : jsonResponse(200, { mission: { archived: server.mission === "archived" } }),
+    [ARCHIVE]: () => (server.failArchive ? fail(server.failArchive) : ok()),
+    [RERUN]: () => (server.failRerun ? fail(server.failRerun) : ok()),
+  };
+  const bodies = {};
+  const fetch = async (url, init = {}) => {
+    const key = `${init.method ?? "GET"} ${url}`;
+    calls.push(key);
+    if (init.body) bodies[key] = JSON.parse(init.body);
+    if (!routes[key]) throw new Error(`unexpected fetch ${key}`);
+    return routes[key]();
+  };
+
+  const timers = new Map();
+  let nextTimer = 1;
+  const setTimer = (fn, ms) => (timers.set(nextTimer, { fn, ms }), nextTimer++);
+  const clearTimer = (id) => timers.delete(id);
+  const poll = async () => {
+    const due = [...timers].find(([, t]) => t.ms === POLL_INTERVAL_MS);
+    assert.ok(due, "a 3 s poll is scheduled");
+    timers.delete(due[0]);
+    await due[1].fn();
+    await settle();
+  };
+
+  const doc = makeTestDoc();
+  const win = makeFakeWindow();
+  const slot = doc.createElement("div");
+  slot.id = "stop-slot";
+  doc.body.append(slot);
+  const mounted = mountStop(slot, { fetch, setTimer, clearTimer, window: win });
+  await settle();
+  if (mission) mounted.setMission("m-1", "Order printer paper");
+  slot.querySelector("#estop").click();
+  await settle();
+  const banner = doc.body.querySelector("#stop-banner");
+  if (fleet && mission) {
+    banner.querySelector(".stop-all-btn").click();
+    await settle();
+  }
+  calls.length = 0;
+  win.dispatched.length = 0;
+
+  const q = (sel) => banner.querySelector(sel);
+  const tap = async (sel) => {
+    assert.ok(q(sel), `banner has ${sel}`);
+    q(sel).click();
+    await settle();
+  };
+  const modal = doc.body.querySelector("#stop-confirm-overlay");
+  const resume = async () => {
+    await tap(".stop-resume-btn");
+    modal.querySelector(".stop-confirm-resume-btn").click();
+    await settle();
+  };
+  const estop = slot.querySelector("#estop");
+  return { doc, win, mounted, server, calls, bodies, banner, modal, estop, q, tap, resume, poll };
+}
+
+test("stop banner: Resume, Cancel mission and Lift stop only all work; archiving the mission clears the banner's mission", async () => {
+  for (const fleet of [false, true]) {
+    // the choices, and Resume still asks first
+    let p = await stoppedPage({ fleet });
+    assert.equal(p.q(".stop-resume-btn")?.textContent, "Resume");
+    assert.equal(p.q(".stop-cancel-mission-btn")?.textContent, "Cancel mission");
+    assert.equal(p.q(".stop-lift-btn")?.textContent, "Lift stop only");
+    assert.equal(Boolean(p.q(".stop-all-btn")), !fleet);
+    await p.tap(".stop-resume-btn");
+    assert.equal(p.modal.hidden, false);
+    assert.deepEqual(p.calls, []);
+    p.mounted.destroy();
+
+    // Cancel mission: one tap, no sheet, no rerun
+    p = await stoppedPage({ fleet });
+    await p.tap(".stop-cancel-mission-btn");
+    assert.equal(p.modal.hidden, true);
+    // DELETE also resumes minions stopped by hand: a mission-only stop only asks, and never lifts a fleet that runs
+    assert.deepEqual(p.calls, [fleet ? DEL : GET_STOP, GET_MISSION, ARCHIVE]);
+    assert.deepEqual(p.bodies[ARCHIVE], {});
+    assert.equal(p.banner.hidden, true);
+    assert.equal(p.estop.disabled, false);
+    assert.deepEqual(
+      p.win.dispatched.filter((e) => e.type === "kheira:mission-stopped").map((e) => e.detail),
+      [{ missionId: "m-1" }],
+    );
+    p.mounted.destroy();
+
+    // Lift stop only: one request and nothing else
+    p = await stoppedPage({ fleet });
+    await p.tap(".stop-lift-btn");
+    assert.deepEqual(p.calls, [fleet ? DEL : GET_STOP]);
+    assert.equal(p.banner.hidden, true);
+    assert.equal(p.estop.disabled, false);
+    p.mounted.destroy();
+  }
+});
+
+test("K14: a fleet stop the page has not heard of yet is found and lifted by Cancel mission and Lift stop only", async () => {
+  for (const [sel, expected] of [
+    [".stop-cancel-mission-btn", [GET_STOP, DEL, GET_MISSION, ARCHIVE]],
+    [".stop-lift-btn", [GET_STOP, DEL]],
+  ]) {
+    const p = await stoppedPage();
+    p.server.fleet = true; // stopped elsewhere, before the next poll
+    await p.tap(sel);
+    assert.deepEqual(p.calls, expected);
+    assert.equal(p.banner.hidden, true);
+    assert.equal(p.estop.disabled, false);
+    p.mounted.destroy();
+  }
+});
+
+test("K14: the 3 s poll drops an archived or deleted mission from the banner", async () => {
+  for (const gone of ["archived", "gone"]) {
+    let p = await stoppedPage();
+    await p.poll();
+    assert.equal(p.banner.hidden, false, "a mission that is still there stays");
+    p.server.mission = gone;
+    await p.poll();
+    assert.equal(p.banner.hidden, true, `mission-only stop, mission ${gone}`);
+    assert.equal(p.estop.disabled, false);
+    p.mounted.destroy();
+
+    p = await stoppedPage({ fleet: true });
+    p.server.mission = gone;
+    await p.poll();
+    assert.equal(p.banner.hidden, false, "the fleet stop stays");
+    assert.match(p.banner.textContent, /Stopped by owner/);
+    assert.ok(p.q(".stop-resume-btn"));
+    assert.equal(p.q(".stop-cancel-mission-btn"), null);
+    assert.equal(p.q(".stop-lift-btn"), null);
+    p.mounted.destroy();
+  }
+});
+
+test("K14: Resume right after archiving lifts the fleet stop and never reruns", async () => {
+  for (const [fleet, gone] of [[false, "archived"], [true, "gone"]]) {
+    const p = await stoppedPage({ fleet });
+    p.server.mission = gone;
+    await p.resume();
+    assert.equal(p.calls.includes(RERUN), false, `no rerun of an ${gone} mission`);
+    assert.equal(p.calls.includes(DEL), fleet);
+    assert.equal(p.banner.hidden, true);
+    assert.equal(p.estop.disabled, false);
+    p.mounted.destroy();
+  }
+});
+
+test("K14: a failed rerun, archive or lift keeps the banner and says what happened", async () => {
+  const msg = "planner_unavailable: emergency stop is active";
+  for (const fleet of [true, false]) {
+    const p = await stoppedPage({ fleet });
+    p.server.failRerun = msg;
+    await p.resume();
+    const text = `${fleet ? "The stop is lifted, but the mission" : "The mission"} did not start again: ${msg}`;
+    assert.equal(p.q(".stop-error-text")?.textContent, text);
+    await p.poll();
+    assert.equal(p.q(".stop-error-text")?.textContent, text, "the message survives the next poll");
+    for (const sel of [".stop-resume-btn", ".stop-cancel-mission-btn", ".stop-lift-btn"]) assert.ok(p.q(sel), sel);
+    p.mounted.destroy();
+  }
+
+  let p = await stoppedPage({ fleet: true });
+  p.server.failArchive = "mission is busy";
+  await p.tap(".stop-cancel-mission-btn");
+  assert.equal(p.banner.hidden, false);
+  assert.equal(p.q(".stop-error-text")?.textContent, "The stop is lifted, but the mission was not cancelled: mission is busy");
+  p.mounted.destroy();
+
+  // a mission-only stop lifted nothing, so the message does not claim it did
+  p = await stoppedPage();
+  p.server.failArchive = "mission is busy";
+  await p.tap(".stop-cancel-mission-btn");
+  assert.equal(p.banner.hidden, false);
+  assert.equal(p.q(".stop-error-text")?.textContent, "The mission was not cancelled: mission is busy");
+  p.mounted.destroy();
+
+  p = await stoppedPage({ fleet: true });
+  p.server.failDelete = "core resume failed";
+  await p.tap(".stop-cancel-mission-btn");
+  assert.deepEqual(p.calls, [DEL]);
+  assert.equal(p.banner.hidden, false);
+  assert.match(p.q(".stop-error-text")?.textContent ?? "", /core resume failed/);
+  p.mounted.destroy();
+});
+
+test("K14: floating mode offers Cancel mission and Lift stop only when the banner does", async () => {
+  const float = (p) => {
+    const panel = p.doc.createElement("aside");
+    p.doc.body.append(panel);
+    const handle = mountFloating(p.doc, { panel, window: p.win, storage: makeMemoryStorage(), every: null });
+    return { handle, btn: (cls) => panel.querySelector(cls) };
+  };
+
+  let p = await stoppedPage();
+  let f = float(p);
+  assert.equal(domStop(p.doc).state().canCancel, true);
+  assert.equal(f.btn(".float-cancel-mission-btn")?.textContent, "Cancel mission");
+  assert.equal(f.btn(".float-lift-btn")?.textContent, "Lift stop only");
+  assert.equal(f.btn(".float-cancel-mission-btn").hidden, false);
+  assert.equal(f.btn(".float-lift-btn").hidden, false);
+  f.btn(".float-cancel-mission-btn").click();
+  await settle();
+  assert.equal(p.calls.includes(ARCHIVE), true);
+  f.handle.destroy();
+  p.mounted.destroy();
+
+  p = await stoppedPage();
+  domStop(p.doc).liftOnly();
+  await settle();
+  assert.deepEqual(p.calls, [GET_STOP]);
+  p.mounted.destroy();
+
+  p = await stoppedPage();
+  domStop(p.doc).cancelMission();
+  await settle();
+  assert.equal(p.calls.includes(ARCHIVE), true);
+  p.mounted.destroy();
+
+  // a fleet stop with no stopped mission has neither
+  p = await stoppedPage({ mission: false });
+  f = float(p);
+  assert.equal(p.banner.hidden, false);
+  assert.equal(p.q(".stop-cancel-mission-btn"), null);
+  assert.equal(p.q(".stop-lift-btn"), null);
+  assert.equal(Boolean(domStop(p.doc).state().canCancel), false);
+  assert.equal(f.btn(".float-cancel-mission-btn")?.hidden, true);
+  assert.equal(f.btn(".float-lift-btn")?.hidden, true);
+  f.handle.destroy();
+  p.mounted.destroy();
 });

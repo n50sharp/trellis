@@ -120,9 +120,14 @@ function isInside(target, container) {
   return false;
 }
 
-/** Stop through the page's own Stop (stop.mjs: #estop, the stopped banner's Resume and "Stop everything too"). */
+/** Stop through the page's own Stop (stop.mjs: #estop and the stopped banner's buttons). */
 export function domStop(doc) {
   const banner = () => doc.getElementById?.("stop-banner") ?? null;
+  const press = (selector) => {
+    const b = banner()?.querySelector?.(selector);
+    b?.click?.();
+    return Boolean(b);
+  };
   return {
     stop() {
       const b = doc.getElementById?.("estop");
@@ -130,20 +135,15 @@ export function domStop(doc) {
       b.click();
       return true;
     },
-    resume() {
-      const b = banner()?.querySelector?.(".stop-resume-btn");
-      b?.click?.();
-      return Boolean(b);
-    },
-    stopAll() {
-      const b = banner()?.querySelector?.(".stop-all-btn");
-      b?.click?.();
-      return Boolean(b);
-    },
+    resume: () => press(".stop-resume-btn"),
+    stopAll: () => press(".stop-all-btn"),
+    cancelMission: () => press(".stop-cancel-mission-btn"),
+    liftOnly: () => press(".stop-lift-btn"),
     state() {
       // the overlord's stop.mjs marks the body; the minion's mountMinionStop marks its banner
       const stopped = Boolean(doc.body?.classList?.contains?.("fleet-stopped")) || Boolean(banner()?.classList?.contains?.("is-stopped"));
-      return { stopped, canStopAll: stopped && Boolean(banner()?.querySelector?.(".stop-all-btn")) };
+      const offers = (selector) => stopped && Boolean(banner()?.querySelector?.(selector));
+      return { stopped, canStopAll: offers(".stop-all-btn"), canCancel: offers(".stop-cancel-mission-btn") };
     },
   };
 }
@@ -205,6 +205,7 @@ export function mountFloating(doc, deps = {}) {
     needsText: "",
     waitingElsewhere: [],
     stopped: false,
+    canCancel: false,
     lease: null, // { key, lease_id } while the owner holds the app
     leaseBusy: false,
     enteredFs: false,
@@ -238,7 +239,9 @@ export function mountFloating(doc, deps = {}) {
   const stoppedText = node(doc, "span", "float-stopped-text");
   const resumeBtn = button(doc, "float-resume-btn", "Resume");
   const stopAllBtn = button(doc, "float-stop-all-btn", "Stop everything too");
-  stoppedRow.append(stoppedText, resumeBtn, stopAllBtn);
+  const cancelMissionBtn = button(doc, "float-stop-all-btn float-cancel-mission-btn", "Cancel mission");
+  const liftBtn = button(doc, "float-stop-all-btn float-lift-btn", "Lift stop only");
+  stoppedRow.append(stoppedText, resumeBtn, stopAllBtn, cancelMissionBtn, liftBtn);
   stoppedRow.hidden = true;
 
   const note = node(doc, "p", "float-note float-only");
@@ -312,6 +315,7 @@ export function mountFloating(doc, deps = {}) {
     const st = call(() => stopper.state?.(), {}) || {};
     state.stopped = Boolean(st.stopped);
     state.canStopAll = Boolean(st.canStopAll ?? stopper.stopAll);
+    state.canCancel = Boolean(st.canCancel);
     const cards = panel.querySelectorAll?.(".assist-approval-actions") ?? [];
     const before = state.needs;
     state.needs = cards.length;
@@ -373,6 +377,7 @@ export function mountFloating(doc, deps = {}) {
     stoppedRow.hidden = !on || !state.stopped;
     stoppedText.textContent = `Stopped · ${mission || "everything"}`;
     stopAllBtn.hidden = !state.canStopAll;
+    cancelMissionBtn.hidden = liftBtn.hidden = !state.canCancel;
 
     const pane = call(deps.pane, null);
     const held = Boolean(state.lease);
@@ -594,12 +599,11 @@ export function mountFloating(doc, deps = {}) {
   stopBtn.addEventListener("click", () => {
     void Promise.resolve(call(() => stopper.stop())).then(() => update());
   });
-  resumeBtn.addEventListener("click", () => {
-    void Promise.resolve(call(() => stopper.resume())).then(() => update());
-  });
-  stopAllBtn.addEventListener("click", () => {
-    void Promise.resolve(call(() => stopper.stopAll?.())).then(() => update());
-  });
+  for (const [btn, name] of [[resumeBtn, "resume"], [stopAllBtn, "stopAll"], [cancelMissionBtn, "cancelMission"], [liftBtn, "liftOnly"]]) {
+    btn.addEventListener("click", () => {
+      void Promise.resolve(call(() => stopper[name]?.())).then(() => update());
+    });
+  }
   pillAct.addEventListener("click", () => {
     const act = state.stopped ? () => stopper.resume() : () => stopper.stop();
     void Promise.resolve(call(act)).then(() => update());
