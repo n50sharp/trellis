@@ -97,6 +97,51 @@ test("pane_act sends the action with the intent and reports the step; errors are
   s.done();
 });
 
+test("pane_act: a step kind with no target of its own and its real step in actions runs as one batch (K40)", async () => {
+  const s = setup();
+  const acts = () => s.f.calls.filter((c) => c.m === "act").map((c) => c.args[2]);
+  // the shape the model sent 39 times on effibit01: a skill name in op, the real click inside actions, no ref
+  const r = await s.call("pane_act", { pane_id: "p-1", kind: "click", label: "Focus Search places box", op: "osiris-type-and-enter", args: {}, actions: [{ kind: "click", ref: "e2061" }] });
+  assert.equal(r.details.isError, false);
+  assert.deepEqual(acts(), [{ kind: "batch", actions: [{ kind: "click", ref: "e2061" }] }]);
+  const t = await s.call("pane_act", { pane_id: "p-1", kind: "type", actions: [{ kind: "type", ref: "e3", text: "Tokyo" }] });
+  assert.equal(t.details.isError, false);
+  assert.deepEqual(acts()[1], { kind: "batch", actions: [{ kind: "type", ref: "e3", text: "Tokyo" }] });
+  s.done();
+});
+
+test("pane_act: a click with a ref, a read with an op and a batch with actions are not rewritten", async () => {
+  const s = setup();
+  const acts = () => s.f.calls.filter((c) => c.m === "act").map((c) => c.args[2]);
+  await s.call("pane_act", { pane_id: "p-1", kind: "click", ref: "e4", actions: [{ kind: "click", ref: "e9" }] });
+  await s.call("pane_act", { pane_id: "p-1", kind: "click", text: "Layers", actions: [{ kind: "click", ref: "e9" }] });
+  await s.call("pane_act", { pane_id: "p-1", kind: "batch", actions: [{ kind: "click", ref: "e1" }] });
+  assert.deepEqual(acts(), [
+    { kind: "click", ref: "e4", actions: [{ kind: "click", ref: "e9" }] },
+    { kind: "click", text: "Layers", actions: [{ kind: "click", ref: "e9" }] },
+    { kind: "batch", actions: [{ kind: "click", ref: "e1" }] },
+  ]);
+  // kind read stays a read: no step goes to the pane
+  await s.call("pane_act", { pane_id: "p-1", kind: "read", op: "list-orders", args: {}, actions: [{ kind: "click", ref: "e9" }] });
+  assert.equal(acts().length, 3);
+  s.done();
+});
+
+test("pane_act: a click with nothing to click fails with a plain message before the pane host is called", async () => {
+  const s = setup();
+  for (const a of [{ kind: "click" }, { kind: "click", ref: "" }, { kind: "click", op: "x", actions: [] }]) {
+    const r = await s.call("pane_act", { pane_id: "p-1", ...a });
+    assert.equal(r.details.isError, true);
+    assert.match(text(r), /E_BAD_REQUEST/);
+    assert.match(text(r), /click needs a ref \(from the last page read\) or text/);
+  }
+  assert.equal(s.f.calls.filter((c) => c.m === "act").length, 0);
+  // a click at a point is a target of its own
+  await s.call("pane_act", { pane_id: "p-1", kind: "click", x: 0, y: 40 });
+  assert.equal(s.f.calls.filter((c) => c.m === "act").length, 1);
+  s.done();
+});
+
 test("pane_lease yields only; pane_list shows the holder; the snapshot after hand back carries the note once", async () => {
   const s = setup();
   const bad = await s.call("pane_lease", { pane_id: "p-1", op: "take_over" });

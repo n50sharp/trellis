@@ -75,6 +75,8 @@ export const PANE_INTENT_MAX = 120;
 
 const KINDS = ["click", "type", "key", "scroll", "navigate", "select", "wait", "screenshot"] as const;
 const STEP_KINDS = ["click", "type", "key", "scroll", "navigate", "select", "wait"] as const;
+/** What a step aims at; a step kind with none of these carries no step of its own (K40). */
+const STEP_TARGETS = ["ref", "text", "key", "value", "url", "x", "y"] as const;
 
 const actionFields = {
   ref: opt(str({ maxLength: 64, description: "ref from the latest pane_snapshot, like e12 (@e12 and [e12] are the same ref)" })),
@@ -336,7 +338,12 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined, 
       const { pane_id: given, intent, ...request } = a;
       if (typeof intent === "string" && intent.length > PANE_INTENT_MAX) throw new ToolError("E_BAD_REQUEST", `intent is at most ${PANE_INTENT_MAX} chars`);
       const h = need(ctx);
-      return onPane(h, ctx, given, (pane_id) => actIn(h, ctx, pane_id, a, intent, request, signal));
+      // The step is in actions[] and the top level only names a skill in op (K40): run actions as the batch it is.
+      const empty = (STEP_TARGETS as readonly string[]).every((k) => a[k] === undefined || a[k] === "");
+      const inActions = (STEP_KINDS as readonly string[]).includes(a.kind) && empty && !!a.actions?.length;
+      if (a.kind === "click" && empty && !inActions) throw new ToolError("E_BAD_REQUEST", "click needs a ref (from the last page read) or text");
+      const act = inActions ? { ...a, kind: "batch" } : a;
+      return onPane(h, ctx, given, (pane_id) => actIn(h, ctx, pane_id, act, intent, inActions ? { kind: "batch", actions: a.actions } : request, signal));
     },
   };
   /** One pane_act in `pane_id`. */
