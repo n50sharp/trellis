@@ -202,6 +202,8 @@ export interface ExtActCall {
 }
 export type ExtActWrap = (call: ExtActCall) => Promise<unknown>;
 const extActWraps = new Map<string, ExtActWrap>();
+/** The act kinds that can change the page: the host reads the page after one (not after wait or screenshot). */
+const PAGE_CHANGING_KINDS: ReadonlySet<string> = new Set(["click", "type", "key", "scroll", "select", "navigate", "batch"]);
 const extSnapshotTaps = new Map<string, (text: string, url: string) => void>();
 /**
  * Wraps the pane_act of one attached tab until the returned function is called. A second wrap on the same tab replaces the first.
@@ -544,6 +546,12 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     close?: (paneId: string, reason?: string) => Promise<void>;
     setCanvas?: (slots: { main?: string | null; second?: string | null }) => void;
   };
+  /** One read of an add-on tab for the agent: the page text fenced as outside data, shown to the tab's guard tap. */
+  const readTab = async (paneId: string, opts?: { full?: boolean }) => {
+    const r = await service.snapshot(paneId, opts);
+    extSnapshotTaps.get(paneId)?.(r.text, r.url);
+    return { text: fenceUntrustedPageText(r.text), url: r.url, title: r.title };
+  };
   const unavailable = (what: string) => {
     if (service.isPaired() && !service.status().connected) {
       return Object.assign(new Error(edgeNotRunningText(os.hostname())), { code: "E_UNAVAILABLE" });
@@ -709,9 +717,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             if (!b.snapshot) throw unavailable("pane_snapshot");
             return b.snapshot(paneId, agentId, opts);
           }
-          const r = await service.snapshot(paneId, opts);
-          extSnapshotTaps.get(paneId)?.(r.text, r.url);
-          return { text: fenceUntrustedPageText(r.text), url: r.url };
+          return readTab(paneId, opts);
         },
         async act(paneId, agentId, request, opts) {
           if (!service.isExtId(paneId)) {
@@ -726,7 +732,12 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           const r = wrap
             ? ((await wrap({ paneId, agentId, request, opts, run: (req) => service.act(paneId, agentId, req ?? request, opts) })) as Awaited<ReturnType<typeof service.act>>)
             : await service.act(paneId, agentId, request, opts);
-          return r.snapshot ? { ...r, snapshot: { text: fenceUntrustedPageText(r.snapshot.text) } } : r;
+          if (r.snapshot) return { ...r, snapshot: { text: fenceUntrustedPageText(r.snapshot.text) } };
+          // The add-on answers an act without the page after it; one read says what the act changed (or that nothing happened), like every other pane.
+          // A read that fails leaves the act's own answer as it is.
+          if (r.ok && !PAGE_CHANGING_KINDS.has(String(request.kind))) return r;
+          const look = await readTab(paneId).catch(() => undefined);
+          return look ? { ...r, snapshot: look } : r;
         },
         async yieldLease(paneId, agentId, reason) {
           if (!service.isExtId(paneId)) {

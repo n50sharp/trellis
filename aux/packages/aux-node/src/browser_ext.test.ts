@@ -16,6 +16,8 @@ import { SerialPublisher } from "../../pane/src/live/publish.ts";
 import { createBrowserExt, edgeNotRunningText, nodeBrowserExt, setNodeBrowserExt, setPaneOpenGuard, startRealBrowser, wrapExtAct, type ExtActCall } from "./browser_ext.ts";
 import { capturePane, SHOT_MAX_CHARS } from "./fleet_panes.ts";
 import { LivePaneController, withDesktopPanes } from "./panes.ts";
+import { PageViews, paneTools, Registry } from "../../tools/src/index.ts";
+import { makeCtx, rmrf, tempDir, text as toolText } from "../../tools/src/testutil.ts";
 import { createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 import { wireMinionPages } from "./wire_ui_minion.ts";
 
@@ -1133,6 +1135,8 @@ test("D83: a core that never answers the act's ledger row does not hold the act:
     r.ws.onmessage = (e) => {
       const m = JSON.parse(String(e.data));
       if (m.type === "act") r.ws.send(JSON.stringify({ type: "act_result", req_id: m.req_id, ok: true, result: "clicked" }));
+      // the read after the click (K27)
+      if (m.type === "snapshot") r.ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: "[e1] button Go", url: "https://example.com/", title: "Example" } }));
     };
     const panes = r.ext.panes(null) as { act(p: string, a: string, q: Record<string, unknown>): Promise<{ ok: boolean }> };
     const t0 = Date.now();
@@ -1733,5 +1737,172 @@ test("wrapPanes applyLease routes ext- panes to BrowserExtService and forwards o
   } finally {
     ext.service.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- K27: an add-on pane_act says what changed on the page, like every other pane (the add-on answers an act without a snapshot) ----
+const COLLAPSED = '[e222] button "Search" (collapsed)';
+const EXPANDED = '[e222] button "Search" (expanded)';
+
+/** An add-on whose act answers the real debugger_driver shape ({ok, kind, ref, point}, no snapshot) and whose page toggles on a click. */
+async function changeRig(o: { clicksChange?: boolean } = {}) {
+  const r = await addonRig();
+  const fake = { expanded: false, reads: 0, acts: 0, failRead: false, failAct: false };
+  r.ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.type === "act") {
+      fake.acts++;
+      if (fake.failAct) return void r.ws.send(JSON.stringify({ type: "act_result", req_id: m.req_id, ok: false, error: { code: "E_INTERNAL", message: "no element e222" } }));
+      if (o.clicksChange !== false && m.action?.kind === "click") fake.expanded = true;
+      r.ws.send(JSON.stringify({ type: "act_result", req_id: m.req_id, ok: true, result: { ok: true, kind: m.action?.kind, ref: "e222", point: { x: 10, y: 20 } } }));
+    } else if (m.type === "snapshot") {
+      fake.reads++;
+      if (fake.failRead) return void r.ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: false, error: { code: "E_INTERNAL", message: "page gone" } }));
+      r.ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: `Page: Shop\n${fake.expanded ? EXPANDED : COLLAPSED}`, url: "https://shop.example/", title: "Shop" } }));
+    }
+  };
+  const panes = r.ext.panes(null) as never;
+  const reg = new Registry();
+  for (const t of paneTools(() => panes, { settleMs: [0, 0, 0] })) reg.register(t);
+  const ws = tempDir();
+  const ctx = makeCtx(ws, { pageViews: new PageViews() });
+  let n = 0;
+  return {
+    ...r,
+    fake,
+    host: panes as { act(p: string, a: string, q: Record<string, unknown>): Promise<{ ok: boolean; snapshot?: { text: string; url?: string; title?: string }; error?: { code: string } }> },
+    async tool(name: string, args: Record<string, unknown>): Promise<string> {
+      const res = await reg.runTool(name, { pane_id: r.paneId, ...args }, { ...ctx, toolCallId: `tc-${++n}` });
+      return toolText(res);
+    },
+    async close() {
+      rmrf(ws);
+      await r.close();
+    },
+  };
+}
+
+test("K27: an add-on click result carries the page change line, as a non-add-on pane result does", async () => {
+  const r = await changeRig();
+  try {
+    await r.tool("pane_snapshot", {}); // the agent has looked at the page once
+    const out = await r.tool("pane_act", { kind: "click", ref: "e222" });
+    assert.match(out, /^step 1 click: click e222 \(result ok\)$/m);
+    assert.ok(out.includes(`~ ${EXPANDED} (was: ${COLLAPSED})`), out);
+    assert.ok(!/nothing happened/.test(out), out);
+  } finally {
+    await r.close();
+  }
+});
+
+test("K27: the host act of an add-on tab returns the page as a fenced snapshot with its address", async () => {
+  const r = await changeRig();
+  try {
+    const res = await r.host.act(r.paneId, "agent", { kind: "click", ref: "e222" });
+    assert.equal(res.ok, true);
+    assert.ok(res.snapshot, "the act result has the page after it");
+    assert.match(res.snapshot!.text, /^<untrusted source="pane">/);
+    assert.ok(res.snapshot!.text.includes(EXPANDED));
+    assert.equal(res.snapshot!.url, "https://shop.example/");
+    assert.equal(res.snapshot!.title, "Shop");
+    assert.equal(r.fake.reads, 1);
+  } finally {
+    await r.close();
+  }
+});
+
+test("K27: an add-on click that changes nothing says nothing happened", async () => {
+  const r = await changeRig({ clicksChange: false });
+  try {
+    await r.tool("pane_snapshot", {});
+    const out = await r.tool("pane_act", { kind: "click", ref: "e222" });
+    assert.match(out, /^step 1 click: click e222 \(result ok\)$/m);
+    assert.match(out, /nothing happened: the page of \S+ looks the same as before this click/);
+  } finally {
+    await r.close();
+  }
+});
+
+test("K27: type, key, scroll, select and navigate each get one read; wait and screenshot get none", async () => {
+  const r = await changeRig({ clicksChange: false });
+  try {
+    // navigate first: the tab is still on its attached address, so the service sees the asked site reached
+    for (const q of [{ kind: "navigate", url: `${GEV_TAB.url}next` }, { kind: "type", ref: "e1", text: "Japan" }, { kind: "key", key: "Enter" }, { kind: "scroll", direction: "down" }, { kind: "select", ref: "e2", value: "a" }]) {
+      const before = r.fake.reads;
+      const res = await r.host.act(r.paneId, "agent", q);
+      assert.ok(res.snapshot, `${q.kind} has a snapshot (${JSON.stringify(res)})`);
+      assert.equal(r.fake.reads - before, 1, `${q.kind}: one read`);
+    }
+    const before = r.fake.reads;
+    for (const q of [{ kind: "wait", ms: 1 }, { kind: "screenshot" }]) {
+      const res = await r.host.act(r.paneId, "agent", q);
+      assert.equal(res.snapshot, undefined, `${q.kind} has no snapshot`);
+    }
+    assert.equal(r.fake.reads, before, "wait and screenshot make no read");
+  } finally {
+    await r.close();
+  }
+});
+
+test("K27: a batch is read once, at its end", async () => {
+  const r = await changeRig();
+  try {
+    const res = await r.host.act(r.paneId, "agent", { kind: "batch", actions: [{ kind: "click", ref: "e222" }, { kind: "key", key: "Enter" }] });
+    assert.equal(res.ok, true);
+    assert.equal(r.fake.acts, 2);
+    assert.equal(r.fake.reads, 1, "one read for the whole batch");
+    assert.ok(res.snapshot!.text.includes(EXPANDED));
+  } finally {
+    await r.close();
+  }
+});
+
+test("K27: a read that fails leaves the ok act as it was", async () => {
+  const r = await changeRig();
+  try {
+    r.fake.failRead = true;
+    const res = await r.host.act(r.paneId, "agent", { kind: "click", ref: "e222" });
+    assert.equal(res.ok, true);
+    assert.equal(res.snapshot, undefined);
+    assert.equal(r.fake.reads, 1, "it did try to read");
+  } finally {
+    await r.close();
+  }
+});
+
+test("K27: a failed act on a tab that is still attached shows the page as it is", async () => {
+  const r = await changeRig();
+  try {
+    r.fake.failAct = true;
+    const res = await r.host.act(r.paneId, "agent", { kind: "click", ref: "e222" });
+    assert.equal(res.ok, false);
+    assert.equal(res.error?.code, "E_INTERNAL");
+    assert.ok(res.snapshot?.text.includes(COLLAPSED), "the page is shown");
+  } finally {
+    await r.close();
+  }
+});
+
+test("K27: a refused placeholder address makes no read", async () => {
+  const r = await changeRig();
+  try {
+    const res = await r.host.act(r.paneId, "agent", { kind: "navigate", url: "https://placeholder.invalid/" });
+    assert.equal(res.ok, false);
+    assert.equal(res.snapshot, undefined);
+    assert.equal(r.fake.reads, 0);
+  } finally {
+    await r.close();
+  }
+});
+
+test("K27: learned-skill runs and recording call service.act and get no extra read", async () => {
+  const r = await changeRig();
+  try {
+    const res = await r.ext.service.act(r.paneId, "agent", { kind: "click", ref: "e222" });
+    assert.equal(res.ok, true);
+    assert.equal(res.snapshot, undefined);
+    assert.equal(r.fake.reads, 0);
+  } finally {
+    await r.close();
   }
 });
