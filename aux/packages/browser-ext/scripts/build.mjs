@@ -44,18 +44,23 @@ if (releaseVersion) {
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-// 2. Strip TypeScript types from src/*.ts -> unpackedDir/*.js and rewrite .ts imports to .js.
+// 2. The pages' own chat card files the side panel draws with (K21: the review card is drawn once, in mission/static/chat-cards.mjs).
+const sharedDir = path.resolve(pkgRoot, "../mission/static");
+for (const f of ["chat-cards.mjs", "page-kit.mjs"]) fs.copyFileSync(path.join(sharedDir, f), path.join(unpackedDir, f));
+
+// 3. Strip TypeScript types from src/*.ts -> unpackedDir/*.js; rewrite .ts imports to .js and ../../mission/static/ ones to ./
 const tsImportRe = /((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.ts(["'])/g;
+const sharedImportRe = /((?:from|import)\s*\(?\s*["'])\.\.\/\.\.\/mission\/static\/([^"'/]+\.mjs["'])/g;
 for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
   if (!entry.isFile() || !entry.name.endsWith(".ts") || entry.name.endsWith(".test.ts")) continue;
   const srcPath = path.join(srcDir, entry.name);
   const raw = fs.readFileSync(srcPath, "utf8");
-  const stripped = stripTypeScriptTypes(raw, { mode: "strip" }).replace(tsImportRe, "$1$2.js$3");
+  const stripped = stripTypeScriptTypes(raw, { mode: "strip" }).replace(tsImportRe, "$1$2.js$3").replace(sharedImportRe, "$1./$2");
   const outName = entry.name.replace(/\.ts$/, ".js");
   fs.writeFileSync(path.join(unpackedDir, outName), stripped);
 }
 
-// 3. Package dist/trellis-browser-ext.zip.
+// 4. Package dist/trellis-browser-ext.zip.
 try {
   execFileSync("zip", ["-rq", zipPath, "."], { cwd: unpackedDir, stdio: "inherit" });
 } catch {

@@ -317,6 +317,83 @@
   cursor: not-allowed;
 }
 
+/* K21: the Keep / Drop / Save card of a review. The pages' chat-cards.mjs draws it, so its buttons carry the pages' class names */
+.assist-msg-review .btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.assist-msg-review .btn-primary {
+  border: none;
+  color: var(--accent-ink);
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+}
+
+.assist-msg-review .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--text-hi);
+}
+
+.assist-msg-review .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.assist-review-app {
+  font-weight: 700;
+}
+
+.assist-review-ops {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.assist-review-op {
+  display: flex;
+  flex-direction: column;
+}
+
+.assist-review-title {
+  font-weight: 600;
+}
+
+.assist-review-op.is-dropped .assist-review-title {
+  opacity: 0.6;
+}
+
+.assist-review-op .assist-approval-actions {
+  margin-top: 4px;
+}
+
+.assist-review-rename-form {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.assist-review-name {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
 .assist-thinking {
   align-self: flex-start;
   font-size: 12px;

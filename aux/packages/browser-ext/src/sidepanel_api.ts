@@ -72,7 +72,7 @@ export async function requestNodeHostPermission(
   return perms.request({ origins: [pattern] });
 }
 
-function authHeaders(sessionToken?: string): Record<string, string> {
+export function authHeaders(sessionToken?: string): Record<string, string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
   return headers;

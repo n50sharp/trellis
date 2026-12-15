@@ -13,6 +13,11 @@
 // Each action runs once, only while its line is fresh (a reload never runs it again). The POST answer reaches this file only as msg_id
 // and say, so the action (and a1's confirm card) is read from the msg_id too (replyPayload; chat_actions.ts replyId writes it).
 //
+// K21 (v1.2.0): the Keep / Drop / Save card of a review ("use source code", assist/source_chat.ts; the Learn API card,
+// learn/ops_review.ts) is drawn here, once (createReviewCards), as its own chat entry under the answer that names it; the add-on side
+// panel ships this file and draws the same card (browser-ext scripts/build.mjs, sidepanel_review.ts). Its data and rules are the server's
+// (GET <base>/assist/learn-reviews, POST <base>/assist/learn-review, assist/learn_review.ts); a refused press shows the server's sentence.
+//
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 
 import { node } from "./page-kit.mjs";
@@ -478,6 +483,148 @@ export function orderRowMessages(data, known, shown) {
   return out;
 }
 
+/** K21: the words of an answer that has a review card (assist/source_chat.ts and learn/ops_review.ts reviewText both say them). */
+const REVIEW_WORDS = "Keep or Drop each one";
+
+/** K21: what came of trying one op of a review, in plain words. */
+export function reviewOpResult(op) {
+  const v = op.verify;
+  return v.state === "works" ? "worked" : v.state === "failed" ? `did not work: ${v.detail}` : "not tried";
+}
+
+/**
+ * K21: the Keep / Drop / Save cards of the reviews, the ONE copy (the chat log below and the add-on side panel, browser-ext
+ * sidepanel_review.ts createSidepanelReviews, draw them). deps = { doc, doFetch, base, errorLine, redraw }.
+ * under(messages): msg_id -> the card that goes right under that answer. The reviews are read (GET <base>/assist/learn-reviews) once
+ * per answer that names one, and again after each press.
+ */
+export function createReviewCards({ doc, doFetch, base, errorLine, redraw }) {
+  const deciding = new Set(); // review ids with a press on its way
+  let reviews = [];
+  const reviewsReadFor = new Set();
+  const renaming = new Map(); // "<review id> <op id>" -> the new name being typed
+
+  async function readReviews() {
+    try {
+      const res = await doFetch(`${base}/assist/learn-reviews`, { headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error?.message ?? `HTTP ${res.status}`);
+      reviews = (data?.messages ?? []).filter((m) => m?.review);
+    } catch (err) {
+      errorLine.textContent = `The Keep or Drop card did not load: ${err?.message ?? err}.`;
+    }
+    redraw();
+  }
+
+  /** One press on a review card: the server decides (a refusal is its sentence), then the card is read again. */
+  async function reviewAct(review, body) {
+    if (deciding.has(review.id)) return;
+    deciding.add(review.id);
+    errorLine.textContent = "";
+    redraw();
+    try {
+      const res = await doFetch(`${base}/assist/learn-review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ review_id: review.id, ...body }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) errorLine.textContent = data?.error?.message ?? `HTTP ${res.status}`;
+      else if (body.action === "rename") renaming.delete(`${review.id} ${body.op_id}`);
+    } catch (err) {
+      errorLine.textContent = err?.message ?? String(err);
+    }
+    deciding.delete(review.id);
+    await readReviews();
+  }
+
+  /** The review card: app name, a row per op (title, result, Keep / Drop / Rename), Save and Close; done: its result line only. */
+  function reviewEntry(rm) {
+    const r = rm.review;
+    const item = node(doc, "div", "assist-msg assist-msg-agent assist-msg-review");
+    item.dataset.review = r.state;
+    item.append(node(doc, "p", "assist-msg-text assist-review-app", r.app.name));
+    if (r.state !== "open") {
+      item.append(node(doc, "p", "assist-approval-note assist-review-done", rm.text));
+      return item;
+    }
+    const busy = deciding.has(r.id);
+    const button = (label, cls, onClick) => {
+      const b = node(doc, "button", `btn ${cls}`, label);
+      b.type = "button";
+      b.disabled = busy;
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault?.();
+        onClick();
+      });
+      return b;
+    };
+    const list = node(doc, "ul", "assist-review-ops");
+    for (const op of r.ops) {
+      const key = `${r.id} ${op.id}`;
+      const li = node(doc, "li", `assist-review-op ${op.choice === "keep" ? "is-kept" : "is-dropped"}`);
+      li.append(node(doc, "span", "assist-review-title", op.title), node(doc, "span", "assist-approval-note assist-review-result", reviewOpResult(op)));
+      const row = node(doc, "div", "assist-approval-actions assist-review-actions");
+      const keep = button("Keep", "assist-review-keep", () => void reviewAct(r, { action: "keep", op_id: op.id }));
+      const drop = button("Drop", "assist-review-drop", () => void reviewAct(r, { action: "drop", op_id: op.id }));
+      keep.setAttribute("aria-pressed", String(op.choice === "keep"));
+      drop.setAttribute("aria-pressed", String(op.choice !== "keep"));
+      const rename = button("Rename", "ghost assist-review-rename", () => {
+        if (renaming.has(key)) renaming.delete(key);
+        else renaming.set(key, op.title);
+        redraw();
+      });
+      row.append(keep, drop, rename);
+      li.append(row);
+      if (renaming.has(key)) {
+        const form = node(doc, "form", "assist-change-form assist-review-rename-form");
+        const input = doc.createElement("input");
+        input.type = "text";
+        input.className = "assist-change-input assist-review-name";
+        input.setAttribute("aria-label", `New name for ${op.title}`);
+        input.value = renaming.get(key);
+        input.disabled = busy;
+        input.addEventListener("input", () => renaming.set(key, input.value));
+        const go = node(doc, "button", "btn assist-change-send", "Rename");
+        go.type = "submit";
+        go.disabled = busy;
+        form.append(input, go);
+        form.addEventListener("submit", (ev) => {
+          ev.preventDefault?.();
+          void reviewAct(r, { action: "rename", op_id: op.id, name: String(input.value ?? "").trim() });
+        });
+        li.append(form);
+      }
+      list.append(li);
+    }
+    const foot = node(doc, "div", "assist-approval-actions assist-review-footer");
+    foot.append(button("Save", "btn-primary assist-review-save", () => void reviewAct(r, { action: "save" })), button("Close", "ghost assist-review-close", () => void reviewAct(r, { action: "close" })));
+    item.append(list, foot);
+    return item;
+  }
+
+  function under(messages) {
+    const cards = new Map();
+    const shown = new Set();
+    for (const msg of messages) {
+      if (msg.role !== "agent" || !String(msg.text ?? "").includes(REVIEW_WORDS)) continue;
+      if (!reviewsReadFor.has(msg.msg_id)) {
+        reviewsReadFor.add(msg.msg_id);
+        void readReviews();
+      }
+      // its card: the newest review begun before this answer that no earlier answer shows
+      const rm = reviews.filter((m) => !shown.has(m.review.id) && String(m.at) <= String(msg.at)).sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
+      if (rm) {
+        shown.add(rm.review.id);
+        cards.set(msg.msg_id, reviewEntry(rm));
+      }
+    }
+    return cards;
+  }
+
+  return { under };
+}
+
 /**
  * The cards of one panel's chat log.
  * deps = { doc, talk, doFetch, base, nowMs, errorLine, isVerbose, isSending, redraw, redo, applyPatch, holdLive, pollApprovals }
@@ -502,6 +649,7 @@ export function createChatCards(deps) {
     ...(deps.waitMs !== undefined ? { waitMs: deps.waitMs } : {}),
   });
   const pageRuns = new Map();
+  const reviewCards = createReviewCards({ doc, doFetch, base, errorLine, redraw });
   const ranStore = deps.storage !== undefined ? deps.storage : (() => { try { return globalThis.sessionStorage ?? null; } catch { return null; } })();
   const RAN_KEY = "kheira.chat.pageActionsRan";
   function ranBefore(key) {
@@ -1017,7 +1165,13 @@ export function createChatCards(deps) {
 
   /** The one render entry point: every node of the chat log for these messages, and while the agent works its Thinking line and steps. */
   function render(messages, { working = false, liveSteps = [] } = {}) {
-    const nodes = messages.map(renderMessage);
+    const nodes = [];
+    const cards = reviewCards.under(messages);
+    for (const msg of messages) {
+      nodes.push(renderMessage(msg));
+      const card = cards.get(msg.msg_id);
+      if (card) nodes.push(card);
+    }
     if (working) {
       nodes.push(node(doc, "div", "assist-thinking", "Thinking…"));
       // One short line per step under the Thinking line (hidden when the owner turned verbose off)

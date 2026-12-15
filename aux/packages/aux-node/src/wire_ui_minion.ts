@@ -6,6 +6,7 @@ import { createExploreChat, matchExplore, splitCanvasHint, type ExplorePaneRow, 
 import { createChatExploreStops, isExploreStop, stopExploringTurn, STOPPED_EXPLORING } from "../../mission/src/assist/explore_chat_stop.ts";
 import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_learn.ts";
 import { createNodeSourceChat, type NodeSourceChat } from "./wire_source_chat.ts";
+import { handleLearnReviewHttp } from "../../mission/src/assist/learn_review.ts";
 import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkLine, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
 import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
 import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_NEW_CHAT, NOT_SENT_STOPPED, waitingLine } from "../../mission/src/assist/turn_queue.ts";
@@ -68,7 +69,7 @@ import path from "node:path";
 let minionSource: NodeSourceChat | null = null;
 /** SRC-5: where this minion's source run writes its source_* ledger events; set by wireUiMinion (its core port). */
 let minionSourceAudit: ((kind: string, payload: Record<string, unknown>) => unknown) | null = null;
-function minionSourceChat(): NodeSourceChat {
+export function minionSourceChat(): NodeSourceChat {
   return (minionSource ??= createNodeSourceChat({
     host: nodeSourceHost,
     share: async () => ({ machines: 0, later: true }),
@@ -1205,7 +1206,8 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       missionLedger,
       ...(w.browserExt ? { browserExt: w.browserExt } : {}),
       ...(paneHost && canvas ? { panesHost: paneHost, canvas, nodeId } : {}),
-      restart: composeHttp(addonContext.handler, ...(missionWords ? [missionWords.handler] : []), createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),
+      // K21: the Keep / Drop / Save card of "use source code" on this machine (its chat on this page and in the add-on reads it here)
+      restart: composeHttp(addonContext.handler, (req, res) => handleLearnReviewHttp(minionSourceChat().reviews, req, res), ...(missionWords ? [missionWords.handler] : []), createMinionAgentsHttp({ tasks: tracker.tasks, steer: steerLocal, login: () => "owner" }), createRestartHttpHandler({ coreCall: (m, p) => w.port.call(m, p), role: "minion" })),
       onError: w.onError,
     });
     return {

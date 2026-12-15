@@ -1678,3 +1678,49 @@ test("K11: createMinionPaneHost().list() returns mission_id for real controller 
   assert.equal(rows[1].pane_id, "p-owner-1");
   assert.equal(rows[1].mission_id, undefined);
 });
+
+test("K21: the minion page answers the review card's routes (GET learn-reviews, POST learn-review) from this machine's source chat", async () => {
+  const { wireMinionPages, minionSourceChat } = await import("./wire_ui_minion.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wmp-"));
+  const configDir = path.join(dir, "config");
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
+  const core = new FakeCore([]);
+  core.call = (async (method: string) => (method === "fleet.status" ? { state: "connected", overlord: "ov-1" } : {})) as never;
+  const w = await wireMinionPages({ port: core, runner: null, turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => [] }), stateDir: path.join(dir, "state"), configDir, onError() {} } as never);
+  assert.ok(w);
+  // what "use source code" opens on this machine (assist/source_chat.ts reviews.begin): a worked, a not tried and a failed op
+  const reviews = minionSourceChat().reviews;
+  const review = reviews.begin(
+    {
+      app: { name: "God's Eye View", origin: "https://geo.test" },
+      machine: "Test Rig",
+      rows: [
+        { id: "s-clouds", kind: "command", title: "Show clouds", outcome: "works", words: "the cloud layer came on", keep: true, change: "new", data: {}, evidence: { fields: [] } },
+        { id: "s-ships", kind: "command", title: "Track ships", outcome: "unchecked", words: "it needs a ship id", keep: true, change: "new", data: {}, evidence: { fields: [] } },
+      ],
+      skipped: [],
+      vocab: [],
+      review: { id: "ops-1", ops: [{ id: "flights", title: "Flights list", takes: [], calls: 1, verify: { state: "failed", detail: "the app answered 500" }, choice: null }] },
+    } as never,
+    { session_id: "minion-page", pane_id: "p1", make: {} as never },
+  );
+  try {
+    const api = `http://127.0.0.1:${w.handle.port}/mission/api/assist`;
+    const list = await fetch(`${api}/learn-reviews`);
+    assert.equal(list.status, 200, "the card's list is served on the minion page (it answered 404 before)");
+    const mine = ((await list.json()) as { messages: Array<{ review: { id: string; ops: Array<{ title: string }> } }> }).messages.find((m) => m.review.id === review.id);
+    assert.deepEqual(mine?.review.ops.map((o) => o.title), ["Show clouds", "Track ships", "Flights list"]);
+    const post = (body: unknown) => fetch(`${api}/learn-review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const kept = await post({ review_id: review.id, action: "keep", op_id: "s-ships" });
+    assert.equal(kept.status, 200);
+    assert.equal(((await kept.json()) as { review: { ops: Array<{ id: string; choice: string }> } }).review.ops.find((o) => o.id === "s-ships")?.choice, "keep");
+    const refused = await post({ review_id: review.id, action: "keep", op_id: "op:flights" });
+    assert.equal(refused.ok, false);
+    assert.equal(((await refused.json()) as { error: { message: string } }).error.message, "That data read did not work when I tried it, so I will not save it. Drop it instead.");
+  } finally {
+    reviews.close(review.id);
+    await w.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

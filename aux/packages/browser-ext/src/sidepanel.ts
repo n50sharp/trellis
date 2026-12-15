@@ -38,6 +38,7 @@ import {
   startWatchLearn,
   stopWatchLearn,
 } from "./sidepanel_api.ts";
+import { createSidepanelReviews } from "./sidepanel_review.ts";
 
 declare const chrome: {
   runtime: {
@@ -145,6 +146,8 @@ const openFolds = new Set<string>();
 const deciding = new Set<string>();
 let historyLoadedFor = "";
 let learnStatus: ExtLearnStatus | null = null;
+/** K21: the Keep / Drop / Save card of a review, drawn right under the answer that names it (the pages' own card). */
+const reviewCards = createSidepanelReviews({ doc: document, node: () => currentState, errorLine: chatError, redraw: () => renderChat() });
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -319,6 +322,7 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
     welcome.append(el("p", "assist-msg-text", "Attach a tab and ask me to read or act on it."));
     chatLog.append(welcome);
   } else {
+    const cards = reviewCards.under(chatMessages);
     for (const it of items) {
       if (it.role === "thinking") {
         chatLog.append(it.steps ? stepList(it.steps.lines) : el("div", "assist-thinking", it.text));
@@ -356,6 +360,8 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
         bubble.append(row);
       }
       chatLog.append(bubble);
+      const card = cards.get(it.key);
+      if (card) chatLog.append(card);
     }
   }
   lastRenderedKey = key;
