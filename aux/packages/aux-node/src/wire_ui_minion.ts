@@ -27,7 +27,8 @@ import { answerByWords, approvalsForChat, approvalsOfMission } from "../../missi
 import { approvalWordOf } from "../../mission/src/assist/mission_words.ts";
 import { createMinionChatCommand } from "../../mission/src/minionui/command.ts";
 import { missionChatRecord, type MissionLedger } from "../../mission/src/minionui/ui.ts";
-import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
+import { extUpdateMessage, getRegisteredBrowserStatus, nodeHolds, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
+import { chatSessionKey } from "../../mission/src/browserext/holds.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
 import { reportLines } from "./agent_control.ts";
 import { loadMinionPagesConfig, startMinionPages, type MinionPagesHandle, type MinionPaneHost, type MinionPaneRow } from "./minion_pages.ts";
@@ -599,6 +600,7 @@ export function createMinionChat(deps: {
   // One continuing agent session for the minion page; New chat (POST /mission/api/assist/new) starts another.
   let generation = 0;
   let sessionId = "minion-page";
+  let lastAgent: string | undefined; // the agent this chat last talked to: New chat lets go of the tabs its session held
   // Approvals asked before New chat are not part of the new chat (an answered one never comes back; one still waiting stays)
   let since = "";
   // The step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers of this chat's running message
@@ -697,6 +699,7 @@ export function createMinionChat(deps: {
   const askInner = async (text: string, key: string, ownerLine: () => void): Promise<string> => {
       const agent = await deps.agent();
       if (!agent) throw new CoreError({ code: "E_UNAVAILABLE", message: "No agent is running on this machine yet." });
+      lastAgent = agent;
       const asked = generation; // D101: an answer that arrives after New chat belongs to the old chat and is not put in the new one
       ownerLine(); // R181: the owner's line goes in when its turn starts, so the answer below it is its own
       // A bare "stop" while this chat explores ends the exploring session (its turn is cancelled) and gets
@@ -728,11 +731,23 @@ export function createMinionChat(deps: {
       // The owner asked for whatever the agent does in this turn: its pane actions pass the trust-mode gate
       // (owner_chat_request) and are reported back below.
       const turn = deps.ownerTurns?.begin(agent);
-      let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>;
+      const ranIn = sessionId;
+      let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>> | undefined;
+      let why = ""; // K31: the model's own words for a turn that ended in error, when it gave them
       try {
         out = await ownerTurn(agent, text);
+      } catch (err) {
+        why = String((err as { message?: unknown } | null)?.message ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
       } finally {
         turn?.end();
+      }
+      if (!out || out.stop_reason === "error") {
+        // Say so once, and let go of the tabs this chat held (they stayed held for ten minutes), so the next message is not refused
+        nodeHolds()?.releaseSession({ kind: "chat", id: chatSessionKey(agent, ranIn) });
+        let closing = `The model connection broke${why ? ` (${why})` : ""}, so your message was not finished. Send it again.`;
+        if (deps.agentName) closing = applyNamePrefix(closing, deps.agentName(), deps.ownerNames?.());
+        if (asked === generation) push("agent", closing);
+        return closing;
       }
       let say = cleanReply(out.text ?? "").trim() || (out.stop_reason === "end" ? "(no answer)" : `The agent stopped: ${out.stop_reason}.`);
       if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
@@ -784,6 +799,7 @@ export function createMinionChat(deps: {
   };
   return {
     reset() {
+      if (lastAgent) nodeHolds()?.releaseSession({ kind: "chat", id: chatSessionKey(lastAgent, sessionId) });
       generation += 1;
       sessionId = `minion-page-${generation}-${now().getTime().toString(36)}`;
       log.splice(0, log.length);

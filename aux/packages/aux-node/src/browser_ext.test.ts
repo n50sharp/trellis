@@ -11,6 +11,8 @@ import { test } from "node:test";
 import { scopePanesToMission } from "../../mission/src/browserext/index.ts";
 import type { WsConn } from "../../mission/src/browserext/ws.ts";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
+import { evidenceNote } from "../../mission/src/assist/index.ts";
+import { OwnerTurns } from "../../pane/src/controller/owner_turns.ts";
 import { fakeCore as makeFakePaneCore } from "../../pane/src/controller/fake.ts";
 import { SerialPublisher } from "../../pane/src/live/publish.ts";
 import { createBrowserExt, edgeNotRunningText, nodeBrowserExt, setNodeBrowserExt, setPaneOpenGuard, startRealBrowser, wrapExtAct, type ExtActCall } from "./browser_ext.ts";
@@ -1902,6 +1904,76 @@ test("K27: learned-skill runs and recording call service.act and get no extra re
     assert.equal(res.ok, true);
     assert.equal(res.snapshot, undefined);
     assert.equal(r.fake.reads, 0);
+  } finally {
+    await r.close();
+  }
+});
+
+// K31 (c): an add-on act is an action of the owner's chat turn (it reported nothing before, so every add-on turn ended with "no action was run")
+const NO_ACTION = /no action was run on the screen/i;
+const typedFake = (r: Awaited<ReturnType<typeof addonRig>>): void => {
+  r.ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.type === "act") r.ws.send(JSON.stringify({ type: "act_result", req_id: m.req_id, ok: true, result: { ok: true, kind: m.action?.kind, ref: m.action?.ref } }));
+    if (m.type === "snapshot") r.ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: '[e344] textbox "Where"', url: "https://example.com/", title: "Example" } }));
+  };
+};
+const evidenceOf = (turn: { reports: Array<{ ok: boolean; summary: string }> }): string =>
+  evidenceNote('type e344 "Japan" in the search box', "I typed Japan in the search box.", turn.reports.map((x) => ({ ok: x.ok, kind: /^\W*(snapshot|read)\b/i.test(x.summary) ? "snapshot" : "act" })));
+
+test("K31 (c): an add-on act that worked, in an owner turn, is reported to that turn: the turn's reply gets no 'no action' note", async () => {
+  const ownerTurns = new OwnerTurns();
+  const r = await addonRig({ ownerTurns });
+  try {
+    typedFake(r);
+    const panes = r.ext.panes(null) as { act(p: string, a: string, q: Record<string, unknown>): Promise<{ ok: boolean }> };
+    const turn = ownerTurns.begin("missioner");
+    const out = await panes.act(r.paneId, "missioner", { kind: "type", ref: "e344", text: "Japan" });
+    turn.end();
+    assert.equal(out.ok, true);
+    assert.equal(turn.reports.length, 1);
+    assert.deepEqual({ ...turn.reports[0]!, summary: undefined }, { pane_id: r.paneId, step: turn.reports[0]!.step, kind: "type", ok: true, summary: undefined });
+    assert.match(turn.reports[0]!.summary, /e344/);
+    assert.doesNotMatch(evidenceOf(turn), NO_ACTION);
+  } finally {
+    await r.close();
+  }
+});
+
+test("K31 (c): a batch reports one step per step; a failed step is reported with its error", async () => {
+  const ownerTurns = new OwnerTurns();
+  const r = await addonRig({ ownerTurns });
+  try {
+    let n = 0;
+    r.ws.onmessage = (e) => {
+      const m = JSON.parse(String(e.data));
+      if (m.type === "act") r.ws.send(JSON.stringify(++n === 2 ? { type: "act_result", req_id: m.req_id, ok: false, error: { code: "E_INTERNAL", message: "no element e9" } } : { type: "act_result", req_id: m.req_id, ok: true, result: { ok: true } }));
+      if (m.type === "snapshot") r.ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: "[e1] button Go", url: "https://example.com/", title: "Example" } }));
+    };
+    const panes = r.ext.panes(null) as { act(p: string, a: string, q: Record<string, unknown>): Promise<{ ok: boolean }> };
+    const turn = ownerTurns.begin("missioner");
+    await panes.act(r.paneId, "missioner", { kind: "batch", actions: [{ kind: "click", ref: "e1" }, { kind: "click", ref: "e9" }] });
+    turn.end();
+    assert.deepEqual(turn.reports.map((x) => [x.kind, x.ok]), [["click", true], ["click", false]]);
+    assert.equal(turn.reports[1]!.error?.code, "E_INTERNAL");
+  } finally {
+    await r.close();
+  }
+});
+
+test("K31 (c): a turn with no act still gets the 'no action' note, and an act outside any owner turn reports nowhere", async () => {
+  const ownerTurns = new OwnerTurns();
+  const r = await addonRig({ ownerTurns });
+  try {
+    typedFake(r);
+    const quiet = ownerTurns.begin("missioner");
+    quiet.end();
+    assert.match(evidenceOf(quiet), NO_ACTION);
+    const panes = r.ext.panes(null) as { act(p: string, a: string, q: Record<string, unknown>): Promise<{ ok: boolean }> };
+    const after = ownerTurns.begin("someone-else");
+    await panes.act(r.paneId, "missioner", { kind: "click", ref: "e1" });
+    after.end();
+    assert.deepEqual(after.reports, []);
   } finally {
     await r.close();
   }

@@ -18,6 +18,7 @@ import { createFilePairingStore, PAIRING_FILE, type PairingStore } from "../../m
 import { APP_WINDOW_HOST, appWindowMarker, noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
 import { placeholderNavigateRefusal } from "../../pane/src/controller/act.ts";
+import type { OwnerTurns } from "../../pane/src/controller/owner_turns.ts";
 import { fenceUntrustedPageText } from "../../pane/src/driver/sensitive.ts";
 import { OverlayPublisher, type SerialPublisher } from "../../pane/src/live/index.ts";
 import { SHOT_MAX_CHARS, SHOT_QUALITIES } from "./fleet_panes.ts";
@@ -249,6 +250,8 @@ export interface BrowserExtWiringOptions {
   core: BrowserExtCore;
   publisher: SerialPublisher;
   onError?: (err: unknown) => void;
+  /** Agent control's owner turns: an act on an add-on tab is reported to the owner's chat turn that asked for it. */
+  ownerTurns?: Pick<OwnerTurns, "report">;
   requestTimeoutMs?: number;
   /** This node's desktop, to start the real browser (default: panes.ts nodeDesktop; tests pass a fake). */
   desktop?: () => BrowserLauncherDesktop | null | undefined;
@@ -552,6 +555,23 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     extSnapshotTaps.get(paneId)?.(r.text, r.url);
     return { text: fenceUntrustedPageText(r.text), url: r.url, title: r.title };
   };
+  /** One act on an add-on tab, with the page read after it. */
+  const actOnTab = async (paneId: string, agentId: string, request: Record<string, unknown>, opts?: { intent?: string; signal?: AbortSignal }): Promise<Awaited<ReturnType<typeof service.act>>> => {
+    // An add-on tab is never sent to a placeholder / reserved address either (a batch's navigate steps included)
+    const steps = request && (request as { kind?: unknown }).kind === "batch" && Array.isArray((request as { actions?: unknown }).actions) ? ((request as { actions: unknown[] }).actions) : [request];
+    const fake = steps.map((a) => placeholderNavigateRefusal(a)).find(Boolean);
+    if (fake) return { ok: false, step: 0, kind: "navigate", summary: "navigate refused (placeholder_address)", error: { code: "placeholder_address", message: fake } };
+    const wrap = extActWraps.get(paneId);
+    const r = wrap
+      ? ((await wrap({ paneId, agentId, request, opts, run: (req) => service.act(paneId, agentId, req ?? request, opts) })) as Awaited<ReturnType<typeof service.act>>)
+      : await service.act(paneId, agentId, request, opts);
+    if (r.snapshot) return { ...r, snapshot: { text: fenceUntrustedPageText(r.snapshot.text) } };
+    // The add-on answers an act without the page after it; one read says what the act changed (or that nothing happened), like every other pane.
+    // A read that fails leaves the act's own answer as it is.
+    if (r.ok && !PAGE_CHANGING_KINDS.has(String(request.kind))) return r;
+    const look = await readTab(paneId).catch(() => undefined);
+    return look ? { ...r, snapshot: look } : r;
+  };
   const unavailable = (what: string) => {
     if (service.isPaired() && !service.status().connected) {
       return Object.assign(new Error(edgeNotRunningText(os.hostname())), { code: "E_UNAVAILABLE" });
@@ -724,20 +744,10 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             if (!b.act) throw unavailable("pane_act");
             return b.act(paneId, agentId, request, opts);
           }
-          // An add-on tab is never sent to a placeholder / reserved address either (a batch's navigate steps included)
-          const steps = request && (request as { kind?: unknown }).kind === "batch" && Array.isArray((request as { actions?: unknown }).actions) ? ((request as { actions: unknown[] }).actions) : [request];
-          const fake = steps.map((a) => placeholderNavigateRefusal(a)).find(Boolean);
-          if (fake) return { ok: false, step: 0, kind: "navigate", summary: "navigate refused (placeholder_address)", error: { code: "placeholder_address", message: fake } };
-          const wrap = extActWraps.get(paneId);
-          const r = wrap
-            ? ((await wrap({ paneId, agentId, request, opts, run: (req) => service.act(paneId, agentId, req ?? request, opts) })) as Awaited<ReturnType<typeof service.act>>)
-            : await service.act(paneId, agentId, request, opts);
-          if (r.snapshot) return { ...r, snapshot: { text: fenceUntrustedPageText(r.snapshot.text) } };
-          // The add-on answers an act without the page after it; one read says what the act changed (or that nothing happened), like every other pane.
-          // A read that fails leaves the act's own answer as it is.
-          if (r.ok && !PAGE_CHANGING_KINDS.has(String(request.kind))) return r;
-          const look = await readTab(paneId).catch(() => undefined);
-          return look ? { ...r, snapshot: look } : r;
+          const r = await actOnTab(paneId, agentId, request, opts);
+          // K31: the owner's chat turn that asked for this act is told what it did (the pane controller does the same for Trellis panes)
+          for (const st of r.steps ?? [r]) o.ownerTurns?.report(agentId, { pane_id: paneId, step: st.step, kind: st.kind, ok: st.ok, summary: st.summary, ...(st.error ? { error: st.error } : {}) });
+          return r;
         },
         async yieldLease(paneId, agentId, reason) {
           if (!service.isExtId(paneId)) {

@@ -1724,3 +1724,86 @@ test("K21: the minion page answers the review card's routes (GET learn-reviews, 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// K31 (a) + (b): a model error ends the chat turn with ONE plain line and frees the tab; New chat frees the left chat's tab too
+const CLOSING_EPIPE = "The model connection broke (terminated: read EPIPE), so your message was not finished. Send it again.";
+const K31_PANE = "x-1837486672-72a04b";
+
+async function k31Rig(turn: (agent: string, prompt: string, o: { session_id: string }) => Promise<unknown>) {
+  const { createMinionChat } = await import("./wire_ui_minion.ts");
+  const { TabHolds, setNodeHolds } = await import("../../mission/src/browserext/index.ts");
+  const { chatSessionKey } = await import("../../mission/src/browserext/holds.ts");
+  const holds = new TabHolds();
+  setNodeHolds(holds);
+  const chat = createMinionChat({ turns: async () => ({ turn: turn as never }), agent: async () => "missioner" });
+  const claim = (session_id: string) => holds.claim(K31_PANE, { kind: "chat", id: chatSessionKey("missioner", session_id) });
+  const owns = (session_id: string) => holds.freeFor(K31_PANE, { kind: "chat", id: chatSessionKey("missioner", session_id) });
+  return { chat, holds, claim, owns, close: () => setNodeHolds(null) };
+}
+
+test("K31 (a): a turn that throws E_PROVIDER ends with one plain closing line in the chat; nothing throws", async () => {
+  const r = await k31Rig(async () => {
+    throw { code: "E_PROVIDER", message: "terminated: read EPIPE" };
+  });
+  try {
+    assert.equal(await r.chat.ask("type e469 Japan"), CLOSING_EPIPE);
+    assert.deepEqual(r.chat.history().map((m) => [m.role, m.text]), [["owner", "type e469 Japan"], ["agent", CLOSING_EPIPE]]);
+  } finally {
+    r.close();
+  }
+});
+
+test("K31 (a): a long error message is clipped to 160 characters", async () => {
+  const r = await k31Rig(async () => {
+    throw new Error("x".repeat(400));
+  });
+  try {
+    assert.equal(await r.chat.ask("hi"), `The model connection broke (${"x".repeat(160)}), so your message was not finished. Send it again.`);
+  } finally {
+    r.close();
+  }
+});
+
+test("K31 (a): a turn that returns stop_reason 'error' gets the closing line; a cancelled turn keeps today's line", async () => {
+  const errored = await k31Rig(async () => ({ stop_reason: "error" }));
+  const cancelled = await k31Rig(async () => ({ stop_reason: "cancelled" }));
+  try {
+    assert.equal(await errored.chat.ask("hi"), "The model connection broke, so your message was not finished. Send it again.");
+    assert.equal(errored.chat.history().at(-1)!.text, "The model connection broke, so your message was not finished. Send it again.");
+    assert.equal(await cancelled.chat.ask("hi"), "The agent stopped: cancelled.");
+  } finally {
+    errored.close();
+    cancelled.close();
+  }
+});
+
+test("K31 (b): a turn whose act claimed a tab and then ended E_PROVIDER frees the tab at once; an ok turn keeps its hold", async () => {
+  let fail = true;
+  const r = await k31Rig(async (_a, _p, o) => {
+    assert.deepEqual(r.claim(o.session_id), { ok: true });
+    if (fail) throw { code: "E_PROVIDER", message: "terminated: read EPIPE" };
+    return { stop_reason: "end", text: "Typed it." };
+  });
+  try {
+    await r.chat.ask("type e469 Japan");
+    // any other chat claims the pane at once (before: "Pane x-... is in use by another session" for 10 minutes)
+    assert.equal(r.owns("another-chat"), true, "the tab is free after the turn ended in error");
+    fail = false;
+    await r.chat.ask("type e469 Japan");
+    assert.equal(r.owns("another-chat"), false, "an ok turn keeps its tab hold");
+  } finally {
+    r.close();
+  }
+});
+
+test("K31 (b): New chat frees the tabs the left chat held", async () => {
+  const r = await k31Rig(async (_a, _p, o) => (r.claim(o.session_id), { stop_reason: "end", text: "Done." }));
+  try {
+    await r.chat.ask("type e469 Japan");
+    assert.equal(r.owns("someone-else"), false, "held while the chat lives");
+    r.chat.reset();
+    assert.equal(r.owns("someone-else"), true, "free after New chat");
+  } finally {
+    r.close();
+  }
+});

@@ -1187,7 +1187,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   const coreApi = new SocketCoreApi(endpoint, ctx.onError);
   const publisher = new SerialPublisher(coreApi);
   // The pairing file goes in the folder given with --aux-state (ctx.stateDir), like the skills do
-  const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}) });
+  const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}), ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns } : {}) });
   setNodeHolds(browserExt.service.holds); // R180: one session per tab, for the explore chat too
   // Attached tabs belong to a mission: a mission's agent meets only its mission's tabs.
   // One memory of the add-on link for every controller of this node
