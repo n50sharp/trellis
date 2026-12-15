@@ -1725,8 +1725,9 @@ test("K21: the minion page answers the review card's routes (GET learn-reviews, 
   }
 });
 
-// K31 (a) + (b): a model error ends the chat turn with ONE plain line and frees the tab; New chat frees the left chat's tab too
-const CLOSING_EPIPE = "The model connection broke (terminated: read EPIPE), so your message was not finished. Send it again.";
+// K31 (a) + (b), K35 (b: the line names the cut, not the connection): a model error ends the chat turn with ONE plain line and frees the tab; New chat frees the left chat's tab too
+const CLOSING_EPIPE = "The model stopped answering (terminated: read EPIPE), so the answer was not finished. What was already done on the page stays done; send it again if it did not work.";
+const CLOSING_TAIL = ", so the answer was not finished. What was already done on the page stays done; send it again if it did not work.";
 const K31_PANE = "x-1837486672-72a04b";
 
 async function k31Rig(turn: (agent: string, prompt: string, o: { session_id: string }) => Promise<unknown>) {
@@ -1758,7 +1759,7 @@ test("K31 (a): a long error message is clipped to 160 characters", async () => {
     throw new Error("x".repeat(400));
   });
   try {
-    assert.equal(await r.chat.ask("hi"), `The model connection broke (${"x".repeat(160)}), so your message was not finished. Send it again.`);
+    assert.equal(await r.chat.ask("hi"), `The model stopped answering (${"x".repeat(160)})${CLOSING_TAIL}`);
   } finally {
     r.close();
   }
@@ -1768,8 +1769,8 @@ test("K31 (a): a turn that returns stop_reason 'error' gets the closing line; a 
   const errored = await k31Rig(async () => ({ stop_reason: "error" }));
   const cancelled = await k31Rig(async () => ({ stop_reason: "cancelled" }));
   try {
-    assert.equal(await errored.chat.ask("hi"), "The model connection broke, so your message was not finished. Send it again.");
-    assert.equal(errored.chat.history().at(-1)!.text, "The model connection broke, so your message was not finished. Send it again.");
+    assert.equal(await errored.chat.ask("hi"), `The model stopped answering${CLOSING_TAIL}`);
+    assert.equal(errored.chat.history().at(-1)!.text, `The model stopped answering${CLOSING_TAIL}`);
     assert.equal(await cancelled.chat.ask("hi"), "The agent stopped: cancelled.");
   } finally {
     errored.close();

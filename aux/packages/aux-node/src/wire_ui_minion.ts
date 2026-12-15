@@ -744,7 +744,7 @@ export function createMinionChat(deps: {
       if (!out || out.stop_reason === "error") {
         // Say so once, and let go of the tabs this chat held (they stayed held for ten minutes), so the next message is not refused
         nodeHolds()?.releaseSession({ kind: "chat", id: chatSessionKey(agent, ranIn) });
-        let closing = `The model connection broke${why ? ` (${why})` : ""}, so your message was not finished. Send it again.`;
+        let closing = `The model stopped answering${why ? ` (${why})` : ""}, so the answer was not finished. What was already done on the page stays done; send it again if it did not work.`;
         if (deps.agentName) closing = applyNamePrefix(closing, deps.agentName(), deps.ownerNames?.());
         if (asked === generation) push("agent", closing);
         return closing;

@@ -40,7 +40,7 @@ test("an owner chat turn is open while the agent works and ends with the answer,
     turns: async () => ({ turn: async () => { throw new Error("boom"); } }),
   });
   // K31: a model error is not thrown at the owner: the chat says so in one plain closing line, and the turn is closed
-  assert.equal(await failing.ask("again"), "The model connection broke (boom), so your message was not finished. Send it again.");
+  assert.equal(await failing.ask("again"), "The model stopped answering (boom), so the answer was not finished. What was already done on the page stays done; send it again if it did not work.");
   assert.equal(control.ownerTurns.active("worker"), false);
 });
 

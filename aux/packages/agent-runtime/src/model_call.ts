@@ -109,6 +109,9 @@ function nextChainModel(rt: AgentRuntime, chain: readonly string[], tried: Set<s
 export async function executeWithRetryAndFallback(rt: AgentRuntime, session: SessionEntry, turn: ActiveTurnState, text: string): Promise<void> {
   const chain = [...new Set([rt.profile.model, ...(rt.profile.fallback ?? [])].filter((id) => id))];
   const triedModels = new Set<string>([turn.effectiveModel.id]);
+  // K35: the retry budget is per model request, not per turn: a turn makes many model calls, so it restarts once the model answered since the last failure
+  const answers = () => session.agent.state.messages.filter((m) => m.role === "assistant" && m.stopReason !== "error").length;
+  let answered = answers();
   let retryCount = 0;
   let rotateRetried = false;
   let compressRetried = false;
@@ -135,6 +138,9 @@ export async function executeWithRetryAndFallback(rt: AgentRuntime, session: Ses
     // Drop the failed error AssistantMessage from agent transcript so retries/continuations stay valid
     const msgs = session.agent.state.messages;
     if (msgs.length > 0 && msgs[msgs.length - 1] === lastMsg) session.agent.state.messages = msgs.slice(0, -1);
+    const nowAnswered = answers();
+    if (nowAnswered > answered) retryCount = 0;
+    answered = nowAnswered;
 
     const classified = classifyProviderError(lastMsg, {
       contextWindow: turn.effectiveModel.context_window,
