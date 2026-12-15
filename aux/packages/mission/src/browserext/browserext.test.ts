@@ -858,3 +858,55 @@ test("D63: the version the node knows as current is the one in the add-on's mani
   const manifest = JSON.parse(readFileSync(new URL("../../../browser-ext/static/manifest.json", import.meta.url), "utf8")) as { version: string };
   assert.equal(CURRENT_EXT_VERSION, manifest.version);
 });
+
+test("K29: sensitiveRefs ignores value \"...\" text so non-sensitive fields stay typable while real password fields stay forbidden", async () => {
+  const s = sensitiveRefs(
+    [
+      '[e1] combobox "Search places" (expanded, focused, value "password reset")',
+      '[e2] textbox "Filter" (value "credit card fees")',
+      '[e3] textbox "Notes" (focused, value "a) password \\"otp\\" ) reset")',
+      '[e4] textbox "Password" (focused, value "ok")',
+      '[e5] textbox "Enter here" (password)',
+      '[e6] textbox "Sensitive field"',
+    ].join("\n"),
+    {
+      e1: { role: "combobox", name: "Search places" },
+      e2: { role: "textbox", name: "Filter" },
+      e6: { role: "textbox", name: "Sensitive field", sensitive: true },
+    },
+  );
+  assert.deepEqual([...s].sort(), ["e4", "e5", "e6"]);
+
+  const r = await rig();
+  try {
+    const x = await fakeExt(r, {
+      snapshot: () => ({
+        ok: true,
+        result: {
+          text: [
+            '[e1] combobox "Search places" (expanded, focused, value "password reset")',
+            '[e2] textbox "Filter" (value "credit card fees")',
+            '[e3] textbox "Password" (password)',
+          ].join("\n"),
+          url: "https://shop.example/search",
+          title: "Search",
+        },
+      }),
+    });
+    x.attach(9, "Search", "https://shop.example/search");
+    await x.until(() => r.svc.list().length === 1);
+    const id = r.svc.list()[0]!.pane_id;
+    await r.svc.snapshot(id);
+    const ok1 = await r.svc.act(id, "overlord", { kind: "type", ref: "e1", text: "Tokyo" });
+    assert.equal(ok1.ok, true);
+    const ok2 = await r.svc.act(id, "overlord", { kind: "type", ref: "e2", text: "shipping" });
+    assert.equal(ok2.ok, true);
+    const bad = await r.svc.act(id, "overlord", { kind: "type", ref: "e3", text: "hunter2" });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.error?.code, "E_FORBIDDEN");
+    assert.equal(x.got.filter((m) => m.type === "act").length, 2);
+    x.ws.close();
+  } finally {
+    await r.close();
+  }
+});

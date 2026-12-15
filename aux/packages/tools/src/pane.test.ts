@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Registry } from "./registry.ts";
+import { PageViews } from "./page_view.ts";
 import { paneTools, type PaneToolHost, type PaneView } from "./pane.ts";
 import { makeCtx, rmrf, tempDir, text } from "./testutil.ts";
 
@@ -420,6 +421,56 @@ test("pane_act and pane_snapshot pass ctx.sessionId to the host", async () => {
     await reg.runTool("pane_snapshot", { pane_id: "p-1" }, { ...ctx, toolCallId: "tc-2" });
     assert.equal(seen.find((s) => s.m === "act")?.opts?.["sessionId"], ctx.sessionId);
     assert.equal(seen.find((s) => s.m === "snapshot")?.opts?.["sessionId"], ctx.sessionId);
+  } finally {
+    rmrf(ws);
+  }
+});
+
+test("K29: pane_act type reports field value changes in PageViews and drops the stale caveat when truly unchanged", async () => {
+  const rest = '[e2] button "Layers"\n[e3] button "Help"';
+  let snapText = `[e1] combobox "Search places" (focused)\n${rest}`;
+  const host: PaneToolHost = {
+    async open() {
+      throw new Error("not used");
+    },
+    async snapshot() {
+      return { text: snapText, url: "https://maps.example/" };
+    },
+    async act(_id, _agent, req) {
+      if (req["text"] === "Japan") {
+        snapText = `[e1] combobox "Search places" (focused, value "Japan")\n${rest}`;
+      }
+      return { ok: true, step: 1, kind: "type", summary: `Typed ${String(req["text"] ?? "")}`, snapshot: { text: snapText, url: "https://maps.example/" } };
+    },
+    async yieldLease() {
+      return { state: "paused", holder: "none" };
+    },
+    async canvasShow(id, _a, canvas) {
+      return { pane_id: id, canvas };
+    },
+    list: () => [{ pane_id: "p-1", app: "https://maps.example", url: "https://maps.example/", lease: { state: "agent", holder: "agent" } }],
+  };
+  const reg = new Registry();
+  for (const t of paneTools(() => host, { settleMs: [] })) reg.register(t);
+  const ws = tempDir();
+  try {
+    const ctx = makeCtx(ws, { pageViews: new PageViews() });
+    let i = 0;
+    const call = (n: string, a: unknown) => reg.runTool(n, a, { ...ctx, toolCallId: `tc-k29-${++i}` });
+
+    await call("pane_snapshot", { pane_id: "p-1" });
+
+    const typed = text(await call("pane_act", { pane_id: "p-1", kind: "type", ref: "e1", text: "Japan" }));
+    assert.ok(
+      typed.includes('~ [e1] combobox "Search places" (focused, value "Japan") (was: [e1] combobox "Search places" (focused))'),
+      `expected ~ change line in:\n${typed}`,
+    );
+    assert.ok(!typed.includes("nothing happened"), typed);
+    assert.ok(!typed.includes("what is typed in a field does not show here"), typed);
+
+    const same = text(await call("pane_act", { pane_id: "p-1", kind: "type", ref: "e1", text: "Japan" }));
+    assert.ok(same.includes("nothing happened: the page of p-1 looks the same as before this type"), same);
+    assert.ok(!same.includes("what is typed in a field does not show here"), same);
   } finally {
     rmrf(ws);
   }

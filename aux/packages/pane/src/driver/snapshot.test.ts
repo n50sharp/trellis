@@ -3,12 +3,14 @@ import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
 
 import { CdpClient, type CdpParams } from "./cdp.ts";
+import { redactSensitiveText } from "./sensitive.ts";
 import {
   RefStore,
   SNAPSHOT_BUDGETS,
   captureSnapshot,
   linkTarget,
   renderSnapshot,
+  type BoundRef,
   type CdpAxNode,
   type RefScope,
 } from "./snapshot.ts";
@@ -380,6 +382,154 @@ describe("K23 toggle state from the accessibility tree", () => {
     const { cdp } = setupCdpFixture({ axNodes, domMeta });
     const snap = await captureSnapshot({ cdp, refs: new RefStore(), scope });
     assert.deepEqual(snap.refs.map((r) => [r.name, stateOf(r)]), states);
+    cdp.close();
+  });
+});
+
+describe("K29 field value in snapshot", () => {
+  const scope: RefScope = { paneId: "p-01K29", leaseId: "lease-1", frameId: "main", documentGeneration: 1 };
+  const VALUE_SHOW_MAX = 60;
+  const elementLines = (text: string): string[] => text.split("\n").filter((l) => /^\[e\d+\]/.test(l));
+
+  test("renderSnapshot renders value on a filled field with ref e166", () => {
+    const ref = {
+      ref: "e166",
+      role: "combobox",
+      name: "Search places",
+      sensitive: false,
+      frameId: scope.frameId,
+      paneId: scope.paneId,
+      leaseId: scope.leaseId,
+      documentGeneration: scope.documentGeneration,
+      expanded: true,
+      focused: true,
+      hasValue: true,
+      value: "Japan",
+    } as unknown as BoundRef;
+
+    const snap = renderSnapshot(
+      { url: "https://maps.example/", title: "Maps", viewport: { w: 1280, h: 720 }, nodes: [], headings: [], text: "" },
+      [ref],
+      scope,
+    );
+    assert.deepEqual(elementLines(snap.text), [
+      '[e166] combobox "Search places" (expanded, focused, value "Japan")',
+    ]);
+  });
+
+  test("captureSnapshot shows clipped one-line values, escapes quotes, redacts secrets, omits empty values, and never reveals sensitive fields", async () => {
+    const longMulti = `  first   line\nsecond\t\tline  ${"x".repeat(180)}`;
+    const collapsed = longMulti.replace(/\s+/g, " ").trim();
+    const expectedClipped = `${collapsed.slice(0, VALUE_SHOW_MAX - 1)}…`;
+    assert.equal(expectedClipped.length, VALUE_SHOW_MAX);
+
+    const axNodes: CdpAxNode[] = [
+      { nodeId: "1", role: { type: "role", value: "RootWebArea" }, name: { type: "computedString", value: "Form" } },
+      {
+        nodeId: "2",
+        role: { type: "role", value: "combobox" },
+        name: { type: "computedString", value: "Search places" },
+        value: { type: "string", value: "Japan" },
+        backendDOMNodeId: 601,
+        properties: [
+          { name: "expanded", value: { type: "boolean", value: true } },
+          { name: "focused", value: { type: "boolean", value: true } },
+        ],
+      },
+      {
+        nodeId: "3",
+        role: { type: "role", value: "textbox" },
+        name: { type: "computedString", value: "Long note" },
+        value: { type: "string", value: longMulti },
+        backendDOMNodeId: 602,
+      },
+      {
+        nodeId: "4",
+        role: { type: "role", value: "textbox" },
+        name: { type: "computedString", value: "Quoted" },
+        value: { type: "string", value: 'a "quoted" val' },
+        backendDOMNodeId: 603,
+      },
+      {
+        nodeId: "5",
+        role: { type: "role", value: "textbox" },
+        name: { type: "computedString", value: "Search query" },
+        value: { type: "string", value: "api_key=sk-proj-secretvalue123456" },
+        backendDOMNodeId: 604,
+      },
+      {
+        nodeId: "6",
+        role: { type: "role", value: "textbox" },
+        name: { type: "computedString", value: "Empty" },
+        value: { type: "string", value: "   \n " },
+        backendDOMNodeId: 605,
+      },
+      {
+        nodeId: "7",
+        role: { type: "role", value: "textbox" },
+        name: { type: "computedString", value: "Account access" },
+        value: { type: "string", value: "hunter2secret" },
+        backendDOMNodeId: 606,
+      },
+      {
+        nodeId: "8",
+        role: { type: "role", value: "textbox" },
+        name: { type: "computedString", value: "Passcode" },
+        value: { type: "string", value: "654321" },
+        backendDOMNodeId: 607,
+      },
+    ];
+    const domMeta: Record<number, MockNodeMeta> = {
+      601: { quad: quad(20, 20, 200, 30), tagName: "INPUT" },
+      602: { quad: quad(20, 60, 200, 30), tagName: "TEXTAREA" },
+      603: { quad: quad(20, 100, 200, 30), tagName: "INPUT" },
+      604: { quad: quad(20, 140, 200, 30), tagName: "INPUT" },
+      605: { quad: quad(20, 180, 200, 30), tagName: "INPUT" },
+      606: { quad: quad(20, 220, 200, 30), tagName: "INPUT", attributes: ["type", "password"] },
+      607: { quad: quad(20, 260, 200, 30), tagName: "INPUT", attributes: ["autocomplete", "one-time-code"] },
+    };
+
+    const { cdp } = setupCdpFixture({ axNodes, domMeta });
+    const snap = await captureSnapshot({ cdp, refs: new RefStore(), scope, budget: "snapshot" });
+    assert.deepEqual(elementLines(snap.text), [
+      '[e1] combobox "Search places" (expanded, focused, value "Japan")',
+      `[e2] textbox "Long note" (value "${expectedClipped}")`,
+      '[e3] textbox "Quoted" (value "a \\"quoted\\" val")',
+      `[e4] textbox "Search query" (value "${redactSensitiveText("api_key=sk-proj-secretvalue123456")}")`,
+      '[e5] textbox "Empty"',
+      '[e6] textbox "Sensitive field"',
+      '[e7] textbox "Sensitive field"',
+    ]);
+    assert.ok(!snap.text.includes("sk-proj-secretvalue123456"));
+    assert.ok(!snap.text.includes("hunter2secret"));
+    assert.ok(!snap.text.includes("654321"));
+    assert.ok(!snap.text.includes("has value"));
+    cdp.close();
+  });
+
+  test("captureSnapshot with 40 filled fields of 200-char values stays within turn, postAction, and snapshot budgets", async () => {
+    const axNodes: CdpAxNode[] = [
+      { nodeId: "1", role: { type: "role", value: "RootWebArea" }, name: { type: "computedString", value: "Big Form" } },
+      ...Array.from({ length: 40 }, (_, i) => ({
+        nodeId: String(i + 2),
+        role: { type: "role", value: "textbox" },
+        name: { type: "computedString", value: `Field ${i + 1}` },
+        value: { type: "string", value: `val${i + 1}-` + "z".repeat(194) },
+        backendDOMNodeId: 700 + i,
+      })),
+    ];
+    const domMeta: Record<number, MockNodeMeta> = {};
+    for (let i = 0; i < 40; i += 1) {
+      domMeta[700 + i] = { quad: quad(20, 10 + (i % 15) * 40, 200, 30), tagName: "INPUT" };
+    }
+
+    const { cdp } = setupCdpFixture({ axNodes, domMeta });
+    const refs = new RefStore();
+    for (const budget of ["turn", "postAction", "snapshot"] as const) {
+      const snap = await captureSnapshot({ cdp, refs, scope, budget });
+      assert.ok(snap.text.length <= SNAPSHOT_BUDGETS[budget], `${budget} exceeded: ${snap.text.length}`);
+      assert.ok(snap.text.includes('value "'), `${budget} must render clipped field values`);
+    }
     cdp.close();
   });
 });

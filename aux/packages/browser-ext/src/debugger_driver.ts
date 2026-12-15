@@ -273,6 +273,7 @@ export async function recompressJpeg(jpegB64: string, quality: number, maxChars:
 interface AXNode {
   role?: { value?: string };
   name?: { value?: string };
+  value?: { value?: unknown };
   backendDOMNodeId?: number;
   ignored?: boolean;
   properties?: Array<{ name?: string; value?: { value?: unknown } }>;
@@ -807,6 +808,7 @@ export class DebuggerTabDriver {
       }
       if (!isInteractiveRole(role)) continue;
       const autocomplete = axProp(node, "autocomplete");
+      const inputType = axProp(node, "inputType");
       const disabled = axProp(node, "disabled") === true;
       const focused = axProp(node, "focused") === true;
       const editable = axProp(node, "editable") === true;
@@ -814,17 +816,21 @@ export class DebuggerTabDriver {
       const pressed = axTristate(node, "pressed");
       const expanded = axProp(node, "expanded") as boolean | undefined;
       const selected = axProp(node, "selected") === true;
-      const val = axProp(node, "value");
+      const rawVal = node.value?.value ?? axProp(node, "value");
+      const val = compactText(typeof rawVal === "string" ? rawVal : rawVal != null ? String(rawVal) : "", 300);
+      const hasValue = val !== "" || axProp(node, "hasValue") === true;
       elements.push({
         backendDOMNodeId: typeof node.backendDOMNodeId === "number" ? node.backendDOMNodeId : undefined,
         role,
         name: compactText(node.name?.value ?? "", 300),
         ...(lastHeading ? { heading: lastHeading } : {}),
+        inputType: typeof inputType === "string" ? inputType : undefined,
         autocomplete: typeof autocomplete === "string" ? autocomplete : undefined,
         disabled,
         focused,
         editable,
-        hasValue: val !== undefined && val !== "",
+        hasValue,
+        ...(val !== "" ? { value: val } : {}),
         checked,
         pressed,
         expanded,

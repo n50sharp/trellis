@@ -573,3 +573,26 @@ for (const [label, renderer] of RENDERERS) {
     assert.equal(deriveCheck(before, after, { name: "2D Map", role: "button" }), null);
   });
 }
+
+test("K29: exploreViewFromText parses a filled element whose value holds parentheses and commas", () => {
+  const v = exploreViewFromText('[e166] combobox "Search places" (expanded, focused, value "Japan (Tokyo, JP)")');
+  assert.equal(v.refs.length, 1);
+  assert.equal(v.refs[0]!.ref, "e166");
+  assert.equal(v.refs[0]!.role, "combobox");
+  assert.equal(v.refs[0]!.name, "Search places");
+  assert.equal(v.refs[0]!.expanded, true);
+});
+
+test("K29: exploreViewFromText is not confused by commas, closing parens, escaped quotes, or fake flag words inside value", () => {
+  const v = exploreViewFromText([
+    '[e7] button "Filter" (disabled, pressed, value "a, not pressed, ) \\"ok\\"", selected)',
+    '[e8] checkbox "Agree" (value "pressed, ) mixed", checked)',
+  ].join("\n"));
+  assert.equal(v.refs.length, 2);
+  assert.equal(v.refs[0]!.ref, "e7");
+  assert.equal(v.refs[0]!.pressed, true);
+  assert.equal(v.refs[0]!.selected, true);
+  assert.equal(v.refs[1]!.ref, "e8");
+  assert.equal(v.refs[1]!.checked, true);
+  assert.equal(v.refs[1]!.pressed, undefined);
+});

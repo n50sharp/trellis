@@ -271,8 +271,12 @@ const SENSITIVE = /pass(word|wd|code)|\bpin\b|card[ -]?(number|no)|credit card|c
 export function sensitiveRefs(text: string, refs?: unknown): Set<string> {
   const out = new Set<string>();
   for (const line of text.split("\n")) {
-    const m = /(?:^|[^A-Za-z0-9])@?(e\d+)\b/.exec(line);
-    if (m && SENSITIVE.test(line) && /\b(textbox|input|field|password|combobox|spinbutton|searchbox|edit)\b/i.test(line)) out.add(m[1]!);
+    // Strip value "..." inside the trailing (...) flags group so field text never trips SENSITIVE on non-sensitive fields.
+    const head = line.replace(/\s+\((?:[^")]|"(?:[^"\\]|\\.)*")*\)\s*$/, (flags) =>
+      flags.replace(/\bvalue\s+"(?:[^"\\]|\\.)*"/g, ""),
+    );
+    const m = /(?:^|[^A-Za-z0-9])@?(e\d+)\b/.exec(head);
+    if (m && SENSITIVE.test(head) && /\b(textbox|input|field|password|combobox|spinbutton|searchbox|edit)\b/i.test(head)) out.add(m[1]!);
   }
   const entries: Array<[string, unknown]> = Array.isArray(refs)
     ? refs.flatMap((r) => (r && typeof r === "object" && typeof (r as { ref?: unknown }).ref === "string" ? [[normRef((r as { ref: string }).ref), r] as [string, unknown]] : []))

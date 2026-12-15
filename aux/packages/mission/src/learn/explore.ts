@@ -72,7 +72,7 @@ export function exploreViewFromText(text: string, fallback: { url?: string; titl
       viewport = { w: Number(vp[1]), h: Number(vp[2]) };
       continue;
     }
-    const el = /^\[@?(e\d+)\]\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+\(([^)]*)\))?\s*$/.exec(line);
+    const el = /^\[@?(e\d+)\]\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+\(((?:[^")]|"(?:[^"\\]|\\.)*")*)\))?\s*$/.exec(line);
     if (!el) continue;
     const name = (el[3] ?? "").replace(/\\"/g, '"');
     refs.push({ ref: el[1]!, role: el[2]!.toLowerCase(), name, ...(name === "Sensitive field" ? { sensitive: true } : {}), ...flagStates(el[4]) });
@@ -84,7 +84,7 @@ type Ref = ExploreView["refs"][number];
 
 /** The on/off states a snapshot line's "(...)" group says (the words elementFlags writes), so a press that flips one can be seen. */
 function flagStates(group = ""): Pick<Ref, "checked" | "pressed" | "expanded" | "selected"> {
-  const flags = new Set(group.split(", "));
+  const flags = new Set((group.match(/(?:[^,"]|"(?:[^"\\]|\\.)*")+/g) ?? []).map((s) => s.trim()).filter(Boolean));
   return {
     ...(flags.has("checked") ? { checked: true } : flags.has("mixed") ? { checked: "mixed" as const } : {}),
     ...(flags.has("pressed") || flags.has("not pressed") ? { pressed: flags.has("pressed") } : {}),

@@ -355,7 +355,7 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined, 
       if (r.ok && !waited && a.kind !== "screenshot") ({ page, note } = await settle(h, views, ctx.agentId, pane_id, page, settleMs, signal));
       const read = views.read(pane_id, page);
       const nothing = r.ok && !waited && read.kind === "same" && MEANT_TO_CHANGE.has(a.kind);
-      lines.push("", `${noteBlock(note)}${nothing ? `nothing happened: the page of ${pane_id} looks the same as before this ${a.kind}${a.kind === "type" ? " (what is typed in a field does not show here)" : ""}\n` : ""}${read.text}`);
+      lines.push("", `${noteBlock(note)}${nothing ? `nothing happened: the page of ${pane_id} looks the same as before this ${a.kind}\n` : ""}${read.text}`);
     } else if (r.snapshot) lines.push("", r.snapshot.text);
     return { text: lines.join("\n"), isError: !r.ok, details: { ok: r.ok, step: r.step, ...(r.event_id ? { event_id: r.event_id } : {}), ...(r.error ? { error: r.error } : {}) } };
   };

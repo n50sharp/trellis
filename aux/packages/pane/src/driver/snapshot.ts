@@ -59,6 +59,7 @@ export interface SnapshotElementInput {
   focused?: boolean;
   editable?: boolean;
   hasValue?: boolean;
+  value?: string;
   checked?: boolean | "mixed";
   pressed?: boolean | "mixed";
   expanded?: boolean;
@@ -88,6 +89,7 @@ export interface BoundRef {
   focused?: boolean;
   editable?: boolean;
   hasValue?: boolean;
+  value?: string;
   checked?: boolean | "mixed";
   pressed?: boolean | "mixed";
   expanded?: boolean;
@@ -176,6 +178,7 @@ const HEADINGS_MAX_CHARS = 1_500;
 const HEADINGS_MAX_COUNT = 40;
 const EXCERPT_FRACTION = 0.3;
 const NAME_MAX_CHARS = 120;
+const VALUE_SHOW_MAX = 60;
 const HEADING_MAX_CHARS = 120;
 const EXCERPT_LINE_MAX_CHARS = 600;
 const FULL_EXCERPT_LINE_MAX_CHARS = 5_000;
@@ -306,7 +309,9 @@ export class RefStore {
       if (node.disabled === true) bound.disabled = true;
       if (node.focused === true) bound.focused = true;
       if (node.editable === true) bound.editable = true;
-      if (node.hasValue === true && !sensitive) bound.hasValue = true;
+      const value = !sensitive ? compactText(node.value, 300) : "";
+      if (!sensitive && (node.value !== undefined ? value !== "" : node.hasValue === true)) bound.hasValue = true;
+      if (value) bound.value = value;
       if (node.checked === true || node.checked === false || node.checked === "mixed") bound.checked = node.checked;
       if (node.pressed === true || node.pressed === false || node.pressed === "mixed") bound.pressed = node.pressed;
       if (node.expanded === true || node.expanded === false) bound.expanded = node.expanded;
@@ -447,7 +452,11 @@ function elementFlags(node: BoundRef): string[] {
   else if (node.expanded === false) flags.push("collapsed");
   if (node.selected === true) flags.push("selected");
   if (node.focused === true) flags.push("focused");
-  if (node.hasValue === true && !node.sensitive) flags.push("has value");
+  if (!node.sensitive) {
+    const val = node.value ? redactedLine(node.value, VALUE_SHOW_MAX) : "";
+    if (val) flags.push(`value "${val.replace(/"/g, '\\"')}"`);
+    else if (node.hasValue === true && node.value === undefined) flags.push("has value");
+  }
   return flags;
 }
 
@@ -1156,7 +1165,7 @@ export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "ref
       if ((tagName === "a" || tagName === "area") && attrs.href) href = linkTarget(attrs.href, frameId === scope.frameId ? url : "");
     }
 
-    const axVal = axString(node.value);
+    const axVal = compactText(axString(node.value), 300);
     const hasValue = Boolean(axVal) || axProp(node, "hasValue") === true;
     const disabled = axProp(node, "disabled") === true;
     const focused = axProp(node, "focused") === true;
@@ -1184,6 +1193,7 @@ export async function collectSnapshot(options: Omit<CaptureSnapshotOptions, "ref
       focused,
       editable,
       hasValue,
+      ...(axVal ? { value: axVal } : {}),
       checked,
       pressed,
       expanded,

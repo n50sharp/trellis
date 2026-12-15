@@ -147,16 +147,16 @@ export function extPaneRefs(text: string): PaneRef[] {
       continue;
     }
     if (/^Text:/.test(line)) break;
-    const m = /^\[@?(e\d+)\]\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+\(([^)]*)\))?\s*$/.exec(line);
+    const m = /^\[@?(e\d+)\]\s+(\S+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+\(((?:[^")]|"(?:[^"\\]|\\.)*")*)\))?\s*$/.exec(line);
     if (!m) continue;
-    const flags = (m[4] ?? "").split(",").map((f) => f.trim());
+    const flags = new Set(((m[4] ?? "").match(/(?:[^,"]|"(?:[^"\\]|\\.)*")+/g) ?? []).map((f) => f.trim()).filter(Boolean));
     const name = (m[3] ?? "").replace(/\\(.)/g, "$1");
     out.push({
       ref: m[1]!,
       role: m[2]!,
       name,
       ...(name === "Sensitive field" ? { sensitive: true } : {}),
-      ...(flags.includes("checked") ? { checked: true as const } : flags.includes("mixed") ? { checked: "mixed" as const } : {}),
+      ...(flags.has("checked") ? { checked: true as const } : flags.has("mixed") ? { checked: "mixed" as const } : {}),
     });
   }
   return out;

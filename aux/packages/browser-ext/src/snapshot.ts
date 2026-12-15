@@ -29,6 +29,7 @@ export interface SnapshotElementInput {
   focused?: boolean;
   editable?: boolean;
   hasValue?: boolean;
+  value?: string;
   checked?: boolean | "mixed";
   pressed?: boolean | "mixed";
   expanded?: boolean;
@@ -48,6 +49,7 @@ export interface BoundRef {
   focused?: boolean;
   editable?: boolean;
   hasValue?: boolean;
+  value?: string;
   checked?: boolean | "mixed";
   pressed?: boolean | "mixed";
   expanded?: boolean;
@@ -154,6 +156,8 @@ export class RefStore {
       if (backendId !== undefined) numbers.set(backendId, n);
       const ref = `e${n}`;
       const sensitive = isSensitiveTarget(node);
+      const value = !sensitive ? compactText(node.value, 300) : "";
+      const hasValue = !sensitive && (node.value !== undefined ? value !== "" : node.hasValue === true);
       const bound: BoundRef = {
         ref,
         role: compactText(node.role || "generic", 80),
@@ -166,7 +170,8 @@ export class RefStore {
         ...(node.disabled === true ? { disabled: true } : {}),
         ...(node.focused === true ? { focused: true } : {}),
         ...(node.editable === true ? { editable: true } : {}),
-        ...(node.hasValue === true ? { hasValue: true } : {}),
+        ...(hasValue ? { hasValue: true } : {}),
+        ...(value ? { value } : {}),
         ...(node.checked !== undefined ? { checked: node.checked } : {}),
         ...(node.pressed !== undefined ? { pressed: node.pressed } : {}),
         ...(node.expanded !== undefined ? { expanded: node.expanded } : {}),
@@ -277,6 +282,13 @@ export function pointerOnlyElements(res: unknown, axBackendIds: Set<number>): Ar
   return out;
 }
 
+export const VALUE_SHOW_MAX = 60;
+
+function clipValue(value: string): string {
+  const text = redactSensitiveText(compactText(value, VALUE_SHOW_MAX * 4));
+  return text.length > VALUE_SHOW_MAX ? `${text.slice(0, VALUE_SHOW_MAX - 1)}…` : text;
+}
+
 function elementFlags(node: BoundRef): string[] {
   const flags: string[] = [];
   if (node.disabled) flags.push("disabled");
@@ -288,7 +300,11 @@ function elementFlags(node: BoundRef): string[] {
   else if (node.expanded === false) flags.push("collapsed");
   if (node.selected) flags.push("selected");
   if (node.focused) flags.push("focused");
-  if (node.hasValue && !node.sensitive) flags.push("has value");
+  if (!node.sensitive) {
+    const val = node.value ? clipValue(node.value) : "";
+    if (val) flags.push(`value "${val.replace(/"/g, '\\"')}"`);
+    else if (node.hasValue && node.value === undefined) flags.push("has value");
+  }
   return flags;
 }
 
