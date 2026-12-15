@@ -1213,7 +1213,7 @@ CARDS += [
          TESTS1ST],
   test="chat: 'show my skills' opens the learned skills list on both pages without starting a recording",
   out="the owner can say 'show my skills' and sees the list of learned skills to review."),
- TNC(key="k18", who="t3-claude", pts=3, wave=22, after=["k15"],
+ TNC(key="k18", who="t3-claude", pts=3, wave=23, after=["k21"],
   title="v1.2.0 K18 the skills list shows working skills first and the not-working ones collapsed below (owner request)",
   owns=[ST + "learn.mjs", ST + "learn.test.mjs", ST + "operate.mjs", ST + "operate.html", ST + "operate.test.mjs", ST + "minion-operate.mjs", ST + "minion-operate.html", ST + "minion-operate.test.mjs", MI + "ui/*.static.test.ts", LEARN],
   accept=ACC("mission"),
@@ -1223,7 +1223,7 @@ CARDS += [
          TESTS1ST],
   test="learn.test.mjs: mixed-state skills list shows working first and the not-working group collapsed below with its count",
   out="the owner opens the skills list and sees the working skills first; the broken and never-worked ones sit in a collapsed section below."),
- TNC(key="k19", who="t3-claude", pts=2, wave=23, after=["k18"],
+ TNC(key="k19", who="t3-claude", pts=2, wave=24, after=["k18"],
   title="v1.2.0 K19 one 'Delete all not working' button on the skills list, with a confirm (owner request)",
   owns=[ST + "learn.mjs", ST + "learn.test.mjs", ST + "operate.mjs", ST + "operate.test.mjs", ST + "minion-operate.mjs", ST + "minion-operate.test.mjs", MI + "ui/*.static.test.ts", LEARN],
   accept=ACC("mission"),
@@ -1233,7 +1233,7 @@ CARDS += [
          TESTS1ST],
   test="learn.test.mjs: confirm deletes only the broken_after_working and never_worked skills; cancel deletes none",
   out="the owner clears all broken and never-worked skills with one button and one confirm."),
- TNC(key="k20", who="t3-claude", pts=4, wave=24, after=["k19"],
+ TNC(key="k20", who="t3-claude", pts=4, wave=25, after=["k19"],
   title="v1.2.0 K20 one 'Try again' button re-learns every not-working skill from scratch (owner request)",
   owns=[ST + "learn.mjs", ST + "learn.test.mjs", ST + "operate.mjs", ST + "operate.test.mjs", ST + "minion-operate.mjs", ST + "minion-operate.test.mjs", MI + "learn/*.ts", MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MI + "ui/*.static.test.ts", LEARN],
   accept=ACC("mission"),
@@ -1244,6 +1244,17 @@ CARDS += [
          TESTS1ST],
   test="learn.test.mjs + service test: Try again re-learns only not-working skills one at a time; a failing result keeps the old skill",
   out="the owner re-learns all broken and never-worked skills with one button."),
+ TNC(key="k21", who="t3-claude", pts=5, wave=22, after=["k15"],
+  title="v1.2.0 K21 the Keep/Drop/Save review card shows in the chat on the overlord page, minion page and add-on side panel",
+  owns=[ST + "chat-cards.mjs", ST + "chat-cards.test.mjs", ST + "learn.mjs", ST + "learn.test.mjs", ST + "operate.mjs", ST + "operate.html", ST + "operate.test.mjs", ST + "minion-operate.mjs", ST + "minion-operate.html", ST + "minion-operate.test.mjs", MI + "assist/learn_review.ts", MI + "assist/learn_review.test.ts", MI + "ui/*.static.test.ts", "aux/packages/browser-ext/src/sidepanel*.ts", "aux/packages/browser-ext/static/sidepanel.*", "aux/packages/browser-ext/static/manifest.json", "aux/packages/aux-node/src/wire_source_chat*.ts", LEARN],
+  accept=ACC("mission", "browser-ext", "aux-node"),
+  steps=["Why: item K21 (owner report, Cheng 15 Dec): on effibit01 he used 'use source code' in the add-on side panel; the chat said 'The list is on the card below: Keep or Drop each one... press Save' but there was no card. CHECKED (15 Dec): the card is built (source_chat.ts reviews.begin; routes GET /mission/api/assist/learn-reviews, POST .../learn-review in wire_source_chat.ts + assist/learn_review.ts), but only static/learn.mjs draws its buttons, mounted by operate.mjs into 'learn-slot-main', hidden in operate.html (R198); minion-operate.html/.mjs have no Learn panel; sidepanel.ts has no review rendering. Live: effibit01's minion page answers 404 for GET /mission/api/assist/learn-reviews. The card is held in memory only. Owner decision: show it in the chat under that message on all three.",
+         "Draw each review (GET learn-reviews, one chat entry per review) as a chat card under the agent message: app name, one row per op with its title and result ('worked' / 'did not work: <why>' / 'not tried'), Keep, Drop, Rename (a failed one cannot be Kept), Save and Close. A saved or closed review shows its result line, no buttons. Build the card ONCE as a shared module in static/, used by operate.mjs, minion-operate.mjs and sidepanel.ts. Keep the learn.mjs panel working.",
+         "Make the two routes reachable from the minion page and the side panel (reuse handleLearnReviewHttp), proven against a real test server. If the add-on changes, bump its version as the ext-update rule requires and say the owner must reload it.",
+         "Tests first, each failing before: a fixture review (worked, failed, not-tried op) renders the right rows and buttons on all three surfaces; Keep/Drop/Rename/Save send the right POST and the card updates; Keep on a failed op is refused with the sentence; a saved review has no buttons; minion page and side panel reach a running route. " + TR("trail grep 'learn-review' aux/packages"),
+         TESTS1ST],
+  test="the source-code review card appears under the chat message with working Keep/Drop/Rename/Save on the overlord page, minion page and add-on side panel",
+  out="after 'use source code' the owner sees the Keep/Drop/Save card in the chat and can save the skills."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1575,7 +1586,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -1664,7 +1675,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 26), k
+        assert c["wave"] in range(1, 28), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
