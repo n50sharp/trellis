@@ -44,9 +44,9 @@ if (releaseVersion) {
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-// 2. The pages' own chat card files the side panel draws with (K21: the review card is drawn once, in mission/static/chat-cards.mjs).
+// 2. The pages' own files the side panel draws with (K21: the review card, mission/static/chat-cards.mjs; K22: the status line's words, assist-status.mjs).
 const sharedDir = path.resolve(pkgRoot, "../mission/static");
-for (const f of ["chat-cards.mjs", "page-kit.mjs"]) fs.copyFileSync(path.join(sharedDir, f), path.join(unpackedDir, f));
+for (const f of ["chat-cards.mjs", "page-kit.mjs", "assist-status.mjs"]) fs.copyFileSync(path.join(sharedDir, f), path.join(unpackedDir, f));
 
 // 3. Strip TypeScript types from src/*.ts -> unpackedDir/*.js; rewrite .ts imports to .js and ../../mission/static/ ones to ./
 const tsImportRe = /((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.ts(["'])/g;

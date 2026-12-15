@@ -402,6 +402,13 @@
   padding: 2px 4px;
 }
 
+.assist-status {
+  flex: 0 0 auto;
+  padding: 2px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .assist-error {
   flex: 0 0 auto;
   margin: 0;

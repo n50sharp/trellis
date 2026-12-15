@@ -12,6 +12,7 @@ import {
   type ExtLearnStatus,
   type PermissionsApiLike,
   applyApprovalDecision,
+  approvalIsOpen,
   buildChatItems,
   createOpenQuestions,
   chatPollDelayMs,
@@ -39,6 +40,7 @@ import {
   stopWatchLearn,
 } from "./sidepanel_api.ts";
 import { createSidepanelReviews } from "./sidepanel_review.ts";
+import { formatAssistStatus } from "../../mission/static/assist-status.mjs";
 
 declare const chrome: {
   runtime: {
@@ -100,6 +102,7 @@ const learnError = $<HTMLParagraphElement>("learn-error");
 
 const chatDot = $<HTMLSpanElement>("chat-dot");
 const chatLog = $<HTMLDivElement>("chat-log");
+const chatStatus = $<HTMLDivElement>("chat-status");
 const chatError = $<HTMLParagraphElement>("chat-error");
 const chatForm = $<HTMLFormElement>("chat-form");
 const chatInput = $<HTMLTextAreaElement>("chat-input");
@@ -139,6 +142,8 @@ let waiting = false;
 const openQuestions = createOpenQuestions();
 /** The node says the agent works on something this panel does not wait on (an approval asked, a second window). */
 let remoteWorking = false;
+/** When this panel first saw the running turn (the status line counts from here until a step has its own time). */
+let workStartedAt: number | null = null;
 /** The step lines of the running turn (from the poll), and which folded "N steps" lines the owner opened. */
 let liveSteps: ChatStepLine[] = [];
 const openFolds = new Set<string>();
@@ -309,6 +314,18 @@ function stepList(lines: NonNullable<ChatItem["steps"]>["lines"]): HTMLUListElem
   return ul;
 }
 
+/** K22: the one live line under the chat (what the agent waits on, for how long), in the words of the Kheira pages' panel. */
+function updateStatusLine(): void {
+  const working = waiting || remoteWorking;
+  const now = Date.now();
+  workStartedAt = working ? workStartedAt ?? now : null;
+  const approvals = withApprovalDeadlines(chatMessages).filter((m) => approvalIsOpen(m.approval, now)).length;
+  const text = formatAssistStatus({ steps: liveSteps, working, approvals, now, startedAt: workStartedAt });
+  chatStatus.textContent = text;
+  chatStatus.hidden = !text;
+}
+setInterval(updateStatusLine, 1000);
+
 export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): void {
   const items = prebuiltItems ?? chatItems();
   const key = prebuiltKey ?? JSON.stringify(items);
@@ -366,6 +383,7 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
   }
   lastRenderedKey = key;
   lastRenderedMsgIds = new Set(chatMessages.map((m) => m.msg_id));
+  updateStatusLine();
   if (wasAtBottom || hasNewMessage) {
     chatLog.scrollTop = chatLog.scrollHeight;
   } else {

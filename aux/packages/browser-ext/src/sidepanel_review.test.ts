@@ -43,7 +43,7 @@ function buildAddon(): string {
   for (const d of ["scripts", "src", "static"]) fs.cpSync(path.join(pkgRoot, d), path.join(pkg, d), { recursive: true });
   fs.copyFileSync(path.join(pkgRoot, "package.json"), path.join(pkg, "package.json"));
   fs.mkdirSync(path.join(tmp, "mission/static"), { recursive: true });
-  for (const f of ["chat-cards.mjs", "page-kit.mjs"]) fs.copyFileSync(path.join(missionStatic, f), path.join(tmp, "mission/static", f));
+  for (const f of ["chat-cards.mjs", "page-kit.mjs", "assist-status.mjs"]) fs.copyFileSync(path.join(missionStatic, f), path.join(tmp, "mission/static", f));
   execFileSync(process.execPath, [path.join(pkg, "scripts/build.mjs")], { cwd: pkg, stdio: "pipe" });
   return path.join(pkg, "dist/trellis-browser-ext");
 }
