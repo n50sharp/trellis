@@ -1357,6 +1357,16 @@ CARDS += [
          TESTS1ST],
   test="model_call tests: a guard cut with a complete first tool call finishes the reply at that call; an incomplete call still errors and retries",
   out="the K16 silence guard; prompting the model; why the model runs away (38% of requests, unchanged)."),
+ TNC(key="k41", who="t3-claude", pts=3, wave=32, after=["k39"],
+  title="v1.2.0 K41 a pane_act click whose real step is in actions[] runs as a batch, not a click with no ref (K40)",
+  owns=["aux/packages/tools/src/pane.ts", "aux/packages/tools/src/pane.test.ts", LEARN],
+  accept=ACC("tools"),
+  steps=["Why: item K41 (PROVEN live, docs/e2e-effibit01/2026-12-16/k40-verify-128.md in the harness repo, finding 3, on the real model). In 39 of 99 click/type calls on effibit01 (9 of 12 turns) the model sent `pane_act {\"kind\":\"click\",\"label\":\"Focus Search places box\",\"op\":\"osiris-type-and-enter\",\"args\":{},\"actions\":[{\"kind\":\"click\",\"ref\":\"e2061\"}]}`: a skill name in op, the real step inside actions, NO top-level ref. The schema (pane.ts paneAct, ~L321-330) accepts it, the add-on then fails the click as `stale_ref: Missing or invalid ref: ` (empty, debugger_driver.ts L896), and the turns using it had 3-16 failed steps each (a1 took 26 replies; k1 hit the 3-failed-acts stop). The 3 turns that never used the shape had 0 failed steps.",
+         "In paneAct.run / actIn (pane.ts): when kind is a step kind (click, type, key, scroll, select, navigate, wait) and the top level has NO step target of its own (no ref, no text, no key, no value, no url) while `actions` is a non-empty array, run it as kind batch over `actions` (ignore op and args; they were not a read). Everything else is unchanged: a click with a ref still clicks; kind read with op still runs the learned op; kind batch with actions is already a batch. A click with neither a ref/text nor actions fails with a clear message BEFORE it reaches the add-on: `click needs a ref (from the last page read) or text`, so a model that sends it gets the cause, not an empty `Missing or invalid ref:`. No new option or flag.",
+         "Tests first, each failing before, REAL shape: (a) the exact call above through paneTools pane_act against the fake pane host: the host receives ONE batch with the single click on e2061, result ok (today: a click with no ref); same for a type step carrying text inside actions; (b) positive controls: click with ref, kind read with op, kind batch with actions, all unchanged; (c) click with no ref, no text, no actions -> E_BAD_REQUEST with the message above, nothing sent to the host. Run on Ryzen only. " + TR("trail callers paneAct", "trail callers actIn"),
+         TESTS1ST],
+  test="pane tests: an actions-only click runs as a batch; a click with nothing to click fails with a plain message before the add-on",
+  out="the add-on driver, the schema shape in the model's tool list, skills, the closing-line wording."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1777,7 +1787,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 32), k
+        assert c["wave"] in range(1, 33), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
