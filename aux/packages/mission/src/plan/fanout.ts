@@ -5,8 +5,14 @@
 // app_origin and instruction, plus the ordered `steps` when a machine has several), records the step -> task links as a final plan revision and moves the mission to `running`.
 // No approval step beyond pressing start. Starting again returns the same task ids (the key dedupes).
 // a clean-up step the owner wrote is created last and for every machine (body.cleanup = true).
+// A cards plan (docs/v1.3.0/mission-cards-design.md 8.2, 8.3, ADR-v130-02; item MC5) is one task per CARD instead: parents are the
+// card's `after` cards plus the previous card on the same machine, so the A9 queue holds a card in todo until they are done. A
+// machine that would get a card but runs a Kheira older than CARDS_AUX_VERSION turns the whole mission into the steps fan-out.
 
+// @ts-expect-error plain browser module, no type declarations
+import { versionOlder } from "../../static/ext-update.mjs";
 import { isCleanupStep } from "./cleanup.ts";
+import type { MissionCard } from "../card/types.ts";
 import { appFor, missionPlan, onlineMinions, type AppRecord, type MissionStepRow, type PlanToolDeps } from "./parse.ts";
 import { clockWords, formatPlanDetail } from "./plan_words.ts";
 import { parsePlanReply, type PlanStep } from "./turn.ts";
@@ -22,6 +28,8 @@ export interface TasksPort {
     assignee: string;
     mission_id?: string;
     app?: Record<string, unknown>;
+    /** The tasks this one waits for: it stays `todo` until every one is `done`. */
+    parents?: string[];
   }): Promise<{ task: { task_id: string }; created: boolean }>;
 }
 
@@ -57,8 +65,8 @@ export interface StartedStep {
   created: boolean;
 }
 
-/** The idempotency key of a mission step's task. */
-export function stepKey(mission_id: string, step_no: number, run = 1): string {
+/** The idempotency key of a mission step's task (`step_no`), or of a mission card's (`c<card_no>`). */
+export function stepKey(mission_id: string, step_no: number | `c${number}`, run = 1): string {
   // A rerun is a new run with its own tasks, so its keys differ from the first run's (run 1 keeps the old key)
   return run > 1 ? `${mission_id}/r${run}/${step_no}` : `${mission_id}/${step_no}`;
 }
@@ -124,8 +132,52 @@ async function sayPlan(deps: FanoutDeps, mission: { mission_id: string; name?: s
   }
 }
 
+/** The first Kheira whose minion runs `body.card` (runner/card_loop.ts); an older one would read only the card's title. */
+const CARDS_AUX_VERSION = "1.3.0";
+
 /**
- * mission.start: ONE task per machine. A machine runs its tasks in arrival order and
+ * Why these cards cannot go out as cards, as the owner's chat line, or null when they can. A `minion:` card can go to that machine
+ * only; a `capability:` card to any online one. The version is the machine's heartbeat (fleet.status health[].info.aux_version).
+ * This machine sends itself no heartbeat and runs this very code, so it always can.
+ */
+async function cardsRefusal(deps: FanoutDeps, rows: MissionStepRow[]): Promise<string | null> {
+  let status: unknown;
+  try {
+    status = await deps.fleetStatus();
+  } catch {
+    return "I could not check which Kheira the machines run, so this mission runs as steps";
+  }
+  const s = (status ?? {}) as { node_id?: unknown; nodes?: unknown; health?: unknown };
+  const nodes = (Array.isArray(s.nodes) ? s.nodes : []) as Array<{ node_id?: unknown; role?: unknown; name?: unknown }>;
+  const health = (Array.isArray(s.health) ? s.health : []) as Array<{ node_id?: unknown; info?: { aux_version?: unknown } }>;
+  const online = onlineMinions(status);
+  const ids = new Set<string>();
+  for (const r of rows) {
+    if (r.assignee.startsWith("minion:")) ids.add(r.assignee.slice("minion:".length));
+    else for (const m of online) ids.add(m.node_id);
+  }
+  for (const id of ids) {
+    const node = nodes.find((n) => n.node_id === id);
+    if (id === s.node_id || node?.role === "overlord") continue;
+    const said = health.find((h) => h.node_id === id)?.info?.aux_version;
+    const version = typeof said === "string" ? said.trim().replace(/^v/i, "") : "";
+    const name = online.find((m) => m.node_id === id)?.name ?? (typeof node?.name === "string" && node.name ? node.name : id);
+    if (!/^\d+\./.test(version)) return `${name} did not say which Kheira it runs, so this mission runs as steps`;
+    if (versionOlder(version, CARDS_AUX_VERSION)) return `${name} runs Kheira ${version}, so this mission runs as steps`;
+  }
+  return null;
+}
+
+/** A card row as a step row for the steps fan-out: the step is the card's objective (its blanks filled in), not only its short title. */
+function cardAsStep({ card, after: _after, ...row }: CardRow): MissionStepRow {
+  if (isCleanupStep(row.instruction)) return row;
+  return { ...row, instruction: card.objective.replace(/\{([^{}]+)\}/g, (blank, key: string) => String(card.information.inputs[key.trim()] ?? blank)) };
+}
+
+type CardRow = MissionStepRow & { card: MissionCard; after?: number[] };
+
+/**
+ * mission.start: ONE task per machine for a steps plan, ONE task per card for a cards plan. For steps, A machine runs its tasks in arrival order and
  * a model may reorder them, so the owner's steps for one machine are one task: body.steps holds them in step order and a clean-up
  * step goes last (body.cleanup_last: the machine closes what this mission opened when the steps end). The step -> task links all
  * point at that task. A machine that only gets a clean-up gets a task of its own, created after the work tasks.
@@ -138,7 +190,21 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
     throw new Error(`mission ${mission_id} is ${mission.state}; only a planned mission can start`);
   }
   if (rows.length === 0) throw new Error(`mission ${mission_id} has no planned steps`);
-  const ordered = [...rows].sort((a, b) => a.step_no - b.step_no);
+  let ordered = [...rows].sort((a, b) => a.step_no - b.step_no);
+  // Rows keep their `card` only when they were started as cards, so a second start takes the same path as the first.
+  let cardRows = (mission as { plan_style?: unknown }).plan_style === "cards" && ordered.every((r) => (r as Partial<CardRow>).card) ? (ordered as CardRow[]) : null;
+  if (cardRows && mission.state === "planned") {
+    const refused = await cardsRefusal(deps, cardRows.filter((r) => !isCleanupStep(r.instruction)));
+    if (refused) {
+      ordered = cardRows.map(cardAsStep);
+      cardRows = null;
+      try {
+        await deps.missions.say?.(mission_id, refused);
+      } catch {
+        /* the mission runs without the line */
+      }
+    }
+  }
   // The machine's steps in the owner's order, with every clean-up step after the rest.
   const groups = new Map<string, MissionStepRow[]>();
   for (const row of ordered) groups.set(row.assignee, [...(groups.get(row.assignee) ?? []), row]);
@@ -173,12 +239,35 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
     }
   };
   const missionName = missionNameField(mission as never, mission_id);
-  const create = async (title: string, body: Record<string, unknown>, assignee: string, key: string, app_origin: string) =>
-    deps.tasks.create({ idempotency_key: key, title, body: JSON.stringify({ ...missionName, ...body }), assignee, mission_id, app: appRecord(appFor(mission.apps, app_origin), app_origin) });
+  const create = async (title: string, body: Record<string, unknown>, assignee: string, key: string, app_origin: string, parents: string[] = []) =>
+    deps.tasks.create({ idempotency_key: key, title, body: JSON.stringify({ ...missionName, ...body }), assignee, mission_id, app: appRecord(appFor(mission.apps, app_origin), app_origin), ...(parents.length > 0 ? { parents } : {}) });
 
   const taskOf = new Map<number, { task_id: string; created: boolean }>();
   const cleaned = new Set<string>();
-  for (const [assignee, list] of groups) {
+  const lastCardOn = new Map<string, string>();
+  for (const row of cardRows ?? []) {
+    if (isCleanupStep(row.instruction)) continue;
+    const trust = trustOf(row.assignee);
+    const card: MissionCard = { ...row.card, ...(typeof trust.mode === "string" ? { mode: trust.mode as MissionCard["mode"] } : {}), plan_approved: trust.plan_approved === true };
+    const app_origin = row.app_origin ?? row.app_id ?? "";
+    // the minion checks the card against the task's app and body.apps (card_loop.ts cardFor): the other apps of the card ride here
+    const apps = card.apps.length > 1 ? { apps: card.apps.map((a) => appRecord(appFor(mission.apps, a.origin ?? a.app_id), a.origin ?? a.app_id)) } : {};
+    const waitsFor = [...(row.after ?? []).map((n) => taskOf.get(n)?.task_id), lastCardOn.get(row.assignee)];
+    const res = await create(row.instruction, { mission_id, app_origin, instruction: row.instruction, card, ...apps, ...trust }, row.assignee, stepKey(mission_id, `c${row.step_no}`, run), app_origin, [...new Set(waitsFor.filter((id): id is string => !!id))]);
+    taskOf.set(row.step_no, { task_id: res.task.task_id, created: res.created });
+    lastCardOn.set(row.assignee, res.task.task_id);
+  }
+  // What a clean-up on a machine waits for: its last card, and the last card of every capability, which may have landed there.
+  const cleanupAfter = (assignee: string): string[] => [...lastCardOn].filter(([on]) => on === assignee || on.startsWith("capability:") || assignee.startsWith("capability:")).map(([, id]) => id);
+  if (cardRows) {
+    for (const row of cardRows.filter((r) => isCleanupStep(r.instruction))) {
+      cleaned.add(row.assignee);
+      const app_origin = row.app_origin ?? row.app_id ?? "";
+      const res = await create(row.instruction, { mission_id, app_origin, instruction: row.instruction, cleanup: true, ...trustOf(row.assignee) }, row.assignee, stepKey(mission_id, `c${row.step_no}`, run), app_origin, cleanupAfter(row.assignee));
+      taskOf.set(row.step_no, { task_id: res.task.task_id, created: res.created });
+    }
+  }
+  for (const [assignee, list] of cardRows ? [] : groups) {
     const first = list[0]!;
     const lead = list.find((r) => !isCleanupStep(r.instruction)) ?? first;
     const app_origin = lead.app_origin ?? lead.app_id ?? "";
@@ -222,7 +311,9 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
   const cleanupRow = ordered.find((r) => isCleanupStep(r.instruction));
   if (cleanupRow) {
     for (const assignee of await cleanupMachines(deps, groups, cleaned)) {
-      await create(`${mission_id} step ${cleanupRow.step_no}: ${cleanupRow.instruction.slice(0, 80)}`, { mission_id, app_origin: cleanupRow.app_origin ?? cleanupRow.app_id ?? "", instruction: cleanupRow.instruction, cleanup: true, ...trustOf(assignee) }, assignee, `${stepKey(mission_id, cleanupRow.step_no, run)}/${assignee}`, cleanupRow.app_origin ?? cleanupRow.app_id ?? "");
+      const title = cardRows ? cleanupRow.instruction : `${mission_id} step ${cleanupRow.step_no}: ${cleanupRow.instruction.slice(0, 80)}`;
+      const key = `${stepKey(mission_id, cardRows ? `c${cleanupRow.step_no}` : cleanupRow.step_no, run)}/${assignee}`;
+      await create(title, { mission_id, app_origin: cleanupRow.app_origin ?? cleanupRow.app_id ?? "", instruction: cleanupRow.instruction, cleanup: true, ...trustOf(assignee) }, assignee, key, cleanupRow.app_origin ?? cleanupRow.app_id ?? "", cardRows ? cleanupAfter(assignee) : []);
     }
   }
   const started: StartedStep[] = ordered.map((r) => ({ step_no: r.step_no, task_id: taskOf.get(r.step_no)!.task_id, created: taskOf.get(r.step_no)!.created }));
@@ -231,7 +322,7 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
     await deps.missions.record("mission_planned", {
       mission_id,
       revision: mission.plan_revision + 1,
-      steps: rows.map((r) => ({
+      steps: (cardRows ?? ordered).map((r: MissionStepRow & Partial<CardRow>) => ({
         step_no: r.step_no,
         instruction: r.instruction,
         assignee: r.assignee,
@@ -243,6 +334,8 @@ export async function missionStart(deps: FanoutDeps, params: StartParams): Promi
         ...(r.every_s !== undefined ? { every_s: r.every_s } : {}),
         ...(r.for_min !== undefined ? { for_min: r.for_min } : {}),
         ...(r.way_hint !== undefined ? { way_hint: r.way_hint } : {}),
+        ...(r.card !== undefined ? { card: r.card } : {}),
+        ...(r.after !== undefined ? { after: r.after } : {}),
         criterion_refs: r.criterion_refs ?? [],
         task_id: ids.get(r.step_no),
       })),
