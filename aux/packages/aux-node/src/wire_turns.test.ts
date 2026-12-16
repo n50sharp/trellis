@@ -208,3 +208,40 @@ test("D32+D70: a planner profile with no core account rejects with planner not r
   assert.equal(calls.includes("overlord"), false);
   assert.equal(warnings.length, 1);
 });
+
+test("CC2: 3 assist turns 30 s apart (fake clock) call listAgents once; a 'does not exist' turn lists again once and still answers ASSIST_NOT_READY", async () => {
+  let now = 1_000;
+  let listCalls = 0;
+  let failNext = false;
+  const turns: Pick<AuxTurns, "turn" | "listAgents"> = {
+    async listAgents() {
+      listCalls++;
+      return ["overlord", "overlord-assist"];
+    },
+    async turn() {
+      if (failNext) {
+        failNext = false;
+        throw Object.assign(new Error('proc: agent "overlord-assist" does not exist'), { code: "E_NOT_FOUND" });
+      }
+      return { stop_reason: "end", text: JSON.stringify({ say: "ok", patch: null }) };
+    },
+  };
+  const runTurn = overlordRunTurn(turns, "overlord", undefined, { now: () => now });
+  const r1 = await runTurn({ mission_id: "assist:s1", prompt: "one", attempt: 1 });
+  now += 30_000;
+  const r2 = await runTurn({ mission_id: "assist:s1", prompt: "two", attempt: 1 });
+  now += 30_000;
+  const r3 = await runTurn({ mission_id: "assist:s1", prompt: "three", attempt: 1 });
+  assert.equal(listCalls, 1, "3 assist turns 30 s apart should only call listAgents once");
+  assert.equal(r1.timing?.agent_list_ms !== undefined, true);
+  assert.equal(r2.timing?.agent_list_ms, 0);
+  assert.equal(r3.timing?.agent_list_ms, 0);
+
+  failNext = true;
+  const r4 = await runTurn({ mission_id: "assist:s1", prompt: "four", attempt: 1 });
+  assert.match(r4.text, /not ready/i);
+  // After 'does not exist', listAgents.forget() was called, so the next turn lists again once.
+  const r5 = await runTurn({ mission_id: "assist:s1", prompt: "five", attempt: 1 });
+  assert.match(r5.text, /not ready/i);
+  assert.equal(listCalls, 2, "a 'does not exist' turn should forget the cache so the next turn lists again once");
+});

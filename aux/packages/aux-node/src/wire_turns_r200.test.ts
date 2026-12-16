@@ -117,7 +117,7 @@ function listCountingTurns(agents: string[]) {
   return { state, turns };
 }
 
-test("R200 F2: overlordRunTurn reads agent.list once for two turns within 10 s, again after 10 s", async () => {
+test("R200 F2: overlordRunTurn reads agent.list once and keeps it until a turn says the agent does not exist", async () => {
   let clock = 1_000;
   const { state, turns } = listCountingTurns(["overlord-assist"]);
   const run = overlordRunTurn(turns as never, undefined, undefined, { now: () => clock });
@@ -128,7 +128,7 @@ test("R200 F2: overlordRunTurn reads agent.list once for two turns within 10 s, 
   assert.equal(state.lists, 1, "agent.list is cached between turns");
   clock += 10_001;
   await run(req);
-  assert.equal(state.lists, 2, "the cache expires after 10 s");
+  assert.equal(state.lists, 1, "agent.list stays cached after 10 s");
 });
 
 // R200 F3 (docs/ux/v112/r200-chat-speed.md section 3, card F3): chat.send carries the owner's own words as recall_text.

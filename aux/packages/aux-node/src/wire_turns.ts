@@ -286,9 +286,6 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
   };
 }
 
-/** How long overlordRunTurn reuses the agent list. */
-const AGENT_LIST_CACHE_MS = 10_000;
-
 const ASSIST_NOT_READY = "The chat helper is not ready yet. Restart Kheira so it can start, then try again.";
 
 /** The overlord planning/judging/assist turn: uses req.profile (or "overlord-assist" for assist:<sid>) if available, else preferred / "overlord". Assist turns never fall back to a full-tool agent. */
@@ -299,9 +296,9 @@ export function overlordRunTurn(
   opts: { listCacheMs?: number; now?: () => number } = {},
 ): RunTurnFn {
   const missing = new Set<string>();
-  // agent.list is asked once per AGENT_LIST_CACHE_MS, not on every turn
-  // (an agent that is gone fails its turn with "does not exist" and the list is asked again at once).
-  const listMs = opts.listCacheMs ?? AGENT_LIST_CACHE_MS;
+  // agent.list is asked once and kept until a turn or warm fails with "does not exist"
+  // (which calls listAgents.forget() so the list is asked again at once).
+  const listMs = opts.listCacheMs ?? Number.POSITIVE_INFINITY;
   let resolvedWarmer: ((agent: string, session_id: string) => Promise<void>) | undefined;
   const listAgents = shortCache(async () => {
     lastListWarmer = undefined;
