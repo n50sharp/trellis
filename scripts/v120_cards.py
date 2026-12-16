@@ -1587,6 +1587,26 @@ CARDS += [
          TESTS1ST],
   test="mission tests: open <app> on <machine> matches real fleet names and a trailing 'machine', with real option texts",
   out="the live effibit01 open (needs the owner's yes after this lands), the Open app form's visibility."),
+ TNC(key="v13n", who="t3-agy", pts=4, wave=57, after=["v13d"],
+  title="v1.3.0 add-on panel layout: 42 px header with Chat | Learn switch, one 28 px status row, Learn as its own view",
+  owns=[f"{P}/browser-ext/src/sidepanel*.ts", f"{P}/browser-ext/static/sidepanel.html", f"{P}/browser-ext/static/sidepanel.css", f"{P}/browser-ext/src/learn_view*.ts", LEARN],
+  accept=ACC("browser-ext"),
+  steps=["Why: item V13N, OWNER 16 Dec: \"accept all the recommendation for the UI\" (the 11 decisions of the K58 index: collapsed 28 px status row, Chat | Learn header switch, 13 px text with a text-size setting, Hermes bubble shapes, bundled Space Grotesk and JetBrains Mono, name in the header, Steps fold closed with N failed in red, Steps chip in the composer strip, Talk states, reasoning effort, same renderer on the page chat). Kheira keeps its ember colours. Pictures: docs/v1.3.0/mockups/ in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/mockups/, open 00-index.html; the picture files named below) 01b-panel-connected.png, 01c, 01d, 01e (status row states), 02b/02c/02e (Learn page, recording, switch), 02a and 01a are Now. Owner words: \"the connection and attached tab take up a lot of space. Not needed after the connection is done. Also learn on this tab can be a separate page\".",
+         "Build the pictures, in the add-on's own panel code: (1) one sticky 42 px header: Kheira mark, agent name, a Chat | Learn two-item switch (red dot on Learn while recording), New chat, menu. (2) The Node connection card and the Attached tabs card become ONE 28 px row under the header: green dot, `Connected, <machine>, N tab: <title>`, a chevron that opens the full Node connection (Disconnect) and Attached tabs (Detach, Attach this tab) when clicked; the row opens by itself when not connected (reason in plain words, address and ticket fields, Connect) or reconnecting (`The Kheira add-on is reconnecting`, reason, Reconnect now), and folds when connected. Tab attaching itself is NOT changed (Kheira's own model stays). (3) Learn becomes its own view with Back to chat: teach a new skill, the Keep/Drop review card, skills learned (Run, Try again when the last run stopped), what Learn can do; the chat page no longer carries the Learn card. Same behaviour and messages as today, only the layout and the view split change.",
+         "Tests first, each failing before: connected -> the row is collapsed and the full cards are hidden; disconnected/reconnecting -> the row is open with the reason text; chevron toggles; the Learn switch swaps views and a recording shows the red dot; no Learn card in the chat view; attach/detach/connect buttons still call the same handlers (existing sidepanel tests stay green). Run on Ryzen only. " + TR("trail skeleton aux/packages/browser-ext/src/sidepanel.ts", "trail callers renderLearn"),
+         TESTS1ST],
+  test="browser-ext tests: collapsed status row when connected, open with the reason otherwise, Learn as its own view",
+  out="fonts, sizes and bubble shapes (next card), tab attach logic, Talk in the panel."),
+ TNC(key="v13o", who="t3-agy", pts=4, wave=58, after=["v13n", "v13l"],
+  title="v1.3.0 look: 13 px text with size setting, Hermes bubble shapes, composer strip with Steps chip, bundled open fonts",
+  owns=[f"{P}/browser-ext/static/sidepanel.css", f"{P}/browser-ext/static/ember.css", f"{P}/browser-ext/static/fonts/**", f"{P}/browser-ext/src/sidepanel*.ts", f"{P}/mission/static/assist-panel.css", f"{P}/mission/static/fonts/**", "THIRD_PARTY_NOTICES.md", LEARN],
+  accept=ACC("browser-ext", "mission"),
+  steps=["Why: item V13O, OWNER 16 Dec: \"accept all the recommendation for the UI\" (the 11 decisions of the K58 index: collapsed 28 px status row, Chat | Learn header switch, 13 px text with a text-size setting, Hermes bubble shapes, bundled Space Grotesk and JetBrains Mono, name in the header, Steps fold closed with N failed in red, Steps chip in the composer strip, Talk states, reasoning effort, same renderer on the page chat). Kheira keeps its ember colours. Pictures: docs/v1.3.0/mockups/ in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/mockups/, open 00-index.html; the picture files named below) 03b-chat-reply.png, 03d, 06b-page-proposed.png (page at 1200 px) and the panel pictures. Values: docs/v1.3.0/k52-addon-scope.md section 3 (type scale, spacing, bubbles, composer).",
+         "(1) Body text 13 px, message line 1.46, 10 px gap; a text size setting in the menu (12, 13, 14). (2) Bubble shapes of the pictures: the owner's bubble right at 85 percent, Kheira's reply full width with a small corner, role label 10 px uppercase; tables, code and the Steps fold styled as pictured. (3) Composer: textarea above a 44 px strip with the Steps on/off chip, the hint and Send (Stop while it works). (4) Fonts: bundle Space Grotesk (400, 600) and JetBrains Mono as local files, fetched from the upstream OFL releases (Google Fonts) into an isolated empty dir, SHA-256 recorded; licence texts into THIRD_PARTY_NOTICES.md; NEVER Hermes' Rules, Sigurd or Collapse files; fallbacks Segoe UI / system-ui and Consolas. Kheira's ember colours stay. Same for the overlord and minion page chat (assist-panel.css). No change to behaviour.",
+         "Tests first, each failing before: the css tokens (body 13 px, bubble radius, gap) are asserted by a small test that reads the built css; the text size setting writes and applies 12/13/14; the fonts exist with the recorded hashes and no file named Rules, Sigurd or Collapse is in the tree; the zip build copies the fonts. Run on Ryzen only. " + TR("trail skeleton aux/packages/browser-ext/static/sidepanel.css", "trail callers buildZip"),
+         TESTS1ST],
+  test="browser-ext + mission tests: 13 px scale with a size setting, bubble and composer shapes, bundled open fonts only",
+  out="behaviour, tab attach, the Hermes licensed fonts, the Learn view (previous card)."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1918,7 +1938,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j", "v13l", "v13m"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j", "v13l", "v13m", "v13o"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -2007,7 +2027,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 57), k
+        assert c["wave"] in range(1, 59), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
