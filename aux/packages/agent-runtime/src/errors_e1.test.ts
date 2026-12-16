@@ -188,4 +188,55 @@ describe("@trellis/agent-runtime E1 error classifier", () => {
       assert.equal(res.class, "rotate_credential");
     }
   });
+
+  const K54_RESET = { "anthropic-ratelimit-unified-reset": "1797433200" };
+  const k54Err = (message: string, type = "api_error") => JSON.stringify({ type: "error", error: { type, message } });
+  const k54Classify = (status: number, body: string, secretName: string, headers: Record<string, string> = {}) =>
+    classifyProviderError(makeMsg(`${status} ${body}`), makeOpts({ status, secretName, headers: new Headers(headers) }));
+  const k54NotInstalled = k54Err('claude: Claude Code is not installed on this machine: exec: "claude": executable file not found in $PATH');
+  const k54Extra = {
+    message: "Claude says this needs extra usage or a billing change on your plan. Kheira stopped and did not switch to a paid provider.",
+    hint: "Check your plan at claude.ai/settings/usage, or pick another model yourself.",
+  };
+
+  const k54Aborts: Array<[string, number, string, Record<string, string>, { message: string; hint: string }]> = [
+    ["429 with the unified reset header", 429, k54Err("rate limited", "rate_limit_error"), K54_RESET, {
+      message: "Your Claude plan's usage limit is used up. It resets on Wed, 16 Dec at 15:00 UTC; try again after that.",
+      hint: "Wait for the reset, or pick another model yourself.",
+    }],
+    ["401", 401, k54Err("invalid bearer token", "authentication_error"), {}, {
+      message: "Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again.",
+      hint: "Run claude auth login on that machine.",
+    }],
+    ["402 without a core code", 402, k54Err("payment required", "billing_error"), {}, k54Extra],
+    ["400 out of extra usage", 400, k54Err("You're out of extra usage", "invalid_request_error"), {}, k54Extra],
+    ["429 out of extra usage, no reset header", 429, k54Err("You're out of extra usage", "rate_limit_error"), {}, k54Extra],
+    ["503 Claude Code not installed", 503, k54NotInstalled, {}, {
+      message: "Claude Code is not installed on this machine. Install it from https://claude.com/claude-code, run claude auth login, then try again.",
+      hint: "Install Claude Code on this machine, then run claude auth login.",
+    }],
+  ];
+  for (const [name, status, body, headers, want] of k54Aborts) {
+    test(`K54 claude subscription ${name} aborts with the owner sentence`, () => {
+      assert.deepEqual(k54Classify(status, body, "claude", headers), {
+        kind: "provider", code: "E_PROVIDER", class: "abort", status, ...want,
+      });
+    });
+  }
+
+  const k54Pins: Array<[string, number, string, string, Record<string, string>, Record<string, unknown>]> = [
+    ["other provider 429 with the reset header retries", 429, k54Err("rate limited"), "anthropic", K54_RESET, { kind: "provider", class: "retry" }],
+    ["other provider 429 with retry-after 30 retries after 30 s", 429, k54Err("rate limited"), "anthropic", { "retry-after": "30" }, { kind: "provider", class: "retry", retryAfterMs: 30000 }],
+    ["other provider 401 rotates the credential", 401, k54Err("invalid x-api-key"), "anthropic", {}, { kind: "provider", class: "rotate_credential" }],
+    ["other provider 503 with the not-installed text retries", 503, k54NotInstalled, "anthropic", {}, { kind: "provider", class: "retry" }],
+    ["claude 429 without the reset header retries", 429, k54Err("rate limited"), "claude", {}, { kind: "provider", class: "retry" }],
+    ["claude plain 503 retries", 503, k54Err("service unavailable"), "claude", {}, { kind: "provider", class: "retry" }],
+    ["claude 402 E_CAP_REACHED stays a budget stop", 402, JSON.stringify({ error: { code: "E_CAP_REACHED", message: "day budget reached", details: { budget: { period: "day" } } } }), "claude", {}, { kind: "budget_stop" }],
+  ];
+  for (const [name, status, body, secretName, headers, want] of k54Pins) {
+    test(`K54 pin: ${name}`, () => {
+      const res = k54Classify(status, body, secretName, headers) as unknown as Record<string, unknown>;
+      assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, res[k]])), want);
+    });
+  }
 });

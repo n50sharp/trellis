@@ -355,6 +355,43 @@ function extractNousResetTime(parsed: Record<string, unknown> | undefined, rawMs
   return undefined;
 }
 
+/** Egress profile of the owner's own Claude plan: core answers it with Claude Code on the machine, no key, no cost. */
+export const CLAUDE_PLAN_PROFILE = "claude";
+
+/**
+ * The stops of the owner's Claude plan (K54 card 5, harness docs/v1.3.0/k54-claude-subscription-provider.md section 4).
+ * `message` is the sentence the owner reads: the page shows a turn error's message and drops its hint.
+ */
+function claudePlanStop(rawMsg: string, status: number | undefined, headers?: Headers): { message: string; hint: string } | undefined {
+  const reset = new Date(Number(headers?.get("anthropic-ratelimit-unified-reset")) * 1000);
+  if (status === 429 && reset.getTime() > 0) {
+    const utc = reset.toUTCString(); // "Wed, 16 Dec 2026 15:00:00 GMT"
+    return {
+      message: `Your Claude plan's usage limit is used up. It resets on ${utc.slice(0, 11)} at ${utc.slice(17, 22)} UTC; try again after that.`,
+      hint: "Wait for the reset, or pick another model yourself.",
+    };
+  }
+  if (status === 401) {
+    return {
+      message: "Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again.",
+      hint: "Run claude auth login on that machine.",
+    };
+  }
+  if (status === 402 || /extra usage/i.test(rawMsg)) {
+    return {
+      message: "Claude says this needs extra usage or a billing change on your plan. Kheira stopped and did not switch to a paid provider.",
+      hint: "Check your plan at claude.ai/settings/usage, or pick another model yourself.",
+    };
+  }
+  if (status === 503 && rawMsg.includes("Claude Code is not installed on this machine")) {
+    return {
+      message: "Claude Code is not installed on this machine. Install it from https://claude.com/claude-code, run claude auth login, then try again.",
+      hint: "Install Claude Code on this machine, then run claude auth login.",
+    };
+  }
+  return undefined;
+}
+
 /** Classifies a failed pi-ai AssistantMessage per E20-S01. */
 export function classifyProviderError(msg: AssistantMessage, opts: ClassifyOptions): ClassifiedOutcome {
   const rawMsg = msg.errorMessage || "provider request failed";
@@ -441,6 +478,10 @@ export function classifyProviderError(msg: AssistantMessage, opts: ClassifyOptio
       hint: resetTime ? `Nous plan limit reached, resets at ${resetTime}` : "Nous plan limit reached",
     };
   }
+
+  // 2d. The owner's Claude plan: window used up, signed out, billing, no Claude Code -> abort, never retried or moved
+  const planStop = opts.secretName === CLAUDE_PLAN_PROFILE ? claudePlanStop(rawMsg, status, opts.headers) : undefined;
+  if (planStop) return { kind: "provider", code: "E_PROVIDER", class: "abort", status, ...planStop };
 
   // 3. Core credential cooldown (E_RATE_LIMITED), 403 reset-window rate limit, Nous 401, or upstream 401/403
   const cooldownHint =

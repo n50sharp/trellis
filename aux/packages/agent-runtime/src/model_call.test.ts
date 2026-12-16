@@ -247,7 +247,7 @@ afterEach(async () => {
   }
 });
 
-async function createRuntimeHarness(profileOverrides: Record<string, unknown> = {}) {
+async function createRuntimeHarness(profileOverrides: Record<string, unknown> = {}, catalog: CatalogModel[] = K37_CATALOG) {
   const workspace = mkdtempSync(join(tmpdir(), "trellis-k37-ws-"));
   const home = mkdtempSync(join(tmpdir(), "trellis-k37-home-"));
   writeFileSync(join(workspace, "a.txt"), "alpha\n", "utf8");
@@ -268,7 +268,7 @@ async function createRuntimeHarness(profileOverrides: Record<string, unknown> = 
   const core = new CoreClient({ endpoint: proxy.endpoint });
   await core.hello();
   const [auxBus, bus] = await Promise.all([fake.attachBus("test-agent", "launch-1"), connectBus(proxy.endpoint)]);
-  auxBus.onHello(() => ({ profile, catalog: K37_CATALOG }));
+  auxBus.onHello(() => ({ profile, catalog }));
   const hello = await bus.request<{ profile: AgentProfile; catalog: CatalogModel[] }>("bus.hello", {
     agent: "test-agent",
     launch_id: "launch-1",
@@ -1284,4 +1284,78 @@ test("K44 (g): sanitizeFusedMessage on finished reply keeps calls before post-ca
   const outClean = sanitizeFusedMessage(clean);
   assert.equal(outClean, clean);
   assert.deepEqual(outClean.content, [text("Reading both."), toolCall("call_1"), toolCall("call_2")]);
+});
+
+// K54: a turn on the owner's Claude subscription (egress_profile "claude") says why it stopped and never moves to a paid model.
+
+const CLAUDE_SUB: CatalogModel = { ...ANTHROPIC_MODEL, id: "claude-sub", egress_profile: "claude" };
+const CLAUDE_SUB_2: CatalogModel = { ...CLAUDE_SUB, id: "claude-sub-2" };
+
+/** One turn on claude-sub; the upstream answers the first `times` calls with this error (later calls get a normal reply). */
+async function k54Turn(fallback: string, status: number, type: string, message: string, headers: Record<string, string> = {}, times = 12) {
+  const h = await createRuntimeHarness({ model: "claude-sub", fallback: [fallback] }, [CLAUDE_SUB, CLAUDE_SUB_2, ANTHROPIC_MODEL]);
+  for (let i = 0; i < times; i++) h.fake.enqueueStep({ type: "http_error", status, headers, body: { type: "error", error: { type, message } } });
+  const res = await h.runTurn({ session_id: "s-k54", turn_id: "t-k54", text: "Hello there, please answer" });
+  await sleep(10);
+  const error = h.auxBus.notifications.find((n) => n.method === "event" && n.params.type === "error")?.params.data as
+    | { message: string; hint: string }
+    | undefined;
+  return {
+    stop: res.stop_reason,
+    models: h.fake.upstreamRequests.map((r) => r.parsedBody!.model),
+    fallbacks: h.ledgerEvents("fallback").length,
+    error: error && { message: error.message, hint: error.hint },
+  };
+}
+
+const K54_EXTRA = {
+  message: "Claude says this needs extra usage or a billing change on your plan. Kheira stopped and did not switch to a paid provider.",
+  hint: "Check your plan at claude.ai/settings/usage, or pick another model yourself.",
+};
+const k54Aborts: Array<[string, number, string, string, Record<string, string>, { message: string; hint: string }]> = [
+  ["429 with the unified reset header", 429, "rate_limit_error", "rate limited", { "anthropic-ratelimit-unified-reset": "1797433200" }, {
+    message: "Your Claude plan's usage limit is used up. It resets on Wed, 16 Dec at 15:00 UTC; try again after that.",
+    hint: "Wait for the reset, or pick another model yourself.",
+  }],
+  ["401", 401, "authentication_error", "invalid bearer token", {}, {
+    message: "Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again.",
+    hint: "Run claude auth login on that machine.",
+  }],
+  ["402", 402, "billing_error", "payment required", {}, K54_EXTRA],
+  ["400 out of extra usage", 400, "invalid_request_error", "You're out of extra usage", {}, K54_EXTRA],
+  ["503 Claude Code not installed", 503, "api_error", 'claude: Claude Code is not installed on this machine: exec: "claude": executable file not found in $PATH', {}, {
+    message: "Claude Code is not installed on this machine. Install it from https://claude.com/claude-code, run claude auth login, then try again.",
+    hint: "Install Claude Code on this machine, then run claude auth login.",
+  }],
+];
+for (const [name, status, type, message, headers, want] of k54Aborts) {
+  test(`K54 turn: claude subscription ${name} makes one model call and shows the owner sentence`, async () => {
+    const r = await k54Turn("claude-test", status, type, message, headers);
+    assert.deepEqual(r, { stop: "error", models: ["claude-sub"], fallbacks: 0, error: want });
+  });
+}
+
+const k54NoPaid: Array<[string, number, string, string, number | undefined]> = [
+  ["404 not_found_error", 404, "not_found_error", "model not found", 1],
+  ["529 overloaded", 529, "overloaded_error", "Overloaded", undefined],
+  ["persistent 503", 503, "api_error", "service unavailable", MAX_PROVIDER_RETRIES + 1],
+];
+for (const [name, status, type, message, calls] of k54NoPaid) {
+  test(`K54 turn: claude subscription ${name} never moves to a paid fallback`, async () => {
+    const r = await k54Turn("claude-test", status, type, message);
+    assert.deepEqual([...new Set(r.models)], ["claude-sub"], `models called: ${r.models.join(", ")}`);
+    if (calls !== undefined) assert.equal(r.models.length, calls);
+    assert.equal(r.fallbacks, 0);
+    assert.equal(r.stop, "error");
+    assert.match(
+      r.error?.message ?? "",
+      new RegExp(`^Claude did not answer on your plan\\. Kheira did not switch to a paid provider\\. Try again later, or pick another model yourself\\. \\(Claude said: [\\s\\S]*${message}[\\s\\S]*\\)$`),
+    );
+    assert.equal(r.error?.hint, "Try again later, or pick another model yourself.");
+  });
+}
+
+test("K54 pin: claude subscription 404 still moves to another claude subscription model", async () => {
+  const r = await k54Turn("claude-sub-2", 404, "not_found_error", "model not found", {}, 1);
+  assert.deepEqual(r, { stop: "end", models: ["claude-sub", "claude-sub-2"], fallbacks: 1, error: undefined });
 });

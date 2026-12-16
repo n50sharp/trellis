@@ -10,7 +10,7 @@ import { stream as openaiStream } from "@earendil-works/pi-ai/api/openai-complet
 import { redactSecrets } from "@trellis/aux-sdk";
 import type { RecallHit } from "@trellis/context";
 import { busCall, type RecallHitWire } from "./bus-tools.ts";
-import { budgetStopLine, budgetWarningOf, classifyProviderError, MAX_PROVIDER_RETRIES } from "./errors.ts";
+import { budgetStopLine, budgetWarningOf, classifyProviderError, CLAUDE_PLAN_PROFILE, MAX_PROVIDER_RETRIES } from "./errors.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
 import { runCompaction } from "./idle_capsule.ts";
 import type { AgentRuntime } from "./loop.ts";
@@ -278,8 +278,13 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
   });
 }
 
-/** The next model of the profile chain (`model` then `fallback[]`, without duplicates) not tried this turn and in the catalog; marks skipped ids as tried. */
-function nextChainModel(rt: AgentRuntime, chain: readonly string[], tried: Set<string>): CatalogModel | undefined {
+const onClaudePlan = (m: CatalogModel) => (m.egress_profile || m.provider) === CLAUDE_PLAN_PROFILE;
+
+/**
+ * The next model of the profile chain (`model` then `fallback[]`, without duplicates) not tried this turn and in the catalog; marks unknown ids as tried.
+ * A call on the owner's Claude plan moves only to another model on that plan: never silently to a paid provider (K54).
+ */
+function nextChainModel(rt: AgentRuntime, chain: readonly string[], tried: Set<string>, current: CatalogModel): CatalogModel | undefined {
   for (const id of chain) {
     if (tried.has(id)) continue;
     const m = resolveCatalogModel(rt.catalog, id);
@@ -287,8 +292,8 @@ function nextChainModel(rt: AgentRuntime, chain: readonly string[], tried: Set<s
       tried.add(id);
       continue;
     }
-    if (m) return m;
-    tried.add(id);
+    if (!m) tried.add(id);
+    else if (!onClaudePlan(current) || onClaudePlan(m)) return m;
   }
   return undefined;
 }
@@ -362,7 +367,7 @@ export async function executeWithRetryAndFallback(rt: AgentRuntime, session: Ses
       moveReason = `credential rotation failed twice: ${classified.message}`;
     }
     if (classified.class === "retry") {
-      const hasNext = nextChainModel(rt, chain, new Set(triedModels)) !== undefined;
+      const hasNext = nextChainModel(rt, chain, new Set(triedModels), turn.effectiveModel) !== undefined;
       if (classified.overloaded && hasNext) {
         moveReason = `provider overloaded: ${classified.message}`;
       } else if (retryCount < MAX_PROVIDER_RETRIES) {
@@ -388,9 +393,15 @@ export async function executeWithRetryAndFallback(rt: AgentRuntime, session: Ses
       stopTurn(turn, { kind: "error", error: { code: classified.code, class: classified.class, message: classified.message, hint: classified.hint } });
       return;
     }
-    const nextCat = nextChainModel(rt, chain, triedModels);
+    const nextCat = nextChainModel(rt, chain, triedModels, turn.effectiveModel);
     if (!nextCat) {
-      stopTurn(turn, { kind: "error", error: { code: classified.code, class: "fallback", message: classified.message, hint: "Model unavailable and fallback chain exhausted." } });
+      const stop = onClaudePlan(turn.effectiveModel)
+        ? {
+            message: `Claude did not answer on your plan. Kheira did not switch to a paid provider. Try again later, or pick another model yourself. (Claude said: ${classified.message})`,
+            hint: "Try again later, or pick another model yourself.",
+          }
+        : { message: classified.message, hint: "Model unavailable and fallback chain exhausted." };
+      stopTurn(turn, { kind: "error", error: { code: classified.code, class: "fallback", ...stop } });
       return;
     }
     const prevId = turn.effectiveModel.id;
