@@ -530,6 +530,10 @@ SWEEP = ("Comments only. Remove card ids, version tags and change history from c
 GOV = "go vet with -tags e2e,privileged on linux and GOOS=windows"
 
 
+SPT = ("docs/v1.3.0/sidepanel-talk-design.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/"
+       "sidepanel-talk-design.md)")  # v13q-v13s: Talk in the add-on side panel (t_8d621b28)
+
+
 def TNC(**c):
     c.setdefault("tn", True)
     c.setdefault("brief", TNB)
@@ -1617,6 +1621,36 @@ CARDS += [
          TESTS1ST],
   test="mission tests + the Ryzen echo run, so the spoken reply is never posted as the owner's message; a real interruption still is",
   out="in-page playback for the browser echo canceller, half-duplex, the owner's Windows setting, the speech engine swap."),
+ TNC(key="v13q", who="t3-agy", pts=3, wave=60, after=["v13p", "v13o"],
+  title="v1.3.0 panel Talk 1: one shared Talk controller (talk-control.mjs) for the page and the add-on; page unchanged",
+  owns=[f"{P}/mission/static/assist-panel.mjs", f"{P}/mission/static/assist-panel.test.mjs", f"{P}/mission/static/talk-control.mjs", f"{P}/mission/static/talk-control.test.mjs", MI + "ui/talk_control.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item V13Q, owner Cheng 16 Dec: \"Talk in v1.3.0\" (Talk in the add-on side panel). Design: " + SPT + " sections 1, 3, 5. The page's Talk logic (state words, speaking the reply, voice/status, start/stop/mute) sits inline in assist-panel.mjs (setVoiceUi, speakReply, startTalking, stopTalking, loadVoiceStatus; about L631-822 before v13h/v13i) and is tied to its DOM, so the add-on panel (card v13s) cannot reuse it without a second copy. This card moves it, behaviour unchanged.",
+         "New aux/packages/mission/static/talk-control.mjs, no DOM: `createTalk({ createVoice, voiceOpts: { wsUrl, assetsBase, doc, win }, fetchStatus, submit, onUi, beforeStart, synth, Utterance })` returning `{ start, stop, toggle, mute, speakReply, loadStatus, close, talking }`. onUi gets `{ state, text, error, talking, muted }`. It holds the ONE label table (the words v13h/v13i put in, e.g. Starting voice..., Listening, Hearing you, Thinking, Speaking, Muted, red errors) and adds one: an error frame with code E_BUSY shows `Voice is busy: Talk is on in another Kheira window. Stop it there, then try again.` It passes `speechSynthesis: synth` to createVoice and speaks replies with that SAME synth object, so v13p's echo guard (it watches that object) sees what was spoken. `beforeStart` (optional, async, false = do not start) is for the panel's mic check. assist-panel.mjs keeps its buttons and DOM and calls createTalk; delete the moved code from it (no wrapper left behind).",
+         "Tests first: pin today's page behaviour with the existing assist-panel and voice tests (all stay green, unchanged titles). New talk-control.test.mjs: each state maps to its word; E_BUSY shows the busy sentence in red; beforeStart false never calls createVoice; createVoice receives the same synth that speakReply uses (identity); with the real createVoice and the fake VAD/socket rig the voice tests already use (import it, do not copy): an echo transcript equal to the reply just spoken is NOT submitted, a real interruption sentence is (the K60 strings v13p's tests use). Run the static tests through the bridge MI ui/talk_control.static.test.ts (new). Quote `wc -l` of assist-panel.mjs before/after. Run on Ryzen only. " + TR("trail callers setVoiceUi", "trail callers createVoice", "trail skeleton aux/packages/mission/static/assist-panel.mjs"),
+         TESTS1ST],
+  test="mission tests: talk-control maps every state, shows E_BUSY, speaks with the synth it gave createVoice; page Talk unchanged",
+  out="the add-on panel (v13r, v13s), voice.mjs itself, the echo guard logic (v13p), new states."),
+ TNC(key="v13r", who="t3-claude", pts=3, wave=60, after=["v13e", "v13o", "v13p"],
+  title="v1.3.0 panel Talk 2: voice socket allowed for the pinned add-on; add-on build bundles the browser voice files",
+  owns=[AN + "minion_pages.ts", AN + "minion_pages.test.ts", f"{P}/browser-ext/scripts/build.mjs", f"{P}/browser-ext/src/build_voice.test.ts", f"{P}/browser-ext/static/manifest.json", "scripts/fetch-voice.sh", "scripts/fetch-voice.test.sh", "scripts/release.sh", "THIRD_PARTY_NOTICES.md", LEARN],
+  accept=ACC("aux-node", "browser-ext").replace(" && echo accept-ok", " && bash scripts/fetch-voice.test.sh && echo accept-ok"),
+  steps=["Why: item V13R, owner Cheng 16 Dec: \"Talk in v1.3.0\". Design: " + SPT + " sections 1, 6. PROVEN in code: the add-on origin is refused on /mission/api/voice (isBrowserExtAllowedPath admits only browser/* and assist), so the socket dies silently; voice.mjs loads the VAD bundle, worklet and ONNX runtime as scripts from assetsBase, which an MV3 add-on may only load from its own files.",
+         "(1) minion_pages.ts: add exactly `/mission/api/voice` and `/mission/api/voice/status` to the add-on paths, behind v13e's pinned extension id (a foreign chrome-extension id stays refused); NOT /mission/api/voice/assets/* (the add-on bundles them). (2) fetch-voice.sh: optional TRELLIS_VOICE_GROUPS (comma list, first manifest column) so a build can fetch only group web; default unchanged. (3) build.mjs: share step also copies voice.mjs, voice-player.mjs, voice-echo.mjs, talk-control.mjs; copies the web voice files (bundle.min.js, its LICENSE.txt, vad.worklet.bundle.min.js, silero_vad_v5.onnx, ort-wasm-simd-threaded.mjs and .wasm; file list from the voice pins, not retyped) from TRELLIS_VOICE_DIR into voice/; when they are absent it still builds and writes no voice/ folder; an optional --out dir for the test. (4) manifest.json: content_security_policy extension_pages `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`; no new permission. (5) release.sh: fetch group web into a cache dir before the add-on build; die if the zip lacks voice/. (6) THIRD_PARTY_NOTICES.md: vad-web, Silero, onnxruntime-web also ship in the add-on zip.",
+         "Tests first, each failing before: the paired add-on origin gets 101 on /mission/api/voice and 200 on voice/status; a foreign extension id is refused; the add-on origin on /mission/api/voice/assets/x is refused 403; own page origin unchanged. build_voice.test.ts: with a temp TRELLIS_VOICE_DIR of fixture files the built folder has voice/<each file> and the voice*.mjs copies with imports rewritten, the manifest has wasm-unsafe-eval; without the dir there is no voice/ folder. fetch-voice.test.sh: TRELLIS_VOICE_GROUPS=web fetches only the web fixture. " + TR("trail callers isBrowserExtAllowedPath", "trail callers voiceManifest", "trail skeleton aux/packages/browser-ext/scripts/build.mjs"),
+         TESTS1ST],
+  test="aux-node + browser-ext tests + fetch-voice.test.sh: pinned add-on may open the voice socket; the build bundles the voice files",
+  out="the panel UI and mic permission (v13s), the overlord's own voice route (wire_voice.ts), the voice connection cap."),
+ TNC(key="v13s", who="t3-claude", pts=4, wave=61, after=["v13q", "v13r", "v13n", "v13o"],
+  title="v1.3.0 panel Talk 3: Talk in the add-on composer strip, honest states, Hermes mic-permission page, docs",
+  owns=[f"{P}/browser-ext/src/sidepanel*.ts", f"{P}/browser-ext/static/sidepanel.html", f"{P}/browser-ext/static/sidepanel.css", f"{P}/browser-ext/static/mic-permission.html", f"{P}/browser-ext/src/mic_permission.ts", f"{P}/browser-ext/src/mic_permission.test.ts", "docs/voice.md", "THIRD_PARTY_NOTICES.md", LEARN],
+  accept=ACC("browser-ext"),
+  steps=["Why: item V13S, owner Cheng 16 Dec: \"Talk in v1.3.0\". The panel never had Talk (deferred in docs/v0112b-plan.md L93). Design: " + SPT + " sections 2, 4, 5; picture: harness docs/v1.3.0/mockups/04b-talk-states.png.",
+         "(1) Talk pill in the v13o composer strip `[Steps chip] [state word | hint] ... [Mute while talking] [Talk] [Send]`, NOT in the 42 px header; state word in the hint slot, red errors wrap under it. (2) Use createTalk (import ../../mission/static/talk-control.mjs), never createVoice: wsUrl = nodeOrigin https->wss + /mission/api/voice, assetsBase = chrome.runtime.getURL(\"voice\"), fetchStatus = GET nodeOrigin/mission/api/voice/status, submit = sendAssistMessage, synth = the panel's speechSynthesis; a reply to a spoken prompt goes to talk.speakReply. Hide Talk (reason in tooltip) if status unavailable, no voice/ folder (`This add-on build has no voice files.`) or not connected. Stop on: Talk again, Learn view, New chat, pagehide or hidden, disconnect. (3) Mic permission, port of Hermes Browser Extension 0.4.2 (MIT, Jon Komet; sidepanel.js L8276-8399, request-permissions.js, clone path in the design; Reuse trailer, MIT lines in THIRD_PARTY_NOTICES.md): beforeStart reads navigator.permissions microphone; granted or unknown -> start; else open mic-permission.html (chrome.tabs.create, window.open fallback; button: getUserMedia once, stop; Open microphone settings), show amber `Allow the microphone in the tab that just opened.`, poll 500 ms up to 60 s, then start or red `The microphone is not allowed for the Kheira add-on. Click Talk to try again.` (4) docs/voice.md: a `Talk in the add-on side panel` section.",
+         "Tests first, each failing before: Talk hidden when status unavailable or no voice files; click starts createTalk with the wss URL and bundled assetsBase and the panel's own synth; no createVoice import; Learn or hidden panel calls stop; permission prompt opens the page and the poll starts Talk on granted, time-out shows the red sentence (fake timers). Old sidepanel tests stay green. LAST, live: unpacked on Ryzen Edge, ask the orchestrator for Cheng's one Talk click; no mic stream after the grant -> stop and say so (no fallback build). " + TR("trail skeleton aux/packages/browser-ext/src/sidepanel.ts", "trail callers sendAssistMessage", "trail callers createTalk"),
+         TESTS1ST],
+  test="browser-ext tests: Talk in the composer strip uses the shared controller, the bundled voice files and the mic-permission page",
+  out="the Hermes dictation-tab fallback, wake word, read-aloud button, the voice connection cap, the overlord page."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1948,7 +1982,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j", "v13l", "v13m", "v13o", "v13p"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j", "v13l", "v13m", "v13o", "v13p", "v13q"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -2037,7 +2071,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 60), k
+        assert c["wave"] in range(1, 62), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
