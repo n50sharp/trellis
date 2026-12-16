@@ -1,8 +1,9 @@
-// CC1 (docs/v1.3.0/k62-overlord-vs-minion.md section 5): pin today's behaviour of the Overlord chat
-// (createAssist in assist.ts on screens "operate" and "browser") before switching it onto chat_turn.ts.
+// CC1/CC6 (docs/v1.3.0/k62-overlord-vs-minion.md section 5.2): the Overlord chat (createAssist in assist.ts) on screens
+// "operate" and "browser" runs on the shared chat core (chat/chat_turn.ts): ONE agent turn with native tools, its step lines,
+// "What I did", the closing line on error. The mission and team screens keep the JSON form patch.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createAssist as createAssistReal, type AssistDeps, type AssistScreen, type AssistTurnOptions, type PaneOp } from "./assist.ts";
+import { createAssist as createAssistReal, type AssistDeps, type AssistScreen, type AssistTurnOptions, type AssistTurnResult, type PaneOp } from "./assist.ts";
 import { retryPrompt } from "./prompts.ts";
 import { createStepFeed } from "./steps.ts";
 
@@ -14,15 +15,123 @@ function scripted(replies: string[]) {
   return {
     prompts,
     opts,
-    runTurn: async (p: string, o: AssistTurnOptions) => {
+    runTurn: async (p: string, o: AssistTurnOptions): Promise<AssistTurnResult> => {
       prompts.push(p);
       opts.push(o);
-      return replies.shift() ?? "";
+      return { text: replies.shift() ?? "" };
     },
   };
 }
 
-test("PIN-OVERLORD: JSON {say, pane_act} on operate and browser runs paneAct and appends Done: <kind> on <node>. lines", async () => {
+const PAGE_SCREENS = ["operate", "browser"] as const satisfies readonly AssistScreen[];
+const until = async (ok: () => boolean): Promise<void> => {
+  for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 5));
+};
+
+test("PIN-OVERLORD: a pane request on operate and browser is ONE native turn; its tool events are the steps and its reports What I did", async () => {
+  for (const screen of PAGE_SCREENS) {
+    const prompts: string[] = [];
+    const a = createAssist({
+      runTurn: async (prompt, opts) => {
+        prompts.push(prompt);
+        assert.equal(opts.profile, "overlord-assist");
+        opts.onEvent?.({ type: "tool_execution_start", data: { tool_call_id: "c1", tool: "pane_act", args: { pane_id: "p1", kind: "click", text: "Save" } } });
+        opts.onEvent?.({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: true, summary: "ok" } });
+        return { text: "I clicked Save.", stop_reason: "end", reports: [{ ok: true, summary: 'Clicked "Save"', url: "https://app.test/settings", title: "Settings" }] };
+      },
+      paneAct: async () => "Title: Settings",
+    });
+    const res = await a.ask({ screen, text: "click Save", mission_id: "m1" });
+    assert.equal(prompts.length, 1, `${screen}: one agent turn for the whole request`);
+    assert.doesNotMatch(prompts[0]!, /Answer with JSON|pane_act field of your JSON answer/, `${screen}: no JSON answer shape`);
+    assert.match(prompts[0]!, /You are the overlord assistant\.[\s\S]*\n\nclick Save$/, `${screen}: the overlord's note, then the owner's words`);
+    assert.deepEqual(res.steps?.map((s) => s.text), ["clicked Save", "done"]);
+    assert.equal(res.say, 'I clicked Save.\n\nWhat I did:\n1. Clicked "Save"\nThe page now shows: "Settings" at https://app.test/settings');
+    assert.equal(res.stop_reason, "end");
+    assert.equal(res.acted, undefined, "no JSON pane step ran");
+    const hist = await a.history(screen, "m1");
+    const reply = hist.find((m) => m.role === "agent");
+    assert.equal(reply?.text, res.say);
+    assert.deepEqual(reply?.steps?.map((s) => s.text), ["clicked Save", "done"]);
+  }
+});
+
+test("PIN-OVERLORD: a turn on operate and browser that ends in error gives the closing line, saved in the chat", async () => {
+  for (const screen of PAGE_SCREENS) {
+    const a = createAssist({
+      runTurn: async () => {
+        throw Object.assign(new Error("terminated: read EPIPE"), { code: "E_PROVIDER" });
+      },
+    });
+    const res = await a.ask({ screen, text: "click Save" });
+    assert.equal(res.say, "The model stopped answering (terminated: read EPIPE), so the answer was not finished. What was already done on the page stays done; send it again if it did not work.");
+    assert.equal(res.stop_reason, "error");
+    assert.ok((await a.history(screen)).some((m) => m.role === "agent" && m.text === res.say));
+
+    const b = createAssist({ runTurn: async () => ({ text: "", stop_reason: "error" }) });
+    const r2 = await b.ask({ screen, text: "what is on screen?" });
+    assert.match(r2.say, /^The model stopped answering, so the answer was not finished\./);
+  }
+});
+
+test("PIN-OVERLORD: a take_work tool call on operate and browser waits for the machine's answer in the same turn", async () => {
+  for (const screen of PAGE_SCREENS) {
+    let release: () => void = () => undefined;
+    const machineDone = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    let started = false;
+    const a = createAssist({
+      runTurn: async (_prompt, opts) => {
+        calls += 1;
+        opts.onEvent?.({ type: "tool_execution_start", data: { tool_call_id: "w1", tool: "take_work", args: { machine: "effibit01", instruction: "check disk usage" } } });
+        started = true;
+        await machineDone; // the node's take_work tool waits for the machine agent's answer
+        opts.onEvent?.({ type: "tool_execution_end", data: { tool_call_id: "w1", ok: true, summary: "Disk is 40% used." } });
+        return { text: "effibit01 checked the disk: 40% used.", stop_reason: "end" };
+      },
+      machines: () => [{ node: "n-eff", name: "effibit01", online: true }],
+      work: { take: async () => ({ task_id: "t-1", moved_to_running: true }), stop: async () => 0, status: () => "" },
+    });
+    let settled = false;
+    const pending = a.ask({ screen, text: "ask effibit01 to check disk usage", mission_id: "m1" }).then((r) => {
+      settled = true;
+      return r;
+    });
+    await until(() => started);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(settled, false, `${screen}: the answer waits for the machine`);
+    release();
+    const res = await pending;
+    assert.equal(calls, 1, `${screen}: the hand-off is a tool of the one turn, not a second model call`);
+    assert.match(res.say, /^effibit01 checked the disk: 40% used\.\n\nWhat I did:\n1\. Handed the work to effibit01$/);
+    assert.doesNotMatch(res.say, /Note: no action was run/);
+    assert.deepEqual(res.steps?.length, 2);
+  }
+});
+
+test("PIN-OVERLORD: plain words on operate and browser are the answer in one turn; the mission and team screens keep the JSON patch and its one retry", async () => {
+  for (const screen of PAGE_SCREENS) {
+    const plain = scripted(["Just plain words."]);
+    const r = await createAssist({ runTurn: plain.runTurn }).ask({ screen, text: "what is the status?" });
+    assert.equal(plain.prompts.length, 1);
+    assert.equal(r.say, "Just plain words.");
+    // an old JSON-shaped say (a session that still answers the old way) is read, never shown raw
+    const old = scripted([JSON.stringify({ say: "Old shape.", patch: null })]);
+    assert.equal((await createAssist({ runTurn: old.runTurn }).ask({ screen, text: "what is the status?" })).say, "Old shape.");
+    assert.equal(old.prompts.length, 1);
+  }
+  for (const screen of ["mission", "team"] as const satisfies readonly AssistScreen[]) {
+    const s = scripted(["{broken json", JSON.stringify({ say: "Recovered answer.", patch: null })]);
+    const r = await createAssist({ runTurn: s.runTurn }).ask({ screen, text: "what should I fill in?" });
+    assert.equal(s.prompts.length, 2);
+    assert.match(s.prompts[0]!, /Answer with JSON only/);
+    assert.equal(s.prompts[1], retryPrompt("what should I fill in?"));
+    assert.equal(r.say, "Recovered answer.");
+    assert.equal(r.steps, undefined);
+  }
+});
+
+test("PIN-OVERLORD (until cc7): a reply that still carries JSON {say, pane_act} on operate and browser runs the JSON pane loop", async () => {
   // Screen: operate
   const opOps: PaneOp[] = [];
   const opTurns = scripted([
@@ -78,127 +187,3 @@ test("PIN-OVERLORD: JSON {say, pane_act} on operate and browser runs paneAct and
   assert.match(brRes.say, /Typed it\.\n\nDone: type on overlord\. step 1 type: ok\nDone: snapshot on overlord\./);
 });
 
-test("PIN-OVERLORD: unreadable reply on operate and browser is asked once more with retryPrompt", async () => {
-  for (const screen of ["operate", "browser"] as const satisfies readonly AssistScreen[]) {
-    // Broken JSON ("{" present, parse fails) triggers exactly one retry with retryPrompt(text)
-    const recovered = scripted(["{broken json", JSON.stringify({ say: "Recovered answer.", patch: null })]);
-    const a1 = createAssist({ runTurn: recovered.runTurn });
-    const r1 = await a1.ask({ screen, text: "what is the status?" });
-    assert.equal(recovered.prompts.length, 2);
-    assert.equal(recovered.prompts[1], retryPrompt("what is the status?"));
-    assert.equal(r1.say, "Recovered answer.");
-
-    // Second unreadable reply stops retrying and falls back to the first raw reply
-    const twiceBad = scripted(["{first broken", "{still broken"]);
-    const a2 = createAssist({ runTurn: twiceBad.runTurn });
-    const r2 = await a2.ask({ screen, text: "what is the status?" });
-    assert.equal(twiceBad.prompts.length, 2);
-    assert.equal(r2.say, "{first broken");
-
-    // Plain words without "{" are accepted directly on operate/browser without a retry
-    const plain = scripted(["Just plain words."]);
-    const a3 = createAssist({ runTurn: plain.runTurn });
-    const r3 = await a3.ask({ screen, text: "what is the status?" });
-    assert.equal(plain.prompts.length, 1);
-    assert.equal(r3.say, "Just plain words.");
-  }
-});
-
-test("PIN-OVERLORD: take_work answer on operate and browser hands off and waits", async () => {
-  for (const screen of ["operate", "browser"] as const satisfies readonly AssistScreen[]) {
-    let releaseDone: (v: { outcome: "done"; text: string }) => void = () => undefined;
-    const donePromise = new Promise<{ outcome: "done"; text: string }>((r) => (releaseDone = r));
-    const taken: Array<{ node: string; instruction: string; wait?: boolean }> = [];
-
-    const s = scripted([
-      JSON.stringify({
-        say: "Handing this to effibit01.",
-        patch: null,
-        take_work: { machine: "effibit01", instruction: "check disk usage" },
-      }),
-      JSON.stringify({ say: "effibit01 checked the disk.", patch: null }),
-    ]);
-
-    const a = createAssist({
-      runTurn: s.runTurn,
-      machines: () => [{ node: "n-eff", name: "effibit01", online: true }],
-      work: {
-        take: async (req) => {
-          taken.push({ node: req.node, instruction: req.request.instruction, ...(req.wait !== undefined ? { wait: req.wait } : {}) });
-          return { task_id: "t-1", moved_to_running: true, was: "draft", done: donePromise };
-        },
-        stop: async () => 0,
-        status: () => "",
-      },
-    });
-
-    let settled = false;
-    const pending = a.ask({ screen, text: "ask effibit01 to check disk usage", mission_id: "m1" }).then((r) => {
-      settled = true;
-      return r;
-    });
-
-    for (let i = 0; i < 100 && taken.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
-    assert.equal(taken.length, 1);
-    assert.deepEqual(taken[0], { node: "n-eff", instruction: "check disk usage", wait: true });
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(settled, false, `${screen}: ask() must wait until handed-off work finishes`);
-
-    releaseDone({ outcome: "done", text: "Disk is 40% used." });
-    const res = await pending;
-    assert.equal(s.prompts.length, 2);
-    assert.match(s.prompts[1]!, /1\. effibit01: answered[\s\S]*Disk is 40% used\./);
-    assert.equal(res.say, "effibit01 checked the disk.");
-    assert.doesNotMatch(res.say, /Note: no action was run/);
-
-    const hist = await a.history(screen, "m1");
-    assert.ok(hist.some((m) => m.role === "agent" && m.text === "effibit01: Disk is 40% used."));
-  }
-});
-
-test("PIN-OVERLORD: runTurn rejection on operate and browser surfaces as an error", async () => {
-  for (const screen of ["operate", "browser"] as const satisfies readonly AssistScreen[]) {
-    const a = createAssist({
-      runTurn: async () => {
-        throw Object.assign(new Error("terminated: read EPIPE"), { code: "E_PROVIDER" });
-      },
-    });
-    await assert.rejects(
-      a.ask({ screen, text: "click Save" }),
-      (e: { code?: string; message?: string }) => e.code === "E_PROVIDER" && e.message === "terminated: read EPIPE",
-    );
-  }
-});
-
-test("PIN-OVERLORD: native tool events produce no step lines in createAssist alone (overlord wiring only)", async () => {
-  for (const screen of ["operate", "browser"] as const satisfies readonly AssistScreen[]) {
-    let sawOnEvent = false;
-    const a = createAssist({
-      runTurn: async (_prompt, opts) => {
-        sawOnEvent = typeof opts.onEvent === "function";
-        opts.onEvent?.({ type: "tool_execution_start", data: { tool_call_id: "c1", tool: "pane_act", args: { pane_id: "p1", kind: "click", text: "Save" } } });
-        opts.onEvent?.({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: true, summary: "ok" } });
-        return JSON.stringify({ say: "Clicked Save.", patch: null });
-      },
-    });
-
-    assert.equal("steps" in a, false, "createAssist alone exposes no steps() method");
-    // Non-action phrasing keeps partial streaming enabled so runTurn receives opts.onEvent.
-    const res = await a.ask({ screen, text: "what happened?", mission_id: "m1" });
-    assert.equal(sawOnEvent, true);
-    assert.equal((res as { steps?: unknown }).steps, undefined);
-    const hist = await a.history(screen, "m1");
-    assert.ok(hist.every((m) => m.steps === undefined));
-  }
-
-  // Step lines for native tool events come from createStepFeed (wired in aux-node wire_ui_overlord.ts via observeChatEvents).
-  const feed = createStepFeed({ now: () => new Date("2026-12-16T10:00:00Z") });
-  feed.begin("assist-operate-m1");
-  const obs = feed.observer("assist-operate-m1");
-  obs({ type: "tool_execution_start", data: { tool_call_id: "c1", tool: "pane_act", args: { pane_id: "p1", kind: "click", text: "Save" } } });
-  obs({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: true, summary: "ok" } });
-  assert.deepEqual(
-    feed.end("assist-operate-m1").map((s) => s.text),
-    ["clicked Save", "done"],
-  );
-});

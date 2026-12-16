@@ -339,3 +339,24 @@ test("CC4: an installed overlord-assist.toml without fleet gets it on the next s
     fs.rmSync(cfg, { recursive: true, force: true });
   }
 });
+
+// CC6 (docs/v1.3.0/k62-overlord-vs-minion.md 5.2): the Overlord chat drives panes with its pane tools and hands work over with the
+// take_work tool in ONE native turn; its rules no longer ask for a JSON answer.
+test("CC6: the overlord-assist rules say to use the pane tools and the take_work tool, never a JSON answer", async () => {
+  const { PANE_HELP, HANDOFF_HELP, ASSIST_PERSONA } = await import("./agent_profiles.ts");
+  for (const [name, text] of Object.entries({ PANE_HELP, HANDOFF_HELP, ASSIST_PERSONA })) {
+    assert.doesNotMatch(text, /never call a tool|JSON answer|"pane_act":|reply with ONLY|pane_act field/i, name);
+  }
+  assert.match(PANE_HELP, /pane tools/);
+  for (const t of ["pane_snapshot", "pane_act", "pane_open"]) assert.ok(PANE_HELP.includes(t), `PANE_HELP names ${t}`);
+  assert.match(HANDOFF_HELP, /take_work tool/);
+  assert.match(ASSIST_PERSONA, /pane tools/);
+});
+
+test("CC6: an installed assist profile written before CC6 loses the JSON-answer sentence of its persona and keeps the rest", async () => {
+  const { upgradeAssistPersona, ASSIST_RULES_BLOCK } = await import("./agent_profiles.ts");
+  const old = "You are the Kheira assistant on the main machine. Answer briefly. You read and drive the apps open on this machine with the pane_act field of the JSON answer the prompt asks for. Be kind.";
+  const text = `persona = ${JSON.stringify(`${old}\n\nKheira chat rules (r200-00000000): old rules`)}\nmodel = "m1"\n`;
+  const persona = /^persona = (".*")$/m.exec(upgradeAssistPersona(text))![1]!;
+  assert.equal(JSON.parse(persona), `You are the Kheira assistant on the main machine. Answer briefly. You read and drive the apps open on this machine with your pane tools. Be kind.\n\n${ASSIST_RULES_BLOCK}`);
+});

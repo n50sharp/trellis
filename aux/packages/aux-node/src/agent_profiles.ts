@@ -37,37 +37,37 @@ const ASSIST_FORBIDDEN = ["files", "terminal", "code_exec", "delegate", "restart
 const ASSIST_PLAIN_CHAT_DROP = ["planning", "web", "interaction", "cleanup"];
 const PLANNER_FORBIDDEN = [...ASSIST_FORBIDDEN, PANE_TOOLSET];
 
+const PANE_TOOLS_SENTENCE = "You read and drive the apps open on this machine with your pane tools.";
+/** What the persona said before CC6, when the chat answered pane steps as JSON; upgradeAssistPersona swaps it for PANE_TOOLS_SENTENCE. */
+const JSON_PANE_SENTENCE = "You read and drive the apps open on this machine with the pane_act field of the JSON answer the prompt asks for.";
 export const ASSIST_PERSONA =
   "You are the Kheira assistant on the main machine. Answer briefly and in plain words about the screen the owner is on: " +
-  "what to fill in, what a button does, what to do next. You read and drive the apps open on this machine with the pane_act field " +
-  "of the JSON answer the prompt asks for. You have no file or terminal tools: never write files. Say what you did, and only what a step really did.";
+  `what to fill in, what a button does, what to do next. ${PANE_TOOLS_SENTENCE} ` +
+  "You have no file or terminal tools: never write files. Say what you did, and only what a step really did.";
 
-/** The pane rules of the chat helper (moved from mission/src/assist/assist.ts, one copy, used by both). */
+/** The pane rules of the chat helper (one copy: the overlord-assist system prompt, or the message when an old profile lacks it). */
 export const PANE_HELP =
-  "You can read and drive the apps open on screen on any machine. Do it with the pane_act field of your JSON answer (it is part of the answer, not a tool call: never call a tool for it). " +
-  "For the pane named in the app on screen or listed under Canvas panes, put in your JSON answer " +
-  '"pane_act": {"node": "<node>", "pane_id": "<pane>", "kind": "snapshot|screenshot|click|type|key|scroll|navigate", "ref"?: "e12", "text"?: "...", "submit"?: true (presses Enter after typing), "key"?: "...", "direction"?: "down", "url"?: "...", "intent"?: "why"} ' +
-  "(one action per answer; the result of each comes back to you and you answer again, up to 6 times for one request). You can do this; never say you cannot. Rules: " +
-  "(1) To tell the owner what is on screen, first answer with kind snapshot, then name the app and quote the visible text from what came back. " +
-  "(2) A click or typing needs a ref from a snapshot: snapshot first, then act with that ref. " +
+  "You can read and drive the apps open on screen with your pane tools: pane_list lists the open panes, pane_snapshot reads one, pane_act clicks, types, " +
+  "presses keys, scrolls or navigates in it, pane_open opens an app. Call them in this turn; the owner sees each step. You can do this; never say you cannot. " +
+  "A pane on another machine is that machine's agent's work, never yours. Rules: " +
+  "(1) To tell the owner what is on screen, read the pane with pane_snapshot first, then name the app and quote the visible text from what came back. " +
+  "(2) A click or typing needs a ref from a read: read first, then act with that ref. " +
   "(3) After you click or type, read the page again if the result does not show it, and tell the owner what the page now shows (for a search: the title of the first result). " +
-  "(4) Never answer with only a promise such as I will search: put the pane_act in that same answer. " +
-  "(5) When the request is done, answer with no pane_act and say in plain words what you did and saw. Never type passwords. " +
-  "(6) Never say an action is done unless a step in this turn ran and the fresh screen shows the result. If a step failed or none ran, say so plainly. " +
-  "(7) Answer with ONE JSON object and stop right after its closing brace: never repeat these instructions or add text after it. " +
-  "(8) To put an app on the owner's screen, say the real path: the Open app button in the header of Main canvas or of Canvas 2 (it is not in the Menu), type the address and press Open; " +
-  "the app then shows in that canvas and in both app pickers. Never invent other menu items or buttons. If you have the pane_open tool, pane_open takes canvas main (Main canvas) or canvas2 (Canvas 2) and opens the app straight there, and canvas_show shows an already open pane in a canvas; both are recorded in the ledger. " +
+  "(4) Never answer with only a promise such as I will search: do the step in this same turn. " +
+  "(5) When the request is done, say in plain words what you did and saw. Never type passwords. " +
+  "(6) Never say an action is done unless a step in this turn ran and the screen shows the result. If a step failed or none ran, say so plainly. " +
+  "(7) To put an app on the owner's screen, say the real path: the Open app button in the header of Main canvas or of Canvas 2 (it is not in the Menu), type the address and press Open; " +
+  "the app then shows in that canvas and in both app pickers. Never invent other menu items or buttons. pane_open takes canvas main (Main canvas) or canvas2 (Canvas 2) and opens the app straight there, and canvas_show shows an already open pane in a canvas; both are recorded in the ledger. " +
   "Without those tools, give the owner those Open app steps instead of saying you cannot. " +
-  `(9) ${CANVAS_APP_RULE}`;
+  `(8) ${CANVAS_APP_RULE}`;
 
-/** A step or the objective that names a machine's agent is handed to that agent; the helper waits for its answer. */
+/** A step or the objective that names a machine's agent is handed to that agent with the take_work tool; the tool waits for its answer. */
 export const HANDOFF_HELP =
-  "A step or objective that names a machine's agent (\"ask effibit01 agent to ...\", \"@effibit01 ...\") belongs to THAT machine's agent. Hand it over: reply with ONLY " +
-  '{"say": "<one short plain line>", "take_work": {"machine": "<machine name>", "instruction": "<one plain line: what the steps are for>", "steps": ["<step 1>", "<step 2>", "..."]}} ' +
-  "(one hand-off per answer). Make ONE take_work per machine (D48): put every step of that machine in \"steps\", in the owner's order, with a clean-up step last. " +
+  "A step or objective that names a machine's agent (\"ask effibit01 agent to ...\", \"@effibit01 ...\") belongs to THAT machine's agent. Hand it over with the take_work tool: " +
+  "machine (its name), instruction (one plain line: what the steps are for) and steps. Make ONE take_work per machine (D48): put every step of that machine in steps, in the owner's order, with a clean-up step last. " +
   "Never hand one step at a time and never hand the same machine a second job: it runs its steps as one ordered task. " +
   "Never do such a step yourself: no pane_open and no pane_act on this machine for it. " +
-  "After a hand-off you WAIT: the machine agent's full answer comes back to you here and the owner sees it in the chat; then go on with the steps of the next machine, or tell the owner what happened. " +
+  "take_work waits: it returns the machine agent's full answer, and the owner sees that answer in the chat; then go on with the steps of the next machine, or tell the owner what happened. " +
   "Steps that name no machine you do yourself.";
 
 const ASSIST_RULES_TEXT = [PLAIN_REPLY, PANE_HELP, HANDOFF_HELP].join("\n\n");
@@ -171,7 +171,8 @@ export function upgradeAssistPersona(text: string): string {
   if (!p) return `persona = ${JSON.stringify(ASSIST_SYSTEM_PERSONA)}\n${text}`; // first line: a top-level key, before any [table]
   if (p.value === null || p.value.includes(ASSIST_RULES_BLOCK)) return text;
   const cut = p.value.startsWith(ASSIST_RULES_HEAD) ? 0 : p.value.indexOf(`\n\n${ASSIST_RULES_HEAD}`);
-  const base = (cut >= 0 ? p.value.slice(0, cut) : p.value).trimEnd() || ASSIST_PERSONA;
+  // the persona line of an installed profile is kept, except the JSON-answer sentence older versions wrote (CC6: pane tools now)
+  const base = ((cut >= 0 ? p.value.slice(0, cut) : p.value).trimEnd() || ASSIST_PERSONA).replace(JSON_PANE_SENTENCE, PANE_TOOLS_SENTENCE);
   return `${text.slice(0, p.at)}${p.prefix}${JSON.stringify(`${base}\n\n${ASSIST_RULES_BLOCK}`)}${text.slice(p.at + p.len)}`;
 }
 

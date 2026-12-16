@@ -262,8 +262,8 @@ test("R200 F5a: words that ask for an action with a pane open never stream, even
     s.model.release();
     await asked;
     assert.ok(!("first_say_ms" in (JSON.parse(s.timing()) as object)), "nothing streamed: no first_say_ms");
-    // the turn got no piece sink at all: without this the test would pass with no streaming at all
-    assert.equal(call.onEvent, undefined);
+    // CC6: the turn gets the step observer, and the piece sent through it above still did not stream
+    assert.equal(typeof call.onEvent, "function");
   } finally {
     s.model.release();
     await asked?.catch(() => undefined);

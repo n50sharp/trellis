@@ -1,5 +1,7 @@
 // The helper's prompts (moved out of assist.ts, v1.2.0 N23): the first prompt of a turn, the follow-ups after pane actions
 // and machine hand-offs, and the one retry after an answer that could not be read.
+// CC6 (docs/v1.3.0/k62-overlord-vs-minion.md 5.2): on operate and browser the note (assistNote) is the context of ONE native
+// turn (chat/chat_turn.ts) and the owner's words follow it; the mission and team screens keep the JSON form patch (assistPrompt).
 import { formatCanvasContext, type OperateCanvasContext } from "./context.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { HANDOFF_HELP, PANE_HELP } from "../../../aux-node/src/agent_profiles.ts";
@@ -13,11 +15,12 @@ const SYSTEM: Record<AssistScreen, string> = {
     "You help the owner fill in the mission setup form. Suggest an objective, sub_objectives (strings), roles ({name, does}) and systems (strings: a web app origin or a desktop app name).",
   team: "You help the owner size and name the team of agents. Suggest a size (number) and members ({name}).",
   operate:
-    "You answer the owner's questions about the selected mission from the mission below (its objective, steps and progress). When the owner asks you to run or start it, work through its steps in order. patch is always null.",
+    "You answer the owner's questions about the selected mission from the mission below (its objective, steps and progress). When the owner asks you to run or start it, work through its steps in order.",
   browser:
-    "You work in the owner's own browser, in the tabs he attached for you (listed below as Attached browser tabs; they are logged in as him). Answer from the tab and act on it with pane_act. patch is always null. Never type a password, card number or one-time code: ask the owner to.",
+    "You work in the owner's own browser, in the tabs he attached for you (listed below as Attached browser tabs; they are logged in as him). Answer from the tab and act on it with your pane tools. Never type a password, card number or one-time code: ask the owner to.",
 };
 
+/** The form patch each screen answers; operate and browser answer in plain words and have none (a JSON follow-up there says null). */
 const SHAPE: Record<AssistScreen, string> = {
   mission: '{"objective"?: string, "sub_objectives"?: [string], "roles"?: [{"name": string, "does": string}], "systems"?: [string]}',
   team: '{"size"?: number, "members"?: [{"name": string}]}',
@@ -40,7 +43,20 @@ export interface PromptExtras {
   rulesInSystem?: boolean;
 }
 
+/** The prompt of a JSON-answer turn: the note, the owner's words and the answer shape (the form patch of mission and team). */
 export function assistPrompt(screen: AssistScreen, text: string, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[], pageText?: string, tabs?: BrowserTab[], extras?: PromptExtras): string {
+  return [
+    assistNote(screen, form, snapshot, canvas, context, history, pageText, tabs, extras),
+    "",
+    `Owner: ${text}`,
+    "",
+    'Answer with JSON only, no prose: {"say": "<your reply to the owner>", "patch": null | <partial form>}',
+    `patch shape for this screen: ${SHAPE[screen]}`,
+  ].join("\n");
+}
+
+/** What the helper is told about the screen, the mission, the machines and the chat so far; the owner's words are not in it. */
+export function assistNote(screen: AssistScreen, form: unknown, snapshot?: unknown, canvas?: CanvasPane[], context?: unknown, history?: AssistMessage[], pageText?: string, tabs?: BrowserTab[], extras?: PromptExtras): string {
   const lines = [
     ...(extras?.machinesBlock ? [extras.machinesBlock, ""] : []),
     "You are the overlord assistant.",
@@ -63,7 +79,7 @@ export function assistPrompt(screen: AssistScreen, text: string, form: unknown, 
   }
   if (tabs?.length) {
     lines.push(
-      "Attached browser tabs (the owner's own browser; to act on one use its node and pane_id in pane_act):",
+      "Attached browser tabs (the owner's own browser; to act on one give its pane_id to your pane tools):",
       ...tabs.map((t) => `  node ${t.node} pane ${t.pane_id}${t.title ? ` title ${JSON.stringify(t.title.slice(0, 120))}` : ""}${t.url ? ` ${t.url.slice(0, 200)}` : ""}`),
     );
   } else if (screen === "browser" || screen === "operate") {
@@ -76,13 +92,6 @@ export function assistPrompt(screen: AssistScreen, text: string, form: unknown, 
     lines.push("", "Conversation so far, oldest first (each turn starts a new session, this is all you remember):");
     for (const m of history.slice(-HISTORY_TURNS)) lines.push(`${m.role === "owner" ? "Owner" : "You"}: ${m.text.slice(0, 500).replace(/\s+/g, " ")}`);
   }
-  lines.push(
-    "",
-    `Owner: ${text}`,
-    "",
-    'Answer with JSON only, no prose: {"say": "<your reply to the owner>", "patch": null | <partial form>}',
-    `patch shape for this screen: ${SHAPE[screen]}`,
-  );
   return lines.join("\n");
 }
 

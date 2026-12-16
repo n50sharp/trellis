@@ -2,6 +2,7 @@
 // moved here from aux-node wire_ui_minion.ts createMinionChat. owner-turn reports -> the agent's turn with the step observer ->
 // the closing line on error (plus the hold release) -> cleanReply -> name prefix -> "What I did" -> evidence note -> add-on notice.
 // The caller keeps its own queue, session, history and the words it answers in code; everything of the node comes in as a port.
+// Callers: the minion page chat (aux-node wire_ui_minion.ts) and, since CC6, the Overlord chat's operate and browser screens (assist.ts).
 import { applyNamePrefix } from "../../../agent-runtime/src/default_rules.ts";
 import { cleanReply } from "../../../agent-runtime/src/reply_clean.ts";
 import { evidenceNote } from "../assist/evidence.ts";
@@ -28,6 +29,11 @@ export function reportLines(reports: ReadonlyArray<ChatTurnReport>): string[] {
   return out;
 }
 
+/** The closing line of a turn that ended in error (K31): `why` is the model's own words for it, when it gave them. */
+export function closingLine(why = ""): string {
+  return `The model stopped answering${why ? ` (${why})` : ""}, so the answer was not finished. What was already done on the page stays done; send it again if it did not work.`;
+}
+
 type TurnRequest = { prompt: string; session_id: string };
 type TurnResult = { text?: string | null; stop_reason?: string };
 
@@ -43,8 +49,8 @@ export interface ChatTurnPorts {
   wrap?(run: (req: TurnRequest) => Promise<string>): (req: TurnRequest) => Promise<string>;
   /** While a turn of the owner runs, the agent's actions count as the owner's and are reported here. */
   ownerTurns?: { begin(agent: string): { reports: ReadonlyArray<ChatTurnReport>; end(): void } };
-  /** Lets go of the tabs the chat session holds. */
-  releaseHolds(agent: string, session_id: string): void;
+  /** Lets go of the tabs the chat session holds (the minion page; the Overlord chat wires none). */
+  releaseHolds?(agent: string, session_id: string): void;
   agentName?(): string;
   ownerNames?(): readonly string[];
   /** The short, fresh note of this machine's work; goes in front of the owner's words, for the agent only. */
@@ -111,8 +117,8 @@ export function createChatTurn(ports: ChatTurnPorts): ChatTurn {
       }
       if (!out || out.stop_reason === "error") {
         // Say so once, and let go of the tabs this chat held (they stayed held for ten minutes), so the next message is not refused
-        ports.releaseHolds(agent, session_id);
-        return { say: named(`The model stopped answering${why ? ` (${why})` : ""}, so the answer was not finished. What was already done on the page stays done; send it again if it did not work.`), finished: false };
+        ports.releaseHolds?.(agent, session_id);
+        return { say: named(closingLine(why)), finished: false };
       }
       let say = named(cleanReply(out.text ?? "").trim() || (out.stop_reason === "end" ? "(no answer)" : `The agent stopped: ${out.stop_reason}.`));
       if (!turn) return { say, finished: true };
