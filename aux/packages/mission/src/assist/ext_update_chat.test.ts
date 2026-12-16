@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createAssist } from "./assist.ts";
-import { BrowserExtService, CURRENT_EXT_VERSION } from "../browserext/service.ts";
+import { BrowserExtService, CURRENT_EXT_VERSION, extUpdateMessage } from "../browserext/service.ts";
 import type { acceptWebSocket } from "../browserext/ws.ts";
 
 class FakeSocket {
@@ -178,4 +178,52 @@ test("D100: createAssist without deps.browserStatus reads the active BrowserExtS
   } finally {
     svc.close();
   }
+});
+
+// V13A pinning tests: these PASS on the current code and are meant to be rewritten when the notice moves from the
+// hand-kept constant to the release version. Two current behaviours are pinned here:
+//   1. extUpdateMessage (mission/src/browserext/service.ts L61-75) skips only when the versions are EQUAL
+//      (`ext === cur`), so a NEWER add-on is still told to reload - the notice is not an "older" check yet.
+//   2. Kheira's side of that comparison is the hand-kept CURRENT_EXT_VERSION constant (L28) both as the default
+//      current_ext_version (L64) and in BrowserExtService.status() (L827); nothing reads the release version.
+test("V13A: a NEWER add-on still gets the reload line (the skip is equality, not age) and Kheira's side is the CURRENT_EXT_VERSION constant", () => {
+  // newer than Kheira (9.9.9 > 1.2.0): still named, with the URL form the chat uses
+  const newer = extUpdateMessage({ connected: true, browser: "Edge", ext_version: "9.9.9" }, true);
+  assert.equal(
+    newer,
+    `Your Edge add-on is 9.9.9, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`,
+    "any difference in either direction produces the notice; only EQUAL is skipped",
+  );
+  // older than Kheira: the same line (the case the owner reports today)
+  const older = extUpdateMessage({ connected: true, browser: "Chrome", ext_version: "1.0.3" }, false);
+  assert.equal(older, `Your Chrome add-on is 1.0.3, Kheira is ${CURRENT_EXT_VERSION}: open Chrome's extensions page and press Reload on the Kheira add-on, or get the new one here`);
+  // no current_ext_version in the status: the constant is the default Kheira side (service.ts L64)
+  assert.match(extUpdateMessage({ connected: true, ext_version: "1.0.3" }, false)!, new RegExp(`Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}:`));
+  // equal, and disconnected: nothing
+  assert.equal(extUpdateMessage({ connected: true, browser: "Edge", ext_version: CURRENT_EXT_VERSION, current_ext_version: CURRENT_EXT_VERSION }, true), null);
+  assert.equal(extUpdateMessage({ connected: false, ext_version: "1.0.3" }, true), null);
+  // the status a node publishes names the constant too, even with no add-on connected
+  const svc = new BrowserExtService({ nodeId: "effibit01" });
+  try {
+    assert.equal(svc.status().current_ext_version, CURRENT_EXT_VERSION);
+  } finally {
+    svc.close();
+  }
+});
+
+test("V13A: the chat prompt carries the update line for a newer add-on too, and names the constant when the status has no current version", async () => {
+  const prompts: string[] = [];
+  const a = createAssist({
+    runTurn: async (p) => {
+      prompts.push(p);
+      return '{"say":"ok","patch":null}';
+    },
+    // no current_ext_version: Kheira's side must come from the constant
+    browserStatus: () => ({ connected: true, browser: "Edge", ext_version: "9.9.9", download: "/get/trellis-browser-ext.zip" }),
+  });
+  await a.ask({ screen: "operate", text: "why is my Edge add-on not working?" });
+  assert.ok(
+    prompts[0]!.includes(`Your Edge add-on is 9.9.9, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`),
+    `a newer add-on is not "older", yet the prompt still carries the line; got: ${prompts[0]}`,
+  );
 });

@@ -926,6 +926,19 @@ test("D100: wireMinionPages / createMinionChat reads the connected add-on status
     currentReports.push({ ok: false, summary: "click failed" });
     const r2 = await postAssist("click Save in my tab");
     assert.ok(r2.say.includes(expectedLine), `expected reply to include update line, got: ${r2.say}`);
+
+    // V13A pin (passes on the current code, rewrite when the notice moves to the release version): the same add-on now
+    // reports a version NEWER than Kheira's, which is not "old", yet the model prompt still carries the line - the skip
+    // is equality (service.ts L65), not age - and Kheira's side is the hand-kept CURRENT_EXT_VERSION constant.
+    x.ws.send(JSON.stringify({ type: "hello", ext_version: "9.9.9", browser: "Edge" }));
+    await until(() => x.ext.service.status().ext_version === "9.9.9", "re-hello with a newer add-on version");
+    assert.equal(x.ext.service.status().current_ext_version, CURRENT_EXT_VERSION, "Kheira's side is the constant, not the release version");
+    const before = prompts.length;
+    await postAssist("why is my Edge add-on not working?");
+    const newerLine = `Your Edge add-on is 9.9.9, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`;
+    assert.ok(prompts.length > before, "the ask ran a turn");
+    const newest = prompts.at(-1)!;
+    assert.ok(newest.includes(newerLine), `a newer add-on is not older, yet the prompt still carries the line; got: ${newest}`);
   } finally {
     await w?.close();
     await x.close();

@@ -1111,6 +1111,25 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
     const b2 = (await r2.json()) as { say: string };
     assert.match(b2.say, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`));
     assert.match(b2.say, /\/get\/trellis-browser-ext\.zip/);
+
+    // V13A pin (passes on the current code, rewrite when the notice moves to the release version): the add-on now reports
+    // a version NEWER than Kheira's - not "old" - and the model prompt still carries the line, because the skip is
+    // equality (service.ts L65), not age. Kheira's side is the hand-kept CURRENT_EXT_VERSION constant, in the status
+    // route as well as in the line.
+    ws.send(JSON.stringify({ type: "hello", ext_version: "9.9.9", browser: "Edge", tabs: [] }));
+    for (let i = 0; i < 200 && ext.service.status().ext_version !== "9.9.9"; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(ext.service.status().ext_version, "9.9.9", "the newer hello reached the add-on service");
+    const st = (await (await fetch(`http://${extBase}/mission/api/browser/status`)).json()) as { current_ext_version: string };
+    assert.equal(st.current_ext_version, CURRENT_EXT_VERSION, "the status route names the constant, not the release version");
+    const before = prompts.length;
+    const r3 = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "why is my Edge add-on not working?" }) });
+    assert.equal(r3.status, 200, await r3.clone().text());
+    assert.ok(prompts.length > before, "the ask ran a turn");
+    const newest = prompts.at(-1)!;
+    assert.ok(
+      newest.includes(`Your Edge add-on is 9.9.9, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`),
+      `a newer add-on is not older, yet the prompt still carries the line; got: ${newest}`,
+    );
   } finally {
     ws.close();
     extSrv.closeAllConnections();
