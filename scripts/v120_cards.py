@@ -1547,6 +1547,16 @@ CARDS += [
          TESTS1ST],
   test="mission tests: a silent mic stream shows the hint; prefetch needs no mic; docs have the troubleshooting section",
   out="the effibit01 root cause (needs the owner's browser evidence), the engine swap (K56)."),
+ TNC(key="v13j", who="t3-claude", pts=4, wave=53, after=["v13f", "c4", "v13i"],
+  title="v1.3.0 setup: choose the reasoning effort (low, medium, high) per model; the agent passes it to the model",
+  owns=[MI + "welcome/welcome.ts", MI + "welcome/welcome.test.ts", MI + "welcome/api.ts", MI + "welcome/api.test.ts", MI + "welcome/providers.ts", f"{P}/mission/static/welcome.mjs", f"{P}/mission/static/welcome.html", f"{P}/mission/static/welcome.test.mjs", MI + "ui/welcome_effort.static.test.ts", AR + "types.ts", AR + "types.test.ts", AR + "model_call.ts", AR + "model_call.test.ts", LEARN],
+  accept=ACC("mission", "agent-runtime"),
+  steps=["Why: item V13J, owner Cheng 16 Dec verbatim: \"I want the setup to include the ability to set reasoning effort to different level\" (after: \"How do i change the effort values to high for example\"). CHECKED in code 16 Dec: Kheira has no such setting. A model can be flagged as reasoning (agent-runtime/src/types.ts L176-190) but nothing passes a level to the provider call, and Welcome/models.toml have no field. The model library pi-ai already takes `options.reasoning` and clamps it per model (clampThinkingLevel), as the Hermes agent does with `agent.reasoning_effort`. This is a new feature, not a fault fix.",
+         "(1) Welcome (setup): a `Reasoning effort` choice for the model: Default (nothing sent), Low, Medium, High, shown only for a model whose capabilities include reasoning/thinking; written as `reasoning_effort = \"high\"` in that model's [model.<id>] section of models.toml, and returned by the model list so the page shows it. A model without the capability ignores it. Changing it later is the same Welcome step (keep every other line, like upsertModelSection). (2) Runtime: types.ts maps `reasoning_effort` onto the model entry; model_call.ts passes it as `reasoning` in the stream options for models that support it, and sends nothing when unset (today's behaviour). Plain words in the page; no new flag.",
+         "Tests first, each failing before: Welcome writes and rewrites `reasoning_effort` and keeps other lines; the field is absent for a model with no reasoning capability; the model list shows the value; model_call passes reasoning high for a flagged model, nothing when unset or the model does not support it (assert on the options the stream receives); invalid value is refused with a plain message. The page tests are *.test.mjs: run them through the bridge MI ui/welcome_effort.static.test.ts (new). Run on Ryzen only. " + TR("trail callers upsertModelSection", "trail callers clampThinkingLevel", "trail skeleton aux/packages/mission/static/welcome.mjs"),
+         TESTS1ST],
+  test="mission + agent-runtime tests: setup stores a reasoning effort per model and the agent passes it to the model",
+  out="a default per model (owner picks later), the per-turn effort switch in chat, Hermes' own effort setting."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1878,7 +1888,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -1967,7 +1977,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 53), k
+        assert c["wave"] in range(1, 54), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
