@@ -1,0 +1,405 @@
+// Package claudebridge runs the owner's own signed-in Claude Code CLI as the transport for one model request
+// (K54, Claude subscription card 1): one `claude -p` process per request, the conversation replayed as
+// stream-json frames that native acknowledges with zero-turn results, at most four requests at a time, and the
+// whole process group killed when the request ends or is cancelled. Kheira never holds, reads or sends the
+// subscription credential: the CLI uses its own local login. No HTTP, egress wiring or SSE here (cards 2, 3).
+//
+// Design: harness docs/v1.3.0/k54-claude-subscription-provider.md sections 1.3, 1.4, 3.2 and 4 card 1.
+// Ported (behaviour, not code) from the Hermes plugin claude-subscription-directsdk-experimental:
+// directsdk.py prepare_history (L294-348), conversation_session_id, the argv (L1222), the env rules
+// (L1159-1249, directsdk_setup.py CALLER_IDENTITY/ALWAYS_QUIET/QUIET_TRAFFIC) and the replay loop (L1305-1320).
+package claudebridge
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// maxConcurrent is how many claude processes run at once; a further request waits for a place.
+const maxConcurrent = 4
+
+var (
+	// ErrNotInstalled: the claude command is not on this machine.
+	ErrNotInstalled = errors.New("claude: Claude Code is not installed on this machine")
+	// ErrBadRequest: the request body cannot be sent through Claude Code.
+	ErrBadRequest = errors.New("claude: request cannot be sent through Claude Code")
+	// ErrReplay: Claude Code did not acknowledge a replayed turn with a zero-turn result.
+	ErrReplay = errors.New("claude: Claude Code did not accept the conversation history")
+)
+
+// Bridge runs claude requests. Safe for concurrent use.
+type Bridge struct {
+	command string // "claude" (looked up on PATH) or a path
+	workDir string // stable cwd: native names it in every request, so a per-request dir would move the cache prefix
+	slots   chan struct{}
+}
+
+func New(command, workDir string) *Bridge {
+	return &Bridge{command: command, workDir: workDir, slots: make(chan struct{}, maxConcurrent)}
+}
+
+// Event is one stream-json line native printed after the queried frame (stream_event, assistant,
+// rate_limit_event, ...). Raw is the whole line.
+type Event struct {
+	Type string
+	Raw  json.RawMessage
+}
+
+// Result is native's result line that ended the request: its usage is the request's usage.
+type Result struct {
+	Subtype  string          `json:"subtype"`
+	IsError  bool            `json:"is_error"`
+	NumTurns int             `json:"num_turns"`
+	Usage    json.RawMessage `json:"usage"`
+}
+
+// Stream is one running request. Read Events until closed, then call Wait. Cancel the Run context to stop early.
+type Stream struct {
+	Events <-chan Event
+	done   chan struct{}
+	result Result
+	err    error
+}
+
+// Wait returns the result once the process is gone: the context error if the request was cancelled, an error
+// naming the exit and native's stderr tail if native ended without a result.
+func (s *Stream) Wait() (Result, error) {
+	<-s.done
+	return s.result, s.err
+}
+
+type message struct {
+	Role    string            `json:"role"`
+	Content []json.RawMessage `json:"content"`
+}
+
+type frame struct {
+	Type         string  `json:"type"`
+	Message      message `json:"message"`
+	ShouldQuery  *bool   `json:"shouldQuery,omitempty"`
+	TextNotTyped bool    `json:"text_not_typed,omitempty"`
+}
+
+type request struct {
+	model, system, effort, sessionID string
+	maxTokens                        int
+	frames                           []frame
+	extra                            []byte // generation fields and tools, for native's CLAUDE_CODE_EXTRA_BODY
+}
+
+func bad(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrBadRequest, fmt.Sprintf(format, args...))
+}
+
+// parseRequest turns an Anthropic Messages body into native's system prompt, frames and extra body.
+func parseRequest(body []byte) (*request, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return nil, bad("%v", err)
+	}
+	r := &request{}
+	if json.Unmarshal(fields["model"], &r.model) != nil || r.model == "" {
+		return nil, bad("model is required")
+	}
+	if raw := fields["system"]; raw != nil && json.Unmarshal(raw, &r.system) != nil {
+		var blocks []struct{ Text string }
+		if err := json.Unmarshal(raw, &blocks); err != nil {
+			return nil, bad("system must be text: %v", err)
+		}
+		texts := make([]string, len(blocks))
+		for i, b := range blocks {
+			texts[i] = b.Text
+		}
+		r.system = strings.Join(texts, "\n\n")
+	}
+	var msgs []struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(fields["messages"], &msgs); err != nil {
+		return nil, bad("messages: %v", err)
+	}
+	for _, m := range msgs {
+		if m.Role != "user" && m.Role != "assistant" {
+			return nil, bad("unsupported message role %q", m.Role)
+		}
+		var content []json.RawMessage
+		var text string
+		if json.Unmarshal(m.Content, &text) == nil {
+			if text != "" {
+				block, _ := json.Marshal(struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}{"text", text})
+				content = []json.RawMessage{block}
+			}
+		} else if err := json.Unmarshal(m.Content, &content); err != nil {
+			return nil, bad("content: %v", err)
+		}
+		r.frames = append(r.frames, frame{Type: m.Role, Message: message{Role: m.Role, Content: content}})
+	}
+	if n := len(r.frames); n == 0 || r.frames[n-1].Type != "user" || len(r.frames[n-1].Message.Content) == 0 {
+		return nil, bad("history must end in a nonempty user or tool-result message")
+	}
+	var oc struct{ Effort string }
+	_ = json.Unmarshal(fields["output_config"], &oc)
+	r.effort = oc.Effort
+	_ = json.Unmarshal(fields["max_tokens"], &r.maxTokens)
+	// One native session per conversation, named by how it starts: native puts the session's scratchpad dir in
+	// every request, so a fresh id per call would move the cache prefix.
+	sum := sha256.Sum256(must(json.Marshal([]any{r.system, r.frames[0].Message})))
+	sum[6], sum[8] = sum[6]&0x0f|0x40, sum[8]&0x3f|0x80
+	r.sessionID = fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
+	for _, k := range []string{"model", "messages", "system", "stream", "metadata"} {
+		delete(fields, k)
+	}
+	r.extra = must(json.Marshal(fields))
+	return r, nil
+}
+
+// must is for marshalling values built from already-decoded JSON, which cannot fail.
+func must(b []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func argv(r *request, tmp string) []string {
+	a := []string{"-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json",
+		"--verbose", "--include-partial-messages", "--tools", "",
+		"--system-prompt-file", filepath.Join(tmp, "system.md"), "--settings", filepath.Join(tmp, "settings.json"),
+		"--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--max-turns", "1",
+		"--permission-mode", "dontAsk", "--no-session-persistence", "--mcp-config", `{"mcpServers":{}}`}
+	if r.effort != "" {
+		a = append(a, "--effort", r.effort)
+	}
+	return append(a, "--session-id", r.sessionID)
+}
+
+// fixedEnv is what every claude child gets: Kheira's own caller name, no updater/telemetry traffic, no native
+// retries, compaction, memory, CLAUDE.md or file mentions (Kheira owns those), no token reminder.
+var fixedEnv = []string{
+	"CLAUDE_CODE_ENTRYPOINT=kheira", "CLAUDE_CODE_DISABLE_ARTIFACT=1",
+	"DISABLE_AUTOUPDATER=1", "DISABLE_FEEDBACK_COMMAND=1", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1",
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_TELEMETRY=1", "DISABLE_ERROR_REPORTING=1",
+	"ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_MAX_RETRIES=0", "DISABLE_AUTO_COMPACT=1", "DISABLE_COMPACT=1",
+	"CLAUDE_CODE_TOTAL_TOKENS_REMINDER=off", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
+	"CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "CLAUDE_CODE_DISABLE_FILE_MENTIONS=1",
+}
+
+// childEnv drops every inherited ANTHROPIC_* and CLAUDE_CODE_* variable (API keys, base URL, Bedrock/Vertex/
+// Foundry switches, tokens, effort or extra-body overrides): the child signs in only with the CLI's own login.
+func childEnv(maxTokens int) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if k = strings.ToUpper(k); !strings.HasPrefix(k, "ANTHROPIC_") && !strings.HasPrefix(k, "CLAUDE_CODE_") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, fixedEnv...)
+	if maxTokens > 0 {
+		env = append(env, "CLAUDE_CODE_MAX_OUTPUT_TOKENS="+strconv.Itoa(maxTokens))
+	}
+	return env
+}
+
+// Run waits for a place (at most four requests run at once), starts claude, replays the history and sends the
+// last user frame. It returns once native has the whole request; the answer arrives on the Stream.
+func (b *Bridge) Run(ctx context.Context, body []byte) (*Stream, error) {
+	r, err := parseRequest(body)
+	if err != nil {
+		return nil, err
+	}
+	path, err := exec.LookPath(b.command)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNotInstalled, err)
+	}
+	select {
+	case b.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	s, err := b.start(ctx, path, r)
+	if err != nil {
+		<-b.slots
+	}
+	return s, err
+}
+
+func (b *Bridge) start(ctx context.Context, path string, r *request) (*Stream, error) {
+	tmp, err := os.MkdirTemp("", "kheira-claude-")
+	if err != nil {
+		return nil, err
+	}
+	settings := must(json.Marshal(map[string]any{"env": map[string]string{"CLAUDE_CODE_EXTRA_BODY": string(r.extra)}}))
+	if err := errors.Join(os.WriteFile(filepath.Join(tmp, "system.md"), []byte(r.system), 0o600),
+		os.WriteFile(filepath.Join(tmp, "settings.json"), settings, 0o600)); err != nil {
+		os.RemoveAll(tmp)
+		return nil, err
+	}
+	// stop ends the process group: on cancel, on the first result, or on a failed replay.
+	run, stop := context.WithCancel(ctx)
+	cmd := exec.CommandContext(run, path, argv(r, tmp)...)
+	cmd.Dir, cmd.Env = b.workDir, childEnv(r.maxTokens)
+	ownGroup(cmd)
+	cmd.Cancel = func() error { return killGroup(cmd.Process) }
+	cmd.WaitDelay = 5 * time.Second // a straggler holding stderr open cannot hang Wait
+	stderr := &tail{}
+	cmd.Stderr = stderr
+	stdin, _ := cmd.StdinPipe()   // fails only when Stdin is already set
+	stdout, _ := cmd.StdoutPipe() // likewise
+	if err := cmd.Start(); err != nil {
+		stop()
+		os.RemoveAll(tmp)
+		return nil, err
+	}
+	out := bufio.NewReader(stdout)
+	finish := func() error {
+		stop()
+		_, _ = io.Copy(io.Discard, out)
+		err := cmd.Wait()
+		os.RemoveAll(tmp)
+		return err
+	}
+	if err := replay(stdin, out, r.frames); err != nil {
+		werr := finish()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w (exit: %v)%s", err, werr, stderr)
+	}
+	events := make(chan Event)
+	s := &Stream{Events: events, done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		var result *Result
+		var streamErr error
+		for {
+			ev, err := readEvent(out)
+			if err != nil {
+				if err != io.EOF {
+					streamErr = err
+				}
+				break
+			}
+			switch {
+			case result != nil: // answered: whatever native does next is not part of this request
+			case ev.Type == "result":
+				result = &Result{}
+				_ = json.Unmarshal(ev.Raw, result)
+				stop() // one request: native gets no second generation
+			default:
+				select {
+				case events <- ev:
+				case <-ctx.Done():
+				}
+			}
+		}
+		close(events)
+		werr := finish()
+		<-b.slots
+		switch {
+		case result != nil:
+			s.result = *result
+		case ctx.Err() != nil:
+			s.err = ctx.Err()
+		case streamErr != nil:
+			s.err = fmt.Errorf("claude: %w%s", streamErr, stderr)
+		default:
+			s.err = fmt.Errorf("claude: ended without a result (exit: %v)%s", werr, stderr)
+		}
+	}()
+	return s, nil
+}
+
+var noQuery = false
+
+// replay writes the frames; every user frame but the last carries shouldQuery:false and native must answer it with
+// a zero-turn result before the next frame goes. The last user frame queries; then stdin closes.
+func replay(stdin io.WriteCloser, out *bufio.Reader, frames []frame) error {
+	for i, f := range frames {
+		if f.Type == "user" && i < len(frames)-1 {
+			f.ShouldQuery = &noQuery
+		} else if f.Type == "user" {
+			f.TextNotTyped = true // Kheira's text, never a native slash command
+		}
+		if _, err := stdin.Write(append(must(json.Marshal(f)), '\n')); err != nil {
+			return err
+		}
+		if f.ShouldQuery == nil {
+			continue
+		}
+		for {
+			ev, err := readEvent(out)
+			if err != nil {
+				return fmt.Errorf("claude: exited before acknowledging turn %d: %w", i+1, err)
+			}
+			if ev.Type != "result" {
+				continue
+			}
+			var ack Result
+			_ = json.Unmarshal(ev.Raw, &ack)
+			if ack.NumTurns != 0 || ack.IsError {
+				return fmt.Errorf("%w: turn %d answered with %s", ErrReplay, i+1, ev.Raw)
+			}
+			break
+		}
+	}
+	return stdin.Close()
+}
+
+// readEvent reads the next non-blank stream-json line.
+func readEvent(out *bufio.Reader) (Event, error) {
+	for {
+		line, err := out.ReadBytes('\n')
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			var head struct{ Type string }
+			if jerr := json.Unmarshal(line, &head); jerr != nil {
+				return Event{}, fmt.Errorf("output is not stream-json: %.300q", line)
+			}
+			return Event{Type: head.Type, Raw: line}, nil
+		}
+		if err != nil {
+			return Event{}, err
+		}
+	}
+}
+
+// tail keeps the last 4 KiB native wrote to stderr, for error messages.
+type tail struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.b = append(t.b, p...); len(t.b) > 4096 {
+		t.b = append([]byte(nil), t.b[len(t.b)-4096:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s := strings.TrimSpace(string(t.b)); s != "" {
+		return "; claude said: " + s
+	}
+	return ""
+}
