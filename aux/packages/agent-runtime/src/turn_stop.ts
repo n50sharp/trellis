@@ -38,7 +38,9 @@ export type TurnStop =
   | { kind: "stall" }
   | { kind: "error"; error: TurnError }
   | { kind: "cancelled" }
-  | { kind: "clarify"; text: string };
+  | { kind: "clarify"; text: string }
+  /** V13F: the model's reply had no text and no tool call, also after the one nudge (model_call.ts). */
+  | { kind: "no_answer" };
 
 /** What finalizeTurn does for a stop: in this order, the guard notice, the closing text, the error event. */
 export interface StopPlan {
@@ -94,6 +96,7 @@ const STOP_TABLE: { [K in TurnStop["kind"]]: Row<K> } = {
   error: (s) => ({ reason: "error", error: s.error }),
   cancelled: () => ({ reason: "cancelled" }),
   clarify: (s) => ({ reason: "clarify", text: s.text }),
+  no_answer: () => ({ reason: "end", text: "No answer: the model ran out of output room. Ask again, or try a shorter question." }),
 };
 
 const RANK = Object.keys(STOP_TABLE) as Array<TurnStop["kind"]>;

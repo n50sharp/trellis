@@ -50,8 +50,8 @@ const periodKey = (period: string, d: Date): string => {
 const positiveInt = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined;
 
-/** K36: explicit caller limit (summary/compaction) > profile limit > DEFAULT_MAX_OUTPUT (8192). */
-function maxTokensFor(rt: AgentRuntime, options?: { maxTokens?: number }): number {
+/** K36, V13F: explicit caller limit (summary/compaction) > profile limit > the model's models.toml max_output > DEFAULT_MAX_OUTPUT. */
+function maxTokensFor(rt: AgentRuntime, m: CatalogModel, options?: { maxTokens?: number }): number {
   const explicit = positiveInt(options?.maxTokens);
   if (explicit !== undefined) return explicit;
   const p = rt.profile as { max_tokens?: unknown; max_output?: unknown; caps?: { max_tokens?: unknown; max_output?: unknown } } | undefined;
@@ -60,8 +60,27 @@ function maxTokensFor(rt: AgentRuntime, options?: { maxTokens?: number }): numbe
     positiveInt(p?.max_output) ??
     positiveInt(p?.caps?.max_tokens) ??
     positiveInt(p?.caps?.max_output) ??
+    positiveInt(m.max_output) ??
     DEFAULT_MAX_OUTPUT
   );
+}
+
+// V13F (docs/v1.3.0/k53-osiris-answer-gap.md): a model can spend its whole output room thinking. A turn asks once more, with NUDGE.
+const NUDGE = "Your last reply ran out of room while thinking. Answer the owner now in plain text, briefly, from what you already read.";
+
+/** The turns that asked once more, each with its `turnsUsed` at that moment: NUDGE rides until the next reply (and its retries). */
+const nudgedAt = new WeakMap<ActiveTurnState, number>();
+
+const isEmptyReply = (msg: AssistantMessage): boolean =>
+  !msg.content.some((b) => b.type === "toolCall" || (b.type === "text" && /\S/.test(b.text)));
+
+/** What a nudged turn sends: no thinking-only replies, and NUDGE as the last line of the one extra request. */
+function withNudge(context: Parameters<StreamFn>[1], turn: ActiveTurnState | undefined): Parameters<StreamFn>[1] {
+  const at = turn && nudgedAt.get(turn);
+  if (at === undefined) return context;
+  const messages = context.messages.filter((msg) => msg.role !== "assistant" || !isEmptyReply(msg));
+  if (turn!.turnsUsed === at) messages.push({ role: "user", content: NUDGE, timestamp: Date.now() });
+  return { ...context, messages };
 }
 
 function isToolCallComplete(index: number, ended: ReadonlySet<number>, argText: ReadonlyMap<number, string>): boolean {
@@ -179,9 +198,9 @@ export function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, co
     else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
   }
   const streamCall = m.api === "anthropic-messages" ? anthropicStream : openaiStream;
-  const inner = streamCall(toPiModel(m) as never, context as never, {
+  const inner = streamCall(toPiModel(m) as never, withNudge(context, turn) as never, {
     ...(options ?? {}),
-    maxTokens: maxTokensFor(rt, options),
+    maxTokens: maxTokensFor(rt, m, options),
     signal: innerAbort.signal,
     apiKey: PLACEHOLDER_API_KEY,
     fetch,
@@ -309,6 +328,11 @@ export async function executeWithRetryAndFallback(rt: AgentRuntime, session: Ses
   let rotateRetried = false;
   let compressRetried = false;
   let firstRun = true;
+  // a reply that is not kept leaves the agent transcript, so agent.continue() stays valid
+  const dropReply = (msg: AssistantMessage) => {
+    const msgs = session.agent.state.messages;
+    if (msgs.at(-1) === msg) session.agent.state.messages = msgs.slice(0, -1);
+  };
 
   for (;;) {
     // R181: a stop (the wall cap, a cancel) came between two model calls (a retry wait, a fallback move): no new call starts
@@ -325,12 +349,19 @@ export async function executeWithRetryAndFallback(rt: AgentRuntime, session: Ses
     if (!lastMsg || lastMsg.stopReason !== "error") {
       // aborted with no stop set: the owner cancelled (a cap sets its stop before it aborts)
       if (lastMsg?.stopReason === "aborted") stopTurn(turn, { kind: "cancelled" });
-      return;
+      if (!lastMsg || lastMsg.stopReason === "aborted" || !isEmptyReply(lastMsg)) return;
+      // V13F: no text and no call is not 'done': one more request after a length stop, then the honest line
+      if (nudgedAt.has(turn)) {
+        stopTurn(turn, { kind: "no_answer" });
+        return;
+      }
+      if (lastMsg.stopReason !== "length") return;
+      nudgedAt.set(turn, turn.turnsUsed);
+      dropReply(lastMsg);
+      continue;
     }
 
-    // Drop the failed error AssistantMessage from agent transcript so retries/continuations stay valid
-    const msgs = session.agent.state.messages;
-    if (msgs.length > 0 && msgs[msgs.length - 1] === lastMsg) session.agent.state.messages = msgs.slice(0, -1);
+    dropReply(lastMsg);
     const nowAnswered = answers();
     if (nowAnswered > answered) retryCount = 0;
     answered = nowAnswered;

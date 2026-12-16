@@ -790,18 +790,18 @@ test("K39 (d): a normal openai reply with 3 calls in a row is stored whole, no g
   );
 });
 
-test("K36 (c): default agent turn caps max_tokens to 8192 for deepseek and anthropic-messages", async () => {
+test("K36 (c): default agent turn sends the catalog max_output as max_tokens for deepseek and anthropic-messages", async () => {
   const hDeep = await createRuntimeHarness({ model: "deepseek/deepseek-v4-flash-0731" });
   hDeep.fake.enqueueStep({ type: "openai_text", chunks: ["ok"] });
   const r1 = await hDeep.runTurn({ session_id: "s-k36-d", turn_id: "t-k36-d", text: "Say ok for deepseek" });
   assert.equal(r1.stop_reason, "end");
-  assert.equal(hDeep.proxy.requests[0]?.parsedBody?.max_tokens, 8192);
+  assert.equal(hDeep.proxy.requests[0]?.parsedBody?.max_tokens, 65_536);
 
   const hAnt = await createRuntimeHarness({ model: "claude-test" });
   hAnt.fake.enqueueStep({ type: "anthropic_text", chunks: ["ok"] });
   const r2 = await hAnt.runTurn({ session_id: "s-k36-a", turn_id: "t-k36-a", text: "Say ok for anthropic" });
   assert.equal(r2.stop_reason, "end");
-  assert.equal(hAnt.proxy.requests[0]?.parsedBody?.max_tokens, 8192);
+  assert.equal(hAnt.proxy.requests[0]?.parsedBody?.max_tokens, 64_000);
 });
 
 test("K36 (c): profile max_output overrides default 8192 cap on upstream request", async () => {
@@ -829,6 +829,94 @@ test("K36 (c): explicit modelStream call with maxTokens 65536 preserves 65536", 
   const msg = await stream.result();
   assert.equal(msg.stopReason, "stop");
   assert.equal(h.proxy.requests[0]?.parsedBody?.max_tokens, 65_536);
+});
+
+// V13F: a length stop with no text and no call
+
+const V13F_THINKING = "Let me expand those events. ";
+const V13F_NUDGE = "Your last reply ran out of room while thinking. Answer the owner now in plain text, briefly, from what you already read.";
+const V13F_NO_ANSWER = "No answer: the model ran out of output room. Ask again, or try a shorter question.";
+
+function openAiReply(deltas: Array<Record<string, unknown>>, finish: string): ProxySseScript {
+  return async (res, req) => {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-request-id": "req_v13f" });
+    const base = { id: `chatcmpl-${randomBytes(4).toString("hex")}`, object: "chat.completion.chunk", created: 1763700000, model: String(req.parsedBody?.model) };
+    for (const delta of [{ role: "assistant", content: "" }, ...deltas]) {
+      writeSse(res, undefined, { ...base, choices: [{ index: 0, delta, logprobs: null, finish_reason: null }] });
+    }
+    writeSse(res, undefined, { ...base, choices: [{ index: 0, delta: {}, logprobs: null, finish_reason: finish }] });
+    writeSse(res, undefined, "[DONE]");
+    res.end();
+  };
+}
+
+const thinkingOnlyLength = () =>
+  openAiReply([...Array.from({ length: 5 }, () => ({ reasoning_content: V13F_THINKING })), { content: "  \n" }], "length");
+
+function assertNoV13fLines(h: Awaited<ReturnType<typeof createRuntimeHarness>>): void {
+  for (const r of h.proxy.requests) assert.ok(!r.body.includes("ran out of room while thinking"));
+  assert.ok(!h.ledgerEvents("assistant_msg").some((e) => assistantText(e).includes(V13F_NO_ANSWER)));
+}
+
+test("V13F (A1): a thinking-only length stop is asked once more for a plain answer, without the thinking", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(thinkingOnlyLength());
+  h.proxy.enqueueSse(openAiReply([{ content: "Three incidents today." }], "stop"));
+
+  const res = await h.runTurn({ session_id: "s-v13f-a1", turn_id: "t-v13f-a1", text: "What happened today?" });
+
+  assert.equal(h.proxy.requests.length, 2);
+  const second = h.proxy.requests[1]!;
+  const last = (second.parsedBody?.messages as Array<{ role: string; content: string | ContentBlock[] }>).at(-1)!;
+  assert.equal(last.role, "user");
+  assert.equal(typeof last.content === "string" ? last.content : last.content.map((b) => b.text ?? "").join(""), V13F_NUDGE);
+  assert.ok(!second.body.includes(V13F_THINKING.trim()));
+  assert.equal(res.stop_reason, "end");
+  const texts = h.ledgerEvents("assistant_msg").map(assistantText);
+  assert.equal(texts.at(-1), "Three incidents today.");
+  assert.ok(!texts.some((t) => t.includes(V13F_NO_ANSWER)));
+});
+
+test("V13F (B1): two thinking-only length stops end the turn with the fixed line, no third request", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(thinkingOnlyLength());
+  h.proxy.enqueueSse(thinkingOnlyLength());
+  h.proxy.enqueueSse(openAiReply([{ content: "A third request must not happen." }], "stop"));
+
+  const res = await h.runTurn({ session_id: "s-v13f-b1", turn_id: "t-v13f-b1", text: "What happened today?" });
+
+  assert.equal(h.proxy.requests.length, 2);
+  assert.equal(res.stop_reason, "end");
+  const closing = h.ledgerEvents("assistant_msg").at(-1);
+  assert.ok(closing);
+  assert.equal(assistantText(closing), V13F_NO_ANSWER);
+});
+
+test("V13F (C1): a length stop with text is left alone", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(openAiReply([{ content: "Partial answer" }], "length"));
+
+  const res = await h.runTurn({ session_id: "s-v13f-c1", turn_id: "t-v13f-c1", text: "What happened today?" });
+
+  assert.equal(h.proxy.requests.length, 1);
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.ledgerEvents("assistant_msg").map(assistantText).at(-1), "Partial answer");
+  assertNoV13fLines(h);
+});
+
+test("V13F (C2): a length stop with a tool call keeps pi's own retry, no nudge", async () => {
+  const h = await createRuntimeHarness();
+  const call = { index: 0, id: "call_cut", type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: "a.txt" }) } };
+  h.proxy.enqueueSse(openAiReply([{ tool_calls: [call] }], "length"));
+  h.proxy.enqueueSse(openAiReply([{ content: "Answer after the cut call." }], "stop"));
+
+  const res = await h.runTurn({ session_id: "s-v13f-c2", turn_id: "t-v13f-c2", text: "Read a.txt" });
+
+  assert.equal(h.proxy.requests.length, 2);
+  assert.match(h.proxy.requests[1]!.body, /call_cut/);
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.ledgerEvents("assistant_msg").map(assistantText).at(-1), "Answer after the cut call.");
+  assertNoV13fLines(h);
 });
 
 test("K44 (a): OpenAI stream with preText, one complete tool call, and criatura postDeltas cuts early and keeps preText + call", async () => {

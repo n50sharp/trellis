@@ -904,7 +904,7 @@ describe("K16: stuck-turn guards (duplicate looks, identical tool failures, and 
     }
   });
 
-  test("6. STOP_TABLE priority: denial > repeat > stall > error > cancelled > clarify", () => {
+  test("6. STOP_TABLE priority: denial > repeat > stall > error > cancelled > clarify > no_answer", () => {
     const stops: TurnStop[] = [
       { kind: "denial", limit: 3 },
       { kind: "repeat", text: "repeat closing" },
@@ -912,8 +912,10 @@ describe("K16: stuck-turn guards (duplicate looks, identical tool failures, and 
       { kind: "error", error: { code: "E_UPSTREAM", class: "retry", message: "boom", hint: "try later" } },
       { kind: "cancelled" },
       { kind: "clarify", text: CLARIFY },
+      { kind: "no_answer" },
     ];
     const view = { ownerChat: true, toolCallsStarted: 0, ask: "" };
+    assert.deepEqual(stopPlan({ kind: "no_answer" }, view), { reason: "end", text: "No answer: the model ran out of output room. Ask again, or try a shorter question." });
     assert.deepEqual(stopPlan({ kind: "repeat", text: "repeat closing" }, view), { reason: "end", text: "repeat closing" });
     assert.deepEqual(stopPlan({ kind: "stall" }, view), { reason: "end", text: STALL_STOP_TEXT });
     for (let i = 0; i < stops.length; i++) {
