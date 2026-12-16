@@ -10,82 +10,148 @@
 <body>
   <div class="sp-root">
     <h1 class="sp-title">Kheira Browser Extension Beta</h1>
-    <section class="sp-connect card" aria-label="Node connection">
-      <div class="sp-status-row">
-        <span class="sp-status-label">
-          <span id="conn-dot" class="assist-dot assist-dot-off" aria-hidden="true">●</span>
-          <span id="conn-status">Disconnected</span>
-        </span>
-        <button id="disconnect-btn" class="sp-btn sp-btn-sm" type="button" hidden>Disconnect</button>
+
+    <header id="sp-header" class="sp-header">
+      <img class="sp-brand-mark" src="assets/icon-48.png" alt="" width="24" height="24" />
+      <span id="sp-agent-name" class="sp-agent-name">Kheira</span>
+      <div class="sp-view-switch" role="tablist" aria-label="View">
+        <button id="nav-chat-btn" class="sp-view-tab is-active" type="button" role="tab" aria-selected="true">Chat</button>
+        <button id="nav-learn-btn" class="sp-view-tab" type="button" role="tab" aria-selected="false"><span id="nav-learn-dot" class="sp-rec-dot" hidden aria-hidden="true"></span>Learn</button>
       </div>
-      <p id="mission-line" class="sp-mission" aria-live="polite"></p>
-      <form id="connect-form" class="sp-fields">
-        <input
-          id="node-input"
-          class="sp-input"
-          type="text"
-          placeholder="Node address (or paste address + ticket)"
-          autocomplete="off"
-        />
-        <div class="sp-row">
+      <span class="sp-header-spacer"></span>
+      <button id="new-chat-btn" class="sp-icon-btn" type="button" title="New chat" aria-label="New chat">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>
+      </button>
+      <button id="menu-btn" class="sp-icon-btn" type="button" title="Menu" aria-label="Menu" aria-expanded="false" aria-haspopup="menu">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg>
+      </button>
+      <div id="sp-menu" class="sp-menu" role="menu" hidden>
+        <button id="menu-learn-btn" class="sp-menu-item" type="button" role="menuitem"><span>Learn</span><small>skills, record</small></button>
+        <button id="menu-conn-btn" class="sp-menu-item" type="button" role="menuitem"><span>Connection &amp; tabs</span></button>
+        <button id="menu-new-chat-btn" class="sp-menu-item" type="button" role="menuitem"><span>New chat</span></button>
+      </div>
+    </header>
+
+    <button id="status-row" class="sp-status-bar" type="button" aria-expanded="true" aria-controls="status-drawer">
+      <span id="conn-dot" class="assist-dot assist-dot-off" aria-hidden="true">●</span>
+      <span id="conn-status" class="sp-status-summary">Not connected, pair this add-on with a node</span>
+      <span id="status-chevron" class="sp-status-chevron" aria-hidden="true">▾</span>
+    </button>
+
+    <section id="status-drawer" class="sp-drawer" aria-label="Node connection and attached tabs">
+      <div class="sp-connect" aria-label="Node connection">
+        <h2 class="sp-drawer-heading">Node connection</h2>
+        <p id="conn-why" class="sp-conn-why"></p>
+        <div id="conn-detail-row" class="sp-status-row" hidden>
+          <span class="sp-status-label">
+            <span id="conn-detail-dot" class="assist-dot assist-dot-off" aria-hidden="true">●</span>
+            <span id="conn-detail-text"></span>
+          </span>
+          <div class="sp-conn-actions">
+            <button id="reconnect-btn" class="sp-btn sp-btn-sm" type="button" hidden>Reconnect now</button>
+            <button id="disconnect-btn" class="sp-btn sp-btn-sm" type="button" hidden>Disconnect</button>
+          </div>
+        </div>
+        <p id="mission-line" class="sp-mission" aria-live="polite"></p>
+        <form id="connect-form" class="sp-fields">
           <input
-            id="ticket-input"
+            id="node-input"
             class="sp-input"
             type="text"
-            placeholder="30s pairing ticket"
+            placeholder="Node address (or paste address + ticket)"
             autocomplete="off"
           />
-          <button id="connect-btn" class="sp-btn sp-btn-primary" type="submit">Connect</button>
+          <div class="sp-row">
+            <input
+              id="ticket-input"
+              class="sp-input"
+              type="text"
+              placeholder="30s pairing ticket"
+              autocomplete="off"
+            />
+            <button id="connect-btn" class="sp-btn sp-btn-primary" type="submit">Connect</button>
+          </div>
+        </form>
+        <p id="conn-error" class="assist-error" aria-live="polite"></p>
+      </div>
+
+      <div class="sp-tabs" aria-label="Attached tabs">
+        <h2 class="sp-drawer-heading">Attached tabs</h2>
+        <ul id="tab-list" class="sp-tab-list"></ul>
+        <div id="tab-empty" class="sp-empty">Connect first. Then attach the tab you want Kheira to see.</div>
+        <div class="sp-tabs-actions">
+          <button id="attach-btn" class="sp-btn sp-btn-primary sp-btn-sm" type="button">Attach this tab</button>
+          <span id="tabs-hint" class="sp-tabs-hint">Attach the tab you want Kheira to see.</span>
         </div>
-      </form>
-      <p id="conn-error" class="assist-error" aria-live="polite"></p>
+      </div>
     </section>
 
-    <section class="sp-tabs card" aria-label="Attached tabs">
-      <div class="sp-tabs-head">
-        <h2 class="sp-tabs-title">Attached tabs</h2>
-        <button id="attach-btn" class="sp-btn sp-btn-primary sp-btn-sm" type="button">Attach this tab</button>
-      </div>
-      <ul id="tab-list" class="sp-tab-list"></ul>
-      <div id="tab-empty" class="sp-empty">No tabs attached. Click "Attach this tab" on a tab you want the agent to see.</div>
-    </section>
+    <main id="chat-view" class="sp-view-chat" aria-label="Chat">
+      <section class="assist-panel card" aria-label="Agent Chat">
+        <div id="chat-log" class="assist-log" aria-live="polite"></div>
+        <div id="chat-status" class="assist-status" hidden></div>
+        <p id="chat-error" class="assist-error" aria-live="polite"></p>
+        <form id="chat-form" class="assist-form">
+          <ul id="chat-slash" class="sp-slash" role="listbox" aria-label="Chat commands" hidden></ul>
+          <div class="assist-input-wrap">
+            <textarea
+              id="chat-input"
+              class="assist-input"
+              rows="3"
+              placeholder="Ask your agent about the attached tab…"
+            ></textarea>
+            <div class="assist-form-actions">
+              <button id="verbose-btn" class="sp-btn sp-btn-sm" type="button" aria-pressed="true" title="Show or hide what the agent is doing, step by step">Steps: on</button>
+              <span class="assist-form-hint">Enter to send · / for commands</span>
+              <button id="chat-send" class="assist-send" type="submit">Send</button>
+            </div>
+          </div>
+        </form>
+      </section>
+    </main>
 
-    <section id="learn-section" class="sp-learn card" aria-label="Learn on this tab" hidden>
-      <div class="sp-tabs-head">
-        <h2 class="sp-tabs-title">Learn on this tab</h2>
-        <span id="learn-cap" class="sp-learn-cap">15 min cap</span>
+    <section id="learn-section" class="sp-learn-view" aria-label="Learn on this tab" hidden>
+      <button id="learn-back-btn" class="sp-back-btn" type="button">← Back to chat</button>
+      <div class="sp-learn-head">
+        <div class="sp-learn-title-row">
+          <h2 class="sp-learn-heading">Learn</h2>
+          <span id="learn-tab-chip" class="sp-learn-tab-chip">Attach a tab first</span>
+        </div>
+        <p class="sp-learn-lead">Do a task once on the attached tab. Kheira writes the steps down as a skill you can run again.</p>
       </div>
-      <div id="learn-approvals" class="sp-learn-approvals"></div>
-      <div class="sp-learn-row">
-        <input id="rec-name-input" class="sp-input sp-learn-input" type="text" placeholder="Skill name (e.g. Check inbox)" autocomplete="off" />
-        <button id="watch-learn-btn" class="sp-btn sp-btn-sm" type="button">Watch/Learn</button>
+      <div id="learn-approvals" class="sp-learn-approvals" hidden></div>
+      <div id="learn-review-slot" class="sp-learn-review-slot" hidden></div>
+      <div id="learn-teach-card" class="sp-learn card">
+        <div class="sp-tabs-head">
+          <h3 id="learn-teach-title" class="sp-tabs-title">Teach a new skill</h3>
+          <span id="learn-cap" class="sp-learn-cap">15 min cap</span>
+        </div>
+        <div id="learn-timer" class="sp-learn-timer" hidden></div>
+        <div id="learn-progress" class="sp-learn-bar" hidden><i id="learn-progress-fill"></i></div>
+        <p id="learn-rec-hint" class="sp-learn-msg" hidden></p>
+        <div class="sp-learn-row">
+          <input id="rec-name-input" class="sp-input sp-learn-input" type="text" placeholder="Skill name (e.g. Check inbox)" autocomplete="off" />
+          <button id="watch-learn-btn" class="sp-btn sp-btn-sm" type="button">Watch/Learn</button>
+        </div>
+        <p id="learn-msg" class="sp-learn-msg" aria-live="polite"></p>
+        <p id="learn-error" class="assist-error" aria-live="polite"></p>
       </div>
-      <div id="learn-timer" class="sp-learn-timer" hidden></div>
-      <p id="learn-msg" class="sp-learn-msg" aria-live="polite"></p>
-      <p id="learn-error" class="assist-error" aria-live="polite"></p>
-    </section>
-
-    <section class="assist-panel card" aria-label="Agent Chat">
-      <header class="assist-header">
-        <h3 class="assist-title">
-          <span>Agent Chat</span>
-          <span id="chat-dot" class="assist-dot assist-dot-off" aria-hidden="true">●</span>
-        </h3>
-        <button id="verbose-btn" class="sp-btn sp-btn-sm" type="button" aria-pressed="true" title="Show or hide what the agent is doing, step by step">Steps: on</button>
-      </header>
-      <div id="chat-log" class="assist-log" aria-live="polite"></div>
-      <div id="chat-status" class="assist-status" hidden></div>
-      <p id="chat-error" class="assist-error" aria-live="polite"></p>
-      <form id="chat-form" class="assist-form">
-        <ul id="chat-slash" class="sp-slash" role="listbox" aria-label="Chat commands" hidden></ul>
-        <textarea
-          id="chat-input"
-          class="assist-input"
-          rows="3"
-          placeholder="Ask your agent about the attached tab…"
-        ></textarea>
-        <button id="chat-send" class="assist-send" type="submit">Send</button>
-      </form>
+      <div id="learn-skills-card" class="sp-learn card">
+        <div class="sp-tabs-head">
+          <h3 class="sp-tabs-title">Skills learned</h3>
+          <span id="learn-skills-count" class="sp-learn-cap">0</span>
+        </div>
+        <ul id="learn-skills-list" class="sp-skills-list"></ul>
+        <p id="learn-skills-empty" class="sp-empty">No skills learned yet.</p>
+      </div>
+      <details id="learn-can-card" class="sp-learn-can card" open>
+        <summary>What Learn can do</summary>
+        <ul>
+          <li>Watches the clicks and typing you do in the attached tab and saves them as a skill.</li>
+          <li>Runs a skill again on the same tab when you press Run or ask in chat.</li>
+          <li>In Apprentice mode it asks before each step. Stop ends it at once.</li>
+        </ul>
+      </details>
     </section>
   </div>
   <script type="module" src="sidepanel.js"></script>

@@ -1,6 +1,7 @@
-// Side panel UI controller: Connect/Pair, Attach/Detach tab, and Agent Chat (screen: "browser").
+// Side panel UI controller: sticky 42 px header with Chat | Learn switch, 28 px status row + drawer, Chat view, and Learn view.
 
 import { type AttachedTabInfo, parseConnectInput } from "./protocol.ts";
+import { createLearnView } from "./learn_view.ts";
 import {
   type AssistChatMessage,
   type AssistMission,
@@ -9,7 +10,6 @@ import {
   getVerbose,
   setVerbose,
   verboseAnswer,
-  type ExtLearnStatus,
   type PermissionsApiLike,
   applyApprovalDecision,
   approvalIsOpen,
@@ -35,8 +35,6 @@ import {
   resetAssistSessionId,
   startNewChatSession,
   sendAssistMessage,
-  setAssistSessionId,
-  startNewAssistChat,
   startWatchLearn,
   stopWatchLearn,
 } from "./sidepanel_api.ts";
@@ -57,7 +55,7 @@ declare const chrome: {
   permissions: PermissionsApiLike;
 };
 
-interface BgState {
+export interface BgState {
   type?: string;
   status: "disconnected" | "connecting" | "connected" | "error";
   detail?: string;
@@ -66,6 +64,16 @@ interface BgState {
   sessionToken: string;
   expiresAt: string;
   attachedTabs: AttachedTabInfo[];
+}
+
+export type ConnectionViewKind = "connected" | "reconnecting" | "disconnected";
+
+export function classifyConnection(state: Pick<BgState, "status" | "sessionToken" | "detail">): ConnectionViewKind {
+  const hasToken = Boolean(state.sessionToken);
+  if (state.status === "connected" && hasToken) return "connected";
+  if (state.status === "connecting") return "reconnecting";
+  if (state.status === "error" && hasToken && !/rejected/i.test(state.detail ?? "")) return "reconnecting";
+  return "disconnected";
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -80,10 +88,27 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
   }
 }
 
+const navChatBtn = $<HTMLButtonElement>("nav-chat-btn");
+const navLearnBtn = $<HTMLButtonElement>("nav-learn-btn");
+const navLearnDot = $<HTMLSpanElement>("nav-learn-dot");
+const newChatBtn = document.getElementById("new-chat-btn") as HTMLButtonElement | null;
+const menuBtn = $<HTMLButtonElement>("menu-btn");
+const spMenu = $<HTMLDivElement>("sp-menu");
+const menuLearnBtn = document.getElementById("menu-learn-btn") as HTMLButtonElement | null;
+const menuConnBtn = document.getElementById("menu-conn-btn") as HTMLButtonElement | null;
+const menuNewChatBtn = document.getElementById("menu-new-chat-btn") as HTMLButtonElement | null;
+
+const statusRow = $<HTMLButtonElement>("status-row");
+const statusDrawer = $<HTMLElement>("status-drawer");
 const connDot = $<HTMLSpanElement>("conn-dot");
 const connStatus = $<HTMLSpanElement>("conn-status");
+const connWhy = $<HTMLParagraphElement>("conn-why");
+const connDetailRow = $<HTMLDivElement>("conn-detail-row");
+const connDetailDot = $<HTMLSpanElement>("conn-detail-dot");
+const connDetailText = $<HTMLSpanElement>("conn-detail-text");
 const missionLine = $<HTMLParagraphElement>("mission-line");
 let currentMission: AssistMission | null = null;
+const reconnectBtn = $<HTMLButtonElement>("reconnect-btn");
 const disconnectBtn = $<HTMLButtonElement>("disconnect-btn");
 const connectForm = $<HTMLFormElement>("connect-form");
 const nodeInput = $<HTMLInputElement>("node-input");
@@ -95,14 +120,10 @@ const attachBtn = $<HTMLButtonElement>("attach-btn");
 const tabList = $<HTMLUListElement>("tab-list");
 const tabEmpty = $<HTMLDivElement>("tab-empty");
 
+const chatView = $<HTMLElement>("chat-view");
 const learnSection = $<HTMLElement>("learn-section");
-const recNameInput = $<HTMLInputElement>("rec-name-input");
-const watchLearnBtn = $<HTMLButtonElement>("watch-learn-btn");
-const learnTimer = $<HTMLDivElement>("learn-timer");
-const learnMsg = $<HTMLParagraphElement>("learn-msg");
-const learnError = $<HTMLParagraphElement>("learn-error");
 
-const chatDot = $<HTMLSpanElement>("chat-dot");
+const chatDot = document.getElementById("chat-dot") as HTMLSpanElement | null;
 const chatLog = $<HTMLDivElement>("chat-log");
 const chatStatus = $<HTMLDivElement>("chat-status");
 const chatError = $<HTMLParagraphElement>("chat-error");
@@ -112,19 +133,6 @@ const chatSend = $<HTMLButtonElement>("chat-send");
 const chatSlash = document.getElementById("chat-slash") as HTMLUListElement | null;
 const extStorage = typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
 const verboseBtn = document.getElementById("verbose-btn") as HTMLButtonElement | null;
-const newChatBtn = (() => {
-  const existing = document.getElementById("new-chat-btn") as HTMLButtonElement | null;
-  if (existing) return existing;
-  const header = chatDot.closest(".assist-header") ?? document.querySelector(".assist-panel .assist-header");
-  if (!header) return null;
-  const btn = document.createElement("button");
-  btn.id = "new-chat-btn";
-  btn.type = "button";
-  btn.className = "sp-btn sp-btn-sm assist-new-chat";
-  btn.textContent = "New chat";
-  header.append(btn);
-  return btn;
-})();
 
 let currentState: BgState = {
   status: "disconnected",
@@ -135,6 +143,11 @@ let currentState: BgState = {
   attachedTabs: [],
 };
 let activeTab: AttachedTabInfo | null = null;
+let activeView: "chat" | "learn" = "chat";
+let drawerOpen = true;
+let lastConnKind: ConnectionViewKind = "disconnected";
+let menuOpen = false;
+
 let chatMessages: AssistChatMessage[] = [];
 /** The node's chat session as the last poll or New chat told us (a change = New chat pressed elsewhere: start empty too). */
 let seenChatSession: string | null = null;
@@ -157,7 +170,6 @@ const openFolds = new Set<string>();
 /** Approvals this panel is sending an answer for (their buttons are off meanwhile). */
 const deciding = new Set<string>();
 let historyLoadedFor = "";
-let learnStatus: ExtLearnStatus | null = null;
 /** K21: the Keep / Drop / Save card of a review, drawn right under the answer that names it (the pages' own card). */
 const reviewCards = createSidepanelReviews({ doc: document, node: () => currentState, errorLine: chatError, redraw: () => renderChat() });
 
@@ -172,39 +184,122 @@ function setDot(dot: HTMLElement, status: BgState["status"]): void {
   dot.className = `assist-dot assist-dot-${status === "connected" ? "ok" : status === "connecting" ? "wait" : status === "error" ? "error" : "off"}`;
 }
 
+function setMenuOpen(open: boolean): void {
+  menuOpen = open;
+  spMenu.hidden = !open;
+  menuBtn.setAttribute?.("aria-expanded", open ? "true" : "false");
+}
+
+function setView(view: "chat" | "learn"): void {
+  activeView = view;
+  chatView.hidden = view !== "chat";
+  learnSection.hidden = view !== "learn";
+  navChatBtn.className = view === "chat" ? "sp-view-tab is-active" : "sp-view-tab";
+  navLearnBtn.className = view === "learn" ? "sp-view-tab is-active" : "sp-view-tab";
+  navChatBtn.setAttribute?.("aria-selected", view === "chat" ? "true" : "false");
+  navLearnBtn.setAttribute?.("aria-selected", view === "learn" ? "true" : "false");
+  setMenuOpen(false);
+  if (view === "learn") void learnView.refresh();
+}
+
+function syncDrawer(): void {
+  statusDrawer.hidden = !drawerOpen;
+  statusRow.setAttribute?.("aria-expanded", drawerOpen ? "true" : "false");
+  statusRow.className = drawerOpen ? "sp-status-bar is-open" : "sp-status-bar";
+}
+
+function formatConnectedSummary(state: BgState): string {
+  const machine = state.nodeId || state.nodeOrigin || "node";
+  const tabs = state.attachedTabs ?? [];
+  if (tabs.length === 0) return `Connected, ${machine}, 0 tabs`;
+  const first = tabs[0]!;
+  const title = first.title || `Tab ${first.tab_id}`;
+  return `Connected, ${machine}, ${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}: ${title}`;
+}
+
+function renderStatusSummary(kind: ConnectionViewKind): void {
+  if (kind === "connected") {
+    connStatus.textContent = formatConnectedSummary(currentState);
+    return;
+  }
+  if (kind === "reconnecting") {
+    connStatus.textContent = "The Kheira add-on is reconnecting";
+    return;
+  }
+  connStatus.textContent = "Not connected, pair this add-on with a node";
+}
+
 function renderState(): void {
-  setDot(connDot, currentState.status);
-  setDot(chatDot, currentState.status);
-
-  const connected = Boolean(currentState.sessionToken && currentState.status !== "disconnected");
-  disconnectBtn.hidden = !connected;
-  connectForm.hidden = connected;
-
-  if (currentState.status === "connected") {
-    connStatus.textContent = `Connected to ${currentState.nodeId || currentState.nodeOrigin}`;
-  } else if (currentState.status === "connecting") {
-    connStatus.textContent = currentState.detail || "Connecting…";
-  } else if (currentState.status === "error") {
-    connStatus.textContent = currentState.detail || "Connection error";
-  } else {
-    connStatus.textContent = "Disconnected";
+  const kind = classifyConnection(currentState);
+  if (kind !== lastConnKind) {
+    drawerOpen = kind !== "connected";
+    lastConnKind = kind;
   }
 
-  renderTabs();
-  renderLearn();
+  setDot(connDot, kind === "reconnecting" ? "connecting" : kind === "connected" ? "connected" : currentState.status);
+  if (chatDot) setDot(chatDot, currentState.status);
+
+  renderStatusSummary(kind);
+  syncDrawer();
+
+  const machine = currentState.nodeId || currentState.nodeOrigin || "node";
+  if (kind === "connected") {
+    connWhy.textContent = "";
+    connWhy.hidden = true;
+    connDetailRow.hidden = false;
+    setDot(connDetailDot, "connected");
+    connDetailText.textContent = `Connected to ${machine}`;
+    reconnectBtn.hidden = true;
+    disconnectBtn.hidden = false;
+    connectForm.hidden = true;
+  } else if (kind === "reconnecting") {
+    connWhy.textContent =
+      "The Kheira add-on is reconnecting. It restarted (an update or a browser restart), so it is away for a moment. This usually takes under 3 minutes and I reconnect by myself.";
+    connWhy.hidden = false;
+    connDetailRow.hidden = false;
+    setDot(connDetailDot, "connecting");
+    connDetailText.textContent = currentState.detail
+      ? `Trying ${machine} again… (${currentState.detail})`
+      : `Trying ${machine} again…`;
+    reconnectBtn.hidden = false;
+    disconnectBtn.hidden = !Boolean(currentState.sessionToken);
+    connectForm.hidden = true;
+  } else {
+    const reason = currentState.status === "error" && currentState.detail ? `Not connected (${currentState.detail}). ` : "Not connected. ";
+    connWhy.textContent = `${reason}Paste the node address and a pairing ticket from the Operation page. The ticket works for 30 seconds.`;
+    connWhy.hidden = false;
+    connDetailRow.hidden = true;
+    reconnectBtn.hidden = true;
+    disconnectBtn.hidden = true;
+    connectForm.hidden = false;
+  }
+
+  renderTabs(kind);
+  learnView.render();
   renderMission();
+
+  const connected = kind === "connected";
   if (connected && currentState.nodeOrigin && historyLoadedFor !== currentState.sessionToken) {
     historyLoadedFor = currentState.sessionToken;
     partialUnsupported = false;
     void loadChatHistory();
   }
-  void refreshLearnStatus();
+  if (activeView === "learn") void learnView.refresh();
+  else void learnView.refreshStatus();
 }
 
-function renderTabs(): void {
+function renderTabs(kind: ConnectionViewKind = classifyConnection(currentState)): void {
   tabList.textContent = "";
   const tabs = currentState.attachedTabs ?? [];
   tabEmpty.hidden = tabs.length > 0;
+  if (tabs.length === 0) {
+    tabEmpty.textContent =
+      kind === "connected"
+        ? 'No tabs attached. Click "Attach this tab" on a tab you want the agent to see.'
+        : kind === "reconnecting"
+          ? "If the tab is missing after it reconnects, press Attach this tab again."
+          : "Connect first. Then attach the tab you want Kheira to see.";
+  }
 
   for (const tab of tabs) {
     const li = el("li", "sp-tab-item");
@@ -229,49 +324,23 @@ function renderTabs(): void {
   attachBtn.disabled = !activeTab;
 }
 
-function renderLearn(): void {
-  const connected = Boolean(currentState.sessionToken && currentState.status === "connected");
-  const activeAttached = Boolean(
-    connected && activeTab && (currentState.attachedTabs ?? []).some((t) => t.tab_id === activeTab!.tab_id),
-  );
-  learnSection.hidden = !activeAttached;
-  if (!activeAttached) {
-    learnStatus = null;
-    learnTimer.hidden = true;
-    return;
-  }
-
-  const st = learnStatus;
-  const recOn = Boolean(st?.rec.recording && st.rec.session);
-  const apiOn = Boolean(st?.api.learning && st.api.session);
-  const active = recOn || apiOn;
-
-  watchLearnBtn.textContent = active ? "Stop" : "Watch/Learn";
-  watchLearnBtn.className = active ? "sp-btn sp-btn-sm sp-btn-primary" : "sp-btn sp-btn-sm";
-  recNameInput.disabled = active;
-  const timerText = formatWatchLearnTimer(st);
-  if (timerText) {
-    learnTimer.textContent = timerText;
-    learnTimer.hidden = false;
-  } else {
-    learnTimer.hidden = true;
-  }
-}
-
-async function refreshLearnStatus(): Promise<void> {
-  if (!currentState.nodeOrigin || !currentState.sessionToken || currentState.status !== "connected" || !activeTab) return;
-  if (!(currentState.attachedTabs ?? []).some((t) => t.tab_id === activeTab!.tab_id)) return;
-  try {
-    learnStatus = await fetchLearnStatus({
-      nodeOrigin: currentState.nodeOrigin,
-      sessionToken: currentState.sessionToken,
-      tabId: activeTab.tab_id,
-    });
-    renderLearn();
-  } catch {
-    /* next poll retries */
-  }
-}
+const learnView = createLearnView({
+  doc: document,
+  node: () => currentState,
+  activeTab: () => activeTab,
+  onBackToChat: () => setView("chat"),
+  onRecordingChange: (recording) => {
+    navLearnDot.hidden = !recording;
+  },
+  pollChat: () => void pollChat(),
+  api: {
+    fetchLearnStatus,
+    startWatchLearn,
+    stopWatchLearn,
+    isLearnCapReached,
+    formatWatchLearnTimer,
+  },
+});
 
 /** The node sends an approval's timeout as `deadline` (epoch ms or ISO string), while sidepanel_api's `approvalNote` reads `expires_at`. */
 export function withApprovalDeadlines(messages: AssistChatMessage[]): AssistChatMessage[] {
@@ -320,7 +389,7 @@ function stepCard(item: ChatItem, steps: NonNullable<ChatItem["steps"]>): HTMLDi
   if (steps.label) {
     const toggle = el("button", "assist-steps-toggle", steps.label);
     toggle.type = "button";
-    toggle.setAttribute("aria-expanded", steps.open ? "true" : "false");
+    toggle.setAttribute?.("aria-expanded", steps.open ? "true" : "false");
     toggle.addEventListener("click", () => {
       if (!openFolds.delete(item.key)) openFolds.add(item.key);
       renderChat();
@@ -329,7 +398,7 @@ function stepCard(item: ChatItem, steps: NonNullable<ChatItem["steps"]>): HTMLDi
   }
   if (steps.lines.length > 0) {
     const ul = el("ul", "assist-steps");
-    ul.setAttribute("aria-label", "What the agent is doing");
+    ul.setAttribute?.("aria-label", "What the agent is doing");
     for (const l of steps.lines) ul.append(el("li", `assist-step assist-step-${l.kind}${l.failed ? " assist-step-failed" : ""}`, l.text));
     card.append(ul);
   }
@@ -369,7 +438,7 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
       }
       const bubble = el("div", `assist-msg assist-msg-${it.role}${it.approval || it.note ? " assist-msg-approval" : ""}${it.side ? " assist-msg-side" : ""}`);
       if (it.side) bubble.append(el("span", "assist-msg-side-tag", "side note"));
-      if (it.tag) bubble.classList.add(it.tag === "waiting" ? "assist-msg-queued" : "assist-msg-notsent");
+      if (it.tag) bubble.classList?.add(it.tag === "waiting" ? "assist-msg-queued" : "assist-msg-notsent");
       if (it.steps) bubble.append(stepCard(it, it.steps));
       // an approval stays plain: the owner must read exactly what they approve
       bubble.append(it.role === "agent" && !it.approval && !it.note ? drawReply(el("p", "assist-msg-text"), it.text) : el("p", "assist-msg-text", it.text));
@@ -515,8 +584,9 @@ async function refreshActiveTab(): Promise<void> {
       ? { tab_id: tab.id, title: tab.title ?? "", url: tab.url ?? "" }
       : null;
   renderTabs();
-  renderLearn();
-  void refreshLearnStatus();
+  learnView.render();
+  if (activeView === "learn") void learnView.refresh();
+  else void learnView.refreshStatus();
 }
 
 function renderMission(): void {
@@ -543,74 +613,7 @@ async function refreshMission(): Promise<void> {
   }
 }
 setInterval(() => void refreshMission(), 5000);
-let capStopping = false;
-
-async function stopActiveWatchLearn(prefixMsg = ""): Promise<void> {
-  if (!activeTab || !currentState.nodeOrigin || !currentState.sessionToken) return;
-  const recOn = Boolean(learnStatus?.rec.recording);
-  const apiOn = Boolean(learnStatus?.api.learning);
-  const res = await stopWatchLearn({
-    nodeOrigin: currentState.nodeOrigin,
-    sessionToken: currentState.sessionToken,
-    tabId: activeTab.tab_id,
-    recOn,
-    apiOn,
-  });
-  learnMsg.textContent = prefixMsg || res.message;
-  if (res.error) learnError.textContent = res.error;
-  await refreshLearnStatus();
-}
-
-setInterval(() => {
-  if (learnStatus?.rec.recording || learnStatus?.api.learning || (learnStatus?.approvals.length ?? 0) > 0) {
-    renderLearn();
-    if (!capStopping && isLearnCapReached(learnStatus)) {
-      capStopping = true;
-      void stopActiveWatchLearn("15 min cap reached. Stopped.").finally(() => {
-        capStopping = false;
-      });
-      return;
-    }
-    void refreshLearnStatus();
-  }
-}, 1000);
-
-watchLearnBtn.addEventListener("click", async () => {
-  if (!activeTab || !currentState.nodeOrigin || !currentState.sessionToken) return;
-  learnError.textContent = "";
-  learnMsg.textContent = "";
-  const active = Boolean(learnStatus?.rec.recording || learnStatus?.api.learning);
-  watchLearnBtn.disabled = true;
-  try {
-    if (active) {
-      await stopActiveWatchLearn();
-    } else {
-      const name = recNameInput.value.trim();
-      if (!name) {
-        learnError.textContent = "Enter a skill name first.";
-        return;
-      }
-      const p = startWatchLearn({
-        nodeOrigin: currentState.nodeOrigin,
-        sessionToken: currentState.sessionToken,
-        tabId: activeTab.tab_id,
-        name,
-      });
-      setTimeout(() => {
-        void refreshLearnStatus();
-        void pollChat();
-      }, 150);
-      const res = await p;
-      learnMsg.textContent = res.message;
-      learnError.textContent = res.error;
-      await refreshLearnStatus();
-    }
-  } catch (err) {
-    learnError.textContent = (err as Error).message;
-  } finally {
-    watchLearnBtn.disabled = false;
-  }
-});
+setInterval(() => learnView.tick(), 1000);
 
 async function loadChatHistory(): Promise<void> {
   if (!currentState.nodeOrigin) return;
@@ -653,8 +656,10 @@ async function startNewChat(): Promise<void> {
       storage: extStorage,
     });
     if (!res.supported) {
-      newChatBtn.hidden = true;
-      newChatBtn.disabled = true;
+      if (newChatBtn) {
+        newChatBtn.hidden = true;
+        newChatBtn.disabled = true;
+      }
       chatError.textContent = "New chat is not supported on this node.";
       return;
     }
@@ -669,7 +674,36 @@ async function startNewChat(): Promise<void> {
   chatError.textContent = "";
   renderChat();
 }
-newChatBtn?.addEventListener("click", () => void startNewChat());
+
+navChatBtn.addEventListener("click", () => setView("chat"));
+navLearnBtn.addEventListener("click", () => setView("learn"));
+newChatBtn?.addEventListener("click", () => {
+  setMenuOpen(false);
+  void startNewChat();
+});
+menuBtn.addEventListener("click", (ev) => {
+  ev.stopPropagation?.();
+  setMenuOpen(!menuOpen);
+});
+menuLearnBtn?.addEventListener("click", () => setView("learn"));
+menuConnBtn?.addEventListener("click", () => {
+  drawerOpen = true;
+  syncDrawer();
+  setMenuOpen(false);
+});
+menuNewChatBtn?.addEventListener("click", () => {
+  setMenuOpen(false);
+  void startNewChat();
+});
+document.addEventListener?.("click", (ev) => {
+  if (!menuOpen) return;
+  const target = ev.target as Node | null;
+  if (target && !spMenu.contains?.(target) && !menuBtn.contains?.(target)) setMenuOpen(false);
+});
+statusRow.addEventListener("click", () => {
+  drawerOpen = !drawerOpen;
+  syncDrawer();
+});
 verboseBtn?.addEventListener("click", () => {
   setVerbose(extStorage, currentMission?.id ?? null, !getVerbose(extStorage, currentMission?.id ?? null));
   renderChat();
@@ -735,8 +769,8 @@ function drawSlash(): void {
   chatSlash.textContent = "";
   slashShown.forEach((c, i) => {
     const li = el("li", "");
-    li.setAttribute("role", "option");
-    li.setAttribute("aria-selected", i === slashIdx ? "true" : "false");
+    li.setAttribute?.("role", "option");
+    li.setAttribute?.("aria-selected", i === slashIdx ? "true" : "false");
     li.append(el("span", "sp-slash-use", c.usage), el("span", "sp-slash-line", c.line));
     li.addEventListener("mousedown", (ev) => ev.preventDefault());
     li.addEventListener("click", () => pickSlash(i));
@@ -749,7 +783,7 @@ function pickSlash(i: number): void {
   if (!c) return;
   chatInput.value = `/${c.name} `;
   closeSlash();
-  chatInput.focus();
+  chatInput.focus?.();
 }
 chatInput.addEventListener("input", () => {
   slashShown = slashMatches(chatInput.value);
@@ -778,6 +812,23 @@ connectForm.addEventListener("submit", async (e) => {
     connError.textContent = (err as Error).message;
   } finally {
     connectBtn.disabled = false;
+  }
+});
+
+reconnectBtn.addEventListener("click", async () => {
+  connError.textContent = "";
+  reconnectBtn.disabled = true;
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "reconnect" });
+    if (res?.ok && res.state) {
+      currentState = res.state;
+    } else {
+      const stateRes = await chrome.runtime.sendMessage({ type: "get_state" });
+      if (stateRes?.ok && stateRes.state) currentState = stateRes.state;
+    }
+    renderState();
+  } finally {
+    reconnectBtn.disabled = false;
   }
 });
 
@@ -915,6 +966,8 @@ chrome.tabs.onActivated?.addListener(() => {
 });
 
 void (async () => {
+  setView("chat");
+  renderState();
   renderChat();
   await refreshActiveTab();
   const res = await chrome.runtime.sendMessage({ type: "get_state" });

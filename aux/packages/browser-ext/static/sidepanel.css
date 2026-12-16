@@ -1,21 +1,258 @@
-/* Side panel layout: fixed box, scrolling messages, input at the bottom (reuses assist-panel.css). */
+/* Side panel layout: 42 px header with Chat | Learn switch, 28 px status row + drawer, Chat view, Learn view. */
 
 .sp-root {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  padding: 8px;
-  gap: 8px;
+  padding: 0;
+  gap: 0;
   overflow: hidden;
+  position: relative;
+}
+
+.sp-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+  font-family: var(--font-serif);
+}
+
+/* Sticky 42 px top header */
+.sp-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  flex: 0 0 auto;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(28, 18, 13, 0.85);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.sp-brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  flex: 0 0 auto;
+}
+
+.sp-agent-name {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--text-hi);
+  letter-spacing: 0.01em;
+  margin-right: 2px;
+}
+
+.sp-view-switch {
+  display: inline-flex;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--inset);
+  gap: 2px;
+}
+
+.sp-view-tab {
+  border: 0;
+  background: none;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.sp-view-tab:hover {
+  color: var(--text-hi);
+}
+
+.sp-view-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(246, 188, 98, 0.46);
+}
+
+.sp-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--block);
+  box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.22);
+  flex: 0 0 auto;
+}
+
+.sp-header-spacer {
+  flex: 1;
+}
+
+.sp-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.sp-icon-btn:hover {
+  background: rgba(255, 226, 196, 0.08);
+  color: var(--text-hi);
+  border-color: var(--line);
+}
+
+.sp-menu {
+  position: absolute;
+  right: 8px;
+  top: 46px;
+  width: 220px;
+  z-index: 20;
+  background: var(--surface-solid);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  box-shadow: 0 24px 50px -16px rgba(0, 0, 0, 0.8);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sp-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sp-menu-item:hover {
+  background: rgba(255, 226, 196, 0.09);
+  color: var(--text-hi);
+}
+
+.sp-menu-item small {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+/* One 28 px status row under the header */
+.sp-status-bar {
+  flex: 0 0 auto;
+  height: 28px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-divider);
+  background: rgba(255, 226, 196, 0.035);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sp-status-bar:hover {
+  background: rgba(255, 226, 196, 0.06);
+}
+
+.sp-status-bar.is-open {
+  background: rgba(255, 226, 196, 0.07);
+}
+
+.sp-status-summary {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-status-summary strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.sp-status-chevron {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-size: 12px;
+  transition: transform var(--t-fast) var(--ease);
+}
+
+.sp-status-bar.is-open .sp-status-chevron {
+  transform: rotate(180deg);
+}
+
+/* Collapsible drawer holding Node connection + Attached tabs */
+.sp-drawer {
+  flex: 0 0 auto;
+  padding: 10px 12px 12px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(46, 29, 20, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sp-drawer-heading {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-faint);
 }
 
 .sp-connect {
   flex: 0 0 auto;
-  border-radius: 14px;
-  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.sp-conn-why {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.sp-conn-why strong {
+  color: var(--text-hi);
 }
 
 .sp-status-row {
@@ -29,13 +266,22 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  min-width: 0;
+  font-size: 12.5px;
   font-weight: 600;
+}
+
+.sp-conn-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
 }
 
 .assist-dot {
   font-size: 12px;
   line-height: 1;
+  flex: 0 0 auto;
 }
 
 .assist-dot-ok {
@@ -129,6 +375,12 @@
   color: var(--accent-ink);
 }
 
+.sp-btn-danger {
+  border-color: rgba(248, 113, 113, 0.56);
+  color: var(--block-text);
+  background: rgba(248, 113, 113, 0.12);
+}
+
 .sp-btn-sm {
   height: 32px;
   padding: 0 12px;
@@ -142,8 +394,6 @@
 
 .sp-tabs {
   flex: 0 0 auto;
-  border-radius: 14px;
-  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -159,9 +409,23 @@
 .sp-tabs-title {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--text-hi);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sp-tabs-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sp-tabs-hint {
+  font-size: 12px;
+  color: var(--text-dim);
 }
 
 .sp-tab-list {
@@ -212,11 +476,20 @@
 }
 
 .sp-empty {
+  margin: 0;
   font-size: 12.5px;
   color: var(--text-dim);
 }
 
-/* Agent Chat box (Arial) */
+/* Chat view (fills space below header + status row) */
+.sp-view-chat {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+}
+
 .assist-panel {
   flex: 1 1 0%;
   display: flex;
@@ -225,27 +498,6 @@
   border-radius: var(--rad);
   overflow: hidden;
   font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
-}
-
-.assist-header {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line-divider);
-}
-
-.assist-title {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--font-serif);
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--text-hi);
 }
 
 .assist-log {
@@ -289,7 +541,7 @@
   white-space: pre-wrap;
 }
 
-/* Approvals inside the chat, and the "Thinking…" line (same look as Agent Chat on the Kheira pages) */
+/* Approvals inside the chat, and the "Thinking…" line */
 .assist-msg-approval {
   border-color: var(--accent);
 }
@@ -317,7 +569,13 @@
   cursor: not-allowed;
 }
 
-/* K21: the Keep / Drop / Save card of a review. The pages' chat-cards.mjs draws it, so its buttons carry the pages' class names */
+/* K21: the Keep / Drop / Save card of a review */
+.assist-msg-review {
+  max-width: 100%;
+  width: 100%;
+  border-color: rgba(246, 188, 98, 0.56);
+}
+
 .assist-msg-review .btn {
   height: 28px;
   padding: 0 10px;
@@ -421,15 +679,87 @@
   display: none;
 }
 
-.sp-learn {
-  padding: 10px 12px;
+/* Learn view */
+.sp-learn-view {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
-.sp-learn[hidden] {
-  display: none;
+.sp-back-btn {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 12.5px;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-top: 4px;
+  align-self: flex-start;
+  cursor: pointer;
+}
+
+.sp-back-btn:hover {
+  text-decoration: underline;
+}
+
+.sp-learn-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sp-learn-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sp-learn-heading {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-hi);
+}
+
+.sp-learn-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  padding: 2px 9px;
+  background: var(--surface-2);
+}
+
+.sp-learn-lead {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  line-height: 1.46;
+}
+
+.sp-learn {
+  padding: 12px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sp-learn.is-recording {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(248, 113, 113, 0.07);
 }
 
 .sp-learn-cap {
@@ -449,9 +779,26 @@
 }
 
 .sp-learn-timer {
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--accent);
+  color: var(--text-hi);
+}
+
+.sp-learn-bar {
+  height: 4px;
+  border-radius: var(--rad-pill);
+  background: rgba(255, 226, 196, 0.12);
+  overflow: hidden;
+}
+
+.sp-learn-bar i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--block);
+  border-radius: var(--rad-pill);
 }
 
 .sp-learn-msg {
@@ -464,41 +811,81 @@
   display: none;
 }
 
-.sp-learn-approvals {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.sp-learn-approvals:empty {
+.sp-learn-approvals:empty,
+.sp-learn-review-slot:empty {
   display: none;
 }
 
-.sp-approval-card {
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--accent);
+.sp-skills-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
 
-.sp-approval-what {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text);
-}
-
-.sp-approval-actions {
+.sp-skill-row {
   display: flex;
-  gap: 6px;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line-divider);
+}
+
+.sp-skill-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.sp-skill-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.sp-skill-name {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-hi);
+}
+
+.sp-skill-sub {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  line-height: 1.35;
+}
+
+.sp-skill-sub.is-bad {
+  color: var(--block-text);
+}
+
+.sp-learn-can {
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.sp-learn-can summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-hi);
+  cursor: pointer;
+  list-style: none;
+}
+
+.sp-learn-can ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .assist-form {
   flex: 0 0 auto;
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: 8px;
@@ -506,8 +893,32 @@
   border-top: 1px solid var(--line-divider);
 }
 
-.assist-input {
+.assist-input-wrap {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assist-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.assist-form-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.assist-input {
+  width: 100%;
   min-width: 0;
   resize: none;
   line-height: 1.4;
@@ -563,17 +974,8 @@
   cursor: not-allowed;
 }
 
-.sp-title {
-  margin: 0 0 8px;
-  font-family: var(--font-serif);
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text-hi);
-}
-
 .sp-mission {
-  margin: 4px 0 0;
+  margin: 0;
   font-size: 12.5px;
   color: var(--text-dim);
 }
@@ -581,8 +983,9 @@
   display: none;
 }
 
-/* Dark themed scrollbars on side panel lists, chat log, and input */
+/* Dark themed scrollbars on side panel lists, chat log, learn view, and input */
 .sp-tab-list,
+.sp-learn-view,
 .assist-log,
 .assist-input {
   scrollbar-width: thin;
@@ -590,6 +993,7 @@
 }
 
 .sp-tab-list::-webkit-scrollbar,
+.sp-learn-view::-webkit-scrollbar,
 .assist-log::-webkit-scrollbar,
 .assist-input::-webkit-scrollbar {
   width: 8px;
@@ -597,6 +1001,7 @@
 }
 
 .sp-tab-list::-webkit-scrollbar-track,
+.sp-learn-view::-webkit-scrollbar-track,
 .assist-log::-webkit-scrollbar-track,
 .assist-input::-webkit-scrollbar-track {
   background: rgba(12, 6, 3, 0.35);
@@ -604,6 +1009,7 @@
 }
 
 .sp-tab-list::-webkit-scrollbar-thumb,
+.sp-learn-view::-webkit-scrollbar-thumb,
 .assist-log::-webkit-scrollbar-thumb,
 .assist-input::-webkit-scrollbar-thumb {
   background: rgba(255, 226, 196, 0.22);
@@ -613,6 +1019,7 @@
 }
 
 .sp-tab-list::-webkit-scrollbar-thumb:hover,
+.sp-learn-view::-webkit-scrollbar-thumb:hover,
 .assist-log::-webkit-scrollbar-thumb:hover,
 .assist-input::-webkit-scrollbar-thumb:hover {
   background: rgba(246, 188, 98, 0.42);
@@ -621,9 +1028,6 @@
 }
 
 /* Typing "/" lists the chat commands; a /btw question and its answer are side notes */
-.assist-form {
-  position: relative;
-}
 .sp-slash {
   position: absolute;
   left: 0;
@@ -670,7 +1074,6 @@
   opacity: 0.7;
 }
 
-/* A question sent while the one before it is still answered waits its turn; one the server could not take says so */
 .assist-msg-queued {
   opacity: 0.75;
   border-style: dashed;
@@ -686,7 +1089,7 @@
   opacity: 0.75;
 }
 
-/* The agent's step lines: live under Thinking, folded into "N steps" on a finished answer */
+/* The agent's step lines */
 .assist-step-card {
   display: grid;
   justify-items: start;
