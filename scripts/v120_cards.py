@@ -1557,6 +1557,26 @@ CARDS += [
          TESTS1ST],
   test="mission + agent-runtime tests: setup stores a reasoning effort per model and the agent passes it to the model",
   out="a default per model (owner picks later), the per-turn effort switch in chat, Hermes' own effort setting."),
+ TNC(key="v13k", who="t3-claude", pts=3, wave=54, after=["v13j"],
+  title="v1.3.0 reply style 1: one shared REPLY_STYLE rule in every agent's system prompt, replacing 'report only the result'",
+  owns=[AR + "reply_style.ts", AR + "reply_style.test.ts", AR + "default_rules.ts", AR + "default_rules.test.ts", AR + "session_store.ts", MI + "chat/plain_reply.ts", MI + "chat/plain_reply.test.ts", LEARN],
+  accept=ACC("agent-runtime", "mission"),
+  steps=["Why: item V13K, OWNER 16 Dec (verbatim): \"What about the way kheira output the conversation versa hemes agent which is more structure and human reply\"; decisions \"Go with 1\" = the recommended choice on each: (1) a simple ask stays short (1-2 sentences), structure only when the answer has parts; (2) the agent name goes in the bubble header, not in the text; (3) the step list sits behind a closed Steps (N) fold, failed step first, in plain words; (4) the closing line Nothing needed from you. is dropped. Also: Talk speaks only the first paragraph; Hermes-style cards come later. Design and evidence: docs/v1.3.0/k57-reply-style.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k57-reply-style.md) sections 3-4 (verified: default rules.md says `report only the result`, `End with ... Nothing needed from you.`, `Start every reply with your name`; the page chat does NOT get PLAIN_REPLY).",
+         "New agent-runtime/src/reply_style.ts exporting REPLY_STYLE (about 1,000 chars, the draft in section 4, with the owner's four decisions: outcome in one plain first-person sentence; for a simple ask at most one more sentence and stop; when the answer has parts, a short account of what you did and how you checked, then bold labels or short ### headings, bullets, a Markdown table when comparing three or more things, numbered steps for procedures; the chat shows Markdown; no ids or paths unless asked; no name prefix; end on the result or one real question, never `Nothing needed from you.`). withBuiltInRules appends it like NEVER_FABRICATE_RULE unless the text already holds its mark, so it reaches every owner-facing agent. The default rules.md drops rule 3's closing clause and rule 4 (old text to OLDER_FOUR_RULES_TEXTS; unedited files upgrade, owner-edited ones never touched). PLAIN_REPLY keeps its name for JSON/owner-string uses; its text becomes `Follow the reply style in your rules.` or withPlainRule is a no-op where the system prompt already holds REPLY_STYLE. `work:` sessions, watch checks and the planner stay unchanged (JSON).",
+         "Tests first, each failing before: REPLY_STYLE is in the system prompt of a page-chat, an Agent Chat and a mission agent and absent from a `work:` turn; an unedited old rules.md is upgraded and an edited one is not. Run on Ryzen only. " + TR("trail callers withBuiltInRules", "trail callers withPlainRule"),
+         TESTS1ST],
+  test="agent-runtime + mission tests: the reply-style rule is in every owner-facing system prompt and the old default rules upgrade",
+  out="the frame (name header, steps fold: next card), the renderer (v13d), Hermes-style cards, Talk (next card)."),
+ TNC(key="v13l", who="t3-agy", pts=3, wave=55, after=["v13k", "v13g", "v13d"],
+  title="v1.3.0 reply style 2: name in the bubble header, closed Steps fold, no 'What I did' text, Talk speaks the outcome",
+  owns=[AN + "wire_ui_minion.ts", AN + "wire_ui_minion.test.ts", AN + "wire_ui_overlord.ts", AN + "wire_ui_overlord.test.ts", f"{P}/mission/static/chat-cards.mjs", f"{P}/mission/static/assist-panel.css", f"{P}/mission/static/voice.mjs", MI + "ui/reply_frame.static.test.ts", LEARN],
+  accept=ACC("aux-node", "mission"),
+  steps=["Why: item V13L, OWNER 16 Dec (verbatim): \"What about the way kheira output the conversation versa hemes agent which is more structure and human reply\"; decisions \"Go with 1\" = the recommended choice on each: (1) a simple ask stays short (1-2 sentences), structure only when the answer has parts; (2) the agent name goes in the bubble header, not in the text; (3) the step list sits behind a closed Steps (N) fold, failed step first, in plain words; (4) the closing line Nothing needed from you. is dropped. Also (orchestrator, recommended): Talk speaks only the first paragraph and skips tables; Hermes-style cards come later, after this proves itself. Design: docs/v1.3.0/k57-reply-style.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k57-reply-style.md) section 4 `Chat frame changes` (verified: code adds the `Effibit01Minion:` prefix and a `What I did: 1. click e32 ...` text list from pane-action summaries to the page's reply text).",
+         "(1) The page bubble shows the agent name in its header and the prefix is stripped from the shown text; applyNamePrefix stays only for plain-text channels (Telegram relays, tells); fix the mid-text duplicate (drop a `\n\n<Name>:` that follows a pre-tool sentence). (2) The page stops adding the `What I did:` text when the renderer can draw the turn's steps: the steps already ride on the message; show them as a closed `Steps (N)` fold, failed step first, in plain words with no element refs (v13d's grouped step card); voice and plain channels keep the text list. (3) Talk: strip Markdown before speaking and speak only the first paragraph, a table as its first line only (voice.mjs splitSentences). Overlord and minion pages both.",
+         "Tests first, each failing before, REAL strings from the K57 report: a reply `Effibit01Minion: Route found...` renders with the name in the header and none in the body; a turn with 3 steps renders a closed fold `Steps (3)` and no `What I did:`; a failed step is first; the duplicate `\n\nEffibit01Minion:` mid-text is removed; Talk gets `Route found: 39 min` without asterisks or pipes. The page tests are *.test.mjs: run them through the bridge MI ui/reply_frame.static.test.ts (new). Run on Ryzen only. " + TR("trail callers applyNamePrefix", "trail ask 'What I did step list pane action summaries'"),
+         TESTS1ST],
+  test="aux-node + mission tests: name in the header, closed Steps fold, no What I did text, Talk speaks the outcome",
+  out="Hermes-style cards (later), the reply wording (previous card), the renderer itself (v13d)."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1888,7 +1908,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j", "v13l"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -1977,7 +1997,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 54), k
+        assert c["wave"] in range(1, 56), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
