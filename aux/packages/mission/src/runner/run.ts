@@ -63,6 +63,7 @@ import { PaneClaims } from "./pane_claims.ts";
 import { appRuleLines, missionResumeStep, missionStepCount, missionToolsFor, missionWallSeconds, NO_APP, paneLine, parseBody, planStatusLines, str, strList, type Run } from "./turn_text.ts";
 import { BLOCK_AGENT_CRASH, BLOCK_APP_CRASH, BLOCK_APP_UNAVAILABLE, BLOCK_CAPABILITY_GAP, BLOCK_OWNER_STOPPED, cutTalk, endMission, forget, halt, NOT_RUNNING_NOTE, nowOf, openRun, remember, reporterOf, stopBeforeRun, stopTask, type MissionRunnerOptions, type Opening, type RunnerState } from "./run_lifecycle.ts";
 import { runSteps, watchedTurn } from "./step_loop.ts";
+import { cardFor, cardResultFields, runCard } from "./card_loop.ts";
 
 export { BLOCK_AGENT_CRASH, BLOCK_APP_CRASH, BLOCK_APP_UNAVAILABLE, BLOCK_CAPABILITY_GAP, BLOCK_ORIGIN_NOT_ALLOWED, BLOCK_OWNER_DENIED, BLOCK_OWNER_STOPPED, BLOCK_STEP_UNCONFIRMED, DEFAULT_PAUSE_WAIT_MS, NOT_RUNNING_NOTE, type MissionRunnerOptions } from "./run_lifecycle.ts";
 export { DEFAULT_STEP_HEARTBEAT_MS, DEFAULT_STEP_IDLE_MS, DEFAULT_STEP_PAUSE_MS, STEP_IDLE } from "./step_loop.ts";
@@ -231,6 +232,7 @@ export class MissionRunner {
           forget(s, run);
           return inner.send("task.progress", { task_id: p["task_id"], ...(p["run_id"] !== undefined ? { run_id: p["run_id"] } : {}), mission_id: run.mission_id, text: clip(`First look done; watching. ${text}`, 200) });
         }
+        if (kind === "task.result") Object.assign(p, cardResultFields(run)); // a mission card ends in review, with its report
         if (kind === "task.result" && p["outcome"] === undefined) p["outcome"] = "done";
         if (kind === "task.result" && answer && p["text"] === undefined) p["text"] = answer;
         if (kind === "task.blocked" && run.detail) p["detail"] = run.detail;
@@ -622,10 +624,12 @@ export class MissionRunner {
     // The turn's time limit grows with the owner's step count (a flat 10 minutes stopped a 5-step task on step 2).
     const wall_s = missionWallSeconds(missionStepCount(body), s.o.agentWallS);
     // A plan's once steps run one by one (skill, direct way, agent on the page), each confirmed against its done-when
-    const specs = s.o.steps && run.pane_id && !run.watch ? specsOf(body) : [];
+    const card = cardFor(run, body);
+    const specs = s.o.steps && run.pane_id && !run.watch && !card ? specsOf(body) : [];
     try {
-      out =
-        specs.length > 0
+      out = card
+        ? await runCard(s, run, req, body, card)
+        : specs.length > 0
           ? await runSteps(s, run, req, io, specs)
           : await session.step(() =>
               s.o.agent.runTurn({ ...req, session_id: session.id, ...(wall_s !== undefined ? { wall_s } : {}), tools: missionToolsFor(run), pane_id: run.pane_id, mission_id: run.mission_id, task_id: run.task.task_id }, io),
