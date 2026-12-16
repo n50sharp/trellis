@@ -14,7 +14,7 @@ import { CoreClient } from "@trellis/aux-sdk";
 import { connectBus } from "./bus.ts";
 import { MAX_PROVIDER_RETRIES } from "./errors.ts";
 import { AgentRuntime } from "./loop.ts";
-import { executeWithRetryAndFallback, modelStream } from "./model_call.ts";
+import { executeWithRetryAndFallback, modelStream, sanitizeFusedMessage, ZERO_USAGE } from "./model_call.ts";
 import type { ActiveTurnState, SessionEntry } from "./session_store.ts";
 import { startFakeCoreAndUpstream, testEndpoint, type RecordedUpstreamRequest, type StoredLedgerEvent } from "./test-harness.ts";
 import { toPiModel, type AgentProfile, type CatalogModel } from "./types.ts";
@@ -324,8 +324,12 @@ function openAiDeltaStream(opts: {
   toolCall?: { id: string; name: string; arguments: Record<string, unknown> };
   /** K39: more complete calls after `toolCall`, before the runaway text. */
   moreCalls?: Array<{ id: string; name: string; arguments: Record<string, unknown> }>;
+  /** K44: optional assistant text content emitted between the first call and subsequent calls. */
+  betweenCallContent?: string;
   /** K39: send only the first half of the first call's arguments (a call still being written when the guard fires). */
   cutArguments?: boolean;
+  /** K44: send only the first half of the last call's arguments. */
+  cutLastArguments?: boolean;
   postDeltas: Array<Record<string, unknown>>;
   holdOpenMs?: number;
 }): ProxySseScript {
@@ -344,10 +348,16 @@ function openAiDeltaStream(opts: {
     const calls = opts.toolCall ? [opts.toolCall, ...(opts.moreCalls ?? [])] : [];
     for (const [index, call] of calls.entries()) {
       const argsJson = JSON.stringify(call.arguments);
+      const cutThis = (opts.cutArguments && index === 0) || (opts.cutLastArguments && index === calls.length - 1);
       chunk({ tool_calls: [{ index, id: call.id, type: "function", function: { name: call.name, arguments: "" } }] });
-      chunk({ tool_calls: [{ index, function: { arguments: opts.cutArguments ? argsJson.slice(0, Math.ceil(argsJson.length / 2)) : argsJson } }] });
+      chunk({ tool_calls: [{ index, function: { arguments: cutThis ? argsJson.slice(0, Math.ceil(argsJson.length / 2)) : argsJson } }] });
       await sleep(5);
       if (!alive()) return;
+      if (index === 0 && opts.betweenCallContent !== undefined) {
+        chunk({ content: opts.betweenCallContent });
+        await sleep(5);
+        if (!alive()) return;
+      }
     }
 
     for (const delta of opts.postDeltas) {
@@ -444,7 +454,7 @@ for (const variant of [
       { content: "\n\nThe Search panel is open." },
       { content: "\n\nThe Search panel is open." },
     ],
-    keptText: "Opening Search panel to check the file.\n\nThe Search panel is open.",
+    keptText: "Opening Search panel to check the file.",
     retryText: "Clean reply after repeat.",
   },
 ]) {
@@ -485,7 +495,7 @@ for (const variant of [
   });
 }
 
-test("K37 (a) (iii): positive control: anthropic multi-tool stream with ordinary prose is not aborted and executes all 3 tool calls", async () => {
+test("K37 (a) (iii) + K44: anthropic multi-tool stream with prose after first tool call cuts early, logs 1 guard_notice, and executes only tu-1", async () => {
   const h = await createRuntimeHarness({ model: "claude-test" });
   h.proxy.enqueueSse(async (res, req, alive) => {
     const model = String(req.parsedBody?.model ?? "claude-test");
@@ -526,6 +536,7 @@ test("K37 (a) (iii): positive control: anthropic multi-tool stream with ordinary
       }
       await sleep(5);
     }
+    for (let i = 0; i < 50 && alive(); i++) await sleep(10);
     if (!alive()) return;
 
     writeSse(res, "message_delta", {
@@ -536,43 +547,51 @@ test("K37 (a) (iii): positive control: anthropic multi-tool stream with ordinary
     writeSse(res, "message_stop", { type: "message_stop" });
     res.end();
   });
-  h.fake.enqueueStep({ type: "anthropic_text", chunks: ["All three checked."] });
+  h.fake.enqueueStep({ type: "anthropic_text", chunks: ["First file checked."] });
 
   const res = await h.runTurn({ session_id: "s-k37-pos", turn_id: "t-k37-pos", text: "Check all three workspace files" });
+  await sleep(10);
   assert.equal(res.stop_reason, "end");
   assert.equal(h.proxy.requests.length, 2);
-  assert.ok(!h.proxy.requests[0]?.closedEarly);
-  assert.equal(h.ledgerEvents("tool_result").length, 3);
-  assert.equal(h.ledgerEvents("guard_notice").length, 0);
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
+  const toolCalls = h.ledgerEvents("tool_call");
+  assert.equal(toolCalls.length, 1);
+  assert.equal((toolCalls[0]!.payload as { tool_call_id?: unknown }).tool_call_id, "tu-1");
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+  assert.equal(h.ledgerEvents("guard_notice").length, 1);
 
   const msgs = h.ledgerEvents("assistant_msg");
   assert.equal(msgs.length, 2);
   const firstBlocks = assistantBlocks(msgs[0]!);
   assert.deepEqual(
     firstBlocks.filter((b) => b.type === "text").map((b) => b.text),
-    ["Opening Search panel.", "Now checking the second file.", "And checking the third file."],
+    ["Opening Search panel."],
   );
   assert.deepEqual(
     firstBlocks.filter((b) => b.type === "toolCall").map((b) => b.id),
-    ["tu-1", "tu-2", "tu-3"],
+    ["tu-1"],
   );
-  assert.equal(assistantText(msgs[1]!), "All three checked.");
+  assert.equal(assistantText(msgs[1]!), "First file checked.");
 });
 
-test("K37 (b): finished fused reply with pre-tool cryptocurrency and 2 tool calls is stored cut to first tool call", async () => {
+test("K37 (b) + K44: reply with 2 tool calls keeps and executes only tc-1", async () => {
   const h = await createRuntimeHarness();
-  h.fake.enqueueStep({
-    type: "openai_tool_calls",
-    textBefore: ['I\'ll read the first file.\n\n\ncryptocurrencyThe file a.txt has "alpha".\n\n\ncryptocurrencyDone.'],
-    calls: [
-      { id: "tc-1", name: "read_file", arguments: { path: "a.txt" } },
-      { id: "tc-2", name: "read_file", arguments: { path: "b.txt" } },
-    ],
-  });
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText: "I'll read the first file.",
+      toolCall: { id: "tc-1", name: "read_file", arguments: { path: "a.txt" } },
+      betweenCallContent: '\n\n\ncryptocurrencyThe file a.txt has "alpha".\n\n\ncryptocurrencyDone.',
+      moreCalls: [{ id: "tc-2", name: "read_file", arguments: { path: "b.txt" } }],
+      postDeltas: [],
+      holdOpenMs: 500,
+    }),
+  );
   h.fake.enqueueStep({ type: "openai_text", chunks: ["Read a.txt."] });
 
   const res = await h.runTurn({ session_id: "s-k37-b1", turn_id: "t-k37-b1", text: "Read the workspace files in order" });
+  await sleep(10);
   assert.equal(res.stop_reason, "end");
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
 
   const msgs = h.ledgerEvents("assistant_msg");
   assert.equal(msgs.length, 2);
@@ -585,6 +604,7 @@ test("K37 (b): finished fused reply with pre-tool cryptocurrency and 2 tool call
   assert.equal(toolCalls.length, 1);
   assert.equal((toolCalls[0]!.payload as { tool_call_id?: unknown }).tool_call_id, "tc-1");
   assert.equal(h.ledgerEvents("tool_result").length, 1);
+  assert.equal(h.ledgerEvents("guard_notice").length, 1);
   assert.equal(assistantText(msgs[1]!), "Read a.txt.");
 });
 
@@ -614,10 +634,11 @@ test("K37 (b): normal multi-call reply without fused signature is stored whole w
   );
   assert.equal(h.ledgerEvents("tool_call").length, 2);
   assert.equal(h.ledgerEvents("tool_result").length, 2);
+  assert.equal(h.ledgerEvents("guard_notice").length, 0);
   assert.equal(assistantText(msgs[1]!), "Both files read.");
 });
 
-test("K39 (b): guard cut after TWO complete calls keeps only the first call", async () => {
+test("K39 (b) + K44: guard cut after TWO complete parallel calls keeps both calls", async () => {
   const h = await createRuntimeHarness();
   h.proxy.enqueueSse(
     openAiDeltaStream({
@@ -628,7 +649,7 @@ test("K39 (b): guard cut after TWO complete calls keeps only the first call", as
       holdOpenMs: 500,
     }),
   );
-  h.fake.enqueueStep({ type: "openai_text", chunks: ["Read a.txt."] });
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Read both files."] });
 
   const res = await h.runTurn({ session_id: "s-k39-b", turn_id: "t-k39-b", text: "Read both workspace files" });
   await sleep(10);
@@ -637,9 +658,12 @@ test("K39 (b): guard cut after TWO complete calls keeps only the first call", as
   assert.equal(h.proxy.requests.length, 2);
   assert.equal(h.proxy.requests[0]?.closedEarly, true);
   const toolCalls = h.ledgerEvents("tool_call");
-  assert.equal(toolCalls.length, 1);
-  assert.equal((toolCalls[0]!.payload as { tool_call_id?: unknown }).tool_call_id, "call_1");
-  assert.equal(h.ledgerEvents("tool_result").length, 1);
+  assert.equal(toolCalls.length, 2);
+  assert.deepEqual(
+    toolCalls.map((e) => (e.payload as { tool_call_id?: unknown }).tool_call_id),
+    ["call_1", "call_2"],
+  );
+  assert.equal(h.ledgerEvents("tool_result").length, 2);
   assert.equal(h.ledgerEvents("guard_notice").length, 1);
 
   const msgs = h.ledgerEvents("assistant_msg");
@@ -647,8 +671,9 @@ test("K39 (b): guard cut after TWO complete calls keeps only the first call", as
   assert.equal(assistantText(msgs[0]!), "I'll read both files.");
   assert.deepEqual(
     assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").map((b) => b.id),
-    ["call_1"],
+    ["call_1", "call_2"],
   );
+  assert.equal(assistantText(msgs[1]!), "Read both files.");
 });
 
 test("K39 (c): positive control: guard cut while the first call is still being written errors and retries, nothing half-parsed runs", async () => {
@@ -804,4 +829,459 @@ test("K36 (c): explicit modelStream call with maxTokens 65536 preserves 65536", 
   const msg = await stream.result();
   assert.equal(msg.stopReason, "stop");
   assert.equal(h.proxy.requests[0]?.parsedBody?.max_tokens, 65_536);
+});
+
+test("K44 (a): OpenAI stream with preText, one complete tool call, and criatura postDeltas cuts early and keeps preText + call", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText: "Setting the start to Marina Bay Sands.",
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      postDeltas: [{ content: "\n\n\ncriatura\ncriatura\ncriatura response" }],
+      holdOpenMs: 500,
+    }),
+  );
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Start set to Marina Bay Sands."] });
+
+  const res = await h.runTurn({ session_id: "s-k44-a", turn_id: "t-k44-a", text: "Set start to Marina Bay Sands" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.proxy.requests.length, 2);
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
+  assert.equal(h.ledgerEvents("tool_call").length, 1);
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+
+  const guards = h.ledgerEvents("guard_notice");
+  assert.equal(guards.length, 1);
+  assert.equal((guards[0]!.payload as { kind?: unknown }).kind, "loop");
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), "Setting the start to Marina Bay Sands.");
+  assert.equal(assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").length, 1);
+  assert.equal(assistantText(msgs[1]!), "Start set to Marina Bay Sands.");
+});
+
+test("K44 (b): OpenAI stream with preText, one complete tool call, and long tick postDeltas cuts early and keeps preText + call", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText: "Checking a.txt.",
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      postDeltas: [{ content: "\n\n\n" + "tick".repeat(4030) }],
+      holdOpenMs: 500,
+    }),
+  );
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Checked a.txt."] });
+
+  const res = await h.runTurn({ session_id: "s-k44-b", turn_id: "t-k44-b", text: "Check a.txt" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
+  assert.equal(h.ledgerEvents("guard_notice").length, 1);
+  assert.equal(h.ledgerEvents("tool_call").length, 1);
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), "Checking a.txt.");
+  assert.equal(assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").length, 1);
+});
+
+test("K44 (c): OpenAI stream with second call AFTER a text line cuts at the text line and drops the second call", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText: "Typing Woodland Road.",
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      betweenCallContent: "\n\n\ncriatura\n",
+      moreCalls: [{ id: "call_2", name: "read_file", arguments: { path: "a.txt" } }],
+      postDeltas: [],
+      holdOpenMs: 500,
+    }),
+  );
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Done reading a.txt."] });
+
+  const res = await h.runTurn({ session_id: "s-k44-c", turn_id: "t-k44-c", text: "Type Woodland Road" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
+  assert.equal(h.ledgerEvents("guard_notice").length, 1);
+
+  const toolCalls = h.ledgerEvents("tool_call");
+  assert.equal(toolCalls.length, 1);
+  assert.equal((toolCalls[0]!.payload as { tool_call_id?: unknown }).tool_call_id, "call_1");
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), "Typing Woodland Road.");
+  assert.deepEqual(
+    assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").map((b) => b.id),
+    ["call_1"],
+  );
+});
+
+test("K44 (c2): two calls with only whitespace between are both kept (OpenAI and Anthropic)", async () => {
+  const hOpenAi = await createRuntimeHarness();
+  hOpenAi.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText: "Reading both files.",
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      betweenCallContent: "  \n\t ",
+      moreCalls: [{ id: "call_2", name: "read_file", arguments: { path: "b.txt" } }],
+      postDeltas: [],
+      holdOpenMs: 0,
+    }),
+  );
+  hOpenAi.fake.enqueueStep({ type: "openai_text", chunks: ["Done."] });
+
+  const resOpenAi = await hOpenAi.runTurn({ session_id: "s-k44-c2-oai", turn_id: "t-k44-c2-oai", text: "Read both files" });
+  await sleep(10);
+
+  assert.equal(resOpenAi.stop_reason, "end");
+  assert.ok(!hOpenAi.proxy.requests[0]?.closedEarly);
+  assert.equal(hOpenAi.ledgerEvents("guard_notice").length, 0);
+  assert.equal(hOpenAi.ledgerEvents("tool_call").length, 2);
+  assert.equal(hOpenAi.ledgerEvents("tool_result").length, 2);
+  const oaiMsgs = hOpenAi.ledgerEvents("assistant_msg");
+  assert.equal(oaiMsgs.length, 2);
+  assert.equal(assistantText(oaiMsgs[0]!), "Reading both files.");
+  assert.deepEqual(
+    assistantBlocks(oaiMsgs[0]!).filter((b) => b.type === "toolCall").map((b) => b.id),
+    ["call_1", "call_2"],
+  );
+
+  const hAnt = await createRuntimeHarness({ model: "claude-test" });
+  hAnt.proxy.enqueueSse(async (res, req, alive) => {
+    const model = String(req.parsedBody?.model ?? "claude-test");
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "request-id": "req_k44_c2_ant" });
+    writeSse(res, "message_start", {
+      type: "message_start",
+      message: {
+        id: "msg_k44_c2",
+        type: "message",
+        role: "assistant",
+        model,
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    });
+    const blocks: Array<{ kind: "text"; text: string } | { kind: "tool"; id: string; path: string }> = [
+      { kind: "text", text: "Reading both files." },
+      { kind: "tool", id: "tu-1", path: "a.txt" },
+      { kind: "text", text: "  \n\t " },
+      { kind: "tool", id: "tu-2", path: "b.txt" },
+    ];
+    for (const [idx, b] of blocks.entries()) {
+      if (!alive()) return;
+      if (b.kind === "text") {
+        writeSse(res, "content_block_start", { type: "content_block_start", index: idx, content_block: { type: "text", text: "" } });
+        writeSse(res, "content_block_delta", { type: "content_block_delta", index: idx, delta: { type: "text_delta", text: b.text } });
+        writeSse(res, "content_block_stop", { type: "content_block_stop", index: idx });
+      } else {
+        writeSse(res, "content_block_start", { type: "content_block_start", index: idx, content_block: { type: "tool_use", id: b.id, name: "read_file", input: {} } });
+        writeSse(res, "content_block_delta", { type: "content_block_delta", index: idx, delta: { type: "input_json_delta", partial_json: JSON.stringify({ path: b.path }) } });
+        writeSse(res, "content_block_stop", { type: "content_block_stop", index: idx });
+      }
+      await sleep(5);
+    }
+    if (!alive()) return;
+    writeSse(res, "message_delta", {
+      type: "message_delta",
+      delta: { stop_reason: "tool_use", stop_sequence: null },
+      usage: { input_tokens: 100, output_tokens: 30, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    });
+    writeSse(res, "message_stop", { type: "message_stop" });
+    res.end();
+  });
+  hAnt.fake.enqueueStep({ type: "anthropic_text", chunks: ["Done."] });
+
+  const resAnt = await hAnt.runTurn({ session_id: "s-k44-c2-ant", turn_id: "t-k44-c2-ant", text: "Read both files" });
+  await sleep(10);
+
+  assert.equal(resAnt.stop_reason, "end");
+  assert.ok(!hAnt.proxy.requests[0]?.closedEarly);
+  assert.equal(hAnt.ledgerEvents("guard_notice").length, 0);
+  assert.equal(hAnt.ledgerEvents("tool_call").length, 2);
+  assert.equal(hAnt.ledgerEvents("tool_result").length, 2);
+  const antMsgs = hAnt.ledgerEvents("assistant_msg");
+  assert.equal(antMsgs.length, 2);
+  assert.equal(assistantText(antMsgs[0]!), "Reading both files.");
+  assert.deepEqual(
+    assistantBlocks(antMsgs[0]!).filter((b) => b.type === "toolCall").map((b) => b.id),
+    ["tu-1", "tu-2"],
+  );
+});
+
+test("K44 (e): OpenAI stream with cutArguments and criatura postDeltas cuts early, executes nothing, and retries cleanly", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText: "Reading a.txt.",
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      cutArguments: true,
+      postDeltas: [{ content: "\n\n\ncriatura\ncriatura" }],
+      holdOpenMs: 500,
+    }),
+  );
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Clean retry."] });
+
+  const res = await h.runTurn({ session_id: "s-k44-e", turn_id: "t-k44-e", text: "Read a.txt" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
+  assert.equal(h.ledgerEvents("tool_call").length, 0);
+  assert.equal(h.ledgerEvents("tool_result").length, 0);
+  assert.equal(h.ledgerEvents("guard_notice").length, 1);
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 1);
+  assert.equal(assistantText(msgs[0]!), "Clean retry.");
+});
+
+test("K44 (e2): first call complete and second call incomplete when post-call text arrives keeps only the first call", async () => {
+  const h = await createRuntimeHarness();
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText: "Reading both files.",
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      moreCalls: [{ id: "call_2", name: "read_file", arguments: { path: "b.txt" } }],
+      cutLastArguments: true,
+      postDeltas: [{ content: "\n\n\ncriatura\ncriatura" }],
+      holdOpenMs: 500,
+    }),
+  );
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Read a.txt."] });
+
+  const res = await h.runTurn({ session_id: "s-k44-e2", turn_id: "t-k44-e2", text: "Read both files" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.equal(h.proxy.requests[0]?.closedEarly, true);
+  assert.equal(h.ledgerEvents("guard_notice").length, 1);
+
+  const toolCalls = h.ledgerEvents("tool_call");
+  assert.equal(toolCalls.length, 1);
+  assert.equal((toolCalls[0]!.payload as { tool_call_id?: unknown }).tool_call_id, "call_1");
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), "Reading both files.");
+  assert.deepEqual(
+    assistantBlocks(msgs[0]!).filter((b) => b.type === "toolCall").map((b) => b.id),
+    ["call_1"],
+  );
+});
+
+test("K44 (f) control 1: OpenAI stream with preText, one complete call, empty postDeltas finishes cleanly", async () => {
+  const h = await createRuntimeHarness();
+  const preText = "Reading a.txt.";
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText,
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      postDeltas: [],
+      holdOpenMs: 0,
+    }),
+  );
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Done."] });
+
+  const res = await h.runTurn({ session_id: "s-k44-f1", turn_id: "t-k44-f1", text: "Read a.txt" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.ok(!h.proxy.requests[0]?.closedEarly);
+  assert.equal(h.ledgerEvents("guard_notice").length, 0);
+  assert.equal(h.ledgerEvents("tool_call").length, 1);
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), preText);
+});
+
+test("K44 (f) control 2: OpenAI stream with thinking, preText, one complete call finishes cleanly keeping thinking and text", async () => {
+  const h = await createRuntimeHarness();
+  const thinkingText = "Need to read a.txt first.";
+  const preText = "Reading a.txt.";
+  h.proxy.enqueueSse(async (res, req, alive) => {
+    const model = String(req.parsedBody?.model ?? "deepseek-v4-flash-0731");
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-request-id": "req_proxy_oai" });
+    const base = { id: `chatcmpl-${randomBytes(4).toString("hex")}`, object: "chat.completion.chunk", created: 1763700000, model };
+    const chunk = (delta: Record<string, unknown>, finish_reason: string | null = null) =>
+      writeSse(res, undefined, { ...base, choices: [{ index: 0, delta, logprobs: null, finish_reason }] });
+
+    chunk({ role: "assistant", content: "" });
+    chunk({ reasoning_content: thinkingText });
+    await sleep(5);
+    if (!alive()) return;
+    chunk({ content: preText });
+    await sleep(5);
+    if (!alive()) return;
+    chunk({ tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "read_file", arguments: "" } }] });
+    chunk({ tool_calls: [{ index: 0, function: { arguments: JSON.stringify({ path: "a.txt" }) } }] });
+    await sleep(5);
+    if (!alive()) return;
+    chunk({}, "tool_calls");
+    writeSse(res, undefined, { ...base, choices: [], usage: { prompt_tokens: 100, completion_tokens: 25, prompt_tokens_details: { cached_tokens: 0 } } });
+    writeSse(res, undefined, "[DONE]");
+    res.end();
+  });
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Done."] });
+
+  const res = await h.runTurn({ session_id: "s-k44-f2", turn_id: "t-k44-f2", text: "Read a.txt" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.ok(!h.proxy.requests[0]?.closedEarly);
+  assert.equal(h.ledgerEvents("guard_notice").length, 0);
+  assert.equal(h.ledgerEvents("tool_call").length, 1);
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  const blocks = assistantBlocks(msgs[0]!) as Array<ContentBlock & { thinking?: string }>;
+  assert.ok(blocks.some((b) => b.type === "thinking" && b.thinking === thinkingText));
+  assert.equal(assistantText(msgs[0]!), preText);
+});
+
+test("K44 (f) control 3: OpenAI stream with preText, one complete call, and whitespace-only postDeltas is not aborted and trims trailing whitespace", async () => {
+  const h = await createRuntimeHarness();
+  const preText = "Reading a.txt.";
+  h.proxy.enqueueSse(
+    openAiDeltaStream({
+      preText,
+      toolCall: { id: "call_1", name: "read_file", arguments: { path: "a.txt" } },
+      postDeltas: [{ content: "  \n\t " }],
+      holdOpenMs: 0,
+    }),
+  );
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Done."] });
+
+  const res = await h.runTurn({ session_id: "s-k44-f3", turn_id: "t-k44-f3", text: "Read a.txt" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.ok(!h.proxy.requests[0]?.closedEarly);
+  assert.equal(h.ledgerEvents("guard_notice").length, 0);
+  assert.equal(h.ledgerEvents("tool_call").length, 1);
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), preText);
+});
+
+test("K44 (f) control 4: Anthropic stream with text, one complete call, and whitespace-only text block finishes cleanly with no trailing whitespace", async () => {
+  const h = await createRuntimeHarness({ model: "claude-test" });
+  const preText = "Reading a.txt.";
+  h.proxy.enqueueSse(async (res, req, alive) => {
+    const model = String(req.parsedBody?.model ?? "claude-test");
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "request-id": "req_k44_f4" });
+    writeSse(res, "message_start", {
+      type: "message_start",
+      message: {
+        id: "msg_k44_f4",
+        type: "message",
+        role: "assistant",
+        model,
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    });
+    writeSse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    writeSse(res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: preText } });
+    writeSse(res, "content_block_stop", { type: "content_block_stop", index: 0 });
+    writeSse(res, "content_block_start", { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "tu-1", name: "read_file", input: {} } });
+    writeSse(res, "content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: JSON.stringify({ path: "a.txt" }) } });
+    writeSse(res, "content_block_stop", { type: "content_block_stop", index: 1 });
+    writeSse(res, "content_block_start", { type: "content_block_start", index: 2, content_block: { type: "text", text: "" } });
+    writeSse(res, "content_block_delta", { type: "content_block_delta", index: 2, delta: { type: "text_delta", text: "  \n" } });
+    writeSse(res, "content_block_stop", { type: "content_block_stop", index: 2 });
+    await sleep(5);
+    if (!alive()) return;
+    writeSse(res, "message_delta", {
+      type: "message_delta",
+      delta: { stop_reason: "tool_use", stop_sequence: null },
+      usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    });
+    writeSse(res, "message_stop", { type: "message_stop" });
+    res.end();
+  });
+  h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Done."] });
+
+  const res = await h.runTurn({ session_id: "s-k44-f4", turn_id: "t-k44-f4", text: "Read a.txt" });
+  await sleep(10);
+
+  assert.equal(res.stop_reason, "end");
+  assert.ok(!h.proxy.requests[0]?.closedEarly);
+  assert.equal(h.ledgerEvents("guard_notice").length, 0);
+  assert.equal(h.ledgerEvents("tool_call").length, 1);
+  assert.equal(h.ledgerEvents("tool_result").length, 1);
+
+  const msgs = h.ledgerEvents("assistant_msg");
+  assert.equal(msgs.length, 2);
+  assert.equal(assistantText(msgs[0]!), preText);
+});
+
+test("K44 (g): sanitizeFusedMessage on finished reply keeps calls before post-call non-space text, drops later calls, and keeps parallel calls", () => {
+  const text = (t: string) => ({ type: "text" as const, text: t });
+  const toolCall = (id: string) => ({ type: "toolCall" as const, id, name: "read_file", arguments: { id } });
+  const makeMsg = (content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"] = "toolUse"): AssistantMessage => ({
+    role: "assistant",
+    content,
+    api: "openai-completions",
+    provider: "deepseek",
+    model: "deepseek-v4-flash-0731",
+    usage: ZERO_USAGE(),
+    stopReason,
+    timestamp: 0,
+  });
+
+  // (1) Pre-call text + call_1 + post-call non-space text + call_2 (both stopReason: "toolUse" and "stop")
+  for (const stopReason of ["toolUse", "stop"] as const) {
+    const out = sanitizeFusedMessage(
+      makeMsg([text("Typing Woodland Road."), toolCall("call_1"), text("\n\ncriatura\n"), toolCall("call_2")], stopReason),
+    );
+    assert.equal(out.stopReason, "toolUse");
+    assert.deepEqual(out.content, [text("Typing Woodland Road."), toolCall("call_1")]);
+  }
+
+  // (2) Empty preToolTextLen map (done event with no preceding text_delta)
+  const outNoDeltas = sanitizeFusedMessage(
+    makeMsg([text("Typing Woodland Road."), toolCall("call_1"), text("\n\ncriatura\n"), toolCall("call_2")], "toolUse"),
+    new Map<number, number>(),
+  );
+  assert.equal(outNoDeltas.stopReason, "toolUse");
+  assert.deepEqual(outNoDeltas.content, [text("Typing Woodland Road."), toolCall("call_1")]);
+
+  // (3) Two parallel calls before post-call non-space text + trailing call_3
+  const outParallelThenText = sanitizeFusedMessage(
+    makeMsg([text("Reading both."), toolCall("call_1"), toolCall("call_2"), text("\n\ncriatura\n"), toolCall("call_3")]),
+  );
+  assert.equal(outParallelThenText.stopReason, "toolUse");
+  assert.deepEqual(outParallelThenText.content, [text("Reading both."), toolCall("call_1"), toolCall("call_2")]);
+
+  // (4) Whitespace-only text block between parallel calls is dropped while keeping both calls
+  const outWhitespaceBetween = sanitizeFusedMessage(
+    makeMsg([text("Reading both."), toolCall("call_1"), text("  \n "), toolCall("call_2")]),
+  );
+  assert.equal(outWhitespaceBetween.stopReason, "toolUse");
+  assert.deepEqual(outWhitespaceBetween.content, [text("Reading both."), toolCall("call_1"), toolCall("call_2")]);
+
+  // (5) Clean message with no text between calls is returned untouched
+  const clean = makeMsg([text("Reading both."), toolCall("call_1"), toolCall("call_2")]);
+  const outClean = sanitizeFusedMessage(clean);
+  assert.equal(outClean, clean);
+  assert.deepEqual(outClean.content, [text("Reading both."), toolCall("call_1"), toolCall("call_2")]);
 });
