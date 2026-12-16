@@ -370,3 +370,67 @@ test("SpeechTiming: snapshot must be at most 5 s old and all five guards false",
     assert.equal(isSpeechTimingQuiet({ ...base, [key]: true }, 1000), false, `${key}=true blocks`);
   }
 });
+
+test("V13H VT2: no ready 20 s after socket open -> teardown error (fake timers); ready clears it", async () => {
+  // Sub-case 1: no ready 20 s after socket open -> error teardown
+  {
+    const env = makeEnv();
+    const states = [];
+    const v = createVoice({
+      doc: env.doc,
+      win: env.win,
+      wsUrl: "ws://x/mission/api/voice",
+      assetsBase: "/mission/api/voice/assets",
+      speechSynthesis: env.synth,
+      WebSocket: env.FakeWebSocket,
+      AudioContext: env.FakeAudioContext,
+      now: env.clock.now,
+      setTimeout: env.clock.setTimeout,
+      clearTimeout: env.clock.clearTimeout,
+      onState: (s, reason) => states.push({ s, reason }),
+    });
+    await v.start();
+    const ws = env.sockets[0];
+    // Time before socket open does not count toward the 20 s handshake timeout
+    env.clock.advance(5000);
+    ws.emit("open", {});
+
+    env.clock.advance(19_999);
+    assert.notEqual(v.state, "error", "not errored before 20 s from socket open");
+    assert.equal(ws.readyState, 1, "socket still open at 19,999 ms");
+
+    env.clock.advance(1);
+    assert.equal(v.state, "error");
+    assert.deepEqual(states.at(-1), { s: "error", reason: "Voice did not start on this machine. Try again." });
+    assert.equal(ws.readyState, 3);
+    assert.equal(ws.sent.some((f) => f.t === "bye"), true);
+    v.stop();
+  }
+
+  // Sub-case 2: ready clears the 20 s timer
+  {
+    const env = makeEnv();
+    const states = [];
+    const v = createVoice({
+      doc: env.doc,
+      win: env.win,
+      wsUrl: "ws://x/mission/api/voice",
+      assetsBase: "/mission/api/voice/assets",
+      speechSynthesis: env.synth,
+      WebSocket: env.FakeWebSocket,
+      AudioContext: env.FakeAudioContext,
+      now: env.clock.now,
+      setTimeout: env.clock.setTimeout,
+      clearTimeout: env.clock.clearTimeout,
+      onState: (s, reason) => states.push({ s, reason }),
+    });
+    await v.start();
+    const ws = env.sockets[0];
+    ws.emit("open", {});
+    env.clock.advance(10_000);
+    ws.emit("message", { data: JSON.stringify({ t: "ready", stt: true, tts: false, langs: ["en", "zh"] }) });
+    env.clock.advance(20_000);
+    assert.equal(v.state, "listening");
+    v.stop();
+  }
+});

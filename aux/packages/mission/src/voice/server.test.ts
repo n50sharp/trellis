@@ -84,7 +84,15 @@ const FULL = { engine: true, stt: true, tts: false, web: true, available: true, 
 
 /** A node page server: the front door adds trellis-login when the URL has ?login=1 (the overlord's way). */
 async function boot(
-  o: { engine?: VoiceEngine; pack?: typeof FULL; overlord?: boolean; idleMs?: number; machine?: string } = {},
+  o: {
+    engine?: VoiceEngine;
+    pack?: typeof FULL;
+    overlord?: boolean;
+    idleMs?: number;
+    machine?: string;
+    createEngine?: VoiceServerOptions["createEngine"];
+    onError?: VoiceServerOptions["onError"];
+  } = {},
 ): Promise<Rig> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "voice-server-"));
   const web = path.join(dir, "web", "vad-web-0.0.31", "dist");
@@ -104,16 +112,19 @@ async function boot(
     dir,
     machine: o.machine ?? "box-1",
     packStatus: () => o.pack ?? FULL,
-    createEngine: async () => {
-      created++;
-      return {
-        stt: (p) => engine.stt(p),
-        close: async () => {
-          closedEngines++;
-        },
-      };
-    },
+    createEngine:
+      o.createEngine ??
+      (async () => {
+        created++;
+        return {
+          stt: (p) => engine.stt(p),
+          close: async () => {
+            closedEngines++;
+          },
+        };
+      }),
     ...(o.idleMs !== undefined ? { idleMs: o.idleMs } : {}),
+    ...(o.onError ? { onError: o.onError } : {}),
     ...(o.overlord ? { authorize: (req) => typeof req.headers["trellis-login"] === "string" } : {}),
   };
   const voice = createVoiceServer(opts);
@@ -383,4 +394,59 @@ test("engine failures reach the page as one plain line, never the engine's own t
   const e = await c.frame("error", "u");
   assert.equal(e.code, "E_ENGINE");
   assert.doesNotMatch(e.message, /onnx|secret|\/var/i);
+});
+
+test("V13H VT2: a makeEngine that never resolves gives E_ENGINE at 30 s and logs the step", async (t) => {
+  let calls = 0;
+  let markStarted!: () => void;
+  const engineStarted = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let resolveDangling: ((e: VoiceEngine) => void) | null = null;
+  t.after(() => {
+    // Allow file-level voice.close() cleanup to settle even when product timeout is not yet implemented.
+    resolveDangling?.({
+      async stt() {
+        return { text: "", lang: "en", ms: 0 };
+      },
+      async close() {},
+    });
+  });
+  const errors: unknown[] = [];
+  const r = await boot({
+    pack: FULL,
+    createEngine: () => {
+      calls++;
+      markStarted();
+      return new Promise<VoiceEngine>((resolve) => {
+        resolveDangling = resolve;
+      });
+    },
+    onError: (err) => errors.push(err),
+  });
+
+  const c = await connect(r);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    c.send({ t: "hello", lang: "auto" });
+    await engineStarted;
+    assert.equal(calls, 1);
+
+    t.mock.timers.tick(29_999);
+    await Promise.resolve();
+    await Promise.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(c.frames.length, 0);
+
+    t.mock.timers.tick(1);
+  } finally {
+    t.mock.timers.reset();
+  }
+
+  const e = await c.frame("error");
+  assert.equal(e.code, "E_ENGINE");
+  assert.ok(errors.length >= 1, "expected onError to be called on engine start timeout");
+  const msg = String((errors[0] as Error)?.message ?? errors[0]);
+  assert.match(msg, /voice engine start/i);
+  assert.match(msg, /timed out/i);
 });

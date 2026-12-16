@@ -572,6 +572,7 @@ export function mountAssist(el, opts = {}) {
 
   // ---- Voice (browser Silero VAD + SenseVoice STT, browser speechSynthesis TTS) ----
   let talking = false;
+  let voiceReady = false;
   let voiceMuted = false;
   let voiceCtrl = null;
   let pendingSpokenReply = false;
@@ -628,10 +629,15 @@ export function mountAssist(el, opts = {}) {
     return out;
   }
 
+  function idleVoiceState() {
+    return !voiceReady ? "starting" : (voiceMuted ? "muted" : "listening");
+  }
+
   function setVoiceUi(nextState, reason) {
     const labels = {
+      starting: "Starting voice...",
       listening: "Listening",
-      "hearing you": "Listening",
+      "hearing you": "Hearing you",
       thinking: "Thinking",
       speaking: "Speaking",
       muted: "Muted",
@@ -666,7 +672,7 @@ export function mountAssist(el, opts = {}) {
   function speakReply(text) {
     const sentences = splitSentences(text);
     if (sentences.length === 0) {
-      if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
+      if (talking) setVoiceUi(idleVoiceState());
       return;
     }
     const replyLang = detectLang(text);
@@ -678,7 +684,7 @@ export function mountAssist(el, opts = {}) {
         const langLabel = replyLang === "zh" ? "Chinese" : "English";
         setVoiceUi("error", `No browser voice for ${langLabel} — showing text only`);
       } else if (talking) {
-        setVoiceUi(voiceMuted ? "muted" : "listening");
+        setVoiceUi(idleVoiceState());
       }
       return;
     }
@@ -694,7 +700,7 @@ export function mountAssist(el, opts = {}) {
         if (token !== speakToken) return;
         speakingCount = Math.max(0, speakingCount - 1);
         if (speakingCount === 0 && talking) {
-          setVoiceUi(voiceMuted ? "muted" : "listening");
+          setVoiceUi(idleVoiceState());
         }
       };
       u.onend = done;
@@ -712,6 +718,7 @@ export function mountAssist(el, opts = {}) {
 
   function stopTalking() {
     talking = false;
+    voiceReady = false;
     voiceMuted = false;
     pendingSpokenReply = false;
     cancelSpeech();
@@ -725,11 +732,12 @@ export function mountAssist(el, opts = {}) {
   async function startTalking() {
     if (talking || closed) return;
     talking = true;
+    voiceReady = false;
     voiceMuted = false;
     syncTalkBtn(true);
     muteBtn.textContent = "Mute mic";
     muteBtn.setAttribute("aria-pressed", "false");
-    setVoiceUi("listening");
+    setVoiceUi("starting");
 
     if (!voiceCtrl) {
       const loc = win?.location;
@@ -747,6 +755,7 @@ export function mountAssist(el, opts = {}) {
         onState: (nextState, reason) => {
           if (nextState === "error") {
             talking = false;
+            voiceReady = false;
             voiceMuted = false;
             pendingSpokenReply = false;
             cancelSpeech();
@@ -759,6 +768,7 @@ export function mountAssist(el, opts = {}) {
             stopTalking();
             return;
           }
+          if (nextState !== "starting") voiceReady = true;
           if (speakingCount > 0 && (nextState === "listening" || nextState === "muted")) return;
           setVoiceUi(nextState, reason);
         },
@@ -766,13 +776,13 @@ export function mountAssist(el, opts = {}) {
           if (!talking || closed) return;
           const raw = String(text ?? "").trim();
           if (!raw) {
-            setVoiceUi(voiceMuted ? "muted" : "listening");
+            setVoiceUi(idleVoiceState());
             return;
           }
           const filtered = applyBeforeSend(raw);
           const finalText = String(filtered ?? "").trim();
           if (!finalText) {
-            setVoiceUi(voiceMuted ? "muted" : "listening");
+            setVoiceUi(idleVoiceState());
             return;
           }
           void submitPrompt(finalText, { spoken: true });
@@ -1620,7 +1630,7 @@ export function mountAssist(el, opts = {}) {
       giveBack();
       pendingSpokenReply = false;
       emitAgentBusy(waiting || remoteWorking);
-      if (talking) setVoiceUi(voiceMuted ? "muted" : "listening");
+      if (talking) setVoiceUi(idleVoiceState());
       setStatus("error");
     };
     try {
@@ -1682,11 +1692,11 @@ export function mountAssist(el, opts = {}) {
             pendingSpokenReply = false;
             speakReply(replyText);
           } else if (talking) {
-            setVoiceUi(voiceMuted ? "muted" : "listening");
+            setVoiceUi(idleVoiceState());
           }
         } else if (talking) {
           pendingSpokenReply = false;
-          setVoiceUi(voiceMuted ? "muted" : "listening");
+          setVoiceUi(idleVoiceState());
         }
       }
       draw();

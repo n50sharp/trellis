@@ -4295,3 +4295,98 @@ test("assist-panel mounts live .assist-status line and keeps .assist-thinking wo
   }
 });
 }
+
+// ---- v1.3.0 Talk 1: VT1 voice status states ----
+
+test("V13H VT1: Talk shows Starting voice... until ready, never Listening; hearing you shows Hearing you; error shows in red", async () => {
+  const { doc, host } = makeHost();
+  let capturedOpts = null;
+  const createVoice = (vOpts) => {
+    capturedOpts = vOpts;
+    return {
+      start: async () => {},
+      stop: () => {},
+      mute: () => {},
+      say: () => [],
+      interrupt: () => {},
+    };
+  };
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/voice/status": () => ({
+      status: 200,
+      body: { available: true, stt: true, tts: false, langs: ["en", "zh"] },
+    }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0, createVoice });
+  try {
+    await panel.ready;
+    const talkBtn = host.querySelector(".assist-voice-talk");
+    const muteBtn = host.querySelector(".assist-voice-mute");
+    const statusEl = host.querySelector(".assist-voice-status");
+
+    talkBtn.click();
+    await settle();
+
+    assert.ok(capturedOpts, "createVoice was called with options");
+    assert.equal(talkBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(statusEl.hidden, false);
+    assert.equal(statusEl.dataset.voiceState, "starting");
+    assert.equal(statusEl.textContent, "Starting voice...");
+
+    capturedOpts.onState("hearing you");
+    assert.equal(statusEl.textContent, "Hearing you");
+    assert.equal(statusEl.dataset.voiceState, "hearing you");
+
+    capturedOpts.onState("listening");
+    assert.equal(statusEl.textContent, "Listening");
+    assert.equal(statusEl.dataset.voiceState, "listening");
+
+    capturedOpts.onState("error", "Voice did not start on this machine. Try again.");
+    assert.equal(statusEl.dataset.voiceState, "error");
+    assert.equal(statusEl.textContent, "Voice did not start on this machine. Try again.");
+    assert.equal(statusEl.hidden, false);
+    assert.equal(muteBtn.hidden, true);
+    assert.equal(talkBtn.getAttribute("aria-pressed"), "false");
+  } finally {
+    panel.close();
+  }
+});
+
+test("V13H VT1: typed message finishing while still starting keeps Starting voice...", async () => {
+  const { doc, host } = makeHost();
+  const createVoice = () => ({
+    start: async () => {},
+    stop: () => {},
+    mute: () => {},
+    say: () => [],
+    interrupt: () => {},
+  });
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/voice/status": () => ({
+      status: 200,
+      body: { available: true, stt: true, tts: false, langs: ["en", "zh"] },
+    }),
+    "POST /mission/api/assist": () => ({ status: 200, body: { msg_id: "r1", say: "ok" } }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0, createVoice });
+  try {
+    await panel.ready;
+    const talkBtn = host.querySelector(".assist-voice-talk");
+    const statusEl = host.querySelector(".assist-voice-status");
+
+    talkBtn.click();
+    await settle();
+    assert.equal(statusEl.textContent, "Starting voice...");
+
+    const input = host.querySelector(".assist-input");
+    input.value = "hello";
+    host.querySelector(".assist-form").dispatch("submit");
+    await settle();
+
+    assert.equal(statusEl.textContent, "Starting voice...");
+  } finally {
+    panel.close();
+  }
+});

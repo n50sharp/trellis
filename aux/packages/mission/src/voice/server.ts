@@ -90,6 +90,8 @@ interface Conn {
 const MAX_PENDING_UTTS = 4;
 /** Base64 text of a 30 s utterance is this long; anything longer is too long before it is decoded. */
 const MAX_UTT_B64 = Math.ceil((MAX_UTT_SAMPLES * 2) / 3) * 4 + 4;
+/** Maximum time to wait for the speech engine to start on first hello. */
+const ENGINE_START_MS = 30_000;
 
 export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
   const dir = opts.dir ?? resolveVoiceDir();
@@ -108,6 +110,8 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
 
   const conns = new Set<Conn>();
   let engineP: Promise<VoiceEngine> | null = null;
+  let cancelEngineStart: (() => void) | null = null;
+  let serverClosed = false;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let sttTail: Promise<unknown> = Promise.resolve();
 
@@ -120,7 +124,47 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
 
   const getEngine = (): Promise<VoiceEngine> => {
     if (!engineP) {
-      const p = makeEngine(dir);
+      const raw = makeEngine(dir);
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let settled = false;
+      const p = new Promise<VoiceEngine>((resolve, reject) => {
+        const stopTimer = (): void => {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          if (cancelEngineStart === cancel) cancelEngineStart = null;
+        };
+        const abort = (err: Error): void => {
+          if (settled) return;
+          settled = true;
+          stopTimer();
+          reject(err);
+        };
+        const cancel = (): void => abort(new Error("voice engine start cancelled: server closed"));
+        cancelEngineStart = cancel;
+        timer = setTimeout(() => {
+          abort(new Error(`voice engine start timed out after ${ENGINE_START_MS / 1000} s`));
+        }, ENGINE_START_MS);
+        timer.unref?.();
+        raw.then(
+          (e) => {
+            if (settled) {
+              e.close().catch(() => {});
+              return;
+            }
+            settled = true;
+            stopTimer();
+            resolve(e);
+          },
+          (err) => {
+            if (settled) return;
+            settled = true;
+            stopTimer();
+            reject(err);
+          },
+        );
+      });
       engineP = p;
       p.catch(() => {
         if (engineP === p) engineP = null; // a failed start is tried again on the next hello
@@ -172,6 +216,7 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
         try {
           await getEngine();
         } catch (err) {
+          if (serverClosed) return;
           onError(err);
           const off = (err as { code?: unknown })?.code === "E_VOICE_OFF";
           fail(c, off ? "E_VOICE_OFF" : "E_ENGINE");
@@ -305,8 +350,10 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
     },
 
     async close() {
+      serverClosed = true;
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = null;
+      cancelEngineStart?.();
       for (const c of [...conns]) c.ws.close(1001, "going away");
       conns.clear();
       const p = engineP;

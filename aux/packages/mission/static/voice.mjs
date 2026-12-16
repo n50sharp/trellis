@@ -31,6 +31,7 @@ const ACK_DELAY_MS = 3000;
 const ACK_EN = "Working on it.";
 const ACK_ZH = "正在处理。";
 const VOICED_HANGOVER_MS = 700;
+const READY_TIMEOUT_MS = 20_000;
 const RECOVERY_TIMEOUT_MS = 30_000;
 const SNAPSHOT_MAX_AGE_MS = 5000;
 const ANNOUNCEMENT_MAX_AGE_MS = 2 * 60 * 1000;
@@ -288,6 +289,7 @@ export function createVoice({
   // Working-on-it ack, tool status, and SpeechTiming state
   const internalUtterances = new WeakSet();
   let ackTimer = null;
+  let readyTimer = null;
   let announceTimer = null;
   let recoveryTimer = null;
   let awaitingReply = false;
@@ -498,22 +500,24 @@ export function createVoice({
     return id;
   }
 
-  function clearAckTimer() {
-    if (ackTimer !== null) {
-      try { clearTimer(ackTimer); } catch {}
-      ackTimer = null;
+  function clearOneTimer(id) {
+    if (id !== null) {
+      try { clearTimer(id); } catch {}
     }
+    return null;
+  }
+
+  function clearAckTimer() {
+    ackTimer = clearOneTimer(ackTimer);
+  }
+
+  function clearReadyTimer() {
+    readyTimer = clearOneTimer(readyTimer);
   }
 
   function clearTimingTimers() {
-    if (announceTimer !== null) {
-      try { clearTimer(announceTimer); } catch {}
-      announceTimer = null;
-    }
-    if (recoveryTimer !== null) {
-      try { clearTimer(recoveryTimer); } catch {}
-      recoveryTimer = null;
-    }
+    announceTimer = clearOneTimer(announceTimer);
+    recoveryTimer = clearOneTimer(recoveryTimer);
   }
 
   function isOwnerSpeaking(t = now()) {
@@ -548,9 +552,7 @@ export function createVoice({
 
   function scheduleAnnouncementCheck(delayMs) {
     if (stopped) return;
-    if (announceTimer !== null) {
-      try { clearTimer(announceTimer); } catch {}
-    }
+    announceTimer = clearOneTimer(announceTimer);
     announceTimer = scheduleTimer(() => {
       announceTimer = null;
       maybeSpeakAnnouncement();
@@ -559,9 +561,7 @@ export function createVoice({
 
   function scheduleRecovery(delayMs) {
     if (stopped) return;
-    if (recoveryTimer !== null) {
-      try { clearTimer(recoveryTimer); } catch {}
-    }
+    recoveryTimer = clearOneTimer(recoveryTimer);
     recoveryTimer = scheduleTimer(() => {
       recoveryTimer = null;
       maybeSpeakAnnouncement();
@@ -690,6 +690,7 @@ export function createVoice({
   function teardown(nextState = "off", reason) {
     stopped = true;
     clearAckTimer();
+    clearReadyTimer();
     clearTimingTimers();
     awaitingReply = false;
     toolRunning = false;
@@ -766,6 +767,7 @@ export function createVoice({
 
     switch (msg.t) {
       case "ready": {
+        clearReadyTimer();
         setState(muted ? "muted" : "listening");
         if (vad && !muted && typeof vad.start === "function") {
           try {
@@ -819,13 +821,15 @@ export function createVoice({
         break;
       }
       case "error": {
+        clearReadyTimer();
         utteranceBeingSent = false;
         const reason = plainReason({ message: msg.message || msg.code }, "Voice error");
-        setState("error", reason);
+        if (state === "starting") teardown("error", reason);
+        else setState("error", reason);
         try {
           onError?.(msg);
         } catch {}
-        maybeSpeakAnnouncement();
+        if (!stopped) maybeSpeakAnnouncement();
         break;
       }
     }
@@ -834,6 +838,7 @@ export function createVoice({
   async function start() {
     if (state !== "off" && state !== "error") return;
     stopped = false;
+    setState("starting");
     droppedIds.clear();
     queuedSayIds.clear();
     sayTexts.clear();
@@ -938,6 +943,12 @@ export function createVoice({
       ws = new WebSocketCtor(wsUrl, "trellis-voice.v1");
       ws.addEventListener("open", () => {
         if (stopped) return;
+        clearReadyTimer();
+        readyTimer = scheduleTimer(() => {
+          readyTimer = null;
+          if (stopped) return;
+          teardown("error", "Voice did not start on this machine. Try again.");
+        }, READY_TIMEOUT_MS);
         sendJson({ t: "hello", lang });
       });
       ws.addEventListener("message", handleMessage);
@@ -974,7 +985,7 @@ export function createVoice({
         else if (!muted && typeof vad.start === "function") vad.start();
       } catch {}
     }
-    if (state !== "off" && state !== "error") {
+    if (state !== "off" && state !== "error" && state !== "starting") {
       setState(muted ? "muted" : "listening");
     }
   }
