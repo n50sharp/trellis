@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { minion } from "@trellis/fleet";
 import { createMissionRunner } from "./run.ts";
 import type { StepPort } from "./steps.ts";
+import { runApprovals } from "../trust/run_approvals.ts";
+import { isOwnerQuestion } from "../findings/consume.ts";
 import type { MissionAgentPort, MissionTurnOutcome, MissionTurnRequest, TurnIO } from "./types.ts";
 
 const origin = "http://127.0.0.1:42003";
@@ -55,7 +57,7 @@ const DONE = {
   gates: [{ id: "G1", met: "yes", evidence: "I saw it" }],
 };
 
-function rig(o: { agent: Agent; look?: (n: number) => Promise<string[]> | string[]; port?: Partial<StepPort>; allowOrigin?: (origin: string) => boolean }) {
+function rig(o: { agent: Agent; look?: (n: number) => Promise<string[]> | string[]; port?: Partial<StepPort>; allowOrigin?: (origin: string) => boolean; pauseWaitMs?: number }) {
   const sent: Sent[] = [];
   const turns: MissionTurnRequest[] = [];
   const plain: string[] = [];
@@ -71,7 +73,7 @@ function rig(o: { agent: Agent; look?: (n: number) => Promise<string[]> | string
     storeBlob: async () => "sha256:x",
     sender,
     steps: { look: async () => (o.look ?? (() => ROUTE))(++looks), ...(o.port ?? {}) },
-    pauseWaitMs: 30,
+    pauseWaitMs: o.pauseWaitMs ?? 30,
   });
   const runner = new minion.TaskRunner({
     sender: mr.sender(sender),
@@ -427,4 +429,293 @@ test("a plain task, and a task whose card validateCard refuses, run as one turn 
     assert.equal(r.result()?.["outcome"], "done");
     assert.equal(r.result()?.["report"], undefined);
   }
+});
+
+// The owner's part in a card (design 2.4, 2.7, 8.1; card t_6a1e40a5): Apprentice asks once per card, a question of the agent waits for
+// the owner's words, a gate still unmet asks Retry / Accept / Stop. Supervisor never asks.
+
+type OwnerMode = "advisor" | "operator" | "supervisor";
+type Ask = { kind: string; card_id?: string; question?: string; choices?: string[] };
+type Rig = ReturnType<typeof rig>;
+const nap = (ms: number): Promise<void> => new Promise((res) => void setTimeout(res, ms));
+
+async function until(what: string, ok: () => boolean): Promise<void> {
+  for (let i = 0; i < 300; i++) {
+    if (ok()) return;
+    await nap(10);
+  }
+  assert.fail(`never happened: ${what}`);
+}
+
+const asksOf = (r: Rig, kind: string): Array<{ text: string; ask: Ask }> =>
+  r.sent.filter((e) => e.kind === "task.progress" && (e.payload["ask"] as Ask | undefined)?.kind === kind).map((e) => ({ text: String(e.payload["text"]), ask: e.payload["ask"] as Ask }));
+/** The card's own agent turns: a talk turn about the owner's words is not one. */
+const cardTurns = (r: Rig) => r.turns.filter((t) => !t.text.includes("The owner is talking to you"));
+
+/** Assigns the card in this mode. Operator has openRun's once-per-run start ask, approved here; Apprentice and Supervisor have none. */
+async function start(mode: OwnerMode, o: { agent?: Agent; look?: (n: number) => string[]; wait?: number } = {}) {
+  runApprovals.cancelTask("t1");
+  const r = rig({ agent: o.agent ?? (async () => said(DONE)), ...(o.look ? { look: o.look } : {}), pauseWaitMs: o.wait ?? 5000 });
+  const assigned = r.assignBody({ card: cardOf(), mode });
+  if (mode === "operator") {
+    const starts = () => runApprovals.pending("mis-1").filter((a) => a.task_id === "t1" && a.kind === "start");
+    await until("the start ask", () => starts().length > 0);
+    for (const a of starts()) runApprovals.decide(a.id, "approve", "owner");
+  }
+  const say = async (text: string): Promise<void> => {
+    await nap(30); // askPaused waits from just after its line is sent
+    await r.mr.steer({ task_id: "t1", text, by: "owner" });
+  };
+  const asked = async (kind: string) => {
+    await until(`the ${kind} ask`, () => asksOf(r, kind).length > 0);
+    return asksOf(r, kind)[0]!;
+  };
+  const end = async (): Promise<void> => {
+    await assigned;
+    await until("the task's end", () => !!(r.result() || r.blocked()));
+    await r.runner.idle();
+  };
+  return { r, say, asked, end };
+}
+
+test("Apprentice asks before the card's turn: Approve / Change / Skip / Stop, in the card's own words, and nothing runs until the answer", async () => {
+  const t = await start("advisor");
+  const q = await t.asked("card");
+  assert.deepEqual(q.ask.choices, ["Approve", "Change", "Skip", "Stop"]);
+  assert.ok(q.text.startsWith("Waiting for the owner's approval on effibit01 (Apprentice mode) before card 1 of 2: Route Marina Bay Sands to Sentosa in OSIRIS"), q.text);
+  assert.ok(isOwnerQuestion(q.text), "the main machine reads it as a question that waits");
+  await nap(100);
+  assert.equal(t.r.turns.length, 0);
+  await t.say("Approve");
+  await t.end();
+  assert.equal(cardTurns(t.r).length, 1);
+  assert.equal(t.r.result()?.["outcome"], "review");
+  assert.equal(asksOf(t.r, "card").length, 1, "ONE ask");
+});
+
+test("Apprentice card ask: Change adds the owner's words to the card and runs it without a second ask", async () => {
+  const t = await start("advisor");
+  await t.asked("card");
+  await t.say("change to take the coastal road");
+  await t.end();
+  assert.equal(cardTurns(t.r).length, 1);
+  assert.match(cardTurns(t.r)[0]!.text, /take the coastal road/);
+  assert.equal(asksOf(t.r, "card").length, 1);
+  assert.equal(t.r.result()?.["outcome"], "review");
+});
+
+test("Apprentice card ask: Skip runs nothing and ends the card stopped, skipped by the owner, in review", async () => {
+  const t = await start("advisor");
+  await t.asked("card");
+  await t.say("Skip");
+  await t.end();
+  assert.equal(t.r.turns.length, 0);
+  assert.equal(t.r.result()?.["outcome"], "review");
+  assert.equal(reportOf(t.r.result()).status, "stopped");
+  assert.equal(reportOf(t.r.result()).summary, "skipped by the owner");
+  assert.equal(t.r.blocked(), undefined);
+});
+
+test("Apprentice card ask: Stop runs nothing and ends owner_stopped", async () => {
+  const t = await start("advisor");
+  await t.asked("card");
+  await t.say("Stop");
+  await t.end();
+  assert.equal(t.r.turns.length, 0);
+  assert.equal(t.r.result(), undefined);
+  assert.equal(t.r.blocked()?.["block_reason"], "owner_stopped");
+});
+
+test("Apprentice card ask: words that are no answer leave it waiting, and Approve still runs it", async () => {
+  const t = await start("advisor");
+  await t.asked("card");
+  await t.say("what will this card cost me in time?");
+  await nap(200);
+  assert.equal(cardTurns(t.r).length, 0, "the card has not started");
+  assert.equal(t.r.result() ?? t.r.blocked(), undefined);
+  await t.say("Approve");
+  await t.end();
+  assert.equal(cardTurns(t.r).length, 1);
+  assert.equal(t.r.result()?.["outcome"], "review");
+});
+
+test("Apprentice card ask: nobody answers, so the card does not start", async () => {
+  const t = await start("advisor", { wait: 150 });
+  await t.asked("card");
+  await t.end();
+  assert.equal(t.r.turns.length, 0);
+  assert.equal(t.r.blocked()?.["block_reason"], "owner_denied");
+  assert.match(String(t.r.blocked()?.["detail"]), /did not start/);
+});
+
+test("Operator and Supervisor get no card ask: the card just runs", async () => {
+  for (const mode of ["operator", "supervisor"] as const) {
+    const t = await start(mode);
+    await t.end();
+    assert.equal(asksOf(t.r, "card").length, 0, mode);
+    assert.equal(cardTurns(t.r).length, 1, mode);
+    assert.equal(t.r.result()?.["outcome"], "review", mode);
+  }
+});
+
+test(
+  "Apprentice asks once before a card: no Approve / Deny start ask in front of the card's own ask",
+  async () => {
+    runApprovals.cancelTask("t1");
+    const r = rig({ agent: async () => said(DONE), pauseWaitMs: 5000 });
+    const assigned = r.assignBody({ card: cardOf(), mode: "advisor" });
+    const starts = () => runApprovals.pending("mis-1").filter((a) => a.task_id === "t1" && a.kind === "start");
+    try {
+      await until("the card ask or a start ask", () => asksOf(r, "card").length > 0 || starts().length > 0);
+      assert.deepEqual(starts(), [], "no start ask in front of the card's own ask");
+      assert.equal(asksOf(r, "card").length, 1);
+    } finally {
+      await nap(30); // askPaused waits from just after its line is sent
+      await r.mr.steer({ task_id: "t1", text: "Stop", by: "owner" });
+      runApprovals.cancelTask("t1");
+      await assigned;
+      await r.runner.idle();
+    }
+  },
+);
+
+const ASKS = { card_id: "mis-1/c1", status: "needs_info", question: { ask: "Which Sentosa?", choices: ["Sentosa Island", "Sentosa Cove"] } };
+const asksFirst: Agent = async (req, _io, _n) => (req.text.includes("Which Sentosa?") || req.text.includes("The owner is talking to you") ? said(DONE) : said(ASKS));
+
+for (const mode of ["advisor", "operator"] as const) {
+  const begin = async (o: { wait?: number } = {}) => {
+    const t = await start(mode, { agent: asksFirst, ...o });
+    if (mode === "advisor") {
+      await t.asked("card");
+      await t.say("Approve");
+    }
+    return { ...t, q: await t.asked("needs_info") };
+  };
+
+  test(`needs_info (${mode}): the question waits for the owner, the answer goes into the same session and the card finishes`, async () => {
+    const t = await begin();
+    assert.equal(t.q.ask.card_id, "mis-1/c1");
+    assert.equal(t.q.ask.question, "Which Sentosa?");
+    assert.deepEqual(t.q.ask.choices, ["Sentosa Island", "Sentosa Cove"]);
+    assert.match(t.q.text, /Which Sentosa\?/);
+    assert.ok(isOwnerQuestion(t.q.text));
+    assert.equal(t.r.result() ?? t.r.blocked(), undefined, "it waits");
+    await t.say("Sentosa Island");
+    await t.end();
+    const turns = cardTurns(t.r);
+    assert.equal(turns.length, 2);
+    assert.equal(turns[1]!.session_id, turns[0]!.session_id);
+    assert.match(turns[1]!.text, /Sentosa Island/);
+    assert.match(turns[1]!.text, /Which Sentosa\?/);
+    assert.equal(t.r.result()?.["outcome"], "review");
+    assert.deepEqual(mets(t.r.result()), ["G1:yes", "G2:yes", "G3:yes"], "the gates are checked at the next report");
+  });
+
+  test(`needs_info (${mode}): a sentence that happens to hold the word stop is the answer, not a Stop`, async () => {
+    const t = await begin();
+    await t.say("the one next to the big bus stop");
+    await t.end();
+    assert.equal(cardTurns(t.r).length, 2);
+    assert.match(cardTurns(t.r)[1]!.text, /the one next to the big bus stop/);
+    assert.equal(t.r.result()?.["outcome"], "review");
+  });
+
+  test(`needs_info (${mode}): Skip ends the card stopped, skipped by the owner`, async () => {
+    const t = await begin();
+    await t.say("Skip");
+    await t.end();
+    assert.equal(cardTurns(t.r).length, 1);
+    assert.equal(t.r.result()?.["outcome"], "review");
+    assert.equal(reportOf(t.r.result()).status, "stopped");
+    assert.equal(reportOf(t.r.result()).summary, "skipped by the owner");
+  });
+
+  test(`needs_info (${mode}): Stop ends owner_stopped`, async () => {
+    const t = await begin();
+    await t.say("Stop");
+    await t.end();
+    assert.equal(cardTurns(t.r).length, 1);
+    assert.equal(t.r.blocked()?.["block_reason"], "owner_stopped");
+  });
+
+  test(`needs_info (${mode}): nobody answers, so the task blocks needs_info with the question`, async () => {
+    // Apprentice also waits this long for its card ask, which begin() answers at once
+    const t = await begin({ wait: 400 });
+    await t.end();
+    assert.equal(cardTurns(t.r).length, 1);
+    assert.equal(t.r.blocked()?.["block_reason"], "needs_info");
+    assert.match(String(t.r.blocked()?.["detail"]), /Which Sentosa\?/);
+  });
+}
+
+test("needs_info (supervisor): nobody is asked, the task blocks needs_info with the question at once", async () => {
+  const t = await start("supervisor", { agent: asksFirst });
+  await t.end();
+  assert.equal(cardTurns(t.r).length, 1);
+  assert.equal(t.r.blocked()?.["block_reason"], "needs_info");
+  assert.match(String(t.r.blocked()?.["detail"]), /Which Sentosa\?/);
+  assert.equal(asksOf(t.r, "needs_info").length, 0);
+});
+
+for (const mode of ["advisor", "operator"] as const) {
+  const begin = async (o: { wait?: number } = {}) => {
+    const t = await start(mode, { look: (n) => (n <= 2 ? NO_ROUTE : ROUTE), ...o });
+    if (mode === "advisor") {
+      await t.asked("card");
+      await t.say("Approve");
+    }
+    return { ...t, q: await t.asked("gate") };
+  };
+
+  test(`gate unmet after the rework (${mode}): the owner is asked Retry / Accept / Stop; Retry gives the card one more turn`, async () => {
+    const t = await begin();
+    assert.deepEqual(t.q.ask.choices, ["Retry", "Accept", "Stop"]);
+    assert.match(t.q.text, /G1/);
+    assert.ok(isOwnerQuestion(t.q.text));
+    assert.equal(cardTurns(t.r).length, 2);
+    assert.equal(t.r.result() ?? t.r.blocked(), undefined, "it waits");
+    await t.say("Retry");
+    await t.end();
+    assert.equal(cardTurns(t.r).length, 3);
+    assert.equal(t.r.result()?.["outcome"], "review");
+    assert.equal(mets(t.r.result())[0], "G1:yes");
+  });
+
+  test(`gate unmet after the rework (${mode}): Accept takes the card as it is, the runner's verdict kept`, async () => {
+    const t = await begin();
+    await t.say("Accept");
+    await t.end();
+    assert.equal(cardTurns(t.r).length, 2);
+    assert.equal(t.r.result()?.["outcome"], "review");
+    const rep = reportOf(t.r.result()) as ReturnType<typeof reportOf> & { reason: string };
+    assert.equal(rep.status, "done");
+    assert.equal(rep.reason, "accepted by the owner");
+    const g1 = rep.gates.find((g) => g.id === "G1");
+    assert.equal(g1?.met, "no");
+    assert.equal(g1?.by, "runner");
+  });
+
+  test(`gate unmet after the rework (${mode}): Stop ends owner_stopped`, async () => {
+    const t = await begin();
+    await t.say("Stop");
+    await t.end();
+    assert.equal(cardTurns(t.r).length, 2);
+    assert.equal(t.r.blocked()?.["block_reason"], "owner_stopped");
+  });
+
+  test(`gate unmet after the rework (${mode}): nobody answers, so the task blocks gate_unmet`, async () => {
+    const t = await begin({ wait: 400 });
+    await t.end();
+    assert.equal(cardTurns(t.r).length, 2);
+    assert.equal(t.r.result(), undefined);
+    assert.equal(t.r.blocked()?.["block_reason"], "gate_unmet");
+  });
+}
+
+test("gate unmet after the rework (supervisor): gate_unmet, and nobody is asked", async () => {
+  const t = await start("supervisor", { look: () => NO_ROUTE });
+  await t.end();
+  assert.equal(cardTurns(t.r).length, 2);
+  assert.equal(t.r.blocked()?.["block_reason"], "gate_unmet");
+  assert.equal(asksOf(t.r, "gate").length, 0);
 });

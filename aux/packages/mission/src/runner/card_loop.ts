@@ -1,27 +1,31 @@
 // A mission card on the working machine (docs/v1.3.0/mission-cards-design.md 2.4, 2.5 point 1, 2.6 and 8.3 "Results ride the review
 // lane"; item MC2 slice S2). The card is ONE agent turn in the mission's session. At the agent's report the runner checks the gates
 // itself (one page look for all of them; the agent's claim never decides a gate), gives ONE rework turn when a done claim is not shown or
-// the report cannot be read, and ends the task: a result in review (done or failed), or blocked (gate_unmet, needs_info, today's reasons).
+// the report cannot be read, and ends the task: a result in review (done, failed, or stopped when the owner skipped the card), or blocked
+// (gate_unmet, needs_info, today's reasons). The owner's asks (2.4, 2.7, 8.1; slice S2b): Apprentice before the card, Apprentice and
+// Operator on needs_info and on a gate still unmet after the rework; Supervisor is never asked.
 // run.ts calls cardFor / runCard / cardResultFields; the steps path (step_loop.ts) does not come through here.
 import type { minion } from "@trellis/fleet";
 import { renderCard, CARD_REPORT_FENCE } from "../card/render.ts";
 import { parseCardReport } from "../card/report.ts";
-import type { CardGate, CardReport, CardReportGate, GateMet, MissionCard } from "../card/types.ts";
+import type { CardGate, CardQuestion, CardReport, CardReportGate, GateMet, MissionCard } from "../card/types.ts";
 import { validateCard } from "../card/validate.ts";
+import { approvalWordOf } from "../assist/mission_words.ts";
 import { learnedShown } from "../learn/plan_journal_words.ts";
 import { originOf, type AppRecord } from "../plan/parse.ts";
+import { askBeforeEachStep, askWhenUnconfirmed } from "../trust/policy.ts";
 import { asRecord } from "../util/coerce.ts";
 import { actionLine, clip, plainText } from "./progress.ts";
-import { BLOCK_AGENT_CRASH, BLOCK_CAPABILITY_GAP, BLOCK_ORIGIN_NOT_ALLOWED, BLOCK_OWNER_STOPPED, nodeName, nowOf, reporterOf, turnOf, type RunnerState } from "./run_lifecycle.ts";
+import { askPaused, BLOCK_AGENT_CRASH, BLOCK_CAPABILITY_GAP, BLOCK_ORIGIN_NOT_ALLOWED, BLOCK_OWNER_DENIED, BLOCK_OWNER_STOPPED, modeOf, nodeName, nowOf, reporterOf, turnOf, type RunnerState } from "./run_lifecycle.ts";
 import { CHECK_CAP_MS, LATE, evidencePage, withinCap } from "./step_check.ts";
-import { confirmDoneWhen, learnedShowsOf, type StepSpec } from "./steps.ts";
+import { confirmDoneWhen, learnedShowsOf, replyOf, type StepSpec } from "./steps.ts";
 import { STEP_IDLE, watchedTurn } from "./step_loop.ts";
 import { appRuleLines, paneLine, turnTextFor, type Body, type Run } from "./turn_text.ts";
 import type { AgentStep, MissionTurnOutcome, Steer, TurnIO } from "./types.ts";
 
 /** A required gate of a done card is still not met after the rework turn. */
 export const BLOCK_GATE_UNMET = "gate_unmet";
-/** The agent cannot go on without an answer (mc4 turns this into the owner's question). */
+/** The agent asked a question and nobody answered it (Supervisor: nobody is asked). */
 export const BLOCK_NEEDS_INFO = "needs_info";
 
 /** The longest end line and blocked detail (the overlord keeps 500 characters of a detail, the minion page 600 of a line). */
@@ -37,7 +41,7 @@ export function cardResultFields(run: Run): { outcome: "review"; report: CardRep
 }
 
 /** The task's card when this run is a card run: body.card, accepted by validateCard for this task's apps and mission. */
-export function cardFor(run: Run, body: Body): MissionCard | undefined {
+export function cardFor(run: Pick<Run, "app" | "mission_id" | "cleanup" | "watch">, body: Body): MissionCard | undefined {
   if (body["card"] === undefined || run.cleanup || run.watch) return undefined;
   const listed = Array.isArray(body["apps"]) ? body["apps"].filter((a): a is AppRecord => typeof asRecord(a)?.["app_id"] === "string") : [];
   const checked = validateCard(body["card"], { apps: [run.app, ...listed] });
@@ -200,7 +204,8 @@ function unmet(card: MissionCard, gates: CardReportGate[]): CardReportGate[] {
 type Judged =
   | { to: "result"; report: CardReport; gates: CardReportGate[] }
   | { to: "blocked"; out: MissionTurnOutcome }
-  | { to: "rework"; unreadable?: string; gates: CardReportGate[] };
+  | { to: "needs_info"; question: CardQuestion }
+  | { to: "rework"; unreadable?: string; report?: CardReport; gates: CardReportGate[] };
 
 async function judge(s: RunnerState, run: Run, body: Body, card: MissionCard, out: MissionTurnOutcome): Promise<Judged> {
   const rework = async (unreadable: string): Promise<Judged> => ({ to: "rework", unreadable, gates: await checkGates(s, run, body, card, undefined) });
@@ -212,16 +217,14 @@ async function judge(s: RunnerState, run: Run, body: Body, card: MissionCard, ou
   switch (report.status) {
     case "stopped":
       return rework("it says the card was stopped, and nobody stopped it");
-    case "needs_info": {
-      const q = report.question!;
-      return { to: "blocked", out: { stop_reason: BLOCK_NEEDS_INFO, detail: clip(`${q.ask}${q.choices?.length ? ` (${q.choices.join(" / ")})` : ""}`, LINE_MAX) } };
-    }
+    case "needs_info":
+      return { to: "needs_info", question: report.question! };
     case "blocked":
       return { to: "blocked", out: { stop_reason: BLOCK_CAPABILITY_GAP, capability_gap: report.reason || report.summary || "the agent says it cannot go on and gave no reason" } };
     case "failed":
     case "done": {
       const gates = await checkGates(s, run, body, card, report);
-      return report.status === "done" && unmet(card, gates).length > 0 ? { to: "rework", gates } : { to: "result", report, gates };
+      return report.status === "done" && unmet(card, gates).length > 0 ? { to: "rework", report, gates } : { to: "result", report, gates };
     }
   }
 }
@@ -239,22 +242,129 @@ function reworkText(card: MissionCard, j: Extract<Judged, { to: "rework" }>): st
   return lines.join("\n");
 }
 
+const questionWords = (q: CardQuestion): string => `${q.ask}${q.choices?.length ? ` (${q.choices.join(" / ")})` : ""}`;
+
+/** What the agent is told once the owner answered its question (no words: the owner said Retry). */
+function answerText(card: MissionCard, q: CardQuestion, words: string | undefined): string {
+  return [
+    `Card ${card.card_no} of ${card.cards} (${card.card_id}). You asked the owner: ${questionWords(q)}`,
+    words ? `The owner answered: ${words}` : "The owner gave no answer and says go on: take the most likely reading and say which one in your report.",
+    "Carry on with the card from where you are. Do not repeat anything you already did that saves, sends, deletes, buys or uploads.",
+    `End your reply with the ${CARD_REPORT_FENCE} block again.`,
+  ].join("\n");
+}
+
+/** What the owner's answer to a card's question comes to: run or carry on, their words, take it as it is, leave the card out, end, or nobody answered. */
+type Answer = { to: "go" } | { to: "words"; text: string } | { to: "accept" } | { to: "skip" } | { to: "stop" } | { to: "none" };
+
+/** One question of a card: the chat line, what rides on its payload as `ask`, and which free words answer it (none: they are talk). */
+interface Question {
+  text: string;
+  ask: { kind: "card" | "needs_info" | "gate"; choices: string[]; question?: string };
+  read(words: string): Answer | undefined;
+}
+
+// The closing sentence keeps the shape of a paused step's answers (steps.ts OWNER_ANSWERS): findings/consume.ts isOwnerQuestion shows the mission blocked from it.
+const answersLine = (retry: string, skip: string): string => `Reply Retry (${retry}), Skip (${skip}) or Stop (end the mission).`;
+const stoppedAt = (card: MissionCard): string => `I stopped at card ${card.card_no} of ${card.cards}: "${clip(card.title, 100)}".`;
+
+const CHANGE_RE = /^\s*(?:please\s+)?change(?:\s+(?:it|this card|this|the card))?(?:\s+to\b|\s*:)\s*(\S[\s\S]*)$/i;
+const ACCEPT_RE = /^\W*(?:please\s+)?accept(?:\s+(?:it|this|the card))?(?:\s+as\s+it\s+is)?\W*$/i;
+/** A message that IS Retry, Skip or Stop. replyOf hears those words anywhere in a sentence ("the one next to the bus stop"). */
+const COMMAND_RE = /^\W*(?:please\s+)?(?:retry|try(?:\s+(?:it|this))?\s+again|skip(?:\s+(?:it|this|this card|the card))?|(?:stop|cancel|abort|end)(?:\s+(?:it|this|the mission|this card|the card))?)(?:\s+(?:please|now))*\W*$/i;
+
+function cardQuestion(s: RunnerState, run: Run, card: MissionCard): Question {
+  return {
+    text: `Waiting for the owner's approval on ${nodeName(s, run.task)} (Apprentice mode) before card ${card.card_no} of ${card.cards}: ${clip(card.title, 120)}. ${clip(card.objective, 160)} Say Approve to run it, or "change to <your words>" to change it. ${answersLine("run this card", "leave this card out")}`,
+    ask: { kind: "card", choices: ["Approve", "Change", "Skip", "Stop"] },
+    read: (words) => {
+      const said = approvalWordOf(words);
+      if (said) return { to: said === "approve" ? "go" : "stop" };
+      const change = CHANGE_RE.exec(words);
+      return change ? { to: "words", text: change[1]!.trim() } : undefined;
+    },
+  };
+}
+
+function infoQuestion(card: MissionCard, q: CardQuestion): Question {
+  return {
+    text: `${stoppedAt(card)} ${clip(questionWords(q), 220)} Nothing else is running. Answer in your own words. ${answersLine("go on without an answer", "leave this card out")}`,
+    ask: { kind: "needs_info", question: q.ask, choices: q.choices ?? [] },
+    read: (words) => (words.trim() ? { to: "words", text: words.trim() } : undefined),
+  };
+}
+
+function gateQuestion(card: MissionCard, gates: CardReportGate[]): Question {
+  return {
+    text: `${stoppedAt(card)} I tried twice but cannot confirm that it is done: ${clip(gateWords(card, gates, true), 260)}. Nothing else is running. Say Accept to take it as it is. ${answersLine("try this card once more", "take it as it is")}`,
+    ask: { kind: "gate", choices: ["Retry", "Accept", "Stop"] },
+    read: (words) => (ACCEPT_RE.test(words) || approvalWordOf(words) === "approve" ? { to: "accept" } : undefined),
+  };
+}
+
+/**
+ * Asks the owner and waits (run_lifecycle.ts askPaused). askPaused is answered only by the step words (Retry / Skip / Stop); every other
+ * message goes to the mission session as a talk turn, so while the question waits this takes the words that answer it from there.
+ */
+async function askCard(s: RunnerState, run: Run, card: MissionCard, q: Question): Promise<Answer> {
+  const session = s.missions.of(run.mission_id);
+  for (;;) {
+    if (run.stopAsked) return { to: "stop" };
+    const before = run.heard?.length ?? 0;
+    const talk = session.talk;
+    let taken: Answer | undefined;
+    session.talk = (words, by) => {
+      const got = taken || !run.asking ? undefined : q.read(words);
+      if (!got) return talk(words, by);
+      taken = got;
+      run.asking?.answer("retry"); // ends the wait; `taken` is the answer
+      return Promise.resolve("");
+    };
+    let reply;
+    try {
+      reply = await askPaused(s, run, card.card_no, q.text, { ask: { ...q.ask, card_id: card.card_id } });
+    } finally {
+      session.talk = talk;
+    }
+    if (run.stopAsked) return { to: "stop" };
+    if (taken) return taken;
+    if (reply === "timeout") return { to: "none" };
+    // a sentence that only contains Stop, Skip or Retry is not that answer: it is read as words, or the question is asked again
+    const sentence = run.heard?.slice(before).findLast((h) => replyOf(h.text) === reply)?.text;
+    if (sentence !== undefined && !COMMAND_RE.test(sentence)) {
+      const got = q.read(sentence);
+      if (got) return got;
+      continue;
+    }
+    switch (reply) {
+      case "stop": return { to: "stop" };
+      case "retry": return { to: "go" };
+      case "skip": return { to: q.ask.kind === "gate" ? "accept" : "skip" };
+      case "worked": if (q.ask.kind === "gate") return { to: "accept" };
+    }
+  }
+}
+
 /** The learning's view of the card: one job, named by the card's title. */
 function learnSpec(card: MissionCard): StepSpec {
   return { n: card.card_no, instruction: card.title, goal: card.objective, done_when: card.gates.map((g) => g.says).join("; "), kind: "once" };
 }
 
-/** Runs the card: its one turn, the check, at most one rework turn. The outcome is what run.ts ends the task with. */
-export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest, body: Body, card: MissionCard): Promise<MissionTurnOutcome> {
+/** Runs the card: the owner's ask where the mode has one, its turn, the check, one rework turn, and a turn per answer of the owner. The outcome is what run.ts ends the task with. */
+export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest, body: Body, planned: MissionCard): Promise<MissionTurnOutcome> {
+  let card = planned; // the owner's Change before the card starts adds to it
   // the pane origin policy: the task's own app was checked when its pane opened; a card may list more
   for (const app of card.apps) {
     const origin = app.source === "web" && app.origin ? originOf(app.origin) : null;
     if (origin && !s.o.allowOrigin(origin)) return { stop_reason: BLOCK_ORIGIN_NOT_ALLOWED, detail: `This machine may not open ${origin}.` };
   }
+  const mode = () => modeOf(run.mission_id, body) ?? card.mode; // read at each ask: a mode change applies from the next one
   const report = reporterOf(s, run);
   const session = s.missions.of(run.mission_id);
   const head = `Card ${card.card_no}`;
-  const t0 = nowOf(s);
+  // t0: since when the card's time limit counts (the owner's answer starts it again); `before`: the work done up to the last question
+  let t0 = nowOf(s);
+  let before = 0;
   const stats = { model_requests: 0, tool_calls: 0 };
   const io: TurnIO = {
     step: async (st: AgentStep): Promise<Steer[]> => {
@@ -267,9 +377,16 @@ export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest,
   };
   // watchedTurn takes its idle cut from the runner's options; a card brings its own
   const watched: RunnerState = { ...s, o: { ...s.o, stepIdleMs: card.limits.idle_s * 1000 } };
-  const secs = (): number => Math.max(0, Math.round((nowOf(s) - t0) / 1000));
+  const used = (): number => Math.max(0, (nowOf(s) - t0) / 1000);
+  const secs = (): number => Math.round(before + used());
+  const ask = async (q: Question): Promise<Answer> => {
+    before += used();
+    const answer = await askCard(s, run, card, q);
+    t0 = nowOf(s); // waiting for the owner is not the card's work
+    return answer;
+  };
   const turn = async (text: (preface: string[]) => string): Promise<MissionTurnOutcome> => {
-    const wall_s = Math.max(1, Math.ceil(card.limits.wall_s - secs()));
+    const wall_s = Math.max(1, Math.ceil(card.limits.wall_s - used()));
     stats.model_requests++; // the turn's answer; each tool call before it cost one more
     try {
       return await session.step(async () => {
@@ -281,14 +398,31 @@ export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest,
       return { stop_reason: BLOCK_AGENT_CRASH, detail: err instanceof Error ? err.message : String(err) };
     }
   };
+  const stopped = (): MissionTurnOutcome => ({ stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at card ${card.card_no} of ${card.cards}: ${card.title}`, LINE_MAX) });
+  /** A result for review: the report is kept for task.result, `text` is the card's one end line. */
+  const finish = async (result: Omit<CardReport, "card_id" | "stats">, text: string): Promise<MissionTurnOutcome> => {
+    const line = clip(text, LINE_MAX);
+    reports.set(run, { ...result, card_id: card.card_id, stats: { ...stats, secs: secs() } });
+    await report(line);
+    session.recordResult(line);
+    return { stop_reason: "end", text: line };
+  };
+  const skipped = (): Promise<MissionTurnOutcome> => finish({ status: "stopped", summary: "skipped by the owner", result: {}, gates: [] }, `${head} skipped by the owner.`);
   /** The end a turn brings by itself, before any report is read: the owner's Stop, a gap, a cap, a crash. */
   const cutShort = (out: MissionTurnOutcome): MissionTurnOutcome | undefined => {
-    if (run.stopAsked) return { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner at card ${card.card_no} of ${card.cards}: ${card.title}`, LINE_MAX) };
+    if (run.stopAsked) return stopped();
     return out.capability_gap || (out.stop_reason !== "end" && out.stop_reason !== STEP_IDLE) ? out : undefined;
   };
 
   run.typedNow = [];
   await report(clip(`Card ${card.card_no} of ${card.cards} on ${nodeName(s, run.task)}: ${card.title}`));
+  if (askBeforeEachStep(mode())) {
+    const answer = await ask(cardQuestion(s, run, card));
+    if (answer.to === "stop") return stopped();
+    if (answer.to === "skip") return skipped();
+    if (answer.to === "none") return { stop_reason: BLOCK_OWNER_DENIED, detail: clip(`Nobody approved card ${card.card_no} of ${card.cards}, so it did not start: ${card.title}`, LINE_MAX) };
+    if (answer.to === "words") card = { ...card, information: { ...card.information, owner_notes: [...card.information.owner_notes, answer.text] } };
+  }
   const port = s.o.steps;
   let token: string | undefined;
   try {
@@ -309,14 +443,38 @@ export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest,
       s.onError(err);
     }
   }
-  if (judged?.to === "rework" && secs() < card.limits.wall_s) {
-    const told = reworkText(card, judged);
+  let reworked = false;
+  while (!end && judged) {
+    let told: string;
+    if (judged.to === "needs_info") {
+      if (!askWhenUnconfirmed(mode())) break;
+      const answer = await ask(infoQuestion(card, judged.question));
+      if (answer.to === "stop") return stopped();
+      if (answer.to === "skip") return skipped();
+      if (answer.to === "none") break;
+      told = answerText(card, judged.question, answer.to === "words" ? answer.text : undefined);
+    } else if (judged.to === "rework") {
+      if (!reworked) {
+        if (used() >= card.limits.wall_s) break;
+        reworked = true;
+      } else {
+        if (!askWhenUnconfirmed(mode())) break;
+        const answer = await ask(gateQuestion(card, judged.gates));
+        if (answer.to === "stop") return stopped();
+        if (answer.to === "accept") {
+          return finish({ result: {}, summary: "", ...judged.report, status: "done", reason: "accepted by the owner", gates: judged.gates }, `${head} done, accepted by you as it is. ${gateWords(card, judged.gates)}`);
+        }
+        if (answer.to === "none") break;
+      }
+      told = reworkText(card, judged);
+    } else break;
     out = await turn((preface) => [...preface, told].join("\n"));
     end = cutShort(out);
     if (!end) judged = await judge(s, run, body, card, out);
   }
   if (end || !judged) return end ?? out;
   if (judged.to === "blocked") return judged.out;
+  if (judged.to === "needs_info") return { stop_reason: BLOCK_NEEDS_INFO, detail: clip(questionWords(judged.question), LINE_MAX) };
   if (judged.to === "rework") {
     const why = [judged.unreadable ? `no report I could read (${judged.unreadable})` : "", gateWords(card, judged.gates, true)].filter(Boolean).join(". ");
     const line = clip(`${head} not done: ${why}`, LINE_MAX);
@@ -326,9 +484,5 @@ export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest,
   }
   const said = plainText(judged.report.summary || judged.report.reason, 240);
   const gates = gateWords(card, judged.gates);
-  const line = clip(`${head} ${judged.report.status === "failed" ? "ended without the result" : "done"}${said ? `: ${said}` : ""}${/[.!?]$/.test(said) ? "" : "."} ${gates}`, LINE_MAX);
-  reports.set(run, { ...judged.report, card_id: card.card_id, gates: judged.gates, stats: { ...stats, secs: secs() } });
-  await report(line);
-  session.recordResult(line);
-  return { stop_reason: "end", text: line };
+  return finish({ ...judged.report, gates: judged.gates }, `${head} ${judged.report.status === "failed" ? "ended without the result" : "done"}${said ? `: ${said}` : ""}${/[.!?]$/.test(said) ? "" : "."} ${gates}`);
 }

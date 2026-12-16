@@ -2,6 +2,7 @@
 // claims; N22 split out of run.ts): the state the runner keeps, opening a run (start gate, app wait, pane), the owner's question
 // on a paused step, halting a run, stopping a task and ending a mission. MissionRunner (run.ts) wires these to the TaskRunner.
 import type { minion } from "@trellis/fleet";
+import { cardFor } from "./card_loop.ts";
 import { clip } from "./progress.ts";
 import { specsOf, type OwnerReply, type StepPort } from "./steps.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
@@ -226,11 +227,12 @@ export async function openRun(s: RunnerState, task: TaskAssign, ctx: minion.Task
   const app = cleanup ? NO_APP : (appOf(task, body) ?? (chatWork ? NO_APP : undefined));
   // The start gate, per RUN (never cached per mission). Operator: ONE ask here before the run (not for an owner's clean-up
   // task, which only closes what the mission opened). Apprentice: the planned steps each ask before they run (step loop); a task with
-  // no planned steps (one agent turn) asks once here. Supervisor: never. A plan approved on the overlord, or work taken from Agent
-  // Chat, does not skip it.
+  // no planned steps (one agent turn) asks once here, except a mission card, which asks its own question before its turn
+  // (card_loop.ts runCard). Supervisor: never. A plan approved on the overlord, or work taken from Agent Chat, does not skip it.
   const mode = modeOf(mission_id, body);
+  const carded = app !== undefined && cardFor({ app, mission_id, cleanup, watch: chatWork && !!body["watch"] }, body) !== undefined;
   const stepped = !!s.o.steps && !cleanup && app !== undefined && app !== NO_APP && !(chatWork && body["watch"]) && specsOf(body).length > 0;
-  if ((askOnceAtStart(mode) && !cleanup) || (askBeforeEachStep(mode) && !stepped)) {
+  if ((askOnceAtStart(mode) && !cleanup) || (askBeforeEachStep(mode) && !stepped && !carded)) {
     const d = await askOwner(s, task, mission_id, body, mode!);
     if (opening.stop) return stopBeforeRun(s, task);
     if (d !== "approve") return { block: BLOCK_OWNER_DENIED };
