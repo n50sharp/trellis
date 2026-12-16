@@ -2,7 +2,8 @@
 // (K54, Claude subscription card 1): one `claude -p` process per request, the conversation replayed as
 // stream-json frames that native acknowledges with zero-turn results, at most four requests at a time, and the
 // whole process group killed when the request ends or is cancelled. Kheira never holds, reads or sends the
-// subscription credential: the CLI uses its own local login. No HTTP, egress wiring or SSE here (cards 2, 3).
+// subscription credential: the CLI uses its own local login. WriteSSE (sse.go) turns the answer into an Anthropic
+// SSE stream. No HTTP or egress wiring here (card 3).
 //
 // Design: harness docs/v1.3.0/k54-claude-subscription-provider.md sections 1.3, 1.4, 3.2 and 4 card 1.
 // Ported (behaviour, not code) from the Hermes plugin claude-subscription-directsdk-experimental:
@@ -60,15 +61,18 @@ type Event struct {
 
 // Result is native's result line that ended the request: its usage is the request's usage.
 type Result struct {
-	Subtype  string          `json:"subtype"`
-	IsError  bool            `json:"is_error"`
-	NumTurns int             `json:"num_turns"`
-	Usage    json.RawMessage `json:"usage"`
+	Subtype        string          `json:"subtype"`
+	IsError        bool            `json:"is_error"`
+	NumTurns       int             `json:"num_turns"`
+	Usage          json.RawMessage `json:"usage"`
+	Text           string          `json:"result"`           // the answer, or what native says went wrong
+	APIErrorStatus int             `json:"api_error_status"` // 0 when no upstream request failed
 }
 
 // Stream is one running request. Read Events until closed, then call Wait. Cancel the Run context to stop early.
 type Stream struct {
 	Events <-chan Event
+	stop   context.CancelFunc // ends native before its result
 	done   chan struct{}
 	result Result
 	err    error
@@ -284,7 +288,7 @@ func (b *Bridge) start(ctx context.Context, path string, r *request) (*Stream, e
 		return nil, fmt.Errorf("%w (exit: %v)%s", err, werr, stderr)
 	}
 	events := make(chan Event)
-	s := &Stream{Events: events, done: make(chan struct{})}
+	s := &Stream{Events: events, stop: stop, done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
 		var result *Result

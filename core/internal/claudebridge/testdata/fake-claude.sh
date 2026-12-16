@@ -2,7 +2,8 @@
 # Fake `claude` for the claudebridge tests. Records what the bridge gave it (argv, env, stdin frames, the system
 # prompt and settings files) next to itself, acknowledges each replayed frame (shouldQuery:false) like native
 # does, then prints the recorded answer. Files in its dir steer it: ack (a different acknowledgment line),
-# hold (stay running with a child process until the file is removed), answer (the stream-json lines to print).
+# hold (stay running with a child process until the file is removed), answer (the stream-json lines to print),
+# linger (stay running after the answer until the file is removed).
 dir=$(dirname "$0")
 echo $$ >> "$dir/spawns"
 printf '%s\n' "$@" > "$dir/argv"
@@ -33,3 +34,4 @@ if [ -f "$dir/hold" ]; then
   kill $! 2>/dev/null
 fi
 cat "$dir/answer" 2>/dev/null
+while [ -f "$dir/linger" ]; do sleep 0.05; done

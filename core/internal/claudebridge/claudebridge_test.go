@@ -5,11 +5,14 @@
 package claudebridge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -361,5 +364,391 @@ func TestBadRequestNeverSpawns(t *testing.T) {
 	}
 	if n := spawns(t, dir); n != 0 {
 		t.Fatalf("%d claude processes for refused requests", n)
+	}
+}
+
+// SSE translator tests: WriteSSE over real Runs of the fake claude printing recorded stream-json.
+
+type line struct {
+	Type    string
+	Event   json.RawMessage
+	Usage   json.RawMessage
+	Message struct {
+		Content []map[string]any
+	}
+}
+
+func fixture(t *testing.T, name string) []string {
+	return strings.Split(strings.TrimSpace(read(t, filepath.Join("testdata", name))), "\n")
+}
+
+func parseLine(t *testing.T, raw string) line {
+	t.Helper()
+	var l line
+	if err := json.Unmarshal([]byte(raw), &l); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func eventType(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	var e struct{ Type string }
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e.Type
+}
+
+// upTo returns the lines up to and including the first stream_event of the given type.
+func upTo(t *testing.T, lines []string, event string) []string {
+	t.Helper()
+	for i, l := range lines {
+		if eventType(t, parseLine(t, l).Event) == event {
+			return append([]string(nil), lines[:i+1]...)
+		}
+	}
+	t.Fatalf("no %s in the fixture", event)
+	return nil
+}
+
+func jsonEqual(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+// startSSE runs the fake with the given answer lines.
+func startSSE(t *testing.T, ctx context.Context, lines []string, linger bool) *Stream {
+	t.Helper()
+	dir, b := fake(t)
+	write(t, filepath.Join(dir, "answer"), strings.Join(lines, "\n")+"\n")
+	if linger {
+		write(t, filepath.Join(dir, "linger"), "")
+		t.Cleanup(func() { _ = os.Remove(filepath.Join(dir, "linger")) })
+	}
+	s, err := b.Run(ctx, []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func writeSSE(t *testing.T, w io.Writer, s *Stream) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- WriteSSE(w, s) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("WriteSSE did not return within 10s")
+		return nil
+	}
+}
+
+func runSSE(t *testing.T, lines []string, linger bool) (string, error) {
+	t.Helper()
+	var buf bytes.Buffer
+	err := writeSSE(t, &buf, startSSE(t, context.Background(), lines, linger))
+	return buf.String(), err
+}
+
+type sseFrame struct {
+	name string
+	data json.RawMessage
+}
+
+func frames(t *testing.T, out string) []sseFrame {
+	t.Helper()
+	var fs []sseFrame
+	for out != "" {
+		raw, rest, ok := strings.Cut(out, "\n\n")
+		head, data, ok2 := strings.Cut(raw, "\ndata: ")
+		name, ok3 := strings.CutPrefix(head, "event: ")
+		if !ok || !ok2 || !ok3 || strings.ContainsAny(name+data, "\r\n") {
+			t.Fatalf("malformed frame %q", raw)
+		}
+		if got := eventType(t, json.RawMessage(data)); got != name {
+			t.Fatalf("frame %s carries data.type %q", name, got)
+		}
+		fs, out = append(fs, sseFrame{name, json.RawMessage(data)}), rest
+	}
+	return fs
+}
+
+// readMessage is the strict reference parser: it checks event order and accumulates the content blocks.
+func readMessage(t *testing.T, fs []sseFrame) (blocks []map[string]any, delta sseFrame) {
+	t.Helper()
+	state, partial := "start", ""
+	for _, f := range fs {
+		if state == "done" {
+			t.Fatalf("%s after message_stop", f.name)
+		}
+		if f.name == "ping" {
+			continue
+		}
+		var e struct {
+			Index        int
+			ContentBlock map[string]any `json:"content_block"`
+			Delta        map[string]any
+		}
+		if err := json.Unmarshal(f.data, &e); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case state == "start" && f.name == "message_start":
+			state = "between"
+		case state == "between" && f.name == "content_block_start" && e.Index == len(blocks):
+			blocks, partial, state = append(blocks, e.ContentBlock), "", "block"
+		case state == "block" && f.name == "content_block_delta" && e.Index == len(blocks)-1:
+			b := blocks[e.Index]
+			field := map[any]string{"text_delta": "text", "thinking_delta": "thinking", "signature_delta": "signature"}[e.Delta["type"]]
+			switch {
+			case field != "":
+				old, _ := b[field].(string)
+				b[field] = old + e.Delta[field].(string)
+			case e.Delta["type"] == "input_json_delta":
+				partial += e.Delta["partial_json"].(string)
+			default:
+				t.Fatalf("unknown delta %v", e.Delta)
+			}
+		case state == "block" && f.name == "content_block_stop" && e.Index == len(blocks)-1:
+			if partial != "" {
+				var input any
+				if err := json.Unmarshal([]byte(partial), &input); err != nil {
+					t.Fatalf("tool input %q: %v", partial, err)
+				}
+				blocks[e.Index]["input"] = input
+			}
+			state = "between"
+		case state == "between" && f.name == "message_delta":
+			delta, state = f, "stopping"
+		case state == "stopping" && f.name == "message_stop":
+			state = "done"
+		default:
+			t.Fatalf("%s (index %d) out of order in state %s", f.name, e.Index, state)
+		}
+	}
+	if state != "done" {
+		t.Fatalf("stream ended in state %s, without message_stop", state)
+	}
+	return blocks, delta
+}
+
+func deltaOf(t *testing.T, data json.RawMessage) (stopReason string, usage json.RawMessage) {
+	t.Helper()
+	var e struct {
+		Delta struct {
+			StopReason string `json:"stop_reason"`
+		}
+		Usage json.RawMessage
+	}
+	if err := json.Unmarshal(data, &e); err != nil {
+		t.Fatal(err)
+	}
+	return e.Delta.StopReason, e.Usage
+}
+
+func TestSSERoundTrip(t *testing.T) {
+	for _, tc := range []struct{ file, stop string }{
+		{"text.jsonl", "end_turn"}, {"text-tool-use.jsonl", "tool_use"}, {"thinking-text.jsonl", "end_turn"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			lines := fixture(t, tc.file)
+			out, err := runSSE(t, lines, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(out, "event: message_start\n") {
+				t.Fatalf("output does not start with message_start: %.200q", out)
+			}
+			if !strings.Contains(out, "event: ping\ndata: {\"type\":\"ping\"}\n\n") {
+				t.Error("no ping for the assistant events")
+			}
+			fs := frames(t, out)
+			blocks, delta := readMessage(t, fs)
+			var want []map[string]any
+			var upstream []json.RawMessage
+			for _, raw := range lines {
+				l := parseLine(t, raw)
+				if l.Type == "assistant" {
+					want = append(want, l.Message.Content...)
+				}
+				if ty := eventType(t, l.Event); l.Type == "stream_event" && ty != "message_delta" {
+					upstream = append(upstream, l.Event)
+				}
+			}
+			if len(blocks) != len(want) {
+				t.Fatalf("%d blocks, want %d", len(blocks), len(want))
+			}
+			for i := range want {
+				for _, k := range []string{"type", "text", "thinking", "signature", "id", "name", "input"} {
+					if !reflect.DeepEqual(blocks[i][k], want[i][k]) {
+						t.Errorf("block %d %s = %#v, want %#v", i, k, blocks[i][k], want[i][k])
+					}
+				}
+			}
+			stop, usage := deltaOf(t, delta.data)
+			if res := parseLine(t, lines[len(lines)-1]); stop != tc.stop || !jsonEqual(usage, res.Usage) {
+				t.Errorf("message_delta stop_reason %q usage %s, want %q %s", stop, usage, tc.stop, res.Usage)
+			}
+			var got []json.RawMessage
+			for _, f := range fs {
+				if f.name != "ping" && f.name != "message_delta" {
+					got = append(got, f.data)
+				}
+			}
+			if len(got) != len(upstream) {
+				t.Fatalf("%d events re-emitted, want %d", len(got), len(upstream))
+			}
+			for i := range got {
+				if !jsonEqual(got[i], upstream[i]) {
+					t.Errorf("event %d changed:\n%s\nwant:\n%s", i, got[i], upstream[i])
+				}
+			}
+		})
+	}
+}
+
+func TestSSEErrorBeforeStream(t *testing.T) {
+	limit := func(status string) []string {
+		return []string{`{"type":"rate_limit_event","rate_limit_info":{"status":"` + status + `","resetsAt":1797419400}}`,
+			`{"type":"assistant","error":"rate_limit","message":{"role":"assistant","content":[]}}`,
+			`{"type":"result","subtype":"success","is_error":true,"num_turns":1,"api_error_status":null,"result":"You've hit your session limit"}`}
+	}
+	for _, tc := range []struct {
+		name          string
+		lines         []string
+		status        int
+		code, message string
+		resetsAt      int64
+	}{
+		{"model not found", fixture(t, "error-model-not-found.jsonl"), 404, "model_not_found", "claude-kheira-no-such-model", 0},
+		{"not logged in", fixture(t, "error-not-logged-in.jsonl"), 401, "authentication_failed", "Not logged in", 0},
+		{"plan limit", limit("rejected"), 429, "rate_limit", "session limit", 1797419400},
+		{"plan allowed", limit("allowed"), 429, "rate_limit", "session limit", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := runSSE(t, tc.lines, false)
+			var e *Error
+			if !errors.As(err, &e) {
+				t.Fatalf("err %v, want *Error", err)
+			}
+			if e.Status != tc.status || e.Code != tc.code || !strings.Contains(e.Message, tc.message) || e.ResetsAt != tc.resetsAt {
+				t.Errorf("error %+v, want %d %s %q resets %d", *e, tc.status, tc.code, tc.message, tc.resetsAt)
+			}
+			if out != "" {
+				t.Errorf("wrote %d bytes before the error: %.200q", len(out), out)
+			}
+		})
+	}
+}
+
+func TestSSEBrokenStream(t *testing.T) {
+	head := upTo(t, fixture(t, "text.jsonl"), "content_block_delta")
+	for name, lines := range map[string][]string{"truncated": head, "result without message_stop": append(head[:len(head):len(head)], okResult)} {
+		t.Run(name, func(t *testing.T) {
+			out, err := runSSE(t, lines, false)
+			var e *Error
+			if !errors.As(err, &e) || e.Status != 502 {
+				t.Fatalf("err %#v, want *Error with status 502", err)
+			}
+			fs := frames(t, out)
+			if len(fs) == 0 || fs[len(fs)-1].name != "error" {
+				t.Fatalf("last frame is not event: error: %q", out)
+			}
+			var data struct {
+				Error struct{ Message string }
+			}
+			if json.Unmarshal(fs[len(fs)-1].data, &data) != nil || data.Error.Message == "" {
+				t.Errorf("error frame has no error.message: %s", fs[len(fs)-1].data)
+			}
+			if strings.Contains(out, "message_stop") {
+				t.Errorf("a broken stream was closed with message_stop: %q", out)
+			}
+		})
+	}
+}
+
+func TestSSEMaxTokens(t *testing.T) {
+	all := fixture(t, "max-tokens.jsonl")
+	first := upTo(t, all, "message_delta")
+	_, want := deltaOf(t, parseLine(t, first[len(first)-1]).Event)
+	for _, tc := range []struct {
+		name   string
+		lines  []string
+		linger bool
+	}{{"native resumes", all, false}, {"does not wait for native", upTo(t, all, "message_stop"), true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := runSSE(t, tc.lines, tc.linger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(out, "event: message_start\n") != 1 || strings.Count(out, "event: message_stop\n") != 1 {
+				t.Fatalf("want exactly one message_start and message_stop: %.600q", out)
+			}
+			_, delta := readMessage(t, frames(t, out))
+			if stop, usage := deltaOf(t, delta.data); stop != "max_tokens" || !jsonEqual(usage, want) {
+				t.Errorf("message_delta stop_reason %q usage %s, want max_tokens %s", stop, usage, want)
+			}
+		})
+	}
+}
+
+func TestSSESecondMessageStart(t *testing.T) {
+	lines := upTo(t, fixture(t, "text.jsonl"), "message_stop")
+	var want json.RawMessage
+	var again []string
+	for _, raw := range lines {
+		if l := parseLine(t, raw); l.Type == "stream_event" {
+			again = append(again, raw)
+			if eventType(t, l.Event) == "message_delta" {
+				_, want = deltaOf(t, l.Event)
+			}
+		}
+	}
+	out, err := runSSE(t, append(lines, again...), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out, "event: message_start\n"); n != 1 {
+		t.Fatalf("%d message_start frames, want 1", n)
+	}
+	_, delta := readMessage(t, frames(t, out))
+	if _, usage := deltaOf(t, delta.data); !jsonEqual(usage, want) {
+		t.Errorf("message_delta usage %s, want %s", usage, want)
+	}
+}
+
+type goneWriter struct{}
+
+func (goneWriter) Write([]byte) (int, error) { return 0, errors.New("client gone") }
+
+func TestSSEWriterFails(t *testing.T) {
+	s := startSSE(t, context.Background(), fixture(t, "text.jsonl"), true)
+	if err := writeSSE(t, goneWriter{}, s); err == nil {
+		t.Fatal("WriteSSE returned nil although every Write failed")
+	}
+	waited := make(chan struct{})
+	go func() {
+		_, _ = s.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("claude was not stopped and reaped within 2s of WriteSSE returning")
+	}
+}
+
+func TestSSECancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := startSSE(t, ctx, upTo(t, fixture(t, "text.jsonl"), "message_start"), true)
+	defer time.AfterFunc(500*time.Millisecond, cancel).Stop()
+	if err := writeSSE(t, io.Discard, s); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v, want context.Canceled", err)
 	}
 }
