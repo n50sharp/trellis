@@ -134,13 +134,44 @@ function splitLongSentence(sentence) {
 }
 
 /**
+ * What Talk says of a reply: its outcome. The first paragraph (after the agent's name, also when the name comes again after a sentence
+ * said before a tool), a table as its first line only, and Markdown as plain words.
+ */
+function spokenText(text) {
+  let rest = text.trim();
+  // the chat page leaves the name here (chat-cards.mjs)
+  const name = globalThis.document?.documentElement?.dataset?.agentName;
+  if (name) rest = rest.split(new RegExp(`(?:^|\\n\\n)${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`, "iu")).at(-1).trim();
+  const lines = [];
+  for (const line of rest.split("\n")) {
+    if (!line.trim()) break;
+    if (/^\s*\|/.test(line)) {
+      lines.push(line.replace(/^\s*\||\|\s*$/g, "").replace(/\s*\|\s*/g, ", ").trim());
+      break;
+    }
+    lines.push(line);
+  }
+  return lines
+    .join("\n")
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/~~(.+?)~~/g, "$1")
+    .replace(/^[ \t]{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])[ \t]+/gm, "")
+    .replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, "$1")
+    .trim();
+}
+
+/**
  * Split text into speakable sentences (English . ? ! ; Chinese 。？！ ; long ones at a comma near 200 chars).
  * @param {string} text
  * @returns {string[]}
  */
 export function splitSentences(text) {
   if (typeof text !== "string") return [];
-  const trimmed = text.trim();
+  const trimmed = spokenText(text);
   if (!trimmed) return [];
 
   const raw = [];

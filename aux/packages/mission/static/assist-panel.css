@@ -786,6 +786,12 @@
   color: var(--text-dim, var(--muted));
   cursor: pointer;
 }
+.assist-steps-toggle::before {
+  content: "▸ " / "";
+}
+.assist-steps-toggle[aria-expanded="true"]::before {
+  content: "▾ " / "";
+}
 
 /* ---- Header mission list and needs-you chip (docs/ux/v112/r198-spec.md 3b; r198-mission-select-open/-picked/-diverged.png, r198-needs-you.png) ----
    The header mission selector, the needs-you chip, and under Talk to the sync note and the waiting marks. They live here because

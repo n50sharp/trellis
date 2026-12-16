@@ -18,6 +18,10 @@
 // panel ships this file and draws the same card (browser-ext scripts/build.mjs, sidepanel_review.ts). Its data and rules are the server's
 // (GET <base>/assist/learn-reviews, POST <base>/assist/learn-review, assist/learn_review.ts); a refused press shows the server's sentence.
 //
+// The frame of an agent's reply (docs/v1.3.0/k57-reply-style.md section 4, in the harness repo): the agent's name is in the bubble
+// header, and the turn's steps are a closed "Steps (N)" fold that stands in for the reply's "What I did" text. The text itself is not
+// changed: voice and plain-text channels read it as the server wrote it.
+//
 // Plain ES module, no build. This file never writes HTML strings: text goes in through textContent, and an agent reply through
 // drawReply (chat-render.mjs: markdown, sanitised to DOM nodes).
 
@@ -33,6 +37,41 @@ export function drawReply(el, text) {
   if (renderer) renderer.renderReplyInto(el, text);
   else el.textContent = text;
   return el;
+}
+
+/**
+ * The "<Name>:" the server puts in front of a reply (agent-runtime default_rules.ts applyNamePrefix), taken off for the bubble,
+ * whose header shows the name. The same name after a blank line goes too: the model repeats it after a sentence it said before a tool.
+ */
+function splitSpeaker(text, names) {
+  for (const name of names) {
+    const n = String(name ?? "").trim();
+    if (!n || text.slice(0, n.length + 1).toLowerCase() !== `${n.toLowerCase()}:`) continue;
+    const repeated = new RegExp(`(^|\\n\\n)${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:[ \\t]*`, "giu");
+    return { name: text.slice(0, n.length), text: text.replace(repeated, "$1").trimStart() };
+  }
+  return { name: "", text };
+}
+
+/** A reply without its "What I did" list (chat/chat_turn.ts writes it for voice and plain channels); what follows the list stays. */
+function withoutDidList(text) {
+  return text.replace(/\n\nWhat I did:\n[\s\S]*?(?=\n\n|$)/, "");
+}
+
+/** The steps of a finished answer, one group per step (its line, then its result and approval lines), the failed steps first. */
+function stepGroups(steps) {
+  const groups = [];
+  for (const st of steps) {
+    if (groups.length > 0 && ["result", "approval", "steer"].includes(st?.kind)) groups.at(-1).push(st);
+    else groups.push([st]);
+  }
+  const failed = (g) => g.some((st) => st?.ok === false);
+  return [...groups.filter(failed), ...groups.filter((g) => !failed(g))];
+}
+
+/** A step line without the page's element refs: "clicked item e73" is "clicked an item". */
+function plainStep(st) {
+  return { ...st, text: String(st?.text ?? "").replace(/\bitem e\d+\b/g, "an item").replace(/\s*\b(?:ref )?e\d+\b/g, "") };
 }
 
 function clock(at) {
@@ -707,12 +746,38 @@ export function createChatCards(deps) {
     return msg?.role === "agent" && typeof msg.text === "string" && msg.text.includes("⚡ fast path");
   }
 
-  /** Who answered: dot + friendly name (raw id only in the tooltip) + time. */
-  function fromLine(msg) {
+  // The agent's own name (Welcome page), read once, the first time a reply may start with it. Talk leaves it out when it speaks.
+  let agentName = null;
+  function readAgentName() {
+    agentName = "";
+    if (!doFetch) return;
+    void Promise.resolve(doFetch(`${base}/welcome`, { headers: { Accept: "application/json" } }))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((w) => {
+        agentName = String(w?.name ?? "").trim();
+        if (!agentName) return;
+        if (doc.documentElement?.dataset) doc.documentElement.dataset.agentName = agentName;
+        redraw();
+      })
+      .catch(() => {
+        /* no name: the reply shows as the server wrote it */
+      });
+  }
+
+  /** An agent's reply as its bubble shows it: the name for the header, and the words without it. */
+  function shownReply(msg) {
+    const text = String(msg.text ?? "");
+    const named = splitSpeaker(text, [msg.agentName, talk.whoAnswered(msg).name, agentName]);
+    if (!named.name && agentName === null && /^[^:\n]{1,80}:/.test(text)) readAgentName();
+    return named;
+  }
+
+  /** Who answered: dot + the name the reply came with, else the friendly name (raw id only in the tooltip), + time. */
+  function fromLine(msg, speaker) {
     const { name, raw } = talk.whoAnswered(msg);
     const row = node(doc, "div", "assist-msg-from at-row");
     if (raw) row.setAttribute("title", raw);
-    row.append(node(doc, "span", "sd", "●"), node(doc, "span", "nm", name));
+    row.append(node(doc, "span", "sd", "●"), node(doc, "span", "nm", speaker || name));
     const time = clock(msg.at);
     if (time) row.append(node(doc, "span", "t", time));
     return row;
@@ -728,12 +793,12 @@ export function createChatCards(deps) {
     return ul;
   }
 
-  /** "N steps" button that opens the folded lines of a finished answer; stays open across redraws. */
+  /** "Steps (N)" button that opens the folded lines of a finished answer; stays open across redraws. */
   function stepsFold(msg) {
     const wrap = node(doc, "div", "assist-steps-fold");
-    const n = msg.steps.length;
+    const groups = stepGroups(msg.steps);
     const open = openFolds.has(msg.msg_id);
-    const btn = node(doc, "button", "assist-steps-toggle", `${open ? "▾" : "▸"} ${n} ${n === 1 ? "step" : "steps"}`);
+    const btn = node(doc, "button", "assist-steps-toggle", `Steps (${groups.length})`);
     btn.type = "button";
     btn.setAttribute("aria-expanded", open ? "true" : "false");
     btn.addEventListener("click", (ev) => {
@@ -743,7 +808,7 @@ export function createChatCards(deps) {
       redraw();
     });
     wrap.append(btn);
-    if (open) wrap.append(stepsList(msg.steps, "assist-steps"));
+    if (open) wrap.append(stepsList(groups.flat().map(plainStep), "assist-steps"));
     return wrap;
   }
 
@@ -753,7 +818,8 @@ export function createChatCards(deps) {
     if (msg.unavailable) item.classList.add("assist-msg-unavailable");
     if (msg.side) item.classList.add("assist-msg-side"); // a /btw question or its answer
 
-    if (role === "agent" && !String(msg.msg_id ?? "").startsWith("sample-")) item.append(fromLine(msg));
+    const reply = role === "agent" && !msg.approval && !msg.unavailable ? shownReply(msg) : null;
+    if (role === "agent" && !String(msg.msg_id ?? "").startsWith("sample-")) item.append(fromLine(msg, reply?.name));
     if (msg.side) item.append(node(doc, "span", "assist-msg-side-tag", "side note"));
     if (role === "owner" && msg.spoken) {
       item.classList.add("assist-msg-spoken");
@@ -764,12 +830,15 @@ export function createChatCards(deps) {
     }
     const a = role === "agent" && msg.approval && typeof msg.approval === "object" ? msg.approval : null;
     const open = a ? approvalIsOpen(a, nowMs()) : false;
+    // What the agent did for this answer: drawn as the Steps fold, which then stands in for the reply's "What I did" text
+    const drawsSteps = role === "agent" && !msg.approval && Array.isArray(msg.steps) && msg.steps.length > 0 && isVerbose();
+    const words = reply ? (drawsSteps ? withoutDidList(reply.text) : reply.text) : (msg.text ?? "");
     const msgText =
       a && open && isOperatorStartAsk(a)
         ? `Start this run on ${machineOf(msg, a)}?`
         : a && open && isStepAsk(a) && !String(msg.text ?? "").trim()
           ? (a.step && a.steps ? `Step ${a.step} of ${a.steps}` : a.step ? `Step ${a.step}` : "Check this step before it runs.")
-          : (role === "agent" ? talk.friendlyText(msg.text ?? "") : (msg.text ?? ""));
+          : (role === "agent" ? talk.friendlyText(words) : words);
     const textEl = node(doc, "p", "assist-msg-text", msgText);
     // an approval stays plain: the owner must read exactly what they approve
     if (role === "agent" && !a && !msg.unavailable) drawReply(textEl, msgText);
@@ -779,8 +848,7 @@ export function createChatCards(deps) {
       link.href = "welcome.html";
       textEl.append(link);
     }
-    // What the agent did for this answer, folded into one "N steps" line the owner can open again
-    if (role === "agent" && !msg.approval && Array.isArray(msg.steps) && msg.steps.length > 0 && isVerbose()) item.append(stepsFold(msg));
+    if (drawsSteps) item.append(stepsFold(msg));
     item.append(textEl);
     // A question sent while the one before it is still answered waits its turn on the server; one that never got there says so
     if (role === "owner" && (msg.queued || msg.notSent)) {

@@ -3018,10 +3018,10 @@ test("R124: live lines show in order under Thinking while the turn runs, then fo
     await waitFor(() => t.host.querySelector(".assist-steps-toggle"));
     assert.equal(t.host.querySelector(".assist-thinking"), null);
     assert.equal(t.lines().length, 0, "folded: no lines show");
-    assert.match(t.host.querySelector(".assist-steps-toggle").textContent, /7 steps/);
+    assert.match(t.host.querySelector(".assist-steps-toggle").textContent, /^Steps \(3\)$/);
     t.host.querySelector(".assist-steps-toggle").dispatch("click");
     assert.equal(t.lines().length, 7, "opened again");
-    assert.equal(t.lines()[0], "opened skill: Turn on live flight");
+    assert.equal(t.lines()[0], "typed into an item");
   } finally {
     a.finish();
     t.panel.close();

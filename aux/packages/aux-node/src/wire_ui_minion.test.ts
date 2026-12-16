@@ -194,6 +194,27 @@ test("R47: minion chat prefixes agentName once and strips leading owner address"
   assert.equal(await chat.ask("4"), "Overlord: Normal reply.");
 });
 
+test("reply frame: the minion page's reply keeps the name and the What I did list in its text (voice, plain channels) and carries the steps the page folds instead", async () => {
+  const { createMinionChat } = await import("./wire_ui_minion.ts");
+  const chat = createMinionChat({
+    turns: async () => ({
+      turn: async (_agent: string, _text: string, opts?: { onEvent?: (e: TurnEvent) => void }) => {
+        opts?.onEvent?.({ type: "tool_execution_start", data: { tool_call_id: "c1", tool: "pane_act", args: { kind: "click", ref: "e56" } } });
+        opts?.onEvent?.({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: true } });
+        return { stop_reason: "end", text: "Route found: 39 min" };
+      },
+    }),
+    agent: async () => "worker",
+    agentName: () => "Effibit01Minion",
+    ownerTurns: { begin: () => ({ reports: [{ ok: true, summary: "click e56" }], end() {} }) } as never,
+  });
+  const say = await chat.ask("route changi airport to jurong east");
+  assert.equal(say, "Effibit01Minion: Route found: 39 min\n\nWhat I did:\n1. click e56");
+  const reply = chat.history().findLast((m) => m.role === "agent");
+  assert.equal(reply?.text, say);
+  assert.deepEqual(reply?.steps?.map((s) => s.text), ["clicked item e56", "done"]);
+});
+
 test("D12: the minion chat appends the plain note when the owner asked for an action and no pane step ran; a step that ran gets none; a failed step is not done", async () => {
   const { createMinionChat } = await import("./wire_ui_minion.ts");
   type Rep = { ok: boolean; summary: string; url?: string; title?: string; error?: { code: string; message: string } };
