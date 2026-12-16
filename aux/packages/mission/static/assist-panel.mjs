@@ -772,6 +772,9 @@ export function mountAssist(el, opts = {}) {
           if (speakingCount > 0 && (nextState === "listening" || nextState === "muted")) return;
           setVoiceUi(nextState, reason);
         },
+        onError: (err) => {
+          if (talking && !closed && err?.message) setVoiceUi("error", err.message);
+        },
         onTranscript: (text) => {
           if (!talking || closed) return;
           const raw = String(text ?? "").trim();
@@ -814,6 +817,17 @@ export function mountAssist(el, opts = {}) {
     talkBtn.setAttribute("title", why);
   }
 
+  let prefetchedVoiceAssets = false;
+  function prefetchVoiceAssets() {
+    if (prefetchedVoiceAssets || !doFetch) return;
+    prefetchedVoiceAssets = true;
+    for (const file of ["bundle.min.js", "silero_vad_v5.onnx", "ort-wasm-simd-threaded.wasm"]) {
+      try {
+        Promise.resolve(doFetch(`${base}/voice/assets/${file}`)).catch(() => {});
+      } catch {}
+    }
+  }
+
   async function loadVoiceStatus() {
     if (!doFetch) return setTalkUnavailable();
     try {
@@ -823,6 +837,7 @@ export function mountAssist(el, opts = {}) {
       if (data?.available) {
         talkBtn.hidden = false;
         syncTalkBtn(talking);
+        prefetchVoiceAssets();
       } else {
         setTalkUnavailable(data?.reason);
       }

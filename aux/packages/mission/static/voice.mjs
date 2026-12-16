@@ -32,6 +32,10 @@ const ACK_EN = "Working on it.";
 const ACK_ZH = "正在处理。";
 const VOICED_HANGOVER_MS = 700;
 const READY_TIMEOUT_MS = 20_000;
+const SILENT_MIC_TIMEOUT_MS = 8_000;
+const SILENT_MIC_POLL_MS = 250;
+const SILENT_MIC_FLOOR = 0.005;
+const SILENT_MIC_HINT = "No sound from the microphone. Check the input device.";
 const RECOVERY_TIMEOUT_MS = 30_000;
 const SNAPSHOT_MAX_AGE_MS = 5000;
 const ANNOUNCEMENT_MAX_AGE_MS = 2 * 60 * 1000;
@@ -290,6 +294,12 @@ export function createVoice({
   const internalUtterances = new WeakSet();
   let ackTimer = null;
   let readyTimer = null;
+  let micLevelTimer = null;
+  let micCtx = null;
+  let micSource = null;
+  let micAnalyser = null;
+  let silentSince = 0;
+  let silentHintShown = false;
   let announceTimer = null;
   let recoveryTimer = null;
   let awaitingReply = false;
@@ -515,6 +525,75 @@ export function createVoice({
     readyTimer = clearOneTimer(readyTimer);
   }
 
+  function stopMicMonitor() {
+    micLevelTimer = clearOneTimer(micLevelTimer);
+    if (micSource && typeof micSource.disconnect === "function") {
+      try { micSource.disconnect(); } catch {}
+    }
+    micSource = null;
+    micAnalyser = null;
+    if (micCtx && typeof micCtx.close === "function") {
+      try { Promise.resolve(micCtx.close()).catch(() => {}); } catch {}
+    }
+    micCtx = null;
+  }
+
+  function sampleMicRms() {
+    if (!micAnalyser) return 0;
+    const size = micAnalyser.fftSize || 256;
+    if (typeof micAnalyser.getFloatTimeDomainData === "function") {
+      const buf = new Float32Array(size);
+      micAnalyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      return Math.sqrt(sum / (buf.length || 1));
+    }
+    if (typeof micAnalyser.getByteTimeDomainData === "function") {
+      const buf = new Uint8Array(size);
+      micAnalyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      return Math.sqrt(sum / (buf.length || 1));
+    }
+    return 0;
+  }
+
+  function startMicMonitor() {
+    stopMicMonitor();
+    if (!stream || typeof AudioContextCtor !== "function") return;
+    try {
+      micCtx = new AudioContextCtor();
+      if (typeof micCtx.createMediaStreamSource !== "function" || typeof micCtx.createAnalyser !== "function") {
+        stopMicMonitor();
+        return;
+      }
+      micSource = micCtx.createMediaStreamSource(stream);
+      micAnalyser = micCtx.createAnalyser();
+      micSource.connect(micAnalyser);
+    } catch {
+      stopMicMonitor();
+      return;
+    }
+    silentSince = now();
+    silentHintShown = false;
+    const poll = () => {
+      micLevelTimer = null;
+      if (stopped || !micAnalyser) return;
+      const t = now();
+      if (muted || sampleMicRms() >= SILENT_MIC_FLOOR) {
+        silentSince = t;
+      } else if (!silentHintShown && t - silentSince >= SILENT_MIC_TIMEOUT_MS) {
+        silentHintShown = true;
+        onError?.({ message: SILENT_MIC_HINT });
+      }
+      micLevelTimer = scheduleTimer(poll, SILENT_MIC_POLL_MS);
+    };
+    micLevelTimer = scheduleTimer(poll, SILENT_MIC_POLL_MS);
+  }
+
   function clearTimingTimers() {
     announceTimer = clearOneTimer(announceTimer);
     recoveryTimer = clearOneTimer(recoveryTimer);
@@ -691,6 +770,7 @@ export function createVoice({
     stopped = true;
     clearAckTimer();
     clearReadyTimer();
+    stopMicMonitor();
     clearTimingTimers();
     awaitingReply = false;
     toolRunning = false;
@@ -769,6 +849,7 @@ export function createVoice({
       case "ready": {
         clearReadyTimer();
         setState(muted ? "muted" : "listening");
+        startMicMonitor();
         if (vad && !muted && typeof vad.start === "function") {
           try {
             vad.start();

@@ -434,3 +434,83 @@ test("V13H VT2: no ready 20 s after socket open -> teardown error (fake timers);
     v.stop();
   }
 });
+
+test("V13I VT3: silent mic stream shows hint at 8 s; stream with signal shows none", async () => {
+  function makeAnalyserAudioContext(sampleValue) {
+    return class FakeAnalyserAudioContext {
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+      createAnalyser() {
+        return {
+          fftSize: 64,
+          getFloatTimeDomainData(buf) {
+            buf.fill(sampleValue);
+          },
+        };
+      }
+      close() {
+        return Promise.resolve();
+      }
+    };
+  }
+
+  // Sub-case 1: silent stream (zeros) -> hint at 8 s, Talk stays on
+  {
+    const env = makeEnv();
+    const errors = [];
+    const v = createVoice({
+      doc: env.doc,
+      win: env.win,
+      wsUrl: "ws://x/mission/api/voice",
+      assetsBase: "/mission/api/voice/assets",
+      speechSynthesis: env.synth,
+      WebSocket: env.FakeWebSocket,
+      AudioContext: makeAnalyserAudioContext(0),
+      now: env.clock.now,
+      setTimeout: env.clock.setTimeout,
+      clearTimeout: env.clock.clearTimeout,
+      onError: (err) => errors.push(err),
+    });
+    await v.start();
+    const ws = env.sockets[0];
+    ws.emit("open", {});
+    ws.emit("message", { data: JSON.stringify({ t: "ready", stt: true, tts: false, langs: ["en", "zh"] }) });
+
+    env.clock.advance(7_999);
+    assert.equal(errors.length, 0, "no hint before 8 s");
+
+    env.clock.advance(1);
+    assert.equal(errors.length, 1, "hint shown at 8 s");
+    assert.equal(errors[0].message, "No sound from the microphone. Check the input device.");
+    assert.equal(v.state, "listening", "Talk stays on");
+    v.stop();
+  }
+
+  // Sub-case 2: stream with signal -> no hint
+  {
+    const env = makeEnv();
+    const errors = [];
+    const v = createVoice({
+      doc: env.doc,
+      win: env.win,
+      wsUrl: "ws://x/mission/api/voice",
+      assetsBase: "/mission/api/voice/assets",
+      speechSynthesis: env.synth,
+      WebSocket: env.FakeWebSocket,
+      AudioContext: makeAnalyserAudioContext(0.1),
+      now: env.clock.now,
+      setTimeout: env.clock.setTimeout,
+      clearTimeout: env.clock.clearTimeout,
+      onError: (err) => errors.push(err),
+    });
+    await v.start();
+    const ws = env.sockets[0];
+    ws.emit("open", {});
+    ws.emit("message", { data: JSON.stringify({ t: "ready", stt: true, tts: false, langs: ["en", "zh"] }) });
+
+    env.clock.advance(10_000);
+    assert.equal(errors.length, 0, "no hint when mic has signal");
+    v.stop();
+  }
+});

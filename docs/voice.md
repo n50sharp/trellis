@@ -22,6 +22,25 @@ The first time you click **Talk**, your browser asks for permission to use your 
 
 If you block or deny microphone access, Talk turns off and shows a permission error. To fix it, allow microphone access for the site in your browser settings and click **Talk** again.
 
+## Talk does nothing
+
+If you click **Talk** and nothing appears in chat, check the status text next to the button:
+
+- **Starting voice...** — the browser is loading the voice files and starting the speech engine. Wait until it changes to **Listening** before speaking.
+- **Listening** — the microphone is open and waiting for speech.
+- **Hearing you** — your speech is being detected.
+- **Thinking** — your speech is being turned into text and sent to the agent.
+
+If it stays on **Listening** and never changes to **Hearing you**:
+
+1. **Check the browser lock icon** in the address bar and make sure **Microphone** is set to **Allow**.
+2. **Check your Windows input level** in **Settings → Sound → Input**. Speak normally and confirm the input level bar moves. If it does not move, pick the right microphone or unmute it.
+
+What each message means:
+
+- `No sound from the microphone. Check the input device.` — Talk is on, but the microphone stream has been silent for 8 seconds. Check the selected input device or mute switch.
+- `Voice did not start on this machine. Try again.` — the speech engine did not answer within 20 seconds. Click **Talk** again.
+
 ## English and Chinese
 
 You can speak in English or Chinese. The local speech-to-text model understands both automatically.

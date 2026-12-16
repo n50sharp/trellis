@@ -4390,3 +4390,39 @@ test("V13H VT1: typed message finishing while still starting keeps Starting voic
     panel.close();
   }
 });
+
+test("V13I VT4: voice/status available prefetches voice assets without getUserMedia", async () => {
+  const { doc, host } = makeHost();
+  let getUserMediaCalls = 0;
+  doc.defaultView = {
+    navigator: {
+      mediaDevices: {
+        getUserMedia: async () => {
+          getUserMediaCalls += 1;
+          return { getTracks: () => [] };
+        },
+      },
+    },
+  };
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/voice/status": () => ({
+      status: 200,
+      body: { available: true, stt: true, tts: false, langs: ["en", "zh"] },
+    }),
+    "GET /mission/api/voice/assets/bundle.min.js": () => ({ status: 200, body: "" }),
+    "GET /mission/api/voice/assets/silero_vad_v5.onnx": () => ({ status: 200, body: "" }),
+    "GET /mission/api/voice/assets/ort-wasm-simd-threaded.wasm": () => ({ status: 200, body: "" }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0 });
+  try {
+    await panel.ready;
+    const urls = calls.map((c) => c.url);
+    assert.ok(urls.includes("/mission/api/voice/assets/bundle.min.js"), "prefetched bundle.min.js");
+    assert.ok(urls.includes("/mission/api/voice/assets/silero_vad_v5.onnx"), "prefetched silero_vad_v5.onnx");
+    assert.ok(urls.includes("/mission/api/voice/assets/ort-wasm-simd-threaded.wasm"), "prefetched ort-wasm-simd-threaded.wasm");
+    assert.equal(getUserMediaCalls, 0, "did not call getUserMedia");
+  } finally {
+    panel.close();
+  }
+});
