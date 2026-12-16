@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"trellis.dev/core/internal/api"
@@ -41,7 +42,8 @@ func wireEgress(srv *api.Server, path string, proto egress.Prototype, rec *telem
 	if v != nil { // never store a typed nil *vault.Vault in the interface
 		secrets = v
 	}
-	h := &egress.Handler{Profiles: profiles, Vault: secrets, Ledger: srv.Ledger, Recorder: rec, Proto: proto}
+	h := &egress.Handler{Profiles: profiles, Vault: secrets, Ledger: srv.Ledger, Recorder: rec, Proto: proto,
+		Bridge: egress.ClaudeBridge(filepath.Dir(path))}
 	if srv.Policy != nil {
 		h.Policy = srv.Policy
 	}
@@ -69,8 +71,12 @@ func (noVault) Values() [][]byte { return nil }
 func providerBackend(v *vault.Vault, h *egress.Handler, path string) *fleetd.ProviderBackend {
 	return &fleetd.ProviderBackend{Vault: v,
 		Upsert: func(name string, u *url.URL, secret, header, scheme string) error {
+			timeout := 120
+			if ps, err := egress.Load(path); err == nil && ps[name] != nil {
+				timeout = ps[name].TimeoutS // setting a provider up again keeps its timeout_s
+			}
 			if err := egress.UpsertProfile(path, &egress.Profile{Name: name, BaseURL: u, Secret: secret, Header: header,
-				Scheme: scheme, TimeoutS: 120, Model: true, Provider: name}); err != nil {
+				Scheme: scheme, TimeoutS: timeout, Model: true, Provider: name}); err != nil {
 				return err
 			}
 			ps, err := egress.Load(path)

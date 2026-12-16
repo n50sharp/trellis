@@ -9,6 +9,7 @@
 package egress
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"os"
@@ -22,8 +23,12 @@ import (
 	"trellis.dev/core/internal/tomlsub"
 )
 
-// DefaultTimeoutS is the per-request timeout when a profile sets no timeout_s.
-const DefaultTimeoutS = 600
+// DefaultTimeoutS is the per-request timeout when a profile sets no timeout_s; a claude-bridge profile gets
+// bridgeTimeoutS, because one Claude Code turn routinely runs for minutes.
+const (
+	DefaultTimeoutS = 600
+	bridgeTimeoutS  = 900
+)
 
 // Profile is one [profile.<name>] table of egress.toml.
 type Profile struct {
@@ -34,6 +39,9 @@ type Profile struct {
 	Scheme   string   // value prefix, for example "Bearer" ("" = the bare value)
 	TimeoutS int      // whole-request timeout including the streamed body
 	Agents   []string // agent ids (or full principals) allowed to use the profile; "*" = any
+	// Bridge is kind = "claude-bridge": a model profile answered in process by the owner's Claude Code, with no
+	// base_url and no secret. BaseURL is the pseudo-host the policy decides on.
+	Bridge bool
 
 	// A model profile is gated by the budget; Pool lists the
 	// credential labels of the provider, secrets named <secret>.<label> in the vault, used round robin.
@@ -108,7 +116,7 @@ func Parse(data []byte) (map[string]*Profile, error) {
 		if out[name] != nil {
 			return nil, bad(t.Line, "duplicate profile %q", name)
 		}
-		cur := &Profile{Name: name, TimeoutS: DefaultTimeoutS}
+		cur := &Profile{Name: name}
 		out[name] = cur
 		for _, e := range t.Entries {
 			if err := cur.set(e); err != nil {
@@ -117,6 +125,14 @@ func Parse(data []byte) (map[string]*Profile, error) {
 		}
 	}
 	for name, p := range out {
+		timeout := DefaultTimeoutS
+		if p.Bridge {
+			if p.BaseURL != nil || p.Secret != "" {
+				return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("egress.toml profile %q: a claude-bridge profile takes no base_url or secret", name))
+			}
+			p.BaseURL, p.Model, timeout = &url.URL{Scheme: "https", Host: "claude-cli"}, true, bridgeTimeoutS
+		}
+		p.TimeoutS = cmp.Or(p.TimeoutS, timeout) // timeout_s is at least 1, so 0 is unset
 		if p.BaseURL == nil {
 			return nil, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("egress.toml profile %q: base_url is required", name))
 		}
@@ -134,6 +150,12 @@ func Parse(data []byte) (map[string]*Profile, error) {
 func (cur *Profile) set(e tomlsub.Entry) error {
 	var err error
 	switch e.Key {
+	case "kind":
+		var s string
+		if s, err = e.Str(); err == nil && s != "claude-bridge" {
+			err = fmt.Errorf("kind %q must be \"claude-bridge\"", s)
+		}
+		cur.Bridge = true
 	case "base_url":
 		var s string
 		if s, err = e.Str(); err == nil {

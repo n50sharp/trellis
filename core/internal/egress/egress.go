@@ -56,6 +56,7 @@ type Handler struct {
 	Ledger   *ledger.Writer      // policy_decision events
 	Recorder *telemetry.Recorder // flight recorder lines (redacted)
 	Client   *http.Client        // nil = DefaultClient(); redirects are never followed
+	Bridge   Bridge              // answers claude-bridge profiles in place of a dial
 	Budget   BudgetGate          // stop gate for model profiles (nil = not gated)
 	Pool     *budget.Pool        // credential pool (nil = one is made on first use)
 	Proto    Prototype           // open mode and upstream proxy (zero value = normal rules, direct dials)
@@ -256,6 +257,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 		up.Body = nil
 	}
 	client := *h.client()
+	if p.Bridge {
+		client.Transport = bridgeTransport{h.Bridge}
+	}
 	if toolFetchAllowed(r) && p.Secret == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {

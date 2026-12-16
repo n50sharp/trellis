@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/budget"
+	"trellis.dev/core/internal/claudebridge"
 	"trellis.dev/core/internal/egress"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
@@ -721,5 +723,287 @@ func TestD25ToolFetchImageAndRedirect(t *testing.T) {
 	}, "")
 	if redirForb.StatusCode != 403 || errorCode(t, redirForb) != errs.E_POLICY_FORBID {
 		t.Fatalf("redirect to metadata: status %d, want 403 E_POLICY_FORBID", redirForb.StatusCode)
+	}
+}
+
+// Tests for the claude-bridge profile kind: model calls answered by the local Claude Code CLI.
+
+const claudeProfile = `
+[profile.claude]
+kind = "claude-bridge"
+agents = ["coder"]
+`
+
+type fakeDecider struct {
+	effect policy.Effect
+	mu     sync.Mutex
+	reqs   []policy.Request
+}
+
+func (d *fakeDecider) Decide(r policy.Request) policy.Decision {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.reqs = append(d.reqs, r)
+	return policy.Decision{Effect: d.effect}
+}
+
+type refusingBudget struct{}
+
+func (refusingBudget) Check(context.Context, string) (*budget.Refusal, error) {
+	return &budget.Refusal{Period: "day", SpentUSD: 2, LimitUSD: 1}, nil
+}
+
+func newBridgeEnv(t *testing.T, toml string, b egress.Bridge) (*env, *fakeDecider) {
+	t.Helper()
+	e := newEnv(t, "agent:coder", toml, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "the upstream must not be called", http.StatusTeapot)
+	})
+	d := &fakeDecider{effect: policy.Permit}
+	e.h.Policy = d
+	e.h.Bridge = b
+	return e, d
+}
+
+func sseEvent(name, data string) string { return "event: " + name + "\ndata: " + data + "\n\n" }
+
+func TestClaudeBridgeStreamsThroughRedactor(t *testing.T) {
+	const reqBody = `{"model":"m","messages":[{"role":"user","content":"hi"}],"stream":true}`
+	var gotBody atomic.Value
+	e, d := newBridgeEnv(t, claudeProfile, func(_ context.Context, body []byte, w io.Writer) error {
+		gotBody.Store(string(body))
+		delta := sseEvent("content_block_delta", `{"type":"content_block_delta","delta":{"text":"`+testSecret+`"}}`)
+		cut := strings.Index(delta, testSecret) + len(testSecret)/2
+		for _, part := range []string{sseEvent("message_start", `{"type":"message_start"}`), delta[:cut], delta[cut:], sseEvent("message_stop", `{"type":"message_stop"}`)} {
+			if _, err := io.WriteString(w, part); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	resp := e.do(http.MethodPost, "/egress/claude/v1/messages", map[string]string{"Content-Type": "application/json"}, reqBody)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("status %d content-type %q body %s", resp.StatusCode, resp.Header.Get("Content-Type"), raw)
+	}
+	if got, _ := gotBody.Load().(string); got != reqBody {
+		t.Fatalf("bridge got body %q, want %q", got, reqBody)
+	}
+	out := string(raw)
+	if !strings.Contains(out, "message_start") || !strings.Contains(out, "message_stop") || strings.Contains(out, testSecret) {
+		t.Fatalf("stream = %q", out)
+	}
+	if e.hits.Load() != 0 {
+		t.Fatalf("upstream hits = %d, want 0", e.hits.Load())
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.reqs) == 0 || d.reqs[0].Resource.Host != "claude-cli" {
+		t.Fatalf("policy saw %+v, want Resource.Host claude-cli", d.reqs)
+	}
+}
+
+func TestClaudeBridgeKeepsPolicyAndBudget(t *testing.T) {
+	var calls atomic.Int64
+	bridge := func(context.Context, []byte, io.Writer) error {
+		calls.Add(1)
+		return nil
+	}
+	t.Run("forbid", func(t *testing.T) {
+		e, d := newBridgeEnv(t, claudeProfile, bridge)
+		d.effect = policy.Forbid
+		resp := e.do(http.MethodPost, "/egress/claude/v1/messages", nil, `{}`)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("status %d, want 403", resp.StatusCode)
+		}
+		if calls.Load() != 0 || e.hits.Load() != 0 {
+			t.Fatalf("bridge calls %d, upstream hits %d, want 0", calls.Load(), e.hits.Load())
+		}
+	})
+	t.Run("budget", func(t *testing.T) {
+		e, _ := newBridgeEnv(t, claudeProfile, bridge)
+		e.h.Budget = refusingBudget{}
+		resp := e.do(http.MethodPost, "/egress/claude/v1/messages", nil, `{}`)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusPaymentRequired {
+			t.Fatalf("status %d, want 402", resp.StatusCode)
+		}
+		if calls.Load() != 0 || e.hits.Load() != 0 {
+			t.Fatalf("bridge calls %d, upstream hits %d, want 0", calls.Load(), e.hits.Load())
+		}
+	})
+}
+
+func TestClaudeBridgeTimeout(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		var left atomic.Int64
+		e, _ := newBridgeEnv(t, claudeProfile, func(ctx context.Context, _ []byte, w io.Writer) error {
+			if dl, ok := ctx.Deadline(); ok {
+				left.Store(int64(time.Until(dl)))
+			}
+			_, err := io.WriteString(w, sseEvent("message_stop", `{"type":"message_stop"}`))
+			return err
+		})
+		resp := e.do(http.MethodPost, "/egress/claude/v1/messages", nil, `{}`)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if d := time.Duration(left.Load()); d < 890*time.Second || d > 900*time.Second {
+			t.Fatalf("bridge deadline in %v, want 890s..900s (status %d)", d, resp.StatusCode)
+		}
+	})
+	t.Run("expires", func(t *testing.T) {
+		e, _ := newBridgeEnv(t, claudeProfile+"timeout_s = 1\n", func(ctx context.Context, _ []byte, _ io.Writer) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		resp := e.do(http.MethodPost, "/egress/claude/v1/messages", nil, `{}`)
+		if resp.StatusCode != http.StatusGatewayTimeout {
+			resp.Body.Close()
+			t.Fatalf("status %d, want 504", resp.StatusCode)
+		}
+		if code := errorCode(t, resp); code != errs.E_TIMEOUT {
+			t.Fatalf("code %q, want %q", code, errs.E_TIMEOUT)
+		}
+	})
+}
+
+func TestClaudeBridgeErrors(t *testing.T) {
+	cases := []struct {
+		name      string
+		err       error
+		status    int
+		errType   string // Anthropic-shaped error.type; empty = not checked
+		errCode   string // core error code; empty = not checked
+		wantReset string
+	}{
+		{"rate limit", &claudebridge.Error{Status: 429, Code: "rate_limit", Message: "limit " + testSecret, ResetsAt: 1234}, 429, "rate_limit", "", "1234"},
+		{"auth", &claudebridge.Error{Status: 401, Code: "authentication_failed", Message: "x"}, 401, "authentication_failed", "", ""},
+		{"not installed", fmt.Errorf("%w: x", claudebridge.ErrNotInstalled), 503, "api_error", "", ""},
+		{"bad request", fmt.Errorf("%w: x", claudebridge.ErrBadRequest), 400, "invalid_request_error", "", ""},
+		{"other", errors.New("boom"), 502, "", errs.E_PROVIDER, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _ := newBridgeEnv(t, claudeProfile, func(context.Context, []byte, io.Writer) error { return tc.err })
+			resp := e.do(http.MethodPost, "/egress/claude/v1/messages", nil, `{}`)
+			if resp.StatusCode != tc.status {
+				resp.Body.Close()
+				t.Fatalf("status %d, want %d", resp.StatusCode, tc.status)
+			}
+			if got := resp.Header.Get("Anthropic-Ratelimit-Unified-Reset"); got != tc.wantReset {
+				t.Errorf("reset header %q, want %q", got, tc.wantReset)
+			}
+			if tc.errCode != "" {
+				if code := errorCode(t, resp); code != tc.errCode {
+					t.Fatalf("code %q, want %q", code, tc.errCode)
+				}
+				return
+			}
+			defer resp.Body.Close()
+			raw, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), testSecret) {
+				t.Fatalf("secret leaked: %s", raw)
+			}
+			var body struct {
+				Type  string `json:"type"`
+				Error struct {
+					Type    string `json:"type"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatalf("body %q: %v", raw, err)
+			}
+			if body.Type != "error" || body.Error.Type != tc.errType || body.Error.Message == "" {
+				t.Fatalf("body %s, want type error / error.type %q with a message", raw, tc.errType)
+			}
+		})
+	}
+}
+
+func TestClaudeBridgeAfterStart(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		truncated bool
+	}{
+		{"provider error event", &claudebridge.Error{Status: 502, Message: "late"}, false},
+		{"cut", errors.New("cut"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _ := newBridgeEnv(t, claudeProfile, func(_ context.Context, _ []byte, w io.Writer) error {
+				if _, err := io.WriteString(w, sseEvent("message_start", `{"type":"message_start"}`)); err != nil {
+					return err
+				}
+				return tc.err
+			})
+			resp := e.do(http.MethodPost, "/egress/claude/v1/messages", nil, `{}`)
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status %d, want 200", resp.StatusCode)
+			}
+			_, err := io.ReadAll(resp.Body)
+			if tc.truncated && err == nil {
+				t.Fatal("body ended cleanly, want a truncated stream")
+			}
+			if !tc.truncated && err != nil {
+				t.Fatalf("ReadAll: %v", err)
+			}
+		})
+	}
+}
+
+func TestClaudeBridgeOnlyMessages(t *testing.T) {
+	var calls atomic.Int64
+	e, _ := newBridgeEnv(t, claudeProfile, func(context.Context, []byte, io.Writer) error {
+		calls.Add(1)
+		return nil
+	})
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/egress/claude/v1/models"},
+		{http.MethodPost, "/egress/claude/v1/messages/count_tokens"},
+	} {
+		resp := e.do(c.method, c.path, nil, `{}`)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s %s = %d, want 404", c.method, c.path, resp.StatusCode)
+		}
+	}
+	if calls.Load() != 0 || e.hits.Load() != 0 {
+		t.Fatalf("bridge calls %d, upstream hits %d, want 0", calls.Load(), e.hits.Load())
+	}
+}
+
+func TestParseClaudeBridgeProfile(t *testing.T) {
+	ps, err := egress.Parse([]byte(claudeProfile))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	p := ps["claude"]
+	if p == nil || !p.Bridge || !p.Model || p.TimeoutS != 900 || p.BaseURL == nil || p.BaseURL.String() != "https://claude-cli" {
+		t.Fatalf("profile = %+v", p)
+	}
+	ps, err = egress.Parse([]byte(claudeProfile + "timeout_s = 42\n"))
+	if err != nil {
+		t.Fatalf("Parse with timeout_s: %v", err)
+	}
+	if got := ps["claude"].TimeoutS; got != 42 {
+		t.Fatalf("explicit timeout_s = %d, want 42", got)
+	}
+	for name, toml := range map[string]string{
+		"unknown kind":       "[profile.x]\nkind = \"other\"\nbase_url = \"https://example.test\"\nagents = [\"coder\"]\n",
+		"with base_url":      claudeProfile + "base_url = \"https://example.test\"\n",
+		"with secret+header": claudeProfile + "secret = \"anthropic\"\nheader = \"x-api-key\"\n",
+	} {
+		if _, err := egress.Parse([]byte(toml)); err == nil {
+			t.Errorf("%s: Parse accepted %q", name, toml)
+		}
 	}
 }

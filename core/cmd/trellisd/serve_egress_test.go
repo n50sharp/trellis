@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"trellis.dev/core/internal/api"
+	"trellis.dev/core/internal/egress"
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/vault"
 )
@@ -164,5 +165,122 @@ func TestProviderSetupEgressLiveAndEmptyKeepsOld(t *testing.T) {
 	defer mu.Unlock()
 	if len(gotAuth) != 1 || gotAuth[0] != "GET /v1/models Bearer sk-legacy-99" {
 		t.Fatalf("legacy upstream auth = %v", gotAuth)
+	}
+}
+
+// A new provider profile written by provider.setup gets the 120 s default, and re-running it keeps that.
+func TestProviderSetupNewProfileTimeout120(t *testing.T) {
+	dir := t.TempDir()
+	coreCfg := filepath.Join(dir, "core.toml")
+	if err := os.WriteFile(coreCfg, []byte("[prototype]\nopen = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "egress.toml")
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := serveEgress(&api.Server{}, path, coreCfg, nil, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fleetd.SetProviderBackend(nil) })
+	b := providerBackend(v, h, path)
+	for _, key := range []string{"sk-x", ""} {
+		if _, err := fleetd.SetupProvider(b, "owner", fleetd.ProviderSetupInput{
+			Provider: "openai", BaseURL: "https://api.openai.com/v1", API: "openai-completions", Model: "m1", Key: key,
+		}); err != nil {
+			t.Fatalf("SetupProvider(key %q): %v", key, err)
+		}
+		ps, err := egress.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := ps["openai"]; p == nil || p.TimeoutS != 120 {
+			t.Fatalf("key %q: openai profile = %+v, want TimeoutS 120", key, p)
+		}
+	}
+}
+
+// provider.setup rewrites egress.toml: a bridge profile and hand-set timeouts must survive it.
+func TestProviderSetupKeepsExistingTimeouts(t *testing.T) {
+	dir := t.TempDir()
+	coreCfg := filepath.Join(dir, "core.toml")
+	if err := os.WriteFile(coreCfg, []byte("[prototype]\nopen = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "egress.toml")
+	start := "[profile.claude]\nkind = \"claude-bridge\"\nagents = [\"*\"]\ntimeout_s = 900\n\n" +
+		"[profile.nous]\nbase_url = \"https://example.test\"\nsecret = \"provider.nous\"\nheader = \"Authorization\"\nscheme = \"Bearer\"\nmodel = true\ntimeout_s = 300\n"
+	if err := os.WriteFile(path, []byte(start), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := serveEgress(&api.Server{}, path, coreCfg, nil, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fleetd.SetProviderBackend(nil) })
+	b := providerBackend(v, h, path)
+	if _, err := fleetd.SetupProvider(b, "owner", fleetd.ProviderSetupInput{
+		Provider: "openrouter", BaseURL: "https://openrouter.ai/api/v1", API: "openai-completions", Model: "m1", Key: "sk-x",
+	}); err != nil {
+		t.Fatalf("SetupProvider(openrouter): %v", err)
+	}
+	ps, err := egress.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := ps["claude"]; p == nil || !p.Bridge || p.TimeoutS != 900 {
+		t.Fatalf("claude profile after another setup = %+v", p)
+	}
+	if p := ps["openrouter"]; p == nil || p.TimeoutS != 120 {
+		t.Fatalf("openrouter profile = %+v, want TimeoutS 120", p)
+	}
+	if _, err := fleetd.SetupProvider(b, "owner", fleetd.ProviderSetupInput{
+		Provider: "nous", BaseURL: "https://example.test", API: "openai-completions", Model: "m1", Key: "sk-y",
+	}); err != nil {
+		t.Fatalf("SetupProvider(nous): %v", err)
+	}
+	ps, err = egress.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := ps["nous"]; p == nil || p.TimeoutS != 300 {
+		t.Fatalf("nous profile = %+v, want TimeoutS 300", p)
+	}
+}
+
+// With no claude on PATH the served bridge profile answers 503: the real claudebridge is wired.
+func TestClaudeBridgeIsWired(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	dir := t.TempDir()
+	coreCfg := filepath.Join(dir, "core.toml")
+	if err := os.WriteFile(coreCfg, []byte("[prototype]\nopen = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "egress.toml")
+	if err := os.WriteFile(path, []byte("[profile.claude]\nkind = \"claude-bridge\"\nagents = [\"*\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := serveEgress(&api.Server{}, path, coreCfg, nil, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fleetd.SetProviderBackend(nil) })
+	req := httptest.NewRequest(http.MethodPost, "/egress/claude/v1/messages",
+		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	req = req.WithContext(api.WithPrincipal(req.Context(), "aux", api.Peer{}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST /egress/claude/v1/messages = %d %s, want 503", rec.Code, rec.Body.String())
 	}
 }
