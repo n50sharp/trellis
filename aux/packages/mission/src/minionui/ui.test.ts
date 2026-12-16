@@ -382,6 +382,7 @@ test("R38 rework: the minion page itself carries the Terminal panel and loads te
     for (const [f, ct] of [
       ["voice.mjs", /javascript/],
       ["voice-player.mjs", /javascript/],
+      ["voice-echo.mjs", /javascript/],
       ["voice.css", /css/],
     ] as const) {
       const r = await fetch(`${base}/${f}`);

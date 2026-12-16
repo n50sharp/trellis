@@ -61,6 +61,7 @@ const PAGES: Record<string, string> = {
   "assist-status.mjs": "assist-status.mjs", // K17: assist-panel.mjs imports it (the live \"what the agent waits on\" line); a forgotten file is a 404 on the minion page
   "voice.mjs": "voice.mjs", // R77: Agent Chat Talk button (browser VAD + voice socket)
   "voice-player.mjs": "voice-player.mjs", // R77: imported by voice.mjs
+  "voice-echo.mjs": "voice-echo.mjs", // V13P: imported by voice.mjs
   "voice.css": "voice.css", // R77: voice button & status styles
   "pane-label.mjs": "pane-label.mjs", // D49: shared pane picker labels
   "canvas-slots.mjs": "canvas-slots.mjs", // R180: the agent's pane / "agent is here" (minion-operate.mjs and pane-label.mjs import it)

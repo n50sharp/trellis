@@ -1,5 +1,6 @@
 // Browser voice client: mic + Silero VAD, trellis-voice.v1 WebSocket, and gapless PCM playback.
 // Implements the voice protocol.
+import { createEchoGuard } from "./voice-echo.mjs";
 import { createVoicePlayer } from "./voice-player.mjs";
 
 const MAX_UTT_SAMPLES = 16000 * 30;
@@ -287,8 +288,11 @@ export function createVoice({
   let restoreSynthSpeak = null;
   let echoOn = false;
   let bargedThisSpeech = false;
+  let queuedAtBarge = []; // reply sentences the barge-in cut before they started playing
   let startedWhileSpeaking = false;
   let loudMs = 0;
+  const echoGuard = createEchoGuard(now);
+  const echoChecks = new Map(); // utt id -> is this transcript only our own voice?
 
   // Working-on-it ack, tool status, and SpeechTiming state
   const internalUtterances = new WeakSet();
@@ -328,7 +332,11 @@ export function createVoice({
   function pruneStaleSynth(t = now()) {
     if (synthRecords.length === 0) return;
     const before = synthRecords.length;
-    synthRecords = synthRecords.filter((r) => t - r.at < RECOVERY_TIMEOUT_MS);
+    synthRecords = synthRecords.filter((r) => {
+      const fresh = t - r.at < RECOVERY_TIMEOUT_MS;
+      if (!fresh) r.endAudible?.();
+      return fresh;
+    });
     if (synthRecords.length !== before) refreshEcho();
   }
 
@@ -360,11 +368,17 @@ export function createVoice({
     const original = synth.speak;
     const wrapped = function speak(u) {
       if (u && typeof u === "object") {
-        const rec = { u, gen: synthGen, at: now(), done: false, prevEnd: u.onend, prevErr: u.onerror };
+        const rec = { u, gen: synthGen, at: now(), done: false, endAudible: null, prevEnd: u.onend, prevErr: u.onerror };
         synthRecords.push(rec);
+        const prevStart = u.onstart;
+        u.onstart = (ev) => {
+          if (!rec.done) rec.endAudible ??= echoGuard.audible(u.text);
+          try { prevStart?.call(u, ev); } catch {}
+        };
         u.onend = (ev) => {
           if (rec.done) return;
           rec.done = true;
+          rec.endAudible?.();
           synthRecords = synthRecords.filter((r) => r !== rec);
           if (rec.gen === synthGen && !internalUtterances.has(u) && typeof u.text === "string" && u.text) {
             lastHeard = u.text;
@@ -376,6 +390,7 @@ export function createVoice({
         u.onerror = (ev) => {
           if (rec.done) return;
           rec.done = true;
+          rec.endAudible?.();
           synthRecords = synthRecords.filter((r) => r !== rec);
           refreshEcho();
           try { rec.prevErr?.call(u, ev); } catch {}
@@ -409,6 +424,7 @@ export function createVoice({
     for (const rec of pending) {
       if (rec.done) continue;
       rec.done = true;
+      rec.endAudible?.();
       try { rec.prevErr?.call(rec.u, { type: "error", error: "interrupted", utterance: rec.u }); } catch {}
     }
   }
@@ -823,6 +839,7 @@ export function createVoice({
 
     queuedSayIds.clear();
     sayTexts.clear();
+    echoChecks.clear();
     currentPcmId = null;
     waitingText = null;
     if (releaseTimer) clearTimeout(releaseTimer);
@@ -860,6 +877,15 @@ export function createVoice({
       case "text": {
         utteranceBeingSent = false;
         const heard = msg.text || "";
+        const isOwnReply = echoChecks.get(msg.id);
+        echoChecks.delete(msg.id);
+        if (isOwnReply?.(heard)) {
+          // Nobody spoke: post nothing, and do not tell the agent it was interrupted.
+          interruption = null;
+          setState(muted ? "muted" : "listening");
+          maybeSpeakAnnouncement();
+          break;
+        }
         if (agentBusy && heard.trim()) {
           // Speech never cancels a running agent turn: keep what was heard until the panel is free.
           // Only one waits; a newer one replaces it.
@@ -990,7 +1016,8 @@ export function createVoice({
         },
         onSpeechEnd: (audioFloat32) => {
           if (stopped || muted) return;
-          const wasEcho = startedWhileSpeaking && !bargedThisSpeech;
+          const barged = bargedThisSpeech;
+          const wasEcho = startedWhileSpeaking && !barged;
           startedWhileSpeaking = false;
           bargedThisSpeech = false;
           if (wasEcho) return; // only Trellis's own voice came back through the speakers
@@ -1003,6 +1030,7 @@ export function createVoice({
             return;
           }
           const id = nextId("utt");
+          echoChecks.set(id, echoGuard.capture(speechStartAt, barged ? queuedAtBarge : null));
           utteranceBeingSent = true;
           uttSentAt = t;
           scheduleRecovery(RECOVERY_TIMEOUT_MS);
@@ -1091,6 +1119,7 @@ export function createVoice({
   function bargeIn() {
     if (stopped || muted || !isSpeaking()) return;
     bargedThisSpeech = true;
+    queuedAtBarge = synthRecords.filter((r) => !r.endAudible).map((r) => r.u.text);
     const t = now();
     ownerSpeakingRaw = true;
     speechStartAt = t;

@@ -363,6 +363,30 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## hermes-agent: Talk echo guard
+
+- Version: v1.0.2 (commit 750c82d8c6e), https://github.com/NousResearch/hermes-agent
+- Licence: MIT, Copyright (c) 2025 Nous Research
+- Ported into `aux/packages/mission/static/voice-echo.mjs`: the transcript self-echo check `isTtsEcho` with its
+  difflib-style similarity (`apps/desktop/src/lib/voice-tts-echo.ts`), the audible-speech span ledger
+  (`apps/desktop/src/lib/voice-audible-speech.ts`), and the 5 s barge-in and 3 s post-playback comparison windows
+  (`apps/desktop/src/app/chat/composer/hooks/use-voice-conversation.ts`).
+- The same file takes the idea of a short echo-gate hold after playback from hermes-talk v0.25.0 (`ECHO_GATE_HOLD_MS`,
+  `talk_audio.py`; MIT, see the hermes-talk section above). No hermes-talk code is copied for it.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## hermes-jev
 
 - Used in: `aux/packages/agent-runtime/src/fast_privacy.ts` (`is_sensitive()` and `redact()` from `jevkit/privacy.py`, ported to `gateStrings()` / `fastRedact()`).
