@@ -18,6 +18,7 @@ import { atomicWriteJsonSync, missionSessionId } from "@trellis/aux-sdk";
 import { fail as err, NOSNIFF_HEADERS, readJsonObject, sendError, sendJson } from "../http.ts";
 import { cleanReply } from "../../../agent-runtime/src/reply_clean.ts";
 import { createWelcome, type IsolationController, type Welcome } from "../welcome/index.ts";
+import { checkClaudeCliStatus, type ClaudeCliStatus } from "../welcome/api.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../web/context_meter.ts";
 import { sendStaticFile, sendStaticText } from "../web/static_send.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
@@ -136,6 +137,8 @@ export interface MinionUiDeps {
   };
   /** node isolation status & switch persistence. */
   isolation?: IsolationController;
+  /** Local Claude Code CLI status probe (defaults to checkClaudeCliStatus). */
+  claudeStatus?: () => Promise<ClaudeCliStatus>;
   /** Where terminal.mjs/css, context-meter.mjs and minion-operate.html are read from; default: the package's static/ dir. */
   staticDir?: string;
   /** The Apprentice approvals of this node and the mode it last learnt; default: the node's own (trust/run_approvals.ts). */
@@ -662,6 +665,9 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
         if (!deps.isolation) throw err("E_NOT_FOUND", "isolation setting is not available on this node");
         const b = await readBody(req);
         return json(res, 200, await deps.isolation.set(String(b.mode ?? ""), by)), true;
+      }
+      if (p === "/mission/api/welcome/claude/status" && m === "GET") {
+        return json(res, 200, await (deps.claudeStatus ? deps.claudeStatus() : checkClaudeCliStatus())), true;
       }
       if (p === "/mission/api/welcome/models" && m === "GET") {
         if (!deps.models) throw err("E_NOT_FOUND", "no model list on this node");

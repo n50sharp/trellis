@@ -126,3 +126,22 @@ test("D7: reconcileLiveModels maps stale agent/welcome model names when live lis
   assert.equal((await w.get()).model, "deepseek/deepseek-v4-flash-0731");
   assert.match(fs.readFileSync(path.join(cfg, "agents", "overlord.toml"), "utf8"), /deepseek\/deepseek-v4-flash-0731/);
 });
+
+test("K54 c4: saving claude preset writes [model.claude-*] with egress_profile claude and zero cost", async () => {
+  const { w, cfg } = setup();
+  const model = "claude-sonnet-5-5[1m]";
+  const s = await w.save({ name: "Ada", provider: "claude", model, by: "human:ada" });
+  assert.equal(s.provider, "claude");
+  assert.equal(s.model, model);
+  assert.equal(s.api, "anthropic-messages");
+  const toml = fs.readFileSync(path.join(cfg, "models.toml"), "utf8");
+  assert.ok(toml.includes(`[model."${model}"]`));
+  assert.match(toml, /provider = "claude"/);
+  assert.match(toml, /api = "anthropic-messages"/);
+  assert.match(toml, /egress_profile = "claude"/);
+  assert.match(toml, /context_window = 1000000/);
+  assert.match(toml, /cost_input = 0\ncost_output = 0/);
+  for (const a of ["overlord", "assistant"]) {
+    assert.match(fs.readFileSync(path.join(cfg, "agents", `${a}.toml`), "utf8"), /model = "claude-sonnet-5-5\[1m\]"/);
+  }
+});

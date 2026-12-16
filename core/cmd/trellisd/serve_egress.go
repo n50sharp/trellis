@@ -71,12 +71,21 @@ func (noVault) Values() [][]byte { return nil }
 func providerBackend(v *vault.Vault, h *egress.Handler, path string) *fleetd.ProviderBackend {
 	return &fleetd.ProviderBackend{Vault: v,
 		Upsert: func(name string, u *url.URL, secret, header, scheme string) error {
+			isBridge := name == "claude" || (secret == "" && header == "" && (u == nil || u.Host == "claude-cli"))
 			timeout := 120
+			if isBridge {
+				timeout = 900
+			}
 			if ps, err := egress.Load(path); err == nil && ps[name] != nil {
 				timeout = ps[name].TimeoutS // setting a provider up again keeps its timeout_s
 			}
-			if err := egress.UpsertProfile(path, &egress.Profile{Name: name, BaseURL: u, Secret: secret, Header: header,
-				Scheme: scheme, TimeoutS: timeout, Model: true, Provider: name}); err != nil {
+			prof := &egress.Profile{Name: name, TimeoutS: timeout, Model: true, Provider: name}
+			if isBridge {
+				prof.Bridge = true
+			} else {
+				prof.BaseURL, prof.Secret, prof.Header, prof.Scheme = u, secret, header, scheme
+			}
+			if err := egress.UpsertProfile(path, prof); err != nil {
 				return err
 			}
 			ps, err := egress.Load(path)
@@ -92,15 +101,25 @@ func providerBackend(v *vault.Vault, h *egress.Handler, path string) *fleetd.Pro
 				return "", "", err
 			}
 			if name == "" {
-				for _, n := range slices.Sorted(maps.Keys(ps)) {
-					if ps[n].Model {
-						name = n
+				// Pick keyed model profiles before claude-bridge so claude does not sort ahead of nous.
+				for _, bridge := range []bool{false, true} {
+					for _, n := range slices.Sorted(maps.Keys(ps)) {
+						if ps[n].Model && ps[n].Bridge == bridge {
+							name = n
+							break
+						}
+					}
+					if name != "" {
 						break
 					}
 				}
 			}
 			if p := ps[name]; p != nil {
-				return name, p.BaseURL.String(), nil
+				base := ""
+				if p.BaseURL != nil {
+					base = p.BaseURL.String()
+				}
+				return name, base, nil
 			}
 			return name, "", nil
 		}}

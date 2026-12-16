@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1005,5 +1006,32 @@ func TestParseClaudeBridgeProfile(t *testing.T) {
 		if _, err := egress.Parse([]byte(toml)); err == nil {
 			t.Errorf("%s: Parse accepted %q", name, toml)
 		}
+	}
+}
+
+func TestUpsertClaudeBridgeProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "egress.toml")
+	if err := os.WriteFile(path, []byte("[profile.nous]\nbase_url = \"https://example.test\"\nsecret = \"provider.nous\"\nheader = \"Authorization\"\nscheme = \"Bearer\"\nmodel = true\ntimeout_s = 120\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := egress.UpsertProfile(path, &egress.Profile{Name: "claude", Bridge: true, Model: true, Provider: "claude"}); err != nil {
+		t.Fatalf("UpsertProfile(claude-bridge): %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "base_url = \"\"") || !strings.Contains(string(raw), `kind = "claude-bridge"`) {
+		t.Fatalf("unexpected egress.toml:\n%s", raw)
+	}
+	ps, err := egress.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if p := ps["claude"]; p == nil || !p.Bridge || !p.Model || p.TimeoutS != 900 || p.Secret != "" {
+		t.Fatalf("claude profile = %+v", p)
+	}
+	if ps["nous"] == nil {
+		t.Fatal("nous profile was lost")
 	}
 }

@@ -146,6 +146,25 @@ export const SAMPLE_WELCOME = {
         { id: "openrouter/auto", label: "openrouter/auto" },
       ],
     },
+    {
+      id: "claude",
+      label: "Claude Code (subscription)",
+      base_url: "https://api.anthropic.com",
+      api: "anthropic-messages",
+      key_header: "",
+      key_scheme: "",
+      models: [
+        { id: "claude-sonnet-5-5[1m]", label: "Claude Sonnet 5.5", context_window: 1000000 },
+        { id: "claude-sonnet-5[1m]", label: "Claude Sonnet 5", context_window: 1000000 },
+        { id: "claude-haiku-5-5[1m]", label: "Claude Haiku 5.5", context_window: 1000000 },
+        { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5", context_window: 200000 },
+        { id: "claude-opus-5-5[1m]", label: "Claude Opus 5.5", context_window: 1000000 },
+        { id: "claude-opus-5[1m]", label: "Claude Opus 5", context_window: 1000000 },
+        { id: "claude-opus-4-8[1m]", label: "Claude Opus 4.8", context_window: 1000000 },
+        { id: "claude-fable-5-2[1m]", label: "Claude Fable 5.2 (usage credits on Pro)", context_window: 1000000 },
+        { id: "claude-fable-5-1[1m]", label: "Claude Fable 5.1 (usage credits on Pro)", context_window: 1000000 },
+      ],
+    },
   ],
 };
 
@@ -285,7 +304,12 @@ export function mountWelcome(root, opts = {}) {
     modelNote: byId("model-note"),
     keyInput: byId("ai-key"),
     keyHint: byId("key-hint"),
-    keyField: null,
+    keyField: byId("key-field"),
+    claudeSection: null,
+    claudeCostNote: null,
+    claudeStatus: null,
+    claudeHint: null,
+    claudeRefreshBtn: null,
     nousSection: null,
     nousNotice: null,
     nousModeSubBtn: null,
@@ -337,9 +361,15 @@ export function mountWelcome(root, opts = {}) {
       expiresAtMs: null,
     },
     nousNotices: [],
+    claude: {
+      state: "",
+      line: "",
+      hint: "",
+    },
   };
   let modelsPending = Promise.resolve();
   let nousPending = Promise.resolve();
+  let claudePending = Promise.resolve();
   let nousPollTimer = null;
 
   function ensureBackToOperateButton() {
@@ -596,19 +626,133 @@ export function mountWelcome(root, opts = {}) {
     dom.nousNotice.hidden = lines.length === 0;
   }
 
+  function isNoKeyProvider(p) {
+    return Boolean(p && !p.key_header && !p.key_scheme);
+  }
+
+  function ensureClaudeUi() {
+    if (!doc || !dom.form) return;
+    if (dom.claudeSection) return;
+    if (!dom.keyField && dom.keyInput?.parentNode && dom.keyInput.parentNode !== dom.form) {
+      dom.keyField = dom.keyInput.parentNode;
+    }
+
+    const section = doc.createElement("div");
+    section.id = "claude-auth-section";
+    section.className = "field";
+    section.hidden = true;
+
+    const label = doc.createElement("label");
+    label.textContent = "Claude Code (subscription)";
+
+    const box = doc.createElement("div");
+    box.className = "isolation-confirm";
+
+    const costNote = doc.createElement("p");
+    costNote.id = "claude-cost-note";
+    costNote.className = "field-hint";
+    costNote.textContent = "Claude subscription (no cost tracking)";
+
+    const statusLine = doc.createElement("p");
+    statusLine.id = "claude-status";
+    statusLine.className = "field-hint";
+    statusLine.setAttribute("aria-live", "polite");
+
+    const hintLine = doc.createElement("p");
+    hintLine.id = "claude-hint";
+    hintLine.className = "field-hint";
+
+    const refreshBtn = doc.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.id = "claude-status-refresh";
+    refreshBtn.className = "btn";
+    refreshBtn.textContent = "Check status";
+
+    box.append(costNote, statusLine, hintLine, refreshBtn);
+    section.append(label, box);
+
+    const anchor = dom.keyField || dom.keyInput || dom.continueBtn || dom.errorLine;
+    if (typeof dom.form.insertBefore === "function" && anchor && anchor.parentNode === dom.form) {
+      dom.form.insertBefore(section, anchor);
+    } else {
+      dom.form.appendChild(section);
+    }
+
+    dom.claudeSection = section;
+    dom.claudeCostNote = costNote;
+    dom.claudeStatus = statusLine;
+    dom.claudeHint = hintLine;
+    dom.claudeRefreshBtn = refreshBtn;
+    refreshBtn.addEventListener("click", () => { void fetchClaudeStatus(); });
+  }
+
+  function renderClaudeAuth() {
+    ensureClaudeUi();
+    if (!dom.claudeSection) return;
+    const isClaude = isNoKeyProvider(currentProvider());
+    dom.claudeSection.hidden = !isClaude;
+    if (!isClaude) return;
+
+    if (dom.keyField) dom.keyField.hidden = true;
+    if (dom.keyInput) dom.keyInput.hidden = true;
+    if (dom.keyHint) dom.keyHint.hidden = true;
+    if (dom.claudeCostNote) dom.claudeCostNote.textContent = "Claude subscription (no cost tracking)";
+    if (dom.claudeStatus) dom.claudeStatus.textContent = state.claude.line || "Checking Claude Code on this machine…";
+    if (dom.claudeHint) {
+      dom.claudeHint.textContent = state.claude.hint || "";
+      dom.claudeHint.hidden = !state.claude.hint;
+    }
+  }
+
+  function fetchClaudeStatus() {
+    const run = (async () => {
+      if (!doFetch) return null;
+      setButtonLoading(dom.claudeRefreshBtn, true);
+      try {
+        const res = await doFetch("/mission/api/welcome/claude/status", { headers: { Accept: "application/json" } });
+        if (!res?.ok) {
+          state.claude = { state: "", line: "Could not check Claude Code status.", hint: "" };
+          renderClaudeAuth();
+          return null;
+        }
+        const data = await readJsonSafe(res);
+        state.claude = {
+          state: typeof data?.state === "string" ? data.state : "",
+          line: typeof data?.line === "string" ? data.line : "",
+          hint: typeof data?.hint === "string" ? data.hint : "",
+        };
+        renderClaudeAuth();
+        return data;
+      } catch {
+        state.claude = { state: "", line: "Could not check Claude Code status.", hint: "" };
+        renderClaudeAuth();
+        return null;
+      } finally {
+        setButtonLoading(dom.claudeRefreshBtn, false);
+      }
+    })();
+    claudePending = run;
+    return run;
+  }
+
   function renderNousAuth() {
     ensureNousUi();
     if (!dom.nousSection) return;
-    const isNous = currentProvider()?.id === "nous";
+    const active = currentProvider();
+    const isNous = active?.id === "nous";
+    const isNoKey = isNoKeyProvider(active);
     renderNousNotices(isNous && state.role !== "minion");
     if (!isNous) {
       dom.nousSection.hidden = true;
-      if (dom.keyField) dom.keyField.hidden = false;
-      if (dom.keyInput) dom.keyInput.hidden = false;
-      renderKeyHint();
+      if (dom.keyField) dom.keyField.hidden = isNoKey;
+      if (dom.keyInput) dom.keyInput.hidden = isNoKey;
+      if (isNoKey && dom.keyHint) dom.keyHint.hidden = true;
+      else renderKeyHint();
       stopNousPoll();
+      renderClaudeAuth();
       return;
     }
+    renderClaudeAuth();
 
     dom.nousSection.hidden = false;
     const isSub = state.nousMode === "subscription";
@@ -927,6 +1071,8 @@ export function mountWelcome(root, opts = {}) {
     loadModels(false);
     if (nextId === "nous") {
       void fetchNousStatus();
+    } else if (isNoKeyProvider(active)) {
+      void fetchClaudeStatus();
     }
   }
 
@@ -1097,6 +1243,9 @@ export function mountWelcome(root, opts = {}) {
         renderNousAuth();
       }
       loadModels(false);
+      if (isNoKeyProvider(currentProvider())) {
+        void fetchClaudeStatus();
+      }
     } catch {
       applyWelcomeData(SAMPLE_WELCOME, true);
     } finally {
@@ -1132,7 +1281,8 @@ export function mountWelcome(root, opts = {}) {
       return false;
     }
 
-    const rawKey = String(dom.keyInput?.value || "").trim();
+    const noKey = isNoKeyProvider(preset);
+    const rawKey = noKey ? "" : String(dom.keyInput?.value || "").trim();
     const providerPayload = {
       provider: preset.id,
       base_url: preset.base_url,
@@ -1267,6 +1417,7 @@ export function mountWelcome(root, opts = {}) {
     setNousMode,
     modelsReady: () => modelsPending,
     nousReady: () => nousPending,
+    claudeReady: () => claudePending,
     state: () => ({ ...state }),
   };
 }

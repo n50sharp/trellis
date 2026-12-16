@@ -43,7 +43,7 @@ const MIME_TYPES: Record<string, string> = {
 import { handleMode, type ModeApiDeps } from "../trust/api.ts";
 import type { handleRecommendation } from "../trust/recommend.ts";
 import { handleAudit, type AuditDeps } from "../trust/audit.ts";
-import { handleWelcome, type WelcomeApiDeps } from "../welcome/api.ts";
+import { checkClaudeCliStatus, handleWelcome, type WelcomeApiDeps } from "../welcome/api.ts";
 import { resolveReleaseVersion, type VersionInfo, type VersionResolverOptions } from "./version.ts";
 import { nodeContextMeter, type ContextMeterPort } from "./context_meter.ts";
 import { sendStaticFile } from "./static_send.ts";
@@ -387,6 +387,15 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
 
       if (welcome && pathname.startsWith("/mission/api/")) {
         if (await handleWelcome(welcome, req, res)) return true;
+      }
+
+      if (pathname === "/mission/api/welcome/claude/status") {
+        if (method !== "GET") {
+          sendError(res, 405, "E_BAD_REQUEST", "method not allowed");
+          return true;
+        }
+        sendJson(res, 200, await checkClaudeCliStatus());
+        return true;
       }
 
       const isLegacyPage =

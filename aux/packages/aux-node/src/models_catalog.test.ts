@@ -149,3 +149,17 @@ test("D3: models_catalog returns source live with many models from a fake 200 re
     srv.close();
   }
 });
+
+test("K54 c4: claude model list returns the builtin pinned preset list with zero egress calls", async () => {
+  let called = 0;
+  const cat = createModelsCatalog({ get: async () => (called++, { status: 200, body: "{}" }) });
+  const res = await cat.list("claude", { refresh: true });
+  assert.equal(called, 0);
+  assert.equal(res.provider, "claude");
+  assert.equal(res.source, "builtin");
+  assert.equal(res.fetched_at, null);
+  assert.equal(res.message, "");
+  assert.ok(res.models.some((m) => m.id === "claude-sonnet-5-5[1m]" && m.context_window === 1_000_000));
+  assert.ok(res.models.some((m) => m.id === "claude-haiku-4-5-20251001" && m.context_window === 200_000));
+  assert.equal(res.models.some((m) => m.id.includes("mythos")), false, "access-gated models stay out of builtin list");
+});

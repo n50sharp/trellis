@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createWelcome } from "./welcome.ts";
 import { createFlow } from "./flow.ts";
-import { handleWelcome } from "./api.ts";
+import { handleWelcome, checkClaudeCliStatus } from "./api.ts";
 import { createIsolationController } from "./isolation.ts";
 
 test("GET/PUT welcome and GET flow over http", async () => {
@@ -38,7 +38,7 @@ test("GET/PUT welcome and GET flow over http", async () => {
     const put = await fetch(`${base}/mission/api/welcome`, { method: "PUT", headers: h, body });
     assert.equal(put.status, 200);
     const g = (await (await fetch(`${base}/mission/api/welcome`, { headers: h })).json()) as { done: boolean; name: string; providers: unknown[] };
-    assert.deepEqual([g.done, g.name, g.providers.length], [true, "Ada", 5]);
+    assert.deepEqual([g.done, g.name, g.providers.length], [true, "Ada", 6]);
     assert.equal((await (await fetch(`${base}/mission/api/flow`, { headers: h })).json() as { step: string }).step, "mission");
     const bad = await fetch(`${base}/mission/api/welcome`, { method: "PUT", headers: h, body: JSON.stringify({ name: "A", provider: "zz", model: "m" }) });
     assert.equal(bad.status, 400);
@@ -212,4 +212,122 @@ test("R33 card 5: GET /mission/api/welcome reports isolation state and PUT /miss
   } finally {
     srv.close();
   }
+});
+
+test("K54 c4: checkClaudeCliStatus and GET /mission/api/welcome/claude/status report not installed, not signed in, and ready from a fake CLI", async (t) => {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-cli-status-"));
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-cli-empty-"));
+  t.after(() => {
+    fs.rmSync(binDir, { recursive: true, force: true });
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  });
+
+  // 1. Not installed
+  const notInstalled = await checkClaudeCliStatus({
+    env: { PATH: emptyDir, HOME: emptyDir, USERPROFILE: emptyDir },
+    includeSystemPrefixes: false,
+  });
+  assert.equal(notInstalled.state, "not_installed");
+  assert.equal(notInstalled.installed, false);
+  assert.equal(notInstalled.signed_in, false);
+  assert.match(notInstalled.line, /not installed/i);
+  assert.match(notInstalled.hint, /npm install -g @anthropic-ai\/claude-code/);
+
+  // Fake CLI script (reads CLAUDE_FAKE_MODE from env)
+  const fakeBin = path.join(binDir, process.platform === "win32" ? "claude.cmd" : "claude");
+  if (process.platform === "win32") {
+    fs.writeFileSync(
+      fakeBin,
+      `@echo off\r\nif "%1"=="--version" (\r\n  echo 2.1.346 (Claude Code)\r\n  exit /b 0\r\n)\r\nif "%CLAUDE_FAKE_MODE%"=="ready" (\r\n  echo {"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","apiProvider":"firstParty"}\r\n  exit /b 0\r\n)\r\necho {"loggedIn":false,"authMethod":"none"}\r\nexit /b 1\r\n`,
+    );
+  } else {
+    fs.writeFileSync(
+      fakeBin,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "2.1.346 (Claude Code)"
+  exit 0
+fi
+if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
+  if [ -n "$ANTHROPIC_API_KEY" ]; then
+    echo "ANTHROPIC_API_KEY must be scrubbed" >&2
+    exit 2
+  fi
+  if [ "$CLAUDE_FAKE_MODE" = "ready" ]; then
+    echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","apiProvider":"firstParty"}'
+    exit 0
+  fi
+  if [ "$CLAUDE_FAKE_MODE" = "metered" ]; then
+    echo '{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty"}'
+    exit 0
+  fi
+  echo '{"loggedIn":false,"authMethod":"none"}'
+  exit 1
+fi
+exit 2
+`,
+      { mode: 0o755 },
+    );
+  }
+
+  // 2. Installed, not signed in
+  const loggedOut = await checkClaudeCliStatus({
+    command: fakeBin,
+    env: { PATH: binDir, HOME: emptyDir, ANTHROPIC_API_KEY: "sk-ant-should-scrub", CLAUDE_FAKE_MODE: "out" },
+  });
+  assert.equal(loggedOut.state, "not_signed_in");
+  assert.equal(loggedOut.installed, true);
+  assert.equal(loggedOut.signed_in, false);
+  assert.equal(loggedOut.version, "2.1.346");
+  assert.match(loggedOut.line, /not signed in/i);
+  assert.match(loggedOut.hint, /claude auth login/);
+
+  // 3. Installed, metered API key instead of subscription
+  if (process.platform !== "win32") {
+    const metered = await checkClaudeCliStatus({
+      command: fakeBin,
+      env: { PATH: binDir, HOME: emptyDir, CLAUDE_FAKE_MODE: "metered" },
+    });
+    assert.equal(metered.state, "not_signed_in");
+    assert.equal(metered.signed_in, false);
+    assert.match(metered.line, /API key|cloud backend/i);
+  }
+
+  // 4. Ready
+  const ready = await checkClaudeCliStatus({
+    command: fakeBin,
+    env: { PATH: binDir, HOME: emptyDir, ANTHROPIC_API_KEY: "sk-ant-should-scrub", CLAUDE_FAKE_MODE: "ready" },
+  });
+  assert.equal(ready.state, "ready");
+  assert.equal(ready.installed, true);
+  assert.equal(ready.signed_in, true);
+  assert.equal(ready.version, "2.1.346");
+  assert.equal(ready.plan, "Claude Max");
+  assert.match(ready.line, /Ready.*Claude Max.*2\.1\.346/);
+
+  // 5. HTTP route GET /mission/api/welcome/claude/status via handleWelcome
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-claude-route-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const welcome = createWelcome({ configDir: dir, stateDir: dir });
+  const flow = createFlow({
+    welcomeDone: async () => false,
+    setupComplete: async () => false,
+    missionId: async () => null,
+    team: async () => ({ size: 0, joined: 0 }),
+    machinesOnline: async () => 0,
+  });
+  const deps = { welcome, flow, owner: () => "ada", claudeStatus: async () => ready };
+  const srv = http.createServer(async (req, res) => {
+    if (!(await handleWelcome(deps, req, res))) {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const res = await fetch(`${base}/mission/api/welcome/claude/status`);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { state: string; version: string; plan: string };
+  assert.deepEqual([body.state, body.version, body.plan], ["ready", "2.1.346", "Claude Max"]);
 });

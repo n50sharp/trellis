@@ -1,11 +1,201 @@
 // Routes GET /mission/api/flow, POST /mission/api/flow/finish, POST /mission/api/flow/reset, GET and PUT /mission/api/welcome
-// plus GET /mission/api/welcome/models?provider=<id>[&refresh=1] (the full live model list, cached; Refresh list)
-// (spec 015, tasks.md 'HTTP shapes'; finish and reset).
+// plus GET /mission/api/welcome/models?provider=<id>[&refresh=1] and GET /mission/api/welcome/claude/status
+// (spec 015, tasks.md 'HTTP shapes'; K54 card 4).
+import { execFile } from "node:child_process";
+import fs from "node:fs";
 import type http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import type { Welcome } from "./welcome.ts";
 import type { IsolationController } from "./isolation.ts";
 import { finishBlocker, type FlowState } from "./flow.ts";
 import { fail, readJsonObject, sendError, sendJson } from "../http.ts";
+
+export interface ClaudeCliStatus {
+  state: "not_installed" | "not_signed_in" | "ready";
+  installed: boolean;
+  signed_in: boolean;
+  version: string;
+  plan: string;
+  line: string;
+  hint: string;
+}
+
+export interface ClaudeCliStatusOptions {
+  command?: string;
+  env?: NodeJS.ProcessEnv;
+  includeSystemPrefixes?: boolean;
+  timeoutMs?: number;
+}
+
+const HOME_PREFIXES = [".local/bin", ".claude/local", "bin", ".npm-global/bin", ".bun/bin", ".volta/bin"];
+const SYSTEM_PREFIXES = ["/opt/homebrew/bin", "/usr/local/bin"];
+const METERED_METHODS = new Set(["api_key", "api_key_helper", "third_party"]);
+
+function isExecutable(file: string): boolean {
+  try {
+    fs.accessSync(file, process.platform === "win32" ? fs.constants.F_OK : fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function searchPathDirs(dirs: string[], name: string): string | null {
+  const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const cand = path.join(dir, name.endsWith(ext) ? name : `${name}${ext}`);
+      if (isExecutable(cand)) return cand;
+    }
+  }
+  return null;
+}
+
+function resolveClaudeCommand(opts: ClaudeCliStatusOptions): string | null {
+  const env = opts.env ?? process.env;
+  const cmd = opts.command?.trim() || "claude";
+  if (path.isAbsolute(cmd) || cmd.includes(path.sep) || cmd.includes("/")) {
+    return isExecutable(cmd) ? cmd : null;
+  }
+  const pathDirs = (env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  const fromPath = searchPathDirs(pathDirs, cmd);
+  if (fromPath) return fromPath;
+  if (cmd !== "claude") return null;
+
+  const home = process.platform === "win32" ? env.USERPROFILE : env.HOME;
+  const prefixes: string[] = [];
+  if (home && path.isAbsolute(home)) {
+    for (const rel of HOME_PREFIXES) prefixes.push(path.join(home, rel));
+  }
+  if (process.platform !== "win32" && opts.includeSystemPrefixes !== false) {
+    prefixes.push(...SYSTEM_PREFIXES);
+  }
+  return searchPathDirs(prefixes, cmd);
+}
+
+function scrubbedClaudeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (v === undefined) continue;
+    const up = k.toUpperCase();
+    if (up.startsWith("ANTHROPIC_") || up.startsWith("CLAUDE_CODE_")) continue;
+    out[k] = v;
+  }
+  try {
+    const user = os.userInfo().username;
+    if (user) {
+      if (process.platform === "win32") {
+        if (!out.USERNAME) out.USERNAME = user;
+      } else {
+        if (!out.USER) out.USER = user;
+        if (!out.LOGNAME) out.LOGNAME = user;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  out.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
+  out.DISABLE_TELEMETRY = "1";
+  out.DISABLE_ERROR_REPORTING = "1";
+  out.DISABLE_AUTOUPDATER = "1";
+  return out;
+}
+
+function runClaudeCmd(bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ stdout: string; ok: boolean }> {
+  return new Promise((resolve) => {
+    const isWinCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
+    const file = isWinCmd ? env.ComSpec || "cmd.exe" : bin;
+    const argv = isWinCmd ? ["/d", "/s", "/c", bin, ...args] : args;
+    execFile(file, argv, { env, timeout: timeoutMs, windowsHide: true, maxBuffer: 256 * 1024 }, (err, stdout) => {
+      resolve({ stdout: String(stdout ?? ""), ok: !err });
+    });
+  });
+}
+
+function formatPlanLabel(raw: unknown): string {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (!s) return "";
+  if (s.toLowerCase().startsWith("claude")) return s;
+  return "Claude " + s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/**
+ * Inspect local Claude Code CLI install and login state using `claude --version` and `claude auth status`.
+ * Performs no login and stores no credential (K54 card 4; plugin README L15-24, L232-238).
+ */
+export async function checkClaudeCliStatus(opts: ClaudeCliStatusOptions = {}): Promise<ClaudeCliStatus> {
+  const bin = resolveClaudeCommand(opts);
+  if (!bin) {
+    return {
+      state: "not_installed",
+      installed: false,
+      signed_in: false,
+      version: "",
+      plan: "",
+      line: "Claude Code is not installed on this machine.",
+      hint: "Install it with: npm install -g @anthropic-ai/claude-code, then run: claude auth login",
+    };
+  }
+  const env = scrubbedClaudeEnv(opts.env ?? process.env);
+  const timeoutMs = opts.timeoutMs ?? 8000;
+  const [verRes, authRes] = await Promise.all([
+    runClaudeCmd(bin, ["--version"], env, timeoutMs),
+    runClaudeCmd(bin, ["auth", "status"], env, timeoutMs),
+  ]);
+  const verMatch = /(\d+\.\d+\.\d+)/.exec(verRes.stdout);
+  const version = verMatch ? verMatch[1]! : verRes.stdout.trim().split(/\r?\n/)[0]?.trim() ?? "";
+
+  let auth: Record<string, unknown> | null = null;
+  const trimmed = authRes.stdout.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) auth = parsed as Record<string, unknown>;
+    } catch {
+      auth = null;
+    }
+  }
+  const loggedIn = auth?.loggedIn === true;
+  const authMethod = typeof auth?.authMethod === "string" ? auth.authMethod : "";
+  const apiProvider = typeof auth?.apiProvider === "string" && auth.apiProvider ? auth.apiProvider : "firstParty";
+  const metered = loggedIn && (METERED_METHODS.has(authMethod) || apiProvider !== "firstParty");
+
+  if (metered) {
+    return {
+      state: "not_signed_in",
+      installed: true,
+      signed_in: false,
+      version,
+      plan: "",
+      line: "Claude Code is using an API key or cloud backend instead of a Claude subscription.",
+      hint: "Run claude auth login with your Claude account on this machine, then refresh this check.",
+    };
+  }
+  if (!loggedIn) {
+    return {
+      state: "not_signed_in",
+      installed: true,
+      signed_in: false,
+      version,
+      plan: "",
+      line: version ? `Claude Code ${version} is installed, but not signed in.` : "Claude Code is installed, but not signed in.",
+      hint: "Run claude auth login on this machine, then refresh this check.",
+    };
+  }
+  const plan = formatPlanLabel(auth?.subscriptionType);
+  const details = [plan, version ? `Claude Code ${version}` : ""].filter(Boolean).join(", ");
+  return {
+    state: "ready",
+    installed: true,
+    signed_in: true,
+    version,
+    plan,
+    line: details ? `Ready (${details})` : "Ready",
+    hint: "Uses this machine's Claude Code login. Kheira stores no key or token.",
+  };
+}
 
 export interface WelcomeApiDeps {
   welcome: Welcome;
@@ -15,6 +205,8 @@ export interface WelcomeApiDeps {
   models?: { list(provider: string, opts?: { refresh?: boolean }): Promise<unknown> };
   /** node isolation status & switch persistence. */
   isolation?: IsolationController;
+  /** Local Claude Code CLI status probe (defaults to checkClaudeCliStatus). */
+  claudeStatus?: () => Promise<ClaudeCliStatus>;
 }
 
 /** Accepts (req, res, deps) or (deps, req, res). Returns true when it handled the request. */
@@ -24,8 +216,22 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
   const url = new URL(req.url ?? "/", "http://x");
   const p = url.pathname;
   const m = req.method ?? "GET";
-  if (p !== "/mission/api/welcome" && p !== "/mission/api/welcome/isolation" && p !== "/mission/api/welcome/models" && p !== "/mission/api/flow" && p !== "/mission/api/flow/finish" && p !== "/mission/api/flow/reset") return false;
+  if (
+    p !== "/mission/api/welcome" &&
+    p !== "/mission/api/welcome/isolation" &&
+    p !== "/mission/api/welcome/models" &&
+    p !== "/mission/api/welcome/claude/status" &&
+    p !== "/mission/api/flow" &&
+    p !== "/mission/api/flow/finish" &&
+    p !== "/mission/api/flow/reset"
+  ) {
+    return false;
+  }
   try {
+    if (p === "/mission/api/welcome/claude/status" && m === "GET") {
+      sendJson(res, 200, await (deps.claudeStatus ? deps.claudeStatus() : checkClaudeCliStatus()));
+      return true;
+    }
     const login = deps.owner(req);
     if (p === "/mission/api/welcome/models" && m === "GET") {
       if (!deps.models) return sendError(res, fail("E_NOT_FOUND", "no model list on this node", 404)), true;

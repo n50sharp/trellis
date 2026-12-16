@@ -1197,3 +1197,117 @@ test("overlord still shows Sign in with Nous button when signed_out", async () =
   assert.equal(btn.disabled, false);
 });
 }
+
+test("K54 c4: claude preset hides key field, shows subscription cost notice and CLI status, and submits without a key (overlord + minion)", async (t) => {
+  const CLAUDE_PRESET = {
+    id: "claude",
+    label: "Claude Code (subscription)",
+    base_url: "https://api.anthropic.com",
+    api: "anthropic-messages",
+    key_header: "",
+    key_scheme: "",
+    models: [
+      { id: "claude-sonnet-5-5[1m]", label: "Claude Sonnet 5.5", context_window: 1_000_000, max_output: 64_000 },
+      { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5", context_window: 200_000, max_output: 64_000 },
+    ],
+  };
+  const providers = [...SAMPLE_PROVIDERS, CLAUDE_PRESET];
+
+  for (const statusCase of [
+    { state: "not_installed", installed: false, signed_in: false, version: "", plan: "", line: "Claude Code is not installed on this machine.", hint: "Install it with: npm install -g @anthropic-ai/claude-code, then run: claude auth login" },
+    { state: "not_signed_in", installed: true, signed_in: false, version: "2.1.346", plan: "", line: "Claude Code 2.1.346 is installed, but not signed in.", hint: "Run claude auth login on this machine, then refresh this check." },
+    { state: "ready", installed: true, signed_in: true, version: "2.1.346", plan: "Claude Max", line: "Ready (Claude Max, Claude Code 2.1.346)", hint: "Uses this machine's Claude Code login. Kheira stores no key or token." },
+  ]) {
+    const { doc, root } = makeModelDom();
+    const { fetch, calls } = makeFakeFetch({
+      "GET /mission/api/welcome": () => ({
+        status: 200,
+        body: { name: "Ada", provider: "nous", model: "deepseek/deepseek-v4-flash-0731", done: false, providers },
+      }),
+      "GET /ops/setup/provider": () => ({ status: 200, body: { provider: "nous", key_set: false } }),
+      "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", setup_complete: false } }),
+      "GET /mission/api/welcome/models?provider=nous": () => ({
+        status: 200,
+        body: { provider: "nous", source: "builtin", models: SAMPLE_PROVIDERS[1].models },
+      }),
+      "GET /mission/api/welcome/models?provider=claude": () => ({
+        status: 200,
+        body: { provider: "claude", source: "builtin", fetched_at: null, message: "", models: CLAUDE_PRESET.models },
+      }),
+      "GET /mission/api/welcome/claude/status": () => ({ status: 200, body: statusCase }),
+      "POST /ops/setup/provider": (body) => {
+        assert.equal("key" in body, false, "must submit without a key");
+        return { status: 200, body: { ok: true, key_set: false } };
+      },
+      "PUT /mission/api/welcome": (body) => ({
+        status: 200,
+        body: { name: body.name, provider: body.provider, model: body.model, done: true, providers },
+      }),
+    });
+
+    const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {}, nousPollMs: 0 });
+    await ctrl.ready;
+    await ctrl.modelsReady();
+
+    doc.getElementById("provider").value = "claude";
+    doc.getElementById("provider").dispatch("change");
+    await ctrl.modelsReady();
+    await ctrl.claudeReady();
+
+    assert.equal(doc.getElementById("key-field").hidden, true, "key field hidden for claude");
+    assert.equal(doc.getElementById("ai-key").hidden, true, "key input hidden for claude");
+    const claudeSection = doc.getElementById("claude-auth-section");
+    assert.ok(claudeSection && !claudeSection.hidden, "claude auth section must be visible");
+    assert.match(claudeSection.textContent, /Claude subscription \(no cost tracking\)/);
+    assert.equal(doc.getElementById("claude-status").textContent, statusCase.line);
+    assert.equal(doc.getElementById("claude-hint").textContent, statusCase.hint);
+
+    // Submit with an old value left in key input -> still ignored and never sent
+    doc.getElementById("ai-key").value = "should-never-be-sent";
+    const ok = await ctrl.submit();
+    assert.equal(ok, true);
+    const post = calls.find((c) => c.method === "POST" && c.url === "/ops/setup/provider");
+    assert.ok(post);
+    assert.equal(post.body.provider, "claude");
+    assert.equal("key" in post.body, false);
+    const put = calls.find((c) => c.method === "PUT" && c.url === "/mission/api/welcome");
+    assert.equal(put.body.provider, "claude");
+    assert.equal(put.body.model, "claude-sonnet-5-5[1m]");
+
+    // Switching back to anthropic restores key field and hides claude section
+    ctrl.onProviderChange("anthropic");
+    assert.equal(doc.getElementById("key-field").hidden, false);
+    assert.equal(claudeSection.hidden, true);
+  }
+
+  // Minion UI serves GET /mission/api/welcome/claude/status directly
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "k54-minion-claude-"));
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const ui = createMinionUi({
+    stateDir,
+    join: async () => ({ state: "joined", overlord: "ov-1" }),
+    claudeStatus: async () => ({
+      state: "ready",
+      installed: true,
+      signed_in: true,
+      version: "2.1.346",
+      plan: "Claude Pro",
+      line: "Ready (Claude Pro, Claude Code 2.1.346)",
+      hint: "Uses this machine's Claude Code login. Kheira stores no key or token.",
+    }),
+  });
+  const srv = http.createServer(async (req, res) => {
+    if (!(await ui.handle(req, res))) {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  t.after(() => srv.close());
+  const port = srv.address().port;
+  const r = await fetch(`http://127.0.0.1:${port}/mission/api/welcome/claude/status`);
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.state, "ready");
+  assert.equal(body.plan, "Claude Pro");
+});

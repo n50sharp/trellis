@@ -219,12 +219,40 @@ func UpsertProfile(path string, p *Profile) error {
 	if body != "" {
 		body += "\n\n"
 	}
-	q := strconv.Quote
-	sec := head + "\nbase_url = " + q(p.BaseURL.String()) + "\nsecret = " + q(p.Secret) + "\nheader = " + q(p.Header) + "\n"
-	if p.Scheme != "" {
-		sec += "scheme = " + q(p.Scheme) + "\n"
+	timeout := p.TimeoutS
+	if timeout <= 0 {
+		if p.Bridge {
+			timeout = bridgeTimeoutS
+		} else {
+			timeout = DefaultTimeoutS
+		}
 	}
-	sec += "model = " + strconv.FormatBool(p.Model) + "\nprovider = " + q(p.Provider) + "\nagents = [" + q("*") + "]\ntimeout_s = " + strconv.Itoa(p.TimeoutS) + "\n"
+	agents := make([]string, len(p.Agents))
+	for i, a := range p.Agents {
+		agents[i] = strconv.Quote(a)
+	}
+	if len(agents) == 0 {
+		agents = []string{strconv.Quote("*")}
+	}
+	q := strconv.Quote
+	var sec string
+	if p.Bridge {
+		sec = head + "\nkind = \"claude-bridge\"\nmodel = true\n"
+		if p.Provider != "" {
+			sec += "provider = " + q(p.Provider) + "\n"
+		}
+		sec += "agents = [" + strings.Join(agents, ", ") + "]\ntimeout_s = " + strconv.Itoa(timeout) + "\n"
+	} else {
+		baseURL := ""
+		if p.BaseURL != nil {
+			baseURL = p.BaseURL.String()
+		}
+		sec = head + "\nbase_url = " + q(baseURL) + "\nsecret = " + q(p.Secret) + "\nheader = " + q(p.Header) + "\n"
+		if p.Scheme != "" {
+			sec += "scheme = " + q(p.Scheme) + "\n"
+		}
+		sec += "model = " + strconv.FormatBool(p.Model) + "\nprovider = " + q(p.Provider) + "\nagents = [" + strings.Join(agents, ", ") + "]\ntimeout_s = " + strconv.Itoa(timeout) + "\n"
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

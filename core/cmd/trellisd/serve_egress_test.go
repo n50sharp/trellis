@@ -284,3 +284,64 @@ func TestClaudeBridgeIsWired(t *testing.T) {
 		t.Fatalf("POST /egress/claude/v1/messages = %d %s, want 503", rec.Code, rec.Body.String())
 	}
 }
+
+// K54 c4: SetupProvider("claude") needs no key (and refuses one), writes [profile.claude] kind = "claude-bridge"
+// with 900s timeout, and ProviderBackend.Show("") does not pick claude before nous by alphabet.
+func TestSetupProviderClaudeBridgeAndShowOrder(t *testing.T) {
+	dir := t.TempDir()
+	coreCfg := filepath.Join(dir, "core.toml")
+	if err := os.WriteFile(coreCfg, []byte("[prototype]\nopen = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "egress.toml")
+	v, err := vault.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := serveEgress(&api.Server{}, path, coreCfg, nil, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fleetd.SetProviderBackend(nil) })
+	b := providerBackend(v, h, path)
+
+	// Passing a key for claude must be refused (no credential stored by Kheira).
+	if _, err := fleetd.SetupProvider(b, "owner", fleetd.ProviderSetupInput{
+		Provider: "claude", API: "anthropic-messages", Model: "claude-sonnet-5-5[1m]", Key: "sk-ant-nope",
+	}); err == nil {
+		t.Fatal("SetupProvider(claude with key) succeeded, want error")
+	}
+
+	// Setup with no key creates [profile.claude] kind = "claude-bridge" and timeout 900.
+	res, err := fleetd.SetupProvider(b, "owner", fleetd.ProviderSetupInput{
+		Provider: "claude", BaseURL: "https://api.anthropic.com", API: "anthropic-messages", Model: "claude-sonnet-5-5[1m]",
+	})
+	if err != nil || !res.OK || res.KeySet {
+		t.Fatalf("SetupProvider(claude) = %+v, %v", res, err)
+	}
+	ps, err := egress.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := ps["claude"]; p == nil || !p.Bridge || !p.Model || p.TimeoutS != 900 || p.Secret != "" {
+		t.Fatalf("claude profile = %+v", p)
+	}
+	if got := v.List(vault.ScopeNode); len(got) != 0 {
+		t.Fatalf("vault secrets = %v, want none for claude", got)
+	}
+
+	// When only claude exists, Show("") returns claude.
+	if name, _, err := b.Show(""); err != nil || name != "claude" {
+		t.Fatalf("Show(\"\") with only claude = (%q, %v), want claude", name, err)
+	}
+
+	// Add nous: Show("") must pick nous, not claude by alphabet.
+	if _, err := fleetd.SetupProvider(b, "owner", fleetd.ProviderSetupInput{
+		Provider: "nous", BaseURL: "https://inference-api.nousresearch.com/v1", API: "openai-completions", Model: "m1", Key: "sk-nous",
+	}); err != nil {
+		t.Fatalf("SetupProvider(nous): %v", err)
+	}
+	if name, _, err := b.Show(""); err != nil || name != "nous" {
+		t.Fatalf("Show(\"\") with claude+nous = (%q, %v), want nous", name, err)
+	}
+}

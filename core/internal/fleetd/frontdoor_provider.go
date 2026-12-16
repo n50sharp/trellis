@@ -77,8 +77,22 @@ func SetupProvider(b *ProviderBackend, by string, in ProviderSetupInput) (Provid
 		return ProviderSetupResult{}, errs.New(errs.E_UNAVAILABLE, "provider setup: vault or egress not running")
 	}
 	name := strings.TrimSpace(in.Provider)
+	if !providerName.MatchString(name) {
+		return ProviderSetupResult{}, errs.New(errs.E_BAD_REQUEST, "setup: provider name and an http(s)://host[/path] base_url are required")
+	}
+	if name == "claude" {
+		if strings.TrimSpace(in.Key) != "" {
+			return ProviderSetupResult{}, errs.New(errs.E_BAD_REQUEST, "setup: claude uses the local Claude CLI login, not an API key")
+		}
+		providerMu.Lock()
+		defer providerMu.Unlock()
+		if err := b.Upsert(name, &url.URL{Scheme: "https", Host: "claude-cli"}, "", "", ""); err != nil {
+			return ProviderSetupResult{}, err
+		}
+		return ProviderSetupResult{OK: true, KeySet: false}, nil
+	}
 	u, err := url.Parse(strings.TrimSpace(in.BaseURL))
-	if !providerName.MatchString(name) || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return ProviderSetupResult{}, errs.New(errs.E_BAD_REQUEST, "setup: provider name and an http(s)://host[/path] base_url are required")
 	}
 	// The agent runtime always sends /v1/chat/completions for an openai-completions model and egress appends that path to
