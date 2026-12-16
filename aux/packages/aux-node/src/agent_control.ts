@@ -11,6 +11,8 @@ import { LocalDecisions, OwnerTurns, type ApprovalNotice } from "../../pane/src/
 import { createChatApprovals, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { stopAllApprovals, stopApproval } from "../../pane/src/controller/act.ts";
 
+export { reportLines } from "../../mission/src/chat/chat_turn.ts";
+
 export interface AgentControl {
   ownerTurns: OwnerTurns;
   approvals: ChatApprovals;
@@ -59,17 +61,6 @@ export function createAgentControl(deps: { now?: () => Date } = {}): AgentContro
     },
   };
   return { ownerTurns: new OwnerTurns(), approvals: closing, localDecisions, onApprovalNotice: (_agentId, n) => approvals.notice(n), stopAll: () => closing.cancelAll() };
-}
-
-/** What the agent did in an owner chat turn, as lines for the chat reply ("Clicked ...; the page now shows ..."). */
-export function reportLines(reports: ReadonlyArray<{ ok: boolean; summary: string; error?: { code: string; message: string }; url?: string; title?: string }>): string[] {
-  const out: string[] = [];
-  reports.forEach((r, i) => {
-    out.push(r.ok ? `${i + 1}. ${r.summary}` : `${i + 1}. ${r.summary} - did not work (${r.error?.code ?? "failed"}${r.error?.message ? `: ${r.error.message}` : ""})`);
-  });
-  const last = [...reports].reverse().find((r) => r.url);
-  if (last) out.push(`The page now shows: ${last.title ? `"${last.title}" at ` : ""}${last.url}`);
-  return out;
 }
 
 /**

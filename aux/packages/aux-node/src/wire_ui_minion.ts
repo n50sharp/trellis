@@ -23,7 +23,8 @@ import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../missio
 import { createMinionAgentsHttp, steerLocal } from "../../mission/src/chat/minion_agents.ts";
 import { loadAuxToml, type AuxToml } from "./config.ts";
 import type { FleetCorePort } from "./fleet.ts";
-import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index.ts";
+import type { ChatApprovals } from "../../mission/src/assist/index.ts";
+import { createChatTurn } from "../../mission/src/chat/chat_turn.ts";
 import { answerByWords, approvalsForChat, approvalsOfMission } from "../../mission/src/assist/api.ts";
 import { approvalWordOf } from "../../mission/src/assist/mission_words.ts";
 import { pageActionOf } from "../../mission/src/assist/chat_actions.ts";
@@ -32,7 +33,6 @@ import { missionChatRecord, type LedgerRow, type MissionLedger } from "../../mis
 import { extUpdateMessage, getRegisteredBrowserStatus, nodeHolds, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import { chatSessionKey } from "../../mission/src/browserext/holds.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
-import { reportLines } from "./agent_control.ts";
 import { loadMinionPagesConfig, startMinionPages, type MinionPagesHandle, type MinionPaneHost, type MinionPaneRow } from "./minion_pages.ts";
 import { createCanvasRoutes, SocketCoreBridge, type CoreBridge } from "../../canvas/src/server/index.ts";
 import { validateAppUrl } from "../../mission/src/openapp/url.ts";
@@ -580,7 +580,7 @@ function readPageChatState(file: string): PageChatState | null {
   }
 }
 
-/** The owner's own words of a stored prompt: follow-ups, the work note and the add-on notice go in front of them (ownerTurn, agent-runtime steer.ts). */
+/** The owner's own words of a stored prompt: follow-ups, the work note and the add-on notice go in front of them (mission chat/chat_turn.ts, agent-runtime steer.ts). */
 function ownerWordsOf(prompt: string): string {
   const FENCE_END = "\n</untrusted>";
   let t = prompt;
@@ -734,33 +734,24 @@ export function createMinionChat(deps: {
   // waits for its turn instead of being refused by the runtime ("turn already running", HTTP 500 before); its line goes into the chat
   // when its turn starts, so every answer sits under its own question
   const queue = createChatQueue();
-  const currentExtNotice = (): string => extUpdateMessage(deps.browserStatus ? deps.browserStatus() : getRegisteredBrowserStatus(), true) ?? "";
-  // The owner's turn, watched by the node's JEV (watch mode records one fast_decision per finished turn and never changes the
-  // answer; O9 review: explore requests' turns go through here too). The router sees the owner's own words; the note of this machine's work is added inside, as it always was.
-  // `stepsOf`: the chat whose live step lines show this turn's steps (an exploring turn runs in its own agent session)
-  const ownerTurn = async (agent: string, text: string, forSession?: string, stepsOf?: string): Promise<Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>> => {
-    const sid = forSession ?? sessionId;
-    if (!used && sid === sessionId) saveSession(true);
-    let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>> | undefined;
-    const run = async (req: { prompt: string; session_id: string }): Promise<string> => {
-      const note = deps.taskContext ? await deps.taskContext().catch(() => "") : "";
-      const fastEvent = deps.fast ? chatOnEvent(req.session_id) : undefined;
-      const stepEvent = stepFeed.observer(chatKey(stepsOf ?? req.session_id));
-      const onEvent = (ev: TurnEvent): void => {
-        stepEvent(ev);
-        fastEvent?.(ev);
-      };
-      out = await (await deps.turns()).turn(agent, withTaskContext(req.prompt, note, req.session_id, { plain: false }), { session_id: req.session_id, ...(onEvent ? { onEvent } : {}) });
-      return out.text ?? "";
-    };
-    if (!deps.fast) {
-      await run({ prompt: text, session_id: sid });
-      return out!;
-    }
-    const reply = await deps.fast.wrap(run)({ prompt: text, session_id: sid });
-    // the turn's own result; only a reply the fast path itself gave (mode "on") has no turn behind it
-    return out ?? { stop_reason: "end", text: reply };
-  };
+  // The turn itself is the shared chat core (mission chat/chat_turn.ts); here are this node's ports for it.
+  const releaseHolds = (agent: string, session_id: string): void => void nodeHolds()?.releaseSession({ kind: "chat", id: chatSessionKey(agent, session_id) });
+  const chatTurn = createChatTurn({
+    turn: async (agent, prompt, opts) => (await deps.turns()).turn(agent, prompt, opts),
+    cancel: async (agent, session_id) => {
+      const t = (await deps.turns()) as Partial<Pick<AuxTurns, "cancel">>;
+      await t.cancel?.(agent, session_id);
+    },
+    steps: (session_id) => stepFeed.observer(chatKey(session_id)),
+    // The node's JEV (watch mode records one fast_decision per finished turn and never changes the answer); explore requests' turns go through it too
+    ...(deps.fast ? { watch: chatOnEvent, wrap: (run) => deps.fast!.wrap(run) } : {}),
+    ...(deps.ownerTurns ? { ownerTurns: deps.ownerTurns } : {}),
+    releaseHolds,
+    ...(deps.agentName ? { agentName: deps.agentName } : {}),
+    ...(deps.ownerNames ? { ownerNames: deps.ownerNames } : {}),
+    ...(deps.taskContext ? { taskContext: deps.taskContext } : {}),
+    addonNotice: () => extUpdateMessage(deps.browserStatus ? deps.browserStatus() : getRegisteredBrowserStatus(), true) ?? "",
+  });
   // This chat's exploring requests, so a bare "stop" typed while one runs ends it (explore_chat_stop.ts)
   const exploreStops = createChatExploreStops();
   // The exploring's agent turns run in their own agent session (like a machine's turn on the overlord),
@@ -787,21 +778,9 @@ export function createMinionChat(deps: {
     const addonPane = ctx ? attachedTabPane(rows, ctx) : undefined;
     const ask = createExploreChat({
       session,
-      turn: async (t) => {
-        // every turn is the owner's own request: the agent's pane actions pass the trust-mode gate (as in a normal chat turn)
-        const turn = deps.ownerTurns?.begin(agent);
-        try {
-          const out = await ownerTurn(agent, t.prompt, exploreAgentSession(t.session_id), t.session_id);
-          return { text: cleanReply(out.text ?? "").trim(), ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}) };
-        } finally {
-          turn?.end();
-        }
-      },
+      turn: (t) => chatTurn.run(agent, t.prompt, exploreAgentSession(t.session_id), t.session_id),
       // A stop (chat "stop", /stop, Watch/Learn's Stop) cancels the running agent turn
-      cancel: async (session_id: string) => {
-        const t = (await deps.turns()) as Partial<Pick<AuxTurns, "cancel">>;
-        await t.cancel?.(agent, exploreAgentSession(session_id));
-      },
+      cancel: (session_id: string) => chatTurn.cancel(agent, exploreAgentSession(session_id)),
       ...(ex.skillText ? { skillText: ex.skillText } : {}),
       ...(ex.now ? { now: ex.now } : {}),
       ...(ex.setTimer ? { setTimer: ex.setTimer } : {}),
@@ -818,16 +797,15 @@ export function createMinionChat(deps: {
       // A bare "stop" while this chat explores ends the exploring session (its turn is cancelled) and gets
       // ONE line, the session's own; "stop" with nothing exploring goes to the agent as before
       if (isExploreStop(text) && exploreStops.running(sessionId)) {
-        let say = (await exploreStops.stop(sessionId)) ?? STOPPED_EXPLORING;
-        if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
+        const say = chatTurn.named((await exploreStops.stop(sessionId)) ?? STOPPED_EXPLORING);
         if (asked === generation) push("agent", say);
         return say;
       }
       // "use source code <folder>" on this machine's own page chat: the same flow, after ONE approval card
       if (minionSourceChat().asks(text)) {
-        let say = await minionSourceChat().run({ prompt: text, session_id: sessionId, agent });
-        if (say !== null) {
-          if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
+        const ran = await minionSourceChat().run({ prompt: text, session_id: sessionId, agent });
+        if (ran !== null) {
+          const say = chatTurn.named(ran);
           if (asked === generation) push("agent", say);
           return say;
         }
@@ -835,8 +813,7 @@ export function createMinionChat(deps: {
       // An explore request is Kheira's, in code (the same path as Agent Chat on the overlord)
       if (deps.explore && matchExplore(text)) {
         const ran = await exploreAsk(agent, text);
-        let say = ran.say;
-        if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
+        const say = chatTurn.named(ran.say);
         // the chat's "stop" already posted this closing line as its one reply
         if (asked === generation && !ran.stopped) push("agent", say);
         return say;
@@ -844,47 +821,18 @@ export function createMinionChat(deps: {
       // Kheira's own, in code: a model turn leaves real_browser out, and with the add-on paired that is a tab in the owner's Edge (K49)
       const inCanvas = deps.openInCanvas ? canvasAddressOf(text) : undefined;
       if (inCanvas) {
-        let say = await deps.openInCanvas!({ url: inCanvas, real_browser: false, canvas: "main" }).then(
-          () => `Opened ${inCanvas} in the Kheira canvas.`,
-          (err: Error) => err.message,
+        const say = chatTurn.named(
+          await deps.openInCanvas!({ url: inCanvas, real_browser: false, canvas: "main" }).then(
+            () => `Opened ${inCanvas} in the Kheira canvas.`,
+            (err: Error) => err.message,
+          ),
         );
-        if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
         if (asked === generation) push("agent", say);
         return say;
       }
-      // The owner asked for whatever the agent does in this turn: its pane actions pass the trust-mode gate
-      // (owner_chat_request) and are reported back below.
-      const turn = deps.ownerTurns?.begin(agent);
-      const ranIn = sessionId;
-      let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>> | undefined;
-      let why = ""; // K31: the model's own words for a turn that ended in error, when it gave them
-      try {
-        out = await ownerTurn(agent, text);
-      } catch (err) {
-        why = String((err as { message?: unknown } | null)?.message ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
-      } finally {
-        turn?.end();
-      }
-      if (!out || out.stop_reason === "error") {
-        // Say so once, and let go of the tabs this chat held (they stayed held for ten minutes), so the next message is not refused
-        nodeHolds()?.releaseSession({ kind: "chat", id: chatSessionKey(agent, ranIn) });
-        let closing = `The model stopped answering${why ? ` (${why})` : ""}, so the answer was not finished. What was already done on the page stays done; send it again if it did not work.`;
-        if (deps.agentName) closing = applyNamePrefix(closing, deps.agentName(), deps.ownerNames?.());
-        if (asked === generation) push("agent", closing);
-        return closing;
-      }
-      let say = cleanReply(out.text ?? "").trim() || (out.stop_reason === "end" ? "(no answer)" : `The agent stopped: ${out.stop_reason}.`);
-      if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
-      const did = turn ? reportLines(turn.reports) : [];
-      if (did.length) say += `\n\nWhat I did:\n${did.join("\n")}`;
-      // The reply is checked against the pane steps this turn really ran (only when the turn is observed).
-      const note = turn ? evidenceNote(text, say, turn.reports.map((r) => ({ ok: r.ok, kind: /^\W*(snapshot|read)\b/i.test(r.summary) ? "snapshot" : "act" }))) : "";
-      if (note) say += `\n\n${note}`;
-      const extNotice = currentExtNotice();
-      if (extNotice && turn && turn.reports.some((r) => !r.ok) && !say.includes(extNotice)) {
-        say += `\n\n${extNotice}`;
-      }
-      if (asked === generation) push("agent", say, false, stepFeed.live(key));
+      if (!used) saveSession(true);
+      const { say, finished } = await chatTurn.answer(agent, text, sessionId);
+      if (asked === generation) push("agent", say, false, finished ? stepFeed.live(key) : []);
       return say;
   };
   const runCommand = createMinionChatCommand({
@@ -916,15 +864,14 @@ export function createMinionChat(deps: {
     const dropped = queue.dropChat(chat);
     if (exploreStops.running(chat)) {
       const agent = await deps.agent().catch(() => undefined);
-      const t = agent ? ((await deps.turns().catch(() => undefined)) as Partial<Pick<AuxTurns, "cancel">> | undefined) : undefined;
-      if (agent) await Promise.resolve(t?.cancel?.(agent, exploreAgentSession(chat))).catch(() => undefined);
+      if (agent) await chatTurn.cancel(agent, exploreAgentSession(chat)).catch(() => undefined);
     }
     return runCommand("stop", "", by, { ...(typed ? { typed } : {}), extra: droppedLine(dropped) });
   };
   return {
     ready,
     reset() {
-      if (lastAgent) nodeHolds()?.releaseSession({ kind: "chat", id: chatSessionKey(lastAgent, sessionId) });
+      if (lastAgent) releaseHolds(lastAgent, sessionId);
       generation += 1;
       sessionId = `minion-page-${generation}-${now().getTime().toString(36)}`;
       saveSession(false);
