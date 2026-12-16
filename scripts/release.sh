@@ -216,10 +216,14 @@ else
 fi
 
 # E16-S18: build and include the Chrome extension zip so the node serves it at /get/trellis-browser-ext.zip.
+# V13R: the zip carries Talk's browser voice files (the pinned `web` group); a build without them is not a release.
 EXT_PKG="${ROOT}/aux/packages/browser-ext"
+CACHE_DIR="${TRELLIS_RELEASE_CACHE:-${HOME:-}/trellis-cache}"
 if [[ -f "${EXT_PKG}/scripts/build.mjs" ]]; then
   if [[ "${NO_AUX}" == "0" ]] && command -v node >/dev/null; then
-    node "${EXT_PKG}/scripts/build.mjs" --version "${VERSION}" >/dev/null || die "building @trellis/browser-ext failed"
+    TRELLIS_VOICE_GROUPS=web bash "${ROOT}/scripts/fetch-voice.sh" "${CACHE_DIR}/voice" || die "the browser voice files could not be fetched and verified; refusing to build the add-on without them"
+    TRELLIS_VOICE_DIR="${CACHE_DIR}/voice" node "${EXT_PKG}/scripts/build.mjs" --version "${VERSION}" >/dev/null || die "building @trellis/browser-ext failed"
+    python3 -I -m zipfile -l "${EXT_PKG}/dist/trellis-browser-ext.zip" | grep '^voice/' >/dev/null || die "trellis-browser-ext.zip has no voice/ folder"
   fi
   if [[ -f "${EXT_PKG}/dist/trellis-browser-ext.zip" ]]; then
     mkdir -p "${OUT}/get"
@@ -228,7 +232,6 @@ if [[ -f "${EXT_PKG}/scripts/build.mjs" ]]; then
   fi
 fi
 
-CACHE_DIR="${TRELLIS_RELEASE_CACHE:-${HOME:-}/trellis-cache}"
 if [[ ",${TARGETS}," == *",windows/"* ]]; then
   for cand in "${CACHE_DIR}/chs-win64.zip" "${CACHE_DIR}/chrome-headless-shell-win64.zip"; do
     if [[ -f "${cand}" ]]; then

@@ -7,6 +7,7 @@
 # An archive pin is unpacked with tar and ONLY its listed files are kept, in <dest>/<relPath>/, plus a .voice-pin marker
 # (`<sha256> <size>` of the archive) so a later run (and voiceStatus) knows the folder is from this pin.
 # With a base-url each pin is fetched from <base-url>/<file name of its url> (a mirror, or file:// fixtures in tests).
+# TRELLIS_VOICE_GROUPS=<g1,g2> fetches only the pins of those groups (the release takes `web` for the browser add-on).
 # TRELLIS_VOICE_MANIFEST=<file> replaces the pin list (tests only).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -56,6 +57,7 @@ archive_ok() {
 
 while IFS=$'\t' read -r group rel size sha url kind keep; do
   [[ -n "${group}" ]] || continue
+  [[ -z "${TRELLIS_VOICE_GROUPS:-}" || ",${TRELLIS_VOICE_GROUPS}," == *",${group},"* ]] || continue
   if [[ "${kind}" == "-" ]]; then
     f="${DEST}/${rel}"
     if [[ -f "${f}" && "$(size_of "${f}")" == "${size}" && "$(sha_of "${f}")" == "${sha}" ]]; then continue; fi

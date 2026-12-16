@@ -264,7 +264,10 @@ function isBrowserExtAllowedPath(pathname: string): boolean {
   return (
     pathname.startsWith("/mission/api/browser/") ||
     pathname === "/mission/api/assist" ||
-    pathname.startsWith("/mission/api/assist/")
+    pathname.startsWith("/mission/api/assist/") ||
+    // V13R: Talk in the side panel. Exact paths: the add-on bundles the voice files, so /voice/assets/* stays closed.
+    pathname === "/mission/api/voice" ||
+    pathname === "/mission/api/voice/status"
   );
 }
 

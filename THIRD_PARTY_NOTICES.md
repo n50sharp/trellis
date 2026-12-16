@@ -438,17 +438,20 @@ The voice pack files are downloaded at install time by `scripts/fetch-voice.sh` 
 - Version: `0.0.31` (`web/vad-web-0.0.31`, `@ricky0123/vad-web`)
 - Source: https://registry.npmjs.org/@ricky0123/vad-web/-/vad-web-0.0.31.tgz
 - License: ISC (`dist/bundle.min.js.LICENSE.txt` is kept inside the unpacked folder)
+- Also shipped in the browser add-on zip, unmodified: `voice/bundle.min.js`, `voice/bundle.min.js.LICENSE.txt`, `voice/vad.worklet.bundle.min.js`
 
 ### Silero VAD
 
 - Version: `v5` (`dist/silero_vad_v5.onnx`, bundled inside `web/vad-web-0.0.31`)
 - License: MIT
+- Also shipped in the browser add-on zip, unmodified: `voice/silero_vad_v5.onnx`
 
 ### onnxruntime-web
 
 - Version: `1.22.0` (`web/onnxruntime-web-1.22.0`)
 - Source: https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.22.0.tgz
 - License: MIT
+- Also shipped in the browser add-on zip, unmodified: `voice/ort-wasm-simd-threaded.mjs`, `voice/ort-wasm-simd-threaded.wasm`
 
 ## Fonts (`aux/packages/browser-ext/static/fonts/`, and embedded in `aux/packages/mission/static/assist-panel.css`)
 

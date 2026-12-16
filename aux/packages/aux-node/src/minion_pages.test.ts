@@ -11,6 +11,8 @@ import { DEFAULT_MINION_PAGES_PORT, MINION_STATIC_NAMES, loadMinionPagesConfig, 
 import { BrowserExtService, createBrowserExtHttp } from "../../mission/src/browserext/index.ts";
 import { createChatApprovals } from "../../mission/src/assist/index.ts";
 import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
+import { VOICE_SUBPROTOCOL } from "../../mission/src/voice/protocol.ts";
+import { createVoiceServer } from "../../mission/src/voice/server.ts";
 
 const dirs: string[] = [];
 const open: MinionPagesHandle[] = [];
@@ -277,6 +279,89 @@ test("chrome-extension origin passes for pair/session/assist and 403s elsewhere;
     assert.equal(r.status, 403, `${method} ${p} should 403 for evil.example`);
   }
   svc.close();
+});
+
+test("the paired chrome-extension origin opens the voice socket and reads voice status, and no other voice path", async () => {
+  const stateDir = tmp();
+  const svc = new BrowserExtService({ nodeId: "minion-1" });
+  const h = await startMinionPages({
+    stateDir,
+    port: 0,
+    join: async () => ({ state: "joined" }),
+    login: () => "sam",
+    browserExt: createBrowserExtHttp(svc),
+    voice: createVoiceServer({ dir: tmp() }),
+  });
+  open.push(h);
+  const extOrigin = "chrome-extension://abcdefghijklmnop";
+  const foreignExt = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const base = `http://127.0.0.1:${h.port}`;
+  const status = async (origin: string, p = "/mission/api/voice/status") => {
+    const r = await fetch(`${base}${p}`, { headers: { Origin: origin } });
+    await r.arrayBuffer();
+    return r.status;
+  };
+  // A refused upgrade is a destroyed socket with no response: that resolves 0.
+  const upgrade = (origin: string) =>
+    new Promise<number>((resolve) => {
+      const req = http.request({
+        host: "127.0.0.1",
+        port: h.port,
+        path: "/mission/api/voice",
+        agent: false,
+        headers: {
+          Origin: origin,
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Version": "13",
+          "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+          "Sec-WebSocket-Protocol": VOICE_SUBPROTOCOL,
+        },
+      });
+      const timer = setTimeout(() => (req.destroy(), resolve(-1)), 5000);
+      const done = (code: number) => (clearTimeout(timer), resolve(code));
+      req.on("upgrade", (res, socket) => {
+        socket.on("error", () => {});
+        socket.destroy();
+        done(res.statusCode ?? 0);
+      });
+      req.on("response", (res) => {
+        res.resume();
+        req.destroy();
+        done(res.statusCode ?? 0);
+      });
+      req.on("error", () => done(0));
+      req.on("close", () => done(0));
+      req.end();
+    });
+
+  try {
+    const ticketRes = await fetch(`${base}/mission/api/browser/ticket`, { method: "POST" });
+    assert.equal(ticketRes.status, 200);
+    const { ticket } = (await ticketRes.json()) as { ticket: string };
+    const pairRes = await fetch(`${base}/mission/api/browser/pair`, {
+      method: "POST",
+      headers: { Origin: extOrigin, "Content-Type": "application/json" },
+      body: JSON.stringify({ ticket }),
+    });
+    assert.equal(pairRes.status, 200);
+
+    // pins first, so they are checked on a node that does not allow the add-on yet
+    assert.equal(await status(foreignExt), 403, "foreign add-on id, status");
+    assert.equal(await upgrade(foreignExt), 0, "foreign add-on id, socket");
+    assert.equal(await status(extOrigin, "/mission/api/voice/assets/x"), 403, "paired add-on, assets");
+    assert.equal(await status(extOrigin, "/mission/api/voice/other"), 403, "paired add-on, other voice path");
+    assert.equal(await upgrade(base), 101, "own origin, socket");
+    assert.equal(await status(base), 200, "own origin, status");
+    assert.notEqual(await status(base, "/mission/api/voice/assets/x"), 403, "own origin, assets");
+    assert.equal(await status("https://evil.example"), 403, "web origin, status");
+    assert.equal(await upgrade("https://evil.example"), 0, "web origin, socket");
+
+    assert.equal(await upgrade(extOrigin), 101, "paired add-on, socket");
+    assert.equal(await status(extOrigin), 200, "paired add-on, status");
+  } finally {
+    svc.close();
+  }
 });
 
 test("fake extension pairs with minion over WS and attached tab appears in minion pane list; zip is served", async () => {

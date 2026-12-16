@@ -70,4 +70,10 @@ grep -q 'fetch-voice.sh' "${ROOT}/scripts/voice-pack.sh" && grep -q 'tar ' "${RO
 TRELLIS_VOICE_MANIFEST="${manifest}" bash "${ROOT}/scripts/voice-pack.sh" "${tmp}/pack.tar.gz" "file://${fx}" >"${tmp}/o8" 2>&1; rc=$?
 [[ ${rc} -eq 0 && -s "${tmp}/pack.tar.gz" ]] && tar tzf "${tmp}/pack.tar.gz" | grep -q 'stt/m/model.onnx' && grep -q 'voice pack:' "${tmp}/o8"; check "voice-pack.sh builds an archive and prints its size" $?
 
+# 9. TRELLIS_VOICE_GROUPS limits the fetch to the named groups (the browser add-on only needs web)
+TRELLIS_VOICE_GROUPS=web run "${tmp}/d9" "file://${fx}" >"${tmp}/o9" 2>&1; rc=$?
+[[ ${rc} -eq 0 && -f "${tmp}/d9/web/plain.bin" && ! -e "${tmp}/d9/engine" && ! -e "${tmp}/d9/stt" ]] && ! grep -Eq 'fetching .*(engine-1\.0\.0\.tgz|model-x\.tar\.bz2)' "${tmp}/o9"; check "TRELLIS_VOICE_GROUPS=web fetches only the web files" $?
+TRELLIS_VOICE_GROUPS=engine,web run "${tmp}/d9b" "file://${fx}" >"${tmp}/o9b" 2>&1; rc=$?
+[[ ${rc} -eq 0 && -f "${tmp}/d9b/engine/e/index.js" && -f "${tmp}/d9b/web/plain.bin" && ! -e "${tmp}/d9b/stt" ]]; check "TRELLIS_VOICE_GROUPS=engine,web fetches both and no stt" $?
+
 [[ ${fails} -eq 0 ]] && echo "fetch-voice.test.sh: all passed" || { echo "fetch-voice.test.sh: ${fails} failed"; exit 1; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds dist/trellis-browser-ext/ (load unpacked) and dist/trellis-browser-ext.zip.
+// Builds dist/trellis-browser-ext/ (load unpacked) and dist/trellis-browser-ext.zip; --out <dir> builds both there instead.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -9,17 +9,19 @@ import { fileURLToPath } from "node:url";
 const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const srcDir = path.join(pkgRoot, "src");
 const staticDir = path.join(pkgRoot, "static");
-const distDir = path.join(pkgRoot, "dist");
+
+function argValue(name) {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === name && i + 1 < argv.length) return argv[i + 1];
+    if (argv[i].startsWith(`${name}=`)) return argv[i].slice(name.length + 1);
+  }
+  return "";
+}
+
+const distDir = path.resolve(argValue("--out") || path.join(pkgRoot, "dist"));
 const unpackedDir = path.join(distDir, "trellis-browser-ext");
 const zipPath = path.join(distDir, "trellis-browser-ext.zip");
-
-function parseVersionArg(argv) {
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--version" && i + 1 < argv.length) return argv[i + 1];
-    if (argv[i].startsWith("--version=")) return argv[i].slice("--version=".length);
-  }
-  return process.env.TRELLIS_VERSION || "";
-}
 
 function toChromeVersion(raw) {
   const m = String(raw || "").trim().replace(/^v/i, "").match(/^(\d+(?:\.\d+){0,3})/);
@@ -33,7 +35,7 @@ fs.mkdirSync(unpackedDir, { recursive: true });
 // 1. Copy static assets (manifest.json, sidepanel.html, css, icons).
 fs.cpSync(staticDir, unpackedDir, { recursive: true });
 
-const releaseVersion = toChromeVersion(parseVersionArg(process.argv.slice(2)));
+const releaseVersion = toChromeVersion(argValue("--version") || process.env.TRELLIS_VERSION);
 if (releaseVersion) {
   const manifestPath = path.join(unpackedDir, "manifest.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
@@ -44,9 +46,25 @@ if (releaseVersion) {
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-// 2. The pages' own files the side panel draws with (K21: the review card, mission/static/chat-cards.mjs; K22: the status line's words, assist-status.mjs).
+// 2. The pages' own files the side panel uses (K21: the review card, mission/static/chat-cards.mjs; K22: the status line's words, assist-status.mjs; V13R: Talk).
 const sharedDir = path.resolve(pkgRoot, "../mission/static");
-for (const f of ["chat-cards.mjs", "chat-render.mjs", "chat-render-purify.mjs", "page-kit.mjs", "assist-status.mjs"]) fs.copyFileSync(path.join(sharedDir, f), path.join(unpackedDir, f));
+// Talk's modules are copied when present: talk-control.mjs arrives with card v13q, and the side panel tests build from a
+// temp mission/static that holds only the other files. build_voice.test.ts checks that a real build has them.
+const talk = ["voice.mjs", "voice-player.mjs", "voice-echo.mjs", "talk-control.mjs"].filter((f) => fs.existsSync(path.join(sharedDir, f)));
+for (const f of ["chat-cards.mjs", "chat-render.mjs", "chat-render-purify.mjs", "page-kit.mjs", "assist-status.mjs", ...talk]) fs.copyFileSync(path.join(sharedDir, f), path.join(unpackedDir, f));
+
+// Talk's browser files go into voice/: MV3 loads scripts only from the add-on itself. The list is the `web` rows of the voice
+// pins, the same ones fetch-voice.sh filled TRELLIS_VOICE_DIR from. All or none: without every file there is no voice/ folder.
+const voiceDir = process.env.TRELLIS_VOICE_DIR;
+if (voiceDir) {
+  const pins = execFileSync(process.execPath, [path.resolve(pkgRoot, "../mission/src/voice/assets.ts"), "manifest"], { encoding: "utf8" });
+  const files = pins.split("\n").map((line) => line.split("\t")).filter(([group]) => group === "web")
+    .flatMap(([, relPath, , , , , keep]) => keep.split(",").map((k) => path.join(voiceDir, relPath, k)));
+  if (files.every((f) => fs.existsSync(f))) {
+    fs.mkdirSync(path.join(unpackedDir, "voice"));
+    for (const f of files) fs.copyFileSync(f, path.join(unpackedDir, "voice", path.basename(f)));
+  }
+}
 
 // 3. Strip TypeScript types from src/*.ts -> unpackedDir/*.js; rewrite .ts imports to .js and ../../mission/static/ ones to ./
 const tsImportRe = /((?:from|import)\s*\(?\s*["'])(\.{1,2}\/[^"']+)\.ts(["'])/g;
