@@ -1507,6 +1507,26 @@ CARDS += [
          TESTS1ST],
   test="agent-runtime tests: subscription errors say plan window, sign in, billing, install in plain words and never fall back to paid",
   out="the bridge itself, live qualification (K-card after build)."),
+ TNC(key="v13f", who="t3-claude", pts=3, wave=49, after=["c5"],
+  title="v1.3.0 a reply that ends on the length limit with no text and no call is not 'done': one nudge, else an honest line",
+  owns=[AR + "model_call.ts", AR + "model_call.test.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", LEARN],
+  accept=ACC("agent-runtime"),
+  steps=["Why: item V13F, owner Cheng 16 Dec (the OSIRIS ask that Kheira answered with nothing). PROVEN live on effibit01 (docs/v1.3.0/k53-osiris-answer-gap.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k53-osiris-answer-gap.md), section 1, ledger seq 73701-73730): the page chat's 4th model request used the whole 8192-token output cap on 36,269 chars of thinking (the same two sentences 74 times) with no text and no tool call; the turn ended as turn_outcome `done` with no guard notice, so the owner saw an empty reply. Also the profile has no output cap of its own and models.toml max_output (65536) is never read (model_call.ts maxTokensFor, L54-66).",
+         "(1) In the turn loop: when a reply ends with stopReason length and has NO text and NO complete tool call, do not finish the turn as done. Make ONE more model request with the thinking dropped and one user line: `Your last reply ran out of room while thinking. Answer the owner now in plain text, briefly, from what you already read.` If that reply is empty too, end the turn with the plain line `No answer: the model ran out of output room. Ask again, or try a shorter question.` (the same chat-closing path K31/K35 use), never an empty done. (2) maxTokensFor falls back to the model's models.toml max_output before 8192 (the profile value still wins; summary calls keep their own). No new option or flag.",
+         "Tests first, each failing before, with the real shape (a reply that is thinking only with stopReason length): the nudge request is sent once and its text becomes the answer; a second empty reply ends with the plain line; a normal length stop WITH text or a call is unchanged; maxTokensFor uses max_output when the profile has none. Run on Ryzen only. " + TR("trail callers maxTokensFor", "trail ask 'turn_outcome done stopReason length'"),
+         TESTS1ST],
+  test="agent-runtime tests: an empty length stop gets one nudge, then an honest line, never a silent done",
+  out="why the model loops, the page-chat framing (next card), the model choice."),
+ TNC(key="v13g", who="t3-agy", pts=2, wave=50, after=["v13f", "v13a"],
+  title="v1.3.0 page chat turn names the attached page and says 'read the page and open its collapsed panels'",
+  owns=[AN + "wire_ui_minion.ts", AN + "wire_ui_minion.test.ts", AN + "task_context.ts", AN + "task_context.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item V13G, owner Cheng 16 Dec (Hermes answered the OSIRIS incident ask with 146 alert headlines, Kheira did not). PROVEN (docs/v1.3.0/k53-osiris-answer-gap.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k53-osiris-answer-gap.md), section 3 rows 2-3): Hermes' turn envelope says 'this pinned OSIRIS tab, you hold its lease' and its model clicked Live Alerts and read the panel; Kheira's page-chat turn carried only the words (under a mission persona with history tools), and in 3 tries the model read 'incidents' as its own mission history and never opened the panel.",
+         "In the page-chat turn context (wire_ui_minion.ts withTaskContext / task_context), add a short block when a page is attached: the pane id and its title and url, and one sentence: `A question about what is happening or what to watch means: read this page, and open its collapsed panels, before you use history.` Keep it under 300 characters, put it before the add-on notice, and only when a pane is attached. No new option or flag; the add-on notice stays out of the prompt (card v13a).",
+         "Tests first, each failing before: with an attached pane `x-1 OSIRIS http://127.0.0.1:3000` the built context contains the pane id, title, url and the sentence; without an attached pane it does not; length under 300 characters. Run on Ryzen only. " + TR("trail callers withTaskContext", "trail skeleton aux/packages/aux-node/src/task_context.ts"),
+         TESTS1ST],
+  test="aux-node tests: the page chat turn names the attached page and tells the agent to read it and open its panels",
+  out="the model choice, history tools, the empty-reply guard (previous card)."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1927,7 +1947,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 49), k
+        assert c["wave"] in range(1, 51), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
