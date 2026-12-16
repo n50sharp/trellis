@@ -36,6 +36,9 @@
 
 body {
   font-size: var(--kh-text);
+  background:
+    linear-gradient(rgba(28, 18, 13, 0.45), rgba(20, 12, 8, 0.56)),
+    url("img/startup.jpg") 65% 52% / cover no-repeat fixed;
 }
 
 .sp-root {
