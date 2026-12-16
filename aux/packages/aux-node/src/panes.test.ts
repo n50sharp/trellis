@@ -1687,3 +1687,28 @@ test("D92: a live.publish the core never answers ends with an error instead of h
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("V13B: createAddonLink.isReconnecting tracks paired reconnect window", () => {
+  let clock = 1_000_000;
+  let connected = false;
+  let paired = true;
+  const link = createAddonLink({
+    isExtId: (id) => id.startsWith("x-"),
+    connected: () => connected,
+    paired: () => paired,
+    missionOfAgent: () => undefined,
+    now: () => clock,
+    windowMs: 60_000,
+  });
+  assert.equal(link.isReconnecting(), true);
+  clock += 50_000;
+  assert.equal(link.isReconnecting(), true);
+  clock += 15_000;
+  assert.equal(link.isReconnecting(), false);
+  connected = true;
+  assert.equal(link.isReconnecting(), false);
+  connected = false;
+  assert.equal(link.isReconnecting(), true);
+  paired = false;
+  assert.equal(link.isReconnecting(), false);
+});

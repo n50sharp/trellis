@@ -13,7 +13,7 @@ import {
   type ExtPaneEvent,
   type ExtPaneView,
 } from "../../mission/src/browserext/index.ts";
-import { OPEN_TAB_ADDRESS_NOT_CONNECTED, OPEN_TAB_NOT_CONNECTED, type ExtApprove } from "../../mission/src/browserext/service.ts";
+import { OPEN_TAB_ADDRESS_NOT_CONNECTED, OPEN_TAB_NOT_CONNECTED, OPEN_TAB_WAIT_MS, type ExtApprove } from "../../mission/src/browserext/service.ts";
 import { createFilePairingStore, PAIRING_FILE, type PairingStore } from "../../mission/src/browserext/pairing_store.ts";
 import { APP_WINDOW_HOST, appWindowMarker, noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
@@ -110,9 +110,12 @@ function isAddonNotConnectedError(err: unknown): boolean {
   );
 }
 
+const RECONNECT_WINDOW_MS = 60_000;
+const ADDON_RECONNECTING_TEXT = "The Kheira add-on is reconnecting (it was just updated). Try again in a minute.";
+
 /** The plain refusal when the add-on could not open the page in the owner's Edge. Never starts with "Done". */
 function notOpenedText(url: string, err: unknown): string {
-  if (err instanceof Error && err.message.startsWith("Edge is not running on ")) return err.message;
+  if (err instanceof Error && (err.message.startsWith("Edge is not running on ") || err.message === ADDON_RECONNECTING_TEXT)) return err.message;
   if (isAddonNotConnectedError(err)) return edgeNotRunningText(os.hostname());
   let site = url;
   try {
@@ -280,6 +283,8 @@ export interface BrowserExtWiringOptions {
   liveCheckMs?: number;
   /** Test seam: the clock the add-on service uses (default Date.now); the service lets a tab's picture through every 500 ms of it. */
   now?: () => number;
+  /** Optional external reconnecting state (e.g. from createAddonLink in panes.ts). */
+  isReconnecting?: () => boolean;
   /** Asks the owner before a Delete, Buy, Send, Save or Upload on an add-on tab (sf2; panes.ts passes extOwnerApprove). Absent = refused. */
   approve?: ExtApprove;
 }
@@ -336,6 +341,9 @@ function originOf(url: string): string {
 export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   const t0 = performance.now();
   const clock = (): number => performance.now() - t0;
+  const now = o.now ?? Date.now;
+  let wasConnected = false;
+  let disconnectedAt: number | undefined;
   // Frames, nav items and action items all go to the core through one link. A failure of that link (EPIPE and the like) is said ONCE
   // when it goes down and ONCE when it is back, never one line per frame (about 20 a minute on effibit01). While it is down a frame is
   // only tried as a probe every linkProbeMs, so a dead link is not hammered.
@@ -396,6 +404,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   const fits = (j: Uint8Array): boolean => Math.ceil(j.length / 3) * 4 <= SHOT_MAX_CHARS;
 
   const onPane = (ev: ExtPaneEvent): void => {
+    syncConnectionState();
     if (ev.type === "detached") {
       frames.delete(ev.pane_id);
       lastFrameAt.delete(ev.pane_id);
@@ -614,24 +623,41 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     const look = await readTab(paneId).catch(() => undefined);
     return look ? { ...r, snapshot: look } : r;
   };
+  const syncConnectionState = (): void => {
+    if (service.status().connected) {
+      wasConnected = true;
+      disconnectedAt = undefined;
+    } else if (wasConnected && disconnectedAt === undefined) {
+      disconnectedAt = now();
+    }
+  };
+  const isReconnecting = (): boolean => {
+    syncConnectionState();
+    if (service.status().connected) return false;
+    if (o.isReconnecting?.()) return true;
+    return wasConnected && disconnectedAt !== undefined && now() - disconnectedAt < RECONNECT_WINDOW_MS;
+  };
   const unavailable = (what: string) => {
     if (service.isPaired() && !service.status().connected) {
-      return Object.assign(new Error(edgeNotRunningText(os.hostname())), { code: "E_UNAVAILABLE" });
+      return Object.assign(new Error(isReconnecting() ? ADDON_RECONNECTING_TEXT : edgeNotRunningText(os.hostname())), { code: "E_UNAVAILABLE" });
     }
     return Object.assign(new Error(`${what}: no browser pane controller on this node`), { code: "E_UNAVAILABLE" });
   };
-  const asEdgeNotRunning = (err: unknown, app?: string): Error | undefined => {
+  const asEdgeNotRunning = (err: unknown, app?: string, reconnecting = false): Error | undefined => {
     if (!service.isPaired() || service.status().connected) return undefined;
     if (!(err instanceof Error)) return undefined;
     const code = (err as { code?: unknown }).code;
     if (isAddonNotConnectedError(err) || code === "E_UNAVAILABLE" || code === "detached") {
+      if (reconnecting || isReconnecting()) {
+        return Object.assign(new Error(ADDON_RECONNECTING_TEXT), { code: "E_UNAVAILABLE" });
+      }
       return Object.assign(new Error(edgeNotRunningText(os.hostname(), app)), { code: "E_UNAVAILABLE" });
     }
     return undefined;
   };
 
   // opts.waitMs: a caller that must answer within a deadline (a minion answering the overlord's open-app ask) waits less
-  const openRealTab = async (url: string, opts: { waitMs?: number } = {}): Promise<ExtPaneView> => {
+  const openRealTab = async (url: string, opts: { waitMs?: number; reconnecting?: boolean } = {}): Promise<ExtPaneView> => {
     try {
       return await service.openTab(url, {
         launchBrowser: async (address) => {
@@ -644,7 +670,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
         ...(opts.waitMs ? { waitMs: opts.waitMs } : o.openTabWaitMs ? { waitMs: o.openTabWaitMs } : {}),
       });
     } catch (err) {
-      throw asEdgeNotRunning(err) ?? err;
+      throw asEdgeNotRunning(err, undefined, opts.reconnecting) ?? err;
     }
   };
 
@@ -744,8 +770,12 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
             const machine = os.hostname();
             if (service.isPaired()) {
               try {
+                const reconnecting = isReconnecting();
+                const waitMs = reconnecting
+                  ? (o.openTabWaitMs ?? OPEN_TAB_WAIT_MS)
+                  : Math.min(o.openTabWaitMs ?? OPEN_TAB_WAIT_MS, o.agentOpenWaitMs ?? 8_000);
                 // An agent waits for the add-on only a short while, then the Trellis pane opens with a plain note
-                const v = await openRealTab(url, { waitMs: Math.min(o.openTabWaitMs ?? 45_000, o.agentOpenWaitMs ?? 8_000) });
+                const v = await openRealTab(url, { waitMs, reconnecting });
                 // Only a tab that is really listed is an open page
                 if (!service.list().some((x) => x.pane_id === v.pane_id)) throw new Error("the tab closed again straight away");
                 if (canvas === "main") service.setCanvas({ main: v.pane_id });
@@ -773,7 +803,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           const r = (await openBase(rest)) as { snapshot?: string };
           return note ? { ...r, snapshot: r.snapshot ? `${note}\n\n${r.snapshot}` : note } : r;
         },
-        list: (agentId) => [...(b.list ? b.list(agentId) : []), ...service.list()],
+        list: (agentId) => (syncConnectionState(), [...(b.list ? b.list(agentId) : []), ...service.list()]),
         async snapshot(paneId, agentId, opts) {
           if (!service.isExtId(paneId)) {
             if (!b.snapshot) throw unavailable("pane_snapshot");

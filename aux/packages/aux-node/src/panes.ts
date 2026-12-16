@@ -846,7 +846,7 @@ export interface AddonLinkOptions {
 }
 
 /** One shared memory for the node's pane controllers; `wrap` puts it in front of any pane controller (already merged with the add-on's tabs). */
-export function createAddonLink(o: AddonLinkOptions): { wrap: <T extends object>(base: T) => T } {
+export function createAddonLink(o: AddonLinkOptions): { wrap: <T extends object>(base: T) => T; isReconnecting: () => boolean } {
   const now = o.now ?? Date.now;
   const windowMs = o.windowMs ?? ADDON_RECONNECT_WINDOW_MS;
   const startedAt = now();
@@ -893,7 +893,22 @@ export function createAddonLink(o: AddonLinkOptions): { wrap: <T extends object>
     if (agentId !== undefined && o.missionOfAgent(agentId) !== undefined) return rows; // a mission's agent meets only its mission's tabs
     return [...rows, placeholder()];
   };
+  const isReconnecting = (): boolean => {
+    const t = now();
+    const connected = o.connected();
+    if (connected) {
+      lastConnectedAt = t;
+      return false;
+    }
+    if (!o.paired()) return false;
+    if (t - Math.max(startedAt, lastConnectedAt) <= windowMs) return true;
+    for (const seen of lastRows.values()) {
+      if (t - seen.at <= windowMs) return true;
+    }
+    return false;
+  };
   return {
+    isReconnecting,
     wrap<T extends object>(base: T): T {
       type Ctl = { list?: (a?: string) => unknown; snapshot?: (...a: unknown[]) => Promise<unknown>; act?: (...a: unknown[]) => Promise<unknown> };
       const b = base as Ctl;
@@ -1190,12 +1205,13 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   const coreApi = new SocketCoreApi(endpoint, ctx.onError);
   const publisher = new SerialPublisher(coreApi);
   // The pairing file goes in the folder given with --aux-state (ctx.stateDir), like the skills do
+  let addonLink: ReturnType<typeof createAddonLink> | undefined;
   // sf2: a Delete, Buy, Send, Save or Upload on an add-on tab asks the owner, like the terminal and the desktop do
-  const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, approve: ctx.extApprove ?? extOwnerApprove({ call: (method, params, timeoutMs) => coreApi.call(method, params, { timeoutMs }), agentControl: ctx.agentControl }), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}), ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns } : {}) });
+  const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, approve: ctx.extApprove ?? extOwnerApprove({ call: (method, params, timeoutMs) => coreApi.call(method, params, { timeoutMs }), agentControl: ctx.agentControl }), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}), ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns } : {}), isReconnecting: () => addonLink?.isReconnecting() ?? false });
   setNodeHolds(browserExt.service.holds); // R180: one session per tab, for the explore chat too
   // Attached tabs belong to a mission: a mission's agent meets only its mission's tabs.
   // One memory of the add-on link for every controller of this node
-  const addonLink = createAddonLink({
+  addonLink = createAddonLink({
     isExtId: (id) => browserExt.service.isExtId(id),
     connected: () => browserExt.service.status().connected,
     paired: () => browserExt.service.isPaired(),

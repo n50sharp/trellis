@@ -1979,6 +1979,135 @@ test("K31 (c): a turn with no act still gets the 'no action' note, and an act ou
   }
 });
 
+test("V13B: add-on reconnecting, comes back after 5 s -> pane_open succeeds", async () => {
+  let clock = 1_000_000;
+  const stateDir = tempDir("v13b-back-");
+  const ext = createBrowserExt({
+    nodeId: () => "ryzen",
+    core: quietCore,
+    publisher: okPublisher,
+    stateDir,
+    now: () => clock,
+    openTabWaitMs: 500,
+    agentOpenWaitMs: 30,
+    isReconnecting: () => clock - 1_000_000 < 60_000,
+    desktop: () => ({ launch: async () => ({ pid: 1 }) }),
+  });
+  const srv = await serve(ext);
+  try {
+    const token = await pairToken(srv.base);
+    const panes = ext.panes(null) as { open(p: Record<string, unknown>): Promise<{ pane: { pane_id: string } }> };
+    const opening = panes.open({ url: "https://example.com/" });
+    await new Promise((r) => setTimeout(r, 60));
+    clock += 5_000;
+    const ws = addonSocket(srv.base, token);
+    await wsOpen(ws);
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(String(ev.data)) as { type: string; req_id?: string };
+      if (m.type === "open_tab") {
+        ws.send(JSON.stringify({ type: "open_tab_result", req_id: m.req_id, ok: true, tab: { tab_id: 9, title: "Example", url: "https://example.com/" } }));
+      }
+      if (m.type === "snapshot") {
+        ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: "ok", url: "https://example.com/", title: "Example" } }));
+      }
+    };
+    ws.send(JSON.stringify({ type: "hello", ext_version: "0.1.0", browser: "Edge 140", caps: ["shot", "open_tab"] }));
+    const res = await opening;
+    assert.match(res.pane.pane_id, /^x-9-/);
+    ws.close();
+  } finally {
+    ext.service.close();
+    await srv.stop();
+    rmrf(stateDir);
+  }
+});
+
+test("V13B: add-on reconnecting, stays away 50 s -> reconnecting sentence, never Edge is not running", async () => {
+  let clock = 1_000_000;
+  const stateDir = tempDir("v13b-away-");
+  const ext = createBrowserExt({
+    nodeId: () => "ryzen",
+    core: quietCore,
+    publisher: okPublisher,
+    stateDir,
+    now: () => clock,
+    openTabWaitMs: 40,
+    isReconnecting: () => clock - 1_000_000 < 60_000,
+    desktop: () => ({}),
+  });
+  const srv = await serve(ext);
+  try {
+    await pairToken(srv.base);
+    const panes = ext.panes(null) as { open(p: Record<string, unknown>): Promise<unknown> };
+    clock += 50_000;
+    await assert.rejects(
+      () => panes.open({ url: "https://example.com/" }),
+      (err: Error) => {
+        assert.equal(err.message, "The Kheira add-on is reconnecting (it was just updated). Try again in a minute.");
+        assert.doesNotMatch(err.message, /Edge is not running/);
+        return true;
+      },
+    );
+  } finally {
+    ext.service.close();
+    await srv.stop();
+    rmrf(stateDir);
+  }
+});
+
+test("V13B: no add-on for 70 s -> Edge is not running", async () => {
+  let clock = 1_000_000;
+  const stateDir = tempDir("v13b-70s-");
+  const ext = createBrowserExt({
+    nodeId: () => "ryzen",
+    core: quietCore,
+    publisher: okPublisher,
+    stateDir,
+    now: () => clock,
+    openTabWaitMs: 40,
+    isReconnecting: () => clock - 1_000_000 < 60_000,
+    desktop: () => ({}),
+  });
+  const srv = await serve(ext);
+  try {
+    const token = await pairToken(srv.base);
+    const ws = addonSocket(srv.base, token);
+    await wsOpen(ws);
+    await attachTab(ext, ws);
+    ws.close();
+    await until(() => !ext.service.status().connected, 2000);
+    const panes = ext.panes(null) as { list(): unknown[]; open(p: Record<string, unknown>): Promise<unknown> };
+    panes.list();
+    clock += 70_000;
+    await assert.rejects(() => panes.open({ url: "https://example.com/" }), /Edge is not running/);
+  } finally {
+    ext.service.close();
+    await srv.stop();
+    rmrf(stateDir);
+  }
+});
+
+test("V13B: add-on present -> unchanged", async () => {
+  const r = await rig();
+  try {
+    await attachTab(r.ext, r.ws, { caps: ["shot", "open_tab"] });
+    r.ws.onmessage = (ev) => {
+      const m = JSON.parse(String(ev.data)) as { type: string; req_id?: string };
+      if (m.type === "open_tab") {
+        r.ws.send(JSON.stringify({ type: "open_tab_result", req_id: m.req_id, ok: true, tab: { tab_id: 11, title: "Example", url: "https://example.com/" } }));
+      }
+      if (m.type === "snapshot") {
+        r.ws.send(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: "ok", url: "https://example.com/", title: "Example" } }));
+      }
+    };
+    const panes = r.ext.panes(null) as { open(p: Record<string, unknown>): Promise<{ pane: { pane_id: string } }> };
+    const res = await panes.open({ url: "https://example.com/" });
+    assert.match(res.pane.pane_id, /^x-11-/);
+  } finally {
+    await r.close();
+  }
+});
+
 // ---- sf2: a Delete, Buy, Send, Save or Upload on an add-on tab asks the owner on the same wire as the terminal and the pane ----
 test("sf2: the add-on approval notice carries the tab's pane id, and a decision made on this node ends the wait", async () => {
   const notices: Array<[string, Record<string, unknown>]> = [];
