@@ -48,7 +48,8 @@ import {
   type MissionMountableCanvasHandle,
 } from "../../canvas/src/server/index.ts";
 import type { CoreBridge, LiveMessage } from "../../canvas/src/server/types.ts";
-import { createBrowserExt, type BrowserExtWiring } from "./browser_ext.ts";
+import { createBrowserExt, extOwnerApprove, type BrowserExtWiring } from "./browser_ext.ts";
+import type { ExtApprove } from "../../mission/src/browserext/service.ts";
 import { resolveAuxStateDir } from "./memory.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
 import { driversForApp } from "../../skills/src/driver.ts";
@@ -83,6 +84,8 @@ export interface PanesContext {
   desktop?: NodeDesktop | null;
   /** Agent control from Agent Chat (agent_control.ts): owner turns and the approvals the chat shows. */
   agentControl?: Pick<import("./agent_control.ts").AgentControl, "ownerTurns" | "onApprovalNotice" | "localDecisions">;
+  /** Test seam: the owner's OK for a Delete, Buy, Send, Save or Upload on an add-on tab (default: extOwnerApprove on the core's escalation wire). */
+  extApprove?: ExtApprove;
   onError?: (err: unknown) => void;
 }
 
@@ -1187,7 +1190,8 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   const coreApi = new SocketCoreApi(endpoint, ctx.onError);
   const publisher = new SerialPublisher(coreApi);
   // The pairing file goes in the folder given with --aux-state (ctx.stateDir), like the skills do
-  const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}), ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns } : {}) });
+  // sf2: a Delete, Buy, Send, Save or Upload on an add-on tab asks the owner, like the terminal and the desktop do
+  const browserExt = createBrowserExt({ nodeId: () => nodeId, core: coreApi, publisher, approve: ctx.extApprove ?? extOwnerApprove({ call: (method, params, timeoutMs) => coreApi.call(method, params, { timeoutMs }), agentControl: ctx.agentControl }), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.onError ? { onError: ctx.onError } : {}), ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns } : {}) });
   setNodeHolds(browserExt.service.holds); // R180: one session per tab, for the explore chat too
   // Attached tabs belong to a mission: a mission's agent meets only its mission's tabs.
   // One memory of the add-on link for every controller of this node

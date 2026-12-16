@@ -44,6 +44,7 @@ async function rig(extra: { requestTimeoutMs?: number; mission?: () => { id: str
     onFrame: (paneId, f) => frames.push({ paneId, bytes: f.jpeg.length, w: f.w }),
     onPane: (e) => events.push(e),
     onAction: (_p, i) => items.push(i),
+    approve: async () => ({ approved: true }),
   });
   const h = createBrowserExtHttp(svc);
   const server = http.createServer((req, res) => {

@@ -15,7 +15,7 @@ import { evidenceNote } from "../../mission/src/assist/index.ts";
 import { OwnerTurns } from "../../pane/src/controller/owner_turns.ts";
 import { fakeCore as makeFakePaneCore } from "../../pane/src/controller/fake.ts";
 import { SerialPublisher } from "../../pane/src/live/publish.ts";
-import { createBrowserExt, edgeNotRunningText, nodeBrowserExt, setNodeBrowserExt, setPaneOpenGuard, startRealBrowser, wrapExtAct, type ExtActCall } from "./browser_ext.ts";
+import { createBrowserExt, edgeNotRunningText, extOwnerApprove, nodeBrowserExt, setNodeBrowserExt, setPaneOpenGuard, startRealBrowser, wrapExtAct, type ExtActCall } from "./browser_ext.ts";
 import { capturePane, SHOT_MAX_CHARS } from "./fleet_panes.ts";
 import { LivePaneController, withDesktopPanes } from "./panes.ts";
 import { PageViews, paneTools, Registry } from "../../tools/src/index.ts";
@@ -1748,7 +1748,7 @@ const EXPANDED = '[e222] button "Search" (expanded)';
 
 /** An add-on whose act answers the real debugger_driver shape ({ok, kind, ref, point}, no snapshot) and whose page toggles on a click. */
 async function changeRig(o: { clicksChange?: boolean } = {}) {
-  const r = await addonRig();
+  const r = await addonRig({ approve: async () => ({ approved: true }) });
   const fake = { expanded: false, reads: 0, acts: 0, failRead: false, failAct: false };
   r.ws.onmessage = (e) => {
     const m = JSON.parse(String(e.data));
@@ -1976,5 +1976,86 @@ test("K31 (c): a turn with no act still gets the 'no action' note, and an act ou
     assert.deepEqual(after.reports, []);
   } finally {
     await r.close();
+  }
+});
+
+// ---- sf2: a Delete, Buy, Send, Save or Upload on an add-on tab asks the owner on the same wire as the terminal and the pane ----
+test("sf2: the add-on approval notice carries the tab's pane id, and a decision made on this node ends the wait", async () => {
+  const notices: Array<[string, Record<string, unknown>]> = [];
+  const escalated: Array<Record<string, unknown>> = [];
+  let decide!: (d: "approve" | "deny") => void;
+  const watched: string[] = [];
+  const approve = extOwnerApprove({
+    call: async <R>(m: string, p: Record<string, unknown>): Promise<R> => {
+      if (m === "escalate") {
+        escalated.push(p);
+        return { escalation_id: "esc-1", request_id: "req-1", state: "pending" } as R;
+      }
+      if (m === "escalation.status") return (await new Promise((r) => setTimeout(r, 30)), { state: "pending" }) as R;
+      return {} as R;
+    },
+    agentControl: {
+      onApprovalNotice: (agentId: string, n: unknown) => void notices.push([agentId, n as Record<string, unknown>]),
+      localDecisions: { watch: (id: string) => (watched.push(id), { done: new Promise<"approve" | "deny">((r) => (decide = r)), stop() {} }) } as never,
+    },
+  });
+  const p = approve({ pane_id: "x-7-abc", agent_id: "supervisor", kind: "click", label: 'button "Delete"', class: "delete", origin: "https://mail.example", summary: 'Click button "Delete" on mail.example' });
+  setTimeout(() => decide("approve"), 20);
+  assert.deepEqual(await p, { approved: true });
+  assert.deepEqual(watched, ["req-1"]);
+  const args = escalated[0]!.args as Record<string, unknown>;
+  assert.equal(args.pane_id, "x-7-abc");
+  assert.equal(args.class, "delete");
+  assert.equal(args.origin, "https://mail.example");
+  assert.deepEqual(notices.map(([a, n]) => [a, n.state, n.pane_id, n.kind]), [
+    ["supervisor", "pending", "x-7-abc", "click"],
+    ["supervisor", "approved", "x-7-abc", "click"],
+  ]);
+  const denyP = extOwnerApprove({
+    call: async <R>(m: string): Promise<R> => (m === "escalate" ? { escalation_id: "esc-2", request_id: "req-2", state: "pending" } : (await new Promise((r) => setTimeout(r, 30)), { state: "pending" })) as R,
+    agentControl: { onApprovalNotice: () => {}, localDecisions: { watch: () => ({ done: Promise.resolve("deny" as const), stop() {} }) } as never },
+  })({ pane_id: "x-7-abc", agent_id: "supervisor", kind: "click", label: 'button "Delete"', class: "delete", origin: "https://mail.example", summary: "s" });
+  assert.equal((await denyP).approved, false);
+});
+
+test("sf2: createBrowserExt hands its approve to the add-on service: a deny keeps a Delete from the add-on", async () => {
+  const asked: string[] = [];
+  const ext = createBrowserExt({
+    nodeId: () => "minion",
+    core: quietCore,
+    publisher: okPublisher,
+    desktop: () => null,
+    approve: async (req) => (asked.push(`${req.pane_id}:${req.class}`), { approved: false }),
+  });
+  try {
+    const { session_token: token } = ext.service.pair(ext.service.issueTicket().ticket);
+    const sent: Array<Record<string, unknown>> = [];
+    let onMsg: ((t: string) => void) | undefined;
+    ext.service.connect(token, {
+      closed: false,
+      send(t: string) {
+        const m = JSON.parse(t) as Record<string, unknown>;
+        sent.push(m);
+        if (m.type === "snapshot") queueMicrotask(() => onMsg?.(JSON.stringify({ type: "snapshot_result", req_id: m.req_id, ok: true, result: { text: '[e1] button "Delete"', url: "https://mail.example/", title: "Mail" } })));
+        if (m.type === "act") queueMicrotask(() => onMsg?.(JSON.stringify({ type: "act_result", req_id: m.req_id, ok: true, result: "done" })));
+        return true;
+      },
+      close() {},
+      onMessage(cb: (t: string) => void) {
+        onMsg = cb;
+      },
+      onClose() {},
+    } as never);
+    onMsg?.(JSON.stringify({ type: "hello", ext_version: "1.0.0", browser: "Chrome" }));
+    onMsg?.(JSON.stringify({ type: "tab_attached", tab: { tab_id: 5, url: "https://mail.example/", title: "Mail" } }));
+    const paneId = ext.service.list()[0]!.pane_id;
+    await ext.service.snapshot(paneId);
+    const res = await ext.service.act(paneId, "supervisor", { kind: "click", ref: "e1" });
+    assert.equal(res.ok, false);
+    assert.equal(res.error?.code, "approval_denied");
+    assert.deepEqual(asked, [`${paneId}:delete`]);
+    assert.equal(sent.filter((m) => m.type === "act").length, 0);
+  } finally {
+    ext.service.close();
   }
 });

@@ -3,6 +3,10 @@
 // owner attaches becomes a pane (pane_id x-<tab_id>-<session>, source browser_ext) the agent reads (snapshot) and
 // drives (act) over that session. Prototype, open mode: no gate beyond the trust mode; typing into a password, payment
 // or one-time-code field is refused here, and every act is recorded like a pane action (audit + overlay).
+// sf2 (K64 fix 4, docs/v1.3.0/k64-card-safety-holes.md section 5): a Delete, Buy, Pay, Send, Accept-terms, Save, Upload or form
+// submit by its target's words, and Enter that submits a non-search field, asks the owner first (option approve) on the same
+// wire as the terminal and the pane; the words are the ref's role and name from the tab's last snapshot (targetsOf), the
+// verdict is pane/src/driver/safety.ts classifyAction + isSensitiveAct (sf1). R73: a plain click, an x/y click, a scroll or a read never asks.
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { hashToken, type PairingRecord, type PairingStore } from "./pairing_store.ts";
@@ -10,6 +14,8 @@ import type { WsConn } from "./ws.ts";
 import { TabHolds, type PaneSession } from "./holds.ts";
 import { resolveReleaseVersion } from "../web/version.ts";
 import { createLogger, type Logger } from "../../../aux-sdk/src/log.ts";
+import { classifyAction, isSensitiveAct, type SafetyClassification } from "../../../pane/src/driver/safety.ts";
+import type { TargetMetadata } from "../../../pane/src/driver/sensitive.ts";
 
 export const TICKET_TTL_MS = 30_000;
 /** A pairing ends only when the owner unpairs or after this long with no connection (it was 12 hours and lived in memory only). */
@@ -162,6 +168,29 @@ export interface ExtActionItem {
   result: "ok" | "failed" | "waiting" | "denied";
 }
 
+/** What the owner is asked before a sensitive act on an add-on tab (sf2); built on tools owner_ask.ts askOwnerToRun by the node. */
+export interface ExtApproveRequest {
+  pane_id: string;
+  agent_id: string;
+  /** The act: click, type, select or key. */
+  kind: string;
+  /** The target in a few words, e.g. button "Delete". */
+  label: string;
+  /** The irreversible class (pane safety.ts): pay, delete, send, accept_terms or submit_unknown_form. */
+  class: string;
+  origin: string;
+  /** What the chat says, in plain words. */
+  summary: string;
+  signal?: AbortSignal;
+}
+export type ExtApprove = (req: ExtApproveRequest) => Promise<{ approved: boolean; message?: string }>;
+
+/** A ref's role and name as the tab's last snapshot gave them (browser-ext snapshot.ts formatElementLine and refs[]). */
+interface ExtTarget {
+  role: string;
+  name: string;
+}
+
 export interface BrowserExtLearnHandler {
   status(paneId: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   startApi(paneId: string, appName?: string): Promise<Record<string, unknown>>;
@@ -193,6 +222,11 @@ export interface BrowserExtOptions {
   log?: Pick<Logger, "info">;
   /** The node's state folder; the release version is read the same way GET /mission/api/version reads it. */
   stateDir?: string;
+  /**
+   * Asks the owner before a Delete, Buy, Send, Save or Upload (isSensitiveAct); the act reaches the add-on only on approve.
+   * Absent = such an act is refused (fail closed); every other act runs as before.
+   */
+  approve?: ExtApprove;
 }
 
 interface Pending {
@@ -228,7 +262,7 @@ interface Session {
   extVersion?: string;
   /** What the extension said it answers (hello.caps); an older one says nothing. */
   caps?: Set<string>;
-  tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; lastFrame: number; mission?: ExtMission; viewport?: { w: number; h: number } }>;
+  tabs: Map<string, ExtTab & { openedAt: string; step: number; sensitive: Set<string>; targets?: Map<string, ExtTarget>; focusRef?: string; lastFrame: number; mission?: ExtMission; viewport?: { w: number; h: number } }>;
   pending: Map<string, Pending>;
   netCaptures: Map<string, NetCaptureObserver>;
   watchMe: Map<string, WatchMeObserver>;
@@ -293,6 +327,36 @@ export function sensitiveRefs(text: string, refs?: unknown): Set<string> {
   }
   return out;
 }
+
+/**
+ * Role and name per ref from a snapshot: the text lines (`[e7] button "Delete" (focused)`, as browser-ext formatElementLine
+ * writes them; an older unquoted `[e1] button Save` too) and the refs list ({ref, role, name}), which wins when it says more.
+ */
+export function targetsOf(text: string, refs?: unknown): Map<string, ExtTarget> {
+  const out = new Map<string, ExtTarget>();
+  for (const line of text.split("\n")) {
+    const m = /^\s*(?:-\s*)?\[@?(e\d+)\]\s+([A-Za-z][\w-]*)\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const rest = m[3]!;
+    const q = /^"((?:[^"\\]|\\.)*)"/.exec(rest);
+    const name = q ? q[1]!.replace(/\\(.)/g, "$1") : rest.replace(/\s*\((?:[^")]|"(?:[^"\\]|\\.)*")*\)\s*$/, "").trim();
+    out.set(m[1]!.toLowerCase(), { role: m[2]!, name: name.slice(0, 200) });
+  }
+  const list: unknown[] = Array.isArray(refs) ? refs : refs && typeof refs === "object" ? Object.entries(refs as Record<string, unknown>).map(([ref, v]) => ({ ...(v as object), ref })) : [];
+  for (const r of list) {
+    if (!r || typeof r !== "object") continue;
+    const o = r as Record<string, unknown>;
+    const ref = normRef(o.ref);
+    if (!ref) continue;
+    const had = out.get(ref);
+    const role = str(o.role, 40) || had?.role || "";
+    const name = str(o.name, 200) || str(o.label, 200) || had?.name || "";
+    out.set(ref, { role, name });
+  }
+  return out;
+}
+
+const targetWords = (t: ExtTarget): string => (t.name ? `${t.role} "${t.name}"` : t.role).trim();
 
 export class BrowserExtService {
   private readonly o: BrowserExtOptions;
@@ -533,6 +597,7 @@ export class BrowserExtService {
         const url = str(tab.url);
         if (known) {
           known.title = title || known.title;
+          if (url && url !== known.url) this.pageChanged(known);
           known.url = url || known.url;
           this.o.onPane?.({ type: "updated", pane: this.view(s, id) });
           this.wakeWaiters();
@@ -1111,9 +1176,11 @@ export class BrowserExtService {
     const text = typeof r === "string" ? r : str(o.text, 400_000) || str(o.snapshot, 400_000);
     const tab = s.tabs.get(tabId);
     if (tab) {
+      if (str(o.url) && str(o.url) !== tab.url) this.pageChanged(tab);
       if (str(o.url)) tab.url = str(o.url);
       if (str(o.title, 300)) tab.title = str(o.title, 300);
       tab.sensitive = sensitiveRefs(text, o.refs);
+      tab.targets = targetsOf(text, o.refs);
       const vp = /Viewport: (\d+)x(\d+) CSS px/.exec(text);
       if (vp) tab.viewport = { w: Number(vp[1]), h: Number(vp[2]) };
     }
@@ -1177,6 +1244,7 @@ export class BrowserExtService {
     const secretTarget = (kind === "type" || kind === "select") && typeof request.ref === "string" && tab.sensitive.has(normRef(request.ref));
     const label = typeof request.ref === "string" ? normRef(request.ref) : typeof request.text === "string" && kind === "click" ? `text "${request.text.slice(0, 60)}"` : "";
     const summary = summarize(kind, request);
+    const sensitive = sensitiveAsk(tab, kind, request, url);
     let ok = false;
     let result = "failed";
     let error: { code: string; message: string } | undefined;
@@ -1197,6 +1265,8 @@ export class BrowserExtService {
         result = "ok";
         outSummary = `screenshot: the canvas shows the tab live; use pane_snapshot to read it${tab.viewport ? `. The page is ${tab.viewport.w}x${tab.viewport.h} CSS px; x and y clicks use these units` : ""}`;
       } else {
+        // before toExtAction: a sensitive act reaches the add-on only after the owner said yes (sf2)
+        if (sensitive) await this.askOwner(paneId, agentId, kind, sensitive, url, opts.signal);
         const action = toExtAction(kind, request);
         if (!action) throw new BrowserExtError("E_BAD_REQUEST", `unknown action kind ${kind || "(none)"}`);
         let askedOrigin = "";
@@ -1212,12 +1282,18 @@ export class BrowserExtService {
         if (typeof r === "string" && r) outSummary = `${summary}: ${r.slice(0, 160)}`;
         else if (str(o.summary, 200)) outSummary = `${summary}: ${str(o.summary, 200)}`;
         const snap = str(o.snapshot, 400_000) || str(o.text, 400_000);
+        // the ref the next bare key goes to (a typed-in or clicked field); unknown after a text or x/y click
+        if (kind === "click" || kind === "type" || kind === "select") tab.focusRef = typeof request.ref === "string" ? normRef(request.ref) : undefined;
+        // On navigate, an echoed act_result.url without a snapshot is not proof the tab moved; wait for tab_attached to reach the asked site.
+        if ((kind !== "navigate" || snap) && str(o.url)) {
+          if (str(o.url) !== tab.url) this.pageChanged(tab);
+          tab.url = str(o.url);
+        }
         if (snap) {
           snapshot = { text: snap };
           tab.sensitive = sensitiveRefs(snap, o.refs);
+          tab.targets = targetsOf(snap, o.refs);
         }
-        // On navigate, an echoed act_result.url without a snapshot is not proof the tab moved; wait for tab_attached to reach the asked site.
-        if ((kind !== "navigate" || snap) && str(o.url)) tab.url = str(o.url);
         if (str(o.title, 300)) tab.title = str(o.title, 300);
         if (kind === "navigate") {
           const waitMs = this.o.navigateWaitMs ?? Math.min(this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS, 5000);
@@ -1235,6 +1311,7 @@ export class BrowserExtService {
         result = "ok";
         if (request.submit === true && kind === "type") await this.request(s, paneId, { type: "act", tab_id: tabIdOut(tabId), action: { kind: "key", key: "Enter" } });
         if (kind === "navigate" || kind === "click") tab.sensitive = new Set(); // refs expire on a page change
+        if (kind === "navigate") this.pageChanged(tab);
       }
     } catch (e) {
       const be = e as { code?: unknown; message?: unknown };
@@ -1266,7 +1343,7 @@ export class BrowserExtService {
       summary: outSummary.slice(0, 200),
       ...(kind === "type" && typeof request.text === "string" ? { text_preview: secretTarget ? "••••" : request.text.slice(0, 80), chars: request.text.length } : {}),
       secret: secretTarget,
-      irreversible: false,
+      irreversible: Boolean(sensitive),
       origin: originOf(url),
       url,
       title: tab.title,
@@ -1290,7 +1367,7 @@ export class BrowserExtService {
           summary: outSummary,
           ...(payload.text_preview !== undefined ? { text_preview: payload.text_preview } : {}),
           secret: secretTarget,
-          irreversible: false,
+          irreversible: Boolean(sensitive),
           result: result as ExtActionItem["result"],
         });
       }
@@ -1298,6 +1375,28 @@ export class BrowserExtService {
       this.o.onError?.(e);
     }
     return view;
+  }
+
+  /** A new page: the refs of the last snapshot name other elements now, and the focused field is gone. */
+  private pageChanged(tab: { targets?: Map<string, ExtTarget>; focusRef?: string }): void {
+    tab.targets = undefined;
+    tab.focusRef = undefined;
+  }
+
+  /** Asks the owner about one sensitive act; throws (result denied, nothing sent) unless the owner approves. */
+  private async askOwner(paneId: string, agentId: string, kind: string, a: SensitiveAsk, url: string, signal?: AbortSignal): Promise<void> {
+    if (!this.o.approve) {
+      throw new BrowserExtError("E_FORBIDDEN", `refused: ${a.summary} needs the owner's OK first, and this node cannot ask for it; nothing was done`);
+    }
+    let answer: { approved: boolean; message?: string };
+    try {
+      answer = await this.o.approve({ pane_id: paneId, agent_id: agentId, kind, label: a.label, class: a.c.irreversibleClass, origin: originOf(url), summary: a.summary, ...(signal ? { signal } : {}) });
+    } catch (e) {
+      answer = { approved: false, message: `could not ask the owner (${e instanceof Error ? e.message : String(e)})` };
+    }
+    if (!answer.approved) throw new BrowserExtError("approval_denied", `not done: ${answer.message || "the owner did not approve it"}`);
+    if (signal?.aborted) throw new BrowserExtError("timeout", "the request was cancelled");
+    if (this.holds.isOwnerHeld(paneId)) throw new BrowserExtError("E_PAUSED", "This is a tab of your own browser: use it directly; the agent is paused");
   }
 
   /** late-binds the node's learn wiring so /mission/api/browser/learn/* routes work from the side panel. */
@@ -1345,6 +1444,49 @@ function summarize(kind: string, r: Record<string, unknown>): string {
 function failView(step: number, kind: string, e: unknown): ExtActView {
   const o = e as { code?: unknown; message?: unknown };
   return { ok: false, step, kind, summary: kind, result: "failed", error: { code: typeof o.code === "string" ? o.code : "E_INTERNAL", message: typeof o.message === "string" ? o.message : String(e) } };
+}
+
+interface SensitiveAsk {
+  c: SafetyClassification;
+  label: string;
+  summary: string;
+}
+
+/**
+ * The same verdict a Trellis pane act gets (pane safety.ts classifyAction, isSensitiveAct), on the ref's role and name from the
+ * tab's last snapshot; a click by text is judged by its words; a bare key by the field last typed into or clicked. Null = no ask.
+ */
+function sensitiveAsk(tab: { targets?: Map<string, ExtTarget>; focusRef?: string }, kind: string, r: Record<string, unknown>, url: string): SensitiveAsk | null {
+  if (kind !== "click" && kind !== "type" && kind !== "select" && kind !== "key") return null;
+  const ref = typeof r.ref === "string" ? normRef(r.ref) : "";
+  const byText = kind === "click" && !ref && typeof r.text === "string" ? r.text.trim().slice(0, 200) : "";
+  const known = ref ? tab.targets?.get(ref) : undefined;
+  const focus = kind === "key" && tab.focusRef ? tab.targets?.get(tab.focusRef) : undefined;
+  const meta = (t: ExtTarget | undefined): TargetMetadata | undefined => (t ? { role: t.role, name: t.name } : undefined);
+  const target = meta(known) ?? (byText ? { name: byText } : undefined);
+  const c = classifyAction({
+    kind,
+    ...(target ? { target } : {}),
+    ...(kind === "key" ? { key: str(r.key, 40), ...(Array.isArray(r.modifiers) ? { modifiers: r.modifiers.map(String) } : {}), ...(focus ? { focused: meta(focus) } : {}) } : {}),
+    ...(kind === "type" ? { text: str(r.text, 4000), submit: r.submit === true } : {}),
+    ...(kind === "select" ? { value: str(r.value, 500) || str(r.label, 500) || str(r.text, 500) } : {}),
+    ...(kind === "click" && !ref && !byText && typeof r.x === "number" ? { coordinate: true } : {}),
+  });
+  if (!isSensitiveAct(c)) return null;
+  const what = known ? targetWords(known) : byText ? `"${byText.slice(0, 80)}"` : ref || "the page";
+  const on = appOf(url);
+  const quote = (v: string): string => JSON.stringify(v.slice(0, 40));
+  if (kind === "key") {
+    const field = focus ? targetWords(focus) : "the page";
+    return { c, label: `${str(r.key, 40)} in ${field}`, summary: `Press ${str(r.key, 40)} in ${field} on ${on}`.slice(0, 160) };
+  }
+  const summary =
+    kind === "click"
+      ? `Click ${what} on ${on}`
+      : kind === "type"
+        ? `Type ${quote(str(r.text, 4000))} in ${what}${r.submit === true ? " and press Enter" : ""} on ${on}`
+        : `Choose ${quote(str(r.value, 500) || str(r.label, 500) || str(r.text, 500))} in ${what} on ${on}`;
+  return { c, label: what, summary: summary.slice(0, 160) };
 }
 
 /** The pane tool request as the extension's action vocabulary (contract: click, type, key, scroll, navigate, select). */

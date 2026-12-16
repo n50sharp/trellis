@@ -426,7 +426,7 @@ describe("browser extension on the node (card t_67ea0d28)", () => {
     const sockDir = makeTempDir("trellis-ext-");
     handles.push(async () => fs.rmSync(sockDir, { recursive: true, force: true }));
     const paneSocketPath = path.join(sockDir, "pane.sock");
-    const h = (await startPanes({ core: client, paneSocketPath })) as PanesHandle;
+    const h = (await startPanes({ core: client, paneSocketPath, extApprove: async () => ({ approved: true }) })) as PanesHandle;
     handles.push(() => h.close());
 
     // what a minion's page server does with the extension routes

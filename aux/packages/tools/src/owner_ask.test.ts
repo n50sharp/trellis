@@ -93,3 +93,54 @@ test("shell without an approval hook: ask still refuses (never a silent allow)",
     rmrf(ws);
   }
 });
+
+// sf2: a browser-tab act asks on the same wire with its own target; a terminal ask stays exactly as it was.
+function recorder() {
+  const params: Array<[string, Record<string, unknown>]> = [];
+  const notes: OwnerAskNotice[] = [];
+  const b = broker("denied");
+  return {
+    params,
+    notes,
+    deps: {
+      call: async <R>(m: string, p: Record<string, unknown>): Promise<R> => (params.push([m, p]), b.call<R>(m, p)),
+      notice: (n: OwnerAskNotice) => notes.push(n),
+    },
+  };
+}
+
+test("askOwnerToRun: a terminal ask is unchanged (target defaults stay terminal)", async () => {
+  const r = recorder();
+  const out = await askOwnerToRun(r.deps, { command: "rm -rf build", agentId: "missioner", workspace: "/ws" });
+  assert.deepEqual(out, { approved: false, message: "the owner denied this command; it was not run. Do not ask again for the same thing." });
+  const esc = r.params[0]![1];
+  const args = esc.args as Record<string, unknown>;
+  assert.deepEqual({ ...args, step: 0, digest: "" }, { pane_id: "terminal", step: 0, digest: "", class: "none", label: "rm -rf build", origin: "terminal", confirm: true });
+  assert.equal(esc.justification, "missioner wants to run: rm -rf build");
+  assert.deepEqual(Object.keys(esc), ["op", "args", "justification", "ttl_s", "wait_ms"]);
+  assert.deepEqual(r.notes.map((n) => ({ ...n, step: 0, deadline: 0 })), ["pending", "denied"].map((state) => ({ request_id: "r1", state, pane_id: "terminal", step: 0, kind: "terminal", label: "rm -rf build", summary: "Run in the terminal: rm -rf build", wait_ms: 120_000, deadline: 0 })));
+});
+
+test("askOwnerToRun: a browser-tab ask carries its pane, kind, class, origin and summary", async () => {
+  const r = recorder();
+  const out = await askOwnerToRun(r.deps, {
+    command: 'button "Delete"',
+    agentId: "supervisor",
+    workspace: "browser",
+    pane_id: "x-7-abc",
+    kind: "click",
+    class: "delete",
+    origin: "https://mail.example",
+    summary: 'Click button "Delete" on mail.example',
+  });
+  assert.equal(out.approved, false);
+  assert.doesNotMatch(out.message ?? "", /command/);
+  const esc = r.params[0]![1];
+  const args = esc.args as Record<string, unknown>;
+  assert.deepEqual({ pane_id: args.pane_id, class: args.class, origin: args.origin, label: args.label, confirm: args.confirm }, { pane_id: "x-7-abc", class: "delete", origin: "https://mail.example", label: 'button "Delete"', confirm: true });
+  assert.equal(esc.justification, 'supervisor wants to: Click button "Delete" on mail.example');
+  assert.deepEqual(r.notes.map((n) => [n.state, n.pane_id, n.kind, n.summary]), [
+    ["pending", "x-7-abc", "click", 'Click button "Delete" on mail.example'],
+    ["denied", "x-7-abc", "click", 'Click button "Delete" on mail.example'],
+  ]);
+});

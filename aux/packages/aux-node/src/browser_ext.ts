@@ -13,7 +13,7 @@ import {
   type ExtPaneEvent,
   type ExtPaneView,
 } from "../../mission/src/browserext/index.ts";
-import { OPEN_TAB_ADDRESS_NOT_CONNECTED, OPEN_TAB_NOT_CONNECTED } from "../../mission/src/browserext/service.ts";
+import { OPEN_TAB_ADDRESS_NOT_CONNECTED, OPEN_TAB_NOT_CONNECTED, type ExtApprove } from "../../mission/src/browserext/service.ts";
 import { createFilePairingStore, PAIRING_FILE, type PairingStore } from "../../mission/src/browserext/pairing_store.ts";
 import { APP_WINDOW_HOST, appWindowMarker, noAnswerNote, notSetUpNote } from "../../mission/src/openapp/auto.ts";
 import { canonicalJson } from "../../pane/src/driver/safety.ts";
@@ -23,6 +23,8 @@ import { fenceUntrustedPageText } from "../../pane/src/driver/sensitive.ts";
 import { OverlayPublisher, type SerialPublisher } from "../../pane/src/live/index.ts";
 import { SHOT_MAX_CHARS, SHOT_QUALITIES } from "./fleet_panes.ts";
 import { resolveAuxStateDir } from "./memory.ts";
+import { askOwnerToRun, type OwnerAskDeps } from "../../tools/src/owner_ask.ts";
+import type { AgentControl } from "./agent_control.ts";
 
 /** The part of the core client the wiring uses (the pane CoreApi: ledger.append). */
 export interface BrowserExtCore {
@@ -278,6 +280,44 @@ export interface BrowserExtWiringOptions {
   liveCheckMs?: number;
   /** Test seam: the clock the add-on service uses (default Date.now); the service lets a tab's picture through every 500 ms of it. */
   now?: () => number;
+  /** Asks the owner before a Delete, Buy, Send, Save or Upload on an add-on tab (sf2; panes.ts passes extOwnerApprove). Absent = refused. */
+  approve?: ExtApprove;
+}
+
+/**
+ * The owner's OK for a sensitive act on an add-on tab (sf2, K64 fix 4): the same wire as the terminal and the Windows desktop
+ * (tools owner_ask.ts askOwnerToRun: a core escalation the Agent Chat shows with Approve / Deny), named by the tab's pane id,
+ * the act's class and the page's origin. A decision made on this node (a minion page) ends the wait at once.
+ */
+export function extOwnerApprove(o: {
+  call: OwnerAskDeps["call"];
+  agentControl?: Pick<AgentControl, "onApprovalNotice" | "localDecisions"> | undefined;
+  waitMs?: number;
+}): ExtApprove {
+  return (req) =>
+    askOwnerToRun(
+      {
+        call: o.call,
+        ...(o.waitMs ? { waitMs: o.waitMs } : {}),
+        ...(o.agentControl
+          ? {
+              notice: (n) => o.agentControl!.onApprovalNotice(req.agent_id, n as never),
+              watch: (id: string) => o.agentControl!.localDecisions.watch(id),
+            }
+          : {}),
+      },
+      {
+        command: req.label,
+        agentId: req.agent_id,
+        workspace: "browser",
+        pane_id: req.pane_id,
+        kind: req.kind,
+        class: req.class,
+        origin: req.origin,
+        summary: req.summary,
+        ...(req.signal ? { signal: req.signal } : {}),
+      },
+    );
 }
 
 /** The core takes 512 KiB of body at most (the service lets 1.5 MB through); a picture over this stays with the page of this machine. */
@@ -459,6 +499,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
     ...(o.stateDir ? { stateDir: o.stateDir } : {}),
     ...(o.requestTimeoutMs ? { requestTimeoutMs: o.requestTimeoutMs } : {}),
     ...(o.now ? { now: o.now } : {}),
+    ...(o.approve ? { approve: o.approve } : {}),
     // one pane_action per act, like the pane controller writes (ledger.append, kind pane_action)
     // The record never holds the act: a core that does not answer in ledgerTimeoutMs ends the wait (the act's own answer stands)
     audit: async (agentId, payload) => {

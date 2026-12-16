@@ -29,7 +29,7 @@ const OLD: LearnStep[] = [
 async function rig() {
   delete process.env["TRELLIS_SHARED_SKILLS_DIR"];
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "learn-d97ext-"));
-  const ext = createBrowserExt({ nodeId: () => "minion", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => null });
+  const ext = createBrowserExt({ nodeId: () => "minion", core: { call: async () => [] as never }, publisher: { publish: async () => ({}) } as never, desktop: () => null, approve: async () => ({ approved: true }) });
   const server = http.createServer((req, res) => {
     void ext.http.handle(req, res).then((done) => {
       if (!done) {
