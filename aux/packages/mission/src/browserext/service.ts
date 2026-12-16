@@ -221,6 +221,8 @@ interface Session {
   /** When the browser was last connected or active, and the end of the pairing (last seen + 7 days). */
   lastSeen: number;
   expiresAt: number;
+  /** Extension id (chrome-extension://<extId>) that paired, when known. */
+  extId?: string;
   ws?: WsConn;
   browser?: string;
   extVersion?: string;
@@ -331,7 +333,7 @@ export class BrowserExtService {
             dropped = true; // 7 days with no connection: the pairing has ended
             continue;
           }
-          this.dormant.set(r.hash, this.newSession(r.sid, "", r.hash, r.last_seen));
+          this.dormant.set(r.hash, this.newSession(r.sid, "", r.hash, r.last_seen, r.ext_id));
         }
         if (dropped) this.persist();
       } catch (e) {
@@ -343,8 +345,8 @@ export class BrowserExtService {
     }
   }
 
-  private newSession(id: string, token: string, hash: string, lastSeen: number): Session {
-    return { id, token, hash, lastSeen, expiresAt: lastSeen + SESSION_IDLE_TTL_MS, tabs: new Map(), pending: new Map(), netCaptures: new Map(), watchMe: new Map() };
+  private newSession(id: string, token: string, hash: string, lastSeen: number, extId?: string): Session {
+    return { id, token, hash, lastSeen, expiresAt: lastSeen + SESSION_IDLE_TTL_MS, ...(extId ? { extId } : {}), tabs: new Map(), pending: new Map(), netCaptures: new Map(), watchMe: new Map() };
   }
 
   /** Writes every pairing (live and dormant) to the store; a failure is reported and the pairing carries on in memory. */
@@ -352,7 +354,12 @@ export class BrowserExtService {
     const store = this.o.store;
     if (!store) return;
     this.lastPersist = this.now();
-    const rows: PairingRecord[] = [...this.sessions.values(), ...this.dormant.values()].map((s) => ({ sid: s.id, hash: s.hash, last_seen: s.lastSeen }));
+    const rows: PairingRecord[] = [...this.sessions.values(), ...this.dormant.values()].map((s) => ({
+      sid: s.id,
+      hash: s.hash,
+      last_seen: s.lastSeen,
+      ...(s.extId ? { ext_id: s.extId } : {}),
+    }));
     try {
       store.save(rows);
     } catch (e) {
@@ -405,7 +412,7 @@ export class BrowserExtService {
   }
 
   /** Spends a ticket and opens a session token for the WebSocket. */
-  pair(ticket: unknown): { session_token: string; node_id: string; expires_at: string } {
+  pair(ticket: unknown, extId?: string): { session_token: string; node_id: string; expires_at: string } {
     const t = this.now();
     this.failures = this.failures.filter((x) => t - x < PAIR_FAIL_WINDOW_MS);
     if (this.failures.length >= PAIR_FAIL_LIMIT) throw new BrowserExtError("E_UNAVAILABLE", "too many wrong tickets; wait a minute and try again");
@@ -418,10 +425,27 @@ export class BrowserExtService {
     }
     this.pruneExpired();
     const token = randomBytes(24).toString("base64url");
-    const s = this.newSession(randomUUID().replace(/-/g, "").slice(0, 6), token, hashToken(token), t);
+    const normExtId = typeof extId === "string" && extId.trim() ? extId.trim().toLowerCase() : undefined;
+    const s = this.newSession(randomUUID().replace(/-/g, "").slice(0, 6), token, hashToken(token), t, normExtId);
     this.sessions.set(token, s);
     this.persist();
     return { session_token: token, node_id: this.nodeId, expires_at: new Date(s.expiresAt).toISOString() };
+  }
+
+  /** True when `origin` is a chrome-extension:// origin and matches a paired extension id (or no id is recorded yet). */
+  isExtensionOriginAllowed(origin: string): boolean {
+    let host = "";
+    try {
+      const u = new URL(origin);
+      if (u.protocol !== "chrome-extension:" || !u.hostname) return false;
+      host = u.hostname.toLowerCase();
+    } catch {
+      return false;
+    }
+    const allowed = new Set<string>();
+    for (const s of this.sessions.values()) if (s.extId) allowed.add(s.extId);
+    for (const s of this.dormant.values()) if (s.extId) allowed.add(s.extId);
+    return allowed.size === 0 || allowed.has(host);
   }
 
   /** True when the token names a live, unconnected session (the upgrade then goes ahead). */

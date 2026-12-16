@@ -340,7 +340,9 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   const originOk = (req: http.IncomingMessage, pathname: string): boolean => {
     const o = req.headers.origin;
     if (o === undefined) return true;
-    if (isBrowserExtAllowedPath(pathname) && isChromeExtensionOrigin(o)) return true;
+    if (isBrowserExtAllowedPath(pathname) && isChromeExtensionOrigin(o)) {
+      return opts.browserExt?.isExtensionOriginAllowed ? opts.browserExt.isExtensionOriginAllowed(o) : true;
+    }
     try {
       return new URL(o).host.toLowerCase() === (req.headers.host ?? "").toLowerCase();
     } catch {

@@ -230,6 +230,22 @@ test("chrome-extension origin passes for pair/session/assist and 403s elsewhere;
   });
   assert.notEqual(approvalPost.status, 403);
 
+  // V13E: after pairing, a foreign chrome-extension:// origin is refused 403 on add-on paths; node's own origin works.
+  const foreignExt = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  assert.equal((await fetch(`${base}/mission/api/assist?screen=browser`, { headers: { Origin: foreignExt } })).status, 403);
+  assert.equal(
+    (
+      await fetch(`${base}/mission/api/assist`, {
+        method: "POST",
+        headers: { Origin: foreignExt, "Content-Type": "application/json" },
+        body: JSON.stringify({ screen: "browser", text: "hi" }),
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await fetch(`${base}/mission/api/browser/status`, { headers: { Origin: foreignExt } })).status, 403);
+  assert.equal((await fetch(`${base}/mission/api/assist?screen=browser`, { headers: { Origin: base } })).status, 200);
+
   // Disallowed paths for chrome-extension:// must 403
   for (const [method, p] of [
     ["GET", "/mission/api/flow"],

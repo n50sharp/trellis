@@ -214,3 +214,87 @@ test("R113d: removed legacy learn/rec/start, learn/api/start, and learn/approve 
     await r.close();
   }
 });
+
+test("createBrowserExtHttp().handle pins chrome-extension:// origin on HTTP routes", async () => {
+  const svc = new BrowserExtService({ nodeId: "ryzen", requestTimeoutMs: 2000 });
+  const h = createBrowserExtHttp(svc);
+  const server = http.createServer((req, res) => {
+    void h.handle(req, res).then((done) => {
+      if (!done) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    const allowedOrigin = "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const deniedOrigin = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    // Pair with allowedOrigin so svc records it as the paired extension origin.
+    const t = await postJson(base, "/mission/api/browser/ticket");
+    assert.equal(t.status, 200);
+    const pairRes = await fetch(`http://${base}/mission/api/browser/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: allowedOrigin },
+      body: JSON.stringify({ ticket: t.json.ticket }),
+    });
+    assert.equal(pairRes.status, 200);
+    assert.equal(svc.isExtensionOriginAllowed(allowedOrigin), true);
+    assert.equal(svc.isExtensionOriginAllowed(deniedOrigin), false);
+
+    // Denied chrome-extension:// origin -> 403 E_FORBIDDEN on GET status and POST ticket.
+    const deniedStatus = await fetch(`http://${base}/mission/api/browser/status`, {
+      method: "GET",
+      headers: { origin: deniedOrigin },
+    });
+    assert.equal(deniedStatus.status, 403);
+    assert.equal((await deniedStatus.json()).error?.code, "E_FORBIDDEN");
+
+    const deniedTicket = await fetch(`http://${base}/mission/api/browser/ticket`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: deniedOrigin },
+      body: "{}",
+    });
+    assert.equal(deniedTicket.status, 403);
+    assert.equal((await deniedTicket.json()).error?.code, "E_FORBIDDEN");
+
+    // Allowed paired chrome-extension:// origin -> 200.
+    const allowedStatus = await fetch(`http://${base}/mission/api/browser/status`, {
+      method: "GET",
+      headers: { origin: allowedOrigin },
+    });
+    assert.equal(allowedStatus.status, 200);
+
+    const allowedTicket = await fetch(`http://${base}/mission/api/browser/ticket`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: allowedOrigin },
+      body: "{}",
+    });
+    assert.equal(allowedTicket.status, 200);
+
+    // No Origin -> 200.
+    const noOriginStatus = await fetch(`http://${base}/mission/api/browser/status`, { method: "GET" });
+    assert.equal(noOriginStatus.status, 200);
+    const noOriginTicket = await postJson(base, "/mission/api/browser/ticket");
+    assert.equal(noOriginTicket.status, 200);
+
+    // Non-extension Origin -> 200.
+    const httpOrigin = "http://127.0.0.1:1234";
+    const httpOriginStatus = await fetch(`http://${base}/mission/api/browser/status`, {
+      method: "GET",
+      headers: { origin: httpOrigin },
+    });
+    assert.equal(httpOriginStatus.status, 200);
+    const httpOriginTicket = await fetch(`http://${base}/mission/api/browser/ticket`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: httpOrigin },
+      body: "{}",
+    });
+    assert.equal(httpOriginTicket.status, 200);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});

@@ -41,15 +41,23 @@ export interface BrowserExtHttp {
   list?(): ExtPaneView[];
   /** Live browser add-on connection and version status. */
   status?(): ExtStatusSummary;
+  /** True when `origin` is a chrome-extension:// origin matching a paired extension id (or no id is recorded yet). */
+  isExtensionOriginAllowed?(origin: string): boolean;
 }
 
 export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
   return {
     list: () => svc.list(),
     status: () => ({ ...svc.status(), download: EXT_DOWNLOAD_PATH }),
+    isExtensionOriginAllowed: (origin) => svc.isExtensionOriginAllowed(origin),
     async handle(req, res) {
       const path = new URL(req.url ?? "/", "http://x").pathname;
       if (!path.startsWith(PREFIX)) return false;
+      const origin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+      if (origin && origin.toLowerCase().startsWith("chrome-extension:") && !svc.isExtensionOriginAllowed(origin)) {
+        fail(res, 403, "E_FORBIDDEN", "cross-origin request refused");
+        return true;
+      }
       const sub = path.slice(PREFIX.length);
       try {
         if (sub === "ticket" && req.method === "POST") {
@@ -59,7 +67,15 @@ export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
         }
         if (sub === "pair" && req.method === "POST") {
           const b = await readJsonObject(req, { maxBytes: 8 * 1024 });
-          send(res, 200, svc.pair(b.ticket));
+          let extId: string | undefined;
+          const rawOrigin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+          if (rawOrigin) {
+            try {
+              const u = new URL(rawOrigin);
+              if (u.protocol === "chrome-extension:" && u.hostname) extId = u.hostname.toLowerCase();
+            } catch { /* ignore */ }
+          }
+          send(res, 200, svc.pair(b.ticket, extId));
           return true;
         }
         if (sub === "status" && req.method === "GET") {
@@ -138,6 +154,11 @@ export function createBrowserExtHttp(svc: BrowserExtService): BrowserExtHttp {
     upgrade(req, socket, _head) {
       const path = new URL(req.url ?? "/", "http://x").pathname;
       if (path !== `${PREFIX}session`) return false;
+      const origin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+      if (origin && origin.toLowerCase().startsWith("chrome-extension:") && !svc.isExtensionOriginAllowed(origin)) {
+        socket.end("HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" + JSON.stringify({ error: { code: "E_FORBIDDEN", message: "cross-origin request refused" } }));
+        return true;
+      }
       const offered = String(req.headers["sec-websocket-protocol"] ?? "").split(",").map((p) => p.trim());
       const proto = offered.find((p) => p.startsWith(WS_PROTOCOL_PREFIX));
       const token = proto ? proto.slice(WS_PROTOCOL_PREFIX.length) : "";

@@ -14,6 +14,8 @@ export interface PairingRecord {
   hash: string;
   /** Epoch ms of the last time the browser was connected or active. */
   last_seen: number;
+  /** Extension id (chrome-extension://<ext_id>) that paired, when known. */
+  ext_id?: string;
 }
 
 export interface PairingStore {
@@ -32,7 +34,15 @@ const HASH = /^[0-9a-f]{64}$/;
 function valid(r: unknown): r is PairingRecord {
   if (!r || typeof r !== "object") return false;
   const o = r as Record<string, unknown>;
-  return typeof o.sid === "string" && SID.test(o.sid) && typeof o.hash === "string" && HASH.test(o.hash) && typeof o.last_seen === "number" && Number.isFinite(o.last_seen);
+  return (
+    typeof o.sid === "string" &&
+    SID.test(o.sid) &&
+    typeof o.hash === "string" &&
+    HASH.test(o.hash) &&
+    typeof o.last_seen === "number" &&
+    Number.isFinite(o.last_seen) &&
+    (o.ext_id === undefined || (typeof o.ext_id === "string" && o.ext_id.length > 0))
+  );
 }
 
 /** The pairings in a JSON file; a missing, damaged or hand-edited file gives what is valid in it (never throws). */
@@ -42,14 +52,14 @@ export function createFilePairingStore(file: string): PairingStore {
       try {
         const v = JSON.parse(readFileSync(file, "utf8")) as unknown;
         const rows = v && typeof v === "object" && !Array.isArray(v) ? (v as { pairings?: unknown }).pairings : undefined;
-        return Array.isArray(rows) ? rows.filter(valid).map((r) => ({ sid: r.sid, hash: r.hash, last_seen: r.last_seen })) : [];
+        return Array.isArray(rows) ? rows.filter(valid).map((r) => ({ sid: r.sid, hash: r.hash, last_seen: r.last_seen, ...(r.ext_id ? { ext_id: r.ext_id } : {}) })) : [];
       } catch {
         return [];
       }
     },
     save(records) {
       mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      atomicWriteJsonSync(file, { version: 1, pairings: records.map((r) => ({ sid: r.sid, hash: r.hash, last_seen: r.last_seen })) }, { mode: 0o600 });
+      atomicWriteJsonSync(file, { version: 1, pairings: records.map((r) => ({ sid: r.sid, hash: r.hash, last_seen: r.last_seen, ...(r.ext_id ? { ext_id: r.ext_id } : {}) })) }, { mode: 0o600 });
     },
   };
 }
