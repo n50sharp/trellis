@@ -85,7 +85,9 @@ const ACCEPT_TERMS_RE =
   /\b(?:accept.?terms|i.?agree|agree.?(?:and|to)|accept.?(?:policy|agreement|eula|conditions)|terms.?of.?service|consent)\b/i;
 const SEND_RE =
   /\b(?:send|post|publish|reply|invite|share|broadcast|dispatch|merge|deploy|approve)\b/i;
-const SUBMIT_FORM_RE = /\b(?:submit|confirm|save.?changes|apply|reset)\b/i;
+// A plain Save and an upload, class send (no class of their own in policy/schema.cedarschema). "Saved items" is neither.
+const SAVE_UPLOAD_RE = /\b(?:save|upload|import|attach.?(?:a.?)?files?)\b/i;
+const SUBMIT_FORM_RE = /\b(?:submit|confirm|apply|reset)\b/i;
 const BENIGN_SEARCH_RE = /\b(?:search|find|filter|lookup|query)\b/i;
 
 // --- URL Guard (cloud metadata in all IP spellings + secrets in URL) ---
@@ -385,10 +387,13 @@ function classifyTargetIrreversible(target: TargetMetadata = {}): IrreversibleCl
   if (PAY_RE.test(fullDescriptor)) return "pay";
   if (DELETE_RE.test(fullDescriptor)) return "delete";
   if (ACCEPT_TERMS_RE.test(fullDescriptor)) return "accept_terms";
-  if (SEND_RE.test(fullDescriptor)) return "send";
+  if (SEND_RE.test(fullDescriptor) || SAVE_UPLOAD_RE.test(fullDescriptor)) return "send";
+
+  const inputType = compactText(target.inputType || target.type).toLowerCase();
+  if (inputType === "file") return "send";
 
   const isSubmitControl =
-    compactText(target.inputType || target.type).toLowerCase() === "submit" ||
+    inputType === "submit" ||
     Boolean(compactText(target.formAction)) ||
     SUBMIT_FORM_RE.test(textParts);
 
@@ -396,6 +401,15 @@ function classifyTargetIrreversible(target: TargetMetadata = {}): IrreversibleCl
     return "submit_unknown_form";
   }
   return null;
+}
+
+/**
+ * True when the act is one the owner is always asked about, whatever the trust-mode gate answers: a Delete, Buy, Pay,
+ * Send, Accept-terms, Save, Upload or form submit by its target's words, or Enter that submits a non-search field.
+ * Every other APPROVAL reason (coordinate-click, unknown-focus, ...) is a doubt ask, which the gate may wave through (R73).
+ */
+export function isSensitiveAct(c: SafetyClassification): boolean {
+  return c.risk === ACTION_RISK.APPROVAL && (c.reason.startsWith("irreversible-") || c.reason === "submission-key");
 }
 
 function isKnownTarget(t: TargetMetadata | undefined): t is TargetMetadata {
@@ -453,17 +467,17 @@ export function classifyAction(input: ClassifyActionInput): SafetyClassification
         message: "Agent typing raw credentials or secret tokens is blocked.",
       };
     }
+    if (input.submit) {
+      // type+submit presses Enter on the target: same gate as {kind:"key", key:"Enter"}. Before the unknown-target
+      // doubt below, which the mode gate may wave through.
+      const enter = classifyAction({ kind: "key", key: "Enter", focused: input.target, target: input.target });
+      if (enter.risk !== ACTION_RISK.SAFE) return enter;
+    }
     if (input.coordinate && !isKnownTarget(target)) {
       // Raw tier with nothing probed at the point: the sensitive-field rule could not run.
       return { risk: ACTION_RISK.APPROVAL, irreversibleClass: "submit_unknown_form", reason: "coordinate-type-unknown-target" };
     }
-    if (input.submit) {
-      // type+submit presses Enter on the target: same gate as {kind:"key", key:"Enter"}.
-      const enter = classifyAction({ kind: "key", key: "Enter", focused: input.target, target: input.target });
-      if (enter.risk !== ACTION_RISK.SAFE) return enter;
-      return { risk: ACTION_RISK.SAFE, irreversibleClass: "none", reason: "safe-type-submit" };
-    }
-    return { risk: ACTION_RISK.SAFE, irreversibleClass: "none", reason: "safe-type" };
+    return { risk: ACTION_RISK.SAFE, irreversibleClass: "none", reason: input.submit ? "safe-type-submit" : "safe-type" };
   }
 
   if (kind === "select") {
@@ -538,13 +552,14 @@ export function classifyAction(input: ClassifyActionInput): SafetyClassification
       return { risk: ACTION_RISK.APPROVAL, irreversibleClass: "send", reason: "clipboard-paste" };
     }
 
-    if (focus?.inFrame === true && !isNavigationKey(resolved)) {
-      return { risk: ACTION_RISK.APPROVAL, irreversibleClass: "submit_unknown_form", reason: "framed-focus" };
-    }
-
+    // Before framed-focus: Space on a Delete inside a frame is still a Delete.
     if (isSpaceActivation(resolved) && focus) {
       const cls = classifyTargetIrreversible(focus);
       if (cls) return { risk: ACTION_RISK.APPROVAL, irreversibleClass: cls, reason: `irreversible-${cls}` };
+    }
+
+    if (focus?.inFrame === true && !isNavigationKey(resolved)) {
+      return { risk: ACTION_RISK.APPROVAL, irreversibleClass: "submit_unknown_form", reason: "framed-focus" };
     }
 
     if (isCopyShortcut(resolved)) {

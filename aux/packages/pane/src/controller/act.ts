@@ -487,11 +487,13 @@ export class PaneActor {
             const info: ActInfo = { ...raw, ...(raw.mission_id || !st?.mission_id ? {} : { mission_id: st.mission_id }), ...(raw.task_id || !st?.task_id ? {} : { task_id: st.task_id }) };
             let d = gate(info);
             // The owner asked for this in Agent Chat (the turn their message started is running): that is the
-            // owner's confirmation in every mode, advisor drafts and operator confirms included.
+            // owner's confirmation in every mode, advisor drafts and operator confirms included. It answers for the
+            // gate only: a Delete, Buy, Send, Save or Upload still asks in the driver (safety.ts isSensitiveAct).
             if (this.ownerChat()) d = { ...d, decision: "allow", rule: OWNER_CHAT_RULE };
             else
-            // Operator batch: one confirmation was given before the first step; its steps run without asking again.
-            if (this.batchOk && d.decision === "confirm" && d.mode === "operator") d = { ...d, decision: "allow", rule: "operator_batch_confirmed" };
+            // Operator batch: one confirmation was given before the first step; its steps run without asking again,
+            // except an irreversible one.
+            if (this.batchOk && !info.irreversible && d.decision === "confirm" && d.mode === "operator") d = { ...d, decision: "allow", rule: "operator_batch_confirmed" };
             if (this.cur) {
               this.cur.mode = d.mode;
               this.cur.modeRule = d.rule;
@@ -714,7 +716,7 @@ export class PaneActor {
     }
   }
 
-  /** Operator mode: ONE confirmation before the first step of a batch; the steps then run without asking again. */
+  /** Operator mode: ONE confirmation before the first step of a batch; only its irreversible steps ask again. */
   private async confirmBatch(actions: BatchStepAction[], intent: string | undefined): Promise<{ code: string; message: string } | undefined> {
     this.batchOk = false;
     if (!this.gated || this.ownerChat()) return undefined;

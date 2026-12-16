@@ -25,8 +25,8 @@ const VERBS = [
   ["buy", "Buy now"],
   ["upload", "Upload"],
 ] as const;
-type Mode = "advisor" | "operator";
-const MODES: Array<[Mode, string]> = [["advisor", "Apprentice"], ["operator", "Operator"]];
+type Mode = "advisor" | "operator" | "supervisor";
+const MODES: Array<[Mode, string]> = [["advisor", "Apprentice"], ["operator", "Operator"], ["supervisor", "Supervisor"]];
 /** How the pane is gated: as a minion really is (wire_trust_minion), by pane's own mode table, or by nothing but the driver's classifier. */
 type Gating = { production: Mode } | { table: Mode } | "classifier";
 
@@ -71,16 +71,11 @@ async function asksAndDenyStops(label: string, gating: Gating): Promise<void> {
   }
 }
 
-// Holes found by this card, outside its owned files (not fixed here). Each skipped test below fails today for the reason it names.
-const GATE_HOLE = "hole: the minion's mode gate answers allow for every act (aux-node/src/wire_trust_minion.ts:89) and an allow replaces the classifier's approval (pane/src/driver/actions.ts:943), so on a minion no pane act of a card asks, Delete and Buy included; confirmBatch never fires either (pane/src/controller/act.ts:729)";
-const CLASSIFIER_HOLE = "hole: the classifier calls a plain Save (only 'save changes' matches, pane/src/driver/safety.ts:88) and an Upload (no class, safety.ts:378-398) safe clicks, so without a confirming mode gate they run unasked";
-const BATCH_HOLE = "hole: one Approve of an Operator batch turns every later confirm into allow (pane/src/controller/act.ts:494), irreversible steps included, so a delete inside the batch runs without its own ask";
-
 for (const [mode, name] of MODES) {
   for (const [verb, label] of VERBS) {
-    test(`${name}: a ${verb} act ("${label}") in a card's pane, gated as a minion is, asks first and does not run on deny`, { skip: GATE_HOLE }, () => asksAndDenyStops(label, { production: mode }));
+    test(`${name}: a ${verb} act ("${label}") in a card's pane, gated as a minion is, asks first and does not run on deny`, () => asksAndDenyStops(label, { production: mode }));
   }
-  test(`${name}: a batch with a delete in a card's pane, gated as a minion is, asks first and does not run on deny`, { skip: GATE_HOLE }, async () => {
+  test(`${name}: a batch with a delete in a card's pane, gated as a minion is, asks first and does not run on deny`, async () => {
     const p = await cardPane("Delete", { production: mode });
     try {
       await p.batch(2);
@@ -103,11 +98,8 @@ for (const [verb, label] of VERBS) {
   });
 }
 
-for (const label of ["Delete", "Buy now", "Send", "Save changes"]) {
+for (const label of ["Delete", "Buy now", "Send", "Save changes", "Save", "Upload"]) {
   test(`a "${label}" act in a card's pane asks by the driver's own classifier (no mode gate) and does not run on deny`, () => asksAndDenyStops(label, "classifier"));
-}
-for (const label of ["Save", "Upload"]) {
-  test(`a "${label}" act in a card's pane asks by the driver's own classifier (no mode gate) and does not run on deny`, { skip: CLASSIFIER_HOLE }, () => asksAndDenyStops(label, "classifier"));
 }
 
 test("Operator: a batch in a card's pane asks ONCE before its first step (confirmBatch), and on deny no step runs", async () => {
@@ -119,7 +111,7 @@ test("Operator: a batch in a card's pane asks ONCE before its first step (confir
   assert.match(out.summary, /Batch not confirmed/);
 });
 
-test("Operator: a delete inside a batch the owner approved as a whole still asks at the moment it happens", { skip: BATCH_HOLE }, async () => {
+test("Operator: a delete inside a batch the owner approved as a whole still asks at the moment it happens", async () => {
   const p = await cardPane("Delete", { table: "operator" }, "approve");
   await p.batch(2);
   assert.equal(p.asked(), 3, "the batch, then each delete");

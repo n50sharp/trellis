@@ -12,6 +12,8 @@ import {
   classifyAction,
   validatePaneUrl,
 } from "./safety.ts";
+// namespace import: a missing export fails its own test, not the whole file
+import * as safety from "./safety.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const urlGuardPath = resolve(__dirname, "../../../../../core/internal/egress/testdata/urlguard.json");
@@ -114,6 +116,48 @@ describe("safety classifier (>= 30 cases), URL guard, and action digest", () => 
         assert.equal(got.irreversibleClass, c.wantClass, `${c.label}: got class ${got.irreversibleClass}`);
       }
     }
+  });
+
+  const sends: Array<[string, Parameters<typeof classifyAction>[0]]> = [
+    ...["Save", "Save changes", "Upload", "Attach a file", "Import"].map((name): [string, Parameters<typeof classifyAction>[0]] => [`click "${name}"`, { kind: "click", target: { role: "button", name } }]),
+    ['click "Choose File" file input', { kind: "click", target: { role: "button", name: "Choose File", inputType: "file" } }],
+    ["coordinate click on a file input", { kind: "click", coordinate: true, target: { tagName: "input", inputType: "file" } }],
+  ];
+  for (const [label, input] of sends) {
+    test(`${label} is APPROVAL, class send`, () => {
+      const got = classifyAction(input);
+      assert.deepEqual([got.risk, got.irreversibleClass, got.reason], [ACTION_RISK.APPROVAL, "send", "irreversible-send"]);
+    });
+  }
+
+  for (const name of ["Saved items", "Important notes"]) {
+    test(`click "${name}" stays SAFE`, () => {
+      assert.equal(classifyAction({ kind: "click", target: { role: "button", name } }).risk, ACTION_RISK.SAFE);
+    });
+  }
+
+  const sensitivity: Array<[string, boolean, Parameters<typeof classifyAction>[0]]> = [
+    ["a Delete click", true, { kind: "click", target: { role: "button", name: "Delete" } }],
+    ["a Buy now click", true, { kind: "click", target: { role: "button", name: "Buy now" } }],
+    ["Enter in a Comment textbox", true, { kind: "key", key: "Enter", focused: { role: "textbox", name: "Comment" } }],
+    ["a coordinate click with no target", false, { kind: "click", coordinate: true, target: {} }],
+    ["a letter key with unknown focus", false, { kind: "key", key: "s" }],
+    ["a plain safe click", false, { kind: "click", target: { role: "button", name: "View details" } }],
+  ];
+  for (const [label, want, input] of sensitivity) {
+    test(`isSensitiveAct is ${want} for ${label}`, () => {
+      assert.equal(safety.isSensitiveAct(classifyAction(input)), want);
+    });
+  }
+
+  test("Space on a framed Delete button is classed by its words before framed-focus", () => {
+    const got = classifyAction({ kind: "key", key: "Space", focused: { role: "button", name: "Delete", inFrame: true } });
+    assert.equal(got.reason, "irreversible-delete");
+  });
+
+  test("coordinate type with nothing probed and submit:true is classed as the submission key", () => {
+    const got = classifyAction({ kind: "type", coordinate: true, target: {}, text: "hi", submit: true });
+    assert.equal(got.reason, "submission-key");
   });
 
   test("validates URL guard against every urlguard.json fixture case", () => {

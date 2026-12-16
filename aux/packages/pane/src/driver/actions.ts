@@ -13,6 +13,7 @@ import {
   type IrreversibleClass,
   actionDigest,
   classifyAction,
+  isSensitiveAct,
 } from "./safety.ts";
 import { compactText, escapeUntrustedFence, isSensitiveTarget, type TargetMetadata } from "./sensitive.ts";
 import {
@@ -940,7 +941,8 @@ export class PaneDriver {
           summary: `${kind} drafted`,
         });
       }
-      needsApproval = verdict.decision === "confirm";
+      // The gate adds asks and drops the classifier's doubt asks (R73), but never a sensitive act's ask.
+      needsApproval = isSensitiveAct(classification) || verdict.decision === "confirm";
     }
 
     if (needsApproval) {

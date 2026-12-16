@@ -42,6 +42,17 @@ describe("owner chat request is the owner's confirmation", () => {
       assert.equal(first.payload.result, "ok");
       assert.ok(core.sink.log.includes("cdp:Input.dispatchMouseEvent:mousePressed"));
     });
+
+    test(`${mode}: a Delete click during an owner turn still asks, and a deny stops it`, async () => {
+      const { core, ctl, id, refOf, ownerTurns } = await setup({ gate: gateOf(mode, decision), decision: "deny", approvalWaitMs: 2_000 });
+      const ref = await refOf("Delete order");
+      const turn = ownerTurns.begin(AGENT);
+      const out = await ctl.act(id, AGENT, { kind: "click", ref });
+      turn.end();
+      assert.equal(out.error?.code, "approval_denied", JSON.stringify(out));
+      assert.equal(core.calls.filter((c) => c.method === "escalate").length, 1);
+      assert.ok(!core.sink.log.includes("cdp:Input.dispatchMouseEvent:mousePressed"));
+    });
   }
 
   test("the same click without an owner turn still waits for an approval (operator confirm) and then times out in the chat", async () => {

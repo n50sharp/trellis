@@ -241,3 +241,19 @@ test("D42: with the default wait the core is asked for 15 min and each status po
   assert.equal(esc.params.ttl_s, 900, "the core is asked to keep the request 15 min");
   for (const c of calls.filter((x) => x.method === "escalation.status")) assert.ok(Number(c.params.wait_ms) <= 120_000, String(c.params.wait_ms));
 });
+
+for (const [label, asks] of [["Delete order", 3], ["View order", 1]] as const) {
+  test(`Operator: an approved batch of two "${label}" clicks makes ${asks} ask${asks === 1 ? " (the batch only)" : "s (the batch, then each Delete)"}`, async () => {
+    setApprovalHoldMs(null);
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api, approvalWaitMs: 2_000 } as never);
+    ctl.setModeGate(gate);
+    const id = (await ctl.open({ agentId: AGENT, sessionId: "s-1", url: "https://shop.example/orders" })).pane.pane_id;
+    const ref = (await ctl.get(id)!.actor.driver.snapshot()).refs.find((x) => x.name === label)!.ref;
+    const out = await ctl.act(id, AGENT, { kind: "batch", actions: [{ kind: "click", ref }, { kind: "click", ref }] } as never);
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.equal(core.sink.log.filter((l) => l === "cdp:Input.dispatchMouseEvent:mousePressed").length, 2);
+    assert.equal(core.calls.filter((c) => c.method === "escalate").length, asks);
+    if (label === "Delete order") assert.ok(!core.sink.events.some((e) => e.kind === "pane_action" && e.payload.mode_rule === "operator_batch_confirmed"));
+  });
+}
