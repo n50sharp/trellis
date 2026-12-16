@@ -42,7 +42,7 @@ import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { createAgentTurnRemote, createAgentTurnRouter, type AgentTurnReq } from "./agent_chat_route.ts";
-import type { AssistTurnOptions } from "../../mission/src/assist/assist.ts";
+import type { AssistTurnOptions, ChatMachine } from "../../mission/src/assist/assist.ts";
 import { matchExplore, splitCanvasHint } from "../../mission/src/assist/explore_chat.ts";
 import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
 import { cleanupOutHook, setCleanupStore } from "./cleanup_hook.ts";
@@ -70,15 +70,27 @@ type TakeWorkHost = (session_id: string, ask: { machine: string; instruction: st
 /** Set by the running wireUiOverlord that can make mission tasks; a minion's node never has one. */
 let takeWorkHost: TakeWorkHost | null = null;
 
-/** Agent bus methods for take_work (same wire as execApprovalBusHandlers): wire_services.ts serves them. */
+// The mission machine of each helper session, as its last turn said it. Kept after the turn: a queued steer runs on in the same chat.
+const chatMachines = new Map<string, ChatMachine>();
+
+export function noteChatMachine(session_id: string, machine: ChatMachine | undefined): void {
+  if (machine) chatMachines.set(session_id, machine);
+  else chatMachines.delete(session_id);
+}
+
+/**
+ * Agent bus methods for take_work (same wire as execApprovalBusHandlers): wire_services.ts serves them. With
+ * `chat_machine` it answers the session's mission machine, which the agent's pane tools ask before they act (agent-runtime pane-host.ts).
+ */
 export function fleetWorkBusHandlers(o: { sliceMs?: number } = {}): Record<string, (agent: string, params: unknown) => Promise<unknown>> {
   const jobs = new Map<string, { session_id: string; answer: Promise<TakeWorkAnswer> }>();
   const refused = (text: string) => ({ done: true, ok: false, text });
   return {
     [TAKE_WORK_BUS_METHOD]: async (agent, params) => {
       if (agent !== ASSIST_PROFILE) return refused("Only the Overlord chat can hand work to another machine.");
-      const p = (params ?? {}) as { session_id?: unknown; job?: unknown; machine?: unknown; instruction?: unknown; steps?: unknown };
+      const p = (params ?? {}) as { session_id?: unknown; chat_machine?: unknown; job?: unknown; machine?: unknown; instruction?: unknown; steps?: unknown };
       const session_id = typeof p.session_id === "string" ? p.session_id : "";
+      if (p.chat_machine === true) return { machine: chatMachines.get(session_id) ?? null };
       let id = typeof p.job === "string" ? p.job : "";
       if (id) {
         if (jobs.get(id)?.session_id !== session_id) return refused("I lost track of that hand-off. If the machine answers, its answer appears in this chat.");
@@ -945,6 +957,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       ...(runTurn
         ? {
             runTurn: async (prompt: string, opts: AssistTurnOptions) => {
+              noteChatMachine(opts.session_id, opts.machine);
               const turn = !opts.session_id.endsWith("~btw") ? deps.ownerTurns?.begin(opts.profile || ASSIST_PROFILE) : undefined;
               try {
                 const out = await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1, ...opts });

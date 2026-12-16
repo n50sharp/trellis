@@ -16,7 +16,10 @@ import { createRunApprovals } from "../trust/run_approvals.ts";
 import { pausedQuestion } from "../runner/steps.ts";
 import { Alerts, memoryNotifications } from "../chat/alerts.ts";
 import { MissionChat, type ChatTask } from "../chat/api.ts";
-import { createAssist as createAssistReal, type PaneOp } from "./assist.ts";
+import { createAssist as createAssistReal, type AssistTurnOptions, type PaneOp } from "./assist.ts";
+import { Registry } from "../../../tools/src/index.ts";
+import { agentPaneTools, CorePaneHost, type PaneCore } from "../../../agent-runtime/src/pane-host.ts";
+import * as wire from "../../../aux-node/src/wire_ui_overlord.ts";
 import { approvalsForChat, handleAssist, type AssistApiDeps } from "./api.ts";
 import { APPROVAL_LIMIT_MS, createChatApprovals, type ApprovalNoticeIn } from "./approvals.ts";
 import { belongsToMissionLine, cannotSeeTabLine, missionAbout, missionWordOf, missionWordReply } from "./mission_words.ts";
@@ -231,14 +234,67 @@ test("R194: the main canvas on the Overlord's own machine is never read for miss
   assert.doesNotMatch(f.s.prompts[0]!, /p-god/, "the prompt does not name the other machine's pane");
 });
 
-// The agent acts with its own pane tools inside its turn, so on the native path this limit is only the tab rule in the prompt.
-// The body is the old JSON-loop check, kept for its fixture: the follow-up card rewrites it against a tool-level guard.
-test("TODO cc7-follow-up: a mission chat may not click a pane on another machine (prompt-only on the native path)", { skip: "no tool-level guard yet" }, async () => {
-  const f = tabFixture([JSON.stringify({ say: "Clicking Layers.", patch: null, pane_act: { node: "n-local", pane_id: "p-god", kind: "click", ref: "e3" } }), JSON.stringify({ say: "ok", patch: null })], [{ node: "n-local", pane_id: "p-god" }]);
-  const r = await f.ask();
-  assert.deepEqual(f.ops.filter((o) => o.node === "n-local"), []);
+type ChatMachine = { node: string; name: string; here: boolean; cannot_see?: string };
+
+/** Asks mission A's chat once; the turn's agent clicks p-god with the real pane tool, guarded by the real node handler. */
+async function clickTurn(canvas: Array<{ node: string; pane_id: string }>, effOk: boolean) {
+  const methods: string[] = [];
+  const recordingCore: PaneCore = {
+    async call<R>(method: string): Promise<R> {
+      methods.push(method);
+      if (method === "pane.act") return { ok: true, step: 1, kind: "click", summary: "clicked e3" } as R;
+      if (method === "pane.list") return { panes: [{ pane_id: "p-god", agent_id: "overlord-assist", app: "https://god.example.test", url: "https://god.example.test/", lease: { state: "agent", holder: "overlord-assist" } }] } as R;
+      return {} as R;
+    },
+  };
+  let toolText = "";
+  const runTurn = async (_prompt: string, opts: AssistTurnOptions) => {
+    (wire as { noteChatMachine?: (sid: string, m: ChatMachine | undefined) => void }).noteChatMachine?.(opts.session_id, (opts as { machine?: ChatMachine }).machine);
+    const reg = new Registry();
+    for (const t of agentPaneTools(new CorePaneHost(recordingCore))) reg.register(t);
+    const home = tmp();
+    const tool_call_id = "tc-click";
+    const args = { pane_id: "p-god", kind: "click", ref: "e3" };
+    opts.onEvent?.({ type: "tool_execution_start", data: { tool_call_id, tool: "pane_act", args } });
+    const res = await reg.runTool("pane_act", args, { agentId: "overlord-assist", sessionId: opts.session_id, workspace: home, home, toolCallId: tool_call_id, core: { busRequest: (m, p) => wire.fleetWorkBusHandlers()[m]!("overlord-assist", p) } });
+    toolText = res.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+    opts.onEvent?.({ type: "tool_execution_end", data: { tool_call_id, ok: !res.details.isError, summary: toolText } });
+    return { text: "Clicking Layers.", stop_reason: "end" };
+  };
+  const a = createAssist({
+    runTurn,
+    missionName: () => "Changi",
+    missionMachine: () => ({ node: "n-eff", name: "effibit01" }),
+    mainNode: () => "n-local",
+    paneAct: async (op: { node?: string }) => {
+      if (op.node === "n-eff" && !effOk) throw new Error("no read route answers");
+      return '<untrusted source="pane">[e1] heading "Live Flights ON"</untrusted>';
+    },
+  } as never);
+  const r = await a.ask({
+    screen: "operate",
+    mission_id: "m-A",
+    text: "what step is it on?",
+    by: "human:cheng",
+    context: { main_canvas: { node_id: "n-local", pane_id: "p-god", url: "https://god.example.test" }, second_canvas: null },
+    canvas,
+  });
+  return { say: r.say, toolText, methods };
+}
+
+test("a mission chat may not click a pane on another machine (refused by the pane tool)", async () => {
+  const r = await clickTurn([{ node: "n-local", pane_id: "p-god" }], false);
+  assert.ok(r.toolText.includes("E_FORBIDDEN refused: I cannot see effibit01's tab right now."), r.toolText);
+  assert.ok(!r.methods.includes("pane.act"), r.methods.join(","));
   assert.match(r.say, /Could not do it: click on n-local/);
+  assert.ok(r.say.includes("Could not do it: click on n-local. refused: I cannot see effibit01's tab right now."), r.say);
   assert.ok(r.say.includes("I cannot see effibit01's tab right now."), r.say);
+});
+
+test("a mission chat that can read its machine's tab still may not click a pane on this machine", async () => {
+  const r = await clickTurn([{ node: "n-eff", pane_id: "p-eff" }], true);
+  assert.ok(r.say.includes("Could not do it: click on n-local. refused: that pane is on n-local, not on effibit01, the machine of this mission."), r.say);
+  assert.ok(!r.methods.includes("pane.act"), r.methods.join(","));
 });
 
 test("R194: a canvas pane on the mission's machine whose snapshot works IS read, and no 'cannot see' line", async () => {

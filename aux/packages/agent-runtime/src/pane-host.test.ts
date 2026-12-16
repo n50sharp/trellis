@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { CoreClient } from "@trellis/aux-sdk";
-import { Registry, paneTools, type ToolContext } from "@trellis/tools";
+import { Registry, fleetWorkTools, paneTools, type ToolContext } from "@trellis/tools";
 
 import { APPROVAL_HOLD_MS } from "../../pane/src/controller/act.ts";
 // The desktop tools are offered only when the node says it has a Windows desktop.
@@ -556,4 +556,130 @@ test("D42: pane.act waits at least the approval hold plus a margin, taken from t
   const act = seen.find((s) => s.method === "pane.act")!;
   assert.ok(act.timeoutMs >= APPROVAL_HOLD_MS + 10_000, `act timeout ${act.timeoutMs} must cover the ${APPROVAL_HOLD_MS} ms hold plus a margin`);
   assert.ok(act.timeoutMs <= APPROVAL_HOLD_MS + 120_000, "the margin stays small");
+});
+
+// ------------------------------------------- the Overlord chat's helper acts only on its mission's machine (pane-host.ts guard)
+
+type ChatMachine = { node: string; name: string; here: boolean; cannot_see?: string };
+const ELSEWHERE: ChatMachine = { node: "n-local", name: "effibit01", here: false };
+const BLIND = "I cannot see effibit01's tab right now.";
+const OTHER_LINE = "refused: that pane is on n-local, not on effibit01, the machine of this mission.";
+
+/** The helper's pane tools over a real socket; `machine` is what fleet.take_work {chat_machine} answers (an Error: the bus call fails). */
+async function helperTools(machine: ChatMachine | null | Error) {
+  const core = await fakeCore((method) => {
+    if (method === "pane.list") return { result: { panes: [PANE] } };
+    if (method === "pane.open") return { result: { pane: PANE, snapshot: "[e1] button Go" } };
+    if (method === "pane.snapshot") return { result: { text: "[e2] link Next", url: "https://app.test/" } };
+    if (method === "pane.act") return { result: { ok: true, step: 1, kind: "click", summary: "clicked e1" } };
+    return { error: { code: "E_NOT_FOUND", message: "Method not found", retryable: false } };
+  });
+  const host = await probePaneHost(paneCoreFrom(core.client), "overlord-assist", { delayMs: 1 });
+  const reg = new Registry();
+  for (const t of [...agentPaneTools(host), ...fleetWorkTools]) reg.register(t);
+  const busCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const busRequest = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
+    busCalls.push({ method, params });
+    if (!params.chat_machine) return { done: true, ok: true, text: "effibit01 did it." };
+    if (machine instanceof Error) throw machine;
+    return { machine };
+  };
+  let n = 0;
+  const run = (name: string, args: Record<string, unknown>, agentId = "overlord-assist") => reg.runTool(name, args, { ...ctx(), agentId, toolCallId: `tc-${++n}`, core: { busRequest } });
+  const click = () => run("pane_act", { pane_id: "p1", kind: "click", ref: "e1" });
+  return { core, busCalls, run, click };
+}
+
+test("helper guard: a mission whose machine is another node refuses pane_act and pane_open in code; cannot_see is the refusal line", async () => {
+  for (const [machine, line] of [[ELSEWHERE, OTHER_LINE], [{ ...ELSEWHERE, cannot_see: BLIND }, `refused: ${BLIND}`]] as const) {
+    const h = await helperTools(machine);
+    try {
+      const act = await h.click();
+      assert.equal(act.details.isError, true, text(act));
+      assert.ok(text(act).includes(`E_FORBIDDEN ${line}`), text(act));
+      assert.equal(actCalls(h.core).length, 0);
+      // a "wait" that carries a click in actions is run as that click
+      const hidden = await h.run("pane_act", { pane_id: "p1", kind: "wait", actions: [{ kind: "click", ref: "e1" }] });
+      assert.ok(text(hidden).includes(`E_FORBIDDEN ${line}`), text(hidden));
+      assert.equal(actCalls(h.core).length, 0);
+      const open = await h.run("pane_open", { url: "https://app.test/" });
+      assert.equal(open.details.isError, true, text(open));
+      assert.ok(text(open).includes(`E_FORBIDDEN ${line}`), text(open));
+      assert.equal(sentOf(h.core, "pane.open").length, 0);
+      assert.deepEqual(h.busCalls[0], { method: "fleet.take_work", params: { session_id: "s-1", chat_machine: true } });
+    } finally {
+      await h.core.close();
+    }
+  }
+});
+
+test("helper guard: a mission whose machine is this node acts; with cannot_see pane_act is refused and pane_open is allowed", async () => {
+  const here: ChatMachine = { node: "n-eff", name: "effibit01", here: true };
+  const h = await helperTools(here);
+  try {
+    const act = await h.click();
+    assert.equal(act.details.isError, false, text(act));
+    assert.equal(actCalls(h.core).length, 1);
+  } finally {
+    await h.core.close();
+  }
+  const b = await helperTools({ ...here, cannot_see: BLIND });
+  try {
+    assert.ok(text(await b.click()).includes(`E_FORBIDDEN refused: ${BLIND}`));
+    assert.equal(actCalls(b.core).length, 0);
+    const open = await b.run("pane_open", { url: "https://app.test/" });
+    assert.equal(open.details.isError, false, text(open));
+    assert.equal(sentOf(b.core, "pane.open").length, 1);
+  } finally {
+    await b.core.close();
+  }
+});
+
+test("helper guard: a plain chat session (machine null) is untouched, and another agent never asks the node", async () => {
+  const h = await helperTools(null);
+  try {
+    assert.equal((await h.click()).details.isError, false);
+    assert.equal(actCalls(h.core).length, 1);
+    assert.equal(h.busCalls.length, 1);
+    await h.run("pane_act", { pane_id: "p1", kind: "click", ref: "e2" }, "coder");
+    assert.equal(h.busCalls.length, 1, "no busRequest for agent coder");
+  } finally {
+    await h.core.close();
+  }
+});
+
+test("helper guard: pane_snapshot and pane_list of this machine's own pane still work in another node's mission chat", async () => {
+  const h = await helperTools(ELSEWHERE);
+  try {
+    assert.match(text(await h.run("pane_snapshot", { pane_id: "p1" })), /Next/);
+    assert.match(text(await h.run("pane_list", {})), /p1 https:\/\/app\.test/);
+    assert.ok(text(await h.click()).includes(OTHER_LINE), "the looks passed with the guard on: a click in the same chat is refused");
+  } finally {
+    await h.core.close();
+  }
+});
+
+test("helper guard: take_work to the mission's machine is not refused", async () => {
+  const h = await helperTools(ELSEWHERE);
+  try {
+    const r = await h.run("take_work", { machine: "effibit01", instruction: "click Layers" });
+    assert.equal(r.details.isError, false, text(r));
+    assert.ok(text(r).includes("effibit01 did it."), text(r));
+    assert.deepEqual(h.busCalls, [{ method: "fleet.take_work", params: { session_id: "s-1", machine: "effibit01", instruction: "click Layers" } }]);
+    assert.ok(text(await h.click()).includes(OTHER_LINE), "handed over with the guard on: the same click done here is refused");
+  } finally {
+    await h.core.close();
+  }
+});
+
+test("helper guard: when the node cannot say which machine the chat is for, pane_act is refused with E_UNAVAILABLE (fail closed)", async () => {
+  const h = await helperTools(new Error("bus down"));
+  try {
+    const r = await h.click();
+    assert.equal(r.details.isError, true, text(r));
+    assert.match(text(r), /E_UNAVAILABLE/);
+    assert.equal(actCalls(h.core).length, 0);
+  } finally {
+    await h.core.close();
+  }
 });

@@ -65,10 +65,24 @@ export interface AssistMessage {
   steps?: ChatStep[];
 }
 
+/** The machine a mission's chat works on, for one turn. agent-runtime pane-host.ts refuses the helper's pane actions by it. */
+export interface ChatMachine {
+  /** This node's id: the helper's native pane tools act on its panes. */
+  node: string;
+  /** The mission machine's name. */
+  name: string;
+  /** The mission machine is this node. */
+  here: boolean;
+  /** Set when the turn could read no tab of the machine: the line the owner reads. */
+  cannot_see?: string;
+}
+
 /** What one turn carries besides its prompt: the owner's own words for memory recall, the reply's pieces while it is written, and the agent's timing. */
 export interface AssistTurnOptions {
   session_id: string;
   profile: string;
+  /** Only in the chat of a mission with a machine. */
+  machine?: ChatMachine;
   recall_text?: string;
   onEvent?: (ev: ReplyEvent) => void;
   onTiming?: (timing: TurnTimingReport) => void;
@@ -1379,7 +1393,12 @@ export function createAssist(deps: AssistDeps): Assist {
     // The main canvas on another machine is not this mission's: the prompt does not name it (the model would describe it)
     const shownContext = machine && main && !onMachine(main.node_id) ? { ...(input.context as Record<string, unknown>), main_canvas: null } : input.context;
     timing.rules_in_system = rulesInSystem ? 1 : 0;
-    const opts = { session_id: u.run > 0 ? `${sid}~r${u.run}` : sid, profile: "overlord-assist" };
+    const paneNode = own || "overlord";
+    const opts: AssistTurnOptions = {
+      session_id: u.run > 0 ? `${sid}~r${u.run}` : sid,
+      profile: "overlord-assist",
+      ...(machine ? { machine: { node: paneNode, name: machine.name, here: onMachine(paneNode), ...(cannotSee ? { cannot_see: cannotSee } : {}) } } : {}),
+    };
     // A turn that may end in a step (the owner asks for one, or names a machine, and there is a pane or a machine for
     // it) shows no words before it is over.
     const canStep = (!!deps.paneAct && !!(main || canvasShown?.length || tabs.length)) || fleet.length > 0;
@@ -1460,6 +1479,22 @@ export function createAssist(deps: AssistDeps): Assist {
           did.push(d.ok === false ? { ok: false, summary, error: { code: "not handed", message: String(d.summary ?? "").slice(0, 160) } } : { ok: true, summary });
         }
       };
+      // A pane call the mission's machine rule refused (agent-runtime pane-host.ts): the owner reads each one, whatever the model says
+      const trying = new Map<string, string>();
+      const refused: string[] = [];
+      const refusalSeen = (ev: ReplyEvent): void => {
+        const d = ev.data ?? {};
+        const id = typeof d.tool_call_id === "string" ? d.tool_call_id : "";
+        if (ev.type === "tool_execution_start" && typeof d.tool === "string") {
+          const kind = (d.args as { kind?: unknown } | undefined)?.kind;
+          trying.set(id, d.tool === "pane_act" && typeof kind === "string" ? kind : d.tool === "pane_open" ? "open" : d.tool);
+        } else if (ev.type === "tool_execution_end" && trying.has(id)) {
+          const what = trying.get(id);
+          trying.delete(id);
+          const why = d.ok === false ? /E_FORBIDDEN (refused: .*)/s.exec(String(d.summary ?? ""))?.[1] : undefined;
+          if (why && opts.machine) refused.push(`Could not do it: ${what} on ${opts.machine.node}. ${why}`);
+        }
+      };
       const chat = createChatTurn({
         async turn(_agent, p, o) {
           const res = await callTurn(p, o.onEvent);
@@ -1474,6 +1509,7 @@ export function createAssist(deps: AssistDeps): Assist {
         watch: () => (ev) => {
           sink?.(ev);
           handOffSeen(ev);
+          refusalSeen(ev);
         },
         ownerTurns: { begin: () => ({ reports: did, end: () => undefined }) },
         ...(agentName ? { agentName: () => agentName } : {}),
@@ -1493,7 +1529,8 @@ export function createAssist(deps: AssistDeps): Assist {
       usage[sid] = u;
       await saveUsage(usage).catch(() => undefined);
       // a turn that ended in error keeps what it already said, with the closing line after it
-      const say = withCannotSee(!out.finished && said ? chat.named(`${said}\n\n${closingLine()}`) : out.say);
+      const answered = !out.finished && said ? chat.named(`${said}\n\n${closingLine()}`) : out.say;
+      const say = withCannotSee(refused.length ? `${answered}\n\n${refused.join("\n")}` : answered);
       const stop_reason = out.finished ? lastStopReason : "error";
       return timed("load_save_ms", () =>
         serial(async () => {

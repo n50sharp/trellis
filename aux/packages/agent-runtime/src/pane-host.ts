@@ -5,8 +5,11 @@
 // per-agent pane ownership. The agent never holds CDP.
 // A tab a mission holds is used only by that
 // mission's session. The node tells one agent's sessions apart only here, where each call carries its session id.
+// The Overlord chat's helper in a mission's chat acts only on that mission's machine (onMissionMachine below).
 
-import { appLearnTools, paneTools, type DesktopActVerbArg, type DesktopLocatorArg, type DesktopToolHost, type DesktopWindowArg, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolSpec } from "@trellis/tools";
+import { appLearnTools, isWaitCall, paneTools, ToolError, type DesktopActVerbArg, type DesktopLocatorArg, type DesktopToolHost, type DesktopWindowArg, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolContext, type ToolSpec } from "@trellis/tools";
+
+import type { ChatMachine } from "../../mission/src/assist/assist.ts";
 
 // The one approval-wait constant lives with the pane controller that holds the action.
 import { APPROVAL_HOLD_MS } from "../../pane/src/controller/act.ts";
@@ -243,10 +246,61 @@ export class CoreDesktopHost implements DesktopToolHost {
   }
 }
 
+/** Whether this call does something in a pane ("act") or opens one ("open"); undefined for a look. */
+function paneDoing(tool: string, args: Record<string, unknown>): "act" | "open" | undefined {
+  switch (tool) {
+    case "pane_open":
+      return "open";
+    case "pane_act": {
+      if (args["kind"] === "snapshot" || args["kind"] === "screenshot") return undefined;
+      // kind wait with other steps in actions runs those steps as a batch
+      const steps = Array.isArray(args["actions"]) ? (args["actions"] as Array<{ kind?: unknown }>) : [];
+      return isWaitCall(tool, args) && steps.every((s) => s.kind === "wait") ? undefined : "act";
+    }
+    case "run_skill":
+    case "desktop_act":
+      return "act";
+    case "app_op":
+      return args["op"] ? "act" : undefined;
+    case "app_learn":
+      return args["action"] === "start" ? "act" : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** Why the helper may not do this in the chat it is answering, or undefined. The node knows which machine the chat's mission works on. */
+async function machineRefusal(ctx: ToolContext, doing: "act" | "open"): Promise<string | undefined> {
+  if (ctx.agentId !== "overlord-assist" || !ctx.core?.busRequest) return undefined;
+  let answer: { machine?: ChatMachine | null } | null;
+  try {
+    answer = (await ctx.core.busRequest("fleet.take_work", { session_id: ctx.sessionId, chat_machine: true })) as typeof answer;
+  } catch {
+    throw new ToolError("E_UNAVAILABLE", "I could not check which machine this chat's mission works on, so nothing was done in a pane. Try again.");
+  }
+  const m = answer?.machine;
+  // on the mission's own machine a page may still be opened when no tab could be read: that is how the chat gets one
+  if (!m || (m.here && (!m.cannot_see || doing === "open"))) return undefined;
+  return m.cannot_see ? `refused: ${m.cannot_see}` : `refused: that pane is on ${m.node}, not on ${m.name}, the machine of this mission.`;
+}
+
+/** `spec`, refused before it runs when it would act on another machine than the chat's mission works on. */
+function onMissionMachine(spec: ToolSpec): ToolSpec {
+  return {
+    ...spec,
+    async run(args, ctx, signal) {
+      const doing = paneDoing(spec.name, args as Record<string, unknown>);
+      const line = doing ? await machineRefusal(ctx, doing) : undefined;
+      if (line) throw new ToolError("E_FORBIDDEN", line);
+      return spec.run(args, ctx, signal);
+    },
+  };
+}
+
 /** The app_learn tool when the node's pane host can learn an app's API (the core-backed host); none otherwise. */
 export function agentAppLearnTools(host: PaneToolHost | undefined): ToolSpec[] {
   const learn = (host as { appLearn?: AppLearnHost } | undefined)?.appLearn;
-  return learn ? appLearnTools(() => learn) : [];
+  return learn ? appLearnTools(() => learn).map(onMissionMachine) : [];
 }
 
 /**
@@ -280,5 +334,5 @@ export async function probePaneHost(core: PaneCore, agentId: string, opts: { att
 
 /** The pane tools to register (with the desktop tools when the node has a Windows desktop): all of them when the node has panes, none otherwise. */
 export function agentPaneTools(host: PaneToolHost | undefined): ToolSpec[] {
-  return host ? paneTools(() => host) : [];
+  return host ? paneTools(() => host).map(onMissionMachine) : [];
 }
