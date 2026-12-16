@@ -2,11 +2,11 @@
 // the fallback chain, and the core budget gate (v1.2.0 N11 split of loop.ts). Spec: docs/spec/05-design.md 5.1 (errors), stories E06-S05, E06-S06, E20-S02, E20-S05.
 // T046 (spec 005 plan decisions 5, 6, 7): fallback chain from the profile (`model` then `fallback[]`, one pass per turn, one
 // `fallback` event per move), one immediate retry on a core credential cooldown, budget stop (E_CAP_REACHED ends the turn,
-// later turns fail fast).
+// later turns fail fast). V13J: a model with a reasoning effort is called through pi's streamSimple, the call that maps `reasoning`.
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { AssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
-import { stream as anthropicStream } from "@earendil-works/pi-ai/api/anthropic-messages";
-import { stream as openaiStream } from "@earendil-works/pi-ai/api/openai-completions";
+import * as anthropicApi from "@earendil-works/pi-ai/api/anthropic-messages";
+import * as openaiApi from "@earendil-works/pi-ai/api/openai-completions";
 import { redactSecrets } from "@trellis/aux-sdk";
 import type { RecallHit } from "@trellis/context";
 import { busCall, type RecallHitWire } from "./bus-tools.ts";
@@ -18,7 +18,7 @@ import { DEFAULT_MAX_OUTPUT } from "./model_table.ts";
 import { planRecall, RECALL_LIMIT_MS, recallParams } from "./recall_query.ts";
 import { readAllEvents, type ActiveTurnState, type SessionEntry, type TurnTiming } from "./session_store.ts";
 import { stopTurn } from "./turn_stop.ts";
-import { resolveCatalogModel, toPiModel, type CatalogModel } from "./types.ts";
+import { reasoningEffortOf, resolveCatalogModel, toPiModel, type CatalogModel } from "./types.ts";
 import { estimateMessagesChars } from "./usage.ts";
 
 /** Lane name of the main conversation in `fallback` events. */
@@ -197,9 +197,11 @@ export function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, co
     if (callerSignal.aborted) innerAbort.abort();
     else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
   }
-  const streamCall = m.api === "anthropic-messages" ? anthropicStream : openaiStream;
-  const inner = streamCall(toPiModel(m) as never, withNudge(context, turn) as never, {
+  const api = m.api === "anthropic-messages" ? anthropicApi : openaiApi;
+  const reasoning = reasoningEffortOf(m);
+  const inner = (reasoning ? api.streamSimple : api.stream)(toPiModel(m) as never, withNudge(context, turn) as never, {
     ...(options ?? {}),
+    ...(reasoning ? { reasoning } : {}),
     maxTokens: maxTokensFor(rt, m, options),
     signal: innerAbort.signal,
     apiKey: PLACEHOLDER_API_KEY,

@@ -295,6 +295,7 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
         name: String(body.name ?? ""),
         provider: String(body.provider ?? ""),
         model: String(body.model ?? ""),
+        ...(body.reasoning_effort !== undefined ? { reasoning_effort: String(body.reasoning_effort) } : {}),
         by: `human:${login}`,
       });
       sendJson(res, 200, out);

@@ -331,3 +331,42 @@ exit 2
   const body = (await res.json()) as { state: string; version: string; plan: string };
   assert.deepEqual([body.state, body.version, body.plan], ["ready", "2.1.346", "Claude Max"]);
 });
+
+test("V13J PUT /mission/api/welcome passes reasoning_effort through, GET shows it, absent keeps it, invalid is refused", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-api-v13j-"));
+  const welcome = createWelcome({ configDir: dir, stateDir: dir });
+  const flow = createFlow({
+    welcomeDone: async () => false,
+    setupComplete: async () => false,
+    missionId: async () => null,
+    team: async () => ({ size: 0, joined: 0 }),
+    machinesOnline: async () => 0,
+  });
+  const srv = http.createServer(async (req, res) => {
+    if (!(await handleWelcome({ welcome, flow, owner: () => "ada" }, req, res))) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mission/api/welcome`;
+  const model = "deepseek/deepseek-v4-flash-0731";
+  const put = (extra: Record<string, unknown>) =>
+    fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Ada", provider: "nous", model, ...extra }) });
+  const effort = async () => ((await (await fetch(url)).json()) as { reasoning_efforts?: Record<string, string> }).reasoning_efforts?.[model];
+  try {
+    assert.equal((await put({ reasoning_effort: "high" })).status, 200);
+    assert.match(fs.readFileSync(path.join(dir, "models.toml"), "utf8"), /^reasoning_effort = "high"$/m);
+    assert.equal(await effort(), "high");
+    assert.equal((await put({})).status, 200);
+    assert.equal(await effort(), "high");
+    const before = fs.readFileSync(path.join(dir, "models.toml"), "utf8");
+    const bad = await put({ reasoning_effort: "turbo" });
+    assert.equal(bad.status, 400);
+    const err = ((await bad.json()) as { error: { code: string; message: string } }).error;
+    assert.deepEqual([err.code, err.message], ["E_BAD_REQUEST", "Reasoning effort must be Default, Low, Medium or High."]);
+    assert.equal(fs.readFileSync(path.join(dir, "models.toml"), "utf8"), before);
+    assert.equal((await put({ reasoning_effort: "" })).status, 200);
+    assert.equal(await effort(), "");
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, "models.toml"), "utf8"), /reasoning/);
+  } finally {
+    srv.close();
+  }
+});

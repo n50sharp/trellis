@@ -1,5 +1,6 @@
 // Types and model catalog helpers for @trellis/agent-runtime.
 // Spec: schema/v1/aux-api.json, docs/spec/05-design.md section 6.1, docs/spikes/X1-pi-socket.md.
+// V13J: the owner's reasoning effort per model (`reasoning_effort` in models.toml, chosen in Welcome).
 
 import type { Model } from "@earendil-works/pi-ai";
 import type { McpServerConfig } from "@trellis/tools";
@@ -77,6 +78,7 @@ export interface CatalogModel {
   max_output: number;
   cost: CatalogModelCost;
   capabilities?: string[];
+  reasoning_effort?: string;
   name?: string;
   base_url?: string;
   baseUrl?: string;
@@ -169,12 +171,32 @@ const DEFAULT_BASE_URLS: Record<SupportedApi, string> = {
   "openai-completions": "https://api.openai.com/v1",
 };
 
+const canReason = (caps: readonly string[]): boolean => caps.includes("reasoning") || caps.includes("thinking");
+
+/** The effort to ask this model for, or undefined: none chosen, not a known level, or the model cannot reason. */
+export function reasoningEffortOf(entry: CatalogModel): "low" | "medium" | "high" | undefined {
+  const e = entry.reasoning_effort;
+  return (e === "low" || e === "medium" || e === "high") && canReason(entry.capabilities ?? []) ? e : undefined;
+}
+
+// pi asks older Claude models for a thinking budget; these take (the newest ones only take) adaptive thinking with an effort.
+const ADAPTIVE_THINKING = /^claude-(?:(?:sonnet|opus|haiku|fable)-5|opus-4-[678]|sonnet-4-6)/;
+
 /** Converts a catalog model from bus.hello into a pi-ai Model with its real baseUrl. */
 export function toPiModel(entry: CatalogModel): Model<SupportedApi> {
   const caps = entry.capabilities ?? [];
   const hasImage = caps.includes("image") || caps.includes("vision");
-  const hasReasoning = caps.includes("reasoning") || caps.includes("thinking");
+  // With an effort set, only the effort changes: pi would otherwise move the system prompt to the "developer" role,
+  // which OpenAI-compatible providers behind the core egress need not know.
+  const compat = !reasoningEffortOf(entry)
+    ? undefined
+    : entry.api === "openai-completions"
+      ? { supportsDeveloperRole: false }
+      : ADAPTIVE_THINKING.test(entry.id)
+        ? { forceAdaptiveThinking: true }
+        : undefined;
   return {
+    ...(compat ? { compat } : {}),
     id: entry.id,
     name: entry.name ?? entry.id,
     api: entry.api,
@@ -187,7 +209,7 @@ export function toPiModel(entry: CatalogModel): Model<SupportedApi> {
       cacheRead: entry.cost.cache_read,
       cacheWrite: entry.cost.cache_write,
     },
-    reasoning: hasReasoning,
+    reasoning: canReason(caps),
     contextWindow: entry.context_window,
     maxTokens: entry.max_output,
   };

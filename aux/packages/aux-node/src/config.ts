@@ -35,6 +35,7 @@ export interface ModelSpec {
   max_output: number;
   cost: ModelCost;
   capabilities: string[];
+  reasoning_effort?: string;
 }
 
 export interface AgentCaps {
@@ -166,6 +167,7 @@ export function loadModelsCatalog(configDir: string): ModelSpec[] {
     if (typeof obj.base_url === "string" && obj.base_url.length > 0) {
       spec.base_url = obj.base_url;
     }
+    if (typeof obj.reasoning_effort === "string") spec.reasoning_effort = obj.reasoning_effort;
     models.push(spec);
   }
   return models;

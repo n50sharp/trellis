@@ -560,3 +560,30 @@ port = 0
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("V13J loadModelsCatalog keeps reasoning_effort from models.toml and leaves it off when unset", () => {
+  const dir = makeTempDir();
+  try {
+    fs.writeFileSync(
+      path.join(dir, "models.toml"),
+      `
+[model."with-effort"]
+provider = "nous"
+capabilities = ["text","tools","reasoning"]
+reasoning_effort = "high"
+
+[model."without-effort"]
+provider = "nous"
+capabilities = ["text","tools","reasoning"]
+`,
+      "utf8",
+    );
+    const models = loadModelsCatalog(dir);
+    const withEffort = models.find((m) => m.id === "with-effort")! as unknown as Record<string, unknown>;
+    const without = models.find((m) => m.id === "without-effort")!;
+    assert.equal(withEffort.reasoning_effort, "high");
+    assert.equal("reasoning_effort" in without, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -145,3 +145,122 @@ test("K54 c4: saving claude preset writes [model.claude-*] with egress_profile c
     assert.match(fs.readFileSync(path.join(cfg, "agents", `${a}.toml`), "utf8"), /model = "claude-sonnet-5-5\[1m\]"/);
   }
 });
+
+// V13J: reasoning effort per model.
+const V13J_DS = "deepseek/deepseek-v4-flash-0731";
+type V13JIn = Parameters<ReturnType<typeof createWelcome>["save"]>[0] & { reasoning_effort?: string };
+const v13jSave = (w: ReturnType<typeof createWelcome>, provider: string, model: string, effort?: string) =>
+  w.save({ name: "Ada", provider, model, ...(effort === undefined ? {} : { reasoning_effort: effort }) } as V13JIn);
+const v13jToml = (cfg: string) => fs.readFileSync(path.join(cfg, "models.toml"), "utf8");
+const v13jSection = (cfg: string, id: string) => {
+  const t = v13jToml(cfg);
+  const from = t.indexOf(`[model.${JSON.stringify(id)}]`);
+  assert.ok(from >= 0, `section for ${id}`);
+  const to = t.indexOf("\n[", from + 1);
+  return t.slice(from, to < 0 ? undefined : to).trimEnd();
+};
+const V13J_PLAIN = 'capabilities = ["text", "tools"]';
+const V13J_REASON = 'capabilities = ["text", "tools", "reasoning"]';
+const v13jEfforts = (s: unknown) => (s as { reasoning_efforts?: Record<string, string> }).reasoning_efforts;
+
+test("V13J presets mark which models can reason", () => {
+  const flag = (p: string, id: string) => (PROVIDER_PRESETS.find((x) => x.id === p)!.models.find((m) => m.id === id) as { reasoning?: true }).reasoning;
+  assert.equal(flag("nous", V13J_DS), true);
+  assert.equal(flag("anthropic", "claude-sonnet-4-6"), true);
+  assert.equal(flag("anthropic", "claude-haiku-4-5"), true);
+  assert.equal(flag("openai", "gpt-5"), true);
+  for (const m of PROVIDER_PRESETS.find((x) => x.id === "claude")!.models) assert.equal((m as { reasoning?: true }).reasoning, true, m.id);
+  assert.equal(flag("openai", "gpt-4.1"), undefined);
+  assert.equal(flag("openrouter", "openai/gpt-4.1"), undefined);
+});
+
+for (const level of ["low", "medium", "high"]) {
+  test(`V13J save ${level} on a reasoning preset writes reasoning_effort and the reasoning capability`, async () => {
+    const { w, cfg } = setup();
+    await v13jSave(w, "nous", V13J_DS, level);
+    const s = v13jSection(cfg, V13J_DS);
+    assert.ok(s.split("\n").includes(`reasoning_effort = "${level}"`), s);
+    assert.ok(s.split("\n").includes(V13J_REASON), s);
+  });
+}
+
+test("V13J Default on a preset is byte-identical to a plain save, also after high", async () => {
+  const fresh = setup();
+  await v13jSave(fresh.w, "nous", V13J_DS);
+  const plain = v13jToml(fresh.cfg);
+  assert.doesNotMatch(plain, /reasoning/);
+  const { w, cfg } = setup();
+  await v13jSave(w, "nous", V13J_DS, "high");
+  assert.match(v13jToml(cfg), /reasoning_effort = "high"/);
+  await v13jSave(w, "nous", V13J_DS, "");
+  assert.equal(v13jToml(cfg), plain);
+});
+
+test("V13J save without reasoning_effort keeps what the model's section has", async () => {
+  const { w, cfg } = setup();
+  await v13jSave(w, "nous", V13J_DS, "medium");
+  await v13jSave(w, "nous", V13J_DS);
+  const s = v13jSection(cfg, V13J_DS);
+  assert.match(s, /^reasoning_effort = "medium"$/m);
+  assert.ok(s.includes(V13J_REASON), s);
+});
+
+test("V13J an invalid effort is refused and nothing is written", async () => {
+  const { w, cfg, state } = setup();
+  const before = v13jToml(cfg);
+  const agent = fs.readFileSync(path.join(cfg, "agents", "overlord.toml"), "utf8");
+  await assert.rejects(v13jSave(w, "nous", V13J_DS, "turbo"), { code: "E_BAD_REQUEST", message: "Reasoning effort must be Default, Low, Medium or High." });
+  assert.equal(v13jToml(cfg), before);
+  assert.equal(fs.readFileSync(path.join(cfg, "agents", "overlord.toml"), "utf8"), agent);
+  assert.equal(fs.existsSync(path.join(state, "welcome.json")), false);
+});
+
+for (const cap of ["reasoning", "thinking"]) {
+  test(`V13J a non-preset model hand-flagged ${cap} keeps the reasoning capability on re-save, with or without an effort`, async () => {
+    const { w, cfg } = setup();
+    fs.appendFileSync(path.join(cfg, "models.toml"), `\n[model."my/thinker"]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 10\nmax_output = 5\ncapabilities = ["text", "tools", "${cap}"]\n`);
+    await v13jSave(w, "openrouter", "my/thinker");
+    let s = v13jSection(cfg, "my/thinker");
+    assert.ok(s.includes(V13J_REASON), s);
+    assert.doesNotMatch(s, /reasoning_effort/);
+    await v13jSave(w, "openrouter", "my/thinker", "low");
+    s = v13jSection(cfg, "my/thinker");
+    assert.match(s, /^reasoning_effort = "low"$/m);
+    assert.ok(s.includes(V13J_REASON), s);
+    await v13jSave(w, "openrouter", "my/thinker", "");
+    s = v13jSection(cfg, "my/thinker");
+    assert.ok(s.includes(V13J_REASON), s);
+    assert.doesNotMatch(s, /reasoning_effort/);
+  });
+}
+
+test("V13J a model that cannot reason ignores a sent effort", async () => {
+  const { w, cfg } = setup();
+  const s = await v13jSave(w, "openai", "gpt-4.1", "high");
+  const sec = v13jSection(cfg, "gpt-4.1");
+  assert.doesNotMatch(sec, /reasoning/);
+  assert.ok(sec.includes(V13J_PLAIN), sec);
+  assert.equal("gpt-4.1" in (v13jEfforts(s) ?? { "gpt-4.1": "missing reasoning_efforts" }), false);
+});
+
+test("V13J other models' sections stay untouched when an effort is saved", async () => {
+  const { w, cfg } = setup();
+  fs.appendFileSync(path.join(cfg, "models.toml"), `\n[model."keep/me"]\nprovider = "x"\nreasoning_effort = "low"\ncapabilities = ["text", "reasoning"]\n`);
+  const other = v13jSection(cfg, "other.test");
+  const keep = v13jSection(cfg, "keep/me");
+  await v13jSave(w, "nous", V13J_DS, "high");
+  assert.match(v13jSection(cfg, V13J_DS), /^reasoning_effort = "high"$/m);
+  assert.equal(v13jSection(cfg, "other.test"), other);
+  assert.equal(v13jSection(cfg, "keep/me"), keep);
+});
+
+test("V13J get and save report reasoning_efforts for every model that can reason", async () => {
+  const { w, cfg } = setup();
+  fs.appendFileSync(path.join(cfg, "models.toml"), `\n[model."my/thinker"]\nprovider = "x"\nreasoning_effort = "low"\ncapabilities = ["text", "thinking"]\n\n[model."my/plain"]\nprovider = "x"\ncapabilities = ["text"]\n`);
+  const expected: Record<string, string> = { "my/thinker": "low" };
+  for (const p of PROVIDER_PRESETS) for (const m of p.models) if (!["gpt-4.1", "openai/gpt-4.1"].includes(m.id)) expected[m.id] = "";
+  assert.deepEqual(v13jEfforts(await w.get()), expected);
+  const saved = await v13jSave(w, "nous", V13J_DS, "high");
+  assert.deepEqual(v13jEfforts(saved), { ...expected, [V13J_DS]: "high" });
+  assert.deepEqual(v13jEfforts(await w.get()), { ...expected, [V13J_DS]: "high" });
+});

@@ -1311,3 +1311,131 @@ test("K54 c4: claude preset hides key field, shows subscription cost notice and 
   assert.equal(body.state, "ready");
   assert.equal(body.plan, "Claude Pro");
 });
+
+// V13J: reasoning effort field, shown only for models that can reason.
+const V13J_PROVIDERS = [{
+  id: "openai",
+  label: "OpenAI",
+  base_url: "https://api.openai.com/v1",
+  api: "openai-completions",
+  key_header: "Authorization",
+  key_scheme: "Bearer",
+  default: true,
+  models: [{ id: "gpt-5", label: "GPT-5" }, { id: "gpt-4.1", label: "GPT-4.1" }, { id: "o-think", label: "O Think" }],
+}];
+const V13J_EFFORTS = { "gpt-5": "high", "o-think": "", "my/thinker": "low" };
+
+async function v13jMount(model = "gpt-5") {
+  const { doc, root } = makeModelDom();
+  const field = doc.createElement("div");
+  field.id = "effort-field";
+  field.hidden = true;
+  const select = doc.createElement("select");
+  select.id = "reasoning-effort";
+  select.value = "";
+  for (const v of ["", "low", "medium", "high"]) {
+    const opt = doc.createElement("option");
+    opt.value = v;
+    select.append(opt);
+  }
+  field.append(select);
+  doc.getElementById("welcome-form").append(field);
+  const puts = [];
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({
+      status: 200,
+      body: { name: "Ada", provider: "openai", model, done: true, providers: V13J_PROVIDERS, reasoning_efforts: V13J_EFFORTS },
+    }),
+    "GET /ops/setup/provider": () => ({ status: 200, body: { key_set: true } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome" } }),
+    "POST /ops/setup/provider": () => ({ status: 200, body: { ok: true } }),
+    "PUT /mission/api/welcome": (body) => {
+      puts.push(body);
+      return { status: 200, body: { ...body, done: true, providers: V13J_PROVIDERS, reasoning_efforts: V13J_EFFORTS } };
+    },
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  const pick = (id) => {
+    const el = doc.getElementById("model");
+    el.value = id;
+    el.dispatch("change");
+  };
+  const other = (id) => {
+    const el = doc.getElementById("model-other");
+    el.value = id;
+    el.dispatch("input");
+    el.dispatch("change");
+  };
+  return { doc, ctrl, field, select, puts, pick, other };
+}
+
+test("V13J welcome.html has the hidden Reasoning effort field with Default, Low, Medium, High", () => {
+  const html = readFileSync(new URL("./welcome.html", import.meta.url), "utf8");
+  const tag = html.match(/<div\b[^>]*\bid="effort-field"[^>]*>/)?.[0];
+  assert.ok(tag, "#effort-field div exists");
+  assert.match(tag, /\bclass="field"/);
+  assert.match(tag, /\bhidden\b/);
+  assert.match(html, /<label\s+for="reasoning-effort">Reasoning effort<\/label>/);
+  const sel = html.match(/<select\b[^>]*\bid="reasoning-effort"[^>]*>([\s\S]*?)<\/select>/)?.[1];
+  assert.ok(sel, "#reasoning-effort select exists");
+  const opts = [...sel.matchAll(/<option\b[^>]*\bvalue="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map((m) => [m[1], m[2].trim()]);
+  assert.deepEqual(opts, [["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]]);
+});
+
+test("V13J the effort field shows the saved value and follows the chosen model", async () => {
+  const p = await v13jMount();
+  assert.equal(p.field.hidden, false);
+  assert.equal(p.select.value, "high");
+  p.pick("gpt-4.1");
+  assert.equal(p.field.hidden, true);
+  p.pick("o-think");
+  assert.equal(p.field.hidden, false);
+  assert.equal(p.select.value, "");
+  p.pick(OTHER_MODEL_VALUE);
+  assert.equal(p.field.hidden, true);
+  p.other("my/thinker");
+  assert.equal(p.field.hidden, false);
+  assert.equal(p.select.value, "low");
+  p.other("my/unknown");
+  assert.equal(p.field.hidden, true);
+});
+
+test("V13J a saved non-preset reasoning model shows the field on load", async () => {
+  const p = await v13jMount("my/thinker");
+  assert.equal(p.field.hidden, false);
+  assert.equal(p.select.value, "low");
+});
+
+test("V13J the owner's effort pick is remembered per model id while on the page", async () => {
+  const p = await v13jMount();
+  p.select.value = "medium";
+  p.select.dispatch("change");
+  p.pick("o-think");
+  assert.equal(p.select.value, "");
+  p.select.value = "low";
+  p.select.dispatch("change");
+  p.pick("gpt-5");
+  assert.equal(p.select.value, "medium");
+  p.pick("o-think");
+  assert.equal(p.select.value, "low");
+});
+
+test("V13J submit sends reasoning_effort when the field is visible, Default included", async () => {
+  const p = await v13jMount();
+  p.select.value = "low";
+  p.select.dispatch("change");
+  assert.equal(await p.ctrl.submit(), true);
+  assert.deepEqual(p.puts, [{ name: "Ada", provider: "openai", model: "gpt-5", reasoning_effort: "low" }]);
+  const d = await v13jMount("o-think");
+  assert.equal(await d.ctrl.submit(), true);
+  assert.deepEqual(d.puts, [{ name: "Ada", provider: "openai", model: "o-think", reasoning_effort: "" }]);
+});
+
+test("V13J submit sends no reasoning_effort key when the field is hidden", async () => {
+  const p = await v13jMount();
+  p.pick("gpt-4.1");
+  assert.equal(p.field.hidden, true);
+  assert.equal(await p.ctrl.submit(), true);
+  assert.deepEqual(p.puts, [{ name: "Ada", provider: "openai", model: "gpt-4.1" }]);
+});

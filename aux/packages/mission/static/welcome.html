@@ -56,6 +56,17 @@
             <p id="model-note" class="field-hint" aria-live="polite"></p>
           </div>
 
+          <div id="effort-field" class="field" hidden>
+            <label for="reasoning-effort">Reasoning effort</label>
+            <select id="reasoning-effort">
+              <option value="">Default</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+            <p class="field-hint">How hard the model thinks before it answers. Higher is slower and can cost more. Default leaves it to the model.</p>
+          </div>
+
           <div id="key-field" class="field">
             <label for="ai-key">AI key</label>
             <input

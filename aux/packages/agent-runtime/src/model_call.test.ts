@@ -1447,3 +1447,62 @@ test("K54 pin: claude subscription 404 still moves to another claude subscriptio
   const r = await k54Turn("claude-sub-2", 404, "not_found_error", "model not found", {}, 1);
   assert.deepEqual(r, { stop: "end", models: ["claude-sub", "claude-sub-2"], fallbacks: 1, error: undefined });
 });
+
+// V13J: the reasoning effort of the catalog model reaches the upstream request body.
+
+async function v13jBody(base: CatalogModel, over: Partial<CatalogModel> & { reasoning_effort?: string }) {
+  const cat = { ...base, ...over } as CatalogModel;
+  const h = await createRuntimeHarness({ model: cat.id }, [cat]);
+  const session_id = "s-v13j";
+  await h.auxBus.call("session.warm", { session_id });
+  const entry = h.runtime.sessions.get(session_id);
+  assert.ok(entry);
+  h.fake.enqueueStep({ type: cat.api === "anthropic-messages" ? "anthropic_text" : "openai_text", chunks: ["ok"] });
+  const msg = await modelStream(h.runtime, entry, toPiModel(cat), {
+    messages: [
+      { role: "system", content: "You are a test agent.", timestamp: Date.now() },
+      { role: "user", content: "Say ok.", timestamp: Date.now() },
+    ],
+  }).result();
+  assert.equal(h.proxy.requests.length, 1, msg.errorMessage);
+  const body = h.proxy.requests[0]?.parsedBody;
+  assert.ok(body);
+  return body as { reasoning_effort?: string; messages: Array<{ role: string }>; thinking?: { type?: string }; output_config?: { effort?: string } };
+}
+
+const V13J_OPENAI: CatalogModel = { ...DEEPSEEK_MODEL, id: "gpt-5", provider: "openai" };
+const V13J_HAIKU: CatalogModel = { ...ANTHROPIC_MODEL, id: "claude-haiku-4-5", capabilities: ["text", "tools", "reasoning"] };
+const V13J_SONNET: CatalogModel = { ...V13J_HAIKU, id: "claude-sonnet-5-5[1m]" };
+
+test("V13J openai-completions with effort high sends reasoning_effort high and keeps the system role", async () => {
+  const body = await v13jBody(V13J_OPENAI, { reasoning_effort: "high" });
+  assert.equal(body.reasoning_effort, "high");
+  assert.equal(body.messages[0]?.role, "system");
+});
+
+test("V13J openai-completions with no effort sends no reasoning_effort", async () => {
+  const body = await v13jBody(V13J_OPENAI, {});
+  assert.equal("reasoning_effort" in body, false);
+});
+
+test("V13J openai-completions with an effort but no reasoning capability sends no reasoning_effort", async () => {
+  const body = await v13jBody(V13J_OPENAI, { reasoning_effort: "high", capabilities: ["text", "tools"] });
+  assert.equal("reasoning_effort" in body, false);
+  assert.equal(body.messages[0]?.role, "system");
+});
+
+test("V13J anthropic claude-haiku-4-5 with effort high sends thinking enabled", async () => {
+  const body = await v13jBody(V13J_HAIKU, { reasoning_effort: "high" });
+  assert.equal(body.thinking?.type, "enabled");
+});
+
+test("V13J anthropic claude-sonnet-5-5[1m] with effort high sends adaptive thinking with effort high", async () => {
+  const body = await v13jBody(V13J_SONNET, { reasoning_effort: "high" });
+  assert.equal(body.thinking?.type, "adaptive");
+  assert.equal(body.output_config?.effort, "high");
+});
+
+test("V13J anthropic with no effort sends no thinking key", async () => {
+  const body = await v13jBody(ANTHROPIC_MODEL, {});
+  assert.equal("thinking" in body, false);
+});

@@ -495,3 +495,24 @@ test("R73 minion page: a waiting Apprentice task is listed and Approve / Deny de
     await s.close();
   }
 });
+
+test("V13J a minion's PUT /mission/api/welcome keeps reasoning_effort, absent keeps it, empty removes it", async () => {
+  const dir = tmp();
+  const s = await start(tmp(), { cur: { state: "none" } as JoinInfo }, { configDir: dir });
+  const model = "deepseek/deepseek-v4-flash-0731";
+  const put = (extra: Record<string, unknown>) => s.call("PUT", "/mission/api/welcome", { name: "Sam", provider: "nous", model, ...extra });
+  const effort = async () => (await s.call("GET", "/mission/api/welcome")).body.reasoning_efforts?.[model];
+  const toml = () => fs.readFileSync(path.join(dir, "models.toml"), "utf8");
+  try {
+    assert.equal((await put({ reasoning_effort: "high" })).status, 200);
+    assert.match(toml(), /^reasoning_effort = "high"$/m);
+    assert.equal(await effort(), "high");
+    assert.equal((await put({})).status, 200);
+    assert.equal(await effort(), "high");
+    assert.equal((await put({ reasoning_effort: "" })).status, 200);
+    assert.equal(await effort(), "");
+    assert.doesNotMatch(toml(), /reasoning/);
+  } finally {
+    await s.close();
+  }
+});

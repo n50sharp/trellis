@@ -609,7 +609,13 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
 
   const saveWelcome = async (body: Record<string, unknown>, by: string) => {
     const prior = readRecord();
-    const out = await welcome.save({ name: String(body.name ?? ""), provider: String(body.provider ?? ""), model: String(body.model ?? ""), by });
+    const out = await welcome.save({
+      name: String(body.name ?? ""),
+      provider: String(body.provider ?? ""),
+      model: String(body.model ?? ""),
+      ...(body.reasoning_effort !== undefined ? { reasoning_effort: String(body.reasoning_effort) } : {}),
+      by,
+    });
     mergeRecord({
       role: "minion",
       setup_complete: prior?.setup_complete === true,

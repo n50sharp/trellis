@@ -1,6 +1,7 @@
 // Welcome step state (spec 015 design decisions 1-3, tasks.md 'HTTP shapes' GET/PUT /mission/api/welcome).
 // Writes [model.<id>] into models.toml, sets the overlord agent models, keeps {name,...} in <state>/welcome.json.
 // The key is NOT handled here (it goes to the core). Nothing secret is ever returned.
+// V13J: `reasoning_effort` in a model's section is the owner's effort for that model; no line = Default (nothing sent).
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync, CoreError } from "@trellis/aux-sdk";
@@ -20,6 +21,8 @@ export interface WelcomeState {
   setup_complete: boolean;
   role: "overlord" | "minion";
   providers: ProviderPreset[];
+  /** Every model that can reason, with its effort ("" = Default); a model that cannot has no entry. */
+  reasoning_efforts: Record<string, string>;
 }
 
 export interface WelcomeDeps {
@@ -40,6 +43,8 @@ export interface SaveInput {
   name: string;
   provider: string;
   model: string;
+  /** "" = Default, low, medium or high; absent keeps the model's current effort. */
+  reasoning_effort?: string;
   by?: string;
 }
 
@@ -69,6 +74,13 @@ interface Saved {
   setup_complete?: boolean;
   completed_at?: string;
   role?: "overlord" | "minion";
+}
+
+const EFFORTS: readonly unknown[] = ["low", "medium", "high"];
+
+function flaggedReasoning(section: Record<string, unknown> | undefined): boolean {
+  const caps = section?.capabilities;
+  return Array.isArray(caps) && (caps.includes("reasoning") || caps.includes("thinking"));
 }
 
 function bad(message: string): CoreError {
@@ -109,6 +121,27 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     }
   };
 
+  const modelSections = (): Record<string, Record<string, unknown>> => {
+    if (!modelsFile) return {};
+    try {
+      return (parseTomlSubset(fs.readFileSync(modelsFile, "utf8")).model ?? {}) as Record<string, Record<string, unknown>>;
+    } catch {
+      return {};
+    }
+  };
+
+  const reasoningEfforts = (): Record<string, string> => {
+    const sections = modelSections();
+    const out: Record<string, string> = {};
+    const add = (id: string) => {
+      const e = sections[id]?.reasoning_effort;
+      out[id] = EFFORTS.includes(e) ? (e as string) : "";
+    };
+    for (const p of presets) for (const m of p.models) if (m.reasoning) add(m.id);
+    for (const [id, section] of Object.entries(sections)) if (flaggedReasoning(section)) add(id);
+    return out;
+  };
+
   const prefill = (): { provider: string; model: string } => {
     const def = presets.find((p) => p.default) ?? presets[0];
     let model = "";
@@ -126,14 +159,10 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       }
     }
     let provider = "";
-    if (model && modelsFile) {
-      try {
-        const models = (parseTomlSubset(fs.readFileSync(modelsFile, "utf8")).model ?? {}) as Record<string, Record<string, unknown>>;
-        const p = models[model]?.egress_profile ?? models[model]?.provider;
-        if (typeof p === "string") provider = p;
-      } catch {
-        /* ignore */
-      }
+    if (model) {
+      const section = modelSections()[model];
+      const p = section?.egress_profile ?? section?.provider;
+      if (typeof p === "string") provider = p;
     }
     if (!provider) {
       provider = def?.id ?? "";
@@ -155,6 +184,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       setup_complete: s?.setup_complete === true,
       role,
       providers: presets,
+      reasoning_efforts: reasoningEfforts(),
     };
   };
 
@@ -165,6 +195,8 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     if (!preset) throw bad(`unknown provider ${String(input.provider)}`);
     const model = typeof input.model === "string" ? input.model.trim() : "";
     if (!model) throw bad("model is required");
+    const asked = input.reasoning_effort;
+    if (asked !== undefined && asked !== "" && !EFFORTS.includes(asked)) throw bad("Reasoning effort must be Default, Low, Medium or High.");
     const known = preset.models.find((m) => m.id === model);
     const live = deps.modelInfo?.(preset.id, model);
     const cost = known?.cost ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 };
@@ -175,6 +207,12 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       } catch {
         /* new file */
       }
+      const before = modelSections()[model];
+      const flagged = flaggedReasoning(before);
+      const chosen = asked ?? before?.reasoning_effort;
+      const effort = (known?.reasoning || flagged) && EFFORTS.includes(chosen) ? (chosen as string) : "";
+      // a preset is flagged only while it has an effort, so Default sends what it always sent
+      const reasons = effort !== "" || (flagged && !known?.reasoning);
       const section =
         `[model.${JSON.stringify(model)}]\n` +
         `provider = ${JSON.stringify(preset.id)}\n` +
@@ -186,7 +224,8 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
         `cost_output = ${cost.output}\n` +
         `cost_cache_read = ${cost.cache_read}\n` +
         `cost_cache_write = ${cost.cache_write}\n` +
-        `capabilities = ["text", "tools"]\n`;
+        `capabilities = ["text", "tools"${reasons ? `, "reasoning"` : ""}]\n` +
+        (effort ? `reasoning_effort = ${JSON.stringify(effort)}\n` : "");
       atomicWriteFileSync(modelsFile, upsertModelSection(raw, model, section));
       for (const a of agents) {
         try {

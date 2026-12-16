@@ -16,6 +16,8 @@ export interface ProviderModel {
   context_window: number;
   max_output: number;
   cost?: ProviderCost;
+  /** The model can think before it answers, so Welcome offers a reasoning effort for it (V13J). */
+  reasoning?: true;
 }
 
 export interface ProviderPreset {
@@ -30,9 +32,9 @@ export interface ProviderPreset {
 }
 
 /** A preset model: its window and max output come from the built-in model table, never typed by hand here. */
-function preset(id: string, label: string, cost: ProviderCost): ProviderModel {
+function preset(id: string, label: string, cost: ProviderCost, can?: "reasoning"): ProviderModel {
   const known = lookupModelLimits(id);
-  return { id, label, context_window: known?.window ?? DEFAULT_WINDOW, max_output: known?.max_output ?? DEFAULT_MAX_OUTPUT, cost };
+  return { id, label, context_window: known?.window ?? DEFAULT_WINDOW, max_output: known?.max_output ?? DEFAULT_MAX_OUTPUT, cost, ...(can ? { reasoning: true } : {}) };
 }
 
 const zero: ProviderCost = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
@@ -46,7 +48,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     key_header: "Authorization",
     key_scheme: "Bearer",
     default: true,
-    models: [preset("deepseek/deepseek-v4-flash-0731", "DeepSeek V4 Flash", zero)],
+    models: [preset("deepseek/deepseek-v4-flash-0731", "DeepSeek V4 Flash", zero, "reasoning")],
   },
   {
     id: "anthropic",
@@ -56,8 +58,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     key_header: "x-api-key",
     key_scheme: "",
     models: [
-      preset("claude-sonnet-4-6", "Claude Sonnet 4.6", { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }),
-      preset("claude-haiku-4-5", "Claude Haiku 4.5", { input: 1, output: 5, cache_read: 0.1, cache_write: 1.25 }),
+      preset("claude-sonnet-4-6", "Claude Sonnet 4.6", { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }, "reasoning"),
+      preset("claude-haiku-4-5", "Claude Haiku 4.5", { input: 1, output: 5, cache_read: 0.1, cache_write: 1.25 }, "reasoning"),
     ],
   },
   {
@@ -68,7 +70,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     key_header: "Authorization",
     key_scheme: "Bearer",
     models: [
-      preset("gpt-5", "GPT-5", zero),
+      preset("gpt-5", "GPT-5", zero, "reasoning"),
       preset("gpt-4.1", "GPT-4.1", zero),
     ],
   },
@@ -99,15 +101,15 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     key_header: "",
     key_scheme: "",
     models: [
-      preset("claude-sonnet-5-5[1m]", "Claude Sonnet 5.5", zero),
-      preset("claude-sonnet-5[1m]", "Claude Sonnet 5", zero),
-      preset("claude-haiku-5-5[1m]", "Claude Haiku 5.5", zero),
-      preset("claude-haiku-4-5-20251001", "Claude Haiku 4.5", zero),
-      preset("claude-opus-5-5[1m]", "Claude Opus 5.5", zero),
-      preset("claude-opus-5[1m]", "Claude Opus 5", zero),
-      preset("claude-opus-4-8[1m]", "Claude Opus 4.8", zero),
-      preset("claude-fable-5-2[1m]", "Claude Fable 5.2 (usage credits on Pro)", zero),
-      preset("claude-fable-5-1[1m]", "Claude Fable 5.1 (usage credits on Pro)", zero),
+      preset("claude-sonnet-5-5[1m]", "Claude Sonnet 5.5", zero, "reasoning"),
+      preset("claude-sonnet-5[1m]", "Claude Sonnet 5", zero, "reasoning"),
+      preset("claude-haiku-5-5[1m]", "Claude Haiku 5.5", zero, "reasoning"),
+      preset("claude-haiku-4-5-20251001", "Claude Haiku 4.5", zero, "reasoning"),
+      preset("claude-opus-5-5[1m]", "Claude Opus 5.5", zero, "reasoning"),
+      preset("claude-opus-5[1m]", "Claude Opus 5", zero, "reasoning"),
+      preset("claude-opus-4-8[1m]", "Claude Opus 4.8", zero, "reasoning"),
+      preset("claude-fable-5-2[1m]", "Claude Fable 5.2 (usage credits on Pro)", zero, "reasoning"),
+      preset("claude-fable-5-1[1m]", "Claude Fable 5.1 (usage credits on Pro)", zero, "reasoning"),
     ],
   },
 ];
