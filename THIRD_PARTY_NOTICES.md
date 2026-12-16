@@ -10,8 +10,10 @@ keep their own license files; this file covers code and test data copied into th
 - Used in: `core/internal/egress/testdata/urlguard.json` (cloud-metadata address spellings and URL-guard test
   cases from `companion-plugin/control_tools.py` and `tests/companion-plugin-control.test.mjs`); the App Canvas
   action classifier ported from `browser-control-safety.mjs` (specs/008-app-control-slice, spec item 8) carries
-  the same attribution.
-- License: MIT
+  the same attribution. From version 0.4.2 (commit 5813c60): the microphone permission check, the permission page
+  and the 60-second wait for the grant, ported from `extension/sidepanel.js` and `extension/request-permissions.js`
+  into `aux/packages/browser-ext/src/mic_permission.ts` and `aux/packages/browser-ext/static/mic-permission.html`.
+- License: MIT (the notice below covers both versions)
 
 ```
 MIT License

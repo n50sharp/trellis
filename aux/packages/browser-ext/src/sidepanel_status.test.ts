@@ -20,6 +20,7 @@ function stubEl(tag = "div"): any {
     className: "",
     hidden: false,
     value: "",
+    dataset: {} as Record<string, string>,
     children: [] as any[],
     listeners: {} as Record<string, (ev?: unknown) => unknown>,
     get textContent() {

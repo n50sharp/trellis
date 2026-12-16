@@ -990,3 +990,473 @@ test("v1.3.0 Stop button: shows while the agent works with an empty box, hides o
   assert.equal(commands[1]!.command, "stop");
   assert.deepEqual(commands[1], commands[0]);
 });
+
+// ---- V13S: Talk in the add-on side panel ----
+
+const v13sDefine = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+
+interface TalkFakeCtrl {
+  opts: any;
+  calls: string[];
+  talking: boolean;
+  toggle(): void;
+  stop(): void;
+  mute(): void;
+  close(): void;
+  speakReply(text: string): void;
+  onReply(text: string): void;
+  onAgentBusy(b: boolean): void;
+  loadStatus(): Promise<{ available: boolean; reason: string }>;
+}
+
+const microFlush = async (): Promise<void> => {
+  for (let i = 0; i < 8; i++) await new Promise<void>((r) => setImmediate(r));
+};
+
+async function setupPanelTalk(o: { bundle?: "ok" | "404" | "reject"; status?: unknown; permission?: string } = {}) {
+  const spec = "./sidepanel_talk.ts";
+  const mod = (await import(spec)) as { createPanelTalk: (deps: any) => any };
+  const doc = new FakeDocument();
+  (doc as any).visibilityState = "visible";
+  const winListeners: Record<string, Array<() => void>> = {};
+  const fetched: string[] = [];
+  const tabs: Array<{ url: string; active?: boolean }> = [];
+  const perm = { state: o.permission ?? "granted" };
+  const bundle = o.bundle ?? "ok";
+  const win = {
+    fetch: async (input: string | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url === "chrome-extension://abc/voice/bundle.min.js") {
+        if (bundle === "reject") throw new Error("no file");
+        return { ok: bundle === "ok", status: bundle === "ok" ? 200 : 404, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => (o.status ?? { available: true }) };
+    },
+    navigator: { permissions: { query: async () => ({ state: perm.state }) }, userAgent: "Chrome" },
+    speechSynthesis: {},
+    SpeechSynthesisUtterance: function () {},
+    addEventListener: (t: string, fn: () => void) => void (winListeners[t] ??= []).push(fn),
+    open: () => null,
+  };
+  const extension = {
+    runtime: { getURL: (p: string) => `chrome-extension://abc/${p}` },
+    tabs: { create: async (opts: { url: string; active?: boolean }) => void tabs.push(opts) },
+  };
+  const ctrls: TalkFakeCtrl[] = [];
+  const createTalk = (opts: any): TalkFakeCtrl => {
+    const calls: string[] = [];
+    const c: TalkFakeCtrl = {
+      opts,
+      calls,
+      talking: false,
+      toggle: () => void calls.push("toggle"),
+      stop: () => void calls.push("stop"),
+      mute: () => void calls.push("mute"),
+      close: () => void calls.push("close"),
+      speakReply: (t) => void calls.push(`speakReply:${t}`),
+      onReply: (t) => void calls.push(`onReply:${t}`),
+      onAgentBusy: (b) => void calls.push(`busy:${b}`),
+      loadStatus: async () => {
+        const res = await opts.fetchStatus();
+        const data = res && typeof res.json === "function" ? (res.ok ? await res.json() : null) : res;
+        return data?.available ? { available: true, reason: "" } : { available: false, reason: String(data?.reason ?? "Voice is not available") };
+      },
+    };
+    ctrls.push(c);
+    return c;
+  };
+  const submitted: string[] = [];
+  const talk = mod.createPanelTalk({ doc, win, extension, createTalk, submit: (t: string) => void submitted.push(t) });
+  const el = (id: string) => doc.getElementById(id);
+  return { doc, win, winListeners, fetched, tabs, perm, extension, ctrls, submitted, talk, el };
+}
+
+const TALK_ORIGIN = "https://node.example:4480";
+
+test("v13s talk: no node origin hides the button and makes no request", async () => {
+  const h = await setupPanelTalk();
+  await h.talk.sync("");
+  assert.equal(h.el("talk-btn").hidden, true);
+  assert.equal(h.el("talk-btn").title, "Connect to a node first.");
+  assert.deepEqual(h.fetched, []);
+});
+
+for (const bundle of ["reject", "404"] as const) {
+  test(`v13s talk: a build without voice files (${bundle}) hides the button and asks no status`, async () => {
+    const h = await setupPanelTalk({ bundle });
+    await h.talk.sync(TALK_ORIGIN);
+    await microFlush();
+    assert.equal(h.fetched[0], "chrome-extension://abc/voice/bundle.min.js");
+    assert.ok(!h.fetched.some((u) => u.includes("voice/status")));
+    assert.equal(h.el("talk-btn").hidden, true);
+    assert.equal(h.el("talk-btn").title, "This add-on build has no voice files.");
+  });
+}
+
+test("v13s talk: an unavailable node hides the button with the node's reason", async () => {
+  const h = await setupPanelTalk({ status: { available: false, reason: "voice pack not installed on ryzen" } });
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  assert.deepEqual(h.fetched, ["chrome-extension://abc/voice/bundle.min.js", `${TALK_ORIGIN}/mission/api/voice/status`]);
+  assert.equal(h.el("talk-btn").hidden, true);
+  assert.equal(h.el("talk-btn").title, "voice pack not installed on ryzen");
+});
+
+test("v13s talk: an available node shows the Talk button", async () => {
+  const h = await setupPanelTalk();
+  h.el("talk-btn").hidden = true;
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  assert.equal(h.el("talk-btn").hidden, false);
+  assert.equal(h.el("talk-btn").title, "Talk");
+});
+
+test("v13s talk: createTalk gets wss voiceOpts, the window speech objects, no createVoice, and submit", async () => {
+  const h = await setupPanelTalk();
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  assert.equal(h.ctrls.length, 1);
+  const opts = h.ctrls[0]!.opts;
+  assert.deepEqual(opts.voiceOpts, { doc: h.doc, win: h.win, wsUrl: "wss://node.example:4480/mission/api/voice", assetsBase: "chrome-extension://abc/voice" });
+  assert.equal(opts.synth, h.win.speechSynthesis);
+  assert.equal(opts.Utterance, h.win.SpeechSynthesisUtterance);
+  assert.ok(!("createVoice" in opts));
+  opts.submit("open the inbox");
+  assert.deepEqual(h.submitted, ["open the inbox"]);
+});
+
+test("v13s talk: an http origin uses a ws:// voice socket", async () => {
+  const h = await setupPanelTalk();
+  await h.talk.sync("http://127.0.0.1:4480");
+  await microFlush();
+  assert.equal(h.ctrls[0]!.opts.voiceOpts.wsUrl, "ws://127.0.0.1:4480/mission/api/voice");
+});
+
+test("v13s talk: same origin keeps the controller, another origin replaces it, no origin closes it", async () => {
+  const h = await setupPanelTalk();
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  assert.equal(h.ctrls.length, 1);
+  await h.talk.sync("https://other.example:4480");
+  await microFlush();
+  assert.equal(h.ctrls.length, 2);
+  assert.ok(h.ctrls[0]!.calls.includes("close"));
+  assert.ok(!h.ctrls[1]!.calls.includes("close"));
+  await h.talk.sync("");
+  await microFlush();
+  assert.ok(h.ctrls[1]!.calls.includes("close"));
+});
+
+test("v13s talk: clicking Talk toggles and clicking Mute mutes", async () => {
+  const h = await setupPanelTalk();
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  h.el("talk-btn").click();
+  await microFlush();
+  assert.equal(h.ctrls[0]!.calls.filter((c) => c === "toggle").length, 1);
+  h.el("talk-mute").click();
+  assert.equal(h.ctrls[0]!.calls.filter((c) => c === "mute").length, 1);
+});
+
+test("v13s talk: onUi draws listening, error and off", async () => {
+  const h = await setupPanelTalk();
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  const onUi = h.ctrls[0]!.opts.onUi;
+  onUi({ state: "listening", text: "Listening", error: false, talking: true, muted: false });
+  assert.equal(h.el("talk-state").hidden, false);
+  assert.equal(h.el("talk-state").textContent, "Listening");
+  assert.equal(h.el("chat-hint").hidden, true);
+  assert.equal(h.el("talk-mute").hidden, false);
+  assert.equal(h.el("talk-btn").getAttribute("aria-pressed"), "true");
+  assert.equal(h.el("talk-btn").title, "Stop talking");
+
+  const msg = "Voice did not start on this machine. Try again.";
+  onUi({ state: "error", text: msg, error: true, talking: false, muted: false });
+  assert.equal(h.el("talk-note").hidden, false);
+  assert.equal(h.el("talk-note").dataset.tone, "red");
+  assert.equal(h.el("talk-note").textContent, msg);
+  assert.equal(h.el("talk-state").hidden, true);
+  assert.equal(h.el("chat-hint").hidden, false);
+
+  onUi({ state: "off", text: "", error: false, talking: false, muted: false });
+  assert.equal(h.el("talk-state").hidden, true);
+  assert.equal(h.el("chat-hint").hidden, false);
+  assert.equal(h.el("talk-note").hidden, true);
+  assert.equal(h.el("talk-mute").hidden, true);
+  assert.equal(h.el("talk-btn").getAttribute("aria-pressed"), "false");
+});
+
+test("v13s talk: stop(), a hidden document and pagehide all stop the controller", async () => {
+  const h = await setupPanelTalk();
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  const c = h.ctrls[0]!;
+  const stops = () => c.calls.filter((x) => x === "stop").length;
+  h.talk.stop();
+  assert.equal(stops(), 1);
+  h.doc.body.dispatch("visibilitychange");
+  assert.equal(stops(), 1, "a visible document does not stop Talk");
+  (h.doc as any).visibilityState = "hidden";
+  h.doc.body.dispatch("visibilitychange");
+  assert.equal(stops(), 2);
+  for (const fn of h.winListeners.pagehide ?? []) fn();
+  assert.equal(stops(), 3);
+});
+
+test("v13s talk: setBusy reports only changes", async () => {
+  const h = await setupPanelTalk();
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  const c = h.ctrls[0]!;
+  c.calls.length = 0;
+  h.talk.setBusy(true);
+  h.talk.setBusy(true);
+  h.talk.setBusy(false);
+  h.talk.setBusy(false);
+  h.talk.setBusy(true);
+  assert.deepEqual(c.calls.filter((x) => x.startsWith("busy:")), ["busy:true", "busy:false", "busy:true"]);
+});
+
+test("v13s talk: reply speaks spoken replies, passes text on, and does nothing to speech when not talking", async () => {
+  const h = await setupPanelTalk();
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  const c = h.ctrls[0]!;
+  c.talking = true;
+  const run = (text: string, spoken: boolean) => {
+    c.calls.length = 0;
+    h.talk.reply(text, spoken);
+    return c.calls.filter((x) => /^(onReply|speakReply):/.test(x)).sort();
+  };
+  assert.deepEqual(run("done", true), ["onReply:done", "speakReply:done"]);
+  assert.deepEqual(run("done", false), ["onReply:done", "speakReply:"]);
+  assert.deepEqual(run("", true), ["speakReply:"]);
+  c.talking = false;
+  assert.ok(!run("done", true).some((x) => x.startsWith("speakReply:")));
+});
+
+test("v13s talk: beforeStart with a granted microphone resolves true without opening a tab", async () => {
+  const h = await setupPanelTalk({ permission: "granted" });
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  assert.equal(await h.ctrls[0]!.opts.beforeStart(), true);
+  assert.deepEqual(h.tabs, []);
+});
+
+async function startWaiting(t: any) {
+  const h = await setupPanelTalk({ permission: "prompt" });
+  await h.talk.sync(TALK_ORIGIN);
+  await microFlush();
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let result: boolean | undefined;
+  void (h.ctrls[0]!.opts.beforeStart() as Promise<boolean>).then((v) => {
+    result = v;
+  });
+  await microFlush();
+  const advance = async (ms: number) => {
+    for (let done = 0; done < ms; done += 500) {
+      t.mock.timers.tick(500);
+      await microFlush();
+    }
+  };
+  return { h, advance, result: () => result };
+}
+
+test("v13s talk: beforeStart opens the permission tab, shows the amber note and resolves true once granted", async (t) => {
+  const { h, advance, result } = await startWaiting(t);
+  const { MIC_WAITING } = (await import("./mic_permission.ts" as string)) as { MIC_WAITING: string };
+  assert.deepEqual(h.tabs.map((x) => x.url), ["chrome-extension://abc/mic-permission.html"]);
+  assert.equal(h.el("talk-note").hidden, false);
+  assert.equal(h.el("talk-note").dataset.tone, "amber");
+  assert.equal(h.el("talk-note").textContent, MIC_WAITING);
+  assert.equal(h.el("talk-btn").getAttribute("aria-pressed"), "true");
+  await advance(2000);
+  assert.equal(result(), undefined);
+  h.perm.state = "granted";
+  await advance(1500);
+  assert.equal(result(), true);
+  assert.equal(h.el("talk-note").hidden, true);
+});
+
+test("v13s talk: beforeStart resolves false with the red note after 60 s without permission", async (t) => {
+  const { h, advance, result } = await startWaiting(t);
+  const { MIC_DENIED } = (await import("./mic_permission.ts" as string)) as { MIC_DENIED: string };
+  await advance(62_000);
+  assert.equal(result(), false);
+  assert.equal(h.el("talk-note").hidden, false);
+  assert.equal(h.el("talk-note").dataset.tone, "red");
+  assert.equal(h.el("talk-note").textContent, MIC_DENIED);
+  assert.equal(h.el("talk-btn").getAttribute("aria-pressed"), "false");
+});
+
+test("v13s talk: stop() during the microphone wait resolves false without a red note", async (t) => {
+  const { h, advance, result } = await startWaiting(t);
+  h.talk.stop();
+  await advance(1000);
+  assert.equal(result(), false);
+  assert.notEqual(h.el("talk-note").dataset.tone, "red");
+});
+
+test("v13s talk: clicking Talk during the microphone wait ends the wait and does not toggle", async (t) => {
+  const { h, advance, result } = await startWaiting(t);
+  h.el("talk-btn").click();
+  await advance(1000);
+  assert.equal(result(), false);
+  assert.ok(!h.ctrls[0]!.calls.includes("toggle"));
+});
+
+// sidepanel.ts wiring, each test on its own fresh instance of the module
+async function mountSidepanel(tag: string) {
+  const doc = new FakeDocument();
+  const stored = new Map<string, string>();
+  const posts: Array<{ url: string; body: any }> = [];
+  let onStateUpdate: (msg: Record<string, unknown>) => void = () => {};
+  const json = (v: unknown) => ({ ok: true, status: 200, json: async () => v });
+  v13sDefine("document", doc);
+  v13sDefine("window", globalThis);
+  v13sDefine("addEventListener", () => {});
+  v13sDefine("speechSynthesis", undefined);
+  v13sDefine("navigator", {
+    userAgent: "Chrome",
+    permissions: { query: async () => ({ state: "granted" }) },
+    mediaDevices: { getUserMedia: () => new Promise(() => {}) },
+  });
+  v13sDefine("localStorage", {
+    getItem: (k: string) => stored.get(k) ?? null,
+    setItem: (k: string, v: string) => void stored.set(k, v),
+    removeItem: (k: string) => void stored.delete(k),
+  });
+  v13sDefine("setInterval", (() => ({ unref() {} })) as unknown as typeof setInterval);
+  v13sDefine("fetch", async (input: string | URL, init?: { method?: string; body?: unknown }) => {
+    const url = String(input);
+    if (init?.method === "POST" && url === "http://127.0.0.1:4480/mission/api/assist") {
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      return json({ msg_id: "r1", say: "fake reply from the node" });
+    }
+    if (url.includes("/mission/api/voice/status")) return json({ available: true });
+    if (url.includes("/session/new") || url.includes("/assist/new")) return json({ session_id: "s2" });
+    return json({ messages: [], working: false, mission: null, session_id: "s1", skills: [] });
+  });
+  const state = (status: string) => ({
+    type: "state_update",
+    status,
+    nodeId: status === "connected" ? "n1" : "",
+    nodeOrigin: status === "connected" ? "http://127.0.0.1:4480" : "",
+    sessionToken: status === "connected" ? "tok-1" : "",
+    expiresAt: "",
+    attachedTabs: [],
+  });
+  v13sDefine("chrome", {
+    runtime: {
+      getManifest: () => ({ version: "1.3.0" }),
+      getURL: (p: string) => `chrome-extension://abc/${p}`,
+      sendMessage: async () => ({ ok: true, state: state("disconnected") }),
+      onMessage: {
+        addListener: (fn: (msg: Record<string, unknown>) => void) => {
+          onStateUpdate = fn;
+        },
+      },
+    },
+    tabs: { query: async () => [], create: async () => ({}), onActivated: { addListener() {} } },
+    permissions: { contains: async () => true, request: async () => true },
+  });
+  const el = (id: string) => doc.getElementById(id);
+  el("talk-btn").hidden = true;
+  el("talk-state").hidden = true;
+  await import(`./sidepanel.ts?${tag}`);
+  await flush();
+  const send = async (status: string) => {
+    onStateUpdate(state(status));
+    await flush();
+  };
+  return { el, posts, send };
+}
+
+test("v13s pin: a typed chat message is POSTed once to the node and its reply shows in the chat", async () => {
+  const h = await mountSidepanel("talk0");
+  await h.send("connected");
+  h.el("chat-input").value = "hello there";
+  h.el("chat-form").dispatch("submit");
+  await flush();
+  await flush();
+  assert.equal(h.posts.length, 1);
+  assert.equal(h.posts[0]!.body.text, "hello there");
+  assert.equal(h.posts[0]!.body.screen, "browser");
+  assert.equal(h.el("chat-input").value, "");
+  assert.ok(h.el("chat-log").textContent.includes("fake reply from the node"), h.el("chat-log").textContent);
+});
+
+test("v13s wiring: Talk shows when connected, starts the shared voice, and stops on Learn, New chat and disconnect", async () => {
+  const h = await mountSidepanel("talk1");
+  await h.send("connected");
+  assert.equal(h.el("talk-btn").hidden, false, "Talk button shows when connected");
+  const start = async () => {
+    h.el("talk-btn").click();
+    await flush();
+    assert.equal(h.el("talk-state").hidden, false);
+    assert.equal(h.el("talk-state").textContent, "Starting voice...");
+  };
+  const assertStopped = (why: string) => {
+    assert.equal(h.el("talk-btn").getAttribute("aria-pressed"), "false", why);
+    assert.equal(h.el("talk-state").hidden, true, why);
+  };
+  await start();
+  h.el("nav-learn-btn").click();
+  await flush();
+  assertStopped("Learn view stops Talk");
+  h.el("nav-chat-btn").click();
+  await start();
+  h.el("new-chat-btn").click();
+  await flush();
+  assertStopped("New chat stops Talk");
+  await start();
+  await h.send("disconnected");
+  assert.equal(h.el("talk-btn").hidden, true, "disconnect hides Talk");
+});
+
+test("v13s static: the composer strip holds steps, hint, state, mute, Talk and Send in order, with the note below", () => {
+  const html = readFileSync(resolve(staticDir, "sidepanel.html"), "utf8");
+  const strip = html.match(/<div class="assist-form-actions">([\s\S]*?)<\/div>/);
+  assert.ok(strip, "the .assist-form-actions strip exists");
+  const ids = ["verbose-btn", "chat-hint", "talk-state", "talk-mute", "talk-btn", "chat-send"];
+  const at = ids.map((id) => strip[1]!.indexOf(`id="${id}"`));
+  ids.forEach((id, i) => assert.ok(at[i]! >= 0, `#${id} is in the strip`));
+  assert.deepEqual(at, [...at].sort((a, b) => a - b));
+  const form = html.match(/<form id="chat-form"[\s\S]*?<\/form>/);
+  assert.ok(form);
+  const stripEnd = form[0].indexOf(strip[0]) + strip[0].length;
+  assert.ok(form[0].indexOf('id="talk-note"') > stripEnd, "#talk-note is after the strip and inside the form");
+});
+
+test("v13s static: the header has no Talk controls", () => {
+  const html = readFileSync(resolve(staticDir, "sidepanel.html"), "utf8");
+  const header = html.match(/<header\b[\s\S]*?<\/header>/);
+  assert.ok(header);
+  assert.ok(!header[0].includes("talk-"));
+});
+
+test("v13s static: the side panel uses the shared createTalk and never voice.mjs directly", () => {
+  const srcDir = import.meta.dirname;
+  const files = fs.readdirSync(srcDir).filter((f) => /^sidepanel.*\.ts$/.test(f) && !f.endsWith(".test.ts"));
+  assert.ok(files.length > 0);
+  for (const f of files) {
+    const txt = fs.readFileSync(resolve(srcDir, f), "utf8");
+    assert.ok(!txt.includes("createVoice"), `${f} must not mention createVoice`);
+    assert.doesNotMatch(txt, /(from|import\()\s*["'][^"']*voice\.mjs["']/, `${f} must not import voice.mjs`);
+  }
+  const main = fs.readFileSync(resolve(srcDir, "sidepanel.ts"), "utf8");
+  assert.match(main, /import\s*\{[^}]*\bcreateTalk\b[^}]*\}\s*from\s*["']\.\.\/\.\.\/mission\/static\/talk-control\.mjs["']/);
+});
+
+// The Ryzen run packs HEAD without docs/, so this one can only check where docs/ is present.
+test("v13s static: docs/voice.md documents Talk in the add-on side panel", { skip: !fs.existsSync(resolve(repoRoot, "docs")) && "docs/ is not in this checkout" }, () => {
+  assert.match(fs.readFileSync(resolve(repoRoot, "docs/voice.md"), "utf8"), /^## Talk in the add-on side panel$/m);
+});
+
+test("v13s static: THIRD_PARTY_NOTICES.md credits Jon Komet", () => {
+  assert.ok(readFileSync(resolve(repoRoot, "THIRD_PARTY_NOTICES.md"), "utf8").includes("Jon Komet"));
+});

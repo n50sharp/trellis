@@ -41,16 +41,20 @@ import {
 import { createSidepanelReviews } from "./sidepanel_review.ts";
 import { formatAssistStatus } from "../../mission/static/assist-status.mjs";
 import { drawReply } from "../../mission/static/chat-cards.mjs";
+import { createTalk } from "../../mission/static/talk-control.mjs";
+import { createPanelTalk } from "./sidepanel_talk.ts";
 import { mountTextSize } from "./sidepanel_text_size.ts";
 
 declare const chrome: {
   runtime: {
     getManifest?(): { version?: string };
+    getURL(path: string): string;
     sendMessage(msg: unknown): Promise<{ ok: boolean; state?: BgState; error?: { code: string; message: string } }>;
     onMessage: { addListener(fn: (msg: BgState) => void): void };
   };
   tabs: {
     query(q: { active: boolean; currentWindow: boolean }): Promise<Array<{ id?: number; title?: string; url?: string }>>;
+    create(o: { url: string; active: boolean }): Promise<unknown>;
     onActivated?: { addListener(fn: () => void): void };
   };
   permissions: PermissionsApiLike;
@@ -124,7 +128,6 @@ const tabEmpty = $<HTMLDivElement>("tab-empty");
 const chatView = $<HTMLElement>("chat-view");
 const learnSection = $<HTMLElement>("learn-section");
 
-const chatDot = document.getElementById("chat-dot") as HTMLSpanElement | null;
 const chatLog = $<HTMLDivElement>("chat-log");
 const chatStatus = $<HTMLDivElement>("chat-status");
 const chatError = $<HTMLParagraphElement>("chat-error");
@@ -207,6 +210,7 @@ function setMenuOpen(open: boolean): void {
 }
 
 function setView(view: "chat" | "learn"): void {
+  if (view === "learn") talk.stop();
   activeView = view;
   chatView.hidden = view !== "chat";
   learnSection.hidden = view !== "learn";
@@ -233,18 +237,6 @@ function formatConnectedSummary(state: BgState): string {
   return `Connected, ${machine}, ${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}: ${title}`;
 }
 
-function renderStatusSummary(kind: ConnectionViewKind): void {
-  if (kind === "connected") {
-    connStatus.textContent = formatConnectedSummary(currentState);
-    return;
-  }
-  if (kind === "reconnecting") {
-    connStatus.textContent = "The Kheira add-on is reconnecting";
-    return;
-  }
-  connStatus.textContent = "Not connected, pair this add-on with a node";
-}
-
 function renderState(): void {
   const kind = classifyConnection(currentState);
   if (kind !== lastConnKind) {
@@ -253,9 +245,8 @@ function renderState(): void {
   }
 
   setDot(connDot, kind === "reconnecting" ? "connecting" : kind === "connected" ? "connected" : currentState.status);
-  if (chatDot) setDot(chatDot, currentState.status);
 
-  renderStatusSummary(kind);
+  connStatus.textContent = kind === "connected" ? formatConnectedSummary(currentState) : kind === "reconnecting" ? "The Kheira add-on is reconnecting" : "Not connected, pair this add-on with a node";
   syncDrawer();
 
   const machine = currentState.nodeId || currentState.nodeOrigin || "node";
@@ -295,6 +286,7 @@ function renderState(): void {
   renderMission();
 
   const connected = kind === "connected";
+  void talk.sync(connected ? currentState.nodeOrigin : "");
   if (connected && currentState.nodeOrigin && historyLoadedFor !== currentState.sessionToken) {
     historyLoadedFor = currentState.sessionToken;
     partialUnsupported = false;
@@ -339,6 +331,8 @@ function renderTabs(kind: ConnectionViewKind = classifyConnection(currentState))
   attachBtn.textContent = activeAttached ? "Detach this tab" : "Attach this tab";
   attachBtn.disabled = !activeTab;
 }
+
+const talk = createPanelTalk({ doc: document, win: globalThis, extension: chrome, createTalk, submit: (text) => void ask(text, true) });
 
 const learnView = createLearnView({
   doc: document,
@@ -425,6 +419,7 @@ function stepCard(item: ChatItem, steps: NonNullable<ChatItem["steps"]>): HTMLDi
 function updateStatusLine(): void {
   syncSendStop();
   const working = waiting || remoteWorking;
+  talk.setBusy(working);
   const now = Date.now();
   workStartedAt = working ? workStartedAt ?? now : null;
   const approvals = withApprovalDeadlines(chatMessages).filter((m) => approvalIsOpen(m.approval, now)).length;
@@ -661,6 +656,7 @@ async function loadChatHistory(): Promise<void> {
 
 let chatGeneration = 0;
 async function startNewChat(): Promise<void> {
+  talk.stop();
   chatGeneration += 1; // D101 review: a reply still on its way from before New chat is dropped
   openQuestions.reset();
   if (currentState.nodeOrigin) {
@@ -882,18 +878,19 @@ attachBtn.addEventListener("click", async () => {
 chatForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = chatInput.value.trim();
-  if (!text) return;
+  if (text) await ask(text, false);
+});
+
+/** One question to the agent, typed or spoken in Talk. Speech is never a command and leaves a typed draft alone. */
+async function ask(text: string, spoken: boolean): Promise<void> {
   if (!currentState.nodeOrigin || !currentState.sessionToken) {
     chatError.textContent = "Connect to a node first.";
     return;
   }
-  const cmd = parseChatCommand(text);
-  if (cmd) {
-    void runChatCommandInPanel(cmd);
-    return;
-  }
+  const cmd = spoken ? null : parseChatCommand(text);
+  if (cmd) return runChatCommandInPanel(cmd);
   chatError.textContent = "";
-  chatInput.value = "";
+  if (!spoken) chatInput.value = "";
   // Send stays on while an answer runs; this question is sent at once and drawn "waiting" when an
   // earlier one is still being answered (the node queues it and answers in order)
   const question = openQuestions.ask(chatMessages, text);
@@ -929,7 +926,9 @@ chatForm.addEventListener("submit", async (e) => {
       text: reply.say,
       at: new Date().toISOString(),
     });
+    talk.reply(reply.say, spoken);
   } catch (err) {
+    if (gen === chatGeneration) talk.reply("", spoken);
     // a 409 (too many waiting) marks the question's own line "not sent"; anything else is the error line, as before
     const e = err as Error & { code?: string };
     if (gen !== chatGeneration || !openQuestions.fail(question, e.code, e.message)) chatError.textContent = e.message;
@@ -940,10 +939,9 @@ chatForm.addEventListener("submit", async (e) => {
       liveSteps = [];
       partial = { text: "", seq: 0 };
     }
-    chatSend.disabled = false;
     renderChat();
   }
-});
+}
 
 chatInput.addEventListener("keydown", (e) => {
   if (slashShown.length > 0 && !e.isComposing) {

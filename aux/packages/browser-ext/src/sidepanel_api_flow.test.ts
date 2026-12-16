@@ -409,6 +409,8 @@ function makeStubEl(): any {
     scrollTop: 0,
     scrollHeight: 0,
     clientHeight: 0,
+    dataset: {},
+    setAttribute: () => {},
     addEventListener: () => {},
     closest: () => makeStubEl(),
     append: () => {},

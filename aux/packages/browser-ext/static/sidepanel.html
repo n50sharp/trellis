@@ -102,9 +102,18 @@
             ></textarea>
             <div class="assist-form-actions">
               <button id="verbose-btn" class="sp-btn sp-btn-sm" type="button" aria-pressed="true" title="Show or hide what the agent is doing, step by step">Steps: on</button>
-              <span class="assist-form-hint">Enter to send · / for commands</span>
+              <span id="chat-hint" class="assist-form-hint">Enter to send · / for commands</span>
+              <span id="talk-state" class="sp-talk-state" aria-live="polite" hidden></span>
+              <button id="talk-mute" class="sp-talk-btn sp-talk-mute" type="button" aria-pressed="false" aria-label="Mute mic" title="Mute mic" hidden>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9v3a3 3 0 005.1 2.1M15 9.3V5a3 3 0 00-5.9-.7M19 11a7 7 0 01-.7 3M5 11a7 7 0 0012 5M12 18v4M3 3l18 18"/></svg>
+              </button>
+              <button id="talk-btn" class="sp-talk-btn" type="button" aria-pressed="false" aria-label="Talk" title="Talk" hidden>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v4"/></svg>
+                <span>Talk</span>
+              </button>
               <button id="chat-send" class="assist-send" type="submit">Send</button>
             </div>
+            <p id="talk-note" class="sp-talk-note" role="status" hidden></p>
           </div>
         </form>
       </section>

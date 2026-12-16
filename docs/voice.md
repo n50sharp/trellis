@@ -77,6 +77,38 @@ Typed chat continues to work as usual.
 - Voice detection runs in your browser, and speech-to-text runs locally on that machine.
 - Only the recognized text is sent to chat and saved in chat history, the same as text you type.
 
+## Talk in the add-on side panel
+
+The Kheira browser add-on has the same Talk, in its side panel.
+
+1. Open the side panel and connect it to a machine.
+2. Click **Talk**, next to **Send** under the message box.
+3. When it says **Listening**, speak normally. What you say is sent to chat, and the answer is read aloud. Answers to typed messages stay silent.
+
+The words under the message box are the same as in Agent Chat: **Starting voice...**, **Listening**, **Hearing you**, **Thinking**, **Speaking**, **Muted**, and errors in red. While Talk is on, the microphone button next to **Talk** mutes and unmutes.
+
+Talk stops when you click **Talk** again, open **Learn**, start a **New chat**, close or hide the side panel, or the add-on loses its connection.
+
+### Allowing the microphone
+
+The browser allows the microphone for the add-on once. Some browsers do not show that question inside a side panel, so the first time you click **Talk** a tab opens:
+
+1. The side panel says `Allow the microphone in the tab that just opened.`
+2. In that tab, click **Allow microphone** and allow it when the browser asks. The microphone is switched off again at once.
+3. Go back to the side panel. Talk starts by itself.
+
+If nothing is allowed within a minute, the side panel says `The microphone is not allowed for the Kheira add-on. Click Talk to try again.` If you blocked it earlier, the browser will not ask again: click **Open microphone settings** in that tab and allow it there.
+
+### When there is no Talk button
+
+Talk only shows when it can work. It is hidden when:
+
+- the add-on is not connected to a machine
+- this add-on build has no voice files
+- the voice pack is not installed on the connected machine
+
+The speech detection files come inside the add-on. Speech-to-text still runs on the connected machine: your audio goes to that machine and nowhere else.
+
 ## How the orchestrator installs the voice pack
 
 The orchestrator builds a single archive of the pinned voice files (verified by file size and SHA-256) and unpacks it onto each machine:
