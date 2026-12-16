@@ -201,15 +201,28 @@ export function createPageActions(deps) {
     return ok();
   }
   const low = (v) => String(v ?? "").trim().toLowerCase();
-  /** The option of a machine select for a typed name: its id, or its shown name ("This main machine (<host>)", "<host> (offline)"). */
-  function optionFor(sel, name) {
+  const shownName = (o) => String(o?.textContent ?? "").replace(/\s*\(offline\)$/, "").replace(/^This main machine \((.*)\)$/, "$1") || o?.value;
+  /** Matches a typed machine name against display name, internal name, and id (case-insensitive): exact, else one unique match, else ambiguous/none. */
+  function matchOption(sel, name) {
     const want = low(name);
     const opts = [...(sel?.options ?? sel?.children ?? [])].filter((o) => o.value);
-    return opts.find((o) => low(o.value) === want)
-      ?? opts.find((o) => { const t = low(o.textContent).replace(/\s*\(offline\)$/, ""); return t === want || t === `this main machine (${want})`; })
-      ?? null;
+    if (!want) return { opt: null, ambiguous: false };
+    const keys = (o) => {
+      const id = low(o.value);
+      const shown = low(o.textContent).replace(/\s*\(offline\)$/, "");
+      const disp = low(shownName(o));
+      const host = id.replace(/^trellis-(?:m|overlord)-/, "");
+      return [id, shown, disp, host];
+    };
+    const exact = opts.find((o) => keys(o).some((k) => k === want));
+    if (exact) return { opt: exact, ambiguous: false };
+    const hits = opts.filter((o) => keys(o).some((k) => k.includes(want)));
+    if (hits.length === 1) return { opt: hits[0], ambiguous: false };
+    return { opt: null, ambiguous: hits.length > 1 };
   }
-  const shownName = (o) => String(o?.textContent ?? "").replace(/\s*\(offline\)$/, "").replace(/^This main machine \((.*)\)$/, "$1") || o?.value;
+  function optionFor(sel, name) {
+    return matchOption(sel, name).opt;
+  }
   /** A page part (the floating shell) may take the action: it calls preventDefault and may set detail.said. */
   function offered(page_action, args) {
     if (typeof doc?.dispatchEvent !== "function" || typeof CustomEvent !== "function") return null;
@@ -261,16 +274,18 @@ export function createPageActions(deps) {
       if (toggle.getAttribute?.("aria-expanded") !== "true") toggle.click();
       // the form lists the machines after its own fetch
       await until(() => [...(sel.options ?? sel.children ?? [])].some((o) => o.value));
+      setValue(url, app, "input");
       let opt = null;
       if (machine) {
-        opt = optionFor(sel, machine);
-        if (!opt) return failed(`I know no machine called "${machine}" here. Nothing was opened.`);
+        const res = matchOption(sel, machine);
+        if (res.ambiguous) return failed(`Which machine did you mean by "${machine}"? Pick one in the Open app form.`);
+        opt = res.opt;
+        if (!opt) return failed(`I know no machine called "${machine}" here. The Open app form is open with ${app} filled in.`);
         if (opt.disabled) return failed(`${shownName(opt)} is offline. Nothing was opened.`);
         if (sel.value !== opt.value) setValue(sel, opt.value, "change");
       } else if (!sel.value) {
         return failed(`Which machine should open ${app}? Say it again with the machine's name after "on". The Open app form is open.`);
       }
-      setValue(url, app, "input");
       const name = opt ? shownName(opt) : shownName([...(sel.options ?? sel.children ?? [])].find((o) => o.value === sel.value));
       // the allow box (a host not yet allowed in this mission) is the owner's own tick: never ticked for them
       await until(() => !go.disabled);

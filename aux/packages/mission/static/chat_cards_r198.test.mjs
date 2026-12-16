@@ -294,6 +294,50 @@ test("R198-A2 O37: the main machine by its name; an unknown or offline machine n
   assert.equal(close.clicks, 1);
 });
 
+test("V13M: real option texts (effibit01, This main machine (NGOM-RYZEN5800X)), ambiguous match asks, not-found prefills Open app", async () => {
+  const realOpts = () => [
+    { value: "trellis-overlord-ryzen", textContent: "This main machine (NGOM-RYZEN5800X)" },
+    { value: "trellis-m-effibit01", textContent: "effibit01" },
+  ];
+  const make = (opts = realOpts()) => {
+    const toggle = ctl({ attrs: { "aria-expanded": "false" } });
+    const sel = ctl({ options: opts });
+    const url = ctl();
+    const go = ctl();
+    return { toggle, sel, url, go, map: { ".open-app-btn": toggle, ".open-app-machine": sel, ".open-app-url": url, ".open-app-open": go } };
+  };
+
+  // 1. effibit01 selects trellis-m-effibit01
+  const p1 = make();
+  const r1 = await actions(p1.map).run("open_app", { app: "https://example.com", machine: "effibit01" });
+  assert.equal(r1.state, "done");
+  assert.equal(p1.sel.value, "trellis-m-effibit01");
+  assert.equal(p1.url.value, "https://example.com");
+
+  // 2. ryzen selects This main machine (NGOM-RYZEN5800X)
+  const p2 = make();
+  const r2 = await actions(p2.map).run("open_app", { app: "https://example.com", machine: "ryzen" });
+  assert.equal(r2.state, "done");
+  assert.equal(p2.sel.value, "trellis-overlord-ryzen");
+
+  // 3. ambiguous 'effibit' with two matches asks and prefills url
+  const p3 = make([
+    { value: "trellis-m-effibit01", textContent: "effibit01" },
+    { value: "trellis-m-effibit02", textContent: "effibit02" },
+  ]);
+  const r3 = await actions(p3.map).run("open_app", { app: "https://example.com", machine: "effibit" });
+  assert.equal(r3.state, "failed");
+  assert.match(r3.said, /Which machine/);
+  assert.equal(p3.url.value, "https://example.com");
+
+  // 4. not found ('effibit01 machine') opens Open app panel prefilled with address
+  const p4 = make();
+  const r4 = await actions(p4.map).run("open_app", { app: "http://127.0.0.1:3000", machine: "effibit01 machine" });
+  assert.equal(r4.state, "failed");
+  assert.equal(p4.toggle.clicks, 1);
+  assert.equal(p4.url.value, "http://127.0.0.1:3000");
+});
+
 test("R198-A2 O36: watch me names the skill and presses Start; stop learning presses Stop only while it records", async () => {
   const panel = ctl({ hidden: true });
   const map = { ".learn-toggle": ctl(), ".learn-panel": panel, ".learn-name": ctl(), ".learn-start-btn": ctl(), ".learn-start": ctl() };

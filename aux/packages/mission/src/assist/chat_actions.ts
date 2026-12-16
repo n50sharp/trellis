@@ -223,9 +223,11 @@ export function pageActionOf(text: unknown, openApps?: readonly string[]): PageA
       }
     }
   }
-  if ((m = new RegExp(`^open\\s+(.+?)\\s+on\\s+(?:the\\s+)?(?:machine\\s+)?${MACHINE}$`, "i").exec(t))) {
-    const app = appOf(m[1]!);
-    if (app) return r("open_app", { app, machine: m[2]! }, `Opening ${app} on ${m[2]}.`);
+  if ((m = new RegExp(`^open\\s+(.+?)\\s+on\\s+(?:the\\s+)?(?:machine\\s+)?(.+)$`, "i").exec(t))) {
+    const raw = m[1]!.trim();
+    const app = BARE_HOST.test(raw) ? `https://${raw}` : appOf(raw);
+    const machine = m[2]!.trim();
+    if (app) return r("open_app", { app, machine }, `Opening ${app} on ${machine}.`);
   }
   if ((m = /^open\s+(.+)$/i.exec(t))) {
     const raw = m[1]!.trim();

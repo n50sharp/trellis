@@ -265,6 +265,8 @@ const cases: Array<[row: string, said: string, action: string, args: Record<stri
   ["K7", "open example.com in the canvas on effibit01", "open_app", { app: "https://example.com in the canvas", machine: "effibit01" }],
   ["K7", "open example.com on effibit01 in the canvas", "open_app", { app: "https://example.com in the canvas", machine: "effibit01" }],
   ["K7", "open http://host:3000 on effibit01 in Kheira", "open_app", { app: "http://host:3000 in the canvas", machine: "effibit01" }],
+  ["V13M", "open example.com on effibit01", "open_app", { app: "https://example.com", machine: "effibit01" }],
+  ["V13M", "open http://127.0.0.1:3000 on effibit01 machine", "open_app", { app: "http://127.0.0.1:3000", machine: "effibit01 machine" }],
   ["O37", "close the app", "close_app", {}],
   ["K6", "close it", "close_app", {}],
   ["K6", "close this", "close_app", {}],
