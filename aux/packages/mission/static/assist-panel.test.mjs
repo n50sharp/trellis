@@ -1366,9 +1366,9 @@ test("R57: the CSS keeps ember tokens, the small Send button scale and the new p
   assert.match(css, /\.assist-send:not\(:disabled\)\s*\{[^}]*var\(--grad-btn\)/);
 });
 
-test("R61: Agent Chat CSS sets Arial on .assist-panel, font-family inherit on form controls, and keeps monospace for code", () => {
+test("R61: Agent Chat CSS sets Space Grotesk on .assist-panel, font-family inherit on form controls, and keeps monospace for code", () => {
   const css = readFileSync(new URL("./assist-panel.css", import.meta.url), "utf8");
-  assert.match(css, /\.assist-panel\s*\{[^}]*font-family:\s*Arial,\s*"Helvetica Neue",\s*Helvetica,\s*sans-serif/);
+  assert.match(css, /\.assist-panel\s*\{[^}]*font-family:\s*"Space Grotesk",\s*"Segoe UI",\s*system-ui,\s*sans-serif/);
   const controlsMatch = css.match(/\.assist-panel\s+input[\s\S]*?\{[^}]*font-family:\s*inherit[^}]*\}/);
   assert.ok(controlsMatch, "expected .assist-panel form controls rule with font-family: inherit");
   for (const tag of ["input", "textarea", "select", "button", "option", "optgroup"]) {
@@ -2789,6 +2789,16 @@ test("CHAT_COMMANDS lists new, stop, steer, btw, verbose each with a plain line"
   }
 });
 
+test("the composer has a column for the Steps chip and hides hidden controls", () => {
+  const css = readFileSync(new URL("./assist-panel.css", import.meta.url), "utf8");
+  const form = /(?:^|\n)\.assist-form\s*\{([^}]*)\}/.exec(css);
+  assert.ok(form, ".assist-form rule");
+  assert.match(form[1], /grid-template-columns:\s*auto minmax\(0, 1fr\) auto\s*;/);
+  const hidden = /\.assist-panel \.assist-form > \[hidden\]\s*\{([^}]*)\}/.exec(css);
+  assert.ok(hidden, "a rule for hidden children of the composer");
+  assert.match(hidden[1], /display:\s*none/);
+});
+
 for (const m of MOUNTS) {
   test(`${m.label}: typing "/" shows the five commands, "/s" shows stop and steer`, async () => {
     const t = await mount(m);
@@ -2913,6 +2923,78 @@ for (const m of MOUNTS) {
       assert.equal(t.a.commands.length, 0);
       assert.equal(t.a.posts.length, 0);
     } finally {
+      t.panel.close();
+    }
+  });
+
+  test(`${m.label}: the Steps chip turns steps off and on, and follows /verbose off`, async () => {
+    const t = await mount({ ...m, opts: { ...m.opts, storage: makeMemoryStorage() } });
+    try {
+      const form = t.host.querySelector(".assist-form");
+      const chip = form.querySelector(".assist-steps-chip");
+      assert.ok(chip, "Steps chip is in the form");
+      assert.equal(chip.tagName, "BUTTON");
+      assert.equal(chip.getAttribute("type"), "button");
+      const all = form.all();
+      assert.ok(all.indexOf(chip) < all.indexOf(form.querySelector(".assist-send")), "chip is before Send");
+      const is = (on) => {
+        assert.equal(chip.textContent, `Steps: ${on ? "on" : "off"}`);
+        assert.equal(chip.getAttribute("aria-pressed"), String(on));
+      };
+      is(true);
+      chip.click();
+      is(false);
+      chip.click();
+      is(true);
+      assert.equal(t.a.posts.length, 0, "the chip posts nothing to /assist");
+      assert.equal(t.a.commands.length, 0);
+      await t.submit("/verbose off");
+      await waitFor(() => chip.textContent === "Steps: off");
+      is(false);
+    } finally {
+      t.panel.close();
+    }
+  });
+
+  test(`${m.label}: Stop replaces Send while a turn runs and the box is empty`, async () => {
+    const t = await mount({ ...m, opts: { ...m.opts, storage: makeMemoryStorage() } });
+    try {
+      const form = t.host.querySelector(".assist-form");
+      const send = form.querySelector(".assist-send");
+      const stop = form.querySelector(".assist-stop-btn");
+      assert.ok(stop, "Stop button is in the form");
+      assert.equal(stop.tagName, "BUTTON");
+      assert.equal(stop.getAttribute("type"), "button");
+      assert.equal(stop.textContent, "Stop");
+      assert.equal(send.textContent, "Send", "the first .assist-send is still Send");
+      const all = form.all();
+      assert.ok(all.indexOf(stop) > all.indexOf(send), "Stop is after Send");
+      const shows = (stopShown, why) => {
+        assert.equal(stop.hidden, !stopShown, why);
+        assert.equal(send.hidden, stopShown, why);
+      };
+      assert.equal(stop.hidden, true, "idle");
+      assert.ok(!send.hidden, "idle");
+
+      await t.submit("long task");
+      await waitFor(() => t.a.turnPending);
+      shows(true, "pending, box empty");
+      t.type("one more thing");
+      shows(false, "pending, text in the box");
+      t.type("");
+      shows(true, "pending, box cleared");
+
+      stop.click();
+      await waitFor(() => t.a.commands.length >= 1);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(t.a.commands.map((c) => c.command), ["stop"]);
+      assert.equal(t.a.posts.length, 1);
+
+      t.a.releaseTurn();
+      await waitFor(() => /long task done/.test(t.host.textContent));
+      await waitFor(() => stop.hidden === true && send.hidden === false);
+    } finally {
+      t.a.releaseTurn();
       t.panel.close();
     }
   });

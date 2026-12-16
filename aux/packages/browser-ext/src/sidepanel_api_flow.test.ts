@@ -412,6 +412,7 @@ function makeStubEl(): any {
     addEventListener: () => {},
     closest: () => makeStubEl(),
     append: () => {},
+    after: () => {},
     querySelector: () => makeStubEl(),
     requestSubmit: () => {},
   };

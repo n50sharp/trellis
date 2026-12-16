@@ -41,6 +41,7 @@ import {
 import { createSidepanelReviews } from "./sidepanel_review.ts";
 import { formatAssistStatus } from "../../mission/static/assist-status.mjs";
 import { drawReply } from "../../mission/static/chat-cards.mjs";
+import { mountTextSize } from "./sidepanel_text_size.ts";
 
 declare const chrome: {
   runtime: {
@@ -132,6 +133,21 @@ const chatInput = $<HTMLTextAreaElement>("chat-input");
 const chatSend = $<HTMLButtonElement>("chat-send");
 const chatSlash = document.getElementById("chat-slash") as HTMLUListElement | null;
 const extStorage = typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
+mountTextSize(document, spMenu, extStorage);
+// Stop takes Send's place while the agent works and the box is empty; typing brings Send back (a next message can queue)
+const chatStop = document.createElement("button");
+chatStop.id = "chat-stop";
+chatStop.className = "assist-send assist-stop-btn";
+chatStop.type = "button";
+chatStop.textContent = "Stop";
+chatStop.hidden = true;
+chatStop.addEventListener("click", () => void runChatCommandInPanel({ name: "stop", arg: "" }));
+chatSend.after(chatStop);
+function syncSendStop(): void {
+  chatStop.hidden = !((waiting || remoteWorking) && !chatInput.value.trim());
+  chatSend.hidden = !chatStop.hidden;
+}
+chatInput.addEventListener("input", syncSendStop);
 const verboseBtn = document.getElementById("verbose-btn") as HTMLButtonElement | null;
 
 let currentState: BgState = {
@@ -407,6 +423,7 @@ function stepCard(item: ChatItem, steps: NonNullable<ChatItem["steps"]>): HTMLDi
 
 /** K22: the one live line under the chat (what the agent waits on, for how long), in the words of the Kheira pages' panel. */
 function updateStatusLine(): void {
+  syncSendStop();
   const working = waiting || remoteWorking;
   const now = Date.now();
   workStartedAt = working ? workStartedAt ?? now : null;

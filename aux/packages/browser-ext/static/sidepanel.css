@@ -1,4 +1,42 @@
-/* Side panel layout: 42 px header with Chat | Learn switch, 28 px status row + drawer, Chat view, Learn view. */
+/* Side panel layout: 42 px header with Chat | Learn switch, 28 px status row + drawer, Chat view, Learn view.
+   Look: docs/v1.3.0/k52-addon-scope.md section 3 and docs/v1.3.0/mockups/03b, 03d (owner decisions of 16 Dec). */
+
+/* Open fonts (SIL OFL, see THIRD_PARTY_NOTICES.md). Space Grotesk is one variable file for 400 to 600. */
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("fonts/SpaceGrotesk-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/JetBrainsMono-latin.woff2") format("woff2");
+}
+
+/* Loaded after ember.css: the panel's fonts replace the theme's. --kh-text is the text size setting of the menu. */
+:root {
+  --font-sans: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-ui: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", Consolas, monospace;
+  --kh-text: 13px;
+}
+
+:root[data-text-size="12"] {
+  --kh-text: 12px;
+}
+
+:root[data-text-size="14"] {
+  --kh-text: 14px;
+}
+
+body {
+  font-size: var(--kh-text);
+}
 
 .sp-root {
   display: flex;
@@ -157,6 +195,37 @@
 .sp-menu-item:hover {
   background: rgba(255, 226, 196, 0.09);
   color: var(--text-hi);
+}
+
+.sp-text-size {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.sp-text-size span {
+  margin-right: auto;
+}
+
+.sp-text-size-btn {
+  min-width: 32px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: none;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.sp-text-size-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: rgba(246, 188, 98, 0.46);
+  color: var(--accent);
 }
 
 .sp-menu-item small {
@@ -487,7 +556,15 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px;
+}
+
+/* The messages sit on the panel itself: no glass card around the chat. */
+.assist-panel.card {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .assist-panel {
@@ -495,9 +572,8 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-radius: var(--rad);
   overflow: hidden;
-  font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+  font-family: var(--font-sans);
 }
 
 .assist-log {
@@ -505,35 +581,79 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 12px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .assist-msg {
-  max-width: 90%;
-  padding: 8px 11px;
-  border-radius: 12px;
-  font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: var(--kh-text);
+  line-height: 1.46;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 .assist-msg-owner {
   align-self: flex-end;
+  max-width: 85%;
+  padding: 10px 14px;
+  border-radius: 18px 18px 4px 18px;
   background: linear-gradient(135deg, var(--accent), var(--accent-deep));
   color: var(--accent-ink);
   font-weight: 500;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
 }
 
 .assist-msg-agent {
-  align-self: flex-start;
+  align-self: stretch;
+  padding: 12px 16px;
+  border-radius: 18px 18px 18px 4px;
   background: var(--surface-2);
   border: 1px solid var(--line);
   color: var(--text);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+
+.assist-msg-agent::before {
+  content: "Kheira";
+  display: block;
+  margin-bottom: 7px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--accent);
+  opacity: 0.72;
+}
+
+/* Tables and code inside a reply (drawn by chat-render.mjs, whose own rules these refine). */
+.assist-msg .chat-md :is(code, pre) {
+  font-family: var(--font-mono);
+  border-radius: 6px;
+}
+
+.assist-msg .chat-md pre {
+  background: var(--inset);
+  border-color: var(--line);
+}
+
+.assist-msg .chat-md .md-table-wrap {
+  border: 0;
+}
+
+.assist-msg .chat-md table {
+  font-size: calc(var(--kh-text) - 1px);
+}
+
+.assist-msg .chat-md :is(th, td) {
+  border-bottom-color: var(--line);
+}
+
+.assist-msg .chat-md th {
+  background: rgba(255, 226, 196, 0.06);
+  font-weight: 600;
 }
 
 .assist-msg-text {
@@ -571,8 +691,6 @@
 
 /* K21: the Keep / Drop / Save card of a review */
 .assist-msg-review {
-  max-width: 100%;
-  width: 100%;
   border-color: rgba(246, 188, 98, 0.56);
 }
 
@@ -888,9 +1006,7 @@
   position: relative;
   display: flex;
   align-items: flex-end;
-  gap: 8px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--line-divider);
+  padding: 10px;
 }
 
 .assist-input-wrap {
@@ -898,13 +1014,41 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--inset);
+}
+
+.assist-input-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .assist-form-actions {
+  box-sizing: border-box;
+  height: 44px;
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 0 2px 0 10px;
+  border-top: 1px solid var(--line-divider);
+}
+
+/* the Steps on/off chip */
+.assist-form-actions #verbose-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--rad-pill);
+  font-size: 11px;
+  background: none;
+  color: var(--text-dim);
+  box-shadow: none;
+}
+
+.assist-form-actions #verbose-btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: rgba(246, 188, 98, 0.46);
+  color: var(--accent);
 }
 
 .assist-form-hint {
@@ -927,17 +1071,17 @@
   overflow-y: auto;
   padding: 8px 10px;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: var(--kh-text);
   color: var(--text);
-  background: var(--inset);
-  border: 1px solid var(--line-2);
-  border-radius: var(--rad-sm);
+  background: transparent;
+  border: 0;
+  border-radius: 12px 12px 0 0;
 }
 
-.assist-input:focus {
+.assist-input:focus,
+.assist-input:focus-visible {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: none;
 }
 
 .assist-send {
@@ -972,6 +1116,13 @@
 .assist-send:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.assist-stop-btn {
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.56);
+  color: var(--text-hi);
+  box-shadow: none;
 }
 
 .sp-mission {
@@ -1095,6 +1246,9 @@
   justify-items: start;
   min-width: 0;
 }
+.assist-msg .assist-step-card {
+  margin-bottom: 8px;
+}
 .assist-step-card .assist-steps {
   justify-self: stretch;
   min-width: 0;
@@ -1103,9 +1257,9 @@
   list-style: none;
   margin: 2px 0 4px 6px;
   padding: 0 0 0 10px;
-  border-left: 2px solid rgba(128, 128, 128, 0.35);
-  font-size: 12px;
-  opacity: 0.85;
+  border-left: 1px solid var(--line-2);
+  font-size: calc(var(--kh-text) - 1px);
+  color: var(--text-dim);
   max-width: 100%;
   flex: 0 0 auto;
 }
@@ -1116,7 +1270,7 @@
   white-space: nowrap;
 }
 .assist-step-failed {
-  color: #c0392b;
+  color: var(--block);
 }
 .assist-step-skill {
   font-weight: 600;
@@ -1126,8 +1280,7 @@
   border: 0;
   padding: 0;
   font: inherit;
-  font-size: 12px;
-  color: inherit;
-  opacity: 0.75;
+  font-size: calc(var(--kh-text) - 2px);
+  color: var(--text-dim);
   cursor: pointer;
 }

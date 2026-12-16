@@ -309,6 +309,15 @@ export function mountAssist(el, opts = {}) {
   sendBtn.setAttribute("title", "Send message (Enter)");
   sendBtn.type = "submit";
   sendBtn.disabled = true; // nothing to send yet
+  // While the agent works and the box is empty, Stop takes Send's place; with text in the box Send queues it
+  const stopBtn = node(doc, "button", "btn assist-send assist-stop-btn", "Stop");
+  stopBtn.type = "button";
+  stopBtn.hidden = true;
+  stopBtn.addEventListener("click", () => void runChatCmd({ name: "stop", arg: "" }));
+  const stepsChip = node(doc, "button", "btn assist-steps-chip");
+  stepsChip.type = "button";
+  stepsChip.setAttribute("title", "Show or hide what the agent is doing, step by step");
+  stepsChip.addEventListener("click", () => setVerbose(!isVerbose()));
   const talkBtn = node(doc, "button", "btn voice-btn assist-voice-talk");
   talkBtn.type = "button";
   talkBtn.append(micIcon(doc));
@@ -340,7 +349,7 @@ export function mountAssist(el, opts = {}) {
   slashList.hidden = true;
   const inputBox = node(doc, "div", "assist-input-box");
   inputBox.append(input, talkBtn);
-  form.append(mentionList, slashList, inputBox, sendBtn);
+  form.append(mentionList, slashList, inputBox, stepsChip, sendBtn, stopBtn);
 
   el.replaceChildren(header, talkRow, talkHint, pinBox, log, newMsgChip, statusLine, suggestionsRow, errorLine, resumeRow, voiceRow, form, mentionHint);
   el.dataset.assistMounted = "1";
@@ -384,8 +393,13 @@ export function mountAssist(el, opts = {}) {
     pollApprovals,
   });
 
-  // Send is off while the input is empty or a send is in flight
+  // Send is off while the input is empty or a send is in flight; the Steps chip and Stop follow the same redraws
   function updateSend() {
+    const on = isVerbose();
+    stepsChip.textContent = on ? "Steps: on" : "Steps: off";
+    stepsChip.setAttribute("aria-pressed", String(on));
+    stopBtn.hidden = !((waiting || remoteWorking) && !(input.value ?? "").trim());
+    sendBtn.hidden = !stopBtn.hidden;
     // A command is never held back by the running turn
     // Nor is a question while only answers run here (the server queues it), so the owner can ask a few in a row
     sendBtn.disabled = (sending && assistInflight === 0 && !parseChatCommand(input.value ?? "")) || (input.value ?? "").trim() === "";

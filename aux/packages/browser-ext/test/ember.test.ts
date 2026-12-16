@@ -35,7 +35,7 @@ test("browser-ext/static/ember.css has the exact same :root variable values as c
   }
 });
 
-test("R67: browser-ext ember.css and sidepanel.css use R67 glass, buttons, serif titles, and Arial for chat/UI", () => {
+test("R67: browser-ext ember.css and sidepanel.css use R67 glass, buttons, serif titles, and the sans font for chat/UI", () => {
   const extEmber = fs.readFileSync(extEmberPath, "utf8");
   const sidepanelCss = fs.readFileSync(path.resolve(here, "../static/sidepanel.css"), "utf8");
 
@@ -45,7 +45,7 @@ test("R67: browser-ext ember.css and sidepanel.css use R67 glass, buttons, serif
   assert.match(extEmber, /@media\s*\(prefers-reduced-transparency:\s*reduce\)/);
 
   assert.match(sidepanelCss, /var\(--font-serif\)/);
-  assert.match(sidepanelCss, /\.assist-panel\s*\{[^}]*font-family:\s*Arial/s);
+  assert.match(sidepanelCss, /\.assist-panel\s*\{[^}]*font-family:\s*var\(--font-sans\)/s);
   assert.match(sidepanelCss, /var\(--inset\)/);
   assert.match(sidepanelCss, /var\(--accent-ink\)/);
   assert.match(sidepanelCss, /:focus-visible/);

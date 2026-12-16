@@ -43,6 +43,7 @@ function stubEl(tag = "div"): any {
     setAttribute: () => {},
     addEventListener: (type: string, fn: (ev?: unknown) => unknown) => void (el.listeners[type] = fn),
     append: (...nodes: any[]) => void el.children.push(...nodes),
+    after: () => {},
     closest: () => null,
   };
   return el;

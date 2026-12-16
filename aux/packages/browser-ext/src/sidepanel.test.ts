@@ -657,3 +657,336 @@ test("v13n runtime DOM behavior: connection states, drawer toggle, Learn view sw
   );
 });
 
+
+// ---- v1.3.0 look: 13 px text, chat bubbles, composer strip, open fonts, text size, Stop while working ----
+
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+
+// sidepanel.ts puts the Stop button right after Send with Element.after(); give the harness that method.
+(FakeElement.prototype as unknown as { after: (...nodes: FakeElement[]) => void }).after = function (this: FakeElement, ...nodes: FakeElement[]) {
+  const parent = this.parentNode;
+  if (!parent) return;
+  for (const n of nodes) n.parentNode = parent;
+  parent.children.splice(parent.children.indexOf(this) + 1, 0, ...nodes);
+};
+
+const repoRoot = resolve(import.meta.dirname, "../../../..");
+const pkgDir = resolve(import.meta.dirname, "..");
+const missionStaticDir = resolve(pkgDir, "../mission/static");
+const FONT_HASHES: Record<string, string> = {
+  "SpaceGrotesk-latin.woff2": "0640890476fc1198ab4de571fb658de443c4d85b66466ec09534a8737ab1ce9d",
+  "JetBrainsMono-latin.woff2": "14425ba9c695763c1547f48a206b7aa60350a33ae23de09f0407877f3fcd89eb",
+};
+const sha256 = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+
+/** Bodies of every rule whose selector list matches `sel`, joined. */
+function ruleBodies(css: string, sel: RegExp): string {
+  const out: string[] = [];
+  for (const m of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (m[1]!.split(",").some((s) => sel.test(s.trim()))) out.push(m[2]!);
+  }
+  return out.join("\n");
+}
+const exactClass = (cls: string): RegExp => new RegExp(`(^|[\\s>])\\.${cls}$`);
+
+function assertLookShape(css: string, name: string): void {
+  const msg = ruleBodies(css, exactClass("assist-msg"));
+  assert.match(msg, /font-size:\s*var\(--kh-text\)/, `${name} .assist-msg font-size`);
+  assert.match(msg, /line-height:\s*1\.46\b/, `${name} .assist-msg line-height`);
+  assert.match(ruleBodies(css, exactClass("assist-log")), /(^|[\s;])gap:\s*10px/, `${name} .assist-log gap`);
+  const owner = ruleBodies(css, exactClass("assist-msg-owner"));
+  assert.match(owner, /max-width:\s*85%/, `${name} owner max-width`);
+  assert.match(owner, /border-radius:\s*18px 18px 4px 18px/, `${name} owner radius`);
+  assert.match(ruleBodies(css, exactClass("assist-msg-agent")), /border-radius:\s*18px 18px 18px 4px/, `${name} agent radius`);
+  const label = ruleBodies(css, /\.assist-msg-agent[^,]*::?before$/);
+  assert.match(label, /content:\s*"Kheira"/, `${name} agent ::before content`);
+  assert.match(label, /font-size:\s*10px/, `${name} agent ::before font-size`);
+  assert.match(label, /text-transform:\s*uppercase/, `${name} agent ::before uppercase`);
+}
+
+test("v1.3.0 look: sidepanel.css has 13 px text size variable with 12 and 14 overrides", () => {
+  const css = readFileSync(resolve(staticDir, "sidepanel.css"), "utf8");
+  assert.match(ruleBodies(css, /^:root$/), /--kh-text:\s*13px/);
+  assert.match(ruleBodies(css, /^:root\[data-text-size="12"\]$/), /--kh-text:\s*12px/);
+  assert.match(ruleBodies(css, /^:root\[data-text-size="14"\]$/), /--kh-text:\s*14px/);
+});
+
+test("v1.3.0 look: sidepanel.css message, bubble and label shapes", () => {
+  const css = readFileSync(resolve(staticDir, "sidepanel.css"), "utf8");
+  assertLookShape(css, "sidepanel.css");
+  assert.match(ruleBodies(css, exactClass("assist-msg-agent")), /align-self:\s*stretch/);
+});
+
+test("v1.3.0 look: sidepanel.css composer strip is 44 px with a top border", () => {
+  const css = readFileSync(resolve(staticDir, "sidepanel.css"), "utf8");
+  const b = ruleBodies(css, exactClass("assist-form-actions"));
+  assert.match(b, /(^|[\s;])height:\s*44px/);
+  assert.match(b, /border-top:/);
+});
+
+test("v1.3.0 look: assist-panel.css has the same message, bubble and label shapes", () => {
+  const css = readFileSync(resolve(missionStaticDir, "assist-panel.css"), "utf8");
+  assert.match(css, /--kh-text:\s*13px/);
+  assertLookShape(css, "assist-panel.css");
+});
+
+test("v1.3.0 fonts: the add-on ships exactly the two open fonts with the pinned hashes", () => {
+  const dir = resolve(staticDir, "fonts");
+  assert.ok(fs.existsSync(dir), "static/fonts/ is missing");
+  assert.deepEqual(fs.readdirSync(dir).sort(), Object.keys(FONT_HASHES).sort());
+  for (const [f, h] of Object.entries(FONT_HASHES)) assert.equal(sha256(fs.readFileSync(resolve(dir, f))), h, f);
+});
+
+test("v1.3.0 fonts: sidepanel.css @font-face loads the two fonts locally, never over http(s)", () => {
+  const css = readFileSync(resolve(staticDir, "sidepanel.css"), "utf8");
+  const faces = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
+  for (const f of Object.keys(FONT_HASHES)) assert.ok(faces.some((b) => b.includes(`url("fonts/${f}")`)), `@font-face for ${f}`);
+  for (const b of faces) assert.doesNotMatch(b, /https?:\/\//);
+});
+
+test("v1.3.0 fonts: assist-panel.css embeds the two fonts as data: URLs with the pinned hashes", () => {
+  const css = readFileSync(resolve(missionStaticDir, "assist-panel.css"), "utf8");
+  const faces = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
+  assert.equal(faces.length, 2);
+  const got = faces.map((b) => {
+    const m = b.match(/url\(\s*["']?data:font\/woff2;base64,([A-Za-z0-9+/=]+)/);
+    assert.ok(m, "src must be url(data:font/woff2;base64,...)");
+    return sha256(Buffer.from(m[1]!, "base64"));
+  });
+  assert.deepEqual(got.sort(), Object.values(FONT_HASHES).sort());
+});
+
+test("v1.3.0 fonts: THIRD_PARTY_NOTICES.md records both hashes and the OFL", () => {
+  const txt = readFileSync(resolve(repoRoot, "THIRD_PARTY_NOTICES.md"), "utf8");
+  for (const h of Object.values(FONT_HASHES)) assert.ok(txt.includes(h), h);
+  assert.ok(txt.includes("SIL OPEN FONT LICENSE"));
+});
+
+test("v1.3.0 fonts: no Rules / Sigurd / Collapse font file anywhere in the tree", () => {
+  let files: string[] = [];
+  try {
+    files = execFileSync("git", ["ls-files", "-z"], { cwd: repoRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean);
+  } catch {
+    const walk = (d: string): void => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (e.isDirectory()) {
+          if (!["node_modules", "dist", ".git"].includes(e.name)) walk(resolve(d, e.name));
+        } else files.push(resolve(d, e.name));
+      }
+    };
+    walk(resolve(repoRoot, "aux"));
+  }
+  assert.ok(files.length > 0);
+  const bad = files.filter((f) => /^(Rules|Sigurd|Collapse)[-._ ].*\.(woff2?|ttf|otf)$/i.test(f.split(/[\\/]/).pop()!));
+  assert.deepEqual(bad, []);
+});
+
+test("v1.3.0 fonts: the zip build copies both fonts into the unpacked add-on and the zip", () => {
+  const tmp = fs.mkdtempSync(resolve(os.tmpdir(), "ext-v130-"));
+  try {
+    const pkg = resolve(tmp, "browser-ext");
+    for (const d of ["scripts", "src", "static"]) fs.cpSync(resolve(pkgDir, d), resolve(pkg, d), { recursive: true });
+    fs.copyFileSync(resolve(pkgDir, "package.json"), resolve(pkg, "package.json"));
+    fs.mkdirSync(resolve(tmp, "mission/static"), { recursive: true });
+    for (const f of ["chat-cards.mjs", "page-kit.mjs", "assist-status.mjs", "chat-render.mjs", "chat-render-purify.mjs"]) fs.copyFileSync(resolve(missionStaticDir, f), resolve(tmp, "mission/static", f));
+    execFileSync(process.execPath, [resolve(pkg, "scripts/build.mjs")], { cwd: pkg, stdio: "pipe" });
+    const zip = fs.readFileSync(resolve(pkg, "dist/trellis-browser-ext.zip"));
+    for (const f of Object.keys(FONT_HASHES)) {
+      assert.ok(fs.existsSync(resolve(pkg, "dist/trellis-browser-ext/fonts", f)), `${f} missing from the unpacked add-on`);
+      assert.ok(zip.includes(Buffer.from(`fonts/${f}`)), `${f} missing from the zip`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+interface SizeFake {
+  tagName: string;
+  className: string;
+  textContent: string;
+  type: string;
+  children: SizeFake[];
+  attrs: Record<string, string>;
+  handlers: Record<string, Array<(ev: unknown) => void>>;
+  append(...n: SizeFake[]): void;
+  appendChild(n: SizeFake): SizeFake;
+  setAttribute(k: string, v: string): void;
+  getAttribute(k: string): string | null;
+  addEventListener(t: string, fn: (ev: unknown) => void): void;
+}
+
+function sizeFake(tag: string): SizeFake {
+  const el: SizeFake = {
+    tagName: tag.toUpperCase(),
+    className: "",
+    textContent: "",
+    type: "",
+    children: [],
+    attrs: {},
+    handlers: {},
+    append(...n) {
+      el.children.push(...n);
+    },
+    appendChild(n) {
+      el.children.push(n);
+      return n;
+    },
+    setAttribute(k, v) {
+      el.attrs[k] = String(v);
+    },
+    getAttribute(k) {
+      return el.attrs[k] ?? null;
+    },
+    addEventListener(t, fn) {
+      (el.handlers[t] ??= []).push(fn);
+    },
+  };
+  return el;
+}
+
+async function mountSize(saved: string | null, withStorage = true) {
+  const spec = "./sidepanel_text_size.ts";
+  const { mountTextSize } = (await import(spec)) as { mountTextSize: (doc: unknown, menu: unknown, storage: unknown) => void };
+  const root = sizeFake("html");
+  const doc = { documentElement: root, createElement: (t: string) => sizeFake(t) };
+  const menu = sizeFake("div");
+  const store = new Map<string, string>();
+  if (saved !== null) store.set("trellis.sidepanel.textSize", saved);
+  const storage = withStorage
+    ? { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) }
+    : null;
+  mountTextSize(doc, menu, storage);
+  const all: SizeFake[] = [];
+  const walk = (n: SizeFake): void => {
+    for (const c of n.children) {
+      all.push(c);
+      walk(c);
+    }
+  };
+  walk(menu);
+  const buttons = all.filter((e) => e.tagName === "BUTTON");
+  const click = (label: string): void => {
+    const b = buttons.find((e) => e.textContent === label)!;
+    for (const fn of b.handlers.click ?? []) fn({ preventDefault() {}, stopPropagation() {} });
+  };
+  return { root, menu, store, buttons, click, size: () => root.getAttribute("data-text-size") };
+}
+
+test("v1.3.0 text size: menu row has 12 / 13 / 14 buttons and the default is 13", async () => {
+  const m = await mountSize(null);
+  assert.deepEqual(m.buttons.map((b) => b.textContent), ["12", "13", "14"]);
+  for (const b of m.buttons) assert.ok(b.className.split(/\s+/).includes("sp-text-size-btn"));
+  assert.equal(m.menu.children.length, 1, "one row appended to the menu");
+  assert.equal(m.size(), "13");
+});
+
+test("v1.3.0 text size: clicking 12, 14 and 13 saves, applies and marks the pressed button", async () => {
+  const m = await mountSize(null);
+  for (const n of ["12", "14", "13"]) {
+    m.click(n);
+    assert.equal(m.store.get("trellis.sidepanel.textSize"), n);
+    assert.equal(m.size(), n);
+    assert.deepEqual(m.buttons.map((b) => b.getAttribute("aria-pressed")), ["12", "13", "14"].map((x) => String(x === n)));
+  }
+});
+
+test("v1.3.0 text size: a saved 14 applies on mount", async () => {
+  const m = await mountSize("14");
+  assert.equal(m.size(), "14");
+});
+
+test("v1.3.0 text size: an invalid saved value falls back to 13", async () => {
+  const m = await mountSize("banana");
+  assert.equal(m.size(), "13");
+});
+
+test("v1.3.0 text size: null storage still mounts and clicks apply", async () => {
+  const m = await mountSize(null, false);
+  assert.equal(m.size(), "13");
+  m.click("12");
+  assert.equal(m.size(), "12");
+});
+
+test("v1.3.0 Stop button: shows while the agent works with an empty box, hides otherwise, and sends /stop", async () => {
+  const doc = new FakeDocument();
+  const chatForm = doc.createElement("form");
+  chatForm.id = "chat-form";
+  doc.body.append(chatForm);
+  const chatInput = doc.createElement("textarea");
+  chatInput.id = "chat-input";
+  const chatSend = doc.createElement("button");
+  chatSend.id = "chat-send";
+  chatForm.append(chatInput, chatSend);
+
+  const commands: Array<Record<string, unknown>> = [];
+  const stored = new Map<string, string>();
+  const define = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  define("document", doc);
+  define("localStorage", {
+    getItem: (k: string) => stored.get(k) ?? null,
+    setItem: (k: string, v: string) => void stored.set(k, v),
+    removeItem: (k: string) => void stored.delete(k),
+  });
+  define("setInterval", (() => ({ unref() {} })) as unknown as typeof setInterval);
+  define("fetch", async (input: string | URL, init?: { body?: unknown }) => {
+    const url = String(input);
+    if (url.includes("/mission/api/assist/command")) {
+      commands.push(JSON.parse(String(init?.body)));
+      return { ok: true, status: 200, json: async () => ({ msg_id: `m${commands.length}`, say: "Stopped." }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ messages: [], working: false, mission: null, session_id: "s1", skills: [] }) };
+  });
+  const state = { status: "connected", nodeOrigin: "http://127.0.0.1:4480", nodeId: "n1", sessionToken: "tok-1", expiresAt: "", attachedTabs: [] };
+  define("chrome", {
+    runtime: {
+      getManifest: () => ({ version: "1.3.0" }),
+      sendMessage: async () => ({ ok: true, state }),
+      onMessage: { addListener() {} },
+    },
+    tabs: { query: async () => [], onActivated: { addListener() {} } },
+    permissions: { contains: async () => true, request: async () => true },
+  });
+
+  const spec = "./sidepanel.ts?v130-stop";
+  const mod = (await import(spec)) as { applyPoll: (v: { messages: unknown[]; working: boolean; session_id?: string }) => void };
+  await flush();
+
+  const stop = (doc.querySelector("#assist-stop-btn") ?? doc.querySelector(".assist-stop-btn"))!;
+  assert.ok(stop, "the Stop button exists");
+  assert.equal(stop.textContent, "Stop");
+  assert.equal(chatForm.children[chatForm.children.indexOf(chatSend) + 1], stop, "Stop sits right after Send");
+  assert.equal(stop.hidden, true, "idle: Stop hidden");
+  assert.equal(chatSend.hidden, false, "idle: Send visible");
+
+  mod.applyPoll({ messages: [], working: true, session_id: "s1" });
+  assert.equal(stop.hidden, false, "working, empty box: Stop visible");
+  assert.equal(chatSend.hidden, true, "working, empty box: Send hidden");
+
+  chatInput.value = "go left";
+  chatInput.dispatch("input");
+  assert.equal(chatSend.hidden, false, "working, typing: Send visible");
+  assert.equal(stop.hidden, true, "working, typing: Stop hidden");
+
+  chatInput.value = "";
+  chatInput.dispatch("input");
+  assert.equal(stop.hidden, false, "working, box cleared: Stop visible again");
+
+  mod.applyPoll({ messages: [], working: false, session_id: "s1" });
+  assert.equal(chatSend.hidden, false, "idle again: Send visible");
+  assert.equal(stop.hidden, true, "idle again: Stop hidden");
+
+  // Typing /stop is the reference request; clicking Stop must send the same one.
+  chatInput.value = "/stop";
+  chatForm.requestSubmit();
+  await flush();
+  assert.equal(commands.length, 1, "typed /stop sends one command");
+  mod.applyPoll({ messages: [], working: true, session_id: "s1" });
+  stop.click();
+  await flush();
+  assert.equal(commands.length, 2, "clicking Stop sends one command");
+  assert.equal(commands[1]!.command, "stop");
+  assert.deepEqual(commands[1], commands[0]);
+});
