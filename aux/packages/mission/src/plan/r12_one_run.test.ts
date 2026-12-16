@@ -7,7 +7,6 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { createAssist as createAssistReal, readAssistChatsSync } from "../assist/assist.ts";
 import { byTime, FindingsConsumer, SUPERSEDED } from "../findings/consume.ts";
 import { pausedQuestion } from "../runner/steps.ts";
 import type { MissionEvent } from "../store/projection.ts";
@@ -39,70 +38,6 @@ test("D12: take_work for a mission whose run is still running is refused in plai
   // a mission with no run under way still takes the work
   await takeWork({ ...deps, busyRun: () => undefined } as never, { mission_id: "m-1", assignee: "minion:n_eff", instruction: "check the disk", nonce: "b" });
   assert.equal(created.length, 1);
-});
-
-// ---- the helper's hand-off ------------------------------------------------------------------------------------------
-
-const createAssist = (d: Parameters<typeof createAssistReal>[0]) => createAssistReal({ agentName: () => "", ...d });
-const now = () => new Date("2026-12-10T04:30:45Z");
-const MACHINES = [{ node: "n_eff", name: "effibit01 (Windows)", online: true }, { node: "n-local", name: "main machine", online: true }];
-const BRIEF = ["Mission: Changi flights (done)", "Objective: count the flights at Changi", "Plan steps (machine = assignee):", ...STEPS8.map((s, i) => `  ${i + 1}. ${s} (effibit01)`)].join("\n");
-const stateDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "d12-one-run-"));
-function scripted(replies: string[]) {
-  const prompts: string[] = [];
-  return { prompts, runTurn: async (p: string) => (prompts.push(p), replies.shift() ?? "") };
-}
-function work(o: { busy?: string | null } = {}) {
-  const takes: Array<{ node: string; instruction: string }> = [];
-  const plans: Array<{ mission_id: string; by?: string }> = [];
-  return {
-    takes,
-    plans,
-    deps: {
-      take: async (i: { node: string; request: { instruction: string } }) => {
-        takes.push({ node: i.node, instruction: i.request.instruction });
-        return { task_id: `t${takes.length}`, moved_to_running: false, was: "running", done: Promise.resolve({ text: "ok", outcome: "done" as const }) };
-      },
-      stop: async () => 0,
-      status: () => "",
-      busy: async () => o.busy ?? null,
-      planRun: async (mission_id: string, by?: string) => {
-        plans.push({ mission_id, ...(by ? { by } : {}) });
-        return "I am planning run 16 of Changi flights; its plan card will be in this chat for your approval.";
-      },
-    },
-  };
-}
-
-test("D12: a chat request for a new run of the mission gives one plan card for the owner and no assign (handOff never hands out a mission's steps)", async () => {
-  const w = work();
-  const s = scripted([
-    JSON.stringify({ say: "Handing all 8 steps to effibit01.", take_work: { machine: "effibit01", instruction: "run the mission", steps: STEPS8 } }),
-    JSON.stringify({ say: "And the main machine too.", take_work: { machine: "main machine", instruction: "run the mission", steps: STEPS8 } }),
-    JSON.stringify({ say: "The plan is in this chat for your approval.", patch: null }),
-  ]);
-  const a = createAssist({ runTurn: s.runTurn, now, stateDir: stateDir(), missionBrief: () => BRIEF, machines: () => MACHINES, work: w.deps as never });
-  await a.ask({ screen: "operate", text: "run the mission again", mission_id: "m-1", by: "cheng" });
-  assert.equal(w.takes.length, 0, `no task was handed out: ${JSON.stringify(w.takes)}`);
-  assert.deepEqual(w.plans.map((p) => p.mission_id), ["m-1"], "one plan card asked for, once");
-  assert.match(s.prompts[1]!, /plan card/, "the helper hears that the run waits for the owner's approval");
-});
-
-test("D12: while run 15 is still running the helper hands nothing out and the chat says so in plain words", async () => {
-  const busy = "Run 15 of Changi flights is still running; stop it first or wait.";
-  const w = work({ busy });
-  const s = scripted([
-    JSON.stringify({ say: "Handing it to effibit01.", take_work: { machine: "effibit01", instruction: "check the flights again" } }),
-    JSON.stringify({ say: "It is still running.", patch: null }),
-  ]);
-  const dir = stateDir();
-  const a = createAssist({ runTurn: s.runTurn, now, stateDir: dir, missionBrief: () => BRIEF, machines: () => MACHINES, work: w.deps as never });
-  await a.ask({ screen: "operate", text: "check the flights again", mission_id: "m-1" });
-  assert.equal(w.takes.length, 0, "no task while the run runs");
-  assert.equal(w.plans.length, 0, "no new plan while the run runs");
-  assert.ok(s.prompts[1]!.includes(busy), "the helper hears why");
-  // The mission's chat is its own file under assist-chats/
-  assert.ok(readAssistChatsSync(dir)["assist-operate-m-1"]!.some((m) => m.text.includes(busy)), "the owner reads it in the mission's chat");
 });
 
 // ---- the findings consumer: older runs' open rows are closed when a new run is set up --------------------------------

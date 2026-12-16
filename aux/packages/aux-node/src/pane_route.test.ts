@@ -17,13 +17,14 @@ test("an assist click on an overlord pane reaches the local pane controller (not
   const f = fakePanes();
   const remote: unknown[] = [];
   const paneAct = createPaneRouter({ local: () => f.panes, isSelf: (n) => n === "overlord" || n === "n_ryzen", remote: async (n, o) => (remote.push([n, o]), { text: "x" }) });
-  const reply = JSON.stringify({ say: "Clicking.", patch: null, pane_act: { node: "n_ryzen", pane_id: "p1", kind: "click", ref: "e1", intent: "open missions" } });
-  const replies = [reply, JSON.stringify({ say: "Clicked.", patch: null })]; // the loop hands the result back; the agent then answers plainly
-  const a = createAssist({ runTurn: async () => replies.shift() ?? "", paneAct });
-  const r = await a.ask({ screen: "operate", text: "click Missions", mission_id: "m1" });
-  assert.deepEqual(f.calls, [["act", "p1", "overlord", { kind: "click", ref: "e1" }, { intent: "open missions" }], ["snapshot", "p1", "overlord"]]); // D12: one fresh read after the step
+  assert.match(await paneAct({ node: "n_ryzen", pane_id: "p1", kind: "click", ref: "e1", intent: "open missions" }), /step 3 click: clicked e1/);
+  // the chat itself only reads the page the owner looks at, before its one agent turn
+  const prompts: string[] = [];
+  const a = createAssist({ runTurn: async (p) => (prompts.push(p), "Missions is open."), paneAct });
+  await a.ask({ screen: "operate", text: "what is on the screen", context: { main_canvas: { node_id: "n_ryzen", pane_id: "p1", url: "https://app.example.test/" } } });
+  assert.deepEqual(f.calls, [["act", "p1", "overlord", { kind: "click", ref: "e1" }, { intent: "open missions" }], ["snapshot", "p1", "overlord"]]);
   assert.deepEqual(remote, []);
-  assert.match(r.say, /Done: click on n_ryzen\. step 3 click: clicked e1/);
+  assert.match(prompts[0]!, /\[e1\] button Missions/);
 });
 
 test("a minion pane goes over the fleet; the answer or the error comes back to the owner", async () => {

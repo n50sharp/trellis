@@ -6,8 +6,8 @@
 // when the overlord-assist profile holds the fixed rules in its system prompt, a turn sends only what changed.
 // CC6 (docs/v1.3.0/k62-overlord-vs-minion.md 5.2): on operate/browser the owner's message is ONE agent turn on the shared chat core
 // (chat/chat_turn.ts createChatTurn): the agent's pane tools and the take_work tool run inside it, its tool events are the step lines,
-// and the reply gets "What I did" and, on error, the closing line. A reply that still carries a JSON pane_act / take_work (an older
-// session) runs the JSON loop below until cc7 deletes it; the mission and team screens keep the JSON form patch.
+// and the reply gets "What I did" and, on error, the closing line. A JSON pane_act or take_work in the helper's reply does nothing
+// (CC7); the mission and team screens keep the JSON form patch.
 // The chat files (chat_files.ts), the prompts (prompts.ts), the JSON readers (partial_json.ts) and the machine names (machines.ts) live
 // beside this file; their names are exported from here too, for the callers that import them from assist.ts.
 import { DEFAULT_AGENT_NAME, applyNamePrefix, readAgentName } from "../../../agent-runtime/src/default_rules.ts";
@@ -18,7 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { atomicWriteJson } from "@trellis/aux-sdk";
-import { asksForAction, checkedLine, evidenceNote } from "./evidence.ts";
+import { asksForAction } from "./evidence.ts";
 import { LATE, withinCap } from "../runner/step_check.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, type ExtStatusSummary } from "../browserext/service.ts";
 import type { ChatTaskInfo } from "../chat/project.ts";
@@ -28,7 +28,6 @@ import { assistRulesConfigDir, assistRulesInProfile, HANDOFF_HELP } from "../../
 import { canvasHint, matchExplore } from "./explore_chat.ts";
 import { createChatExploreStops, isExploreStop, STOPPED_EXPLORING } from "./explore_chat_stop.ts";
 import { matchSource } from "./source_chat.ts";
-import { isCleanupStep } from "../plan/cleanup.ts";
 import type { TurnTimingReport } from "../plan/turn.ts";
 import { closingLine, createChatTurn, type ChatTurnReport } from "../chat/chat_turn.ts";
 import { cleanReply } from "../../../agent-runtime/src/reply_clean.ts";
@@ -37,7 +36,7 @@ import { PendingSteers, runChatCommand, type ChatCommandName, type ChatCommandRe
 import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_STOPPED, waitingLine } from "./turn_queue.ts";
 import { belongsToMissionLine, cannotSeeTabLine, missionAbout, missionWordOf } from "./mission_words.ts";
 import { findMachine, friendlyMachineName, namedMachines, type TalkMachine } from "./machines.ts";
-import { assistNote, assistPrompt, followUpPrompt, handoffPrompt, retryPrompt, type PromptExtras } from "./prompts.ts";
+import { assistNote, assistPrompt, retryPrompt, type PromptExtras } from "./prompts.ts";
 import { extractJson, readPartialReply } from "./partial_json.ts";
 import { assistWriteOpts, fileStore, KEEP } from "./chat_files.ts";
 
@@ -176,9 +175,8 @@ export interface AssistDeps {
   /** Operate screen: a snapshot of the running mission (fields, plan steps, last 10 chat messages, machines online). */
   context?: (mission_id: string) => Promise<unknown>;
   /**
-   * Does one pane action the agent asked for in its answer ({"pane_act": {...}}) on the machine
-   * `node` names (a minion shown in the canvas, or the main machine). The agent drives the main machine's own panes
-   * with its pane tools directly; this is the route to a minion's pane. Returns the text the owner is told.
+   * One pane action on the machine `node` names (a minion shown in the canvas, or the main machine); returns the pane's text. The chat
+   * uses it for `snapshot` only: the page the owner looks at is read before the turn. The agent acts with its own pane tools.
    */
   paneAct?: (op: PaneOp, from: { mission_id?: string }) => Promise<string>;
   /**
@@ -357,8 +355,6 @@ export interface AssistAnswer {
   msg_id: string;
   say: string;
   patch: Record<string, unknown> | null;
-  /** The pane action taken for this answer, with its outcome. */
-  acted?: { op: PaneOp; ok: boolean; result: string };
   /** What the agent did for this answer, step by step (steps.ts). */
   steps?: ChatStep[];
   /** How the last helper turn ended ("end", "error", ...), carried from AssistRunTurn. */
@@ -522,42 +518,13 @@ export function validatePatch(screen: AssistScreen, raw: unknown): Record<string
   return Object.keys(out).length ? out : null;
 }
 
-/** The pane action in an answer, or undefined: needs node, pane_id and kind as strings; only known fields pass. */
-export function validatePaneOp(raw: unknown): PaneOp | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const p = raw as Record<string, unknown>;
-  if (typeof p.node !== "string" || !p.node || typeof p.pane_id !== "string" || !p.pane_id || typeof p.kind !== "string" || !p.kind) return undefined;
-  const out: PaneOp = { node: p.node.slice(0, 128), pane_id: p.pane_id.slice(0, 128), kind: p.kind.slice(0, 20) };
-  for (const k of ["ref", "text", "key", "direction", "url", "intent", "value", "label"]) if (typeof p[k] === "string") out[k] = (p[k] as string).slice(0, 2000);
-  for (const k of ["x", "y", "amount", "index"]) if (typeof p[k] === "number" && Number.isFinite(p[k])) out[k] = p[k];
-  for (const k of ["clear", "submit"]) if (typeof p[k] === "boolean") out[k] = p[k];
-  return out;
-}
-
-/** Most pane actions one chat request may chain (snapshot, click, snapshot, ...): bounds time and cost. */
-export const MAX_PANE_STEPS = 6;
-/** Most machine hand-offs one chat request may chain (a mission's steps). */
-export const MAX_HANDOFFS = 8;
-/** A refusal is not retried by the loop: the owner is told. */
-const REFUSED = /denied|refused|forbidden|E_FORBIDDEN|not allowed/i;
-
-function shortResult(result: string): string {
-  // the page text the pane returns sits inside an <untrusted> block: skip its wrapper lines, keep the first real line
-  const first = result.split("\n").map((l) => l.trim()).find((l) => l !== "" && !l.startsWith("<untrusted") && !l.startsWith("The content below")) ?? "";
-  return first.length > 200 ? `${first.slice(0, 200)}...` : first;
-}
-
-/** An answer of the JSON form: the say, the form patch, and a pane step or a hand-off asked for in it. */
-type Reply = { say: string; patch: Record<string, unknown> | null; pane?: PaneOp; work?: { machine: string; request: WorkRequest } };
+/** An answer of the JSON form: the say and the form patch. */
+type Reply = { say: string; patch: Record<string, unknown> | null };
 
 function parseReply(screen: AssistScreen, text: string): Reply | null {
   try {
-    const v = extractJson(text) as { say?: unknown; patch?: unknown; pane_act?: unknown; take_work?: { machine?: unknown } };
-    if (typeof v.say !== "string") return null;
-    const pane = validatePaneOp(v.pane_act);
-    const req = parseWorkRequest(v.take_work);
-    const machine = typeof v.take_work?.machine === "string" ? v.take_work.machine.trim() : "";
-    return { say: v.say, patch: validatePatch(screen, v.patch), ...(pane ? { pane } : {}), ...(req && machine ? { work: { machine, request: req } } : {}) };
+    const v = extractJson(text) as { say: string; patch?: unknown };
+    return { say: v.say, patch: validatePatch(screen, v.patch) };
   } catch {
     return null;
   }
@@ -899,9 +866,7 @@ export function createAssist(deps: AssistDeps): Assist {
     let toMachine = askedMachine;
     let inCode = "";
     let workOpen = false;
-    const handedNodes = new Set<string>();
     let planAsked: string | null = null; // D12: the plan card asked for in this turn (one, however many machines the helper names)
-    let busySaid = false; // D12: the "still running" line is posted once per turn
     const msg_id = `am_${randomUUID().slice(0, 8)}`;
     let epoch0 = 0;
     const stopped = (): boolean => (stopEpoch.get(sid) ?? 0) !== epoch0;
@@ -943,9 +908,8 @@ export function createAssist(deps: AssistDeps): Assist {
         }
         chatQueue.drop(queueKey);
       }
-      // Mission work (take_work, hand-offs) only while the selected mission still takes it; a closed one is plain chat
+      // Mission work (a machine's or the Mission agent's take_work) only while the selected mission still takes it; a closed one is plain chat
       workOpen = !!(deps.work && input.mission_id) && (await timed("work_open_ms", () => Promise.resolve(deps.work!.open ? deps.work!.open(input.mission_id!) : true).catch(() => true))) !== false;
-      // A machine gets ONE hand-off per request (all its steps in one task); only a clean-up step may follow it.
       // the owner's line goes into the shared history when its turn starts (at once when nothing else is being answered,
       // else after the answer before it), before the agent turn runs, so other screens' polls show it within seconds; `working` tells
       // them the agent is answering. The agent's reply is added when it lands.
@@ -1035,10 +999,9 @@ export function createAssist(deps: AssistDeps): Assist {
             if (raw.trim()) firstSayMs ??= Math.max(0, Math.round(performance.now() - turnStart));
             return show(raw.trim());
           }
-          const r = readPartialReply(raw);
-          if (r.acts) return endPartial();
-          if (r.say) firstSayMs ??= Math.max(0, Math.round(performance.now() - turnStart));
-          show(r.say);
+          const { say } = readPartialReply(raw);
+          if (say) firstSayMs ??= Math.max(0, Math.round(performance.now() - turnStart));
+          show(say);
         }
       };
     }
@@ -1273,7 +1236,7 @@ export function createAssist(deps: AssistDeps): Assist {
     // The agent took the instruction as mission work: a task on that machine under the selected mission (and a watch job).
     async function acceptWork(node: string, label: string, request: WorkRequest, agentSay: string): Promise<string> {
       try {
-        // As handOff: nothing while a run still runs (takeWork refuses it too), and a mission's steps become a plan card
+        // One run per mission: nothing while a run still runs (takeWork refuses it too), and a mission's steps become a plan card
         const busy = await Promise.resolve(deps.work!.busy?.(input.mission_id!) ?? null).catch(() => null);
         if (busy) return busy;
         if (deps.work!.planRun && request.steps?.length) return (planAsked ??= await deps.work!.planRun(input.mission_id!, input.by));
@@ -1286,42 +1249,6 @@ export function createAssist(deps: AssistDeps): Assist {
         ].filter(Boolean).join(" ");
       } catch (err) {
         return `I could not start that job: ${(err as Error)?.message ?? err}`;
-      }
-    }
-    // A machine's steps handed to its agent as ONE task; waits for its answer and posts it in full into this chat.
-    async function handOff(w: { machine: string; request: WorkRequest }): Promise<{ label: string; ok: boolean; result: string }> {
-      const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => []);
-      const m = findMachine(machines, w.machine);
-      if (!m) return { label: w.machine, ok: false, result: `No machine called ${w.machine}.` };
-      const label = friendlyMachineName(m.name, m.node);
-      if (!m.online) return { label, ok: false, result: `${label} is offline.` };
-      if (handedNodes.has(m.node) && !w.request.watch && !isCleanupStep(w.request.instruction)) {
-        return { label, ok: false, result: `${label} already has ALL of its steps in one task; its answer is above. Do not hand it another step (only a clean-up step may still follow).` };
-      }
-      try {
-        // One run per mission. While it runs nothing is handed out
-        // and the owner reads why in this chat; a mission's steps are never handed out: they become a plan card the owner approves.
-        const busy = await Promise.resolve(deps.work!.busy?.(input.mission_id!) ?? null).catch(() => null);
-        if (busy) {
-          if (!busySaid) await postAgent(sid, busy);
-          busySaid = true;
-          return { label, ok: false, result: busy };
-        }
-        if (deps.work!.planRun && w.request.steps?.length) {
-          planAsked ??= await deps.work!.planRun(input.mission_id!, input.by);
-          return { label, ok: true, result: `Not handed to ${label}: the mission's steps run only as a new run after the owner approves its plan card. ${planAsked}` };
-        }
-        const wait = !w.request.watch;
-        const r = await deps.work!.take({ mission_id: input.mission_id!, session_id: sid, node: m.node, machine_name: label, request: w.request, ...(input.by ? { by: input.by } : {}), wait });
-        handedNodes.add(m.node);
-        if (!r.done) return { label, ok: true, result: w.request.watch ? "The job was given; it watches and tells the owner in this chat when its condition is met." : "The job was given; its answer will appear in this chat." };
-        const fin = await r.done;
-        const ok = fin.outcome === "done";
-        const text = fin.text.trim() || (ok ? "Done." : "It stopped without an answer.");
-        await postAgent(sid, applyNamePrefix(text, label, input.by));
-        return { label, ok, result: text };
-      } catch (err) {
-        return { label, ok: false, result: `I could not hand that to ${label}: ${(err as Error)?.message ?? err}` };
       }
     }
     // A bare Stop in a mission's chat ends the mission (the plain line to say), or null: nothing to end, the Stop goes on to the agent
@@ -1357,8 +1284,7 @@ export function createAssist(deps: AssistDeps): Assist {
     // The page the owner is looking at, read fresh for every operate turn: "what is on the screen" is answered from it
     // (not from the chat memory) and a click has its refs at once. A pane that does not answer leaves the prompt without it.
     const main = screen === "operate" ? normalizeCanvasContext(input.context).main_canvas : null;
-    // In a
-    // mission's chat the helper reads only the tab of the machine the mission's current run works on, and acts on no other machine's pane
+    // In a mission's chat the helper reads only the tab of the machine the mission's current run works on
     const mid = missionChat();
     const pageScreen = screen === "operate" || screen === "browser";
     const readPane = async (node: string, pane_id: string): Promise<string | undefined> => {
@@ -1452,17 +1378,15 @@ export function createAssist(deps: AssistDeps): Assist {
     const kept = pendingSteers.get(sid)?.take() ?? "";
     // The main canvas on another machine is not this mission's: the prompt does not name it (the model would describe it)
     const shownContext = machine && main && !onMachine(main.node_id) ? { ...(input.context as Record<string, unknown>), main_canvas: null } : input.context;
-    const plainPrompt = kept + assistPrompt(screen, text, input.form, snapshot, canvasShown, shownContext, memory, undefined, tabs, extras);
-    const prompt = pageText ? kept + assistPrompt(screen, text, input.form, snapshot, canvasShown, shownContext, memory, pageText, tabs, extras) : plainPrompt;
     timing.rules_in_system = rulesInSystem ? 1 : 0;
     const opts = { session_id: u.run > 0 ? `${sid}~r${u.run}` : sid, profile: "overlord-assist" };
     // A turn that may end in a step (the owner asks for one, or names a machine, and there is a pane or a machine for
-    // it) shows no words before it is over. Only the helper's own answer streams, never the follow-ups of a pane or hand-off step.
+    // it) shows no words before it is over.
     const canStep = (!!deps.paneAct && !!(main || canvasShown?.length || tabs.length)) || fleet.length > 0;
     if (!(canStep && (asksForAction(text) || namedMachines(text, fleet).length > 0))) partials.set(sid, (live = { msg_id, say: "", seq: 0 }));
     let lastStopReason: string | undefined;
     const turnReports: ChatTurnReport[] = [];
-    // One agent turn of this request (the JSON forms and the JSON loop below make one per step)
+    // One agent turn of this request (a JSON form that cannot be read makes a second one)
     const callTurn = async (p: string, onEvent?: (ev: ReplyEvent) => void): Promise<AssistTurnResult> => {
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
       if (!modelCalled) {
@@ -1482,134 +1406,45 @@ export function createAssist(deps: AssistDeps): Assist {
       u.size += Math.ceil((p.length + res.text.length) / 4);
       return res;
     };
-    const run = async (p: string, stream = false): Promise<string> => (await callTurn(p, stream && live ? replySink() : undefined)).text;
     // The text shown to the owner starts with "<Name>: " once, with no leading owner address.
     // in a mission's chat the reply is named by the mission, never by the Overlord's own name
     const agentName = (await missionLabel()) || (deps.agentName ? deps.agentName() : deps.stateDir ? readAgentName(deps.stateDir) : DEFAULT_AGENT_NAME);
-    let parsed: Reply;
-    if (pageScreen) {
-      const turn = await pageTurn();
-      if ("answer" in turn) return turn.answer;
-      parsed = turn.legacy;
-    } else {
-      const raw = await run(prompt, true);
-      parsed = parseReply(screen, raw) ?? parseReply(screen, await run(retryPrompt(text), true)) ?? { say: raw, patch: null };
-    }
-    if (parsed.pane || parsed.work) endPartial();
-    // A step that names a machine's agent is handed over (a task on that machine under the mission); the helper
-    // WAITS for the machine agent's answer, which is posted to the chat in full as that agent's own message.
-    const handed: Array<{ label: string; ok: boolean; result: string }> = [];
-    while (parsed.work && workOpen && handed.length < MAX_HANDOFFS) {
-      handed.push(await handOff(parsed.work));
-      const followUp = handoffPrompt(plainPrompt, handed);
-      let next = parseReply(screen, await run(followUp));
-      if (!next) next = parseReply(screen, await run(`${followUp}\n\n${retryPrompt(text)}`));
-      if (!next) break;
-      parsed = { ...next, say: next.say.trim() === "" ? parsed.say : next.say };
-    }
-    if (parsed.work) parsed = { say: parsed.say, patch: parsed.patch, ...(parsed.pane ? { pane: parsed.pane } : {}) };
-    let acted: AssistAnswer["acted"];
-    const done: Array<{ op: PaneOp; ok: boolean; result: string }> = [];
-    let checked = "";
-    if (parsed.pane && deps.paneAct) {
-      // One pane action per answer, but a click or type needs a ref a snapshot gives: the result goes back to the
-      // agent (same prompt + what was done so far) until it answers without a pane_act, a step fails for good, or
-      // MAX_PANE_STEPS is reached. A follow-up that is not valid JSON is asked once more, then ends the loop (last say kept).
-      let refused = false;
-      for (;;) {
-        if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
-        const op = parsed.pane!;
-        let step: { op: PaneOp; ok: boolean; result: string };
-        if (machine && (!onMachine(op.node) || cannotSee)) {
-          // A mission's chat acts only on its machine's tab (and only on one it could read in this turn)
-          step = { op, ok: false, result: cannotSee ? `refused: ${cannotSee}` : `refused: that pane is on ${op.node}, not on ${machine.name}, the machine of this mission.` };
-        } else {
-          try {
-            step = { op, ok: true, result: await paneAct(op) };
-          } catch (err) {
-            step = { op, ok: false, result: (err as Error)?.message ?? String(err) };
-          }
-        }
-        done.push(step);
-        acted = step;
-        if (!step.ok && REFUSED.test(step.result)) refused = true;
-        if (done.length >= MAX_PANE_STEPS || refused) break;
-        const followUp = followUpPrompt(plainPrompt, done);
-        let next = parseReply(screen, await run(followUp));
-        if (!next) next = parseReply(screen, await run(`${followUp}\n\n${retryPrompt(text)}`));
-        if (!next) break;
-        parsed = { ...next, say: next.say.trim() === "" ? parsed.say : next.say };
-        if (!next.pane) break;
-      }
-      // The claim rests on the screen as it is now: one fresh snapshot of the target pane after the steps
-      // (unless the last step already was one), handed to the agent for its final say and shown as "Checked: ...".
-      const last = done[done.length - 1]!;
-      const acts = done.some((d) => d.ok && d.op.kind !== "snapshot");
-      if (acts && !refused) {
-        let fresh = last.ok && last.op.kind === "snapshot" ? last : undefined;
-        if (!fresh) {
-          const op: PaneOp = { node: last.op.node, pane_id: last.op.pane_id, kind: "snapshot" };
-          try {
-            fresh = { op, ok: true, result: await paneAct(op) };
-          } catch (err) {
-            fresh = { op, ok: false, result: (err as Error)?.message ?? String(err) };
-          }
-          done.push(fresh);
-          if (fresh.ok) {
-            const final = parseReply(screen, await run(followUpPrompt(plainPrompt, done, true)));
-            if (final && final.say.trim() !== "") parsed = { ...parsed, say: final.say, patch: final.patch ?? parsed.patch };
-          }
-        }
-        if (fresh.ok) {
-          const tab = tabs.find((t) => t.pane_id === fresh!.op.pane_id);
-          checked = checkedLine(fresh.result, { ...(tab?.title ? { title: tab.title } : {}), ...(tab?.url ? { url: tab.url } : {}), pane_id: fresh.op.pane_id });
-        }
-      }
-    }
+    if (pageScreen) return pageTurn();
+    const run = async (p: string): Promise<string> => (await callTurn(p, live ? replySink() : undefined)).text;
+    const raw = await run(kept + assistPrompt(screen, text, input.form, snapshot, canvasShown, shownContext, memory, undefined, tabs, extras));
+    const parsed: Reply = parseReply(screen, raw) ?? parseReply(screen, await run(retryPrompt(text))) ?? { say: raw, patch: null };
     usage[sid] = u;
     await saveUsage(usage).catch(() => undefined);
-    // The reply is checked against what really ran in this turn (pane surfaces only).
-    // A step handed to a machine's agent really ran (on that machine, its answer is in the chat): no "no action was run" note then.
-    const note = (screen === "operate" || screen === "browser") && !(handed.some((h) => h.ok) && done.length === 0) ? evidenceNote(text, parsed.say, done.map((d) => ({ ok: d.ok, kind: d.op.kind }))) : "";
-    if (done.length) {
-      const lines = done.map((d) => `${d.ok ? "Done" : "Could not do it"}: ${d.op.kind} on ${d.op.node}.${d.op.kind === "snapshot" && d.ok ? "" : ` ${shortResult(d.result)}`}`);
-      parsed = { ...parsed, say: `${parsed.say}\n\n${lines.join("\n")}`.trim() };
-      const addonFailed = extUpdateNotice && done.some((d) => !d.ok && (d.op.pane_id.startsWith("x-") || tabs.some((t) => t.pane_id === d.op.pane_id)));
-      if (addonFailed && !parsed.say.includes(extUpdateNotice)) {
-        parsed = { ...parsed, say: `${parsed.say}\n\n${extUpdateNotice}`.trim() };
-      }
-    }
-    if (checked) parsed = { ...parsed, say: `${parsed.say}\n${checked}` };
-    if (note) parsed = { ...parsed, say: `${parsed.say}\n\n${note}` };
-    // No read of the mission machine's tab in this turn: the owner reads that plainly (whatever the model said)
-    if (cannotSee && !parsed.say.toLowerCase().includes(cannotSee.toLowerCase().replace(/\.$/, ""))) parsed = { ...parsed, say: `${parsed.say}\n\n${cannotSee}`.trim() };
-    if (agentName) parsed = { ...parsed, say: applyNamePrefix(parsed.say, agentName, input.by) };
+    let say = withCannotSee(parsed.say);
+    if (agentName) say = applyNamePrefix(say, agentName, input.by);
     return timed("load_save_ms", () =>
       serial(async () => {
         const list = await load(sid);
-        const at = now().toISOString();
-        list.push({ msg_id, role: "agent", text: parsed!.say, patch: parsed!.patch, at });
+        list.push({ msg_id, role: "agent", text: say, patch: parsed.patch, at: now().toISOString() });
         await saveKeep(sid, list);
         return {
           msg_id,
-          say: parsed!.say,
-          patch: parsed!.patch,
-          ...(acted ? { acted } : {}),
+          say,
+          patch: parsed.patch,
           ...(lastStopReason !== undefined ? { stop_reason: lastStopReason } : {}),
           ...(turnReports.length ? { reports: turnReports } : {}),
         };
       }),
     );
 
+    // No read of the mission machine's tab in this turn: the owner reads that plainly (whatever the model said)
+    function withCannotSee(s: string): string {
+      return cannotSee && !s.toLowerCase().includes(cannotSee.toLowerCase().replace(/\.$/, "")) ? `${s}\n\n${cannotSee}`.trim() : s;
+    }
+
     // Operate and browser: the owner's message is ONE turn of the agent on the shared chat core (chat/chat_turn.ts), with this
     // screen's note in front of the owner's words. Its pane tools and take_work (the node waits for the machine there) run inside
     // the turn; its tool events are the step lines, the pane actions it reports are "What I did", a turn that ends in error gives
-    // the closing line. A reply that still carries a JSON pane_act / take_work (an older session) goes on in the JSON loop (cc7).
-    async function pageTurn(): Promise<{ answer: AssistAnswer } | { legacy: Reply }> {
+    // the closing line.
+    async function pageTurn(): Promise<AssistAnswer> {
       const note = kept + assistNote(screen, input.form, snapshot, canvasShown, shownContext, memory, pageText, tabs, extras);
       const did: ChatTurnReport[] = [];
-      // legacy: the reply's JSON form, if it has one; said: what a turn that ended in error still said
-      const got: { legacy: Reply | null; said: string } = { legacy: null, said: "" };
+      let said = ""; // what a turn that ended in error still said
       const sink = live ? replySink() : undefined;
       // take_work runs on the node (wire_ui_overlord.ts): its start and end events say which machine got the work
       const handing = new Map<string, string>();
@@ -1629,10 +1464,9 @@ export function createAssist(deps: AssistDeps): Assist {
         async turn(_agent, p, o) {
           const res = await callTurn(p, o.onEvent);
           did.push(...(res.reports ?? []));
-          got.legacy = parseReply(screen, res.text);
           // an older session may still answer the JSON way: its say is the reply (a cut-off one as far as it came), never the raw JSON
-          const words = got.legacy?.say ?? (res.text.trimStart().startsWith("{") ? readPartialReply(res.text).say || res.text : res.text);
-          if (res.stop_reason === "error") got.said = cleanReply(words).trim();
+          const words = parseReply(screen, res.text)?.say ?? (res.text.trimStart().startsWith("{") ? readPartialReply(res.text).say || res.text : res.text);
+          if (res.stop_reason === "error") said = cleanReply(words).trim();
           return { text: words, ...(res.stop_reason !== undefined ? { stop_reason: res.stop_reason } : {}) };
         },
         cancel: async (_agent, session_id) => void (await deps.control?.cancel?.(session_id)),
@@ -1656,16 +1490,12 @@ export function createAssist(deps: AssistDeps): Assist {
         steps = turnSteps.end(opts.session_id);
       }
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
-      const legacy = got.legacy;
-      if (out.finished && legacy && (legacy.pane || legacy.work)) return { legacy };
       usage[sid] = u;
       await saveUsage(usage).catch(() => undefined);
       // a turn that ended in error keeps what it already said, with the closing line after it
-      let say = !out.finished && got.said ? chat.named(`${got.said}\n\n${closingLine()}`) : out.say;
-      // No read of the mission machine's tab in this turn: the owner reads that plainly (whatever the model said)
-      if (cannotSee && !say.toLowerCase().includes(cannotSee.toLowerCase().replace(/\.$/, ""))) say = `${say}\n\n${cannotSee}`;
+      const say = withCannotSee(!out.finished && said ? chat.named(`${said}\n\n${closingLine()}`) : out.say);
       const stop_reason = out.finished ? lastStopReason : "error";
-      const answer = await timed("load_save_ms", () =>
+      return timed("load_save_ms", () =>
         serial(async () => {
           const list = await load(sid);
           list.push({ msg_id, role: "agent", text: say, patch: null, at: now().toISOString(), ...(steps.length ? { steps } : {}) });
@@ -1680,7 +1510,6 @@ export function createAssist(deps: AssistDeps): Assist {
           };
         }),
       );
-      return { answer };
     }
     }
   }

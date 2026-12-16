@@ -1,7 +1,8 @@
 // K7: the operate and browser prompts tell the model where pane_open goes and how "in the canvas" is asked for.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assistNote, assistPrompt } from "./prompts.ts";
+import * as prompts from "./prompts.ts";
+import { assistNote, assistPrompt, retryPrompt } from "./prompts.ts";
 
 for (const screen of ["operate", "browser"] as const) {
   test(`K7: the ${screen} prompt says in the canvas / in Kheira means real_browser false`, () => {
@@ -32,4 +33,14 @@ test("CC6: the mission and team prompts keep the JSON form patch and end with th
     assert.ok(p.startsWith(assistNote(screen, {})), screen);
     assert.match(p, /Owner: fill it in\n\nAnswer with JSON only, no prose/, screen);
   }
+});
+
+test("CC7: the retry asks for say and patch only, and the follow-up and hand-off prompts are gone", () => {
+  const p = retryPrompt("fill it in");
+  assert.match(p, /Owner: fill it in/);
+  assert.match(p, /"say"/);
+  assert.match(p, /"patch"/);
+  assert.doesNotMatch(p, /pane_act/);
+  assert.equal("followUpPrompt" in prompts, false);
+  assert.equal("handoffPrompt" in prompts, false);
 });

@@ -131,59 +131,19 @@ test("PIN-OVERLORD: plain words on operate and browser are the answer in one tur
   }
 });
 
-test("PIN-OVERLORD (until cc7): a reply that still carries JSON {say, pane_act} on operate and browser runs the JSON pane loop", async () => {
-  // Screen: operate
-  const opOps: PaneOp[] = [];
-  const opTurns = scripted([
-    JSON.stringify({ say: "Clicking Save.", patch: null, pane_act: { node: "n1", pane_id: "p1", kind: "click", ref: "e5" } }),
-    JSON.stringify({ say: "Clicked Save.", patch: null }),
-    JSON.stringify({ say: "Saved it.", patch: null }),
-  ]);
-  const opAssist = createAssist({
-    runTurn: opTurns.runTurn,
-    paneAct: async (op) => {
-      opOps.push(op);
-      return op.kind === "snapshot" ? "Title: Settings\nhttps://app.test/settings" : "step 1 click: ok";
-    },
-  });
-  const opRes = await opAssist.ask({ screen: "operate", text: "click Save", mission_id: "m1" });
-  assert.deepEqual(
-    opOps.map((o) => [o.node, o.pane_id, o.kind, o.ref]),
-    [
-      ["n1", "p1", "click", "e5"],
-      ["n1", "p1", "snapshot", undefined],
-    ],
-  );
-  assert.equal(opRes.acted?.ok, true);
-  assert.equal(opRes.acted?.op.kind, "click");
-  assert.match(opRes.say, /Saved it\.\n\nDone: click on n1\. step 1 click: ok\nDone: snapshot on n1\./);
-  assert.match(opRes.say, /Checked: Settings https:\/\/app\.test\/settings/);
-
-  // Screen: browser
-  const brOps: PaneOp[] = [];
-  const brTurns = scripted([
-    JSON.stringify({ say: "Typing query.", patch: null, pane_act: { node: "overlord", pane_id: "x-1", kind: "type", ref: "e2", text: "trellis" } }),
-    JSON.stringify({ say: "Typed query.", patch: null }),
-    JSON.stringify({ say: "Typed it.", patch: null }),
-  ]);
-  const brAssist = createAssist({
-    runTurn: brTurns.runTurn,
-    browserTabs: () => [{ node: "overlord", pane_id: "x-1", url: "https://app.test/search", title: "Search" }],
-    paneAct: async (op) => {
-      brOps.push(op);
-      return op.kind === "snapshot" ? "Title: Search\nhttps://app.test/search" : "step 1 type: ok";
-    },
-  });
-  const brRes = await brAssist.ask({ screen: "browser", text: "type trellis" });
-  assert.deepEqual(
-    brOps.map((o) => [o.node, o.pane_id, o.kind, o.ref]),
-    [
-      ["overlord", "x-1", "snapshot", undefined],
-      ["overlord", "x-1", "type", "e2"],
-      ["overlord", "x-1", "snapshot", undefined],
-    ],
-  );
-  assert.equal(brRes.acted?.ok, true);
-  assert.match(brRes.say, /Typed it\.\n\nDone: type on overlord\. step 1 type: ok\nDone: snapshot on overlord\./);
+test("PIN-OVERLORD: a reply that still carries JSON {say, pane_act} on operate and browser is its say in one turn; the chat runs no pane action", async () => {
+  for (const screen of PAGE_SCREENS) {
+    const ops: PaneOp[] = [];
+    const turns = scripted([JSON.stringify({ say: "Clicking Save.", patch: null, pane_act: { node: "n1", pane_id: "p1", kind: "click", ref: "e5" } })]);
+    const assist = createAssist({
+      runTurn: turns.runTurn,
+      browserTabs: () => [{ node: "overlord", pane_id: "x-1", url: "https://app.test/settings", title: "Settings" }],
+      paneAct: async (op) => (ops.push(op), "Title: Settings"),
+    });
+    const res = await assist.ask({ screen, text: "what is on the page?" });
+    assert.equal(turns.prompts.length, 1, screen);
+    assert.match(res.say, /^(Kheira: )?Clicking Save\.$/, screen);
+    assert.equal(res.acted, undefined, screen);
+    assert.deepEqual(ops.filter((o) => o.kind !== "snapshot"), [], screen);
+  }
 });
-

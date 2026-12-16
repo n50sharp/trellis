@@ -90,7 +90,7 @@ async function build(o: { mode: "off" | "shadow" | "on"; plan: string; checks: s
 test("R76: a watch job on the main machine learns its plan once, then a met threshold reaches the chat with no model call", async () => {
   const r = await build({ mode: "on", plan: PLAN, checks: [], loads: [1, 3, 9, 9] });
   try {
-    await r.ask({ text: "watch the load of this machine and tell me when it stays above 8", mission_id: "M1" });
+    await r.ask({ text: "watch the load of this machine and tell me when it stays above 8", to: "mission", mission_id: "M1" });
     for (let i = 0; i < 80; i++) await new Promise((res) => setImmediate(res)); // the plan turn runs in the background
     const turns = (re: RegExp) => r.prompts.filter((p) => re.test(p)).length;
     assert.equal(turns(/You took this watch job/), 1); // the one plan turn
@@ -114,7 +114,7 @@ test("R76: a watch job on the main machine learns its plan once, then a met thre
 test("R76: with the fast path off there is no plan turn, no read, and every tick is an agent turn", async () => {
   const r = await build({ mode: "off", plan: "none", checks: [QUIET, QUIET], loads: [9, 9] });
   try {
-    await r.ask({ text: "watch the load of this machine and tell me when it stays above 8", mission_id: "M1" });
+    await r.ask({ text: "watch the load of this machine and tell me when it stays above 8", to: "mission", mission_id: "M1" });
     for (let i = 0; i < 40; i++) await new Promise((res) => setImmediate(res));
     const chat = r.prompts.length;
     await r.advance(60_000);

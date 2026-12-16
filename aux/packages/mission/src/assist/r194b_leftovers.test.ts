@@ -180,18 +180,16 @@ test("R194b: 'stop' in the Overlord chat closes the helper's own Overlord approv
 
 test("R194b: the chat helper tells paneAct which chat asked: no mission_id in the Overlord chat, the mission's id in a mission chat", async () => {
   for (const mission_id of [undefined, "m1"]) {
-    const replies = [JSON.stringify({ say: "Clicking Layers.", patch: null, pane_act: { node: "n-eff", pane_id: "p1", kind: "click", ref: "e3" } })];
     const calls: Array<{ kind: string; from: { mission_id?: string } | undefined }> = [];
     const a = createAssist({
-      runTurn: async () => replies.shift() ?? JSON.stringify({ say: "Done.", patch: null }),
-      paneAct: async (op: PaneOp, from?: { mission_id?: string }) => (calls.push({ kind: op.kind, from }), "ok"),
+      runTurn: async () => "The Layers menu is closed.",
+      paneAct: async (op: PaneOp, from?: { mission_id?: string }) => (calls.push({ kind: op.kind, from }), "[e3] Layers"),
     } as never);
-    await a.ask({ screen: "operate", text: "click Layers", by: "human:cheng", ...(mission_id ? { mission_id } : {}) });
-    assert.ok(calls.some((c) => c.kind === "click"), JSON.stringify(calls));
-    for (const c of calls) {
-      assert.ok(c.from, `paneAct (${c.kind}) was not told which chat asked`);
-      assert.equal(c.from.mission_id, mission_id, c.kind);
-    }
+    const context = { main_canvas: { node_id: "n-eff", pane_id: "p1", url: "https://app.example.test/" }, second_canvas: null };
+    await a.ask({ screen: "operate", text: "what is on the screen?", context, by: "human:cheng", ...(mission_id ? { mission_id } : {}) });
+    assert.deepEqual(calls.map((c) => c.kind), ["snapshot"]);
+    assert.ok(calls[0]!.from, "paneAct was not told which chat asked");
+    assert.equal(calls[0]!.from!.mission_id, mission_id);
   }
 });
 

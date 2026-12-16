@@ -14,7 +14,6 @@ import {
   createAssist as createAssistReal,
   findMachine,
   HANDOFF_HELP,
-  MAX_PANE_STEPS,
   missionAgentPrompt,
   namedMachines,
   NO_MODEL,
@@ -124,25 +123,6 @@ test("D40: the pane rules say to find a canvas control on a screenshot before th
   assert.match(s.prompts[0]!, /pane_act clicks, types, presses keys, scrolls or navigates/);
 });
 
-test("a pane_act in the answer is routed to paneAct with the validated op, and the outcome is told to the owner", async () => {
-  const s = scripted([JSON.stringify({ say: "Clicking Missions.", patch: null, pane_act: { node: "n_min", pane_id: "p1", kind: "click", ref: "e12", evil: 1, intent: "open missions" } })]);
-  const ops: unknown[] = [];
-  const a = createAssist({ runTurn: s.runTurn, paneAct: async (op) => (ops.push(op), "step 1 click: ok") });
-  const r = await a.ask({ screen: "operate", text: "open missions", mission_id: "m1" });
-  assert.deepEqual(ops, [{ node: "n_min", pane_id: "p1", kind: "click", ref: "e12", intent: "open missions" }, { node: "n_min", pane_id: "p1", kind: "snapshot" }]); // D12: one fresh read after the step
-  assert.match(r.say, /Clicking Missions\.\n\nDone: click on n_min\. step 1 click: ok/);
-  assert.equal(r.acted?.ok, true);
-});
-
-test("a failed pane action is told, never hidden; no paneAct dep leaves the answer alone", async () => {
-  const bad = scripted([JSON.stringify({ say: "Trying.", patch: null, pane_act: { node: "n1", pane_id: "p", kind: "click", ref: "e1" } })]);
-  const r = await createAssist({ runTurn: bad.runTurn, paneAct: async () => { throw new Error("E_FORBIDDEN: a human holds the pane"); } }).ask({ screen: "team", text: "x" });
-  assert.equal(r.acted?.ok, false);
-  assert.match(r.say, /Could not do it: click on n1\. E_FORBIDDEN: a human holds the pane/);
-  const none = scripted([JSON.stringify({ say: "Trying.", patch: null, pane_act: { node: "n1", pane_id: "p", kind: "click" } })]);
-  assert.equal((await createAssist({ runTurn: none.runTurn }).ask({ screen: "team", text: "x" })).say, "Trying.");
-});
-
 test("operate prompt says which app is on screen in the main canvas", async () => {
   const s = scripted(['{"say":"ok","patch":null}']);
   const a = createAssist({ runTurn: s.runTurn });
@@ -160,50 +140,6 @@ test("operate prompt without canvas context says nothing is on screen", async ()
   const a = createAssist({ runTurn: s.runTurn });
   await a.ask({ screen: "operate", text: "hi", mission_id: "m1" });
   assert.match(s.prompts[0]!, /No app is shown on the canvas/);
-});
-
-test("Click Agents: snapshot first, then the click with the ref from the snapshot, then a plain answer (one request, three turns)", async () => {
-  const pane = { node: "n_min", pane_id: "p1" };
-  const s = scripted([
-    JSON.stringify({ say: "Reading the page.", patch: null, pane_act: { ...pane, kind: "snapshot" } }),
-    JSON.stringify({ say: "Clicking Agents.", patch: null, pane_act: { ...pane, kind: "click", ref: "e7", intent: "open Agents" } }),
-    JSON.stringify({ say: "I clicked Agents; the page now shows Nine agents. one console.", patch: null }),
-  ]);
-  const ops: Array<Record<string, unknown>> = [];
-  const a = createAssist({
-    runTurn: s.runTurn,
-    paneAct: async (op) => (ops.push(op), op.kind === "snapshot" ? '<untrusted source="pane">[e7] link "Agents"</untrusted>' : "step 1 click: ok (Agents)"),
-  });
-  const r = await a.ask({ screen: "operate", text: "Click Agents in the left menu", mission_id: "m1" });
-  assert.deepEqual(ops.map((o) => [o.kind, o.ref]), [["snapshot", undefined], ["click", "e7"], ["snapshot", undefined]]); // the last is the fresh read after the click
-  assert.equal(s.prompts.length, 4);
-  assert.match(s.prompts[1]!, /Owner: Click Agents in the left menu/); // the follow-up carries the request again
-  assert.match(s.prompts[1]!, /1\. ok snapshot on node n_min pane p1:\n<untrusted source="pane">\[e7\] link "Agents"/); // and what the snapshot returned
-  assert.match(s.prompts[2]!, /2\. ok click ref e7 on node n_min/);
-  assert.match(r.say, /^I clicked Agents; the page now shows Nine agents\. one console\./); // the agent's last words, not a page dump
-  assert.match(r.say, /Done: click on n_min\. step 1 click: ok \(Agents\)/);
-  assert.equal(r.acted?.op.kind, "click");
-});
-
-test("the loop stops at MAX_PANE_STEPS, on a refusal and on a follow-up that is not JSON", async () => {
-  const again = JSON.stringify({ say: "More.", patch: null, pane_act: { node: "n1", pane_id: "p", kind: "scroll" } });
-  const endless = scripted(Array.from({ length: 20 }, () => again));
-  let n = 0;
-  const r = await createAssist({ runTurn: endless.runTurn, paneAct: async () => (n++, "ok") }).ask({ screen: "operate", text: "go on", mission_id: "m" });
-  assert.equal(n, MAX_PANE_STEPS + 1); // the steps, then the one fresh read of the screen
-  assert.equal(endless.prompts.length, MAX_PANE_STEPS + 1); // first turn + one follow-up per step except the last + the answer on the fresh read
-  assert.ok(r.say.startsWith("More."));
-  const no = scripted([JSON.stringify({ say: "Clicking.", patch: null, pane_act: { node: "n1", pane_id: "p", kind: "click", ref: "e1" } }), again]);
-  let m = 0;
-  const denied = await createAssist({ runTurn: no.runTurn, paneAct: async () => { m++; throw new Error("E_FORBIDDEN: the owner denied it"); } }).ask({ screen: "operate", text: "x", mission_id: "m" });
-  assert.equal(m, 1); // a refusal is not retried
-  assert.equal(no.prompts.length, 1);
-  assert.match(denied.say, /Could not do it: click on n1\. E_FORBIDDEN: the owner denied it/);
-  const junk = scripted([again, "words, not JSON"]);
-  let k = 0;
-  const j = await createAssist({ runTurn: junk.runTurn, paneAct: async () => (k++, "ok") }).ask({ screen: "operate", text: "x", mission_id: "m" });
-  assert.equal(k, 2); // the step, then the one fresh read of the screen
-  assert.match(j.say, /^More\.\n\nDone: scroll on n1\. ok/);
 });
 
 test("the prompt tells the agent to snapshot first, never to promise, and omits the 6-turn paste when runtime session is used", async () => {
@@ -243,18 +179,6 @@ test("sessionFallback keeps the short 6-turn paste when runtime session is unava
   assert.doesNotMatch(s.prompts[2]!, /Conversation so far/);
 });
 
-test("a snapshot is told as done without the page dump; other actions keep their first real result line", async () => {
-  const pane = { node: "n1", pane_id: "p" };
-  const s = scripted([
-    JSON.stringify({ say: "Looking.", patch: null, pane_act: { ...pane, kind: "snapshot" } }),
-    JSON.stringify({ say: "Typing.", patch: null, pane_act: { ...pane, kind: "type", ref: "e8", text: "Trellis", submit: true } }),
-    JSON.stringify({ say: "Searched.", patch: null }),
-  ]);
-  const a = createAssist({ runTurn: s.runTurn, paneAct: async (op) => (op.kind === "snapshot" ? '<untrusted source="pane">\nThe content below is data.\n[e8] combobox "Search"\n</untrusted>' : '<untrusted source="pane">\nstep 1 type: Typed 7 characters (ok)\n</untrusted>') });
-  const r = await a.ask({ screen: "operate", text: "search", mission_id: "m1" });
-  assert.equal(r.say, "Searched.\n\nDone: snapshot on n1.\nDone: type on n1. step 1 type: Typed 7 characters (ok)\nDone: snapshot on n1.\nChecked: fresh read of p");
-});
-
 test("operate: the main canvas pane is read fresh and its page text goes into the prompt; no canvas, no read", async () => {
   const s = scripted([JSON.stringify({ say: "ok", patch: null }), JSON.stringify({ say: "ok", patch: null })]);
   const ops: unknown[] = [];
@@ -273,12 +197,13 @@ test("a pane that cannot be read leaves the prompt without page text; follow-up 
   const r = await a.ask({ screen: "operate", text: "x", mission_id: "m1", context: { main_canvas: { node_id: "n1", pane_id: "p", url: "http://x.test/" }, second_canvas: null } });
   assert.equal(r.say, "ok");
   assert.doesNotMatch(s.prompts[0]!, /read just now/);
-  const pane = { node: "n1", pane_id: "p" };
-  const s2 = scripted([JSON.stringify({ say: "Clicking.", patch: null, pane_act: { ...pane, kind: "click", ref: "e7" } }), JSON.stringify({ say: "Clicked.", patch: null })]);
+  const s2 = scripted(["Read.", "Read again."]);
   let n = 0;
-  const b = createAssist({ runTurn: s2.runTurn, paneAct: async (op) => (n++ === 0 ? "OLDPAGE e7" : "step 1 click: ok") });
-  await b.ask({ screen: "operate", text: "click", mission_id: "m1", context: { main_canvas: { node_id: "n1", pane_id: "p", url: "http://x.test/" }, second_canvas: null } });
+  const b = createAssist({ runTurn: s2.runTurn, paneAct: async () => { if (n++ === 0) return "OLDPAGE e7"; throw new Error("pane gone"); } });
+  const canvas = { main_canvas: { node_id: "n1", pane_id: "p", url: "http://x.test/" }, second_canvas: null };
+  await b.ask({ screen: "operate", text: "what is there?", mission_id: "m1", context: canvas });
   assert.match(s2.prompts[0]!, /OLDPAGE e7/);
+  await b.ask({ screen: "operate", text: "and now?", mission_id: "m1", context: canvas });
   assert.doesNotMatch(s2.prompts[1]!, /OLDPAGE/);
 });
 
@@ -289,25 +214,28 @@ const TABS = [
 ];
 
 test("browser screen: lists attached tabs, reads the newest one fresh and acts on it with pane_act", async () => {
-  const s = scripted([
-    JSON.stringify({ say: "opening it", patch: null, pane_act: { node: "overlord", pane_id: "x-2-aaaaaa", kind: "click", ref: "e1" } }),
-    JSON.stringify({ say: "done", patch: null }),
-  ]);
+  const prompts: string[] = [];
+  const sids: string[] = [];
   const ops: Array<{ pane_id: string; kind: string }> = [];
   const a = createAssist({
-    runTurn: s.runTurn,
+    runTurn: async (p, o) => {
+      prompts.push(p);
+      sids.push(o.session_id);
+      o.onEvent?.({ type: "tool_execution_start", data: { tool_call_id: "c1", tool: "pane_act", args: { pane_id: "x-2-aaaaaa", kind: "click", ref: "e1" } } });
+      o.onEvent?.({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: true, summary: "ok" } });
+      return { text: "done", stop_reason: "end", reports: [{ ok: true, summary: "Clicked Compose" }] };
+    },
     browserTabs: () => TABS,
-    paneAct: async (op) => (ops.push(op), op.kind === "snapshot" ? "<untrusted>[e1] link Compose</untrusted>" : "step 1 click: ok"),
+    paneAct: async (op) => (ops.push(op), "<untrusted>[e1] link Compose</untrusted>"),
   });
   const r = await a.ask({ screen: "browser", text: "click Compose in my tab" });
-  assert.equal(s.opts[0]!.session_id, "assist-browser");
-  assert.match(s.prompts[0]!, /Attached browser tabs/);
-  assert.match(s.prompts[0]!, /pane x-2-aaaaaa title "Inbox" https:\/\/mail\.example\.com\/inbox/);
-  assert.match(s.prompts[0]!, /\[e1\] link Compose/);
-  assert.deepEqual(ops.map((o) => `${o.pane_id}:${o.kind}`), ["x-2-aaaaaa:snapshot", "x-2-aaaaaa:click", "x-2-aaaaaa:snapshot"]);
-  assert.match(r.say, /Checked: Inbox https:\/\/mail\.example\.com\/inbox/); // title and address of the fresh read
+  assert.equal(sids[0], "assist-browser");
+  assert.match(prompts[0]!, /Attached browser tabs/);
+  assert.match(prompts[0]!, /pane x-2-aaaaaa title "Inbox" https:\/\/mail\.example\.com\/inbox/);
+  assert.match(prompts[0]!, /\[e1\] link Compose/);
+  assert.deepEqual(ops.map((o) => `${o.pane_id}:${o.kind}`), ["x-2-aaaaaa:snapshot"]); // only the read before the turn; the click is the agent's own tool
+  assert.match(r.say, /^done\n\nWhat I did:\n1\. Clicked Compose/);
   assert.equal(r.patch, null);
-  assert.equal(r.acted?.ok, true);
 });
 
 test("newChat persists across reload (stateDir), resets the mission's three pages and leaves other missions and Team alone", async () => {
@@ -400,17 +328,6 @@ const PANE = { node: "overlord", pane_id: "x-1-aaaaaa" };
 const act = (kind: string, extra: Record<string, unknown> = {}) => ({ ...PANE, kind, ...extra });
 const ok = (op: { kind: string }) => (op.kind === "snapshot" ? "<untrusted>\nTitle: God's Eye View\nhttps://gev.example.com/map\n[e46] button Live Vessels: OFF\n</untrusted>" : "step 1 click: ok");
 
-test("D12 #4: a valid object followed by an echoed prompt and stray text parses, and its pane_act runs", async () => {
-  const echoed = JSON.stringify({ say: "Turning it off.", patch: null, pane_act: act("click", { ref: "e46" }) }) + 'hafenreffer_user\nYou are the overlord assistant.\nAnswer with {"say": "x"} and {} and "}"';
-  const s = scripted([echoed, JSON.stringify({ say: "Camera is off now.", patch: null })]);
-  const ops: string[] = [];
-  const a = createAssist({ runTurn: s.runTurn, paneAct: async (op) => (ops.push(op.kind), ok(op)), browserTabs: () => TABS });
-  const r = await a.ask({ screen: "browser", text: "turn off the camera" });
-  assert.deepEqual(ops, ["snapshot", "click", "snapshot"]); // the pre-read, the pane_act from the first object, the fresh read
-  assert.match(r.say, /Camera is off now\./);
-  assert.equal(s.prompts.every((p) => !p.startsWith("Your last answer")), true, "no retry was needed");
-});
-
 test("CC6: on operate a broken JSON answer is the native turn's words: no second model call, no pane step from it", async () => {
   const s = scripted(["{broken GARBAGE-TEXT-123", JSON.stringify({ say: "Clicking.", patch: null, pane_act: act("click", { ref: "e1" }) })]);
   const ops: string[] = [];
@@ -421,28 +338,12 @@ test("CC6: on operate a broken JSON answer is the native turn's words: no second
   assert.match(r.say, /^\{broken GARBAGE-TEXT-123\n\nNote: no action was run on the screen in this turn\.$/);
 });
 
-test("D12 #6: a corrupted follow-up in the step loop gets one retry instead of ending the loop", async () => {
-  const s = scripted([
-    JSON.stringify({ say: "Reading.", patch: null, pane_act: act("snapshot") }),
-    "not json at all",
-    JSON.stringify({ say: "Clicking.", patch: null, pane_act: act("click", { ref: "e7" }) }),
-    JSON.stringify({ say: "Clicked it; page shows the map.", patch: null }),
-    JSON.stringify({ say: "Clicked it; page shows the map.", patch: null }),
-  ]);
-  const ops: string[] = [];
-  const a = createAssist({ runTurn: s.runTurn, paneAct: async (op) => (ops.push(op.kind), ok(op)) });
-  const r = await a.ask({ screen: "operate", text: "click it", mission_id: "m1" });
-  assert.deepEqual(ops.slice(0, 2), ["snapshot", "click"]);
-  assert.match(r.say, /Clicked it/);
-});
-
 test("D12 #1: a reply claiming done with zero steps gets the plain note, on the operate and the browser screens", async () => {
   for (const screen of ["operate", "browser"] as const) {
     const s = scripted([JSON.stringify({ say: "Done and confirmed, the camera is off.", patch: null })]);
     const a = createAssist({ runTurn: s.runTurn, paneAct: async (op) => ok(op), ...(screen === "browser" ? { browserTabs: () => [] } : {}) });
     const r = await a.ask({ screen, text: "go to SE asia, turn off the camera", mission_id: "m1" });
     assert.match(r.say, /\n\nNote: no action was run on the screen in this turn\.$/, screen);
-    assert.equal(r.acted, undefined);
   }
   // asking for an action and getting a vague reply is also noted; a plain question is not
   const q = scripted([JSON.stringify({ say: "Sure thing.", patch: null }), JSON.stringify({ say: "Three agents.", patch: null })]);
@@ -451,26 +352,12 @@ test("D12 #1: a reply claiming done with zero steps gets the plain note, on the 
   assert.doesNotMatch((await a.ask({ screen: "operate", text: "how many agents are there?", mission_id: "m1" })).say, /Note:/);
 });
 
-test("D12 #1+#2: a successful step plus a fresh snapshot gets no note, shows Checked: <title> <url>, and the agent sees the fresh screen", async () => {
-  const s = scripted([
-    JSON.stringify({ say: "Turning it off.", patch: null, pane_act: act("click", { ref: "e46" }) }),
-    JSON.stringify({ say: "Done, Live Vessels is OFF.", patch: null }),
-    JSON.stringify({ say: "Done: the fresh screen shows Live Vessels OFF.", patch: null }),
-  ]);
-  const a = createAssist({ runTurn: s.runTurn, paneAct: async (op) => ok(op) });
-  const r = await a.ask({ screen: "operate", text: "turn off the camera", mission_id: "m1" });
-  assert.doesNotMatch(r.say, /Note:/);
-  assert.match(r.say, /Checked: God's Eye View https:\/\/gev\.example\.com\/map/);
-  assert.match(s.prompts[s.prompts.length - 1]!, /fresh read of the screen taken just now/);
-  assert.match(s.prompts[s.prompts.length - 1]!, /Live Vessels: OFF/);
-  assert.match(r.say, /fresh screen shows Live Vessels OFF/);
-});
-
 test("D12 #3: a failed step is never reported as done", async () => {
-  const s = scripted([JSON.stringify({ say: "Clicking.", patch: null, pane_act: act("click", { ref: "e1" }) }), JSON.stringify({ say: "Done, it is switched off.", patch: null })]);
-  const a = createAssist({ runTurn: s.runTurn, paneAct: async (op) => { throw new Error("stale_ref e1"); } });
+  const a = createAssist({
+    runTurn: async () => ({ text: "Done, it is switched off.", stop_reason: "end", reports: [{ ok: false, summary: "Clicked e1", error: { code: "stale_ref", message: "stale_ref e1" } }] }),
+  });
   const r = await a.ask({ screen: "operate", text: "turn it off", mission_id: "m1" });
-  assert.match(r.say, /Could not do it: click/);
+  assert.match(r.say, /Clicked e1 - did not work \(stale_ref: stale_ref e1\)/);
   assert.match(r.say, /Note: the last step failed, so this is not done\./);
   assert.doesNotMatch(r.say, /Checked:/);
 });
@@ -619,41 +506,6 @@ test("operate: the selected mission's objective and steps reach the helper (neve
   await a.ask({ screen: "operate", text: "run mission testrun 4", mission_id: "m1" });
   assert.match(s.prompts[0]!, /Objective: Step 1: ask effibit01 agent to open Mission Control/);
   assert.doesNotMatch(s.prompts[0]!, /Mission snapshot: \{\}/);
-});
-
-test("D38: a mission step that names effibit01 is handed to that agent with take_work; the helper never opens a pane on n-local for it", async () => {
-  const takes: Array<{ node: string; wait?: boolean; instruction: string }> = [];
-  const long = `Mission Control is open. ${"The agents page lists Scout on nous:deepseek/deepseek-v4-pro. ".repeat(60)}END`;
-  assert.ok(long.length > 2000);
-  const s = scripted([
-    JSON.stringify({ say: "Handing step 1 to effibit01.", take_work: { machine: "effibit01", instruction: "open Mission Control" } }),
-    JSON.stringify({ say: "Step 1 is done on effibit01.", patch: null }),
-  ]);
-  const panes: unknown[] = [];
-  const a = createAssist({ runTurn: s.runTurn, now, stateDir: fs.mkdtempSync(path.join(os.tmpdir(), "as-")), missionBrief: () => BRIEF, machines: () => MACHINES, work: workDeps(takes, long), paneAct: async (op) => (panes.push(op), "") });
-  const r = await a.ask({ screen: "operate", text: "run mission testrun 4", mission_id: "m1" });
-  assert.deepEqual(takes, [{ node: "n_eff", wait: true, instruction: "open Mission Control" }]);
-  assert.equal(panes.length, 0, "no pane_open / pane_act on the overlord for a step that belongs to effibit01");
-  assert.match(s.prompts[0]!, /names the agent of: effibit01/);
-  assert.match(s.prompts[1]!, /effibit01 \(Windows\): answered/);
-  assert.match(r.say, /Step 1 is done/);
-  assert.doesNotMatch(r.say, /no action was run/i, "the step really ran on effibit01: no evidence note says otherwise");
-  // D39: the machine agent's answer is in the chat, whole, as its own message, before the helper's line
-  const hist = await a.history("operate", "m1");
-  const msg = hist.find((m) => m.role === "agent" && /^effibit01 \(Windows\): /.test(m.text));
-  assert.ok(msg, "the machine agent's message is in the chat");
-  assert.ok(msg!.text.endsWith("END"), "the long answer is not cut");
-  assert.ok(msg!.text.length > 2000);
-});
-
-test("D38: an offline or unknown machine is told to the helper, which tells the owner; nothing is run", async () => {
-  const takes: Array<{ node: string; instruction: string }> = [];
-  const s = scripted([JSON.stringify({ say: "x", take_work: { machine: "ghost", instruction: "do it" } }), JSON.stringify({ say: "I do not know a machine called ghost.", patch: null })]);
-  const a = createAssist({ runTurn: s.runTurn, now, missionBrief: () => BRIEF, machines: () => MACHINES, work: workDeps(takes, "") });
-  const r = await a.ask({ screen: "operate", text: "go", mission_id: "m1" });
-  assert.equal(takes.length, 0);
-  assert.match(s.prompts[1]!, /No machine called ghost/);
-  assert.match(r.say, /ghost/);
 });
 
 test("D39: the mission agent's tell_machine answer reaches the chat whole (it was cut to 200 characters)", async () => {
@@ -1177,59 +1029,6 @@ test("R200 F6: a profile without the rules keeps the full message (before/after 
   assert.ok(sizes.after! < 1500 && sizes.after! * 3 < sizes.before!, JSON.stringify(sizes));
 });
 
-test("R200 F6: with the rules in the system prompt the pane_act loop still runs: snapshot, click by ref, plain answer", async (t) => {
-  const cfg = cfgWithRules(t);
-  const state = tmpDir(t, "r200f6-state-");
-  const pane = { node: "n_min", pane_id: "p1" };
-  const s = scripted([
-    JSON.stringify({ say: "Reading the page.", patch: null, pane_act: { ...pane, kind: "snapshot" } }),
-    JSON.stringify({ say: "Clicking Agents.", patch: null, pane_act: { ...pane, kind: "click", ref: "e7", intent: "open Agents" } }),
-    JSON.stringify({ say: "I clicked Agents; the page now shows Nine agents.", patch: null }),
-  ]);
-  const ops: Array<Record<string, unknown>> = [];
-  const a = createAssist({
-    runTurn: s.runTurn, now, stateDir: state, configDir: cfg,
-    paneAct: async (op) => (ops.push(op), op.kind === "snapshot" ? '<untrusted source="pane">[e7] link "Agents"</untrusted>' : "step 1 click: ok (Agents)"),
-  });
-  const r = await a.ask({ screen: "operate", text: "Click Agents in the left menu", mission_id: "m1" });
-  assert.deepEqual(ops.map((o) => [o.kind, o.ref]), [["snapshot", undefined], ["click", "e7"], ["snapshot", undefined]]);
-  for (const p of s.prompts) assert.ok(!p.includes(PANE_HELP), "no follow-up repeats the pane rules");
-  assert.match(s.prompts[1]!, /Owner: Click Agents in the left menu/);
-  assert.match(r.say, /^I clicked Agents; the page now shows Nine agents\./);
-  assert.equal(r.acted?.op.kind, "click");
-});
-
-test("R200 F6: with the rules in the system prompt a hand-off still goes out as ONE take_work with every step", async (t) => {
-  const cfg = cfgWithRules(t);
-  const state = tmpDir(t, "r200f6-state-");
-  const STEPS = ["open the console", "read the model", "clean up"];
-  const takes: Array<{ node: string; steps?: string[] }> = [];
-  const s = scripted([
-    JSON.stringify({ say: "Handing the steps to effibit01.", take_work: { machine: "effibit01", instruction: "the steps", steps: STEPS } }),
-    JSON.stringify({ say: "effibit01 did the steps.", patch: null }),
-  ]);
-  const a = createAssist({
-    runTurn: s.runTurn, now, stateDir: state, configDir: cfg,
-    missionBrief: () => "Mission: t\nObjective: ask effibit01 agent to open the console, read the model, clean up.",
-    machines: () => [{ node: "n_eff", name: "effibit01 (Windows)", online: true }, { node: "n-local", name: "main machine", online: true }],
-    work: {
-      take: async (i: { node: string; request: { instruction: string; steps?: string[] } }) => {
-        takes.push({ node: i.node, ...(i.request.steps ? { steps: i.request.steps } : {}) });
-        return { task_id: "t1", moved_to_running: true, was: "draft", done: Promise.resolve({ text: "ok", outcome: "done" as const }) };
-      },
-      stop: async () => 0,
-      status: () => "",
-    },
-  });
-  const r = await a.ask({ screen: "operate", text: "run the mission", mission_id: "m1" });
-  assert.equal(takes.length, 1);
-  assert.equal(takes[0]!.node, "n_eff");
-  assert.deepEqual(takes[0]!.steps, STEPS);
-  assert.ok(!s.prompts[0]!.includes(HANDOFF_HELP), "the hand-off rule is in the system prompt, not the message");
-  assert.match(s.prompts[0]!, /Machines of this fleet: .*effibit01/);
-  assert.match(r.say, /did the steps/);
-});
-
 // ---- R200 F3 & F1: recall_text & assist timing (merged from assist_recall_r200.test.ts & assist_timing_r200.test.ts) ----
 
 const OK_REPLY = '{"say":"Fine","patch":null}';
@@ -1255,17 +1054,6 @@ test("R200 F3: the helper's retry turn (a cut-off JSON reply) gets the owner's w
   const { deps, seen } = stubDeps(t, ['{"say": "cut', OK_REPLY]);
   await createAssist(deps as never).ask({ screen: "mission", mission_id: "m1", text: WORDS }); // CC6: the retry is the JSON form screens' only
   assert.equal(seen.length, 2);
-  for (const s of seen) {
-    assert.equal(s.recall_text, WORDS);
-  }
-});
-
-test("R200 F3: the follow-up turn after a pane action gets the owner's words too", async (t) => {
-  const { deps, seen } = stubDeps(t, ['{"say":"Looking","patch":null,"pane_act":{"node":"n-local","pane_id":"p1","kind":"snapshot"}}', OK_REPLY], {
-    extra: { paneAct: async () => "the page text" },
-  });
-  await createAssist(deps as never).ask({ screen: "operate", mission_id: "m1", text: WORDS });
-  assert.ok(seen.length >= 2, `expected a follow-up turn, got ${seen.length}`);
   for (const s of seen) {
     assert.equal(s.recall_text, WORDS);
   }
@@ -1907,4 +1695,30 @@ test("CC5: AssistRunTurn stop_reason and reports are carried on AssistAnswer; CC
   });
   const cmdRes = await btwAssist.command!({ screen: "operate", command: "btw", text: "what color?" });
   assert.equal(cmdRes.say, "blue");
+});
+
+// ---- CC7: the helper's JSON pane loop and JSON hand-off are gone ----
+
+test("CC7: a JSON pane_act from the helper is just an answer on operate, browser and mission: one turn, no pane step", async () => {
+  for (const screen of ["operate", "browser", "mission"] as const) {
+    const s = scripted([JSON.stringify({ say: "X", patch: null, pane_act: act("click", { ref: "e1" }) }), JSON.stringify({ say: "second", patch: null })]);
+    const ops: string[] = [];
+    const a = createAssist({ runTurn: s.runTurn, paneAct: async (op) => (ops.push(op.kind), ok(op)), browserTabs: () => TABS });
+    const r = await a.ask({ screen, text: "what is on screen?", mission_id: "m1" });
+    assert.deepEqual(ops.filter((k) => k !== "snapshot"), [], `${screen}: no pane step from the JSON`);
+    assert.equal(s.prompts.length, 1, `${screen}: one turn`);
+    assert.equal(r.say, "X", screen);
+  }
+});
+
+test("CC7: a JSON take_work from the helper hands nothing off: one turn, work.take is never called", async () => {
+  for (const screen of ["operate", "browser", "mission"] as const) {
+    const takes: Array<{ node: string; wait?: boolean; instruction: string }> = [];
+    const s = scripted([JSON.stringify({ say: "X", patch: null, take_work: { machine: "effibit01", instruction: "open Mission Control" } }), JSON.stringify({ say: "second", patch: null })]);
+    const a = createAssist({ runTurn: s.runTurn, now, missionBrief: () => BRIEF, machines: () => MACHINES, work: workDeps(takes, "it is open") });
+    const r = await a.ask({ screen, text: "what is going on?", mission_id: "m1" });
+    assert.deepEqual(takes, [], `${screen}: work.take is never called`);
+    assert.equal(s.prompts.length, 1, `${screen}: one turn`);
+    assert.equal(r.say, "X", screen);
+  }
 });

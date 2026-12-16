@@ -9,7 +9,7 @@ import { planGaps } from "../plan/turn.ts";
 type PartialJson = {
   extractJson(text: string): unknown;
   balancedEnd(s: string, start: number): number;
-  readPartialReply(raw: string): { say: string; acts: boolean };
+  readPartialReply(raw: string): { say: string };
 };
 const mod = (): Promise<PartialJson> => import("./partial_json.ts") as Promise<PartialJson>;
 
@@ -59,20 +59,20 @@ test("partial_json balancedEnd: string and escape aware, -1 when the object neve
 });
 
 // readPartialReply: the reply while it is still being written
-const PARTIAL_CASES: Array<[string, { say: string; acts: boolean }]> = [
-  ['{"say":"Hel', { say: "Hel", acts: false }],
-  ['{"say":"Hello"', { say: "Hello", acts: false }],
-  ['{"say":"Clicking","pane_act":{"node"', { say: "Clicking", acts: true }],
-  ['{"say":"Handing over","take_work":{', { say: "Handing over", acts: true }],
-  ['{"say":"a\\', { say: "a", acts: false }],
-  ['{"say":"x\\u00', { say: "x", acts: false }],
-  ['{"say":"line\\nnext \\u00e9"', { say: "line\nnext é", acts: false }],
-  ['{"say":"\\ud83d', { say: "", acts: false }],
-  ['Sure: {"say":"ok"}', { say: "ok", acts: false }],
-  ['{"say":"one"}{"say":"two"}', { say: "one", acts: false }],
-  ['{"patch":{"say":"inner"},"say":"top"}', { say: "top", acts: false }],
-  ['{"pane_act":"not an object","say":"s"}', { say: "s", acts: false }],
-  ["", { say: "", acts: false }],
+const PARTIAL_CASES: Array<[string, { say: string }]> = [
+  ['{"say":"Hel', { say: "Hel" }],
+  ['{"say":"Hello"', { say: "Hello" }],
+  ['{"say":"Clicking","pane_act":{"node"', { say: "Clicking" }],
+  ['{"say":"Handing over","take_work":{', { say: "Handing over" }],
+  ['{"say":"a\\', { say: "a" }],
+  ['{"say":"x\\u00', { say: "x" }],
+  ['{"say":"line\\nnext \\u00e9"', { say: "line\nnext é" }],
+  ['{"say":"\\ud83d', { say: "" }],
+  ['Sure: {"say":"ok"}', { say: "ok" }],
+  ['{"say":"one"}{"say":"two"}', { say: "one" }],
+  ['{"patch":{"say":"inner"},"say":"top"}', { say: "top" }],
+  ['{"pane_act":"not an object","say":"s"}', { say: "s" }],
+  ["", { say: "" }],
 ];
 
 for (const [input, want] of PARTIAL_CASES) {
@@ -104,3 +104,8 @@ for (const [input, want] of GAP_CASES) {
     assert.deepEqual(planGaps(input), want);
   });
 }
+
+test("CC7: readPartialReply reads past a say-less pane_act or take_work object to the say that follows", () => {
+  assert.deepEqual(readPartialReply('{"pane_act":{"kind":"click"}}{"say":"after"}'), { say: "after" });
+  assert.deepEqual(readPartialReply('{"take_work":{"machine":"ryzen"}} {"say":"later'), { say: "later" });
+});

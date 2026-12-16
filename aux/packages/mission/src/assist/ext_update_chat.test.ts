@@ -48,6 +48,9 @@ class FakeSocket {
   }
 }
 
+/** An agent turn whose own pane tool failed to click in the add-on's tab. */
+const failedClick = async () => ({ text: "I could not click Save.", reports: [{ ok: false, summary: "click Save", error: { code: "E_EXT", message: "click failed" } }] });
+
 const NOTICE_IN_PROMPT = /add-on update notice|Your Edge add-on is|press Reload on the Kheira add-on|trellis-browser-ext\.zip/i;
 
 test("D100: chat prompt never carries the update line (older, equal or newer add-on); the reply still names it after a failed add-on step", async () => {
@@ -91,11 +94,7 @@ test("D100: chat prompt never carries the update line (older, equal or newer add
 
 test("D100: when a browser add-on action fails in chat while version differs, the reply names the out-of-date add-on and how to update", async () => {
   const a = createAssist({
-    runTurn: async () => JSON.stringify({
-      say: "Clicking Save.",
-      patch: null,
-      pane_act: { node: "effibit01", pane_id: "x-7-s1", kind: "click", ref: "e1" },
-    }),
+    runTurn: failedClick,
     browserTabs: () => [{ node: "effibit01", pane_id: "x-7-s1", app: "example", url: "https://example.com", title: "Example" }],
     browserStatus: () => ({
       connected: true,
@@ -104,9 +103,7 @@ test("D100: when a browser add-on action fails in chat while version differs, th
       current_ext_version: "1.0.4",
       download: "/get/trellis-browser-ext.zip",
     }),
-    paneAct: async () => {
-      throw new Error("click failed");
-    },
+    paneAct: async () => "Example",
   });
   const r = await a.ask({ screen: "operate", text: "click Save in my tab", mission_id: "m1" });
   assert.match(
@@ -117,11 +114,7 @@ test("D100: when a browser add-on action fails in chat while version differs, th
 
   // Same version: no update message appended on failure
   const b = createAssist({
-    runTurn: async () => JSON.stringify({
-      say: "Clicking Save.",
-      patch: null,
-      pane_act: { node: "effibit01", pane_id: "x-7-s1", kind: "click", ref: "e1" },
-    }),
+    runTurn: failedClick,
     browserTabs: () => [{ node: "effibit01", pane_id: "x-7-s1", app: "example", url: "https://example.com", title: "Example" }],
     browserStatus: () => ({
       connected: true,
@@ -130,9 +123,7 @@ test("D100: when a browser add-on action fails in chat while version differs, th
       current_ext_version: "1.0.4",
       download: "/get/trellis-browser-ext.zip",
     }),
-    paneAct: async () => {
-      throw new Error("click failed");
-    },
+    paneAct: async () => "Example",
   });
   const r2 = await b.ask({ screen: "operate", text: "click Save in my tab", mission_id: "m1" });
   assert.doesNotMatch(r2.say, /extensions page and press Reload/);
@@ -156,24 +147,11 @@ test("D100: createAssist without deps.browserStatus reads the active BrowserExtS
         prompts.push(p);
         return '{"say":"ok","patch":null}';
       },
-      paneAct: async () => {
-        throw new Error("click failed");
-      },
     });
     await a1.ask({ screen: "operate", text: "why is my Edge add-on not working?" });
     assert.doesNotMatch(prompts[0]!, NOTICE_IN_PROMPT);
 
-    const a2 = createAssist({
-      runTurn: async () =>
-        JSON.stringify({
-          say: "Clicking Save.",
-          patch: null,
-          pane_act: { node: "effibit01", pane_id: "x-7-s1", kind: "click", ref: "e1" },
-        }),
-      paneAct: async () => {
-        throw new Error("click failed");
-      },
-    });
+    const a2 = createAssist({ runTurn: failedClick });
     const r = await a2.ask({ screen: "operate", text: "click Save in my tab", mission_id: "m1" });
     assert.match(r.say, /Your Edge add-on is 1\.0\.3, Kheira is 1\.2\.0:/);
     assert.match(r.say, /\/get\/trellis-browser-ext\.zip/);

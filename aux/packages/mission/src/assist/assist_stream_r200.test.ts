@@ -8,7 +8,7 @@ type Partial = { active: boolean; seq: number; say?: string; msg_id?: string };
 type Deps = Parameters<typeof assistMod.createAssist>[0];
 type Ask = Parameters<ReturnType<typeof assistMod.createAssist>["ask"]>[0];
 const mod = assistMod as unknown as {
-  readPartialReply(raw: string): { say: string; acts: boolean };
+  readPartialReply(raw: string): { say: string };
 };
 
 const DONE = '{"say":"Done","patch":null}';
@@ -87,20 +87,6 @@ test("R200 F5a: readPartialReply ignores fences before the first brace and neste
   assert.equal(say('Here it is: {"say":"hi'), "hi");
   assert.equal(say('{"patch":{"say":"no"'), "");
   assert.equal(say('{"patch":{"say":"no","x":[1,{"say":"no"}]},"say":"yes'), "yes");
-});
-
-test("R200 F5a: readPartialReply says when the reply acts (top-level pane_act / take_work object)", () => {
-  const acts = (raw: string) => mod.readPartialReply(raw).acts;
-  assert.equal(acts('{"say":"hi"'), false);
-  assert.equal(acts('{"say":"hi","pane_act":'), false);
-  assert.equal(acts('{"say":"hi","pane_act":{'), true);
-  assert.equal(acts('{"say":"hi","pane_act": {"kind":"cli'), true);
-  assert.equal(acts('{"pane_act":{"kind":"click"}'), true);
-  assert.equal(acts('{"say":"hi","take_work":{"instr'), true);
-  assert.equal(acts('{"say":"hi","pane_act": null,"patch":null}'), false);
-  assert.equal(acts('{"say":"hi","take_work":null}'), false);
-  assert.equal(acts('{"patch":{"pane_act":{"kind":"click"}}'), false);
-  assert.equal(acts(String.raw`{"say":"write \"pane_act\":{ here"`), false);
 });
 
 test("R200 F5a: five pieces of a reply give growing partials; the final answer is unchanged", async () => {
@@ -206,49 +192,6 @@ const paneSetup = () => {
   return { ...s, ops };
 };
 const onPane = (text: string) => ({ screen: "operate", text, canvas: [{ node: "n1", pane_id: "p1" }] }) as Ask;
-
-test("R200 F5a: a reply that carries pane_act gives no partial, and the follow-up model calls never stream", async () => {
-  const s = paneSetup();
-  let asked: Promise<unknown> | undefined;
-  try {
-    asked = s.assist.ask(onPane("hello"));
-    const call = await s.model.call(0);
-    const sink = sinkOf(call);
-    sink(delta('{"say":"One moment",'));
-    assert.equal((await s.partial("operate")).active, true, "plain words stream until the reply turns out to act");
-    sink(delta('"pane_act":{'));
-    idle(await s.partial("operate"));
-    sink(delta('"node":"n1","pane_id":"p1","kind":"click","ref":"e1"}}'));
-    idle(await s.partial("operate"));
-    call.finish('{"say":"One moment","pane_act":{"node":"n1","pane_id":"p1","kind":"click","ref":"e1"}}');
-    const next = await s.model.call(1);
-    next.onEvent?.(delta('{"say":"I clicked it'));
-    idle(await s.partial("operate"));
-    s.model.release();
-    await asked;
-    assert.ok(s.ops.length >= 1, "the pane action ran");
-    idle(await s.partial("operate"));
-  } finally {
-    s.model.release();
-    await asked?.catch(() => undefined);
-  }
-});
-
-test("R200 F5a: a reply that carries take_work gives no partial", async () => {
-  const s = setup();
-  let asked: Promise<unknown> | undefined;
-  try {
-    asked = s.assist.ask({ screen: "team", text: "hello" } as Ask);
-    const sink = sinkOf(await s.model.call(0));
-    sink(delta('{"take_work":{"instruction":"x"'));
-    idle(await s.partial());
-    sink(delta('},"say":"I will do it'));
-    idle(await s.partial());
-  } finally {
-    s.model.release();
-    await asked?.catch(() => undefined);
-  }
-});
 
 test("R200 F5a: words that ask for an action with a pane open never stream, even before pane_act arrives", async () => {
   const s = paneSetup();

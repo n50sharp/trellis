@@ -146,12 +146,6 @@ test("a closed selected mission: the helper is offered no hand-off, and a take_w
   assert.doesNotMatch(t.helperTurns[0]!, /take_work/, "the closed mission's prompt offers no take_work");
 });
 
-test("an open selected mission: the helper still hands a step to a machine (D38 unchanged)", async () => {
-  const t = build({ open: true, helperReply: JSON.stringify({ say: "Handing it to the main machine.", take_work: { machine: "main machine", instruction: "read the repo" } }) });
-  await t.a.ask({ screen: "operate", text: "read the repo on the main machine", mission_id: MISSION, canvas: CANVAS });
-  assert.equal(t.taken.length >= 1, true);
-});
-
 test("Mission agent, closed mission: a take_work reply is not sent on", async () => {
   const t = build({ open: false, helperReply: JSON.stringify({ say: "On it.", take_work: { machine: "main machine", instruction: "watch it" } }) });
   const out = await t.a.ask({ screen: "operate", text: "watch the flights for me", mission_id: MISSION, to: "mission" });

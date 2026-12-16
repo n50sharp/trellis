@@ -843,7 +843,8 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         ...(svc.runBusy ? { busy: (mission_id: string) => svc.runBusy!(mission_id) } : {}),
         ...(svc.planRun ? { planRun: async (mission_id: string, by?: string) => (await svc.planRun!(mission_id, by)).said } : {}),
       };
-      // The take_work tool's hand-off: the same work port, machine list and rules as assist.ts handOff (the JSON way), waiting.
+      // The take_work tool's hand-off: one task per machine in one owner request (a clean-up step may follow), a plan card for a
+      // mission's steps, nothing while a run still runs. It waits for the machine's answer and posts it in the chat.
       const handWork = work;
       const host: TakeWorkHost = async (session_id, ask) => {
         const no = (text: string): TakeWorkAnswer => ({ ok: false, text });

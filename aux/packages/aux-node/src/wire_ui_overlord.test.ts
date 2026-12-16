@@ -519,31 +519,27 @@ test("R135: explore / use source code sent to the chat helper or the Mission age
 
 // card t_9ecd4077: Agent Chat (/mission/api/assist) acts on the canvas panes, local and minion
 test("assist pane_act: the main machine's pane reaches the local controller; a minion's pane rides terminal.run and its terminal.out answers", async () => {
+  // The chat's own pane call is the read of the page the owner looks at; the agent acts with its own pane tools.
   const core = new Core();
-  const acts: unknown[][] = [];
-  const localPanes = { async snapshot() { return { text: "page" }; }, async act(...a: unknown[]) { acts.push(a); return { ok: true, step: 1, kind: "click", summary: "clicked e5" }; } };
-  const replies = [
-    { say: "Clicking here.", patch: null, pane_act: { node: "ov.example.test", pane_id: "pL", kind: "click", ref: "e5" } },
-    { say: "Clicked it.", patch: null }, // the loop hands the click's result back; the agent ends with a plain answer
-    { say: "Clicked it.", patch: null }, // D12: the answer after the one fresh read of the pane
-    { say: "Reading there.", patch: null, pane_act: { node: "m1.example.test", pane_id: "pM", kind: "snapshot" } },
-    { say: "The minion page lists Missions.", patch: null },
-  ];
-  const turn = async () => ({ text: JSON.stringify(replies.shift()) });
+  const reads: unknown[][] = [];
+  const localPanes = { async snapshot(...a: unknown[]) { reads.push(a); return { text: "[e5] Orders button" }; }, async act() { throw new Error("the chat acts on no pane itself"); } };
+  const prompts: string[] = [];
+  const turn = async (a: { prompt: string }) => (prompts.push(a.prompt), { text: JSON.stringify({ say: "I read it.", patch: null }) });
   const ui = wireUiOverlord({ port: core, append: async () => [], router: {}, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: turn as never, localPanes: localPanes as never });
   const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
   const H = { "content-type": "application/json", "Trellis-Login": "alice" };
-  const ask = async (text: string) => (await (await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text, canvas: [{ node: "m1.example.test", pane_id: "pM" }] }) })).json()) as any;
+  const ask = async (node_id: string, pane_id: string) => (await (await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "what is on the screen?", context: { main_canvas: { node_id, pane_id, url: "https://app.example.test/" } } }) })).json()) as any;
   try {
-    const a = await ask("click it");
-    assert.equal(acts.length, 1);
-    assert.deepEqual(acts[0], ["pL", "overlord", { kind: "click", ref: "e5" }, undefined]);
-    assert.match(a.say, /^Kheira: Clicked it\.[\s\S]*Done: click on ov\.example\.test\. step 1 click: clicked e5/);
+    const a = await ask("ov.example.test", "pL");
+    assert.match(a.say, /I read it\./);
+    assert.equal(reads.length, 1);
+    assert.deepEqual(reads[0]!.slice(0, 2), ["pL", "overlord"]);
+    assert.match(prompts[0]!, /\[e5\] Orders button/);
     assert.equal(core.calls.some((c) => c.method === "fleet.send"), false);
 
-    const pending = ask("read the minion page");
+    const pending = ask("m1.example.test", "pM");
     for (let i = 0; i < 50 && !core.calls.some((c) => c.method === "fleet.send"); i++) await new Promise((r) => setTimeout(r, 10));
     const sent = core.calls.find((c) => c.method === "fleet.send")!;
     assert.equal(sent.params.kind, "terminal.run");
@@ -552,8 +548,9 @@ test("assist pane_act: the main machine's pane reaches the local controller; a m
     assert.equal(sent.params.payload.command, "pane_op");
     const answer = { request_id: sent.params.payload.request_id, exit_code: 0, output: "", truncated: false, decision: "permit", pane_op_result: { text: "[e1] Missions link" } };
     for (const s of core.subs) if (s.kinds.includes("terminal.out")) s.cb({ from: "m1.example.test", envelope: { kind: "terminal.out", payload: answer } } as never);
-    const b = await pending;
-    assert.match(b.say, /^Kheira: The minion page lists Missions\.[\s\S]*Done: snapshot on m1\.example\.test\./); // a snapshot is told as done; its page text went to the agent
+    await pending;
+    assert.match(prompts.at(-1)!, /\[e1\] Missions link/);
+    assert.equal(reads.length, 1);
   } finally {
     server.close();
     await ui.close?.();
@@ -960,32 +957,30 @@ test("R57: the Talk to list names a machine by its Team member name, not its nod
 test("D38+D39: the Chat helper hands effibit01's step over (no pane on the overlord), waits, and effibit01's long answer lands in the chat whole; a direct job's answer is relayed too", async () => {
   const long = `Mission Control is open. ${"Scout runs on nous:deepseek/deepseek-v4-pro. ".repeat(60)}END`;
   assert.ok(long.length > 2000);
+  const handed: TakeReply[] = [];
   const rig = await r50Rig({
     state: "draft",
     minionReplies: [],
-    overlordReplies: [
-      JSON.stringify({ say: "Handing step 1 to effibit01.", take_work: { machine: "effibit01", instruction: "open Mission Control" } }),
-      JSON.stringify({ say: "Step 1 is done on effibit01.", patch: null }),
-    ],
+    overlordReplies: [JSON.stringify({ say: "Step 1 is done on effibit01.", patch: null })],
+    overlordTurn: async (session_id) => void handed.push(await takeWorkCall({ session_id, machine: "effibit01", instruction: "open Mission Control" })),
   });
   try {
-    const blobs = new Map<string, string>();
     const ref = `sha256:${"a".repeat(64)}`;
-    blobs.set(ref, JSON.stringify({ mission_id: "M1", task_id: "T1", steps: 3, summary: long }));
+    const blob = JSON.stringify({ mission_id: "M1", task_id: "T1", steps: 3, summary: long });
     const call = rig.core.call.bind(rig.core);
-    rig.core.call = (async (method: string, params?: any) => (method === "blob.get" ? { size: 1, data: Buffer.from(blobs.get(params.ref) ?? "").toString("base64"), encoding: "base64" } : call(method, params))) as never;
+    rig.core.call = (async (method: string, params?: any) => (method === "blob.get" ? { size: 1, data: Buffer.from(params.ref === ref ? blob : "").toString("base64"), encoding: "base64" } : call(method, params))) as never;
     const pending = rig.ask({ text: "run mission testrun 4", mission_id: "M1" });
-    // the helper waits: nothing is answered until the machine agent's task ends
-    for (let i = 0; i < 60 && rig.taken.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
-    assert.equal(rig.taken.length, 1);
+    // the helper waits inside its take_work call: nothing is answered until the machine agent's task ends
+    await waitTaken(rig, 1);
     assert.equal(rig.taken[0].node, "m1.example.test");
     assert.equal(rig.taken[0].request.instruction, "open Mission Control");
     assert.match(rig.overlordPrompts[0]!, /Objective: Keep the Linux machine healthy/); // the selected mission reaches the helper
-    assert.equal(rig.overlordPrompts.length, 1, "the helper has not gone on yet");
+    assert.equal(handed.length, 0, "the helper has not gone on yet");
     for (const s of rig.core.subs.filter((x) => x.kinds.includes("task.result"))) s.cb({ from: "m1.example.test", envelope: { kind: "task.result", payload: { task_id: "T1", result_ref: ref, outcome: "done" } } } as never);
     const a = await pending;
     assert.match(a.say, /Step 1 is done/);
-    assert.match(rig.overlordPrompts[1]!, /effibit01: answered/);
+    assert.deepEqual(handed, [{ done: true, ok: true, text: long }]);
+    assert.equal(rig.overlordPrompts.length, 1, "the answer comes back into the same agent turn");
     const msg = (await rig.history()).find((m) => m.role === "agent" && m.text.startsWith("effibit01: "));
     assert.ok(msg, "effibit01's answer is a message of its own in the overlord chat");
     assert.ok(msg!.text.endsWith("END") && msg!.text.length > 2000, "the answer is whole");
@@ -1014,10 +1009,8 @@ test("D39: effibit01's task.result carries the full answer text; the overlord's 
   const rig = await r50Rig({
     state: "draft",
     minionReplies: [],
-    overlordReplies: [
-      JSON.stringify({ say: "Handing step 3 to effibit01.", take_work: { machine: "effibit01", instruction: "get Scout's model" } }),
-      JSON.stringify({ say: "Scout's model is in.", patch: null }),
-    ],
+    overlordReplies: [JSON.stringify({ say: "Scout's model is in.", patch: null })],
+    overlordTurn: async (session_id) => void (await takeWorkCall({ session_id, machine: "effibit01", instruction: "get Scout's model" })),
   });
   try {
     const call = rig.core.call.bind(rig.core);
@@ -1027,7 +1020,7 @@ test("D39: effibit01's task.result carries the full answer text; the overlord's 
       return call(method, params);
     }) as never;
     const pending = rig.ask({ text: "run mission testrun 4", mission_id: "M1" });
-    for (let i = 0; i < 60 && rig.taken.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitTaken(rig, 1);
     const ref = `sha256:${"d".repeat(64)}`;
     for (const s of rig.core.subs.filter((x) => x.kinds.includes("task.result"))) s.cb({ from: "m1.example.test", envelope: { kind: "task.result", payload: { task_id: "T1", result_ref: ref, text: long, outcome: "done" } } } as never);
     const a = await pending;
@@ -1039,13 +1032,12 @@ test("D39: effibit01's task.result carries the full answer text; the overlord's 
 });
 
 test("D38: a hand-off to the main machine itself waits for its task result from the ledger (not the 10-minute timer) and posts the answer in full", async () => {
+  const handed: TakeReply[] = [];
   const rig = await r50Rig({
     state: "running",
     minionReplies: [],
-    overlordReplies: [
-      JSON.stringify({ say: "Handing it to the main machine.", take_work: { machine: "main machine", instruction: "list the agents" } }),
-      JSON.stringify({ say: "The agents list is ready.", patch: null }),
-    ],
+    overlordReplies: [JSON.stringify({ say: "The agents list is ready.", patch: null })],
+    overlordTurn: async (session_id) => void handed.push(await takeWorkCall({ session_id, machine: "main machine", instruction: "list the agents" })),
   });
   try {
     const long = `Agents: Scout, Planner. ${"detail ".repeat(400)}END`;
@@ -1059,12 +1051,12 @@ test("D38: a hand-off to the main machine itself waits for its task result from 
       return call(method, params);
     }) as never;
     const pending = rig.ask({ text: "run mission testrun 4", mission_id: "M1" });
-    for (let i = 0; i < 60 && rig.taken.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitTaken(rig, 1);
     assert.equal(rig.taken[0].node, "ov.example.test");
     events.push({ seq: 6, kind: "task_result", payload: { task_id: "T1", result_ref: ref, outcome: "done" } });
     const a = await pending;
     assert.match(a.say, /agents list is ready/);
-    assert.doesNotMatch(a.say, /did not answer/);
+    assert.deepEqual(handed, [{ done: true, ok: true, text: long }]);
     const msg = (await rig.history()).find((m) => m.role === "agent" && m.text.startsWith("main machine: "));
     assert.ok(msg && msg.text.endsWith("END") && msg.text.length > 2000, "the main machine's answer is whole");
   } finally { await rig.close(); }
@@ -1093,12 +1085,13 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
   const core = new Core();
   const prompts: string[] = [];
   let turnIdx = 0;
+  const reports: Array<{ ok: boolean; summary: string; error?: { code: string; message: string } }> = [];
   const runTurn = async (a: { prompt: string }) => {
     prompts.push(a.prompt);
-    if (turnIdx++ === 0) {
-      return { text: JSON.stringify({ say: "The add-on is connected.", patch: null }) };
-    }
-    return { text: JSON.stringify({ say: "Clicking Save.", patch: null, pane_act: { node: "ov.example.test", pane_id: "x-7-s1", kind: "click", ref: "e1" } }) };
+    if (turnIdx++ !== 1) return { text: JSON.stringify({ say: "The add-on is connected.", patch: null }) };
+    // the second turn's own pane tool fails on the old add-on: the step is reported as failed
+    reports.push({ ok: false, summary: "click Save", error: { code: "E_EXT", message: "the add-on did not answer" } });
+    return { text: JSON.stringify({ say: "I could not click Save.", patch: null }) };
   };
   const ui = wireUiOverlord({
     port: core,
@@ -1109,6 +1102,7 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
     config: {},
     onError: (e) => { throw e; },
     runTurn: runTurn as never,
+    ownerTurns: { begin: () => ((reports.length = 0), { reports, end: () => undefined }) } as never,
     localPanes: ext.panes(null) as never,
   });
   const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
@@ -1588,6 +1582,104 @@ test("CC4: fleet.take_work to the main machine itself (its own local minion) wai
     await run();
     const msg = (await rig.history()).find((m) => m.role === "agent" && m.text.startsWith("main machine: "));
     assert.ok(msg && msg.text.endsWith("END"));
+  } finally { await rig.close(); }
+});
+
+// CC7: the hand-off rules that the Overlord chat's deleted JSON loop used to run are the take_work host's.
+const FIVE_STEPS = ["open the console", "open the Agents page", "read the #scribe model", "report to the overlord", "clean up"];
+
+test("D48: five steps for effibit01 go out as ONE hand-off carrying all five steps in the owner's order", async () => {
+  const { rig, run } = await toolRig(async (session_id, rig) => {
+    const p = takeWorkCall({ session_id, machine: "effibit01", instruction: "the five steps", steps: FIVE_STEPS });
+    await waitTaken(rig, 1);
+    taskResult(rig, "T1", "all five done");
+    assert.deepEqual(await p, { done: true, ok: true, text: "all five done" });
+  });
+  try {
+    await run();
+    assert.equal(rig.taken.length, 1, "one task for the machine");
+    assert.deepEqual(rig.taken[0].request.steps, FIVE_STEPS);
+  } finally { await rig.close(); }
+});
+
+test("D48 repro (testrun 6): a helper that hands the steps one by one, clean-up 2nd, no longer makes 5 tasks", async () => {
+  const { rig, run } = await toolRig(async (session_id, rig) => {
+    for (const instruction of ["open the console", "clean up", "open the Agents page", "read the #scribe model", "report to the overlord"]) {
+      const n = rig.taken.length;
+      const p = takeWorkCall({ session_id, machine: "effibit01", instruction });
+      if (instruction === "open the console" || instruction === "clean up") {
+        await waitTaken(rig, n + 1);
+        taskResult(rig, `T${n + 1}`, "ok");
+        assert.equal((await p).ok, true, instruction);
+      } else {
+        assert.match(String((await p).text), /already has ALL of its steps in one task/, instruction);
+      }
+    }
+  });
+  try {
+    await run();
+    assert.deepEqual(rig.taken.map((t) => t.request.instruction), ["open the console", "clean up"]);
+  } finally { await rig.close(); }
+});
+
+test("D48: a clean-up step handed after the machine's steps is still allowed (it comes last)", async () => {
+  const { rig, run } = await toolRig(async (session_id, rig) => {
+    const first = takeWorkCall({ session_id, machine: "effibit01", instruction: "work", steps: FIVE_STEPS.slice(0, 4) });
+    await waitTaken(rig, 1);
+    taskResult(rig, "T1", "ok");
+    assert.equal((await first).ok, true);
+    const last = takeWorkCall({ session_id, machine: "effibit01", instruction: "Step 5: clean up" });
+    await waitTaken(rig, 2);
+    taskResult(rig, "T2", "clean");
+    assert.deepEqual(await last, { done: true, ok: true, text: "clean" });
+  });
+  try {
+    await run();
+    assert.deepEqual(rig.taken.map((t) => t.request.instruction), ["work", "Step 5: clean up"]);
+  } finally { await rig.close(); }
+});
+
+test("an open selected mission: the helper still hands a step to a machine (D38 unchanged)", async () => {
+  const { rig, run } = await toolRig(async (session_id, rig) => {
+    const p = takeWorkCall({ session_id, machine: "effibit01", instruction: "read the repo" });
+    await waitTaken(rig, 1);
+    taskResult(rig, "T1", "read");
+    assert.deepEqual(await p, { done: true, ok: true, text: "read" });
+  });
+  try {
+    await run();
+    assert.equal(rig.taken.length, 1);
+    assert.equal(rig.taken[0].mission_id, "M1");
+  } finally { await rig.close(); }
+});
+
+test("D12: a chat request for a new run of the mission gives one plan card for the owner and no assign (handOff never hands out a mission's steps)", async () => {
+  const plans: string[] = [];
+  const steps = ["open the map", "search Changi", "report"];
+  const { rig, run } = await toolRig(async (session_id) => {
+    for (const machine of ["effibit01", "main machine"]) {
+      const r = await takeWorkCall({ session_id, machine, instruction: "run the mission", steps });
+      assert.match(String(r.text), /plan card/, "the helper hears that the run waits for the owner's approval");
+    }
+  }, { missionService: { planRun: async (mission_id: string) => (plans.push(mission_id), { said: "I am planning run 16; its plan card will be in this chat for your approval." }) } });
+  try {
+    await run();
+    assert.equal(rig.taken.length, 0, "no task was handed out");
+    assert.deepEqual(plans, ["M1"], "one plan card asked for, once");
+  } finally { await rig.close(); }
+});
+
+test("D12: while run 15 is still running the helper hands nothing out and the chat says so in plain words", async () => {
+  const busy = "Run 15 of Changi flights is still running; stop it first or wait.";
+  let plans = 0;
+  const { rig, run } = await toolRig(async (session_id) => {
+    assert.deepEqual(await takeWorkCall({ session_id, machine: "effibit01", instruction: "check the flights again" }), { done: true, ok: false, text: busy });
+  }, { missionService: { runBusy: async () => busy, planRun: async () => (plans++, { said: "" }) } });
+  try {
+    await run();
+    assert.equal(rig.taken.length, 0, "no task while the run runs");
+    assert.equal(plans, 0, "no new plan while the run runs");
+    assert.ok((await rig.history()).some((m) => m.text.includes(busy)), "the owner reads it in the mission's chat");
   } finally { await rig.close(); }
 });
 
