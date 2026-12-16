@@ -1427,7 +1427,7 @@ CARDS += [
          TESTS1ST],
   test="browser-ext + mission tests: the shared renderer shows markdown safely; the side panel streams and groups steps",
   out="fonts, sizes, colours and layout (item 5, owner picks from a mock), tab attach, Talk."),
- TNC(key="v13e", who="t3-claude", pts=2, wave=41, after=["v13a"],
+ TNC(key="v13e", who="t3-claude", pts=2, wave=41, after=["v13a", "v13d"],
   title="v1.3.0 add-on 8: every add-on path accepts only Kheira's own extension origin",
   owns=[AN + "minion_pages.ts", AN + "minion_pages.test.ts", MI + "browserext/**", LEARN],
   accept=ACC("aux-node", "mission"),
