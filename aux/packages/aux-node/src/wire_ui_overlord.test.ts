@@ -1080,7 +1080,7 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
   const runTurn = async (a: { prompt: string }) => {
     prompts.push(a.prompt);
     if (turnIdx++ === 0) {
-      return { text: JSON.stringify({ say: `Your Edge add-on is 1.0.3, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`, patch: null }) };
+      return { text: JSON.stringify({ say: "The add-on is connected.", patch: null }) };
     }
     return { text: JSON.stringify({ say: "Clicking Save.", patch: null, pane_act: { node: "ov.example.test", pane_id: "x-7-s1", kind: "click", ref: "e1" } }) };
   };
@@ -1103,14 +1103,18 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
     const r1 = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "why is my Edge add-on not working?" }) });
     assert.equal(r1.status, 200, await r1.clone().text());
     const b1 = (await r1.json()) as { say: string };
-    assert.match(prompts[0]!, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`));
-    assert.match(b1.say, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`));
+    // The notice is a chat/UI line only: no model prompt carries it, whatever the two versions are.
+    const noticeInPrompt = /add-on update notice|Your Edge add-on is|press Reload on the Kheira add-on|trellis-browser-ext\.zip/i;
+    assert.ok(prompts.length > 0, "the ask ran a turn");
+    assert.doesNotMatch(prompts[0]!, noticeInPrompt, "older add-on: no notice text in the prompt");
+    assert.equal(b1.say, "The add-on is connected.", "nothing failed, so the reply carries no notice line");
 
     const r2 = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "click Save in my tab", mission_id: "m1" }) });
     assert.equal(r2.status, 200, await r2.clone().text());
     const b2 = (await r2.json()) as { say: string };
     assert.match(b2.say, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`));
     assert.match(b2.say, /\/get\/trellis-browser-ext\.zip/);
+    assert.doesNotMatch(prompts.at(-1)!, noticeInPrompt, "failed step: the prompt still has no notice text (only the reply does)");
 
     // V13A pin (passes on the current code, rewrite when the notice moves to the release version): the add-on now reports
     // a version NEWER than Kheira's - not "old" - and the node's own status still yields the reload line, because the skip
@@ -1126,6 +1130,18 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
     );
     const st = (await (await fetch(`http://${extBase}/mission/api/browser/status`)).json()) as { current_ext_version: string };
     assert.equal(st.current_ext_version, CURRENT_EXT_VERSION, "the status route names the constant, not the release version");
+
+    // newer and equal add-on: the ask still sends no notice text to the model
+    for (const v of ["9.9.9", CURRENT_EXT_VERSION]) {
+      ws.send(JSON.stringify({ type: "hello", ext_version: v, browser: "Edge", tabs: [] }));
+      for (let i = 0; i < 200 && ext.service.status().ext_version !== v; i++) await new Promise((r) => setTimeout(r, 10));
+      assert.equal(ext.service.status().ext_version, v);
+      const n = prompts.length;
+      const r = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "why is my Edge add-on not working?" }) });
+      assert.equal(r.status, 200, await r.clone().text());
+      assert.ok(prompts.length > n, `the ask ran a turn (add-on ${v})`);
+      for (const p of prompts) assert.doesNotMatch(p, noticeInPrompt, `no notice text in any prompt (add-on ${v})`);
+    }
   } finally {
     ws.close();
     extSrv.closeAllConnections();

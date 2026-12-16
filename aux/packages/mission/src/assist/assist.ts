@@ -1412,7 +1412,6 @@ export function createAssist(deps: AssistDeps): Assist {
       ...(machinesBlock ? { machinesBlock } : {}),
       ...(brief ? { brief } : {}),
       ...(fleet.length ? { machines: fleet.map((m) => `${friendlyMachineName(m.name, m.node)} (${m.online ? "online" : "offline"})`), named: namedMachines(`${brief}\n${text}`, fleet).map((m) => friendlyMachineName(m.name, m.node)) } : {}),
-      ...(extUpdateNotice ? { extUpdateNotice } : {}),
       ...(tabRule ? { tabRule } : {}),
       ...(rulesInSystem ? { rulesInSystem } : {}),
     };

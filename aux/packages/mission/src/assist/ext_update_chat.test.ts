@@ -32,12 +32,14 @@ class FakeSocket {
   }
 }
 
-test("D100: chat prompt includes the plain update line when add-on version differs, and omits it when matching", async () => {
+const NOTICE_IN_PROMPT = /add-on update notice|Your Edge add-on is|press Reload on the Kheira add-on|trellis-browser-ext\.zip/i;
+
+test("D100: chat prompt never carries the update line (older, equal or newer add-on); the reply still names it after a failed add-on step", async () => {
   const prompts: string[] = [];
   const mismatchAssist = createAssist({
     runTurn: async (p) => {
       prompts.push(p);
-      return '{"say":"Your Edge add-on is 1.0.3, Kheira is 1.0.4: open Edge\'s extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)","patch":null}';
+      return '{"say":"The add-on is connected.","patch":null}';
     },
     browserStatus: () => ({
       connected: true,
@@ -48,14 +50,9 @@ test("D100: chat prompt includes the plain update line when add-on version diffe
     }),
   });
   const r1 = await mismatchAssist.ask({ screen: "operate", text: "why is my Edge add-on not working?" });
-  assert.match(
-    prompts[0]!,
-    /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/,
-  );
-  assert.match(
-    r1.say,
-    /Your Edge add-on is 1\.0\.3, Kheira is 1\.0\.4: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/,
-  );
+  // the notice is a chat/UI line only: the model prompt never carries it
+  assert.doesNotMatch(prompts[0]!, NOTICE_IN_PROMPT);
+  assert.equal(r1.say, "The add-on is connected.", "nothing failed, so no notice line in the reply");
 
   const matchPrompts: string[] = [];
   const matchAssist = createAssist({
@@ -72,7 +69,7 @@ test("D100: chat prompt includes the plain update line when add-on version diffe
     }),
   });
   await matchAssist.ask({ screen: "operate", text: "what version is my add-on?" });
-  assert.doesNotMatch(matchPrompts[0]!, /extensions page and press Reload/);
+  assert.doesNotMatch(matchPrompts[0]!, NOTICE_IN_PROMPT);
 });
 
 test("D100: when a browser add-on action fails in chat while version differs, the reply names the out-of-date add-on and how to update", async () => {
@@ -146,10 +143,7 @@ test("D100: createAssist without deps.browserStatus reads the active BrowserExtS
       },
     });
     await a1.ask({ screen: "operate", text: "why is my Edge add-on not working?" });
-    assert.match(
-      prompts[0]!,
-      new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`),
-    );
+    assert.doesNotMatch(prompts[0]!, NOTICE_IN_PROMPT);
 
     const a2 = createAssist({
       runTurn: async () =>
@@ -211,7 +205,7 @@ test("V13A: a NEWER add-on still gets the reload line (the skip is equality, not
   }
 });
 
-test("V13A: the chat prompt carries the update line for a newer add-on too, and names the constant when the status has no current version", async () => {
+test("V13A: the chat prompt carries no update line for a newer add-on either, with or without a current version in the status", async () => {
   const prompts: string[] = [];
   const a = createAssist({
     runTurn: async (p) => {
@@ -222,8 +216,6 @@ test("V13A: the chat prompt carries the update line for a newer add-on too, and 
     browserStatus: () => ({ connected: true, browser: "Edge", ext_version: "9.9.9", download: "/get/trellis-browser-ext.zip" }),
   });
   await a.ask({ screen: "operate", text: "why is my Edge add-on not working?" });
-  assert.ok(
-    prompts[0]!.includes(`Your Edge add-on is 9.9.9, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`),
-    `a newer add-on is not "older", yet the prompt still carries the line; got: ${prompts[0]}`,
-  );
+  assert.ok(prompts.length > 0, "the ask ran a turn");
+  assert.doesNotMatch(prompts[0]!, NOTICE_IN_PROMPT, `a newer add-on: the prompt carries no notice text; got: ${prompts[0]}`);
 });

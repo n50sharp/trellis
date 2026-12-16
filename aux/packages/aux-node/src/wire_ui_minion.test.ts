@@ -920,16 +920,21 @@ test("D100: wireMinionPages / createMinionChat reads the connected add-on status
     };
 
     const expectedLine = `Your Edge add-on is 1.0.3, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`;
+    // The notice is a chat/UI line only: no model prompt carries it, whatever the two versions are.
+    const noticeInPrompt = /add-on update notice|Your Edge add-on is|press Reload on the Kheira add-on|trellis-browser-ext\.zip/i;
     await postAssist("why is my Edge add-on not working?");
-    assert.ok(prompts[0]?.includes(expectedLine), `expected prompt to include update line, got: ${prompts[0]}`);
+    assert.ok(prompts.length > 0, "the ask ran a turn");
+    assert.ok(!prompts[0]!.includes(expectedLine), `the prompt must not carry the update line, got: ${prompts[0]}`);
+    assert.doesNotMatch(prompts[0]!, noticeInPrompt, "older add-on: no notice text in the prompt");
 
     currentReports.push({ ok: false, summary: "click failed" });
     const r2 = await postAssist("click Save in my tab");
     assert.ok(r2.say.includes(expectedLine), `expected reply to include update line, got: ${r2.say}`);
 
-    // V13A pin (passes on the current code, rewrite when the notice moves to the release version): the same add-on now
-    // reports a version NEWER than Kheira's, which is not "old", yet the model prompt still carries the line - the skip
-    // is equality (service.ts L65), not age - and Kheira's side is the hand-kept CURRENT_EXT_VERSION constant.
+    assert.doesNotMatch(prompts.at(-1)!, noticeInPrompt, "failed step: the prompt still has no notice text (only the reply does)");
+
+    // V13A pin: the same add-on now reports a version NEWER than Kheira's. The reply line still follows the current
+    // comparison (service.ts L65, Kheira's side is the hand-kept CURRENT_EXT_VERSION), but the model prompt carries nothing.
     x.ws.send(JSON.stringify({ type: "hello", ext_version: "9.9.9", browser: "Edge" }));
     await until(() => x.ext.service.status().ext_version === "9.9.9", "re-hello with a newer add-on version");
     assert.equal(x.ext.service.status().current_ext_version, CURRENT_EXT_VERSION, "Kheira's side is the constant, not the release version");
@@ -938,7 +943,16 @@ test("D100: wireMinionPages / createMinionChat reads the connected add-on status
     const newerLine = `Your Edge add-on is 9.9.9, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`;
     assert.ok(prompts.length > before, "the ask ran a turn");
     const newest = prompts.at(-1)!;
-    assert.ok(newest.includes(newerLine), `a newer add-on is not older, yet the prompt still carries the line; got: ${newest}`);
+    assert.ok(!newest.includes(newerLine), `the prompt must not carry the newer-add-on line; got: ${newest}`);
+    assert.doesNotMatch(newest, noticeInPrompt, "newer add-on: no notice text in the prompt");
+
+    // equal versions: still nothing in the prompt
+    x.ws.send(JSON.stringify({ type: "hello", ext_version: CURRENT_EXT_VERSION, browser: "Edge" }));
+    await until(() => x.ext.service.status().ext_version === CURRENT_EXT_VERSION, "re-hello with the same add-on version");
+    const beforeEqual = prompts.length;
+    await postAssist("why is my Edge add-on not working?");
+    assert.ok(prompts.length > beforeEqual, "the ask ran a turn");
+    assert.doesNotMatch(prompts.at(-1)!, noticeInPrompt, "equal versions: no notice text in the prompt");
   } finally {
     await w?.close();
     await x.close();

@@ -744,17 +744,13 @@ export function createMinionChat(deps: {
     let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>> | undefined;
     const run = async (req: { prompt: string; session_id: string }): Promise<string> => {
       const note = deps.taskContext ? await deps.taskContext().catch(() => "") : "";
-      const extNotice = currentExtNotice();
-      const fullNote = extNotice
-        ? `${note ? `${note}\n\n` : ""}Browser add-on update notice (if the owner asks about the browser add-on or why it did not work, tell them this exact line): ${extNotice}`
-        : note;
       const fastEvent = deps.fast ? chatOnEvent(req.session_id) : undefined;
       const stepEvent = stepFeed.observer(chatKey(stepsOf ?? req.session_id));
       const onEvent = (ev: TurnEvent): void => {
         stepEvent(ev);
         fastEvent?.(ev);
       };
-      out = await (await deps.turns()).turn(agent, withTaskContext(req.prompt, fullNote, req.session_id, { plain: false }), { session_id: req.session_id, ...(onEvent ? { onEvent } : {}) });
+      out = await (await deps.turns()).turn(agent, withTaskContext(req.prompt, note, req.session_id, { plain: false }), { session_id: req.session_id, ...(onEvent ? { onEvent } : {}) });
       return out.text ?? "";
     };
     if (!deps.fast) {

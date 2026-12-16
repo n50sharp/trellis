@@ -36,8 +36,6 @@ export interface PromptExtras {
   named?: string[];
   /** The machines block (formatMachinesBlock); the prompt starts with it. */
   machinesBlock?: string;
-  /** Plain one-line notice when the connected browser add-on's version differs from Kheira's. */
-  extUpdateNotice?: string;
   /** The overlord-assist system prompt holds PLAIN_REPLY, PANE_HELP and HANDOFF_HELP: the message leaves them out. */
   rulesInSystem?: boolean;
 }
@@ -70,9 +68,6 @@ export function assistPrompt(screen: AssistScreen, text: string, form: unknown, 
     );
   } else if (screen === "browser" || screen === "operate") {
     lines.push("No browser tab is attached (Menu, Connect my browser, then attach a tab in the extension).");
-  }
-  if (extras?.extUpdateNotice) {
-    lines.push("", `Browser add-on update notice (if the owner asks about the browser add-on or why it did not work, tell them this exact line): ${extras.extUpdateNotice}`);
   }
   if (screen === "browser" && pageText) lines.push("The newest attached tab, read just now (snapshot; the refs work for a click or typing now):", pageText.slice(0, PAGE_CHARS));
   if (canvas?.length) lines.push("Canvas panes (what the owner sees now):", ...canvas.map((c) => `  node ${c.node} pane ${c.pane_id}${c.app ? ` app ${c.app}` : ""}${c.url ? ` ${c.url}` : ""}`));
