@@ -27,6 +27,7 @@ import { createChatExploreStops, isExploreStop, STOPPED_EXPLORING } from "./expl
 import { matchSource } from "./source_chat.ts";
 import { isCleanupStep } from "../plan/cleanup.ts";
 import type { TurnTimingReport } from "../plan/turn.ts";
+import type { ChatTurnReport } from "../chat/chat_turn.ts";
 import type { ChatStep } from "./steps.ts";
 import { PendingSteers, runChatCommand, type ChatCommandName, type ChatCommandResult, type TranscriptLine } from "./commands.ts";
 import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_STOPPED, waitingLine } from "./turn_queue.ts";
@@ -70,8 +71,24 @@ export interface AssistTurnOptions {
   onTiming?: (timing: TurnTimingReport) => void;
 }
 
-/** The turn runner: one prompt in, the agent's final text out. The agent has the pane toolset (profile overlord-assist). */
-export type AssistRunTurn = (prompt: string, opts: AssistTurnOptions) => Promise<string>;
+/** What one helper turn returns: the agent's final text, how the turn ended, and any owner-turn pane reports. */
+export interface AssistTurnResult {
+  text: string;
+  stop_reason?: string;
+  reports?: readonly ChatTurnReport[];
+}
+
+/** The turn runner: one prompt in, `{ text, stop_reason?, reports? }` out. The agent has the pane toolset (profile overlord-assist). */
+export type AssistRunTurn = (prompt: string, opts: AssistTurnOptions) => Promise<AssistTurnResult>;
+
+function normalizeTurnResult(out: AssistTurnResult | string): AssistTurnResult {
+  if (typeof out === "string") return { text: out };
+  return {
+    text: typeof out?.text === "string" ? out.text : "",
+    ...(out?.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}),
+    ...(Array.isArray(out?.reports) && out.reports.length ? { reports: out.reports } : {}),
+  };
+}
 
 /** One agent the owner can talk to in Agent Chat besides the helper: a machine's own agent, or the mission agent. */
 export interface TalkTarget {
@@ -340,6 +357,10 @@ export interface AssistAnswer {
   acted?: { op: PaneOp; ok: boolean; result: string };
   /** What the agent did for this answer, step by step (steps.ts). */
   steps?: ChatStep[];
+  /** How the last helper turn ended ("end", "error", ...), carried from AssistRunTurn. */
+  stop_reason?: string;
+  /** Owner-turn pane action reports from the helper turn(s), carried from AssistRunTurn. */
+  reports?: ChatTurnReport[];
 }
 
 export interface NewChatResult {
@@ -1127,6 +1148,8 @@ export function createAssist(deps: AssistDeps): Assist {
       let say: string;
       let name = "Kheira";
       let plain = false; // a plain status line (offline, unknown) carries no agent name
+      let missionStopReason: string | undefined;
+      const missionReports: ChatTurnReport[] = [];
       const ended = await endMissionOnStop();
       if (ended) { plain = true; return finish(ended); }
       if (toMachine) {
@@ -1199,8 +1222,10 @@ export function createAssist(deps: AssistDeps): Assist {
         }
         if (deps.work && STATUS_RE.test(text) && deps.work.status(input.mission_id)) return finish(deps.work.status(input.mission_id));
         for (let step = 0; step < 4; step++) {
-          const raw = await deps.runTurn!(prompt, { ...opts, recall_text: text });
-          const parsed = parseMissionAgentReply(raw);
+          const turnRes = normalizeTurnResult(await deps.runTurn!(prompt, { ...opts, recall_text: text }));
+          if (turnRes.stop_reason !== undefined) missionStopReason = turnRes.stop_reason;
+          if (turnRes.reports?.length) missionReports.push(...turnRes.reports);
+          const parsed = parseMissionAgentReply(turnRes.text);
           say = parsed.say || say;
           if (parsed.work && deps.work && withWork) {
             const machines = await Promise.resolve(deps.machines?.() ?? []).catch(() => []);
@@ -1233,7 +1258,13 @@ export function createAssist(deps: AssistDeps): Assist {
         const list = await load(sid);
         list.push({ msg_id, role: "agent", text: say, patch: null, at: now().toISOString() });
         await saveKeep(sid, list);
-        return { msg_id, say, patch: null };
+        return {
+          msg_id,
+          say,
+          patch: null,
+          ...(missionStopReason !== undefined ? { stop_reason: missionStopReason } : {}),
+          ...(missionReports.length ? { reports: missionReports } : {}),
+        };
       });
       }
     }
@@ -1428,6 +1459,8 @@ export function createAssist(deps: AssistDeps): Assist {
     // it) shows no words before it is over. Only the helper's own answer streams, never the follow-ups of a pane or hand-off step.
     const canStep = (!!deps.paneAct && !!(main || canvasShown?.length || tabs.length)) || fleet.length > 0;
     if (!(canStep && (asksForAction(text) || namedMachines(text, fleet).length > 0))) partials.set(sid, (live = { msg_id, say: "", seq: 0 }));
+    let lastStopReason: string | undefined;
+    const turnReports: ChatTurnReport[] = [];
     const run = async (p: string, stream = false): Promise<string> => {
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
       if (!modelCalled) {
@@ -1436,12 +1469,16 @@ export function createAssist(deps: AssistDeps): Assist {
       }
       markWarmed(opts.session_id);
       const sink = stream && live ? replySink() : undefined;
-      const out = await timed("run_turn_ms", () =>
-        deps.runTurn!(p, { ...opts, recall_text: text, ...(sink ? { onEvent: sink } : {}), onTiming: (t) => void (agentTiming = t) }),
+      const res = normalizeTurnResult(
+        await timed("run_turn_ms", () =>
+          deps.runTurn!(p, { ...opts, recall_text: text, ...(sink ? { onEvent: sink } : {}), onTiming: (t) => void (agentTiming = t) }),
+        ),
       );
+      if (res.stop_reason !== undefined) lastStopReason = res.stop_reason;
+      if (res.reports?.length) turnReports.push(...res.reports);
       if (stopped()) throw new AssistError("E_CANCELLED", "stopped");
-      u.size += Math.ceil((p.length + out.length) / 4);
-      return out;
+      u.size += Math.ceil((p.length + res.text.length) / 4);
+      return res.text;
     };
     let raw = await run(prompt, true);
     let parsed = parseReply(screen, raw) ?? plainWordsReply(screen, raw);
@@ -1548,7 +1585,14 @@ export function createAssist(deps: AssistDeps): Assist {
         const at = now().toISOString();
         list.push({ msg_id, role: "agent", text: parsed!.say, patch: parsed!.patch, at });
         await saveKeep(sid, list);
-        return { msg_id, say: parsed!.say, patch: parsed!.patch, ...(acted ? { acted } : {}) };
+        return {
+          msg_id,
+          say: parsed!.say,
+          patch: parsed!.patch,
+          ...(acted ? { acted } : {}),
+          ...(lastStopReason !== undefined ? { stop_reason: lastStopReason } : {}),
+          ...(turnReports.length ? { reports: turnReports } : {}),
+        };
       }),
     );
     }
@@ -1683,7 +1727,7 @@ export function createAssist(deps: AssistDeps): Assist {
         ...(deps.control?.cancel ? { cancel: () => deps.control!.cancel!(rt) } : {}),
         ...(deps.control?.steer ? { steer: (t: string, by: string) => deps.control!.steer!(rt, t, by) } : {}),
         ...(deps.control?.btw ? { btw: (q: string) => deps.control!.btw!(rt, q) } : {}),
-        ...(deps.runTurn ? { sideTurn: (prompt: string) => deps.runTurn!(prompt, { session_id: `${sid}~btw`, profile: "overlord-assist" }) } : {}),
+        ...(deps.runTurn ? { sideTurn: async (prompt: string) => normalizeTurnResult(await deps.runTurn!(prompt, { session_id: `${sid}~btw`, profile: "overlord-assist" })).text } : {}),
         running: () => inflight.has(sid),
         transcript: async (): Promise<TranscriptLine[]> => (await load(sid)).filter((m) => !m.msg_id.startsWith("ap-")).map((m) => ({ role: m.role, text: m.text, ...(m.side ? { side: true } : {}) })),
       },

@@ -139,6 +139,8 @@ export interface MissionsContext {
   browserTabs?: () => Array<{ pane_id: string; app: string; url: string; title: string }>;
   /** Overlord: the approvals Agent Chat shows (own panes announce here; minion panes forward their notices). */
   chatApprovals?: import("../../mission/src/assist/index.ts").ChatApprovals;
+  /** Overlord: owner turns (agent_control.ts), so helper turns wrap native pane actions as the owner's and report them back. */
+  ownerTurns?: Pick<import("../../pane/src/index.ts").OwnerTurns, "begin">;
   /** Minion: mission agent turns (used by a TaskRunner wrapped with runner.agents()). */
   missionAgent?: MissionAgentPort;
   /** Minion: how a planned once step runs and is confirmed (default: this node's learning service, wire_learn.ts nodeStepPort). */
@@ -879,7 +881,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const unwireUi = wireUiOverlord({ ...(ctx.abilitiesTimeoutMs ? { skillsTimeoutMs: ctx.abilitiesTimeoutMs } : {}), port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), ...(ctx.assistControl ? { control: ctx.assistControl } : {}), config: auxToml.tail, onError,
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),
-    ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}),
+    ...(ctx.localPanes ? { localPanes: ctx.localPanes } : {}), ...(ctx.localDesktop ? { localDesktop: ctx.localDesktop } : {}), ...(ctx.browserTabs ? { browserTabs: ctx.browserTabs } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}), ...(ctx.ownerTurns ? { ownerTurns: ctx.ownerTurns } : {}),
     missionFeed: (id) => (void chat.ensure(id).catch(onError), chat.list(id)) }); // spec 015 T211; R165: the mission's lines in Agent Chat
   plan.setAskSkills(unwireUi.askSkills);
   const unwireNotify = wireNotify({ port, config: auxToml.notify, onError });

@@ -300,6 +300,8 @@ export interface ServicesOptions {
   desktop?: () => import("../../mission/src/openapp/minion.ts").OpenAppDesktop | null | undefined;
   /** Overlord: the approvals Agent Chat lists with Approve / Deny (agent_control.ts). */
   chatApprovals?: import("../../mission/src/assist/index.ts").ChatApprovals;
+  /** Overlord: owner turns (agent_control.ts), so helper turns wrap native pane actions as the owner's and report them back. */
+  ownerTurns?: Pick<import("../../pane/src/index.ts").OwnerTurns, "begin">;
   /** The overlord canvas server (panes.canvas); /mission/ routes are mounted on it. */
   canvas?: Parameters<typeof mountMissionHttp>[0];
   /** Overlord: the browser extension (panes.browserExt); its routes are mounted on the canvas server and its tabs reach Agent Chat. */
@@ -558,6 +560,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     // The pane source (frames for a watch step's pictures and for findings' evidence) of this node's own panes and desktop
     ...(nodePane ? { pane: nodePane } : {}),
     ...(opts.chatApprovals ? { chatApprovals: opts.chatApprovals } : {}),
+    ...(opts.ownerTurns ? { ownerTurns: opts.ownerTurns } : {}),
     ...(opts.browserExt ? { browserTabs: () => opts.browserExt!.service.list() } : {}),
   });
   const fleet = await startFleet({

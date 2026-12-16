@@ -39,6 +39,7 @@ import { createSkillSync, nodeSkillShare, nodeSkillSync, setNodeSkillShare, setN
 import { createNodeSkillShare, skillShareEnabled } from "./wire_changes_minion.ts";
 import type { AskSkills } from "../../mission/src/plan/abilities.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
+import type { OwnerTurns } from "../../pane/src/index.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { createAgentTurnRemote, createAgentTurnRouter, type AgentTurnReq } from "./agent_chat_route.ts";
 import type { AssistTurnOptions } from "../../mission/src/assist/assist.ts";
@@ -236,6 +237,8 @@ export interface UiOverlordDeps {
   runTurn?: RunTurnFn;
   /** /stop, /steer and /btw of Agent Chat reach the live assist agent through this (mission/src/assist/control.ts assistControlFromTurns). */
   control?: import("../../mission/src/assist/assist.ts").AssistControl;
+  /** Owner turns (agent_control.ts): while an overlord helper turn runs, its native pane actions count as the owner's and are reported back. */
+  ownerTurns?: Pick<OwnerTurns, "begin">;
   config: unknown;
   onError: (err: unknown) => void;
   /** aux config dir (models.toml, agents/) and state dir (welcome.json, assist.json, team.json). */
@@ -938,7 +941,24 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
           : paneRoute(op),
       browserStatus: deps.browserStatus ?? getRegisteredBrowserStatus,
       ...(deps.browserTabs ? { browserTabs: async () => deps.browserTabs!().map((t) => ({ ...t, node: "overlord" })) } : {}),
-      ...(runTurn ? { runTurn: async (prompt: string, opts: AssistTurnOptions) => (await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1, ...opts })).text } : {}),
+      ...(runTurn
+        ? {
+            runTurn: async (prompt: string, opts: AssistTurnOptions) => {
+              const turn = !opts.session_id.endsWith("~btw") ? deps.ownerTurns?.begin(opts.profile || ASSIST_PROFILE) : undefined;
+              try {
+                const out = await runTurn({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1, ...opts });
+                const reports = turn?.reports.length ? [...turn.reports] : undefined;
+                return {
+                  text: out.text,
+                  ...(out.stop_reason !== undefined ? { stop_reason: out.stop_reason } : {}),
+                  ...(reports ? { reports } : {}),
+                };
+              } finally {
+                turn?.end();
+              }
+            },
+          }
+        : {}),
     });
     // Which chats are marked "working" and since when (assist.ts keeps that flag private). A turn that ran past the limit has
     // nothing running behind it; clearing takes the mark off (the late answer, if it ever comes, still lands in the history).

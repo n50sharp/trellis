@@ -32,7 +32,7 @@ const createAssist = (d: Parameters<typeof createAssistReal>[0]) => createAssist
 function scripted(replies: string[]) {
   const prompts: string[] = [];
   const opts: Array<{ session_id: string; profile: string }> = [];
-  return { prompts, opts, runTurn: async (p: string, o: { session_id: string; profile: string }) => (prompts.push(p), opts.push(o), replies.shift() ?? "") };
+  return { prompts, opts, runTurn: async (p: string, o: { session_id: string; profile: string }) => (prompts.push(p), opts.push(o), { text: replies.shift() ?? "" }) };
 }
 const now = () => new Date("2026-11-25T10:00:00Z");
 
@@ -1853,4 +1853,53 @@ test("K13: stop in a busy implicit-mission chat stops only the chat turn, not th
 
   assert.deepEqual(stoppedMissions, []);
   assert.match(stopAns.say, /No mission was stopped/);
+});
+
+test("CC5: AssistRunTurn stop_reason and reports are carried on AssistAnswer without changing the reply", async (t) => {
+  const reports = [{ ok: true, summary: 'clicked "Save"', url: "https://app.test/saved", title: "Saved" }];
+  const a = createAssist({
+    agentName: () => "",
+    stateDir: tmpDir(t, "assist-cc5-1-"),
+    runTurn: async () => ({
+      text: JSON.stringify({ say: "The Save button is visible.", patch: null }),
+      stop_reason: "end",
+      reports,
+    }),
+  });
+  const res = await a.ask({ screen: "operate", text: "what is on screen?", mission_id: "m1" });
+  assert.equal(res.say, "The Save button is visible.");
+  assert.equal(res.stop_reason, "end");
+  assert.deepEqual(res.reports, reports);
+
+  const errAssist = createAssist({
+    agentName: () => "",
+    stateDir: tmpDir(t, "assist-cc5-2-"),
+    runTurn: async () => ({ text: "partial words", stop_reason: "error" }),
+  });
+  const errRes = await errAssist.ask({ screen: "operate", text: "what is on screen?", mission_id: "m1" });
+  assert.equal(errRes.say, "partial words");
+  assert.equal(errRes.stop_reason, "error");
+  assert.equal(errRes.reports, undefined);
+
+  const missionAssist = createAssist({
+    agentName: () => "",
+    stateDir: tmpDir(t, "assist-cc5-3-"),
+    runTurn: async () => ({
+      text: JSON.stringify({ say: "Mission checked." }),
+      stop_reason: "end",
+      reports,
+    }),
+  });
+  const missionRes = await missionAssist.ask({ screen: "operate", text: "status?", mission_id: "m1", to: "mission" });
+  assert.match(missionRes.say, /Mission checked\./);
+  assert.equal(missionRes.stop_reason, "end");
+  assert.deepEqual(missionRes.reports, reports);
+
+  const btwAssist = createAssist({
+    agentName: () => "",
+    stateDir: tmpDir(t, "assist-cc5-4-"),
+    runTurn: async () => ({ text: "blue", stop_reason: "end" }),
+  });
+  const cmdRes = await btwAssist.command!({ screen: "operate", command: "btw", text: "what color?" });
+  assert.equal(cmdRes.say, "blue");
 });

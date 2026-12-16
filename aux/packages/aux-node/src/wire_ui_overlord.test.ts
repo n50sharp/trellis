@@ -11,12 +11,18 @@ import { assistControlFromTurns } from "../../mission/src/assist/control.ts";
 import { extUpdateMessage } from "../../mission/src/browserext/service.ts";
 import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
 import type { AgentStep } from "../../mission/src/runner/index.ts";
+import { startCanvasServer } from "../../canvas/src/server/index.ts";
+import type { CoreBridge } from "../../canvas/src/server/types.ts";
 import { CoreClient, type JsonRpcPeer } from "@trellis/aux-sdk";
+import { PaneController } from "../../pane/src/index.ts";
+import { fakeCore } from "../../pane/src/controller/fake.ts";
 
+import { createAgentControl } from "./agent_control.ts";
 import { AgentManager } from "./agents.ts";
 import { startFakeCore, tempDir, waitFor, writeConfig } from "./testutil.ts";
 import type { FleetDelivery } from "./fleet.ts";
 import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
+import { startServices } from "./wire_services.ts";
 import { agentControlOf, createAuxTurns, missionAgentPort, overlordRunTurn, type AuxRpc, type AuxTurns } from "./wire_turns.ts";
 import { AGENT_TURN_WAIT_MS, createChatAgentTurns, EXPLORE_TURN_WAIT_MS, wireUiOverlord } from "./wire_ui_overlord.ts";
 import * as overlordWire from "./wire_ui_overlord.ts";
@@ -1609,4 +1615,216 @@ test("CC4: agents.ts serves fleet.take_work on a connected agent's bus peer", as
   await waitFor(() => peer !== undefined, 2000, "hello");
   // asking about a job that does not exist gets fleetWorkBusHandlers' own refusal, whichever chat wiring an earlier test left
   assert.deepEqual(await peer!.call(overlordWire.TAKE_WORK_BUS_METHOD, { session_id: "s1", job: "no-such-job" }), { done: true, ok: false, text: "I lost track of that hand-off. If the machine answers, its answer appears in this chat." });
+});
+
+test("CC5: a fake turn with stop_reason error reaches assist as stop_reason error", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cc5-err-"));
+  const core = new Core();
+  const ui = wireUiOverlord({
+    port: core,
+    append: async () => [],
+    router: {},
+    ledger: core,
+    fleetStatus: () => core.call("fleet.status"),
+    config: {},
+    onError: (e) => { throw e; },
+    configDir: dir,
+    stateDir: dir,
+    runTurn: async () => ({ text: "partial words", stop_reason: "error" }),
+  });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  try {
+    const res = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "click Save" }) });
+    const body = (await res.json()) as any;
+    assert.equal(res.status, 200, JSON.stringify(body));
+    assert.equal(body.stop_reason, "error");
+    assert.match(body.say, /partial words/);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+    await ui();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CC5: a native pane act during a helper turn is counted as the owner's (no approval card in trust mode) and its report is returned", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cc5-owner-"));
+  const core = fakeCore({ decision: "never" });
+  const control = createAgentControl();
+  const ctl = new PaneController({
+    api: core.api,
+    ownerTurns: control.ownerTurns,
+    localDecisions: control.localDecisions,
+    onApprovalNotice: control.onApprovalNotice,
+    approvalWaitMs: 60,
+  });
+  ctl.setModeGate(() => ({ decision: "confirm", rule: "operator_rule", mode: "operator" }));
+  const { pane } = await ctl.open({ agentId: "overlord-assist", sessionId: "s-cc5", url: "https://shop.example/orders" });
+  const ref = (await ctl.get(pane.pane_id)!.actor.driver.snapshot()).refs.find((x) => x.name === "View order")!.ref;
+
+  const port = new Core();
+  const ui = wireUiOverlord({
+    port,
+    append: async () => [],
+    router: {},
+    ledger: port,
+    fleetStatus: () => port.call("fleet.status"),
+    config: {},
+    onError: (e) => { throw e; },
+    configDir: dir,
+    stateDir: dir,
+    ownerTurns: control.ownerTurns,
+    approvals: control.approvals,
+    runTurn: async () => {
+      assert.equal(control.ownerTurns.active("overlord-assist"), true);
+      const acted = await ctl.act(pane.pane_id, "overlord-assist", { kind: "click", ref });
+      assert.equal(acted.ok, true);
+      return { text: JSON.stringify({ say: "Clicked View order.", patch: null }), stop_reason: "end" };
+    },
+  });
+  const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
+  const H = { "content-type": "application/json", "Trellis-Login": "alice" };
+  try {
+    const res = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "click View order" }) });
+    const body = (await res.json()) as any;
+    assert.equal(res.status, 200, JSON.stringify(body));
+    assert.equal(body.stop_reason, "end");
+    assert.ok(Array.isArray(body.reports));
+    assert.equal(body.reports.length, 1);
+    assert.equal(body.reports[0].ok, true);
+    assert.equal(body.reports[0].kind, "click");
+    assert.equal(control.approvals.messages().length, 0);
+    assert.equal(control.ownerTurns.active("overlord-assist"), false);
+
+    // Outside a helper turn, the same pane act hits trust mode and creates a pending approval.
+    const outside = ctl.act(pane.pane_id, "overlord-assist", { kind: "click", ref });
+    for (let i = 0; i < 30 && control.approvals.messages().length === 0; i++) await sleep(5);
+    assert.equal(control.approvals.messages().length, 1);
+    assert.equal(control.approvals.messages()[0]!.approval.state, "pending");
+    control.approvals.cancelAll();
+    const outRes = await outside;
+    assert.equal(outRes.ok, false);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+    await ui();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CC5 wiring: main.ts forwards agentControl.ownerTurns to startServices alongside chatApprovals", () => {
+  const src = fs.readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+  assert.match(src, /startServices\(\{[\s\S]*?chatApprovals:\s*agentControl\.approvals,[\s\S]*?ownerTurns:\s*agentControl\.ownerTurns,/);
+});
+
+test("CC5 wiring: startServices forwards ownerTurns through startMissions to wireUiOverlord, carrying stop_reason and owner-turn reports", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cc5-live-"));
+  const sock = path.join(dir, "canvas.sock");
+  const bridge = {
+    async fleetStatus() { return { nodes: [] } as never; },
+    async publishWatch() { return true; },
+    async subscribeLive() { return { close() {} }; },
+  } as unknown as CoreBridge;
+  const canvas = await startCanvasServer({ core: bridge, socketPath: sock });
+  const paneCore = fakeCore({ decision: "never" });
+  const control = createAgentControl();
+  const ctl = new PaneController({
+    api: paneCore.api,
+    ownerTurns: control.ownerTurns,
+    localDecisions: control.localDecisions,
+    onApprovalNotice: control.onApprovalNotice,
+    approvalWaitMs: 60,
+  });
+  ctl.setModeGate(() => ({ decision: "confirm", rule: "operator_rule", mode: "operator" }));
+  const { pane } = await ctl.open({ agentId: "overlord-assist", sessionId: "s-cc5-live", url: "https://shop.example/orders" });
+  const ref = (await ctl.get(pane.pane_id)!.actor.driver.snapshot()).refs.find((x) => x.name === "View order")!.ref;
+
+  let notify: (p: unknown) => void = () => {};
+  let turnSeq = 0;
+  let activeDuringTurn = false;
+  const rpc: AuxRpc = {
+    async call<T>(method: string, params?: unknown): Promise<T> {
+      if (method === "agent.list") return { agents: [{ agent: "overlord" }, { agent: "overlord-assist" }] } as T;
+      if (method === "events.subscribe") return { ok: true } as T;
+      if (method === "session.warm") return {} as T;
+      if (method === "chat.send") {
+        const p = params as { agent: string; session_id?: string };
+        const turn_id = `t-${++turnSeq}`;
+        const sid = p.session_id ?? "s-cc5";
+        void (async () => {
+          if (turnSeq === 1) {
+            activeDuringTurn = control.ownerTurns.active("overlord-assist");
+            await ctl.act(pane.pane_id, "overlord-assist", { kind: "click", ref });
+            notify({ agent: p.agent, session_id: sid, turn_id, type: "message_end", data: { content: [{ type: "text", text: JSON.stringify({ say: "Clicked View order.", patch: null }) }] } });
+            notify({ agent: p.agent, session_id: sid, turn_id, type: "turn_end", data: { stop_reason: "end" } });
+          } else {
+            notify({ agent: p.agent, session_id: sid, turn_id, type: "message_end", data: { content: [{ type: "text", text: "partial words" }] } });
+            notify({ agent: p.agent, session_id: sid, turn_id, type: "turn_end", data: { stop_reason: "error" } });
+          }
+        })();
+        return { session_id: sid, turn_id } as T;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+    onNotification(m, cb) {
+      if (m === "event") notify = cb;
+    },
+  };
+
+  const req = (p: string, body: unknown): Promise<{ status: number; text: string }> =>
+    new Promise((resolve, reject) => {
+      const data = JSON.stringify(body);
+      const r = http.request(
+        { socketPath: sock, method: "POST", path: p, headers: { "Trellis-Login": "alice", "content-type": "application/json", "content-length": Buffer.byteLength(data) } },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+        },
+      );
+      r.on("error", reject);
+      r.end(data);
+    });
+
+  const core = new NoFleetCore();
+  const services = await startServices({
+    core: null,
+    configDir: path.join(dir, "cfg"),
+    stateDir: path.join(dir, "state"),
+    canvas,
+    fleetCore: core,
+    missionsCore: core,
+    tickMs: 60_000,
+    pollMs: 60_000,
+    chatApprovals: control.approvals,
+    ownerTurns: control.ownerTurns,
+    onError: (e) => { throw e; },
+    connectTurns: () => createAuxTurns(rpc),
+  });
+  try {
+    const r1 = await req("/mission/api/assist", { screen: "operate", text: "click View order" });
+    const b1 = JSON.parse(r1.text) as { stop_reason?: string; reports?: Array<{ ok: boolean; kind: string }> };
+    assert.equal(r1.status, 200, r1.text);
+    assert.equal(activeDuringTurn, true, "startServices -> startMissions -> wireUiOverlord must keep ownerTurns active during helper turn");
+    assert.equal(b1.stop_reason, "end");
+    assert.equal(b1.reports?.length, 1);
+    assert.equal(b1.reports?.[0]?.ok, true);
+    assert.equal(b1.reports?.[0]?.kind, "click");
+    assert.equal(control.approvals.messages().length, 0);
+    assert.equal(control.ownerTurns.active("overlord-assist"), false);
+
+    const r2 = await req("/mission/api/assist", { screen: "operate", text: "click Save" });
+    const b2 = JSON.parse(r2.text) as { stop_reason?: string; say?: string };
+    assert.equal(r2.status, 200, r2.text);
+    assert.equal(b2.stop_reason, "error");
+    assert.match(b2.say ?? "", /partial words/);
+  } finally {
+    control.approvals.cancelAll();
+    await services.close();
+    await canvas.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

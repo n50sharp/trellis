@@ -207,6 +207,7 @@ async function main(): Promise<void> {
     paneController: panes ? panes.controller : null,
     browserExt: panes ? panes.browserExt : null,
     chatApprovals: agentControl.approvals,
+    ownerTurns: agentControl.ownerTurns,
     onError: onServiceErr,
     connectTurns: async () => {
       if (!auxSocketForTurns) throw new Error("aux.v1 server is not running on this node");
