@@ -4508,3 +4508,47 @@ test("V13I VT4: voice/status available prefetches voice assets without getUserMe
     panel.close();
   }
 });
+
+test("V13Q: page Talk shows E_BUSY busy sentence in red when voice emits E_BUSY", async () => {
+  const { doc, host } = makeHost();
+  let capturedOpts = null;
+  const createVoice = (vOpts) => {
+    capturedOpts = vOpts;
+    return {
+      start: async () => {},
+      stop: () => {},
+      mute: () => {},
+      say: () => [],
+      interrupt: () => {},
+    };
+  };
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/assist?screen=operate": () => ({ status: 200, body: { messages: [] } }),
+    "GET /mission/api/voice/status": () => ({
+      status: 200,
+      body: { available: true, stt: true, tts: false, langs: ["en", "zh"] },
+    }),
+  });
+  const panel = mountAssist(host, { screen: "operate", fetch, doc, pollMs: 0, createVoice });
+  try {
+    await panel.ready;
+    const talkBtn = host.querySelector(".assist-voice-talk");
+    const muteBtn = host.querySelector(".assist-voice-mute");
+    const statusEl = host.querySelector(".assist-voice-status");
+
+    talkBtn.click();
+    await settle();
+
+    assert.ok(capturedOpts, "createVoice was called with options");
+    capturedOpts.onState("error", "Voice is busy right now. Try again in a moment.");
+    capturedOpts.onError({ t: "error", code: "E_BUSY", message: "Voice is busy right now. Try again in a moment." });
+
+    assert.equal(statusEl.dataset.voiceState, "error");
+    assert.equal(statusEl.textContent, "Voice is busy: Talk is on in another Kheira window. Stop it there, then try again.");
+    assert.equal(statusEl.hidden, false);
+    assert.equal(muteBtn.hidden, true);
+    assert.equal(talkBtn.getAttribute("aria-pressed"), "false");
+  } finally {
+    panel.close();
+  }
+});

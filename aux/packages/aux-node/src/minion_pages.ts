@@ -54,6 +54,7 @@ const PAGES: Record<string, string> = {
   "flow-nav.mjs": "flow-nav.mjs", // replaced by the minion bar (MINION_UI_FILES): Welcome, Join, Operation
   "flow-nav.css": "flow-nav.css",
   "assist-panel.mjs": "assist-panel.mjs",
+  "talk-control.mjs": "talk-control.mjs", // V13Q: assist-panel.mjs imports createTalk from it
   "talk-to.mjs": "talk-to.mjs", // R198-0: assist-panel.mjs imports it (the "Talk to" pull-down)
   "chat-cards.mjs": "chat-cards.mjs", // R198-0: assist-panel.mjs and talk-to.mjs import it (the chat's cards)
   "chat-render.mjs": "chat-render.mjs", // chat-cards.mjs imports it (agent replies drawn as markdown)
