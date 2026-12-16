@@ -1651,6 +1651,16 @@ CARDS += [
          TESTS1ST],
   test="browser-ext tests: Talk in the composer strip uses the shared controller, the bundled voice files and the mic-permission page",
   out="the Hermes dictation-tab fallback, wake word, read-aloud button, the voice connection cap, the overlord page."),
+ TNC(key="v13t", who="t3-agy", pts=2, wave=62, after=["v13o", "v13s"],
+  title="v1.3.0 add-on panel: the Kheira pyramid picture as the background, centred on the pyramid",
+  owns=[f"{P}/browser-ext/static/sidepanel.css", f"{P}/browser-ext/static/sidepanel.html", f"{P}/browser-ext/static/img/**", f"{P}/browser-ext/scripts/build.mjs", f"{P}/browser-ext/src/sidepanel_theme.test.ts", LEARN],
+  accept=ACC("browser-ext"),
+  steps=["Why: item V13T, owner Cheng 16 Dec verbatim: \"One more tweet for the UX on the browser extension. Use the background of Kheira centered on the pyramid\". Today the page backdrop is the pyramid picture aux/packages/mission/static/img/startup.jpg (1948 x 931, landscape) under a dark scrim (background.css: center/cover, scrim 0.40-0.56); the add-on side panel has only flat ember colours (sidepanel.css), no picture.",
+         "Copy startup.jpg into the add-on (static/img/startup.jpg, via the existing build copy step, never a remote URL: MV3) and use it as the panel background like background.css does: `background: linear-gradient(scrim 0.45-0.56), url(img/startup.jpg) no-repeat fixed`, cover, but centred on the PYRAMID, not the picture middle. The pyramid sits at about x 65 percent, y 52 percent of the picture (apex about 59 percent, 21 percent), so use `background-position: 65% 52%` and `background-size: cover`, check in a 400 x 900 px panel that the apex and the body are in view (render it with the headless Chromium + add-on build used by K59/K48 and look at the picture; attach the screenshot path in the handoff). Keep every text and bubble readable: the scrim and the translucent surfaces of the accepted look (v13o) stay; contrast of body text against the background at least 4.5:1 (state the measured ratio). The picture must not shift while the chat scrolls (fixed). No change to behaviour.",
+         "Tests first, each failing before: sidepanel.css names img/startup.jpg with position 65% 52% and a scrim; the file is in the built zip with its hash equal to the mission copy; no http url in the css. Run on Ryzen only. " + TR("trail skeleton aux/packages/browser-ext/static/sidepanel.css", "trail callers buildZip"),
+         TESTS1ST],
+  test="browser-ext tests: panel background is the bundled pyramid picture, positioned on the pyramid, text stays readable",
+  out="the overlord and minion pages (they already have it), the picture itself, layout and fonts."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -2071,7 +2081,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 62), k
+        assert c["wave"] in range(1, 63), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
