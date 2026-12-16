@@ -23,7 +23,7 @@ import type { FleetDelivery } from "./fleet.ts";
 import type { MissionsCorePort } from "./missions.ts";
 import { paneOpCarrier } from "./pane_route.ts";
 import { startServices } from "./wire_services.ts";
-import { attachedTabPane, createAddonContextSniffer, createMinionChat, wireUiMinion, type AddonMessageContext } from "./wire_ui_minion.ts";
+import { attachedPageNote, attachedTabPane, createAddonContextSniffer, createMinionChat, wireUiMinion, type AddonMessageContext } from "./wire_ui_minion.ts";
 import { createAuxTurns, type TurnEvent } from "./wire_turns.ts";
 
 class FakeCore implements MissionsCorePort {
@@ -1112,7 +1112,7 @@ const TAB: ExplorePaneRow = { pane_id: "x-7-abcdef", app: "127.0.0.1", title: "G
 const CANVAS: ExplorePaneRow = { pane_id: "p1", app: "http://box", title: "Mission Control", owner_opened: true, in_canvas: true };
 const CTX: AddonMessageContext = { active_tab: { tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }, attached_tabs: [{ tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }] };
 
-function exploreRig(o: { fail?: boolean; explore?: boolean; fast?: boolean } = {}) {
+function exploreRig(o: { fail?: boolean; explore?: boolean; fast?: boolean; noTab?: boolean } = {}) {
   const log: string[] = [];
   const starts: Array<{ pane_id: string; agent?: string }> = [];
   let active = false;
@@ -1164,7 +1164,7 @@ function exploreRig(o: { fail?: boolean; explore?: boolean; fast?: boolean } = {
       : {
           explore: {
             session: () => port,
-            incoming: (_t: string) => CTX,
+            incoming: (_t: string) => (o.noTab ? undefined : CTX),
             setTimer: () => () => undefined,
           },
         }),
@@ -1202,7 +1202,7 @@ test("D78 minion chat: a start that fails is a plain line and no turn", async ()
 });
 
 test("D78 minion chat: a normal message never touches the session; without the explore dep an explore sentence takes the normal path", async () => {
-  const r = exploreRig();
+  const r = exploreRig({ noTab: true });
   const out = await r.chat.ask("what is my disk space");
   assert.equal(out, "I mapped the machines page.");
   assert.deepEqual(r.log, ["turn"]);
@@ -1212,6 +1212,14 @@ test("D78 minion chat: a normal message never touches the session; without the e
   assert.deepEqual(old.log, ["turn"]);
   assert.equal(old.starts.length, 0);
   assert.equal(old.prompts[0]![1].includes("[kheira-explore"), false);
+});
+
+test("V13G: with an attached tab, panes() is read once per turn and the block holds the real pane id", async () => {
+  const r = exploreRig();
+  await r.chat.ask("what is happening on this page?");
+  assert.equal(r.counts().panesCalls, 1);
+  assert.equal(r.prompts.length, 1);
+  assert.ok(r.prompts[0]![1].includes("x-7-abcdef"));
 });
 
 test("D78 attachedTabPane: active tab by id, by url, the only attached tab, none; never a non-add-on row", () => {
@@ -2029,4 +2037,47 @@ test("K50: the wired minion page opens \"open <app> in the canvas\" in Kheira's 
     minionCanvas.clear();
     minionCanvas.setMain("");
   }
+});
+
+test("V13G: page chat turn names the attached page and tells the agent to read it and open its collapsed panels", async () => {
+  const sent: string[] = [];
+  const rule = "A question about what is happening or what to watch means: read this page, and open its collapsed panels, before you use history.";
+  const note = attachedPageNote({ pane_id: "x-1", title: "OSIRIS", url: "http://127.0.0.1:3000" });
+  assert.ok(note.includes("x-1"));
+  assert.ok(note.includes("OSIRIS"));
+  assert.ok(note.includes("http://127.0.0.1:3000"));
+  assert.ok(note.includes(rule));
+  assert.ok(note.length < 300, `expected < 300 chars, got ${note.length}`);
+  assert.equal(attachedPageNote(undefined), "");
+
+  const longUrl = `http://127.0.0.1:3000/osiris?layers=${"a".repeat(220)}`;
+  const longNote = attachedPageNote({ pane_id: "x-1-osiris", title: "OSIRIS", url: longUrl });
+  assert.ok(longNote.length < 300, `expected < 300 chars, got ${longNote.length}`);
+  assert.ok(longNote.includes("x-1-osiris"));
+  assert.ok(longNote.includes(rule));
+
+  const chat = createMinionChat({
+    agent: async () => "a1",
+    turns: async () => ({
+      turn: async (_agent, prompt) => {
+        sent.push(prompt);
+        return { stop_reason: "end", text: "ok" };
+      },
+    }),
+    explore: {
+      session: () => ({
+        panes: async () => [{ pane_id: "x-1-osiris", kind: "browserext_tab", app: "OSIRIS", url: "http://127.0.0.1:3000", via_addon: true }],
+      }) as never,
+      incoming: (text) => (text.includes("incidents") ? { active_tab: { tab_id: 1, title: "OSIRIS", url: "http://127.0.0.1:3000" } } : undefined),
+    },
+  });
+  await chat.ready;
+  await chat.ask("what are the incidents?");
+  await chat.ask("hello");
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0]!.includes("x-1-osiris"));
+  assert.ok(sent[0]!.includes("OSIRIS"));
+  assert.ok(sent[0]!.includes("http://127.0.0.1:3000"));
+  assert.ok(sent[0]!.includes(rule));
+  assert.ok(!sent[1]!.includes(rule));
 });

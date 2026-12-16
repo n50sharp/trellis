@@ -54,7 +54,7 @@ export interface ChatTurnPorts {
   agentName?(): string;
   ownerNames?(): readonly string[];
   /** The short, fresh note of this machine's work; goes in front of the owner's words, for the agent only. */
-  taskContext?(): Promise<string>;
+  taskContext?(prompt?: string): Promise<string>;
   /** The line for an out-of-date browser add-on, "" when there is none. */
   addonNotice?(): string;
 }
@@ -75,7 +75,7 @@ export function createChatTurn(ports: ChatTurnPorts): ChatTurn {
   const turnOf = async (agent: string, text: string, session_id: string, stepsOf: string): Promise<TurnResult> => {
     let out: TurnResult | undefined;
     const run = async (req: TurnRequest): Promise<string> => {
-      const note = ports.taskContext ? await ports.taskContext().catch(() => "") : "";
+      const note = ports.taskContext ? await ports.taskContext(req.prompt).catch(() => "") : "";
       const watcher = ports.watch?.(req.session_id);
       const step = ports.steps(stepsOf);
       const onEvent = (ev: StepEvent): void => {

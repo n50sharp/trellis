@@ -449,6 +449,19 @@ export interface AddonMessageContext {
   attached_tabs?: Array<{ tab_id?: number | string; title?: string; url?: string }>;
 }
 
+export const ATTACHED_PAGE_RULE =
+  "A question about what is happening or what to watch means: read this page, and open its collapsed panels, before you use history.";
+
+export function attachedPageNote(pane: { pane_id: string; title?: string; url?: string } | null | undefined): string {
+  if (!pane?.pane_id) return "";
+  const prefix = "Attached page: ";
+  const suffix = `. ${ATTACHED_PAGE_RULE}`;
+  const maxHead = 299 - prefix.length - suffix.length;
+  const rawHead = [pane.pane_id, pane.title?.trim(), pane.url?.trim()].filter(Boolean).join(" ");
+  const head = rawHead.length > maxHead ? rawHead.slice(0, maxHead) : rawHead;
+  return `${prefix}${head}${suffix}`;
+}
+
 /** The add-on tab (a pane row the learn wiring lists) the owner means: the add-on's active tab, else its only attached one. */
 export function attachedTabPane(rows: readonly ExplorePaneRow[], ctx: AddonMessageContext): string | undefined {
   const tabs = rows.filter((r) => r.via_addon === true);
@@ -734,6 +747,28 @@ export function createMinionChat(deps: {
   // waits for its turn instead of being refused by the runtime ("turn already running", HTTP 500 before); its line goes into the chat
   // when its turn starts, so every answer sits under its own question
   const queue = createChatQueue();
+  const pageNote = async (words: string): Promise<string> => {
+    const ex = deps.explore;
+    if (!ex) return "";
+    const ctx = ex.incoming?.(words);
+    if (!ctx?.active_tab && !(ctx?.attached_tabs?.length)) return "";
+    try {
+      const rows = await ex.session().panes();
+      const paneId = attachedTabPane(rows, ctx);
+      if (!paneId) return "";
+      const row = rows.find((r) => r.pane_id === paneId);
+      const tab = ctx.active_tab ?? ctx.attached_tabs?.[0];
+      const title = row?.title ?? (typeof tab?.title === "string" ? tab.title : undefined);
+      const url = row?.url ?? (typeof tab?.url === "string" ? tab.url : undefined);
+      return attachedPageNote({
+        pane_id: paneId,
+        ...(title ? { title } : {}),
+        ...(url ? { url } : {}),
+      });
+    } catch {
+      return "";
+    }
+  };
   // The turn itself is the shared chat core (mission chat/chat_turn.ts); here are this node's ports for it.
   const releaseHolds = (agent: string, session_id: string): void => void nodeHolds()?.releaseSession({ kind: "chat", id: chatSessionKey(agent, session_id) });
   const chatTurn = createChatTurn({
@@ -749,7 +784,15 @@ export function createMinionChat(deps: {
     releaseHolds,
     ...(deps.agentName ? { agentName: deps.agentName } : {}),
     ...(deps.ownerNames ? { ownerNames: deps.ownerNames } : {}),
-    ...(deps.taskContext ? { taskContext: deps.taskContext } : {}),
+    ...(deps.taskContext || deps.explore
+      ? {
+          taskContext: async (words = "") => {
+            const note = deps.taskContext ? await deps.taskContext().catch(() => "") : "";
+            const page = await pageNote(words);
+            return [note, page].filter(Boolean).join("\n\n");
+          },
+        }
+      : {}),
     addonNotice: () => extUpdateMessage(deps.browserStatus ? deps.browserStatus() : getRegisteredBrowserStatus(), true) ?? "",
   });
   // This chat's exploring requests, so a bare "stop" typed while one runs ends it (explore_chat_stop.ts)
