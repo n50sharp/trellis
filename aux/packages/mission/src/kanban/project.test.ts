@@ -168,3 +168,94 @@ test("M10: a mission with a new event after it left memory is rebuilt whole by e
   await k.ensure("OLD2");
   assert.deepEqual(Object.values(k.board("OLD2").columns).flat().map((c) => c.task_id).sort(), ["a1", "a2"]);
 });
+
+// Mission cards on the board: card number, gate marks from the report, open parents as waits_for.
+const G1 = { id: "G1", says: "route shown on the page", check: "page", required: true };
+const G2 = { id: "G2", says: "time shown", check: "page", required: true };
+const cardTask = (task_id: string, card_no: number, parents?: string[], cards = 2) =>
+  create(task_id, { body: JSON.stringify({ mission_id: "M1", card: { card_no, cards, gates: [G1, G2] } }), ...(parents ? { parents } : {}) });
+const result = (task_id: string, outcome: string, marks?: Record<string, string>) =>
+  ev("task_result", {
+    task_id, run_id: `r-${task_id}`, outcome,
+    ...(marks ? { report: { card_id: "x", status: "done", summary: "", result: {}, gates: Object.entries(marks).map(([id, met]) => ({ id, met, by: "runner", evidence: "" })) } } : {}),
+  });
+const fold = (events: KanbanEvent[]) => {
+  const k = new KanbanProjection({ now: () => T0 });
+  k.rebuild(events);
+  return k;
+};
+const cardAt = (k: KanbanProjection, task_id: string) => {
+  for (const column of COLUMNS) {
+    const card = k.board("M1").columns[column].find((c) => c.task_id === task_id);
+    if (card) return { column, card: card as typeof card & Record<string, unknown> };
+  }
+  throw new Error(`${task_id} is on no column`);
+};
+const unmarked = [{ id: "G1", says: G1.says }, { id: "G2", says: G2.says }];
+const marked = [{ id: "G1", says: G1.says, met: "yes" }, { id: "G2", says: G2.says, met: "no" }];
+
+test("mission cards: a claimed card shows its number and unmarked gates; the next card waits for it", () => {
+  const k = fold([cardTask("c1", 1), cardTask("c2", 2, ["c1"]), claim("c1"), progress("c1", "looking")]);
+  const c1 = cardAt(k, "c1");
+  assert.equal(c1.column, "in_progress");
+  assert.equal(c1.card.card_no, 1);
+  assert.equal(c1.card.cards, 2);
+  assert.deepEqual(c1.card.gates, unmarked);
+  assert.ok(!("waits_for" in c1.card));
+  const c2 = cardAt(k, "c2");
+  assert.equal(c2.column, "todo");
+  assert.equal(c2.card.card_no, 2);
+  assert.deepEqual(c2.card.waits_for, [1]);
+});
+
+test("mission cards: the review report marks the gates; accepted and done keep the marks", () => {
+  const k = fold([cardTask("c1", 1), claim("c1")]);
+  k.apply(result("c1", "review", { G1: "yes", G2: "no" }));
+  assert.equal(cardAt(k, "c1").column, "needs_you");
+  assert.deepEqual(cardAt(k, "c1").card.gates, marked);
+  k.apply(result("c1", "accepted"));
+  assert.deepEqual(cardAt(k, "c1").card.gates, marked);
+  k.apply(result("c1", "done"));
+  assert.equal(cardAt(k, "c1").column, "done");
+  assert.deepEqual(cardAt(k, "c1").card.gates, marked);
+});
+
+test("mission cards: a returned card keeps its marks until it is sent again", () => {
+  const k = fold([cardTask("c1", 1), claim("c1"), result("c1", "review", { G1: "unsure" })]);
+  const partly = [{ id: "G1", says: G1.says, met: "unsure" }, { id: "G2", says: G2.says }];
+  assert.deepEqual(cardAt(k, "c1").card.gates, partly);
+  k.apply(result("c1", "returned"));
+  assert.deepEqual(cardAt(k, "c1").card.gates, partly);
+  k.apply(ev("task_assigned", { op: "assign", task_id: "c1" }));
+  assert.deepEqual(cardAt(k, "c1").card.gates, unmarked);
+});
+
+test("mission cards: once the parent is done the child stops waiting, and a claim assigns it", () => {
+  const k = fold([cardTask("c1", 1), cardTask("c2", 2, ["c1"]), claim("c1"), result("c1", "review", { G1: "yes", G2: "no" })]);
+  assert.deepEqual(cardAt(k, "c2").card.waits_for, [1]);
+  k.apply(result("c1", "accepted"));
+  k.apply(result("c1", "done"));
+  assert.equal(cardAt(k, "c1").column, "done");
+  const c2 = cardAt(k, "c2");
+  assert.equal(c2.column, "todo");
+  assert.equal(c2.card.card_no, 2);
+  assert.ok(!("waits_for" in c2.card));
+  k.apply(claim("c2"));
+  assert.equal(cardAt(k, "c2").column, "assigned");
+});
+
+test("mission cards: waits_for lists every open parent in ascending card order", () => {
+  const k = fold([cardTask("c1", 1, undefined, 3), cardTask("c2", 2, undefined, 3), cardTask("c3", 3, ["c2", "c1"], 3)]);
+  assert.deepEqual(cardAt(k, "c3").card.waits_for, [1, 2]);
+  k.apply(result("c2", "accepted"));
+  assert.deepEqual(cardAt(k, "c3").card.waits_for, [1]);
+});
+
+test("mission cards: a task that is not a card gets none of the card keys", () => {
+  const k = fold([cardTask("c1", 1), create("plain"), create("child", { parents: ["c1"] }), create("body", { body: JSON.stringify({ mission_id: "M1" }), parents: ["c1"] }), cardTask("c2", 2, ["c1"])]);
+  assert.equal(cardAt(k, "c2").card.card_no, 2, "the card task next to them is one");
+  for (const id of ["plain", "child", "body"]) {
+    const { card } = cardAt(k, id);
+    for (const key of ["card_no", "cards", "gates", "waits_for"]) assert.ok(!(key in card), `${id} has ${key}`);
+  }
+});

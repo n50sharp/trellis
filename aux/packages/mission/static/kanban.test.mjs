@@ -152,3 +152,82 @@ test("R147 / R161: a card with steps lists each plan step as one short line; ski
   assert.equal(planSteps(doc, undefined), null);
   assert.equal(planSteps(doc, []), null);
 });
+
+// Mission cards on the board: card number, machine, gate chips, "waits for" line.
+const missionCard = (over = {}) => ({
+  task_id: "c1", title: "find the route", minion: "m1", app: "App A", state: "running", degraded: false, progress: "", last_step: "",
+  card_no: 1, cards: 2, gates: [{ id: "G1", says: "route shown on the page" }], ...over,
+});
+const renderIn = (column, card) => {
+  const doc = new FakeDocument();
+  const el = doc.createElement("div");
+  renderBoard(el, { mission_id: "M1", columns: { [column]: [card] }, minions: [] }, { doc, navigate: () => {} });
+  return el.querySelector(".kanban-card");
+};
+
+test("mission cards: the card says which card of how many it is, its machine and its app", () => {
+  const card = renderIn("in_progress", missionCard());
+  const no = card.querySelector(".kanban-card-no");
+  assert.equal(no?.tagName, "SPAN");
+  assert.equal(no.textContent, "Card 1 of 2");
+  const machine = card.querySelector(".kanban-minion");
+  assert.equal(machine.tagName, "BUTTON");
+  assert.equal(machine.textContent, "m1");
+  assert.equal(card.querySelector(".kanban-machine"), null);
+  assert.equal(card.querySelector(".kanban-app").textContent, "App A");
+});
+
+test("mission cards: a card no machine has yet says 'any machine'", () => {
+  const card = renderIn("todo", missionCard({ minion: null, state: "ready" }));
+  const machine = card.querySelector(".kanban-machine");
+  assert.equal(machine?.tagName, "SPAN");
+  assert.equal(machine.textContent, "any machine");
+  assert.equal(card.querySelector(".kanban-minion"), null);
+});
+
+test("mission cards: one chip per gate, with its mark and its plain-words title", () => {
+  const gates = [
+    { id: "G1", says: "route shown on the page", met: "yes" },
+    { id: "G2", says: "time shown", met: "no" },
+    { id: "G3", says: "price shown", met: "unsure" },
+    { id: "G4", says: "map saved" },
+  ];
+  const chips = renderIn("needs_you", missionCard({ state: "review", gates })).querySelectorAll(".kanban-gate");
+  assert.deepEqual(
+    chips.map((c) => [c.tagName, c.classList.contains("kanban-badge"), c.textContent, c.getAttribute("title")]),
+    [
+      ["SPAN", true, "✓ route shown on the page", "Done"],
+      ["SPAN", true, "✗ time shown", "Not done"],
+      ["SPAN", true, "? price shown", "Not sure"],
+      ["SPAN", true, "map saved", "Not checked yet"],
+    ],
+  );
+});
+
+test("mission cards: a To do card says which cards it waits for", () => {
+  for (const [waits_for, text] of [[[1], "waits for card 1"], [[1, 2], "waits for cards 1 and 2"], [[1, 2, 3], "waits for cards 1, 2 and 3"]]) {
+    const p = renderIn("todo", missionCard({ state: "todo", card_no: 4, cards: 4, waits_for })).querySelector(".kanban-waits");
+    assert.equal(p?.tagName, "P");
+    assert.equal(p.textContent, text);
+  }
+  for (const column of ["assigned", "in_progress", "needs_you", "done"]) {
+    assert.equal(renderIn(column, missionCard({ waits_for: [1] })).querySelector(".kanban-waits"), null, column);
+  }
+});
+
+test("mission cards: markup in a gate's words stays text", () => {
+  const says = '<img src=x onerror="alert(1)"><b>bold</b>';
+  const card = renderIn("needs_you", missionCard({ gates: [{ id: "G1", says, met: "yes" }] }));
+  const chip = card.querySelector(".kanban-gate");
+  assert.equal(chip?.textContent, `✓ ${says}`);
+  assert.equal(chip.children.length, 0);
+  assert.equal(card.querySelector("img"), null);
+  assert.equal(card.querySelector("b"), null);
+  assert.equal([card, ...card.all()].reduce((n, e) => n + e.innerHTMLWrites, 0), 0);
+});
+
+test("mission cards: a task that is not a card shows no card number, machine line, gates or waits", () => {
+  assert.ok(renderIn("todo", missionCard()).querySelector(".kanban-card-no"), "a card task does");
+  const card = renderIn("todo", { task_id: "t", title: "plain", minion: null, app: "App A", state: "todo", degraded: false, progress: "", last_step: "" });
+  for (const cls of [".kanban-card-no", ".kanban-machine", ".kanban-gate", ".kanban-waits"]) assert.equal(card.querySelector(cls), null, cls);
+});

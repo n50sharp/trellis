@@ -7,7 +7,10 @@
 //
 // Nothing here is stored: apply() folds ledger events into memory, so a restart replays the ledger (rebuild()).
 // The app of a card is whatever the task's app record names; no app is known here.
+// A mission card's task (docs/v1.3.0/mission-cards-design.md 8.5) also carries its number, its gates and the cards it waits for.
 
+import { cardOfBody, reportOf } from "../card/accept.ts";
+import type { CardReportGate } from "../card/types.ts";
 import { capDetail } from "../runner/cap_text.ts";
 import { planStepDetail, type PlanStepDetail, type PlanWordsStep } from "../plan/plan_words.ts";
 import type { MissionReport } from "./report.ts";
@@ -45,6 +48,19 @@ export interface KanbanCard {
    * (plan/plan_words.ts planStepDetail). Absent when the task carries no step detail.
    */
   steps?: PlanStepDetail[];
+  /** A mission card's task only: "Card card_no of cards". */
+  card_no?: number;
+  cards?: number;
+  /** The card's gates in plan order; `met` is the runner's verdict, absent until the card's report is in. */
+  gates?: KanbanGate[];
+  /** Numbers of the cards this one still waits for, ascending; absent when none. */
+  waits_for?: number[];
+}
+
+export interface KanbanGate {
+  id: string;
+  says: string;
+  met?: CardReportGate["met"];
 }
 
 export interface MinionStatus {
@@ -92,6 +108,7 @@ interface TaskRow {
   last_step: string;
   pane_id?: string;
   steps?: PlanStepDetail[];
+  card?: { card_no: number; cards: number; gates: KanbanGate[]; parents: string[] };
   seq: number;
 }
 
@@ -122,6 +139,15 @@ function stepDetailsOf(p: P): PlanStepDetail[] | undefined {
     }
   });
   return out.length > 0 ? out : undefined;
+}
+
+/** The mission card of a task_assigned payload (body.card, plan/fanout.ts); undefined for every other task. */
+function cardRowOf(p: P): TaskRow["card"] {
+  const card = cardOfBody(s(p, "body") ?? "")?.card;
+  if (!card) return undefined;
+  const gates = (Array.isArray(card.gates) ? card.gates : []).flatMap((g) => (typeof g?.id === "string" && typeof g.says === "string" ? [{ id: g.id, says: g.says }] : []));
+  const parents = Array.isArray(p.parents) ? p.parents.filter((id): id is string => typeof id === "string") : [];
+  return { card_no: card.card_no, cards: card.cards, gates, parents };
 }
 
 /** Column of a task state (decision 6). blockFinal: the block ends the task; openAction: a chat action waits on the owner. */
@@ -360,12 +386,14 @@ export class KanbanProjection {
           delete t.block_reason;
           delete t.block_detail;
           t.block_final = false;
+          for (const g of t.card?.gates ?? []) delete g.met; // the next try has no report yet
           return t.mission_id;
         }
         const mission_id = s(p, "mission_id");
         if (!mission_id || t) return null;
         const parents = Array.isArray(p.parents) && p.parents.length > 0;
         const steps = stepDetailsOf(p);
+        const card = cardRowOf(p);
         this.tasks.set(task_id, {
           task_id,
           mission_id,
@@ -378,6 +406,7 @@ export class KanbanProjection {
           progress: "",
           last_step: "",
           ...(steps ? { steps } : {}),
+          ...(card ? { card } : {}),
           seq: ev.seq ?? this.tasks.size,
         });
         let ids = this.missionTasks.get(mission_id);
@@ -406,6 +435,15 @@ export class KanbanProjection {
         const outcome = s(p, "outcome");
         if (!t || !outcome) return null;
         t.state = outcome;
+        // Only the review result carries the report; accepted, done and returned keep its marks.
+        const report = t.card ? reportOf(p.report) : null;
+        if (report) {
+          for (const g of t.card!.gates) {
+            const met = report.gates.find((r) => r.id === g.id)?.met;
+            if (met) g.met = met;
+            else delete g.met;
+          }
+        }
         return t.mission_id;
       }
       case "task_blocked": {
@@ -489,6 +527,16 @@ export class KanbanProjection {
     return t.assignee.startsWith("minion:") ? t.assignee.slice("minion:".length) : null;
   }
 
+  /** Card numbers of the parents that are not finished yet, ascending. */
+  private waitsFor(parents: string[]): number[] {
+    return parents
+      .flatMap((id) => {
+        const p = this.tasks.get(id);
+        return p?.card && columnOf(p.state) !== "done" ? [p.card.card_no] : [];
+      })
+      .sort((a, b) => a - b);
+  }
+
   private online(minion: string | null): boolean {
     if (!minion) return false;
     const at = this.lastSeen.get(minion);
@@ -517,6 +565,13 @@ export class KanbanProjection {
     if (t.pane_id && !this.clearedPanes.has(`${t.task_id} ${t.pane_id}`)) card.pane_id = t.pane_id;
     if (msg_id !== undefined && column === "needs_you") card.msg_id = msg_id;
     if (t.steps) card.steps = t.steps.map((d) => ({ ...d }));
+    if (t.card) {
+      card.card_no = t.card.card_no;
+      card.cards = t.card.cards;
+      card.gates = t.card.gates.map((g) => ({ ...g }));
+      const waits = this.waitsFor(t.card.parents);
+      if (waits.length > 0) card.waits_for = waits;
+    }
     return { column, card };
   }
 

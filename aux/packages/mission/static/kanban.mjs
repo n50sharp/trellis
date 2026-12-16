@@ -4,6 +4,7 @@
 //   minion name opens that minion's app live on the canvas)
 // - specs/009-missions/tasks.md sprint 10 wave 0: GET /mission/api/<id>/kanban, GET /mission/api/kanban?minion=<id>,
 //   SSE /mission/api/stream event `kanban`
+// - docs/v1.3.0/mission-cards-design.md 8.5: a mission card shows its number, machine, app, gates and what it waits for
 //
 // Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
 // The board renders into its own child of the mount element, so other content already there is kept.
@@ -83,6 +84,31 @@ export function planSteps(doc, steps) {
   return n > 0 ? list : null;
 }
 
+/** A gate's mark and plain words once the card's report is in; a gate with no verdict yet has no mark. */
+const GATE_MARKS = {
+  yes: ["✓ ", "Done"],
+  no: ["✗ ", "Not done"],
+  unsure: ["? ", "Not sure"],
+};
+
+/** One chip per gate of a mission card; null when the card has none. */
+function gateChips(doc, gates) {
+  if (!Array.isArray(gates) || gates.length === 0) return null;
+  const row = node(doc, "div", "kanban-card-meta kanban-gates");
+  for (const g of gates) {
+    const [mark, words] = GATE_MARKS[g.met] ?? ["", "Not checked yet"];
+    const chip = node(doc, "span", "kanban-badge kanban-gate", `${mark}${g.says}`);
+    chip.title = words;
+    row.append(chip);
+  }
+  return row;
+}
+
+function waitsLine(cards) {
+  if (cards.length === 1) return `waits for card ${cards[0]}`;
+  return `waits for cards ${cards.slice(0, -1).join(", ")} and ${cards[cards.length - 1]}`;
+}
+
 function renderCard(doc, board, card, column, navigate) {
   const el = node(doc, "article", "card kanban-card");
   el.dataset.taskId = card.task_id;
@@ -90,13 +116,18 @@ function renderCard(doc, board, card, column, navigate) {
   el.append(node(doc, "div", "kanban-card-title", card.title || card.task_id));
 
   const meta = node(doc, "div", "kanban-card-meta");
+  if (card.card_no) meta.append(node(doc, "span", "kanban-card-no", `Card ${card.card_no} of ${card.cards}`));
   if (card.minion) meta.append(minionButton(doc, board, card.minion, navigate));
+  else if (card.card_no) meta.append(node(doc, "span", "kanban-machine", "any machine"));
   if (card.app) meta.append(node(doc, "span", "kanban-app", card.app));
   // A task stopped on a cap says so in plain words (the line sits under the meta row); no line: today's "blocked: reason".
   const plainBlock = typeof card.block_detail === "string" && card.block_detail !== "" ? card.block_detail : "";
   meta.append(node(doc, "span", "kanban-state", card.block_reason && !plainBlock ? `${card.state}: ${card.block_reason}` : card.state));
   if (card.degraded) meta.append(node(doc, "span", "kanban-badge kanban-degraded", "degraded"));
   el.append(meta);
+  const gates = gateChips(doc, card.gates);
+  if (gates) el.append(gates);
+  if (column === "todo" && card.waits_for?.length) el.append(node(doc, "p", "kanban-progress kanban-waits", waitsLine(card.waits_for)));
 
   if (plainBlock) el.append(node(doc, "p", "kanban-progress kanban-block", plainBlock));
   if (card.progress) el.append(node(doc, "p", "kanban-progress", card.progress));
