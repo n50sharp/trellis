@@ -3,10 +3,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { after, test } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import type { VoiceEngine } from "./engine.ts";
 import { FakeVoiceEngine } from "./fake_engine.ts";
 import { pcmToBase64, VOICE_SUBPROTOCOL } from "./protocol.ts";
@@ -22,6 +23,7 @@ type Frame = Record<string, any>;
 class Client {
   readonly frames: Frame[] = [];
   closed = false;
+  closeCode: number | null = null;
   private readonly waiters: Array<() => void> = [];
   readonly ws: WebSocket;
   private constructor(ws: WebSocket) {
@@ -30,7 +32,8 @@ class Client {
       this.frames.push(JSON.parse(String(e.data)));
       this.poke();
     };
-    ws.onclose = () => {
+    ws.onclose = (e) => {
+      this.closeCode = e.code;
       this.closed = true;
       this.poke();
     };
@@ -77,6 +80,8 @@ interface Rig {
   created: () => number;
   closedEngines: () => number;
   dir: string;
+  /** The next upgraded socket is corked before the voice server sees it, so nothing it writes is flushed yet. */
+  corkNext: () => void;
 }
 
 const NOPE = { engine: false, stt: false, tts: false, web: false, available: false, missing: ["x"] };
@@ -89,6 +94,8 @@ async function boot(
     pack?: typeof FULL;
     overlord?: boolean;
     idleMs?: number;
+    pingMs?: number;
+    maxMissedPongs?: number;
     machine?: string;
     createEngine?: VoiceServerOptions["createEngine"];
     onError?: VoiceServerOptions["onError"];
@@ -108,7 +115,14 @@ async function boot(
   const engine = o.engine ?? new FakeVoiceEngine({ texts: { 1600: "hello there" } });
   let created = 0;
   let closedEngines = 0;
+  let cork = false;
+  // pingMs / maxMissedPongs are spread in as extra keys of the options object.
+  const ping = {
+    ...(o.pingMs !== undefined ? { pingMs: o.pingMs } : {}),
+    ...(o.maxMissedPongs !== undefined ? { maxMissedPongs: o.maxMissedPongs } : {}),
+  };
   const opts: VoiceServerOptions = {
+    ...ping,
     dir,
     machine: o.machine ?? "box-1",
     packStatus: () => o.pack ?? FULL,
@@ -142,6 +156,10 @@ async function boot(
   });
   server.on("upgrade", (req, socket, head) => {
     front(req);
+    if (cork) {
+      cork = false;
+      socket.cork();
+    }
     if (!voice.upgrade(req, socket, head)) socket.destroy();
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -151,7 +169,7 @@ async function boot(
     server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  return { base: `127.0.0.1:${(server.address() as AddressInfo).port}`, voice, engine, created: () => created, closedEngines: () => closedEngines, dir };
+  return { base: `127.0.0.1:${(server.address() as AddressInfo).port}`, voice, engine, created: () => created, closedEngines: () => closedEngines, dir, corkNext: () => { cork = true; } };
 }
 
 async function connect(r: Rig, query = ""): Promise<Client> {
@@ -237,9 +255,11 @@ test("a third open connection gets E_BUSY and is closed; a freed slot works agai
   b.send({ t: "hello", lang: "auto" });
   await a.frame("ready");
   await b.frame("ready");
+  r.corkNext();
   const c = await connect(r);
   assert.equal((await c.frame("error")).code, "E_BUSY");
   await c.waitClosed();
+  assert.equal(c.closeCode, 1013);
   a.send({ t: "bye" });
   await a.waitClosed();
   const d = await connect(r);
@@ -449,4 +469,150 @@ test("V13H VT2: a makeEngine that never resolves gives E_ENGINE at 30 s and logs
   const msg = String((errors[0] as Error)?.message ?? errors[0]);
   assert.match(msg, /voice engine start/i);
   assert.match(msg, /timed out/i);
+});
+
+interface RawClient {
+  socket: net.Socket;
+  frames: Frame[];
+  pings: () => number;
+  closeCode: () => number | null;
+  ended: () => boolean;
+  send(o: unknown): void;
+}
+
+async function poll(what: string, fn: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+    await new Promise((x) => setTimeout(x, 10));
+  }
+}
+
+function maskedFrame(op: number, payload: Buffer): Buffer {
+  assert.ok(payload.length < 126);
+  const mask = Buffer.from([1, 2, 3, 4]);
+  const data = Buffer.from(payload.map((b, i) => b ^ mask[i & 3]!));
+  return Buffer.concat([Buffer.from([0x80 | op, 0x80 | payload.length]), mask, data]);
+}
+
+/** A voice client on a raw socket (the global client cannot half-close or ignore pings). Says hello and waits for ready. */
+async function rawVoice(t: TestContext, r: Rig, o: { pong?: boolean } = {}): Promise<RawClient> {
+  const socket = net.connect(Number(r.base.split(":")[1]), "127.0.0.1");
+  t.after(() => {
+    socket.destroy();
+  });
+  const frames: Frame[] = [];
+  let pings = 0;
+  let closeCode: number | null = null;
+  let ended = false;
+  let upgraded = false;
+  let buf = Buffer.alloc(0);
+  for (const ev of ["end", "close", "error"]) {
+    socket.on(ev, () => {
+      ended = true;
+    });
+  }
+  const send = (obj: unknown): void => {
+    socket.write(maskedFrame(1, Buffer.from(JSON.stringify(obj))));
+  };
+  socket.on("data", (d: Buffer) => {
+    buf = Buffer.concat([buf, d]);
+    if (!upgraded) {
+      const i = buf.indexOf("\r\n\r\n");
+      if (i < 0) return;
+      upgraded = true;
+      buf = buf.subarray(i + 4);
+    }
+    while (buf.length >= 2) {
+      let len = buf[1]! & 0x7f;
+      let off = 2;
+      if (len === 126) {
+        if (buf.length < 4) return;
+        len = buf.readUInt16BE(2);
+        off = 4;
+      }
+      if (buf.length < off + len) return;
+      const op = buf[0]! & 0x0f;
+      const payload = Buffer.from(buf.subarray(off, off + len));
+      buf = buf.subarray(off + len);
+      if (op === 1) frames.push(JSON.parse(payload.toString()));
+      if (op === 8 && closeCode === null) closeCode = payload.length >= 2 ? payload.readUInt16BE(0) : 1005;
+      if (op === 9) {
+        pings++;
+        if (o.pong && socket.writable) socket.write(maskedFrame(10, payload));
+      }
+    }
+  });
+  socket.write(`GET /mission/api/voice HTTP/1.1\r\nHost: ${r.base}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: ${VOICE_SUBPROTOCOL}\r\n\r\n`);
+  await poll("101", () => upgraded || ended);
+  send({ t: "hello", lang: "auto" });
+  await poll("ready on a raw client", () => frames.some((f) => f.t === "ready"));
+  return { socket, frames, pings: () => pings, closeCode: () => closeCode, ended: () => ended, send };
+}
+
+/** Both slots are taken by raw clients, both vanish with a bare FIN; a new client must get ready within a second. */
+async function finFreesSlots(t: TestContext, r: Rig): Promise<void> {
+  const a = await rawVoice(t, r);
+  const b = await rawVoice(t, r);
+  a.socket.end();
+  b.socket.end();
+  const deadline = Date.now() + 1000;
+  for (;;) {
+    const c = await connect(r);
+    c.send({ t: "hello", lang: "auto" });
+    const f = await c.until(() => c.frames.find((x) => x.t === "ready" || x.t === "error"));
+    if (f.t === "ready") return;
+    assert.equal(f.code, "E_BUSY");
+    c.ws.close();
+    assert.ok(Date.now() < deadline, "slots were still held 1 s after both clients sent FIN");
+    await new Promise((x) => setTimeout(x, 50));
+  }
+}
+
+test("two clients that end without a close frame give their slots back (pings on)", async (t) => {
+  await finFreesSlots(t, await boot({ pingMs: 50, maxMissedPongs: 2 }));
+});
+
+test("two clients that end without a close frame give their slots back by the FIN alone (default 20 s ping)", async (t) => {
+  await finFreesSlots(t, await boot());
+});
+
+test("a client that ignores pings is closed with 1001 and its slot is freed", async (t) => {
+  const r = await boot({ pingMs: 150, maxMissedPongs: 2 });
+  await rawVoice(t, r, { pong: true });
+  const idle = await rawVoice(t, r);
+  await poll("close frame for the idle client", () => idle.closeCode() !== null, 4000);
+  assert.equal(idle.closeCode(), 1001);
+  assert.ok(idle.pings() >= 2, `pinged ${idle.pings()} times before the close`);
+  const c = await connect(r);
+  c.send({ t: "hello", lang: "auto" });
+  const f = await c.until(() => c.frames.find((x) => x.t === "ready" || x.t === "error"));
+  assert.equal(f.t, "ready");
+});
+
+test("when the last connection is closed for not answering pings, the engine idle timer starts", async (t) => {
+  const r = await boot({ pingMs: 100, maxMissedPongs: 2, idleMs: 80 });
+  const idle = await rawVoice(t, r);
+  assert.equal(r.closedEngines(), 0);
+  await poll("close frame for the idle client", () => idle.closeCode() !== null, 4000);
+  assert.equal(idle.closeCode(), 1001);
+  await poll("engine closed after idleMs", () => r.closedEngines() === 1);
+});
+
+test("a client that answers pings and a client that keeps sending frames are both left open", async (t) => {
+  const r = await boot({ pingMs: 150, maxMissedPongs: 2 });
+  const ponger = await rawVoice(t, r, { pong: true });
+  const talker = await rawVoice(t, r);
+  const timer = setInterval(() => {
+    if (talker.socket.writable) talker.send({ t: "hello", lang: "auto" });
+  }, 30);
+  try {
+    await poll("ten ping periods", () => ponger.pings() >= 10 || ponger.ended() || talker.ended(), 10_000);
+    assert.deepEqual(
+      { ponger: ponger.closeCode(), talker: talker.closeCode(), pongerEnded: ponger.ended(), talkerEnded: talker.ended() },
+      { ponger: null, talker: null, pongerEnded: false, talkerEnded: false },
+    );
+  } finally {
+    clearInterval(timer);
+  }
 });

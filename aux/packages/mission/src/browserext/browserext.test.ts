@@ -3,6 +3,7 @@
 // a frame reaches the canvas hook. Real http server, real WebSocket (the global client), no network beyond loopback.
 import assert from "node:assert/strict";
 import http from "node:http";
+import net from "node:net";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 
@@ -909,6 +910,79 @@ test("K29: sensitiveRefs ignores value \"...\" text so non-sensitive fields stay
     assert.equal(x.got.filter((m) => m.type === "act").length, 2);
     x.ws.close();
   } finally {
+    await r.close();
+  }
+});
+
+async function waitFor(what: string, fn: () => boolean, ms = 1000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+    await new Promise((x) => setTimeout(x, 10));
+  }
+}
+
+async function pairToken(r: Rig): Promise<string> {
+  const t = await post(r.base, "/mission/api/browser/ticket");
+  const paired = await post(r.base, "/mission/api/browser/pair", { ticket: t.json.ticket });
+  assert.equal(paired.status, 200);
+  return paired.json.session_token as string;
+}
+
+function openSession(r: Rig, token: string): Promise<WebSocket> {
+  const ws = new WebSocket(`ws://${r.base}/mission/api/browser/session`, [`trellis-ext.${token}`]);
+  return new Promise((resolve, reject) => {
+    ws.onopen = () => resolve(ws);
+    ws.onerror = () => reject(new Error("ws failed"));
+  });
+}
+
+test("a session whose socket ends without a close frame is released and the same token reconnects", async () => {
+  const r = await rig();
+  let socket: net.Socket | null = null;
+  let again: WebSocket | null = null;
+  try {
+    const token = await pairToken(r);
+    socket = net.connect(Number(r.base.split(":")[1]), "127.0.0.1");
+    let head = "";
+    socket.on("error", () => {});
+    socket.on("data", (d: Buffer) => {
+      head += d.toString("latin1");
+    });
+    socket.write(`GET /mission/api/browser/session HTTP/1.1\r\nHost: ${r.base}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: trellis-ext.${token}\r\n\r\n`);
+    await waitFor("101", () => head.includes("\r\n\r\n"), 3000);
+    assert.match(head, /^HTTP\/1\.1 101 /);
+    await waitFor("session connected", () => r.svc.canConnect(token) === false);
+    socket.end();
+    await waitFor("session released after FIN", () => r.svc.canConnect(token) === true);
+    again = await openSession(r, token);
+    assert.equal(again.readyState, WebSocket.OPEN);
+  } finally {
+    again?.close();
+    socket?.destroy();
+    await r.close();
+  }
+});
+
+test("a session closed with a close frame gets 1000 back, is released and the same token reconnects", async () => {
+  const r = await rig();
+  let ws: WebSocket | null = null;
+  try {
+    const token = await pairToken(r);
+    ws = await openSession(r, token);
+    assert.equal(r.svc.canConnect(token), false);
+    let code: number | null = null;
+    ws.onclose = (e) => {
+      code = e.code;
+    };
+    ws.close();
+    await waitFor("close event", () => code !== null, 3000);
+    assert.equal(code, 1000);
+    await waitFor("session released", () => r.svc.canConnect(token) === true);
+    ws = await openSession(r, token);
+    assert.equal(ws.readyState, WebSocket.OPEN);
+  } finally {
+    ws?.close();
     await r.close();
   }
 });

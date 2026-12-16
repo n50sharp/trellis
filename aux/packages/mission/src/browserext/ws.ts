@@ -7,6 +7,8 @@ import type { Duplex } from "node:stream";
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 /** Largest message accepted from the extension (a 1280x800 JPEG frame in base64 is well under this). */
 export const MAX_WS_MESSAGE = 8 * 1024 * 1024;
+/** After our close frame the peer has this long to read it; then the socket is destroyed. */
+const CLOSE_LINGER_MS = 200;
 
 export interface WsConn {
   send(text: string): boolean;
@@ -16,8 +18,15 @@ export interface WsConn {
   onClose(fn: () => void): void;
 }
 
+/** A connection on a real socket, with what a liveness check needs. */
+export interface LiveWsConn extends WsConn {
+  ping(): void;
+  /** Called whenever bytes arrive from the peer: a pong, any other frame, or part of a long one. */
+  onActivity(fn: () => void): void;
+}
+
 /** Completes the upgrade handshake, answering with the chosen subprotocol; returns the connection. */
-export function acceptWebSocket(req: IncomingMessage, socket: Duplex, protocol: string): WsConn | null {
+export function acceptWebSocket(req: IncomingMessage, socket: Duplex, protocol: string): LiveWsConn | null {
   const key = req.headers["sec-websocket-key"];
   if (typeof key !== "string" || req.headers.upgrade?.toLowerCase() !== "websocket") {
     socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
@@ -29,6 +38,7 @@ export function acceptWebSocket(req: IncomingMessage, socket: Duplex, protocol: 
   );
   let closed = false;
   let msgFn: (t: string) => void = () => {};
+  let activityFn: () => void = () => {};
   const closeFns: Array<() => void> = [];
   let buf: Buffer = Buffer.alloc(0);
   let frag: Buffer[] = [];
@@ -39,26 +49,29 @@ export function acceptWebSocket(req: IncomingMessage, socket: Duplex, protocol: 
     const head = n < 126 ? Buffer.from([0x80 | op, n]) : n < 65536 ? Buffer.from([0x80 | op, 126, n >> 8, n & 255]) : Buffer.concat([Buffer.from([0x80 | op, 127]), (() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(n)); return b; })()]);
     return Buffer.concat([head, payload]);
   };
-  const finish = (): void => {
+  const markClosed = (): void => {
     if (closed) return;
     closed = true;
-    socket.destroy();
     for (const f of closeFns) f();
+  };
+  const finish = (): void => {
+    socket.destroy();
+    markClosed();
   };
   const sendClose = (code: number, reason = ""): void => {
     if (closed) return;
     const p = Buffer.concat([Buffer.from([code >> 8, code & 255]), Buffer.from(reason.slice(0, 100))]);
-    try {
-      socket.write(frame(8, p));
-    } catch {
-      // socket already gone
-    }
-    finish();
+    // end() flushes what is still queued, this frame last; destroy() here would drop it and the peer would see 1006.
+    socket.end(frame(8, p));
+    const linger = setTimeout(() => socket.destroy(), CLOSE_LINGER_MS);
+    linger.unref();
+    socket.once("close", () => clearTimeout(linger));
+    markClosed();
   };
 
   const parse = (): void => {
     for (;;) {
-      if (buf.length < 2) return;
+      if (closed || buf.length < 2) return;
       const b0 = buf[0]!;
       const b1 = buf[1]!;
       const fin = (b0 & 0x80) !== 0;
@@ -115,8 +128,16 @@ export function acceptWebSocket(req: IncomingMessage, socket: Duplex, protocol: 
   };
 
   socket.on("data", (d: Buffer) => {
+    // still read after our close frame (unread input makes the close a reset, which loses the frame), but drop it
+    if (closed) return;
+    activityFn();
     buf = buf.length ? Buffer.concat([buf, d]) : d;
     parse();
+  });
+  // http sockets are half-open: a peer that goes away without a close frame only gives "end". After our own close
+  // frame the linger timer owns the socket, so a late FIN must not cut the flush short.
+  socket.on("end", () => {
+    if (!closed) finish();
   });
   socket.on("close", finish);
   socket.on("error", finish);
@@ -132,6 +153,12 @@ export function acceptWebSocket(req: IncomingMessage, socket: Duplex, protocol: 
       }
     },
     close: (code = 1000, reason = "") => sendClose(code, reason),
+    ping() {
+      if (!closed) socket.write(frame(9, Buffer.alloc(0)));
+    },
+    onActivity: (fn) => {
+      activityFn = fn;
+    },
     get closed() {
       return closed;
     },

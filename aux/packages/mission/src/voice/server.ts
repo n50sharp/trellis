@@ -48,6 +48,10 @@ export interface VoiceServerOptions {
   createEngine?: (dir: string) => Promise<VoiceEngine>;
   /** Close the engine this long after the last connection ended. Default ENGINE_IDLE_MS (10 minutes). */
   idleMs?: number;
+  /** Ping every held connection this often. Default 20 s. */
+  pingMs?: number;
+  /** Close a connection (1001, its slot is freed) after this many pings in a row with nothing back from it. Default 2. */
+  maxMissedPongs?: number;
   onError?: (err: unknown) => void;
 }
 
@@ -98,6 +102,8 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
   const packStatus = opts.packStatus ?? ((d: string) => voiceStatus(d));
   const makeEngine = opts.createEngine ?? ((d: string) => createVoiceEngine(d));
   const idleMs = opts.idleMs ?? ENGINE_IDLE_MS;
+  const pingMs = opts.pingMs ?? 20_000;
+  const maxMissedPongs = opts.maxMissedPongs ?? 2;
   const onError = opts.onError ?? (() => {});
   const machine = (): string => {
     if (opts.machine) return opts.machine;
@@ -273,7 +279,19 @@ export function createVoiceServer(opts: VoiceServerOptions = {}): VoiceServer {
         fail(c, "E_ENGINE");
       });
     });
+    // a peer that vanished without even a FIN (dropped network) would hold its slot forever
+    let missed = 0;
+    ws.onActivity(() => {
+      missed = 0;
+    });
+    const pinger = setInterval(() => {
+      if (missed >= maxMissedPongs) return ws.close(1001, "idle");
+      missed++;
+      ws.ping();
+    }, pingMs);
+    pinger.unref?.();
     ws.onClose(() => {
+      clearInterval(pinger);
       conns.delete(c);
       if (conns.size === 0 && engineP && !idleTimer) {
         idleTimer = setTimeout(closeEngineIfIdle, idleMs);
