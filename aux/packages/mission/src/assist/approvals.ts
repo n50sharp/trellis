@@ -16,6 +16,10 @@
 // waiting action is refused (a run / Learn approval is cancelled so its task hears "no"; the pane controller does the same for its
 // own wait), and it is never reopened ("late" reopening is gone). Stop (chat word "stop", the page's Stop, POST cancel) closes
 // every open approval of the chat, run and Learn ones too, as "cancelled" with stopped: true ("Stopped: ...").
+// A mission card's questions (docs/v1.3.0/mission-cards-design.md 2.7, 8.1; MC8 S4b) are messages here too: cardAskReporter turns
+// the runner's `ask` lines into notices with the mission's id (so R194 shows them in that mission's chat only), and an answer goes
+// back to the waiting runner as steer words (setCardAnswer). The minion decides and waits: an answer that cannot be sent decides nothing.
+import { randomUUID } from "node:crypto";
 import type http from "node:http";
 
 import type { MissionCard } from "../card/types.ts";
@@ -24,6 +28,9 @@ import { runApprovals as nodeRunApprovals, type RunApproval, type RunApprovals }
 
 /** How long ANY approval waits for the owner, in total. The pane controller (APPROVAL_HOLD_MS) and the run approvals use the same 15 minutes. */
 export const APPROVAL_LIMIT_MS = 15 * 60_000;
+
+/** How long a card's question is shown as open: as long as the runner waits for it (runner/run_lifecycle.ts DEFAULT_PAUSE_WAIT_MS). */
+const CARD_ASK_LIMIT_MS = 30 * 60_000;
 
 export type ChatApprovalState = "pending" | "approved" | "denied" | "changed" | "skipped" | "expired" | "timeout" | "cancelled";
 /** "change" (with the new text as the note) and "skip" also answer an Apprentice step ask (trust/run_approvals.ts kind "step"). */
@@ -79,6 +86,88 @@ export interface ApprovalNoticeIn {
   deadline: number;
   /** The minion the approval waits on, when the overlord's chat shows it (the canvas route forwards the decision there). */
   node?: string;
+  /** A card's question (kind "card" / "card_info"): its mission, the task that waits, and the answers it takes. */
+  mission_id?: string;
+  task_id?: string;
+  choices?: ChatApproval["choices"];
+}
+
+/** A card's question, answered: the words the waiting runner is steered with. `node` absent: the runner of this node. */
+export type CardAnswerHandler = (p: { task_id: string; mission_id: string; node?: string; text: string; by: string }) => Promise<unknown>;
+
+type CardAskKind = "card" | "card_info";
+const isCardAsk = (kind: string): kind is CardAskKind => kind === "card" || kind === "card_info";
+
+/**
+ * The words runner/card_loop.ts askCard reads each answer from. Change words are sent inside a sentence of four words or more:
+ * run.ts takes a shorter message with "stop" or "skip" in it ("bus stop") for that command.
+ */
+const CARD_ANSWER: Record<CardAskKind, Record<"approve" | "change" | "skip" | "deny", { state: ChatApprovalState; say(note: string): string }>> = {
+  card: {
+    approve: { state: "approved", say: () => "Approve" },
+    change: { state: "changed", say: (note) => `change this card to ${note}` },
+    skip: { state: "skipped", say: () => "Skip" },
+    deny: { state: "denied", say: () => "Stop" },
+  },
+  card_info: {
+    approve: { state: "approved", say: () => "Retry" },
+    change: { state: "changed", say: (note) => `My answer is: ${note}` },
+    skip: { state: "skipped", say: () => "Skip" },
+    deny: { state: "denied", say: () => "Stop" },
+  },
+};
+
+/** A line of a card that has moved past its question: an action, or how the card ended ("Card 1 · ...", "Card 1 done ..."; not "Card 1 of 2 on ..."). */
+const CARD_MOVED_ON_RE = /^Card \d+ (?!of\b)/;
+
+/** The question without the typed answers its chat line ends with: the message has buttons for those. */
+function cardAskSummary(text: string): string {
+  return text.split(/ (?:Say Approve to run it|Nothing else is running\.|Reply Retry)/)[0]!.trim();
+}
+
+/**
+ * The runner's task.* lines of one node, as notices: a card's question opens a pending one, and it closes ("cancelled") when the task
+ * asks again, the card moves on or the task ends, so an answer typed in words closes the buttons too. A gate question has no buttons here.
+ */
+export function cardAskReporter(approvals: Pick<ChatApprovals, "notice">): (kind: string, payload: Record<string, unknown>) => void {
+  const open = new Map<string, ApprovalNoticeIn>();
+  const close = (task_id: string): void => {
+    const n = open.get(task_id);
+    if (!n) return;
+    open.delete(task_id);
+    approvals.notice({ ...n, state: "cancelled" });
+  };
+  return (kind, payload) => {
+    const task_id = payload["task_id"];
+    if (typeof task_id !== "string" || !task_id) return;
+    if (kind === "task.result" || kind === "task.blocked") return close(task_id);
+    if (kind !== "task.progress") return;
+    const text = typeof payload["text"] === "string" ? payload["text"] : "";
+    const ask = payload["ask"] as { kind?: unknown } | null | undefined;
+    if (!ask) {
+      if (CARD_MOVED_ON_RE.test(text)) close(task_id);
+      return;
+    }
+    close(task_id);
+    const mission_id = payload["mission_id"];
+    if ((ask.kind !== "card" && ask.kind !== "needs_info") || typeof mission_id !== "string" || !mission_id) return;
+    const n: ApprovalNoticeIn = {
+      request_id: `run:card:${task_id}:${randomUUID()}`,
+      state: "pending",
+      pane_id: "",
+      step: 0,
+      kind: ask.kind === "card" ? "card" : "card_info",
+      label: "",
+      summary: cardAskSummary(text),
+      wait_ms: CARD_ASK_LIMIT_MS,
+      deadline: Date.now() + CARD_ASK_LIMIT_MS,
+      mission_id,
+      task_id,
+      choices: ["approve", "change", "skip", "deny"],
+    };
+    open.set(task_id, n);
+    approvals.notice(n);
+  };
 }
 
 export interface ChatApproval {
@@ -142,6 +231,8 @@ export interface ChatApprovals {
   postPlan(p: PlanApprovalInput): ChatApprovalMessage;
   /** Wire the handler that runs on Approve / Change / Cancel for a plan approval. */
   setPlanHandler(fn: PlanDecisionHandler): void;
+  /** Wire the way an answer to a card's question reaches the runner that waits for it (fleet.ts). */
+  setCardAnswer(fn: CardAnswerHandler): void;
   /** A waiting action on this node asks to hear the owner's decision made here (terminal OK); absent when the node has none. */
   watch?(requestId: string): { done: Promise<"approve" | "deny">; stop(): void };
   /** The requests still waiting for the owner, with what each waits on (the clean-up finder checks that it still exists). */
@@ -216,6 +307,7 @@ export function approvalText(a: ChatApproval): string {
         return what;
     }
   }
+  if (isCardAsk(a.kind)) return cardAskText(a, a.kind, what);
   const stepAsk = a.choices?.includes("change") === true;
   switch (a.state) {
     case "pending":
@@ -237,6 +329,29 @@ export function approvalText(a: ChatApproval): string {
     case "timeout":
     case "expired":
       return `Ran out of time: ${what}. Nobody answered, so I did not do it.`;
+  }
+}
+
+function cardAskText(a: ChatApproval, kind: CardAskKind, what: string): string {
+  const rest = "Skip to leave this card out, or Stop to end the mission. You have 30 minutes to answer.";
+  switch (a.state) {
+    case "pending":
+      return kind === "card"
+        ? `${what}. Approve to run this card, Change to say what to do differently, ${rest}`
+        : `${what}. Change to answer in your own words, Approve to go on without an answer, ${rest}`;
+    case "approved":
+      return kind === "card" ? `Approved: ${what}.` : `Going on without an answer: ${what}.`;
+    case "changed":
+      return a.edited_text ? `You answered "${a.edited_text}" to: ${what}.` : `You answered: ${what}.`;
+    case "skipped":
+      return `Skipped, this card is left out: ${what}.`;
+    case "denied":
+      return `Stopped, the mission ends here: ${what}.`;
+    case "cancelled":
+      return `This question is closed: ${what}. It was answered another way, or the card ended.`;
+    case "timeout":
+    case "expired":
+      return `Ran out of time: ${what}. Nobody answered.`;
   }
 }
 
@@ -339,7 +454,8 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 50;
   const limit = deps.limitMs ?? APPROVAL_LIMIT_MS;
-  const items = new Map<string, { at: string; a: ChatApproval; pane_id?: string }>();
+  const items = new Map<string, { at: string; a: ChatApproval; pane_id?: string; task_id?: string }>();
+  const answering = new Set<string>(); // card answers on their way, so a second click sends nothing
   // The run / Learn rows get the one limit too (closed by a timer, and again by every read below)
   const sweepRuns = runs ? limitRunApprovals(runs, { now, limitMs: limit, ...(deps.timer ? { timer: deps.timer } : {}) }) : () => {};
   // A pane / terminal / plan request still pending after the limit is closed here, so a lost controller never leaves it open
@@ -349,7 +465,7 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
     for (const e of items.values()) {
       if (e.a.state !== "pending") continue;
       const at = Date.parse(e.at);
-      if (Number.isFinite(at) && t - at >= limit) e.a = { ...e.a, state: "expired" };
+      if (Number.isFinite(at) && t - at >= (isCardAsk(e.a.kind) ? CARD_ASK_LIMIT_MS : limit)) e.a = { ...e.a, state: "expired" };
     }
   };
   // Past the limit the oldest message goes, but a plan (the owner's record of what was approved) only when nothing else is left.
@@ -367,6 +483,16 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
   };
   const subs = new Set<(n: ApprovalNoticeIn) => void>();
   let planHandler: PlanDecisionHandler | undefined = deps.onPlanDecision;
+  let cardAnswer: CardAnswerHandler | undefined;
+  const tell = (n: ApprovalNoticeIn): void => {
+    for (const fn of [...subs]) {
+      try {
+        fn(n);
+      } catch {
+        // a listener never breaks the chat
+      }
+    }
+  };
 
   const message = (id: string, e: { at: string; a: ChatApproval }): ChatApprovalMessage => ({ msg_id: `ap-${id}`, role: "agent", text: approvalText(e.a), at: e.at, approval: { ...e.a } });
   const decidedNow = (by?: string): { decided_at: string; decided_by?: string } => ({ decided_at: now().toISOString(), ...(by ? { decided_by: by } : {}) });
@@ -381,6 +507,8 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
       const closed = cur && cur.a.state !== "pending";
       // The wait ran out: the card ends as "expired" (ran out of time) and stays ended; nothing reopens it
       if (cur && cur.a.state === "expired") return;
+      // A card's question ends once: no later notice changes it, and the end of one this chat never showed adds nothing
+      if (isCardAsk(n.kind) && (cur ? cur.a.state !== "pending" : n.state !== "pending")) return;
       const a: ChatApproval = {
         request_id: n.request_id,
         state: gaveUp ? (closed ? cur!.a.state : "expired") : n.state,
@@ -392,20 +520,16 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
         deadline: n.deadline,
         ...(Number.isFinite(n.deadline) && n.deadline > 0 ? { expires_at: new Date(n.deadline).toISOString() } : {}),
         ...(typeof n.node === "string" && n.node ? { node: n.node } : {}),
+        ...(isCardAsk(n.kind) && typeof n.mission_id === "string" && n.mission_id ? { mission_id: n.mission_id } : {}),
+        ...(isCardAsk(n.kind) && Array.isArray(n.choices) ? { choices: n.choices } : {}),
         ...(cur?.a.decided_at ? { decided_at: cur.a.decided_at } : {}),
         ...(cur?.a.decided_by ? { decided_by: cur.a.decided_by } : {}),
       };
       // A decision the owner already gave in the chat stays (the notice that follows says the same).
       if (cur && cur.a.state === "cancelled") return; // the run was stopped: a notice that follows does not reopen it
-      items.set(n.request_id, { at: cur?.at ?? now().toISOString(), a, ...(n.pane_id || cur?.pane_id ? { pane_id: n.pane_id || cur?.pane_id } : {}) });
+      items.set(n.request_id, { at: cur?.at ?? now().toISOString(), a, ...(n.pane_id || cur?.pane_id ? { pane_id: n.pane_id || cur?.pane_id } : {}), ...(isCardAsk(n.kind) && n.task_id ? { task_id: n.task_id } : {}) });
       trim();
-      for (const fn of [...subs]) {
-        try {
-          fn(n);
-        } catch {
-          // a listener never breaks the chat
-        }
-      }
+      tell(n);
     },
     subscribe(fn) {
       subs.add(fn);
@@ -456,6 +580,9 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
     },
     setPlanHandler(fn) {
       planHandler = fn;
+    },
+    setCardAnswer(fn) {
+      cardAnswer = fn;
     },
     postPlan(p) {
       const request_id = `plan:${p.mission_id}:r${p.revision}`;
@@ -523,6 +650,29 @@ export function createChatApprovals(deps: ChatApprovalsDeps): ChatApprovals {
         const stamps = decidedNow(by);
         e.a = { ...e.a, state, ...stamps };
         return { request_id: requestId, state, ...stamps };
+      }
+      if (isCardAsk(e.a.kind)) {
+        if (decision === "cancel") throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve, change, skip or deny");
+        const text = typeof note === "string" ? note.trim() : "";
+        if (decision === "change" && !text) throw new ChatApprovalError("E_BAD_REQUEST", "Please say what it should be instead");
+        const { mission_id, node } = e.a;
+        const task_id = e.task_id;
+        if (!cardAnswer || !task_id || !mission_id) throw new ChatApprovalError("E_UNAVAILABLE", "This question can not be answered from here right now. Nothing was approved.");
+        if (answering.has(requestId)) throw new ChatApprovalError("E_CONFLICT", "your answer is already on its way");
+        const answer = CARD_ANSWER[e.a.kind][decision];
+        answering.add(requestId);
+        try {
+          await cardAnswer({ task_id, mission_id, ...(node ? { node } : {}), text: answer.say(text), by: by || "owner" });
+        } catch (err) {
+          throw new ChatApprovalError("E_UNAVAILABLE", `Your answer did not reach the machine, so nothing was approved. Try again. (${err instanceof Error ? err.message : String(err)})`);
+        } finally {
+          answering.delete(requestId);
+        }
+        const stamps = decidedNow(by);
+        e.a = { ...e.a, state: answer.state, ...(decision === "change" ? { edited_text: text } : {}), ...stamps };
+        // the other chat that shows this question (the overlord's, for an answer given on the minion) closes it too
+        tell({ request_id: requestId, state: answer.state, pane_id: "", step: 0, kind: e.a.kind, label: "", summary: e.a.summary, wait_ms: 0, deadline: e.a.deadline, mission_id, task_id });
+        return { request_id: requestId, state: answer.state, ...stamps };
       }
       if (decision !== "approve" && decision !== "deny") {
         throw new ChatApprovalError("E_BAD_REQUEST", "decision must be approve or deny");

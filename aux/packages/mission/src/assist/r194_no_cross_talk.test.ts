@@ -336,3 +336,191 @@ test("R194: missionWordOf takes the runner's short answers and nothing else", ()
   assert.equal(missionAbout("Changiairport", live), undefined, "a name inside a word is not the name");
   assert.equal(missionAbout("what machines are online", live), undefined);
 });
+
+// ---- 7. mission card asks (card t_9ae0d5fa): a card ask is a chat approval of its own mission's chat only ------------------------------
+// assist/approvals.ts: notice kind "card" / "card_info" with mission_id, task_id, choices; setCardAnswer; cardAskReporter.
+
+import * as approvalsModule from "./approvals.ts";
+import type { ChatApprovals } from "./approvals.ts";
+
+type CardAnswer = { task_id: string; mission_id: string; node?: string; text: string; by: string };
+type CardChat = ChatApprovals & { setCardAnswer?: (fn: (p: CardAnswer) => Promise<unknown>) => void };
+type Reporter = (kind: string, payload: Record<string, unknown>) => void;
+
+const CARD_CHOICES = ["approve", "change", "skip", "deny"] as const;
+const CARD_TITLE = "Route Marina Bay Sands to Sentosa in OSIRIS";
+const cardNotice = (over: Record<string, unknown> = {}): ApprovalNoticeIn =>
+  ({ request_id: "run:card:1", state: "pending", pane_id: "", step: 1, kind: "card", label: "Card 1", summary: CARD_TITLE, wait_ms: 30 * 60_000, deadline: T0 + 30 * 60_000, mission_id: "m-A", task_id: "t-A", choices: [...CARD_CHOICES], node: "n-eff", ...over }) as ApprovalNoticeIn;
+
+function cardChat() {
+  let t = T0;
+  const chat = createChatApprovals({ runApprovals: null, decide: async () => undefined, now: () => new Date(t), timer: () => () => {} }) as CardChat;
+  const calls: CardAnswer[] = [];
+  const answer = (fn: (p: CardAnswer) => Promise<unknown>): void => {
+    assert.equal(typeof chat.setCardAnswer, "function", "ChatApprovals.setCardAnswer exists");
+    chat.setCardAnswer!(fn);
+  };
+  const of = (id = "run:card:1") => chat.messages().find((m) => m.approval.request_id === id)?.approval;
+  return { chat, calls, answer, of, ok: (p: CardAnswer) => (calls.push(p), Promise.resolve()), advance: (ms: number) => void (t += ms) };
+}
+
+function reporterOf(): { got: ApprovalNoticeIn[]; report: Reporter } {
+  const mod = approvalsModule as unknown as { cardAskReporter?: (a: Pick<ChatApprovals, "notice">) => Reporter };
+  assert.equal(typeof mod.cardAskReporter, "function", "approvals.ts exports cardAskReporter");
+  const got: ApprovalNoticeIn[] = [];
+  return { got, report: mod.cardAskReporter!({ notice: (n) => void got.push(n) }) };
+}
+
+const CARD_ASK_TEXT = `Waiting for the owner's approval on effibit01 (Apprentice mode) before card 1 of 2: ${CARD_TITLE}. Find the driving route. Say Approve to run it, or "change to <your words>" to change it. Reply Retry (run this card), Skip (leave this card out) or Stop (end the mission).`;
+const INFO_ASK_TEXT = `I stopped at card 1 of 2: "${CARD_TITLE}". Which Sentosa? (Sentosa Island / Sentosa Cove) Nothing else is running. Answer in your own words. Reply Retry (go on without an answer), Skip (leave this card out) or Stop (end the mission).`;
+const askOf = (task_id: string, kind: "card" | "needs_info" | "gate", extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  task_id,
+  run_id: `r-${task_id}`,
+  mission_id: "m-A",
+  text: kind === "card" ? CARD_ASK_TEXT : INFO_ASK_TEXT,
+  ask: kind === "card" ? { kind, choices: ["Approve", "Change", "Skip", "Stop"], card_id: "m-A/c1" } : kind === "needs_info" ? { kind, question: "Which Sentosa?", choices: ["Sentosa Island", "Sentosa Cove"], card_id: "m-A/c1" } : { kind, choices: ["Retry", "Accept", "Stop"], card_id: "m-A/c1" },
+  ...extra,
+});
+
+test("R194 card ask: a card notice of m-A shows once in m-A's chat with 4 choices, never in General nor m-B's; 'stop' in m-B's chat leaves it open", async () => {
+  const f = approvalsFixture();
+  f.chat.notice(cardNotice());
+  const deps = { approvals: f.chat } as unknown as AssistApiDeps;
+  const inA = approvalsForChat(deps, "m-A").filter((m) => m.approval.request_id === "run:card:1");
+  assert.equal(inA.length, 1, "once in m-A's chat");
+  assert.equal(inA[0]!.approval.mission_id, "m-A");
+  assert.deepEqual(inA[0]!.approval.choices, [...CARD_CHOICES]);
+  assert.ok(!ids(approvalsForChat(deps, undefined)).includes("run:card:1"), "never in the General chat");
+  assert.ok(!ids(approvalsForChat(deps, "m-B")).includes("run:card:1"), "never in m-B's chat");
+  const assist = { history: async () => [], ask: async () => ({ msg_id: "x", say: "ok", patch: null }) } as never;
+  await withServer(
+    (req, res) => handleAssist(req, res, { assist, owner: () => "human:cheng", approvals: f.chat }),
+    async (base) => {
+      await fetch(`${base}/mission/api/assist`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ screen: "operate", mission_id: "m-B", text: "stop" }) });
+    },
+  );
+  assert.equal(f.chat.messages().find((m) => m.approval.request_id === "run:card:1")?.approval.state, "pending", "m-B's stop does not close m-A's card ask");
+});
+
+test("R194 card ask: decide sends the runner's words (card and card_info) and sets the state; change keeps the note; subscribers hear the decision", async () => {
+  const table: Array<[string, "approve" | "change" | "skip" | "deny", string | undefined, string, string]> = [
+    ["card", "approve", undefined, "Approve", "approved"],
+    ["card", "change", "skip tolls", "change this card to skip tolls", "changed"],
+    ["card", "skip", undefined, "Skip", "skipped"],
+    ["card", "deny", undefined, "Stop", "denied"],
+    ["card_info", "approve", undefined, "Retry", "approved"],
+    ["card_info", "change", "bus stop", "My answer is: bus stop", "changed"],
+    ["card_info", "skip", undefined, "Skip", "skipped"],
+    ["card_info", "deny", undefined, "Stop", "denied"],
+  ];
+  for (const [kind, decision, note, text, state] of table) {
+    const c = cardChat();
+    c.answer(c.ok);
+    c.chat.notice(cardNotice({ kind }));
+    const heard: ApprovalNoticeIn[] = [];
+    c.chat.subscribe((n) => void heard.push(n));
+    const r = await c.chat.decide("run:card:1", decision, "human:cheng", note);
+    const what = `${kind} ${decision}`;
+    assert.equal(r.state, state, what);
+    assert.deepEqual(c.calls, [{ task_id: "t-A", mission_id: "m-A", node: "n-eff", text, by: "human:cheng" }], what);
+    assert.equal(c.of()?.state, state, what);
+    if (note) assert.equal(c.of()?.edited_text, note, what);
+    assert.equal(heard.at(-1)?.request_id, "run:card:1", what);
+    assert.equal(heard.at(-1)?.state, state, `${what}: the minion's subscribers (forward to the overlord) hear the decision`);
+  }
+});
+
+test("R194 card ask: change without words, a failed answer and no answer way all leave it pending; it can be decided later", async () => {
+  const c = cardChat();
+  c.chat.notice(cardNotice());
+  await assert.rejects(c.chat.decide("run:card:1", "approve", "human:cheng"), "no answer way set");
+  assert.equal(c.of()?.state, "pending");
+  c.answer(c.ok);
+  await assert.rejects(c.chat.decide("run:card:1", "change", "human:cheng", "  "), (e: { code?: string }) => e.code === "E_BAD_REQUEST");
+  assert.deepEqual(c.calls, [], "change without a note sends nothing");
+  c.answer(async () => {
+    throw new Error("link down");
+  });
+  await assert.rejects(c.chat.decide("run:card:1", "approve", "human:cheng"));
+  assert.equal(c.of()?.state, "pending", "a failed answer stays pending");
+  c.answer(c.ok);
+  assert.equal((await c.chat.decide("run:card:1", "approve", "human:cheng")).state, "approved");
+  assert.equal(c.calls.length, 1);
+});
+
+test("R194 card ask: waits 30 minutes (not 15); a closed one is never changed by a later notice; a closed notice for an unknown id is ignored", () => {
+  const c = cardChat();
+  c.chat.notice(cardNotice());
+  c.advance(20 * 60_000);
+  assert.equal(c.of()?.state, "pending", "still pending at +20 min");
+  c.advance(11 * 60_000);
+  assert.equal(c.of()?.state, "expired", "ran out at +31 min");
+  c.chat.notice(cardNotice());
+  assert.equal(c.of()?.state, "expired", "a later notice does not reopen it");
+  const d = cardChat();
+  d.chat.notice(cardNotice());
+  assert.equal(d.chat.cancel("run:card:1"), true);
+  d.chat.notice(cardNotice());
+  d.chat.notice(cardNotice({ state: "approved" }));
+  assert.equal(d.of()?.state, "cancelled", "closed stays closed");
+  d.chat.notice(cardNotice({ request_id: "run:card:zz", state: "cancelled" }));
+  assert.equal(d.of("run:card:zz"), undefined, "a closed notice for an unknown id is ignored");
+});
+
+test("R194 cardAskReporter: card and needs_info asks become pending notices (unique run:card: ids, 4 choices, no typed-reply words); gate asks none", () => {
+  const { got, report } = reporterOf();
+  report("task.progress", askOf("t-A", "card"));
+  assert.equal(got.length, 1);
+  const a = got[0]! as ApprovalNoticeIn & { mission_id?: string; task_id?: string; choices?: string[] };
+  assert.equal(a.state, "pending");
+  assert.equal(a.kind, "card");
+  assert.ok(a.request_id.startsWith("run:card:"), a.request_id);
+  assert.equal(a.mission_id, "m-A");
+  assert.equal(a.task_id, "t-A");
+  assert.deepEqual(a.choices, [...CARD_CHOICES]);
+  assert.ok(a.summary.includes(CARD_TITLE), a.summary);
+  assert.doesNotMatch(a.summary, /Reply Retry/);
+  report("task.progress", askOf("t-B", "needs_info"));
+  const q = got.at(-1)! as ApprovalNoticeIn & { choices?: string[] };
+  assert.equal(q.kind, "card_info");
+  assert.equal(q.state, "pending");
+  assert.notEqual(q.request_id, a.request_id, "unique per ask");
+  assert.deepEqual(q.choices, [...CARD_CHOICES]);
+  assert.match(q.summary, /Which Sentosa\?/);
+  assert.doesNotMatch(q.summary, /Reply Retry/);
+  const n = got.length;
+  report("task.progress", askOf("t-C", "gate"));
+  report("task.progress", askOf("t-D", "card", { mission_id: undefined }));
+  report("task.progress", askOf("", "card"));
+  assert.equal(got.length, n, "a gate ask, or an ask without mission_id / task_id, makes no approval");
+});
+
+test("R194 cardAskReporter: a task's open ask closes (cancelled) when the card moves on, ends, or asks again; talk and other tasks do not close it", () => {
+  const closers: Array<[string, Record<string, unknown>]> = [
+    ["task.result", { task_id: "t-A", run_id: "r-t-A", outcome: "review" }],
+    ["task.blocked", { task_id: "t-A", run_id: "r-t-A", block_reason: "owner_stopped" }],
+    ["task.progress", { task_id: "t-A", run_id: "r-t-A", mission_id: "m-A", text: "Card 1 · clicked Search" }],
+    ["task.progress", { task_id: "t-A", run_id: "r-t-A", mission_id: "m-A", text: "Card 1 done. The drive takes 18 minutes." }],
+    ["task.progress", { task_id: "t-A", run_id: "r-t-A", mission_id: "m-A", text: "Card 1 skipped by the owner." }],
+  ];
+  for (const [kind, payload] of closers) {
+    const { got, report } = reporterOf();
+    report("task.progress", askOf("t-A", "card"));
+    const id = got[0]!.request_id;
+    // none of these close it
+    report("task.progress", { task_id: "t-A", run_id: "r-t-A", mission_id: "m-A", text: "The map shows Singapore." });
+    report("task.progress", { task_id: "t-A", run_id: "r-t-A", mission_id: "m-A", text: "Card 1 of 2 on effibit01: Route" });
+    report("task.result", { task_id: "t-B", run_id: "r-t-B", outcome: "review" });
+    report("task.progress", { task_id: "t-B", run_id: "r-t-B", mission_id: "m-A", text: "Card 1 · clicked Search" });
+    assert.equal(got.length, 1, `${kind} ${String(payload["text"] ?? "")}: nothing closed it yet`);
+    report(kind, payload);
+    assert.deepEqual([got.at(-1)?.request_id, got.at(-1)?.state], [id, "cancelled"], `${kind} ${String(payload["text"] ?? "")}`);
+  }
+  const { got, report } = reporterOf();
+  report("task.progress", askOf("t-A", "card"));
+  const first = got[0]!.request_id;
+  report("task.progress", askOf("t-A", "needs_info"));
+  assert.ok(got.some((n) => n.request_id === first && n.state === "cancelled"), "a newer ask closes the older one");
+  const newer = got.find((n) => n.request_id !== first && n.state === "pending");
+  assert.ok(newer, "the newer ask is pending");
+});

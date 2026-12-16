@@ -11,6 +11,8 @@
 // Mission cards (docs/v1.3.0/mission-cards-design.md 8.3, MC7 S4a): a card's task.result report rides the overlord's own
 // task_result (cardReportQueue) on both paths, a minion's and the main machine's own runner; the dispatcher's bodyFor fills
 // card.information.from_cards from the parents' accepted results right before task.assign (CardBook, fed by missions.ts).
+// A card's questions (same design, 2.7 and 8.1, MC8 S4b) become chat approvals on the machine that runs the card (cardAskReporter),
+// ride the minion_approval forward to the overlord's chat, and the owner's answer goes back to that runner as task.steer.
 
 import fs from "node:fs";
 import net from "node:net";
@@ -28,6 +30,7 @@ import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
 import type { MissionRunner } from "../../mission/src/runner/index.ts";
 import { MissionStore, Missions, missionHandlers } from "../../mission/src/index.ts";
 import type { ApprovalNoticeIn } from "../../mission/src/assist/index.ts";
+import { cardAskReporter } from "../../mission/src/assist/approvals.ts";
 import { fanoutHandlers, onlineMinions, planMission, planToolHandlers, type RunTurnFn } from "../../mission/src/plan/index.ts";
 import { loadAuxToml, type AuxToml } from "./config.ts";
 import { computeBackoffMs, writeLogLine } from "./node.ts";
@@ -71,11 +74,11 @@ export interface FleetContext {
   agents?: AgentsPort;
   /** Minion: the mission runner (missions.ts); its agents/sender/storeResult wrap the TaskRunner's, so a mission
    * turn runs with the app it opened, reports each step as task.progress and carries mission_id. */
-  missionRunner?: Pick<MissionRunner, "agents" | "sender" | "storeResult">;
+  missionRunner?: Pick<MissionRunner, "agents" | "sender" | "storeResult"> & Partial<Pick<MissionRunner, "steer">>;
   /** Minion: the A10 pane controller (main.ts startPanes); wireTrustMinion installs the mode gate on it. */
   paneController?: ({ setModeGate?(gate: import("../../pane/src/index.ts").ModeGate | null): void } & Partial<import("../../mission/src/openapp/minion.ts").OpenAppPanes>) | null;
   /** This node's chat approvals (agent_control.ts): a pane action Agent Chat on the overlord asks for forwards its notices. */
-  chatApprovals?: Pick<import("../../mission/src/assist/index.ts").ChatApprovals, "subscribe"> & Partial<Pick<import("../../mission/src/assist/index.ts").ChatApprovals, "notice">>;
+  chatApprovals?: Pick<import("../../mission/src/assist/index.ts").ChatApprovals, "subscribe"> & Partial<Pick<import("../../mission/src/assist/index.ts").ChatApprovals, "notice" | "setCardAnswer">>;
   /** Overlord: starts the planning turn for mission.plan via handle.plan(). */
   runTurn?: RunTurnFn;
   /** Minion: records served by log.tail. Default: an in-memory ring. */
@@ -247,9 +250,12 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
     return selfIdCache;
   };
   const emitLog = ctx.log ?? writeLogLine;
+  const notice = ctx.chatApprovals?.notice?.bind(ctx.chatApprovals);
+  const selfCardAsks = notice ? cardAskReporter({ notice }) : null;
   const selfSender = {
     async send(kind: string, payload: Record<string, unknown>): Promise<unknown> {
       machineWork.event(kind, payload); // R86: what the main machine's own runner said, for the chat note
+      selfCardAsks?.(kind, payload);
       const from = await selfId();
       const r = await consumeTaskEvent({ kind, from, payload }, { queue: cardReportQueue(tasks as never, payload), dispatcher: dispatch.dispatcher, leases: dispatch.leases });
       if (r.applied) void tick();
@@ -349,15 +355,24 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
       return undefined;
     }, onError);
   });
+  // An answer to a card's question: to the minion that asked, or to this machine's own runner. A minion that is not connected
+  // is not sent to (the answer would be delivered late, when the owner no longer expects it): nothing is approved.
+  ctx.chatApprovals?.setCardAnswer?.(async ({ task_id, node, text, by }) => {
+    if (!node) return steerRunner(ctx.missionRunner, { task_id, text, by });
+    if (!onlineMinions(await fleetStatus()).some((m) => m.node_id === node)) throw new Error("that machine is not connected right now");
+    return port.call("fleet.send", { kind: "task.steer", to: node, payload: { task_id, text, by } });
+  });
   // A minion agent's pending approval (terminal command etc.) shows in the overlord's Agent Chat named by
-  // the machine. The decision goes back through the canvas approvals route to that node, by request id.
-  const unsubMinionApprovals = ctx.chatApprovals?.notice
+  // the machine. The decision goes back through the canvas approvals route to that node, by request id;
+  // a card's question is answered through setCardAnswer above.
+  let noticed = Promise.resolve(); // in arrival order: the name lookup must not let a question's end overtake the question
+  const unsubMinionApprovals = notice
     ? port.subscribe(["terminal.out"], (d) => {
         const po = d.envelope.payload as { request_id?: unknown; minion_approval?: ApprovalNoticeIn } | null;
         const n = po?.minion_approval;
         const from = d.from || d.envelope.sender || "";
         if (!n || typeof n.request_id !== "string" || !n.request_id || !from) return;
-        void (async () => {
+        noticed = noticed.then(async () => {
           let machine = from;
           try {
             const st = (await port.call("fleet.status", {})) as { nodes?: Array<{ node_id?: string; name?: string }> } | null;
@@ -366,8 +381,8 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
             // the node id names it
           }
           const what = n.summary || n.label || n.kind || "an action";
-          ctx.chatApprovals!.notice!({ ...n, node: from, summary: `${machine}: ${what}` });
-        })().catch(onError);
+          notice({ ...n, node: from, summary: `${machine}: ${what}` });
+        }).catch(onError);
       })
     : () => {};
   const fleetmem = wireFleetMemory({ port, role: "overlord", ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), onError });
@@ -454,7 +469,15 @@ export function ledgerFirstSender(
  * and the mission runner's step lines (missions.ts startMinion). The main machine's self sender records them itself.
  */
 export function workNoteSender<S extends { send(kind: string, payload: Record<string, unknown>): Promise<unknown> }>(inner: S): { send(kind: string, payload: Record<string, unknown>): Promise<unknown> } {
-  return { send: (kind, payload) => (machineWork.event(kind, payload), inner.send(kind, payload)) };
+  return { send: (kind, payload) => (machineWork.event(kind, payload), minionCardAsks?.(kind, payload), inner.send(kind, payload)) };
+}
+
+/** A minion's card questions as chat approvals, while its fleet services run (startMinion). Both of its workNoteSenders feed it. */
+let minionCardAsks: ReturnType<typeof cardAskReporter> | null = null;
+
+function steerRunner(mr: FleetContext["missionRunner"], p: { task_id: string; text: string; by: string }): Promise<unknown> {
+  if (!mr?.steer) return Promise.reject(new Error("no mission runner is running on this machine"));
+  return mr.steer(p);
 }
 
 function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, auxToml: AuxToml, onError: (err: unknown) => void): FleetHandle {
@@ -534,7 +557,11 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, auxTo
   const unwireTrust = wireTrustMinion({ port, paneController: ctx.paneController, onError });
   const unwireTail = wireTailMinion({ port, intake: intakeHandle, config: auxToml.tail, onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T183
   const unwireUi = wireUiMinion({ port, auxToml, agent: defaultAgent, onError, taskContext: workContextOf(port), ...(ctx.agents ? { chatTurn: async (r: { agent: string; prompt: string; session_id: string }) => (await ctx.agents!.runTurn({ agent: r.agent, text: r.prompt, session_id: r.session_id } as never)).text ?? "", chatCancel: async (r: { agent: string; session_id: string }) => ctx.agents!.cancelTurn(r.agent, r.session_id) } : {}), ...(ctx.chatApprovals ? { approvals: ctx.chatApprovals } : {}), panes: () => (ctx.paneController?.open && ctx.paneController.close ? (ctx.paneController as import("../../mission/src/openapp/minion.ts").OpenAppPanes) : null) }); // spec 015 T192 (T212 fills)
-  // Every approval this minion's agents wait on (a terminal command, a pane action) is also sent to the overlord's chat.
+  const notice = ctx.chatApprovals?.notice?.bind(ctx.chatApprovals);
+  const cardAsks = notice ? cardAskReporter({ notice }) : null;
+  if (cardAsks) minionCardAsks = cardAsks;
+  ctx.chatApprovals?.setCardAnswer?.(({ task_id, text, by }) => steerRunner(mr, { task_id, text, by }));
+  // Every approval this minion's agents wait on (a terminal command, a pane action, a card's question) is also sent to the overlord's chat.
   const unsubApprovalFwd = ctx.chatApprovals
     ? ctx.chatApprovals.subscribe((n) => {
         void port
@@ -561,6 +588,7 @@ function startMinion(ctx: FleetContext, port: FleetCorePort, role: string, auxTo
     async close() {
       unsubTasks();
       unsubApprovalFwd();
+      if (minionCardAsks === cardAsks) minionCardAsks = null;
       unsubLog();
       runner.close();
       await unwireChanges();
