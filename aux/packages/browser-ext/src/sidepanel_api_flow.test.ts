@@ -761,13 +761,13 @@ const STEPS: ChatStepLine[] = [
   { kind: "approval", text: "waiting for your approval: Book the flight" },
 ];
 
-test("R124: the poll's steps show in order under Thinking; none with verbose off", () => {
+test("R124: the poll's steps show under Thinking, the failed step first; none with verbose off", () => {
   const r = applyChatPoll({ messages: [], seen: null }, { working: true, steps: STEPS });
   assert.deepEqual(r.steps, STEPS);
   const items = buildChatItems([], { thinking: true, liveSteps: r.steps });
   assert.deepEqual(items.map((i) => i.key), ["thinking", "steps-live"]);
-  assert.deepEqual(items[1]!.steps!.lines.map((l) => l.text), STEPS.map((s) => s.text));
-  assert.equal(items[1]!.steps!.lines[2]!.failed, true);
+  assert.deepEqual(items[1]!.steps!.lines.map((l) => l.text), [STEPS[1], STEPS[2], STEPS[0], STEPS[3]].map((s) => s!.text));
+  assert.equal(items[1]!.steps!.lines[1]!.failed, true);
   assert.deepEqual(buildChatItems([], { thinking: true, liveSteps: r.steps, verbose: false }).map((i) => i.key), ["thinking"]);
   assert.deepEqual(applyChatPoll({ messages: [], seen: null }, { working: false }).steps, []);
 });
@@ -776,7 +776,7 @@ test("R124: a finished answer folds its steps into 'N steps' and opens again", (
   const msg: AssistChatMessage = { msg_id: "a1", role: "agent", text: "All set.", at: "2026-12-05T10:00:00Z", steps: STEPS };
   const folded = buildChatItems([msg], { thinking: false })[0]!;
   assert.equal(folded.steps!.label, "▸ 4 steps");
-  assert.deepEqual(folded.steps!.lines, []);
+  assert.deepEqual(folded.steps!.lines, [{ text: "failed: no field e7", kind: "result", failed: true }]);
   const open = buildChatItems([msg], { thinking: false, openFolds: new Set(["a1"]) })[0]!;
   assert.equal(open.steps!.open, true);
   assert.equal(open.steps!.lines.length, 4);
@@ -976,4 +976,73 @@ test("R181 side panel: a full waiting list (409) marks the line 'not sent: too m
   assert.equal(q.fail(q2, "E_INTERNAL", "boom"), false);
   q.reset();
   assert.equal(q.busy(), false);
+});
+
+// One step card per turn, error first: a step is an action line plus the result line(s) that follow it.
+const act = (text: string): ChatStepLine => ({ kind: "action", text });
+const res = (text: string, ok = true): ChatStepLine => ({ kind: "result", text, ok });
+const answerWith = (steps: ChatStepLine[]): AssistChatMessage => ({ msg_id: "a1", role: "agent", text: "Done.", at: "2026-12-16T10:00:00Z", steps });
+const openLines = (steps: ChatStepLine[]) =>
+  buildChatItems([answerWith(steps)], { thinking: false, openFolds: new Set(["a1"]) })[0]!.steps!.lines.map((l) => l.text);
+
+test("buildChatItems: failed steps come first, each with its action and result lines, the rest in order", () => {
+  const steps = [act("open page"), res("page open"), act("click A"), res("trying again"), res("failed: no field e7", false), act("type x"), res("typed"), act("click B"), res("failed: gone", false)];
+  const want = ["click A", "trying again", "failed: no field e7", "click B", "failed: gone", "open page", "page open", "type x", "typed"];
+  assert.deepEqual(openLines(steps), want);
+  const live = buildChatItems([], { thinking: true, liveSteps: steps });
+  assert.deepEqual(live[1]!.steps!.lines.map((l) => l.text), want);
+  const fine = [act("open page"), res("page open"), act("type x"), res("typed")];
+  assert.deepEqual(openLines(fine), fine.map((s) => s.text), "a run without a failure keeps its order");
+});
+
+test("buildChatItems: a failed text shows the real error before its leading note", () => {
+  assert.deepEqual(openLines([res("failed: (some note; with words) Real error here", false)]), ["failed: Real error here (some note; with words)"]);
+});
+
+test("buildChatItems: an unclosed note, or a note with no text after it, is left as it is", () => {
+  // paired with a text that must change, so this cannot pass before the reordering exists
+  assert.deepEqual(openLines([res("failed: (a note) Boom", false), res("failed: (never closed Real error here", false), res("failed: (only a note)", false)]), [
+    "failed: Boom (a note)",
+    "failed: (never closed Real error here",
+    "failed: (only a note)",
+  ]);
+});
+
+test("buildChatItems: a folded answer carries just its first failed result line, and none without a failure", () => {
+  const folded = (steps: ChatStepLine[]) => buildChatItems([answerWith(steps)], { thinking: false })[0]!.steps!;
+  const bad = folded([act("open page"), res("page open"), act("click A"), res("failed: (tried twice) no field e7", false), act("click B"), res("failed: gone", false)]);
+  assert.equal(bad.open, false);
+  assert.equal(bad.count, 6);
+  assert.deepEqual(bad.lines, [{ text: "failed: no field e7 (tried twice)", kind: "result", failed: true }]);
+  assert.deepEqual(folded([act("open page"), res("page open")]).lines, []);
+});
+
+// The reply-so-far read the side panel polls while a turn runs.
+const partialApi = async (): Promise<any> => ((await import("./sidepanel_api.ts")) as any);
+
+test("fetchAssistPartial asks the partial route for the browser screen with since, the ids and the token", async () => {
+  const seen: Array<{ url: URL; method: string; auth: string | null }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    seen.push({ url: new URL(String(input)), method: init?.method ?? "GET", auth: new Headers(init?.headers).get("authorization") });
+    return json(200, { active: true, seq: 4, say: "so far" });
+  }) as typeof fetch;
+  const { fetchAssistPartial } = await partialApi();
+  const out = await fetchAssistPartial({ nodeOrigin: "http://127.0.0.1:9", sessionToken: "tok-1", missionId: "m1", sessionId: "s1", since: 3 }, fetchImpl);
+  assert.deepEqual(out, { active: true, seq: 4, say: "so far" });
+  assert.equal(seen[0]!.method, "GET");
+  assert.equal(seen[0]!.url.origin + seen[0]!.url.pathname, "http://127.0.0.1:9/mission/api/assist/partial");
+  assert.deepEqual(Object.fromEntries(seen[0]!.url.searchParams), { screen: "browser", since: "3", mission_id: "m1", session_id: "s1" });
+  assert.match(seen[0]!.auth ?? "", /tok-1/);
+
+  await fetchAssistPartial({ nodeOrigin: "http://127.0.0.1:9", missionId: null, sessionId: null, since: 0 }, fetchImpl);
+  assert.deepEqual(Object.fromEntries(seen[1]!.url.searchParams), { screen: "browser", since: "0" });
+});
+
+test("fetchAssistPartial answers null on 404 and 405, and throws on another error", async () => {
+  const { fetchAssistPartial } = await partialApi();
+  const ask = (status: number) =>
+    fetchAssistPartial({ nodeOrigin: "http://127.0.0.1:9", since: 0 }, (async () => json(status, { error: { code: "E_X", message: "nope" } })) as typeof fetch);
+  assert.equal(await ask(404), null);
+  assert.equal(await ask(405), null);
+  await assert.rejects(ask(500));
 });

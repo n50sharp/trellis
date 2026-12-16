@@ -212,6 +212,27 @@ export async function fetchAssistView(
 }
 
 /**
+ * The reply being written in the panel's chat: the route the pages' Agent Chat reads. `say` is the whole text so far and comes
+ * only when there is something newer than `since`. null: this node has no such route.
+ */
+export async function fetchAssistPartial(
+  opts: { nodeOrigin: string; sessionToken?: string; missionId?: string | null; sessionId?: string | null; since: number },
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ active: boolean; seq: number; say?: string } | null> {
+  const origin = normalizeNodeOrigin(opts.nodeOrigin);
+  const qs = new URLSearchParams({ screen: "browser", since: String(opts.since) });
+  if (opts.missionId) qs.set("mission_id", opts.missionId);
+  if (opts.sessionId) qs.set("session_id", opts.sessionId);
+  const res = await fetchImpl(`${origin}/mission/api/assist/partial?${qs.toString()}`, {
+    method: "GET",
+    headers: authHeaders(opts.sessionToken),
+  });
+  if (res.status === 404 || res.status === 405) return null;
+  if (!res.ok) throw new ExtError("E_INTERNAL", `Assist partial failed (${res.status})`);
+  return (await res.json()) as { active: boolean; seq: number; say?: string };
+}
+
+/**
  * Polls the node's selected mission without passing mission_id (which causes handleAssist to omit mission),
  * and fetches the per-mission session history only when the selected mission actually changes.
  */
@@ -456,9 +477,24 @@ export interface ChatItem {
   steps?: { count: number; label: string; lines: Array<{ text: string; kind: string; failed: boolean }>; open: boolean };
 }
 
-/** The lines of a live or finished step list, text only. */
+/** The lines of a live or finished step list, text only: the failed steps first (a step is its action and the results after it). */
 function stepLines(steps: ChatStepLine[]): Array<{ text: string; kind: string; failed: boolean }> {
-  return steps.map((st) => ({ text: String(st?.text ?? ""), kind: String(st?.kind ?? "action"), failed: st?.ok === false }));
+  const groups: Array<Array<{ text: string; kind: string; failed: boolean }>> = [];
+  for (const st of steps) {
+    const failed = st?.ok === false;
+    const text = String(st?.text ?? "");
+    const line = { text: failed ? errorFirst(text) : text, kind: String(st?.kind ?? "action"), failed };
+    const last = groups.at(-1);
+    if (line.kind === "result" && last?.[0]!.kind === "action") last.push(line);
+    else groups.push([line]);
+  }
+  const hasError = (g: (typeof groups)[number]) => g.some((l) => l.failed);
+  return [...groups.filter(hasError), ...groups.filter((g) => !hasError(g))].flat();
+}
+
+/** The node can put a note in front of the error ("failed: (no pane_id was given; …) Missing ref"): the error reads first. */
+function errorFirst(text: string): string {
+  return text.replace(/^failed:\s*(\((?:[^()]|\([^()]*\))*\))\s*(\S.*)$/s, "failed: $2 $1");
 }
 
 /**
@@ -492,7 +528,9 @@ export function buildChatItems(
     if (opts.verbose !== false && m.role === "agent" && !m.approval && Array.isArray(m.steps) && m.steps.length > 0) {
       const n = m.steps.length;
       const open = opts.openFolds?.has(m.msg_id) ?? false;
-      item.steps = { count: n, label: `${open ? "▾" : "▸"} ${n} ${n === 1 ? "step" : "steps"}`, lines: open ? stepLines(m.steps) : [], open };
+      const lines = stepLines(m.steps);
+      // folded, the error still shows
+      item.steps = { count: n, label: `${open ? "▾" : "▸"} ${n} ${n === 1 ? "step" : "steps"}`, lines: open ? lines : lines.filter((l) => l.failed).slice(0, 1), open };
     }
     return item;
   });

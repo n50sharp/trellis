@@ -7,7 +7,7 @@
 
 import { createVoice, detectLang, pickBrowserVoice, splitSentences } from "./voice.mjs";
 // The cards of the chat log and the "Talk to" pull-down each live in their own module
-import { approvalIsOpen, approvalNote, createChatCards, orderRowMessages } from "./chat-cards.mjs";
+import { approvalIsOpen, approvalNote, createChatCards, drawReply, orderRowMessages } from "./chat-cards.mjs";
 import { createTalkTo, friendly, handleOf, targetLabel } from "./talk-to.mjs";
 import { ensureCss, node } from "./page-kit.mjs";
 import { formatAssistStatus } from "./assist-status.mjs";
@@ -543,7 +543,7 @@ export function mountAssist(el, opts = {}) {
     const nodes = cards.render(messages, { working: waiting || remoteWorking, liveSteps });
     if (shownPartial) {
       const bubble = node(doc, "div", "assist-msg assist-msg-agent assist-msg-partial");
-      bubble.append(node(doc, "p", "assist-msg-text assist-partial-text", shownPartial));
+      bubble.append(drawReply(node(doc, "p", "assist-msg-text assist-partial-text"), shownPartial));
       const idx = nodes.findIndex((n) => n?.classList?.contains?.("assist-thinking"));
       if (idx >= 0) nodes.splice(idx + 1, 0, bubble);
       else nodes.push(bubble);

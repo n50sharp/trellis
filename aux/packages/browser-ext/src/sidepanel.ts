@@ -21,6 +21,7 @@ import {
   sendChatCommand,
   slashMatches,
   decideChatApproval,
+  fetchAssistPartial,
   fetchAssistView,
   fetchLearnStatus,
   formatWatchLearnTimer,
@@ -41,6 +42,7 @@ import {
 } from "./sidepanel_api.ts";
 import { createSidepanelReviews } from "./sidepanel_review.ts";
 import { formatAssistStatus } from "../../mission/static/assist-status.mjs";
+import { drawReply } from "../../mission/static/chat-cards.mjs";
 
 declare const chrome: {
   runtime: {
@@ -146,6 +148,11 @@ let remoteWorking = false;
 let workStartedAt: number | null = null;
 /** The step lines of the running turn (from the poll), and which folded "N steps" lines the owner opened. */
 let liveSteps: ChatStepLine[] = [];
+/** The reply as far as the node has written it, while the turn runs; `unsupported` once the node says it has no such route. */
+let partial = { text: "", seq: 0 };
+/** The `partial` a request is out for. A request that never answers holds up its own turn only. */
+let partialAsking: typeof partial | null = null;
+let partialUnsupported = false;
 const openFolds = new Set<string>();
 /** Approvals this panel is sending an answer for (their buttons are off meanwhile). */
 const deciding = new Set<string>();
@@ -188,6 +195,7 @@ function renderState(): void {
   renderMission();
   if (connected && currentState.nodeOrigin && historyLoadedFor !== currentState.sessionToken) {
     historyLoadedFor = currentState.sessionToken;
+    partialUnsupported = false;
     void loadChatHistory();
   }
   void refreshLearnStatus();
@@ -306,12 +314,26 @@ function syncVerboseBtn(on: boolean): void {
   verboseBtn.setAttribute?.("aria-pressed", on ? "true" : "false");
 }
 
-/** The step lines, text only. */
-function stepList(lines: NonNullable<ChatItem["steps"]>["lines"]): HTMLUListElement {
-  const ul = el("ul", "assist-steps");
-  ul.setAttribute("aria-label", "What the agent is doing");
-  for (const l of lines) ul.append(el("li", `assist-step assist-step-${l.kind}${l.failed ? " assist-step-failed" : ""}`, l.text));
-  return ul;
+/** The one step card of a turn: its lines (text only), under the "N steps" button when the turn is over. */
+function stepCard(item: ChatItem, steps: NonNullable<ChatItem["steps"]>): HTMLDivElement {
+  const card = el("div", "assist-step-card");
+  if (steps.label) {
+    const toggle = el("button", "assist-steps-toggle", steps.label);
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", steps.open ? "true" : "false");
+    toggle.addEventListener("click", () => {
+      if (!openFolds.delete(item.key)) openFolds.add(item.key);
+      renderChat();
+    });
+    card.append(toggle);
+  }
+  if (steps.lines.length > 0) {
+    const ul = el("ul", "assist-steps");
+    ul.setAttribute("aria-label", "What the agent is doing");
+    for (const l of steps.lines) ul.append(el("li", `assist-step assist-step-${l.kind}${l.failed ? " assist-step-failed" : ""}`, l.text));
+    card.append(ul);
+  }
+  return card;
 }
 
 /** K22: the one live line under the chat (what the agent waits on, for how long), in the words of the Kheira pages' panel. */
@@ -342,26 +364,15 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
     const cards = reviewCards.under(chatMessages);
     for (const it of items) {
       if (it.role === "thinking") {
-        chatLog.append(it.steps ? stepList(it.steps.lines) : el("div", "assist-thinking", it.text));
+        chatLog.append(it.steps ? stepCard(it, it.steps) : el("div", "assist-thinking", it.text));
         continue;
       }
       const bubble = el("div", `assist-msg assist-msg-${it.role}${it.approval || it.note ? " assist-msg-approval" : ""}${it.side ? " assist-msg-side" : ""}`);
       if (it.side) bubble.append(el("span", "assist-msg-side-tag", "side note"));
       if (it.tag) bubble.classList.add(it.tag === "waiting" ? "assist-msg-queued" : "assist-msg-notsent");
-      if (it.steps) {
-        const toggle = el("button", "assist-steps-toggle", it.steps.label);
-        toggle.type = "button";
-        toggle.setAttribute("aria-expanded", it.steps.open ? "true" : "false");
-        const key = it.key;
-        toggle.addEventListener("click", () => {
-          if (openFolds.has(key)) openFolds.delete(key);
-          else openFolds.add(key);
-          renderChat();
-        });
-        bubble.append(toggle);
-        if (it.steps.open) bubble.append(stepList(it.steps.lines));
-      }
-      bubble.append(el("p", "assist-msg-text", it.text));
+      if (it.steps) bubble.append(stepCard(it, it.steps));
+      // an approval stays plain: the owner must read exactly what they approve
+      bubble.append(it.role === "agent" && !it.approval && !it.note ? drawReply(el("p", "assist-msg-text"), it.text) : el("p", "assist-msg-text", it.text));
       if (it.tag) bubble.append(el("span", "assist-msg-queue-tag", it.tag));
       if (it.note) bubble.append(el("p", "assist-approval-note", it.note));
       if (it.approval) {
@@ -380,6 +391,11 @@ export function renderChat(prebuiltItems?: ChatItem[], prebuiltKey?: string): vo
       const card = cards.get(it.key);
       if (card) chatLog.append(card);
     }
+  }
+  if ((waiting || remoteWorking) && partial.text) {
+    const bubble = el("div", "assist-msg assist-msg-agent assist-msg-partial");
+    bubble.append(drawReply(el("p", "assist-msg-text assist-partial-text"), partial.text));
+    chatLog.append(bubble);
   }
   lastRenderedKey = key;
   lastRenderedMsgIds = new Set(chatMessages.map((m) => m.msg_id));
@@ -459,6 +475,38 @@ setInterval(() => {
     void pollChat();
   }
 }, 1500);
+
+// While a turn runs the reply shows as it is written
+async function pollPartial(): Promise<void> {
+  if (!waiting && !remoteWorking) {
+    partial = { text: "", seq: 0 };
+    return;
+  }
+  if (!currentState.nodeOrigin || !currentState.sessionToken || currentState.status !== "connected" || partialAsking === partial || partialUnsupported) return;
+  const asked = (partialAsking = partial);
+  try {
+    const r = await fetchAssistPartial({
+      nodeOrigin: currentState.nodeOrigin,
+      sessionToken: currentState.sessionToken,
+      missionId: currentMission?.id ?? null,
+      sessionId: getAssistSessionId(extStorage, currentMission?.id ?? null),
+      since: asked.seq,
+    });
+    if (partial !== asked || (!waiting && !remoteWorking)) return; // the turn or the chat changed meanwhile
+    if (!r) {
+      partialUnsupported = true;
+      return;
+    }
+    const next = r.active ? { text: r.say ?? asked.text, seq: Math.max(asked.seq, r.seq) } : { text: "", seq: 0 };
+    partial = next;
+    if (next.text !== asked.text) renderChat();
+  } catch {
+    /* the next poll tries again */
+  } finally {
+    if (partialAsking === asked) partialAsking = null;
+  }
+}
+setInterval(() => void pollPartial(), 250);
 
 async function refreshActiveTab(): Promise<void> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -617,6 +665,7 @@ async function startNewChat(): Promise<void> {
   missionLineCut = newestMissionLine(chatMessages, missionLineCut); // R165: the mission lines shown so far stay hidden
   chatMessages = [];
   liveSteps = [];
+  partial = { text: "", seq: 0 };
   chatError.textContent = "";
   renderChat();
 }
@@ -741,6 +790,7 @@ disconnectBtn.addEventListener("click", async () => {
   openQuestions.reset();
   remoteWorking = false;
   liveSteps = [];
+  partial = { text: "", seq: 0 };
   renderState();
   renderChat();
 });
@@ -818,7 +868,10 @@ chatForm.addEventListener("submit", async (e) => {
   } finally {
     if (gen === chatGeneration) openQuestions.settle(question);
     waiting = openQuestions.busy();
-    if (!waiting) liveSteps = [];
+    if (!waiting) {
+      liveSteps = [];
+      partial = { text: "", seq: 0 };
+    }
     chatSend.disabled = false;
     renderChat();
   }

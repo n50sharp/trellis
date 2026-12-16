@@ -687,6 +687,15 @@
 }
 
 /* The agent's step lines: live under Thinking, folded into "N steps" on a finished answer */
+.assist-step-card {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+.assist-step-card .assist-steps {
+  justify-self: stretch;
+  min-width: 0;
+}
 .assist-steps {
   list-style: none;
   margin: 2px 0 4px 6px;

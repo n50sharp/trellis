@@ -18,11 +18,22 @@
 // panel ships this file and draws the same card (browser-ext scripts/build.mjs, sidepanel_review.ts). Its data and rules are the server's
 // (GET <base>/assist/learn-reviews, POST <base>/assist/learn-review, assist/learn_review.ts); a refused press shows the server's sentence.
 //
-// Plain ES module, no build. All text goes in through textContent; this file never writes HTML strings.
+// Plain ES module, no build. This file never writes HTML strings: text goes in through textContent, and an agent reply through
+// drawReply (chat-render.mjs: markdown, sanitised to DOM nodes).
 
 import { node } from "./page-kit.mjs";
 
 export { node }; // talk-to.mjs imports it from here
+
+// A server that does not serve chat-render.mjs (or an add-on build without it) keeps the chat in plain text.
+const renderer = await import("./chat-render.mjs").catch(() => null);
+
+/** Puts an agent's reply into `el`, as markdown. Every Kheira chat draws replies through this. Returns `el`. */
+export function drawReply(el, text) {
+  if (renderer) renderer.renderReplyInto(el, text);
+  else el.textContent = text;
+  return el;
+}
 
 function clock(at) {
   const d = new Date(at);
@@ -745,6 +756,8 @@ export function createChatCards(deps) {
           ? (a.step && a.steps ? `Step ${a.step} of ${a.steps}` : a.step ? `Step ${a.step}` : "Check this step before it runs.")
           : (role === "agent" ? talk.friendlyText(msg.text ?? "") : (msg.text ?? ""));
     const textEl = node(doc, "p", "assist-msg-text", msgText);
+    // an approval stays plain: the owner must read exactly what they approve
+    if (role === "agent" && !a && !msg.unavailable) drawReply(textEl, msgText);
     if (msg.unavailable) {
       textEl.append(" ");
       const link = node(doc, "a", "assist-welcome-link", "Set up a model");

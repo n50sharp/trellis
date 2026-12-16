@@ -43,7 +43,7 @@ function buildAddon(): string {
   for (const d of ["scripts", "src", "static"]) fs.cpSync(path.join(pkgRoot, d), path.join(pkg, d), { recursive: true });
   fs.copyFileSync(path.join(pkgRoot, "package.json"), path.join(pkg, "package.json"));
   fs.mkdirSync(path.join(tmp, "mission/static"), { recursive: true });
-  for (const f of ["chat-cards.mjs", "page-kit.mjs", "assist-status.mjs"]) fs.copyFileSync(path.join(missionStatic, f), path.join(tmp, "mission/static", f));
+  for (const f of ["chat-cards.mjs", "page-kit.mjs", "assist-status.mjs", "chat-render.mjs", "chat-render-purify.mjs"]) fs.copyFileSync(path.join(missionStatic, f), path.join(tmp, "mission/static", f));
   execFileSync(process.execPath, [path.join(pkg, "scripts/build.mjs")], { cwd: pkg, stdio: "pipe" });
   return path.join(pkg, "dist/trellis-browser-ext");
 }
@@ -122,6 +122,13 @@ test("K21 add-on: the build ships the one review card of the pages (chat-cards.m
   const js = fs.readFileSync(path.join(dist, "sidepanel_review.js"), "utf8");
   assert.match(js, /from "\.\/chat-cards\.mjs"/, "the built panel loads the card from inside the add-on");
   assert.doesNotMatch(js, /\.\.\/mission\//, "nothing outside the add-on is loaded");
+});
+
+test("add-on: the build ships the chat renderer files the side panel draws agent replies with", () => {
+  const dist = buildAddon();
+  for (const f of ["chat-cards.mjs", "chat-render.mjs", "chat-render-purify.mjs"]) {
+    assert.ok(fs.existsSync(path.join(dist, f)), `${f} is missing from the built add-on (build.mjs copy list)`);
+  }
 });
 
 test("K21 add-on side panel: the review card is right under the answer with its rows, Keep / Drop / Rename, Save and Close", async () => {
