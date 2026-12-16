@@ -1808,3 +1808,125 @@ test("K31 (b): New chat frees the tabs the left chat held", async () => {
     r.close();
   }
 });
+
+// K45: the page chat keeps its session and its visible history across a node restart
+type K45Row = { seq: number; kind: "user_msg" | "assistant_msg"; ts: string; session_id: string; turn_id: string; sensitivity: "internal" | "secret"; payload: { content: Record<string, unknown>[]; [k: string]: unknown } };
+const k45Ledger = (rows: K45Row[]) => ({
+  read: async (p: { from_seq: number; limit: number; filter: { kinds: string[]; session_id?: string } }) => ({
+    events: rows
+      .filter((r) => r.seq >= p.from_seq && p.filter.kinds.includes(r.kind) && (p.filter.session_id === undefined || r.session_id === p.filter.session_id))
+      .sort((a, b) => a.seq - b.seq)
+      .slice(0, p.limit),
+  }),
+});
+function k45Rows(session_id: string) {
+  const rows: K45Row[] = [];
+  const add = (kind: K45Row["kind"], turn_id: string, text: string, o: { sid?: string; secret?: boolean; payload?: Record<string, unknown>; blocks?: Record<string, unknown>[] } = {}) => {
+    const seq = rows.length + 1;
+    rows.push({ seq, kind, ts: new Date(Date.UTC(2026, 0, 1, 0, 0, seq)).toISOString(), session_id: o.sid ?? session_id, turn_id, sensitivity: o.secret ? "secret" : "internal", payload: { content: [{ type: "text", text }, ...(o.blocks ?? [])], ...o.payload } });
+  };
+  return { rows, add };
+}
+type K45Chat = ReturnType<typeof createMinionChat> & { ready?: Promise<void> };
+async function k45Chat(stateDir: string, ledger: ReturnType<typeof k45Ledger>, extra: { max?: number } = {}): Promise<K45Chat> {
+  const make = createMinionChat as unknown as (deps: Record<string, unknown>) => K45Chat;
+  const chat = make({ turns: async () => ({ turn: async () => ({ stop_reason: "end", text: "hi" }) }), agent: async () => "missioner", stateDir, ledger, ...extra });
+  await chat.ready;
+  return chat;
+}
+async function k45Dir(run: (dir: string, file: string) => Promise<void>): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "k45-"));
+  try {
+    await run(dir, path.join(dir, "minion-page-chat.json"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+const k45State = (file: string): { session_id: string; generation: number; used: boolean } => JSON.parse(fs.readFileSync(file, "utf8"));
+
+test("K45 (a): the session started by New chat is still the session after a restart", () =>
+  k45Dir(async (dir, file) => {
+    const chat1 = await k45Chat(dir, k45Ledger([]));
+    const id = chat1.reset();
+    const chat2 = await k45Chat(dir, k45Ledger([]));
+    assert.equal(chat2.session(), id);
+    assert.deepEqual(chat2.history(), []);
+    assert.deepEqual(k45State(file), { session_id: id, generation: 1, used: false });
+  }));
+
+test("K45 (a): a session that had an owner turn after New chat is kept after a restart", () =>
+  k45Dir(async (dir, file) => {
+    const chat1 = await k45Chat(dir, k45Ledger([]));
+    const id = chat1.reset();
+    await chat1.ask("hello");
+    const { rows, add } = k45Rows(id);
+    add("user_msg", "t1", "hello");
+    add("assistant_msg", "t1", "hi");
+    const chat2 = await k45Chat(dir, k45Ledger(rows));
+    assert.equal(chat2.session(), id);
+    assert.deepEqual(chat2.history().map((m) => [m.role, m.text]), [["owner", "hello"], ["agent", "hi"]]);
+    assert.deepEqual(k45State(file), { session_id: id, generation: 1, used: true });
+  }));
+
+test("K45 (b): after a restart the history shows the owner's own words and the agent's replies of this session only", () =>
+  k45Dir(async (dir, file) => {
+    const { withTaskContext, TASK_CONTEXT_HEAD } = await import("../../mission/src/chat/task_context.ts");
+    const { fenceUntrusted } = await import("../../agent-runtime/src/untrusted.ts");
+    const sid = "minion-page-3-abc";
+    const block = `${TASK_CONTEXT_HEAD}\n${fenceUntrusted("mission-task-records", "body")}`;
+    const note = (words: string) => withTaskContext(words, block, sid, { plain: false });
+    const { rows, add } = k45Rows(sid);
+    add("user_msg", "t1", note("open the report"));
+    add("assistant_msg", "t1", "calling a tool", { blocks: [{ type: "toolCall", id: "c1", name: "pane_act", arguments: {} }] });
+    add("assistant_msg", "t1", "still working", { payload: { progress: true } });
+    add("assistant_msg", "t1", "The report is open.");
+    add("user_msg", "t2", "my password is swordfish", { secret: true });
+    add("assistant_msg", "t2", "I saved the password swordfish.");
+    add("user_msg", "t3", "words of another chat", { sid: "minion-page-2-old" });
+    add("user_msg", "t4", "a scheduled wake-up", { payload: { trigger: "schedule" } });
+    add("user_msg", "t5", `Follow-up from owner: xyz\n\n${note("now send it to Ann")}`);
+    fs.writeFileSync(file, JSON.stringify({ session_id: sid, generation: 3, used: true }));
+    const chat = await k45Chat(dir, k45Ledger(rows));
+    assert.equal(chat.session(), sid);
+    assert.deepEqual(chat.history().map((m) => [m.role, m.text]), [["owner", "open the report"], ["agent", "The report is open."], ["owner", "now send it to Ann"]]);
+    const two = await k45Chat(dir, k45Ledger(rows), { max: 2 });
+    assert.deepEqual(two.history().map((m) => [m.role, m.text]), [["agent", "The report is open."], ["owner", "now send it to Ann"]]);
+  }));
+
+test("K45 (b): the first owner turn of the default session marks it used", () =>
+  k45Dir(async (dir, file) => {
+    const chat = await k45Chat(dir, k45Ledger([]));
+    await chat.ask("hello");
+    assert.ok(fs.existsSync(file), "minion-page-chat.json was written");
+    const s = k45State(file);
+    assert.equal(s.session_id, "minion-page");
+    assert.equal(s.used, true);
+  }));
+
+const k45Fresh: [string, string | undefined, ReturnType<typeof k45Ledger>][] = [
+  ["no state file", undefined, k45Ledger([])],
+  ["a corrupt state file", "{nope", k45Ledger([])],
+  ["a used session with no rows in the ledger", JSON.stringify({ session_id: "minion-page-2-gone", generation: 2, used: true }), k45Ledger([])],
+  ["a used session and a ledger that throws", JSON.stringify({ session_id: "minion-page-2-gone", generation: 2, used: true }), { read: async () => Promise.reject(new Error("core is down")) }],
+];
+for (const [name, content, ledger] of k45Fresh) {
+  test(`K45 (c): ${name} starts as minion-page with an empty history`, () =>
+    k45Dir(async (dir, file) => {
+      if (content !== undefined) fs.writeFileSync(file, content);
+      const chat = await k45Chat(dir, ledger);
+      assert.equal(chat.session(), "minion-page");
+      assert.deepEqual(chat.history(), []);
+    }));
+}
+
+test("K45 (d): New chat after a restart counts on from the stored generation, and the next restart gets the newest session", () =>
+  k45Dir(async (dir, file) => {
+    fs.writeFileSync(file, JSON.stringify({ session_id: "minion-page-4-before", generation: 4, used: false }));
+    const chat2 = await k45Chat(dir, k45Ledger([]));
+    assert.equal(chat2.session(), "minion-page-4-before");
+    const id = chat2.reset();
+    assert.match(id, /^minion-page-5-/);
+    assert.deepEqual(k45State(file), { session_id: id, generation: 5, used: false });
+    const chat3 = await k45Chat(dir, k45Ledger([]));
+    assert.equal(chat3.session(), id);
+  }));

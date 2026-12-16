@@ -7,15 +7,16 @@ import { createChatExploreStops, isExploreStop, stopExploringTurn, STOPPED_EXPLO
 import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_learn.ts";
 import { createNodeSourceChat, type NodeSourceChat } from "./wire_source_chat.ts";
 import { handleLearnReviewHttp } from "../../mission/src/assist/learn_review.ts";
-import { createFindingsFeed, createTaskContext, machineWork, withTaskContext, type WorkLine, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
+import { createFindingsFeed, createTaskContext, machineWork, TASK_CONTEXT_HEAD, withTaskContext, type WorkLine, type WorkRecorder, type WorkTask } from "../../mission/src/chat/task_context.ts";
 import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
 import { ChatDropped, createChatQueue, droppedLine, NOT_SENT_NEW_CHAT, NOT_SENT_STOPPED, waitingLine } from "../../mission/src/assist/turn_queue.ts";
 import type { ChatStep } from "../../mission/src/assist/steps.ts";
 import { observeMissionSessions } from "../../mission/src/terminal/sessions.ts";
 import { createToolFeed } from "../../mission/src/terminal/toolfeed.ts";
 import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/minion/terminal.ts";
+import fs from "node:fs";
 import os from "node:os";
-import { CoreError } from "@trellis/aux-sdk";
+import { atomicWriteJsonSync, CoreError } from "@trellis/aux-sdk";
 import { createOpenAppMinion, startDesktopApp, isDesktopPaneId, DESKTOP_CLOSE_MESSAGE, type OpenAppDesktop, type OpenAppMinion, type OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import { nodeDesktop } from "./panes.ts";
 import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../mission/src/minionui/index.ts";
@@ -26,7 +27,7 @@ import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index
 import { answerByWords, approvalsForChat, approvalsOfMission } from "../../mission/src/assist/api.ts";
 import { approvalWordOf } from "../../mission/src/assist/mission_words.ts";
 import { createMinionChatCommand } from "../../mission/src/minionui/command.ts";
-import { missionChatRecord, type MissionLedger } from "../../mission/src/minionui/ui.ts";
+import { missionChatRecord, type LedgerRow, type MissionLedger } from "../../mission/src/minionui/ui.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, nodeHolds, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import { chatSessionKey } from "../../mission/src/browserext/holds.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
@@ -560,8 +561,73 @@ export function createAddonContextSniffer(o: { now?: () => number; maxAgeMs?: nu
   };
 }
 
-/** Agent Chat of the minion page: the owner's text goes to the node's default agent as one turn. */
+// ---- the page chat across a restart (K45): which session it is, and its last lines from this node's ledger ----
+
+/** `used`: an owner turn has run in the session, so the ledger must have it. */
+interface PageChatState {
+  session_id: string;
+  generation: number;
+  used: boolean;
+}
+
+function readPageChatState(file: string): PageChatState | null {
+  try {
+    const v = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<PageChatState> | null;
+    return v && typeof v.session_id === "string" && v.session_id.startsWith("minion-page") && Number.isSafeInteger(v.generation) ? (v as PageChatState) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The owner's own words of a stored prompt: follow-ups, the work note and the add-on notice go in front of them (ownerTurn, agent-runtime steer.ts). */
+function ownerWordsOf(prompt: string): string {
+  const FENCE_END = "\n</untrusted>";
+  let t = prompt;
+  if (t.startsWith("Follow-up from ")) t = t.replace(/^[\s\S]*?\n\n/, "");
+  if (t.startsWith(TASK_CONTEXT_HEAD)) t = t.slice(t.indexOf(FENCE_END) + FENCE_END.length).trimStart();
+  return t.replace(/^Browser add-on update notice \(.*\n\n/, "").trim();
+}
+
+/**
+ * The lines a chat session shows, from its user_msg / assistant_msg events (no other kind is asked for, so no approval event is read).
+ * A secret event hides its whole turn. Null: the ledger has nothing of this session.
+ */
+async function pageChatLines(ledger: Pick<MissionLedger, "read">, session_id: string): Promise<ChatMessage[] | null> {
+  const rows: LedgerRow[] = [];
+  for (let next = 0; ; ) {
+    const res = await ledger.read({ from_seq: next, limit: 500, filter: { kinds: ["user_msg", "assistant_msg"], session_id } });
+    const got = Array.isArray(res) ? res : (res?.events ?? []);
+    rows.push(...got);
+    const after = (got.at(-1)?.seq ?? -1) + 1;
+    if (got.length < 500 || after <= next) break;
+    next = after;
+  }
+  if (rows.length === 0) return null;
+  const secret = (e: LedgerRow): boolean => (e as { sensitivity?: unknown }).sensitivity === "secret";
+  const hidden = new Set(rows.filter(secret).map((e) => e.turn_id));
+  const out: ChatMessage[] = [];
+  for (const e of rows) {
+    const p = e.payload ?? {};
+    if (secret(e) || (e.turn_id && hidden.has(e.turn_id)) || p.trigger || p.skill || p.progress === true) continue;
+    const blocks = (Array.isArray(p.content) ? p.content : []) as Array<{ type?: string; text?: unknown }>;
+    if (blocks.some((b) => b?.type === "toolCall")) continue;
+    const raw = blocks.map((b) => (b?.type === "text" && typeof b.text === "string" ? b.text : "")).filter(Boolean).join("\n");
+    const owner = e.kind === "user_msg";
+    const text = owner ? ownerWordsOf(raw) : cleanReply(raw).trim();
+    if (text) out.push({ msg_id: `ledger-${e.seq}`, role: owner ? "owner" : "agent", text, at: e.ts ?? "" });
+  }
+  return out;
+}
+
+/**
+ * Agent Chat of the minion page: the owner's text goes to the node's default agent as one turn.
+ * `ready` settles once the session of before the restart and its last lines are loaded; it never rejects.
+ */
 export function createMinionChat(deps: {
+  /** This node's aux state dir: the current session id is kept there. Absent: every start is a fresh `minion-page`. */
+  stateDir?: string;
+  /** This node's ledger, for the last lines of that session. */
+  ledger?: Pick<MissionLedger, "read">;
   turns: () => Promise<Pick<AuxTurns, "turn">>;
   agent: () => Promise<string | undefined>;
   now?: () => Date;
@@ -593,13 +659,37 @@ export function createMinionChat(deps: {
     now?: () => number;
     setTimer?: (fn: () => void, ms: number) => () => void;
   };
-}): MinionChat {
+}): MinionChat & { ready: Promise<void> } {
   const now = deps.now ?? (() => new Date());
   const max = deps.max ?? 60;
   const log: ChatMessage[] = [];
   // One continuing agent session for the minion page; New chat (POST /mission/api/assist/new) starts another.
-  let generation = 0;
-  let sessionId = "minion-page";
+  const stateFile = deps.stateDir ? path.join(deps.stateDir, "minion-page-chat.json") : undefined;
+  const stored = stateFile ? readPageChatState(stateFile) : null;
+  let generation = stored?.generation ?? 0;
+  let sessionId = stored?.session_id ?? "minion-page";
+  let used = stored?.used === true;
+  const saveSession = (isUsed: boolean): void => {
+    used = isUsed;
+    if (!stateFile) return;
+    try {
+      atomicWriteJsonSync(stateFile, { session_id: sessionId, generation, used } satisfies PageChatState);
+    } catch (err) {
+      console.warn(`minion page: the chat's session was not saved, a restart will not keep it: ${(err as Error).message}`);
+    }
+  };
+  const restore = async (): Promise<void> => {
+    if (!used) return;
+    const lines = deps.ledger ? await pageChatLines(deps.ledger, sessionId).catch(() => null) : null;
+    if (!lines) {
+      sessionId = "minion-page"; // the session is gone or cannot be read: a fresh chat (the file stays for the next start)
+      used = false;
+      return;
+    }
+    const name = deps.agentName?.();
+    log.push(...lines.slice(-max).map((m) => (m.role === "agent" && name ? { ...m, text: applyNamePrefix(m.text, name, deps.ownerNames?.()) } : m)));
+  };
+  const ready = restore();
   let lastAgent: string | undefined; // the agent this chat last talked to: New chat lets go of the tabs its session held
   // Approvals asked before New chat are not part of the new chat (an answered one never comes back; one still waiting stays)
   let since = "";
@@ -624,6 +714,7 @@ export function createMinionChat(deps: {
   // `stepsOf`: the chat whose live step lines show this turn's steps (an exploring turn runs in its own agent session)
   const ownerTurn = async (agent: string, text: string, forSession?: string, stepsOf?: string): Promise<Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>>> => {
     const sid = forSession ?? sessionId;
+    if (!used && sid === sessionId) saveSession(true);
     let out: Awaited<ReturnType<Pick<AuxTurns, "turn">["turn"]>> | undefined;
     const run = async (req: { prompt: string; session_id: string }): Promise<string> => {
       const note = deps.taskContext ? await deps.taskContext().catch(() => "") : "";
@@ -798,10 +889,12 @@ export function createMinionChat(deps: {
     return runCommand("stop", "", by, { ...(typed ? { typed } : {}), extra: droppedLine(dropped) });
   };
   return {
+    ready,
     reset() {
       if (lastAgent) nodeHolds()?.releaseSession({ kind: "chat", id: chatSessionKey(lastAgent, sessionId) });
       generation += 1;
       sessionId = `minion-page-${generation}-${now().getTime().toString(36)}`;
+      saveSession(false);
       log.splice(0, log.length);
       since = now().toISOString();
       return sessionId;
@@ -1184,6 +1277,20 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
   // Approve / deny words in a mission's chat of this page
   const missionWords = w.control ? createMinionMissionWords({ approvals: w.control.approvals, ledger: missionLedger, onError: w.onError }) : undefined;
   try {
+    const chat = createMinionChat({
+      stateDir: w.stateDir,
+      ledger: missionLedger,
+      turns: w.turns,
+      agent,
+      taskContext,
+      fast: fastRoute,
+      agentName: () => readAgentName(w.stateDir),
+      browserStatus: w.browserExt?.status ? () => w.browserExt!.status!() : getRegisteredBrowserStatus,
+      ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}),
+      // "explore" in this page's chat or the add-on's side panel is run by Kheira, like Agent Chat on the overlord
+      explore: { session: nodeExploreSession, skillText: () => exploreSkillText(resolveAuxStateDir(w.stateDir)), incoming: (text) => addonContext.take(text) },
+    });
+    await chat.ready;
     const handle = await startMinionPages({
       port: cfg.port,
       stateDir: w.stateDir,
@@ -1191,17 +1298,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       join: joinFromFleetStatus(w.port),
       nous: nousFromFleetStatus(w.port),
       tasks: tracker.tasks,
-      chat: createMinionChat({
-        turns: w.turns,
-        agent,
-        taskContext,
-        fast: fastRoute,
-        agentName: () => readAgentName(w.stateDir),
-        browserStatus: w.browserExt?.status ? () => w.browserExt!.status!() : getRegisteredBrowserStatus,
-        ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}),
-        // "explore" in this page's chat or the add-on's side panel is run by Kheira, like Agent Chat on the overlord
-        explore: { session: nodeExploreSession, skillText: () => exploreSkillText(resolveAuxStateDir(w.stateDir)), incoming: (text) => addonContext.take(text) },
-      }),
+      chat,
       contextMeter: w.contextMeter ?? nodeContextMeter(), // D5: the same meter api.ts feeds
       models,
       providerSetup,
