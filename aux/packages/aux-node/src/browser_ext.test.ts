@@ -22,6 +22,7 @@ import { PageViews, paneTools, Registry } from "../../tools/src/index.ts";
 import { makeCtx, rmrf, tempDir, text as toolText } from "../../tools/src/testutil.ts";
 import { createLearnWiring, nodeExploreSession, type LearnPaneController } from "./wire_learn.ts";
 import { wireMinionPages } from "./wire_ui_minion.ts";
+import { BrowserSessionClient, DebuggerTabDriver, openRealTab } from "../../browser-ext/src/index.ts";
 
 // ---- shared rig: a loopback server for the wiring, and the add-on's side of it ----
 type Ext = ReturnType<typeof createBrowserExt>;
@@ -1228,6 +1229,169 @@ test("D88: panes.close releases an attached browser_ext tab (sends detach_tab an
     assert.deepEqual(baseClosed, [{ paneId: "p-cdp-1", reason: "owner_close" }]);
   } finally {
     await r.close();
+  }
+});
+
+// ---- V13C: Kheira closes a tab it opened itself, never one the owner attached ----
+test("V13C: panes.close closes a tab Kheira opened itself, leaves an owner-attached tab open, and handles unknown/already-closed tabs", async () => {
+  const ext = createBrowserExt({ nodeId: () => "ryzen", core: quietCore, publisher: okPublisher, desktop: () => null, requestTimeoutMs: 3000 });
+  const { base, stop } = await serve(ext);
+  const sessionToken = await pairToken(base);
+
+  let nextTabId = 100;
+  const tabs = new Map<number, { id: number; title: string; url: string; status: string }>([
+    [7, { id: 7, title: GEV_TAB.title, url: GEV_TAB.url, status: "complete" }],
+  ]);
+  const dbgAttached = new Set<number>();
+  const created: number[] = [];
+  const detached: number[] = [];
+  const removed: number[] = [];
+  const onRemovedListeners: Array<(tabId: number) => void> = [];
+  let removeShouldReject = false;
+
+  const fireRemoved = (tabId: number): void => {
+    tabs.delete(tabId);
+    dbgAttached.delete(tabId);
+    for (const fn of onRemovedListeners) fn(tabId);
+  };
+
+  const chrome = {
+    debugger: {
+      async attach(target: { tabId: number }) {
+        if (!tabs.has(target.tabId)) throw new Error(`No tab with id: ${target.tabId}`);
+        dbgAttached.add(target.tabId);
+      },
+      async detach(target: { tabId: number }) {
+        dbgAttached.delete(target.tabId);
+        detached.push(target.tabId);
+      },
+      async sendCommand(target: { tabId: number }, method: string) {
+        if (!dbgAttached.has(target.tabId)) throw new Error("Debugger is not attached to the tab");
+        if (method === "Accessibility.getFullAXTree") return { nodes: [] };
+        if (method === "Runtime.evaluate") {
+          const t = tabs.get(target.tabId);
+          return {
+            result: {
+              value: {
+                url: t?.url ?? "https://example.com/",
+                title: t?.title ?? "Example",
+                text: "",
+                viewport: { w: 800, h: 600 },
+                headings: [],
+              },
+            },
+          };
+        }
+        return {};
+      },
+      onDetach: { addListener() {} },
+      onEvent: { addListener() {} },
+    },
+    tabs: {
+      async get(tabId: number) {
+        const t = tabs.get(tabId);
+        if (!t) throw new Error(`No tab with id: ${tabId}`);
+        return { ...t };
+      },
+      async create(props: { url: string; active?: boolean }) {
+        const id = ++nextTabId;
+        const row = { id, title: "Example", url: props.url, status: "complete" };
+        tabs.set(id, row);
+        created.push(id);
+        return { ...row };
+      },
+      async remove(tabId: number) {
+        if (removeShouldReject || !tabs.has(tabId)) {
+          throw new Error(`No tab with id: ${tabId}`);
+        }
+        removed.push(tabId);
+        fireRemoved(tabId);
+      },
+      onRemoved: {
+        addListener(fn: (tabId: number) => void) {
+          onRemovedListeners.push(fn);
+        },
+      },
+      onUpdated: { addListener() {} },
+    },
+  };
+
+  let client!: BrowserSessionClient;
+  const driver = new DebuggerTabDriver({
+    chrome: chrome as never,
+    recompress: async (b) => b,
+    onFrame: (frame) => client.send({ type: "frame", ...frame }),
+    onTabAttached: (tab) => client.send({ type: "tab_attached", tab }),
+    onTabUpdated: (tab) => client.send({ type: "tab_attached", tab }),
+    onTabDetached: (tabId) => client.send({ type: "tab_detached", tab_id: tabId }),
+  });
+
+  client = new BrowserSessionClient({
+    nodeOrigin: base,
+    sessionToken,
+    extVersion: "0.1.0",
+    getAttachedTabs: () => driver.getAttachedTabs(),
+    onSnapshot: (req) => driver.snapshot(req.tab_id, req.budget),
+    onAct: (req) => driver.act(req.tab_id, req.action),
+    onOpenTab: (req) => openRealTab(chrome as never, driver, req.url),
+    onDetachTab: (req) => driver.releaseTab(req.tab_id, "node_released"),
+  });
+
+  try {
+    client.connect();
+    assert.equal(await until(() => ext.service.status().connected && ext.service.status().ext_version === "0.1.0", 2000), true);
+
+    const panes = ext.panes(null) as {
+      open(p: { url: string }): Promise<{ pane: { pane_id: string } }>;
+      list(): Array<{ pane_id: string }>;
+      close(paneId: string, reason?: string): Promise<void>;
+    };
+
+    // 1. Tab opened by Kheira -> panes.close detaches and calls chrome.tabs.remove
+    const opened = await panes.open({ url: "https://example.com/" });
+    const openedTabId = created[created.length - 1]!;
+    assert.equal(driver.isAttached(openedTabId), true);
+    assert.equal(panes.list().some((p) => p.pane_id === opened.pane.pane_id), true);
+
+    await panes.close(opened.pane.pane_id, "owner_close");
+    assert.equal(panes.list().some((p) => p.pane_id === opened.pane.pane_id), false, "opened pane is dropped from panes.list()");
+    await until(() => removed.includes(openedTabId) && detached.includes(openedTabId), 500);
+    assert.ok(detached.includes(openedTabId), `expected debugger.detach for tab ${openedTabId}`);
+    assert.ok(removed.includes(openedTabId), `expected chrome.tabs.remove for tab ${openedTabId}, got ${JSON.stringify(removed)}`);
+
+    // 2. Owner-attached tab 7 -> panes.close detaches only, never closes the tab
+    await driver.attachTab(7);
+    assert.equal(await until(() => panes.list().length === 1, 2000), true);
+    const ownerPane = panes.list()[0]!;
+    await panes.close(ownerPane.pane_id, "owner_close");
+    assert.equal(panes.list().length, 0, "owner-attached pane is dropped from panes.list()");
+    assert.equal(await until(() => detached.includes(7) && !driver.isAttached(7), 2000), true);
+    await new Promise((x) => setTimeout(x, 30));
+    assert.ok(detached.includes(7), "expected chrome.debugger.detach for tab 7");
+    assert.equal(removed.includes(7), false, "chrome.tabs.remove must NOT be called for owner-attached tab 7");
+
+    // 3. Unknown pane and already-closed tab -> no throw
+    await panes.close("x-999-000000", "owner_close");
+
+    const opened2 = await panes.open({ url: "https://example.com/reject-remove" });
+    const tab2 = created[created.length - 1]!;
+    removeShouldReject = true;
+    await panes.close(opened2.pane.pane_id, "owner_close");
+    assert.equal(await until(() => detached.includes(tab2) && !driver.isAttached(tab2), 2000), true);
+    assert.equal(panes.list().some((p) => p.pane_id === opened2.pane.pane_id), false);
+
+    removeShouldReject = false;
+    const opened3 = await panes.open({ url: "https://example.com/already-removed" });
+    const tab3 = created[created.length - 1]!;
+    fireRemoved(tab3);
+    assert.equal(await until(() => !driver.isAttached(tab3), 2000), true);
+    await panes.close(opened3.pane.pane_id, "owner_close");
+    assert.equal(panes.list().some((p) => p.pane_id === opened3.pane.pane_id), false);
+  } finally {
+    await driver.detachAll("test_done").catch(() => {});
+    client.disconnect();
+    ext.service.close();
+    await stop();
   }
 });
 

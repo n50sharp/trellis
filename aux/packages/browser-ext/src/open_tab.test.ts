@@ -185,3 +185,163 @@ test("R107: a popup-type window opened after the launch counts too (some browser
   await attachAppWindow(r.chrome, r.driver, MARK, { sleep: async () => {}, findTimeoutMs: 300, pollMs: 100, createdAt: (id) => (id === 8 ? 9000 : 100) });
   assert.deepEqual(r.attached, [8]);
 });
+
+// ---- V13C: Kheira closes a tab it opened itself, never one the owner attached ----
+import { DebuggerTabDriver } from "./debugger_driver.ts";
+import { openRealTab } from "./open_tab.ts";
+
+function driverRig() {
+  let nextTabId = 100;
+  const tabs = new Map<number, { id: number; title: string; url: string; status: string }>();
+  const dbgAttached = new Set<number>();
+  const created: number[] = [];
+  const detached: number[] = [];
+  const removed: number[] = [];
+  const onRemovedListeners: Array<(tabId: number) => void> = [];
+  let removeShouldReject = false;
+
+  const fireRemoved = (tabId: number): void => {
+    tabs.delete(tabId);
+    dbgAttached.delete(tabId);
+    for (const fn of onRemovedListeners) fn(tabId);
+  };
+
+  const chrome = {
+    debugger: {
+      async attach(target: { tabId: number }) {
+        if (!tabs.has(target.tabId)) throw new Error(`No tab with id: ${target.tabId}`);
+        dbgAttached.add(target.tabId);
+      },
+      async detach(target: { tabId: number }) {
+        dbgAttached.delete(target.tabId);
+        detached.push(target.tabId);
+      },
+      async sendCommand(target: { tabId: number }, _method: string) {
+        if (!dbgAttached.has(target.tabId)) throw new Error("Debugger is not attached to the tab");
+        return {};
+      },
+      onDetach: { addListener() {} },
+      onEvent: { addListener() {} },
+    },
+    tabs: {
+      async get(tabId: number) {
+        const t = tabs.get(tabId);
+        if (!t) throw new Error(`No tab with id: ${tabId}`);
+        return { ...t };
+      },
+      async query() {
+        return Array.from(tabs.values()).map((t) => ({ ...t }));
+      },
+      async create(props: { url: string; active?: boolean }) {
+        const id = ++nextTabId;
+        const row = { id, title: "New Tab", url: props.url, status: "complete" };
+        tabs.set(id, row);
+        created.push(id);
+        return { ...row };
+      },
+      async remove(tabId: number) {
+        if (removeShouldReject || !tabs.has(tabId)) {
+          throw new Error(`No tab with id: ${tabId}`);
+        }
+        removed.push(tabId);
+        fireRemoved(tabId);
+      },
+      onRemoved: {
+        addListener(fn: (tabId: number) => void) {
+          onRemovedListeners.push(fn);
+        },
+      },
+      onUpdated: { addListener() {} },
+    },
+  };
+
+  const driver = new DebuggerTabDriver({
+    chrome: chrome as never,
+    recompress: async (b) => b,
+  });
+
+  return {
+    chrome: chrome as never,
+    driver,
+    created,
+    detached,
+    removed,
+    seedTab(tab: { id: number; url: string; title?: string; status?: string }) {
+      tabs.set(tab.id, { id: tab.id, title: tab.title ?? "T", url: tab.url, status: tab.status ?? "complete" });
+    },
+    setRemoveShouldReject(v: boolean) {
+      removeShouldReject = v;
+    },
+    fireRemoved,
+  };
+}
+
+test("V13C: openRealTab then releaseTab detaches the debugger and closes the tab with chrome.tabs.remove", async () => {
+  const r = driverRig();
+  const tab = await openRealTab(r.chrome, r.driver, "https://example.com/");
+  assert.equal(r.driver.isAttached(tab.tab_id), true);
+
+  await r.driver.releaseTab(tab.tab_id, "node_released");
+  assert.equal(r.driver.isAttached(tab.tab_id), false);
+  assert.deepEqual(r.detached, [tab.tab_id]);
+  assert.deepEqual(r.removed, [tab.tab_id]);
+});
+
+test("V13C: owner-attached tab (attachTab) then releaseTab detaches only and never calls chrome.tabs.remove", async () => {
+  const r = driverRig();
+  r.seedTab({ id: 7, url: "https://owner.example/", title: "Owner" });
+  await r.driver.attachTab(7);
+  assert.equal(r.driver.isAttached(7), true);
+
+  await r.driver.releaseTab(7, "node_released");
+  assert.equal(r.driver.isAttached(7), false);
+  assert.deepEqual(r.detached, [7]);
+  assert.deepEqual(r.removed, []);
+});
+
+test("V13C: attachExistingTab then releaseTab detaches only and never calls chrome.tabs.remove", async () => {
+  const r = driverRig();
+  r.seedTab({ id: 15, url: "https://existing.example/app", title: "App" });
+  const tab = await attachExistingTab(r.chrome, r.driver, "https://existing.example/app", { sleep: noSleep });
+  assert.equal(tab.tab_id, 15);
+  assert.equal(r.driver.isAttached(15), true);
+
+  await r.driver.releaseTab(15, "node_released");
+  assert.equal(r.driver.isAttached(15), false);
+  assert.deepEqual(r.detached, [15]);
+  assert.deepEqual(r.removed, []);
+});
+
+test("V13C: manual detach after openRealTab clears opened-by-node so re-attach + releaseTab does not close the tab", async () => {
+  const r = driverRig();
+  const tab = await openRealTab(r.chrome, r.driver, "https://example.com/");
+  await r.driver.detachTab(tab.tab_id, "user_detached");
+  assert.equal(r.driver.isAttached(tab.tab_id), false);
+  assert.deepEqual(r.removed, []);
+
+  await r.driver.attachTab(tab.tab_id);
+  assert.equal(r.driver.isAttached(tab.tab_id), true);
+
+  await r.driver.releaseTab(tab.tab_id, "node_released");
+  assert.equal(r.driver.isAttached(tab.tab_id), false);
+  assert.deepEqual(r.removed, []);
+});
+
+test("V13C: releaseTab on unknown tab id or already-closed tab resolves without throwing", async () => {
+  const r = driverRig();
+  await r.driver.releaseTab(999, "node_released");
+  assert.deepEqual(r.removed, []);
+
+  const tab1 = await openRealTab(r.chrome, r.driver, "https://example.com/1");
+  r.setRemoveShouldReject(true);
+  await r.driver.releaseTab(tab1.tab_id, "node_released");
+  assert.equal(r.driver.isAttached(tab1.tab_id), false);
+
+  r.setRemoveShouldReject(false);
+  const tab2 = await openRealTab(r.chrome, r.driver, "https://example.com/2");
+  r.fireRemoved(tab2.tab_id);
+  await new Promise((x) => setTimeout(x, 10));
+  await r.driver.releaseTab(tab2.tab_id, "node_released");
+  assert.equal(r.driver.isAttached(tab2.tab_id), false);
+  assert.deepEqual(r.removed, []);
+});

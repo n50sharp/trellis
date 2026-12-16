@@ -835,7 +835,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
           }
           return service.applyLease(req);
         },
-        // Close app on an attached add-on tab detaches it from Kheira (releasePane) and leaves the tab open in Edge.
+        // Close app on an add-on tab asks the add-on to drop it (releasePane): the add-on closes tabs it opened itself and only detaches owner-attached tabs.
         async close(paneId, reason) {
           if (service.isExtId(paneId)) {
             service.releasePane(paneId);

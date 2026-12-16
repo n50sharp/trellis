@@ -99,7 +99,7 @@ export interface BrowserSessionClientOptions {
   onShot?: (req: ShotRequestMsg) => Promise<{ jpeg_b64: string; w: number; h: number }>;
   /** Opens the address in a normal tab of this browser and attaches it; an extension without it answers E_BAD_REQUEST. */
   onOpenTab?: (req: OpenTabMsg) => Promise<AttachedTabInfo>;
-  /** The node lets go of a tab it was handed by mistake; no answer. */
+  /** The node dropped a pane (close if opened by the add-on, else detach only); no answer. */
   onDetachTab?: (req: DetachTabMsg) => Promise<void>;
   /** Attaches the already-open tab whose address is asked for (no new tab); an extension without it answers E_BAD_REQUEST. */
   onAttachTab?: (req: AttachTabMsg) => Promise<AttachedTabInfo>;

@@ -167,6 +167,8 @@ export interface ChromeTabsLike {
   get(tabId: number): Promise<{ id?: number; title?: string; url?: string; status?: string }>;
   /** Opens a normal tab in the owner's browser (optional so older fakes still fit). */
   create?(props: { url: string; active?: boolean }): Promise<{ id?: number; title?: string; url?: string; status?: string }>;
+  /** Closes a tab that Kheira opened (optional so older fakes still fit). */
+  remove?(tabIds: number | number[]): Promise<void>;
   onRemoved?: { addListener(fn: (tabId: number) => void): void };
   onUpdated?: { addListener(fn: (tabId: number, changeInfo: { title?: string; url?: string }) => void): void };
 }
@@ -310,6 +312,8 @@ export class DebuggerTabDriver {
   private onLearnApiCall?: (tabId: number, call: ExtApiCall) => void;
   private onLearnRecEvent?: (tabId: number, event: ExtRecEvent) => void;
   private attached = new Map<number, AttachedTabInfo>();
+  /** Tabs Kheira opened itself via openRealTab; only these are closed on node release (owner-attached tabs are only detached). */
+  private opened = new Set<number>();
   private lastFrameAt = new Map<number, number>();
   private lastFrames = new Map<number, LastFrame>();
   private frameWaiters = new Map<number, Array<{ ok: (f: LastFrame) => void; fail: (e: unknown) => void }>>();
@@ -379,6 +383,7 @@ export class DebuggerTabDriver {
     });
 
     this.chrome.tabs.onRemoved?.addListener((tabId) => {
+      this.opened.delete(tabId);
       if (this.attached.has(tabId)) {
         void this.detachTab(tabId, "tab_closed");
       }
@@ -467,6 +472,23 @@ export class DebuggerTabDriver {
     }
   }
 
+  markOpened(tabId: number): void {
+    this.opened.add(tabId);
+  }
+
+  /**
+   * Drops a tab at the node's request (`detach_tab`): detaches the debugger and, only when Kheira opened the tab itself
+   * (`markOpened` via `openRealTab`), closes it with `chrome.tabs.remove`. Owner-attached tabs are only detached; an unknown
+   * or already-closed tab is a no-op.
+   */
+  async releaseTab(tabId: number, reason = "node_released"): Promise<void> {
+    const wasOpened = this.opened.delete(tabId);
+    await this.detachTab(tabId, reason);
+    if (wasOpened && this.chrome.tabs.remove) {
+      await Promise.resolve(this.chrome.tabs.remove(tabId)).catch(() => {});
+    }
+  }
+
   async detachTab(tabId: number, reason = "user_detached"): Promise<void> {
     if (!this.attached.has(tabId)) return;
     await this.stopNetCapture(tabId).catch(() => {});
@@ -493,6 +515,7 @@ export class DebuggerTabDriver {
     if (keep !== undefined) this.clearTimer(keep);
     this.keptLive.delete(tabId);
     this.attached.delete(tabId);
+    this.opened.delete(tabId);
     this.lastFrameAt.delete(tabId);
     this.lastFrames.delete(tabId);
     this.lastSeenAt.delete(tabId);

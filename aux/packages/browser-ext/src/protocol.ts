@@ -144,7 +144,7 @@ export interface OpenTabMsg {
   url: string;
 }
 
-/** The node let go of a tab it was handed by mistake (an app window that is not the started app's): detach it, no answer needed. */
+/** The node dropped a pane: close a tab the add-on opened itself, or detach an owner-attached tab; no answer needed. */
 export interface DetachTabMsg {
   type: "detach_tab";
   tab_id: number;

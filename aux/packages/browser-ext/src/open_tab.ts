@@ -18,11 +18,12 @@ export interface OpenRealTabOptions {
 
 /**
  * Creates a normal active tab for `rawUrl`, waits for it to load (up to the timeout; a slow page is attached anyway),
- * and attaches it exactly as the owner's own "attach" does (DebuggerTabDriver.attachTab, which reports tab_attached).
+ * attaches it exactly as the owner's own "attach" does (DebuggerTabDriver.attachTab, which reports tab_attached), and
+ * records that Kheira opened it (`markOpened`) so closing its pane later closes the tab.
  */
 export async function openRealTab(
   chrome: ChromeApiLike,
-  driver: Pick<DebuggerTabDriver, "attachTab">,
+  driver: Pick<DebuggerTabDriver, "attachTab"> & Partial<Pick<DebuggerTabDriver, "markOpened">>,
   rawUrl: string,
   opts: OpenRealTabOptions = {},
 ): Promise<AttachedTabInfo> {
@@ -44,7 +45,9 @@ export async function openRealTab(
       throw new ExtError("detached", "the tab was closed before it finished opening");
     }
   }
-  return driver.attachTab(tabId);
+  const info = await driver.attachTab(tabId);
+  driver.markOpened?.(tabId);
+  return info;
 }
 
 // ---- Attach the tab the browser was started on ----
