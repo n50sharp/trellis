@@ -10,6 +10,8 @@
 // with the fewest running tasks, ties by node id. Load scoring and explanations are E31-S04, not here.
 // A task stays `ready` until the minion's task.claim lands (consume.ts); an assign not claimed within
 // assignTimeoutMs is sent again with a fresh run_id.
+// docs/v1.3.0/mission-cards-design.md 8.3 "from_cards is filled at send time": the optional bodyFor hook gives the body of one
+// assign (a mission card with its parents' results); the queue's stored body is never rewritten.
 
 import { randomBytes } from "node:crypto";
 import { ACTIVE_STATES, type DispatchQueue, type DispatchTask, type FleetSendPort, type MinionInfo, type MinionsFn } from "./types.ts";
@@ -59,12 +61,12 @@ export function runningCounts(queue: DispatchQueue): Map<string, number> {
   return counts;
 }
 
-/** The task.assign payload for a task (design section 4), app record passed through untouched. */
-export function assignPayload(task: DispatchTask, run_id: string, request_id: string, agent?: string): Record<string, unknown> {
+/** The task.assign payload for a task (design section 4), app record passed through untouched. `body` overrides the stored one. */
+export function assignPayload(task: DispatchTask, run_id: string, request_id: string, agent?: string, body?: string): Record<string, unknown> {
   const p: Record<string, unknown> = {
     task_id: task.task_id,
     run_id,
-    body: task.body !== "" ? task.body : task.title,
+    body: body ?? (task.body !== "" ? task.body : task.title),
     skills: [...task.skills],
     caps: task.caps ? { ...task.caps } : {},
     request_id,
@@ -107,6 +109,15 @@ export interface DispatchOutcome {
   failed: Array<{ task_id: string; node_id: string; error: string }>;
 }
 
+/**
+ * The body one assign of a ready task goes out with: a string replaces the stored body for this send only, undefined keeps
+ * today's body, null holds the task in ready for a later pass (its inputs are not known yet).
+ */
+export type BodyFor = (task: DispatchTask) => string | null | undefined | Promise<string | null | undefined>;
+
+/** Why a task bodyFor held back stays ready. */
+export const BODY_WAIT_REASON = "waits for what its earlier cards found";
+
 export interface DispatcherOptions {
   queue: DispatchQueue;
   fleet: FleetSendPort;
@@ -115,6 +126,8 @@ export interface DispatcherOptions {
   newId?: () => string;
   /** Re-send an unclaimed assign after this long (default 30 s). */
   assignTimeoutMs?: number;
+  /** The body of each assign (default: the task's stored body). */
+  bodyFor?: BodyFor;
 }
 
 export const DEFAULT_ASSIGN_TIMEOUT_MS = 30_000;
@@ -126,6 +139,7 @@ export class Dispatcher {
   private readonly now: () => Date;
   private readonly newId: () => string;
   private readonly assignTimeoutMs: number;
+  private readonly bodyFor: BodyFor | undefined;
   private readonly pending = new Map<string, InFlight>();
 
   constructor(opts: DispatcherOptions) {
@@ -135,6 +149,7 @@ export class Dispatcher {
     this.now = opts.now ?? (() => new Date());
     this.newId = opts.newId ?? (() => uuidV7(this.now()));
     this.assignTimeoutMs = opts.assignTimeoutMs ?? DEFAULT_ASSIGN_TIMEOUT_MS;
+    this.bodyFor = opts.bodyFor;
   }
 
   /** The assign sent for a task that has not been claimed yet. */
@@ -175,9 +190,22 @@ export class Dispatcher {
         out.skipped.push({ task_id: task.task_id, assignee: task.assignee, ...(lacksWork ? { reason: "no minion with the work scope can do this step" } : {}) });
         continue;
       }
+      let body: string | null | undefined;
+      try {
+        body = this.bodyFor ? await this.bodyFor(task) : undefined;
+      } catch (err) {
+        out.failed.push({ task_id: task.task_id, node_id: to.node_id, error: err instanceof Error ? err.message : String(err) });
+        continue;
+      }
+      // bodyFor may have awaited: a late claim of an earlier assign could have taken the task meanwhile
+      if (this.queue.store.get(task.task_id)?.state !== "ready") continue;
+      if (body === null) {
+        out.skipped.push({ task_id: task.task_id, assignee: task.assignee, reason: BODY_WAIT_REASON });
+        continue;
+      }
       const run_id = this.newId();
       // One assign is one request: request_id correlates core acks/replies with this run.
-      const payload = assignPayload(task, run_id, run_id, to.agent);
+      const payload = assignPayload(task, run_id, run_id, to.agent, body);
       try {
         await this.fleet.send({ kind: "task.assign", to: to.node_id, payload });
       } catch (err) {

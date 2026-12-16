@@ -1,6 +1,8 @@
 // @trellis/fleet dispatch: A9 overlord dispatch (E31-S02). See send.ts, consume.ts and reclaim.ts for the
 // specification references. The node wiring registers it: queue = FleetTasks, fleet = core fleet.send,
 // minions = fleet.status nodes joined with the last hello per node, events = minion m.<id>.evt.task.*.
+// bodyFor (optional, DispatcherOptions) gives the body of each assign: the overlord fills a mission card's from_cards and
+// return notes there (docs/v1.3.0/mission-cards-design.md 8.3); without it every assign carries the stored body.
 
 export * from "./types.ts";
 export * from "./send.ts";

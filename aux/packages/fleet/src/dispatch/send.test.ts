@@ -191,3 +191,60 @@ test("a minion without the work scope is never resolved, by id or capability; sk
   assert.equal(resolveAssignee("capability:shell", ms, new Map()), null);
   assert.deepEqual(resolveAssignee("capability:browser", ms, new Map()), { node_id: "n-work", agent: "main" });
 });
+
+// mc S4a (docs/v1.3.0/mission-cards-design.md 8.3 "from_cards is filled at send time"): the optional bodyFor hook.
+test("send without bodyFor is unchanged: the stored body (or the title) goes out", async () => {
+  const q = new FakeQueue();
+  q.add({ task_id: "t1", assignee: "minion:n-a" });
+  q.add({ task_id: "t2", assignee: "minion:n-a", body: "" });
+  const send = new FakeSend();
+  const d = new Dispatcher({ queue: q, fleet: send, minions: () => minions, newId: () => "run-x" });
+  await d.dispatchReady();
+  assert.deepEqual(send.sent.map((s) => s.payload.body), ["do t1", "t2"]);
+});
+
+test("bodyFor: a string replaces the body of the assign, undefined keeps today's body, nothing is written to the queue", async () => {
+  const q = new FakeQueue();
+  q.add({ task_id: "t1", assignee: "minion:n-a" });
+  q.add({ task_id: "t2", assignee: "minion:n-a" });
+  const send = new FakeSend();
+  const asked: string[] = [];
+  const d = new Dispatcher({
+    queue: q,
+    fleet: send,
+    minions: () => minions,
+    bodyFor: async (task) => (asked.push(task.task_id), task.task_id === "t1" ? `${task.body} with c1.callsign=QFA2` : undefined),
+  });
+  const out = await d.dispatchReady();
+  assert.equal(out.sent.length, 2);
+  assert.deepEqual(asked, ["t1", "t2"]);
+  assert.deepEqual(send.sent.map((s) => s.payload.body), ["do t1 with c1.callsign=QFA2", "do t2"]);
+  assert.equal(q.tasks.get("t1")!.body, "do t1");
+  assert.deepEqual(q.recorded, []);
+});
+
+test("bodyFor: null keeps the task ready for a later pass (skipped with a reason); a throw is a failed send", async () => {
+  const q = new FakeQueue();
+  q.add({ task_id: "t1", assignee: "minion:n-a" });
+  q.add({ task_id: "t2", assignee: "minion:n-a" });
+  const send = new FakeSend();
+  let wait = true;
+  const d = new Dispatcher({
+    queue: q,
+    fleet: send,
+    minions: () => minions,
+    bodyFor: (task) => {
+      if (task.task_id === "t2") throw new Error("bad card body");
+      return wait ? null : undefined;
+    },
+  });
+  const out = await d.dispatchReady();
+  assert.equal(send.sent.length, 0);
+  assert.deepEqual(out.skipped.map((s) => s.task_id), ["t1"]);
+  assert.match(out.skipped[0]!.reason ?? "", /waits/);
+  assert.deepEqual(out.failed.map((f) => [f.task_id, f.error]), [["t2", "bad card body"]]);
+  assert.equal(d.inFlight("t1"), undefined);
+  wait = false;
+  const next = await d.dispatchReady();
+  assert.deepEqual(next.sent.map((s) => s.task_id), ["t1"]);
+});

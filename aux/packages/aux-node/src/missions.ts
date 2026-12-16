@@ -11,13 +11,18 @@
 // the chat, the goal judge and the degraded pass, all fed by one ledger.read cursor; handle.http()
 // answers /mission/api/<id>/kanban, /mission/api/kanban, /mission/api/stream, chat and confirm/override.
 // [mission] apps (aux.toml) lists the origins a mission task may open on this node by default; empty by default.
+// Mission cards (docs/v1.3.0/mission-cards-design.md 2.5 point 2 and 8.3, MC7 S4a): on the overlord a card task's task_result in
+// review goes through the card lane (mission/src/card/accept.ts): accepted then done, returned and re-issued once with the
+// failed gates as notes, the owner's question in that mission's chat (Retry / Accept / Stop), or blocked gate_unmet (Supervisor).
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-import type { CoreClient } from "@trellis/aux-sdk";
+import type { CoreClient, LedgerAppendEventInput } from "@trellis/aux-sdk";
+import { CardLane, cardAnswerWord, type CardBook } from "../../mission/src/card/accept.ts";
 import { onTask, type TaskContext, type TaskHook } from "../../fleet/src/minion/index.ts";
 import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import {
@@ -61,7 +66,7 @@ import { wireVoiceOverlord } from "./wire_voice.ts";
 import { nodeLearnSkillCard, nodeStepPort } from "./wire_learn.ts";
 import { createMissionHandler } from "../../mission/src/web/routes.ts";
 import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
-import { ledgerFirstSender, socketFleetCore, workNoteSender, type FleetCorePort } from "./fleet.ts";
+import { ledgerFirstSender, overlordCardBook, socketFleetCore, workNoteSender, type FleetCorePort } from "./fleet.ts";
 import { handlePlannerHttp } from "../../mission/src/learn/plan_journal_http.ts";
 import { nodeMemoryHttp } from "../../mission/src/memory/memory_http.ts";
 import { createOverlordGaps, createOverlordPlan, type OverlordBase } from "./overlord_plan.ts";
@@ -150,6 +155,8 @@ export interface MissionsContext {
   assistControl?: import("../../mission/src/assist/assist.ts").AssistControl;
   /** Overlord ledger poll and degraded tick (default 1 s). */
   pollMs?: number;
+  /** Overlord: the card book the dispatch loop (fleet.ts) reads at send time (default: overlordCardBook). */
+  cardBook?: CardBook;
 }
 
 /**
@@ -734,6 +741,38 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   const web = createOverlordWeb(b, { plan, judge: judging, chat: talk, projection, local });
   const clean = bindOverlordCleanup(b, { plan, projection, clearedFile });
   web.cleanup = clean.cleanup.service;
+  // A card's review (mission cards, MC7 S4a): decided once per task and run from this node's own ledger, also on the catch-up
+  // read after a restart; the book holds cards back from the dispatcher until that first read has filled it.
+  const cardBook = ctx.cardBook ?? overlordCardBook;
+  cardBook.expect();
+  /** One plain line from the mission in its own chat with a fixed id (the card question's id makes a replay know it was asked). */
+  const sayCardLine = async (mission_id: string, text: string, msg_id: string): Promise<void> => {
+    const payload = { mission_id, msg_id, from: "mission", text, at: new Date().toISOString() };
+    const [r] = await append([{ kind: "mission_msg" as LedgerAppendEventInput["kind"], payload, sensitivity: "internal" }]);
+    await chat.apply({ seq: r?.seq ?? 0, event_id: r?.event_id ?? msg_id, kind: "mission_msg", payload });
+  };
+  const cardLane = new CardLane({
+    store: taskStore,
+    record: (kind, payload) => tasks.record(kind, payload),
+    book: cardBook,
+    ask: (q) => sayCardLine(q.mission_id, q.text, q.msg_id),
+    onError,
+  });
+  // The owner's Retry / Accept / Stop in the chat of a mission whose card waits on that question (its task is in review, no run
+  // is open, so the steer way of a step's question does not reach it).
+  const basePost = chat.post.bind(chat);
+  chat.post = async (mission_id, body, by) => {
+    const msg = await basePost(mission_id, body, by);
+    const word = body?.to ? null : cardAnswerWord(body?.text);
+    if (!word || !cardLane.waiting(mission_id)) return msg;
+    try {
+      const said = word === "stop" ? (await judging.stopIfOpen(mission_id, by))?.said : await cardLane.answer(mission_id, word, by);
+      if (said) await sayCardLine(mission_id, said, `card-answer:${randomUUID().slice(0, 12)}`);
+    } catch (err) {
+      onError(err);
+    }
+    return msg;
+  };
   // Operations pages (spec 010): machines and approvals, routed before the mission handlers.
   const ops = createOps({ fleetStatus: () => port.call("fleet.status", {}), kanban: projection, chat });
 
@@ -747,7 +786,10 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     }
     projection.apply(ev);
     await judging.apply(ev);
-    if (ev.imported !== 1) gaps.apply(ev);
+    if (ev.imported !== 1) {
+      gaps.apply(ev);
+      cardLane.apply(ev); // a card's review: the report rides this node's own task_result (fleet.ts cardReportQueue)
+    }
     await chat.apply(ev);
     judging.settle(ev, res);
   };
@@ -772,6 +814,8 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       if (!primed) (chat.trim(), projection.trim()); // M10: the replay never holds every ended mission at once
       if (batch.length < READ_BATCH) break;
     }
+    cardBook.primed(); // the accepted results and return notes of the whole ledger are in the book now
+    await cardLane.settle();
     await gaps.raise();
     await judging.postEndReports(cursor);
     if (port.ledgerReadImported) {
@@ -896,6 +940,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       await unwireNotify();
       await unwireVoice();
       kanban.close();
+      cardBook.primed(); // never hold the dispatcher's cards for a lane that is gone
       missionStore.db.close();
       taskStore.db.close();
     },

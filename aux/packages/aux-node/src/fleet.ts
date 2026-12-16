@@ -8,6 +8,9 @@
 // node, and (config [mission] enabled, default true on the overlord) the mission store, planner and fan-out
 // (mission.db). On a minion: the A8 task runner fed by task.assign/task.cancel, and the log.tail handler.
 // Every service talks to the core through one FleetCorePort, so tests drive it with a fake core.
+// Mission cards (docs/v1.3.0/mission-cards-design.md 8.3, MC7 S4a): a card's task.result report rides the overlord's own
+// task_result (cardReportQueue) on both paths, a minion's and the main machine's own runner; the dispatcher's bodyFor fills
+// card.information.from_cards from the parents' accepted results right before task.assign (CardBook, fed by missions.ts).
 
 import fs from "node:fs";
 import net from "node:net";
@@ -17,7 +20,8 @@ import { randomUUID } from "node:crypto";
 import type { CoreClient, LedgerAppendEventInput, LedgerAppendReceipt } from "@trellis/aux-sdk";
 import { LogRing } from "../../aux-sdk/src/log.ts";
 import { FleetTasks, TaskStore, fleetTaskHandlers } from "../../fleet/src/queue/index.ts";
-import { DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type DispatchQueue, type MinionInfo } from "../../fleet/src/dispatch/index.ts";
+import { BODY_WAIT_REASON, DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type DispatchQueue, type MinionInfo } from "../../fleet/src/dispatch/index.ts";
+import { CardBook, cardReportQueue } from "../../mission/src/card/accept.ts";
 import { createFindingsFeed, createTaskContext, machineWork } from "../../mission/src/chat/task_context.ts";
 import { setSelfTaskContext } from "./agent_chat_route.ts";
 import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
@@ -80,6 +84,8 @@ export interface FleetContext {
   tickMs?: number;
   /** Clock for lease checks (tests use a fake one). */
   now?: () => Date;
+  /** Overlord: the accepted card results and return notes the dispatcher puts into a card at send time (default: overlordCardBook). */
+  cardBook?: CardBook;
 }
 
 export interface FleetConfig {
@@ -108,6 +114,9 @@ export interface FleetHandle {
 }
 
 export const DEFAULT_TICK_MS = 5_000;
+
+/** The overlord's card book: missions.ts (the review lane) fills it from the ledger, the dispatch loop here reads it at send time. */
+export const overlordCardBook = new CardBook();
 
 function fleetConfigFromAux(aux: AuxToml, role: string): FleetConfig {
   return {
@@ -242,7 +251,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
     async send(kind: string, payload: Record<string, unknown>): Promise<unknown> {
       machineWork.event(kind, payload); // R86: what the main machine's own runner said, for the chat note
       const from = await selfId();
-      const r = await consumeTaskEvent({ kind, from, payload }, { queue: tasks as never, dispatcher: dispatch.dispatcher, leases: dispatch.leases });
+      const r = await consumeTaskEvent({ kind, from, payload }, { queue: cardReportQueue(tasks as never, payload), dispatcher: dispatch.dispatcher, leases: dispatch.leases });
       if (r.applied) void tick();
       else if (r.cancelled) emitLog({ level: "debug", msg: "late report of a cancelled run", kind, from, ...(r.task_id ? { task_id: r.task_id } : {}), reason: r.reason });
       else onError(new Error(`${kind} from the main machine not applied: ${r.reason ?? "unknown"}`));
@@ -290,6 +299,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
     ...(ctx.now ? { now: ctx.now } : {}),
     queue: tasks as never,
     fleet: { send: selfSend },
+    bodyFor: (ctx.cardBook ?? overlordCardBook).bodyFor(taskStore),
     minions: async () => {
       const dir = minionDirectory(await fleetStatus(), hellos);
       const id = selfRunner ? await selfId() : "";
@@ -308,7 +318,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
         // No silent drops (design error rule 1): a refused fleet.send stays visible in the aux log.
         for (const f of out.dispatch.failed) onError(new Error(`task.assign ${f.task_id} to ${f.node_id} failed: ${f.error}`));
         for (const s of out.dispatch.skipped) {
-          if (skipNoted.has(s.task_id)) continue;
+          if (s.reason === BODY_WAIT_REASON || skipNoted.has(s.task_id)) continue; // a card waits a moment for the ledger read after a start
           skipNoted.add(s.task_id);
           onError(new Error(`task ${s.task_id} waits: no online minion fits ${s.assignee}`));
         }
@@ -328,7 +338,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
     }
     void consumeTaskEvent(
       { kind: d.envelope.kind, from, payload: d.envelope.payload },
-      { queue: tasks as never, dispatcher: dispatch.dispatcher, leases: dispatch.leases },
+      { queue: cardReportQueue(tasks as never, d.envelope.payload), dispatcher: dispatch.dispatcher, leases: dispatch.leases },
     ).then((r) => {
       if (r.applied) return tick();
       if (r.cancelled) {
