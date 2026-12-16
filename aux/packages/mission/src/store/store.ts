@@ -7,12 +7,18 @@
 //
 // The store only holds rows. projection.ts applies ledger events to it; api.ts appends the event first, then applies.
 // It may share the fleet.db handle of the work queue store (TaskStore): its own tables and cursor name never clash.
+// v1.3.0 mission cards (docs/v1.3.0/mission-cards-design.md 8.3 "Storage, no schema change"; item MC3): a mission's plan_style
+// (steps | cards) is a column of the derived missions table; a card plan row keeps its card and after in spec_json.
 
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { MissionCard } from "../card/types.ts";
 import type { MissionRole } from "./ui_fields.ts";
 import { MISSION_STATES, type MissionState } from "./states.ts";
 
 export const MISSION_PROJECTION = "fleet.missions";
+
+/** How a mission is planned: a step script (the default) or mission cards. */
+export type PlanStyle = "steps" | "cards";
 
 /** App record (spec 009 decision 2): a plain http(s) origin means source web. */
 export type AppRecord =
@@ -74,6 +80,8 @@ export interface Mission {
   state_reason?: string;
   /** Why the last planning attempt failed (plain words); cleared when the setup is edited or a plan is saved. */
   plan_error?: string;
+  /** "cards": the planner writes mission cards. Absent: a steps mission (the default), read back exactly as before. */
+  plan_style?: "cards";
   archived?: boolean;
   archived_at?: string | null;
   archived_by?: string | null;
@@ -99,6 +107,10 @@ export interface MissionTask {
   every_s?: number;
   for_min?: number;
   way_hint?: StepWayHint;
+  /** A cards plan only: the mission card this row is (step_no = card_no, instruction = its title). */
+  card?: MissionCard;
+  /** A cards plan only: the earlier card numbers this card waits for. */
+  after?: number[];
 }
 
 const BASE_SQL = `
@@ -148,6 +160,7 @@ CREATE TABLE IF NOT EXISTS missions (
   report_ref TEXT,
   state_reason TEXT,
   plan_error TEXT,
+  plan_style TEXT,
   archived INTEGER NOT NULL DEFAULT 0,
   archived_at TEXT,
   archived_by TEXT,
@@ -220,6 +233,7 @@ function toMission(r: Row): Mission {
     report_ref: strOrNull(r.report_ref),
     ...(typeof r.state_reason === "string" && r.state_reason !== "" ? { state_reason: r.state_reason } : {}),
     ...(typeof r.plan_error === "string" && r.plan_error !== "" ? { plan_error: r.plan_error } : {}),
+    ...(r.plan_style === "cards" ? { plan_style: "cards" as const } : {}),
     ...(Number(r.archived) === 1 ? { archived: true } : {}),
     ...(typeof r.archived_at === "string" && r.archived_at !== "" ? { archived_at: r.archived_at } : {}),
     ...(typeof r.archived_by === "string" && r.archived_by !== "" ? { archived_by: r.archived_by } : {}),
@@ -245,6 +259,8 @@ function toMissionTask(r: Row): MissionTask {
     ...(typeof spec?.every_s === "number" ? { every_s: spec.every_s } : {}),
     ...(typeof spec?.for_min === "number" ? { for_min: spec.for_min } : {}),
     ...(spec?.way_hint !== undefined ? { way_hint: spec.way_hint as StepWayHint } : {}),
+    ...(spec?.card !== undefined ? { card: spec.card as MissionCard } : {}),
+    ...(Array.isArray(spec?.after) ? { after: spec.after as number[] } : {}),
   };
 }
 
@@ -275,6 +291,7 @@ export interface MissionEdit {
   machines?: string[];
   /** "" clears the note. */
   plan_error?: string;
+  plan_style?: PlanStyle;
   toDraft?: boolean;
 }
 
@@ -293,6 +310,7 @@ export interface NewMissionRow {
   sub_objectives?: string[];
   roles?: MissionRole[];
   machines?: string[];
+  plan_style?: PlanStyle;
   created_by?: string;
   at: string;
 }
@@ -323,6 +341,7 @@ export class MissionStore {
       ["name", "TEXT"],
       ["state_reason", "TEXT"],
       ["plan_error", "TEXT"],
+      ["plan_style", "TEXT"],
       ["sub_objectives", "TEXT NOT NULL DEFAULT '[]'"],
       ["roles", "TEXT NOT NULL DEFAULT '[]'"],
       ["machines", "TEXT NOT NULL DEFAULT '[]'"],
@@ -434,7 +453,7 @@ export class MissionStore {
   insertMission(m: NewMissionRow): void {
     this.stmt(
       `INSERT INTO missions(mission_id, text, name, objective, success_criteria, scope, area_asset, apps, time_window, constraints,
-         interests, sub_objectives, roles, machines, state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
+         interests, sub_objectives, roles, machines, plan_style, state, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
     ).run(
       m.mission_id,
       m.text,
@@ -450,6 +469,7 @@ export class MissionStore {
       JSON.stringify(m.sub_objectives ?? []),
       JSON.stringify(m.roles ?? []),
       JSON.stringify(m.machines ?? []),
+      m.plan_style === "cards" ? "cards" : null,
       m.created_by ?? null,
       m.at,
       m.at,
@@ -480,6 +500,8 @@ export class MissionStore {
     }
     if (f.time_window !== undefined) put("time_window", f.time_window ? JSON.stringify(f.time_window) : null);
     if (f.plan_error !== undefined) put("plan_error", f.plan_error === "" ? null : f.plan_error);
+    // steps is the default: stored as NULL, so a steps mission's row is the same as before plan_style existed
+    if (f.plan_style !== undefined) put("plan_style", f.plan_style === "cards" ? "cards" : null);
     if (f.toDraft) put("state", "draft");
     put("updated_at", at);
     this.db.prepare(`UPDATE missions SET ${sets.join(", ")} WHERE mission_id = ?`).run(...vals, missionId);
@@ -519,6 +541,8 @@ export class MissionStore {
       if (s.every_s !== undefined) spec.every_s = s.every_s;
       if (s.for_min !== undefined) spec.for_min = s.for_min;
       if (s.way_hint !== undefined) spec.way_hint = s.way_hint;
+      if (s.card !== undefined) spec.card = s.card;
+      if (s.after !== undefined) spec.after = s.after;
       ins.run(
         missionId,
         s.step_no,

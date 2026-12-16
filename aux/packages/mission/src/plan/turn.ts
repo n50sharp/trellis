@@ -8,8 +8,14 @@
 // The per-task caps apply to the turn: a cap hit (E_CAP_REACHED / budget stop) is a failure too, never a silent retry.
 // A mission with no apps whose text holds an http(s) address gets that address as its app before planning.
 // A valid plan is recorded as `mission_planned` (revision + 1) and the mission moves draft -> planned.
+// v1.3.0 mission cards (docs/v1.3.0/mission-cards-design.md 2.1, 2.2, 8.3; item MC3): a mission whose plan_style is "cards" gets
+// the cards prompt (cards_prompt.ts) and its answer is read by parseCardsReply, with the same ONE repair turn; steps is unchanged.
 
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
+import type { MissionCard } from "../card/types.ts";
+import type { Mode } from "../trust/modes.ts";
+import type { PlanStyle } from "../store/store.ts";
+import { CARDS_SHAPE, cardsPromptLines, parseCardsReply, type CardsContext } from "./cards_prompt.ts";
 import { jsonObjects } from "../assist/partial_json.ts";
 import { asCleanupStep, isCleanupStep } from "./cleanup.ts";
 import { applyOwnerChanges, ownerChangeLines } from "./owner_change.ts";
@@ -45,6 +51,10 @@ export interface PlanStep {
   for_min?: number;
   /** A working skill (with its inputs) if one fits, else "direct" or "agent". */
   way_hint?: WayHint;
+  /** A cards plan only: the mission card this row is (step_no = card_no, instruction = its title). */
+  card?: MissionCard;
+  /** A cards plan only: the earlier card numbers this card waits for. */
+  after?: number[];
 }
 
 export interface TurnRequest {
@@ -329,12 +339,10 @@ function alsoCalled(n: MinionInfo): string {
   return other.length ? ` also called ${other.join(", ")}` : "";
 }
 
-export function planningPrompt(ctx: PlanContext): string {
+/** The mission, its apps, the online machines and the apps' abilities: the same block in the steps and the cards prompt. */
+function missionBlockLines(ctx: PlanContext): string[] {
   const m = ctx.mission;
-  const lines = [
-    "You are the overlord planner. Plan this mission into steps, each one task for one minion.",
-    "Everything you need is in this message. Do not call any tool.",
-    "",
+  return [
     // The owner's changes come first: above the objective, the skills, the lessons and any earlier plan
     // the owner's Agent Chat words for this mission are said in the same top block
     ...ownerChangeLines(ctx.owner_changes, ctx.owner_notes),
@@ -360,6 +368,15 @@ export function planningPrompt(ctx: PlanContext): string {
       : ["  (none online; assign by capability:<c>)"]),
     ...pinLines(ctx),
     ...abilityLines(ctx),
+  ];
+}
+
+export function planningPrompt(ctx: PlanContext): string {
+  const lines = [
+    "You are the overlord planner. Plan this mission into steps, each one task for one minion.",
+    "Everything you need is in this message. Do not call any tool.",
+    "",
+    ...missionBlockLines(ctx),
     ...planStyleLines(),
     ...ownerStyleLines(),
     ...commandLines(ctx),
@@ -391,6 +408,34 @@ export function planningPrompt(ctx: PlanContext): string {
   return lines.join("\n");
 }
 
+/** The planning prompt of a cards mission: the same mission block, then the card rules and shape (cards_prompt.ts). */
+export function cardsPlanningPrompt(ctx: PlanContext): string {
+  return [
+    "You are the overlord planner. Plan this mission into mission cards, each one task for one machine.",
+    "Everything you need is in this message. Do not call any tool.",
+    "",
+    ...missionBlockLines(ctx),
+    ...lessonLines(ctx),
+    ...cardsPromptLines(ctx),
+    `A gap's "need" is read by the owner. ${PLAIN_REPLY}`,
+  ].join("\n");
+}
+
+/** The one repair turn of a cards plan: the plain error, the cards shape again, the previous answer. */
+function cardsRepairPrompt(error: string, previous: string, ctx: PlanContext): string {
+  return [
+    `Your plan was refused: ${error}`,
+    "Answer again with the corrected cards as ONE JSON object only: no prose before or after it, no code fence, no tool calls. Same format:",
+    CARDS_SHAPE,
+    "Fix only what was refused. Keep every card on the machine it had, with its apps, gates and after.",
+    ...pinLines(ctx),
+    ...ownerChangeLines(ctx.owner_changes, ctx.owner_notes),
+    "",
+    "Your previous answer was:",
+    previous.slice(0, 4000),
+  ].join("\n");
+}
+
 export function repairPrompt(error: string, previous: string, ctx?: PlanContext): string {
   return [
     `Your plan was refused: ${error}`,
@@ -410,15 +455,15 @@ export function repairPrompt(error: string, previous: string, ctx?: PlanContext)
   ].join("\n");
 }
 
-/** A fenced ```json block, leading or trailing prose and stray braces in the prose are all tolerated. */
-function extractJson(text: string): unknown {
+/** The plan object (the first one holding `key`, else the first object). A fenced ```json block, leading or trailing prose and stray braces in the prose are all tolerated. */
+export function planJson(text: string, key: "steps" | "cards" = "steps"): unknown {
   const bodies = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]!);
   bodies.push(text);
   let first: unknown;
   let found = false;
   for (const body of bodies) {
     for (const v of jsonObjects(body)) {
-      if (v && typeof v === "object" && "steps" in (v as object)) return v;
+      if (v && typeof v === "object" && key in (v as object)) return v;
       if (!found) {
         first = v;
         found = true;
@@ -578,7 +623,7 @@ export function planQuality(_steps: PlanStep[], _ctx: PlanContext): string | und
 export function parsePlanReply(text: string, ctx: PlanContext): { ok: true; steps: PlanStep[] } | { ok: false; error: string } {
   let v: unknown;
   try {
-    v = extractJson(text);
+    v = planJson(text);
   } catch (e) {
     return { ok: false, error: `invalid JSON: ${(e as Error).message}` };
   }
@@ -648,7 +693,7 @@ function dropOrphanCommands(steps: PlanStep[], ctx: PlanContext): void {
 export function keepFirstSkills(steps: PlanStep[], firstText: string, ctx: PlanContext): PlanStep[] {
   let raw: unknown[];
   try {
-    const v = (extractJson(firstText) as { steps?: unknown })?.steps;
+    const v = (planJson(firstText) as { steps?: unknown })?.steps;
     raw = Array.isArray(v) ? v : [];
   } catch {
     return steps;
@@ -896,7 +941,7 @@ export function applyNamedMachine(
 /** The planner's optional `gaps: [{step, need}]`. */
 export function planGaps(text: string): Array<{ step?: number; need: string }> {
   try {
-    const g = (extractJson(text) as { gaps?: unknown })?.gaps;
+    const g = (planJson(text) as { gaps?: unknown })?.gaps;
     if (!Array.isArray(g)) return [];
     return g.flatMap((x: { step?: unknown; need?: unknown }) =>
       typeof x?.need === "string" && x.need.trim() !== "" ? [{ ...(Number.isInteger(x.step) ? { step: x.step as number } : {}), need: x.need }] : [],
@@ -948,6 +993,21 @@ function stepProblem(detail: string): string {
   return "was not usable";
 }
 
+/** A refused cards plan in the owner's words (no field names), or null when the reason is not about cards. */
+function cardPlanFailure(reason: string): string | null {
+  if (/cards must be a list of 1 to \d+ cards/.test(reason)) return "I could not plan this mission: the plan had no cards, or too many (at most 3).";
+  const c = /(?:^|: )card (\d+): (.+)$/.exec(reason);
+  if (!c) return null;
+  const n = c[1]!;
+  const detail = c[2]!;
+  const nd = new RegExp(`^${NO_DESKTOP}([^|]+?)\\s*(?:\\||$)`).exec(detail);
+  if (nd) return `I could not plan this mission: card ${n}: ${nd[1]}`;
+  if (/^Watches are not supported/.test(detail)) return `I could not plan this mission: card ${n} asks to watch something, and cards cannot watch yet.`;
+  if (/is not an online minion/.test(detail)) return `I could not plan this mission: card ${n} needs a machine that is not online.`;
+  if (/is not one of the mission's apps/.test(detail)) return `I could not plan this mission: card ${n} uses an app that is not in the mission's apps.`;
+  return `I could not plan this mission: card ${n} was not usable.`;
+}
+
 /** The plan failure for the owner: the outcome first in one short plain line, no ids or codes (the same rule as PLAIN_REPLY in chat/plain_reply.ts, which the planning prompt hands the planner for its owner-facing text). */
 export function plainPlanFailure(reason: string): string {
   const app = /step (\d+): app_origin (\S+) is not one of the mission's apps/.exec(reason);
@@ -960,6 +1020,9 @@ export function plainPlanFailure(reason: string): string {
   if (reason.startsWith("planner_unavailable")) {
     return "I could not plan this mission: the planner is not ready, so restart Kheira.";
   }
+  // A cards plan (cards_prompt.ts): its reasons start "card <n>:" and never read as a step's
+  const card = cardPlanFailure(reason);
+  if (card) return card;
   const nd = new RegExp(`step (\\d+): ${NO_DESKTOP}([^|]+?)\\s*(?:\\||$)`).exec(reason);
   if (nd) return `I could not plan this mission: step ${nd[1]}: ${nd[2]}`;
   const off = /^pinned_offline: (.+)$/.exec(reason);
@@ -1068,6 +1131,11 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
       /* a journal that cannot be written must not stop planning */
     }
   }
+  // The per-mission switch (design 8.3): plan_style "cards" plans mission cards; anything else is today's steps plan
+  const rec = deps.missions.get({ mission_id }).mission as { plan_style?: PlanStyle; name?: string; mode?: Mode | null };
+  if (rec.plan_style === "cards") {
+    return planCards(deps, mission_id, { ...ctx, ...(rec.mode ? { mode: rec.mode } : {}), ...(rec.name ? { mission_name: rec.name } : {}) });
+  }
   let prompt = planningPrompt(ctx);
   let error = "";
   // A valid first plan with something to fix (not detail: a skill that fits left unused, an empty input, a part of the objective left out, a planner lesson) gets the one repair turn; it is still used when that repair answer is unusable
@@ -1126,6 +1194,51 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
     error = parsed.error;
     if (attempt === 1) refused = text;
     prompt = repairPrompt(error, text, ctx);
+  }
+  return fail(deps, mission_id, `plan_invalid: ${error}`);
+}
+
+/**
+ * The cards plan (plan_style "cards"): the cards prompt, parseCardsReply, and the same ONE repair turn carrying the plain error.
+ * The owner's picked or named machine still wins (applyNamedMachine). A valid plan is recorded as mission_planned like a steps plan:
+ * one row per card, the card and its `after` in the row (store.ts keeps them in spec_json).
+ */
+async function planCards(deps: PlanTurnDeps, mission_id: string, ctx: CardsContext): Promise<PlanOutcome> {
+  let prompt = cardsPlanningPrompt(ctx);
+  let error = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let r: { reply?: TurnReply; error?: unknown };
+    try {
+      r = await turn(deps, { mission_id, prompt, attempt, profile: PLANNER_PROFILE });
+    } catch (e) {
+      return fail(deps, mission_id, `planner_unavailable: ${(e as Error)?.message ?? String(e)}`);
+    }
+    const cap = capHit(r);
+    if (cap) return fail(deps, mission_id, `cap_reached: ${cap}`);
+    const text = r.reply?.text ?? "";
+    const parsed = parseCardsReply(text, ctx);
+    if (parsed.ok) {
+      const adjusted = applyNamedMachine(parsed.steps, ctx);
+      const revision = ctx.mission.plan_revision + 1;
+      await deps.missions.record("mission_planned", {
+        mission_id,
+        revision,
+        steps: adjusted.steps,
+        planned_by: deps.planned_by ?? "overlord",
+        by: "overlord",
+      });
+      await deps.missions.transition({ mission_id, to: "planned", reason: "plan ready", by: "overlord" });
+      for (const g of [...planGaps(text), ...adjusted.gaps]) {
+        try {
+          await deps.onPlanGap?.(mission_id, g);
+        } catch {
+          /* the plan itself still saves */
+        }
+      }
+      return { state: "planned", revision, steps: adjusted.steps };
+    }
+    error = parsed.error;
+    prompt = cardsRepairPrompt(error, text, ctx);
   }
   return fail(deps, mission_id, `plan_invalid: ${error}`);
 }

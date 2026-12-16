@@ -46,6 +46,8 @@ export interface MissionFields {
   machines?: string[];
   /** Mission setup systems; mapped to apps and appended to `apps`. */
   systems?: string[];
+  /** How the planner plans it: "steps" (the default) or "cards" (v1.3.0 mission cards, design 8.3). */
+  plan_style?: "steps" | "cards";
 }
 
 export interface CreateParams {
@@ -108,7 +110,7 @@ function cleanMachines(payload: Record<string, unknown>): void {
   payload.machines = [...new Set((m as string[]).map((x) => x.trim()).filter(Boolean))];
 }
 
-const FIELD_KEYS = ["objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles", "machines"] as const;
+const FIELD_KEYS = ["objective", "success_criteria", "scope", "area_asset", "apps", "time_window", "constraints", "interests", "sub_objectives", "roles", "machines", "plan_style"] as const;
 
 function codeFor(reason: string): ErrorCode {
   if (/not found/.test(reason)) return "E_NOT_FOUND";

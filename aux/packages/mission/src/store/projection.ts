@@ -3,12 +3,15 @@
 // - specs/009-missions/spec.md design decision 1 (the mission state machine lives in overlord aux, driven by ledger
 //   events, rebuilt by replay), decision 2 (an app is a record; a task's app is an origin or a record it carries)
 // - schema/v1/events.json mission_created, mission_planned, mission_state_change
+// - docs/v1.3.0/mission-cards-design.md 8.3 (item MC3): plan_style on mission_created / mission_updated; a mission_planned step
+//   may carry card and after (the step items do not forbid extra fields)
 //
 // Every row here is derived: apply() is the only writer, rebuild() drops the tables and replays in seq order.
 
 import { canTransition, isMissionState, isStoppedReason } from "./states.ts";
 import type { MissionRole } from "./ui_fields.ts";
-import type { AppRecord, MissionEdit, MissionStore, ModeSop, MissionTask, StepWayHint, TimeWindow } from "./store.ts";
+import type { MissionCard } from "../card/types.ts";
+import type { AppRecord, MissionEdit, MissionStore, ModeSop, MissionTask, PlanStyle, StepWayHint, TimeWindow } from "./store.ts";
 
 export { canTransition } from "./states.ts";
 
@@ -90,6 +93,21 @@ function apps(p: P): AppRecord[] | undefined {
   return v as AppRecord[];
 }
 
+function planStyle(p: P): PlanStyle | undefined {
+  const v = p.plan_style;
+  if (v === undefined) return undefined;
+  if (v !== "steps" && v !== "cards") throw new Reject("plan_style must be steps or cards");
+  return v;
+}
+
+/** A card plan row's `after`: whole card numbers (validateCard checked them against the card's place when it was planned). */
+function after(st: P): number[] | undefined {
+  const v = st.after;
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || !v.every((x) => Number.isInteger(x) && (x as number) >= 1)) throw new Reject("step after must be a list of card numbers");
+  return v as number[];
+}
+
 function timeWindow(p: P): TimeWindow | undefined {
   const v = p.time_window;
   if (v === undefined || v === null) return undefined;
@@ -111,6 +129,8 @@ function stepRow(s: unknown): Omit<MissionTask, "mission_id"> {
     const why = appProblem(app);
     if (why) throw new Reject(why);
   }
+  if (st.card !== undefined && (st.card === null || typeof st.card !== "object" || Array.isArray(st.card))) throw new Reject("step card must be an object");
+  const waits = after(st);
   let app_id = str(st, "app_id") ?? null;
   let app_origin = str(st, "app_origin") ?? null;
   if (typeof app === "string") app_origin ??= app;
@@ -132,6 +152,8 @@ function stepRow(s: unknown): Omit<MissionTask, "mission_id"> {
     ...(typeof st.every_s === "number" && Number.isFinite(st.every_s) ? { every_s: st.every_s } : {}),
     ...(typeof st.for_min === "number" && Number.isFinite(st.for_min) ? { for_min: st.for_min } : {}),
     ...(st.way_hint !== undefined ? { way_hint: st.way_hint as StepWayHint } : {}),
+    ...(st.card !== undefined ? { card: st.card as MissionCard } : {}),
+    ...(waits !== undefined ? { after: waits } : {}),
   };
 }
 
@@ -238,6 +260,8 @@ export class MissionProjection {
     if (a) row.apps = a;
     const tw = timeWindow(p);
     if (tw) row.time_window = tw;
+    const style = planStyle(p);
+    if (style) row.plan_style = style;
     const by = str(p, "by");
     if (by) row.created_by = by;
     this.store.insertMission(row);
@@ -310,6 +334,8 @@ export class MissionProjection {
     }
     const a = apps(p);
     if (a) f.apps = a;
+    const style = planStyle(p);
+    if (style) f.plan_style = style;
     if (p.time_window === null) f.time_window = null;
     else {
       const tw = timeWindow(p);
