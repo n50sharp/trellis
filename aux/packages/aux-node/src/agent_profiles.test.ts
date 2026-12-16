@@ -110,7 +110,7 @@ test("D12: the assist profile has only the chat's tools (pane, memory, history, 
   const cfg = dirWith({ overlord: 'persona = "p"\nrole = "overlord"\nmodel = "m1"\ntoolsets = ["memory"]\n' });
   ensureOverlordAgentProfiles(cfg);
   const p = loadAgentProfile(cfg, "overlord-assist")!;
-  assert.deepEqual([...p.toolsets].sort(), ["history", "memory", "notes", "pane", "skills", "vision"]);
+  assert.deepEqual([...p.toolsets].sort(), ["fleet", "history", "memory", "notes", "pane", "skills", "vision"]);
   assert.match(read(cfg, "overlord-assist"), /toolsets_locked = true/);
 });
 
@@ -284,7 +284,7 @@ test("R200 F6: an installed assist profile is upgraded: rules added once, owner'
     assert.match(text, /^model = "owner\/picked-model"   # the owner's choice$/m, "model line kept as the owner wrote it");
     assert.match(text, /\[caps\][\s\S]*turns = 7/);
     const p = loadAgentProfile(cfg, "overlord-assist")!;
-    assert.deepEqual(p.toolsets, ["memory", "history", "pane", "skills", "notes", "vision", "mcp"]);
+    assert.deepEqual([...p.toolsets].sort(), ["fleet", "history", "mcp", "memory", "notes", "pane", "skills", "vision"]);
     assert.equal(assistRulesInProfile(cfg), true);
     assert.deepEqual(ensureOverlordAgentProfiles(cfg).changed, [], "second start changes nothing");
   } finally {
@@ -306,4 +306,36 @@ test("R200 F6: the owner's own persona is kept with the rules after it; an older
   assert.equal(upgradeAssistPersona(multi), multi);
   // no persona line: the Kheira persona with the rules is added before any table
   assert.match(upgradeAssistPersona(`role = "assistant"\n[caps]\nturns = 3\n`), /^persona = "You are the Kheira assistant[^\n]*\nrole = "assistant"\n\[caps\]/);
+});
+
+// card t_b72683f0 (design 5.4, CC4): the hand-off tool `take_work` is in the toolset `fleet`, which only the Overlord's chat agent has
+const toolsetsOf = (cfg: string, n: string): string[] => JSON.parse(/^toolsets = (\[.*\])$/m.exec(read(cfg, n))![1]!) as string[];
+
+test("CC4: a fresh start gives overlord-assist the fleet toolset; worker, overlord and the planner do not get it", () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "cc4-fresh-"));
+  try {
+    fs.mkdirSync(path.join(cfg, "agents"));
+    fs.writeFileSync(path.join(cfg, "agents", "overlord.toml"), 'model = "m1"\ntoolsets = ["memory", "pane"]\n');
+    ensureOverlordAgentProfiles(cfg);
+    assert.ok(toolsetsOf(cfg, "overlord-assist").includes("fleet"));
+    for (const n of ["worker", "overlord", "overlord-plan"]) assert.equal(toolsetsOf(cfg, n).includes("fleet"), false, n);
+    assert.equal((DEFAULT_AGENT_TOOLSETS as readonly string[]).includes("fleet"), false, "a minion's default agent never has it");
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+});
+
+test("CC4: an installed overlord-assist.toml without fleet gets it on the next start, once", () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "cc4-old-"));
+  try {
+    fs.mkdirSync(path.join(cfg, "agents"));
+    fs.writeFileSync(path.join(cfg, "agents", "overlord-assist.toml"), 'persona = "a"\nrole = "assistant"\ntoolsets = ["memory", "history", "pane", "skills", "notes", "vision"]\ntoolsets_locked = true\n');
+    assert.ok(ensureOverlordAgentProfiles(cfg).changed.includes("overlord-assist"));
+    assert.deepEqual(toolsetsOf(cfg, "overlord-assist"), ["memory", "history", "pane", "skills", "notes", "vision", "fleet"]);
+    const once = read(cfg, "overlord-assist");
+    ensureOverlordAgentProfiles(cfg);
+    assert.equal(read(cfg, "overlord-assist"), once);
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
 });

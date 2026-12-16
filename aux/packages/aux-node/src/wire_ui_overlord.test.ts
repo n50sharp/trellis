@@ -11,11 +11,15 @@ import { assistControlFromTurns } from "../../mission/src/assist/control.ts";
 import { extUpdateMessage } from "../../mission/src/browserext/service.ts";
 import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
 import type { AgentStep } from "../../mission/src/runner/index.ts";
+import { CoreClient, type JsonRpcPeer } from "@trellis/aux-sdk";
 
+import { AgentManager } from "./agents.ts";
+import { startFakeCore, tempDir, waitFor, writeConfig } from "./testutil.ts";
 import type { FleetDelivery } from "./fleet.ts";
 import { startMissions, type MissionsCorePort, type MissionsHandle } from "./missions.ts";
 import { agentControlOf, createAuxTurns, missionAgentPort, overlordRunTurn, type AuxRpc, type AuxTurns } from "./wire_turns.ts";
 import { AGENT_TURN_WAIT_MS, createChatAgentTurns, EXPLORE_TURN_WAIT_MS, wireUiOverlord } from "./wire_ui_overlord.ts";
+import * as overlordWire from "./wire_ui_overlord.ts";
 
 class Core implements MissionsCorePort {
   calls: Array<{ method: string; params: any }> = [];
@@ -149,7 +153,7 @@ test("ui routes answer through startMissions (overlord)", async () => {
     // the assistant profile exists, with the planner's model
     const prof = fs.readFileSync(path.join(cfg, "agents", "overlord-assist.toml"), "utf8");
     // R200 F6: the chat's toolsets, exactly (no planning, web, interaction or cleanup), and the chat rules once in its persona
-    assert.ok(/model = "m-old"/.test(prof) && /^toolsets = \["memory", "history", "pane", "skills", "notes", "vision"\]$/m.test(prof), prof);
+    assert.ok(/model = "m-old"/.test(prof) && /^toolsets = \["memory", "history", "pane", "skills", "notes", "vision", "fleet"\]$/m.test(prof), prof);
     assert.match(prof, /^persona = "You are the Kheira assistant.*Kheira chat rules \(r200-[0-9a-f]{8}\)/m);
 
     const flow = (await (await fetch(`${base}/flow`, { headers: H })).json()) as any;
@@ -742,7 +746,7 @@ test("Agent Chat: Talk-to lists the online machine's agent, a message runs a tur
 });
 
 // card t_05039a98 (R50): chat instructions become mission work. REAL overlord + REAL minion UI wiring, a fake fleet port, a fake clock.
-function r50Rig(opts: { state?: string; store?: { read(): Promise<any[]>; write(j: any[]): Promise<void> }; minionReplies: string[]; overlordReplies?: string[] }) {
+function r50Rig(opts: { state?: string; store?: { read(): Promise<any[]>; write(j: any[]): Promise<void> }; minionReplies: string[]; overlordReplies?: string[]; overlordTurn?: (session_id: string) => Promise<void>; missionService?: object }) {
   return (async () => {
     const { wireUiMinion } = await import("./wire_ui_minion.ts");
     const core = new Core();
@@ -797,9 +801,10 @@ function r50Rig(opts: { state?: string; store?: { read(): Promise<any[]>; write(
       async takeWork(i: any) { taken.push(i); const was = state.mission; if (was === "draft" || was === "planned") state.mission = "running"; return { task_id: `T${taken.length}`, created: true, was, state: state.mission }; },
       async recordFinding(i: any) { findings.push({ task_id: i.task_id, text: i.text }); return { finding_id: "f1" }; },
       async cancelWorkTask(task_id: string) { cancelled.push(task_id); },
+      ...opts.missionService,
     };
     const overlordPrompts: string[] = [];
-    const ui = wireUiOverlord({ port: core, append: async () => [], router, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: (async (a: { prompt: string }) => (overlordPrompts.push(a.prompt), { text: opts.overlordReplies?.shift() ?? '{"say":"ok","patch":null}' })) as never, work: { ...clock, selfPollMs: 10, ...(opts.store ? { store: opts.store as never } : {}) } });
+    const ui = wireUiOverlord({ port: core, append: async () => [], router, ledger: core, fleetStatus: () => core.call("fleet.status"), config: {}, onError: (e) => { throw e; }, runTurn: (async (a: { prompt: string; session_id: string }) => { overlordPrompts.push(a.prompt); await opts.overlordTurn?.(a.session_id); return { text: opts.overlordReplies?.shift() ?? '{"say":"ok","patch":null}' }; }) as never, work: { ...clock, selfPollMs: 10, ...(opts.store ? { store: opts.store as never } : {}) } });
     const server = http.createServer((req, res) => void ui.http(req, res).then((ok) => { if (!ok) { res.writeHead(404); res.end(); } }));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api`;
@@ -1415,4 +1420,193 @@ test("R124 overlord: live lines on the poll in order, steer and approval too, fo
     await sleep(20);
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// card t_b72683f0 (design 5.4, CC4): take_work as a tool of the Overlord's chat agent. The agent's tool reaches the node over the
+// bus method fleet.take_work, while the owner's chat turn runs; the node answers within a slice or with a job to ask again about.
+type TakeReply = { done: boolean; ok?: boolean; text?: string; job?: string };
+const takeWorkCall = (params: object, agent = "overlord-assist", sliceMs = 5000): Promise<TakeReply> => {
+  const handlers = (overlordWire as any).fleetWorkBusHandlers({ sliceMs });
+  return handlers["fleet.take_work"](agent, params);
+};
+/** An r50Rig whose Overlord agent runs `during` inside its turn, as the agent's tool calls do; `run` sends one owner message. */
+async function toolRig(during: (session_id: string, rig: Awaited<ReturnType<typeof r50Rig>>) => Promise<void>, opts: { state?: string; missionService?: object } = {}) {
+  let failure: unknown;
+  let turns = 0;
+  const rig: Awaited<ReturnType<typeof r50Rig>> = await r50Rig({
+    state: opts.state ?? "running",
+    minionReplies: [],
+    ...(opts.missionService ? { missionService: opts.missionService } : {}),
+    overlordTurn: async (session_id) => {
+      if (turns++ > 0) return;
+      try { await during(session_id, rig); } catch (err) { failure = err; }
+    },
+  });
+  const run = async () => {
+    await rig.ask({ text: "run mission testrun 4", mission_id: "M1" });
+    if (failure) throw failure;
+    assert.ok(turns > 0, "the Overlord's agent turn ran");
+  };
+  return { rig, run };
+}
+const taskResult = (rig: Awaited<ReturnType<typeof r50Rig>>, task_id: string, text: string): void => {
+  for (const s of rig.core.subs.filter((x) => x.kinds.includes("task.result"))) s.cb({ from: "m1.example.test", envelope: { kind: "task.result", payload: { task_id, text, outcome: "done" } } } as never);
+};
+const waitTaken = async (rig: Awaited<ReturnType<typeof r50Rig>>, n: number): Promise<void> => {
+  for (let i = 0; i < 100 && rig.taken.length < n; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(rig.taken.length, n);
+};
+
+test("CC4: fleet.take_work hands the job to effibit01, answers 'not yet' within its slice and then the machine agent's whole answer, which is also posted in the chat", async () => {
+  assert.equal((overlordWire as any).TAKE_WORK_BUS_METHOD, "fleet.take_work");
+  const long = `Mission Control is open. ${"Scout runs on nous:deepseek/deepseek-v4-pro. ".repeat(60)}END`;
+  const { rig, run } = await toolRig(async (sid, rig) => {
+    const session_id = `${sid}~r3`; // a rolled-over agent session still belongs to the same chat
+    // one handlers instance, as wire_services.ts makes: the job lives in it between the first call and the asking again
+    const call = (params: object): Promise<TakeReply> => handlers["fleet.take_work"]("overlord-assist", params);
+    const handlers = (overlordWire as any).fleetWorkBusHandlers({ sliceMs: 30 });
+    const first = await call({ session_id, machine: "effibit01", instruction: "open Mission Control" });
+    assert.equal(first.done, false);
+    assert.ok(first.job);
+    await waitTaken(rig, 1);
+    assert.equal(rig.taken[0].node, "m1.example.test");
+    assert.equal(rig.taken[0].mission_id, "M1");
+    assert.deepEqual(rig.taken[0].request, { instruction: "open Mission Control" });
+    taskResult(rig, "T1", long);
+    let last = await call({ session_id, job: first.job });
+    for (let i = 0; i < 200 && !last.done; i++) last = await call({ session_id, job: first.job });
+    assert.deepEqual(last, { done: true, ok: true, text: long });
+    const gone = await call({ session_id, job: "no-such-job" });
+    assert.equal(gone.done, true);
+    assert.equal(gone.ok, false);
+  });
+  try {
+    await run();
+    const msg = (await rig.history()).find((m) => m.role === "agent" && m.text.startsWith("effibit01: "));
+    assert.ok(msg && msg.text.endsWith("END") && msg.text.length > 2000, "effibit01's answer is a message of its own, whole");
+  } finally { await rig.close(); }
+});
+
+test("CC4: fleet.take_work refuses in plain words and makes no task: unknown machine, offline machine, another agent", async () => {
+  const { rig, run } = await toolRig(async (session_id, rig) => {
+    assert.deepEqual(await takeWorkCall({ session_id, machine: "nope", instruction: "x" }), { done: true, ok: false, text: "No machine called nope." });
+    const call = rig.core.call.bind(rig.core);
+    rig.core.call = (async (method: string, params?: any) => (method === "fleet.status" ? { nodes: [{ node_id: "m2.example.test", state: "active", name: "linuxbox" }], health: [{ node_id: "m2.example.test", state: "unhealthy" }] } : call(method, params))) as never;
+    assert.deepEqual(await takeWorkCall({ session_id, machine: "linuxbox", instruction: "x" }), { done: true, ok: false, text: "linuxbox is offline." });
+    rig.core.call = call as never;
+    for (const agent of ["worker", "overlord", "minion-agent"]) {
+      const r = await takeWorkCall({ session_id, machine: "effibit01", instruction: "x" }, agent);
+      assert.equal(r.done, true, agent);
+      assert.equal(r.ok, false, agent);
+    }
+  });
+  try {
+    await run();
+    assert.equal(rig.taken.length, 0);
+  } finally { await rig.close(); }
+});
+
+test("CC4: fleet.take_work answers only during the owner's chat turn of an open mission", async () => {
+  let sid = "";
+  const open = await toolRig(async (session_id) => { sid = session_id; });
+  try {
+    await open.run();
+    const after = await takeWorkCall({ session_id: sid, machine: "effibit01", instruction: "x" });
+    assert.equal(after.done, true);
+    assert.equal(after.ok, false);
+    assert.match(String(after.text), /only while/i);
+    assert.equal(open.rig.taken.length, 0);
+  } finally { await open.rig.close(); }
+  const closed = await toolRig(async (session_id) => {
+    const r = await takeWorkCall({ session_id, machine: "effibit01", instruction: "x" });
+    assert.equal(r.done, true);
+    assert.equal(r.ok, false);
+    assert.match(String(r.text), /closed/i);
+  }, { state: "done" });
+  try {
+    await closed.run();
+    assert.equal(closed.rig.taken.length, 0);
+  } finally { await closed.rig.close(); }
+  const gone = await takeWorkCall({ session_id: sid, machine: "effibit01", instruction: "x" });
+  assert.equal(gone.ok, false, "after the Overlord's wiring is closed nothing is handed out");
+});
+
+test("CC4: one hand-off per machine in one owner request; only a clean-up step may follow", async () => {
+  const { rig, run } = await toolRig(async (session_id, rig) => {
+    const hand = async (instruction: string, n: number): Promise<TakeReply> => {
+      const p = takeWorkCall({ session_id, machine: "effibit01", instruction });
+      await waitTaken(rig, n);
+      taskResult(rig, `T${n}`, `done: ${instruction}`);
+      return p;
+    };
+    assert.deepEqual(await hand("open Mission Control", 1), { done: true, ok: true, text: "done: open Mission Control" });
+    const second = await takeWorkCall({ session_id, machine: "effibit01", instruction: "read Scout's model" });
+    assert.equal(second.ok, false);
+    assert.match(String(second.text), /already has ALL of its steps/);
+    assert.equal(rig.taken.length, 1);
+    assert.equal((await hand("clean up: close the apps you opened", 2)).ok, true);
+  });
+  try { await run(); } finally { await rig.close(); }
+});
+
+test("CC4: a mission's steps are not handed out: they become the plan card, as on the JSON way", async () => {
+  let asked = 0;
+  const { rig, run } = await toolRig(async (session_id) => {
+    const r = await takeWorkCall({ session_id, machine: "effibit01", instruction: "testrun 4", steps: ["open Mission Control", "read Scout's model"] });
+    assert.deepEqual(r, { done: true, ok: true, text: "Not handed to effibit01: the mission's steps run only as a new run after the owner approves its plan card. The plan waits for your approval." });
+  }, { missionService: { planRun: async () => (asked++, { said: "The plan waits for your approval." }) } });
+  try {
+    await run();
+    assert.equal(asked, 1);
+    assert.equal(rig.taken.length, 0);
+  } finally { await rig.close(); }
+});
+
+test("CC4: fleet.take_work to the main machine itself (its own local minion) waits for the task result from the ledger", async () => {
+  const long = `Agents: Scout, Planner. ${"detail ".repeat(400)}END`;
+  const events: Array<{ seq: number; kind: string; payload: unknown }> = [];
+  const { rig, run } = await toolRig(async (session_id, rig) => {
+    const call = rig.core.call.bind(rig.core);
+    rig.core.call = (async (method: string, params?: any) => {
+      if (method === "ledger.head") return { seq: 5, hash: "h" };
+      if (method === "ledger.read") return { events: events.filter((e) => e.seq >= params.from_seq) };
+      return call(method, params);
+    }) as never;
+    const p = takeWorkCall({ session_id, machine: "main machine", instruction: "list the agents" });
+    await waitTaken(rig, 1);
+    assert.equal(rig.taken[0].node, "ov.example.test");
+    events.push({ seq: 6, kind: "task_result", payload: { task_id: "T1", text: long, outcome: "done" } });
+    assert.deepEqual(await p, { done: true, ok: true, text: long });
+  });
+  try {
+    await run();
+    const msg = (await rig.history()).find((m) => m.role === "agent" && m.text.startsWith("main machine: "));
+    assert.ok(msg && msg.text.endsWith("END"));
+  } finally { await rig.close(); }
+});
+
+test("CC4: startServices serves fleet.take_work to the agents on the same bus handlers as the terminal OK", () => {
+  const src = fs.readFileSync(new URL("./wire_services.ts", import.meta.url), "utf8");
+  assert.match(src, /busHandlers: \{.*execApprovalBusHandlers\(.*\.\.\.fleetWorkBusHandlers\(\)/);
+});
+
+test("CC4: agents.ts serves fleet.take_work on a connected agent's bus peer", async (t) => {
+  const dir = tempDir(t);
+  const configDir = writeConfig(dir, { "agents/overlord-assist.toml": 'schema_version = 1\npersona = "a"\nrole = "assistant"\nmodel = "claude-sonnet-4-6"\n' });
+  let peer: JsonRpcPeer | undefined;
+  const core = await startFakeCore(dir, {
+    onAgent: async (ctx) => {
+      peer = ctx.peer;
+      await ctx.peer.call("bus.hello", { agent: ctx.agent, launch_id: ctx.launchId, version: "0.1.0" }).catch(() => undefined);
+    },
+  });
+  const agents = new AgentManager({ core: new CoreClient({ endpoint: core.endpoint }), configDir, idleCheckMs: 0, busExtensions: { handlers: overlordWire.fleetWorkBusHandlers() } });
+  t.after(async () => {
+    agents.closeAll();
+    await core.close();
+  });
+  await agents.startAgent("overlord-assist");
+  await waitFor(() => peer !== undefined, 2000, "hello");
+  // asking about a job that does not exist gets fleetWorkBusHandlers' own refusal, whichever chat wiring an earlier test left
+  assert.deepEqual(await peer!.call(overlordWire.TAKE_WORK_BUS_METHOD, { session_id: "s1", job: "no-such-job" }), { done: true, ok: false, text: "I lost track of that hand-off. If the machine answers, its answer appears in this chat." });
 });

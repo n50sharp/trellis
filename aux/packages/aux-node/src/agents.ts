@@ -157,6 +157,8 @@ export interface AgentManagerOptions {
  */
 export const BUS_EXTENSION_METHODS = [
   "change.propose",
+  // The Overlord chat agent's tool `take_work` (wire_ui_overlord.ts fleetWorkBusHandlers; refused for any other agent)
+  "fleet.take_work",
   "exec_approval.notice",
   "exec_approval.watch",
   "exec_approval.unwatch",

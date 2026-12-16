@@ -1,7 +1,7 @@
 // The live wiring of memory_manage and skill_health. A real
 // AgentRuntime turn (fake core + fake model upstream, real bus peers) calls both tools; each reaches the node over the
 // agent bus through the ToolCore.busRequest loop.ts sets (memory.manage / skill.health), and the node's answer is the
-// tool result the model reads next. Only those two methods pass that door (TOOL_BUS_METHODS).
+// tool result the model reads next. Only those two and take_work's fleet.take_work pass that door (TOOL_BUS_METHODS).
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -51,6 +51,7 @@ async function createHarness() {
     calls.push({ method, params: p });
     if (method === "memory.manage") return { text: `Changed ${String(p.ref)} to: ${String(p.text)}`, ref: p.ref };
     if (method === "skill.health") return { text: `${String(p.skill)} works; last run worked.`, state: "ok" };
+    if (method === "fleet.take_work") return { done: true, ok: true, text: "Done on effibit01." };
     throw Object.assign(new Error(`method not found: ${method}`), { code: "E_NOT_FOUND" });
   });
   const runtime = new AgentRuntime({
@@ -127,14 +128,14 @@ describe("C9 memory_manage and skill_health in a real chat turn", () => {
     console.log(`MEMEVAL c9_turn_bus_calls=${h.calls.length}`);
   });
 
-  test("a tool's busRequest passes only memory.manage and skill.health", async () => {
+  test("a tool's busRequest passes only memory.manage, skill.health and fleet.take_work", async () => {
     const h = await createHarness();
     cleanups.push(() => h.cleanup());
     h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Hello."], usage: { input_tokens: 90, output_tokens: 2 } });
     await h.auxBus.call("turn.run", { session_id: "s-c9b", turn_id: "t-1", text: "hello there" });
     const core = h.toolCtxOf("s-c9b")?.core;
     assert.equal(typeof core?.busRequest, "function", "the runtime sets ToolCore.busRequest");
-    assert.deepEqual([...TOOL_BUS_METHODS].sort(), ["memory.manage", "skill.health"]);
+    assert.deepEqual([...TOOL_BUS_METHODS].sort(), ["fleet.take_work", "memory.manage", "skill.health"]);
     for (const m of ["turn.run", "owner.profile", "exec_approval.notice", "cleanup.clean"]) {
       await assert.rejects(core!.busRequest!(m, {}), (e: { code?: string }) => e.code === "E_FORBIDDEN", m);
     }
@@ -142,5 +143,8 @@ describe("C9 memory_manage and skill_health in a real chat turn", () => {
     const r = (await core!.busRequest!("memory.manage", { action: "list" })) as { text?: string };
     assert.match(String(r.text), /^Changed/);
     assert.equal(h.calls.length, 1);
+    const params = { session_id: "s-c9b", machine: "effibit01", instruction: "open it" };
+    assert.deepEqual(await core!.busRequest!("fleet.take_work", params), { done: true, ok: true, text: "Done on effibit01." });
+    assert.deepEqual(h.calls[1], { method: "fleet.take_work", params });
   });
 });

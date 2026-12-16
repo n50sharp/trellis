@@ -11,6 +11,7 @@ import { cleanupTools } from "./cleanup.ts";
 import { missionRerunTools } from "./mission_rerun.ts";
 import { memoryManageTools } from "./memory_manage.ts";
 import { skillHealthTools } from "./skill_health_tool.ts";
+import { fleetWorkTools } from "./fleet_work.ts";
 
 export const PACKAGE = "@trellis/tools";
 
@@ -49,6 +50,8 @@ export function createDefaultRegistry(): Registry {
   // they reach aux-node through ToolCore.busRequest (set by agent-runtime loop.ts) and answer E_UNAVAILABLE without it. Registered here, like the two above, because
   // builtinTools() is the fixed list of the tool-only built-ins (index.test.ts).
   for (const t of [...memoryManageTools, ...skillHealthTools]) r.register(t);
+  // `take_work` is in the 'fleet' toolset only (the overlord's chat agent).
+  for (const t of fleetWorkTools) r.register(t);
   return r;
 }
 export { createExecuteCodeTool, executeCode, codeExecTools, CODE_EXEC_TOOLSET, CODE_EXEC_DEFAULT_MS, CODE_EXEC_MAX_MS, CODE_EXEC_MAX_TOOL_CALLS, type CodeExecDeps, type CodeExecToolResult, type CodeLanguage, type ExecuteCodeArgs } from "./code_exec.ts";
@@ -57,4 +60,5 @@ export { trellisRestart, restartTools, hasRestartCore, type RestartToolCore, typ
 export { cleanupTool, cleanupTools, CLEANUP_TOOLSET, type CleanupToolCore, type CleanupArgs, type LeftoverView, type LeftoversReportView, type CleanReportView } from "./cleanup.ts";
 export { missionRerun, missionRerunTools, MISSION_RERUN_TOOLSET, MISSION_RERUN_EVENT, type MissionRerunArgs } from "./mission_rerun.ts";
 export { memoryManage, memoryManageTools, busOf, busError, MEMORY_MANAGE_ACTIONS, type MemoryManageAction, type MemoryManageArgs } from "./memory_manage.ts";
+export { takeWork, fleetWorkTools, FLEET_TOOLSET } from "./fleet_work.ts";
 export { skillHealth, skillHealthTools, SKILL_HEALTH_ACTIONS, type SkillHealthAction, type SkillHealthArgs } from "./skill_health_tool.ts";

@@ -39,6 +39,7 @@ import { NOT_WINDOWS_MESSAGE, DESKTOP_PANE_PREFIX, startDesktopApp, type OpenApp
 import { prepareRulesHome } from "./rules_home.ts";
 import { OwnerProfile } from "./owner_profile.ts";
 import { execApprovalBusHandlers } from "./agent_control.ts";
+import { fleetWorkBusHandlers } from "./wire_ui_overlord.ts";
 import { prepareMcpHome } from "./mcp_home.ts";
 import { createLearnWiring, type LearnPaneController } from "./wire_learn.ts";
 import { nodeDesktop } from "./panes.ts";
@@ -682,7 +683,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     missions,
     learnOps,
     handlers: { ...(fleet ? fleet.handlers : {}), ...(missions ? missions.handlers : {}), "spend.report": spendReport },
-    busHandlers: { ...backgroundBusHandlers(), ...(ownerProfile ? ownerProfile.busHandlers() : {}), ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}), ...(missions?.busHandlers ?? {}), "spend.report": (_agent, params) => spendReport(params) },
+    busHandlers: { ...backgroundBusHandlers(), ...(ownerProfile ? ownerProfile.busHandlers() : {}), ...(opts.chatApprovals ? execApprovalBusHandlers(opts.chatApprovals) : {}), ...fleetWorkBusHandlers(), ...(fleet && fleet.busHandlers ? fleet.busHandlers : {}), ...(missions?.busHandlers ?? {}), "spend.report": (_agent, params) => spendReport(params) },
     async close() {
       unbusyMission();
       unbusyLearn();

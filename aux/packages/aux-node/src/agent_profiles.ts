@@ -30,7 +30,7 @@ export const WORKER_PROFILE = "worker";
 export const PLANNER_PROFILE = "overlord-plan";
 export const PLANNER_TOOLSETS: readonly string[] = Object.freeze(["memory", "history"]);
 /** Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
-export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes", "vision"]);
+export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes", "vision", "fleet"]);
 const ASSIST_FORBIDDEN = ["files", "terminal", "code_exec", "delegate", "restart"];
 /** Toolsets an older start gave the assist profile that plain chat never uses (todo list, web fetch, clarify, disk
  * clean-up): each tool schema rides in every request, so they are dropped from an installed file too. */
@@ -380,7 +380,8 @@ function rewriteModelLine(text: string, nextModel: string): string {
 /**
  * Runs on every overlord start (and when a live model list loads).
  * - Maps stale agent profile model names to a loosely matching live model id (never crossing families).
- * - overlord.toml and overlord-assist.toml (when they exist) gain the pane toolset; overlord-assist.toml and
+ * - overlord.toml and overlord-assist.toml (when they exist) gain the pane toolset, overlord-assist.toml alone also
+ *   the fleet toolset (take_work: hand work to a machine's agent); overlord-assist.toml and
  *   worker.toml are created when missing (the planner's model is copied).
  * - Upgrades models.toml windows / max_output and agent caps.input_tokens that are smaller than known values
  *   (unless `pinned = true`), backing up models.toml and appending audit/config-upgrades.jsonl.
@@ -442,7 +443,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   const migrate = (name: string, text: string | null): void => {
     if (text === null) return;
     let next = name === PLANNER_PROFILE ? text : withToolset(text, PANE_TOOLSET); // the planner has no pane tools
-    if (name === ASSIST_PROFILE) next = upgradeAssistPersona(restrictAssistToolsets(withToolset(next, "vision"), ASSIST_TOOLSETS, [...ASSIST_FORBIDDEN, ...ASSIST_PLAIN_CHAT_DROP]));
+    if (name === ASSIST_PROFILE) next = upgradeAssistPersona(restrictAssistToolsets(withToolset(withToolset(next, "vision"), "fleet"), ASSIST_TOOLSETS, [...ASSIST_FORBIDDEN, ...ASSIST_PLAIN_CHAT_DROP]));
     if (name === PLANNER_PROFILE) next = restrictAssistToolsets(next, PLANNER_TOOLSETS, PLANNER_FORBIDDEN);
     const noLegacy = dropLegacyContextPreset(next);
     if (noLegacy !== next) {

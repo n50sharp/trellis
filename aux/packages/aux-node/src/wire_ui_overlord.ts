@@ -7,8 +7,10 @@ import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createAssist, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
+import { createAssist, findMachine, handleAssist, type ApprovalNoticeIn, type AssistWork, type ChatApprovals, type WorkDone } from "../../mission/src/assist/index.ts";
 import { createHelperAsks } from "../../mission/src/assist/api.ts";
+import { friendlyMachineName } from "../../mission/src/assist/machines.ts";
+import { isCleanupStep } from "../../mission/src/plan/cleanup.ts";
 import { clearChatActionHost, setChatActionHost, type ChatActionHost, type ChatActionMission } from "../../mission/src/assist/chat_actions.ts";
 import { getRegisteredBrowserStatus, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
 import { withPlainRule } from "../../mission/src/chat/plain_reply.ts";
@@ -51,6 +53,60 @@ import { createCandidateSource, createFastRoute, createRouteFast, FAST_SHADOW_FI
 import { observeChatEvents, observeSessionEvents } from "./wire_turns.ts";
 import { sharedSkillsDir } from "./skills_home.ts";
 import { resolveAuxStateDir } from "./memory.ts";
+
+// The node's side of the chat agent's take_work tool (tools/src/fleet_work.ts; docs/v1.3.0/k62-overlord-vs-minion.md 5.2).
+export const TAKE_WORK_BUS_METHOD = "fleet.take_work";
+/** How long one bus request waits for the machine before it answers {done:false}; a tool's bus request gives up after 20 s. */
+const TAKE_WORK_SLICE_MS = 12_000;
+/** How long a finished hand-off's answer is kept for an agent that has not asked again (its turn was stopped). */
+const TAKE_WORK_KEEP_MS = 10 * 60_000;
+
+interface TakeWorkAnswer {
+  ok: boolean;
+  text: string;
+}
+type TakeWorkHost = (session_id: string, ask: { machine: string; instruction: string; steps?: string[] }) => Promise<TakeWorkAnswer>;
+/** Set by the running wireUiOverlord that can make mission tasks; a minion's node never has one. */
+let takeWorkHost: TakeWorkHost | null = null;
+
+/** Agent bus methods for take_work (same wire as execApprovalBusHandlers): wire_services.ts serves them. */
+export function fleetWorkBusHandlers(o: { sliceMs?: number } = {}): Record<string, (agent: string, params: unknown) => Promise<unknown>> {
+  const jobs = new Map<string, { session_id: string; answer: Promise<TakeWorkAnswer> }>();
+  const refused = (text: string) => ({ done: true, ok: false, text });
+  return {
+    [TAKE_WORK_BUS_METHOD]: async (agent, params) => {
+      if (agent !== ASSIST_PROFILE) return refused("Only the Overlord chat can hand work to another machine.");
+      const p = (params ?? {}) as { session_id?: unknown; job?: unknown; machine?: unknown; instruction?: unknown; steps?: unknown };
+      const session_id = typeof p.session_id === "string" ? p.session_id : "";
+      let id = typeof p.job === "string" ? p.job : "";
+      if (id) {
+        if (jobs.get(id)?.session_id !== session_id) return refused("I lost track of that hand-off. If the machine answers, its answer appears in this chat.");
+      } else {
+        if (!takeWorkHost) return refused("This machine cannot hand work to other machines right now.");
+        const machine = typeof p.machine === "string" ? p.machine.trim() : "";
+        const instruction = typeof p.instruction === "string" ? p.instruction.trim() : "";
+        if (!machine || !instruction) return refused("Say which machine, and what it should do.");
+        const steps = Array.isArray(p.steps) ? p.steps.filter((s): s is string => typeof s === "string" && s.trim() !== "") : [];
+        id = randomUUID();
+        const answer = takeWorkHost(session_id, { machine, instruction, ...(steps.length ? { steps } : {}) });
+        jobs.set(id, { session_id, answer });
+        const key = id;
+        void answer.then(() => void setTimeout(() => jobs.delete(key), TAKE_WORK_KEEP_MS).unref());
+      }
+      let timer: NodeJS.Timeout | undefined;
+      const answer = await Promise.race([
+        jobs.get(id)!.answer,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), o.sliceMs ?? TAKE_WORK_SLICE_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (!answer) return { done: false, job: id };
+      jobs.delete(id);
+      return { done: true, ...answer };
+    },
+  };
+}
 
 /** How long the overlord waits for a minion's ordinary agent turn. */
 export const AGENT_TURN_WAIT_MS = 20 * 60_000;
@@ -605,6 +661,10 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     };
     let assistRef: { postAgent?: (sid: string, text: string) => Promise<void> } | null = null;
     let work: AssistWork | undefined;
+    // The owner requests each chat is answering now, oldest first (a chat answers one at a time). take_work reads the
+    // mission and the owner from the oldest one; what one request already handed out or asked for is kept with it.
+    interface HandTurn { mission_id?: string; by?: string; handed: Set<string>; planAsked?: string; busySaid?: boolean }
+    const handTurns = new Map<string, Map<symbol, HandTurn>>();
     // The end of a task handed to a machine's agent. A hand-off that waits (`done`) gets the answer; a job that does
     // not wait (the owner talked to the machine directly, the mission agent took work) has its answer posted into that chat.
     const waiting = new Map<string, { label: string; resolve: (d: WorkDone) => void; timer: NodeJS.Timeout }>();
@@ -780,6 +840,46 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         ...(svc.runBusy ? { busy: (mission_id: string) => svc.runBusy!(mission_id) } : {}),
         ...(svc.planRun ? { planRun: async (mission_id: string, by?: string) => (await svc.planRun!(mission_id, by)).said } : {}),
       };
+      // The take_work tool's hand-off: the same work port, machine list and rules as assist.ts handOff (the JSON way), waiting.
+      const handWork = work;
+      const host: TakeWorkHost = async (session_id, ask) => {
+        const no = (text: string): TakeWorkAnswer => ({ ok: false, text });
+        const sid = chatKey(session_id);
+        const turn: HandTurn | undefined = handTurns.get(sid)?.values().next().value;
+        if (!turn) return no("I can hand work to another machine only while I am answering you in this chat.");
+        const mission_id = turn.mission_id;
+        if (!mission_id) return no("Pick a mission first: work for another machine is kept as a task of a mission.");
+        if ((await Promise.resolve(handWork.open!(mission_id)).catch(() => true)) === false) return no("This mission is closed, so it takes no new work.");
+        const machines = await Promise.resolve(talkMachines()).catch(() => []);
+        const m = findMachine(machines, ask.machine);
+        if (!m) return no(`No machine called ${ask.machine}.`);
+        const label = friendlyMachineName(m.name, m.node);
+        if (!m.online) return no(`${label} is offline.`);
+        if (turn.handed.has(m.node) && !isCleanupStep(ask.instruction)) return no(`${label} already has ALL of its steps in one task; its answer is above. Do not hand it another step (only a clean-up step may still follow).`);
+        try {
+          const busy = await Promise.resolve(handWork.busy?.(mission_id) ?? null).catch(() => null);
+          if (busy) {
+            if (!turn.busySaid) await assistRef?.postAgent?.(sid, busy);
+            turn.busySaid = true;
+            return no(busy);
+          }
+          if (handWork.planRun && ask.steps?.length) {
+            turn.planAsked ??= await handWork.planRun(mission_id, turn.by);
+            return { ok: true, text: `Not handed to ${label}: the mission's steps run only as a new run after the owner approves its plan card. ${turn.planAsked}` };
+          }
+          const r = await handWork.take({ mission_id, session_id: sid, node: m.node, machine_name: label, request: { instruction: ask.instruction, ...(ask.steps ? { steps: ask.steps } : {}) }, ...(turn.by ? { by: turn.by } : {}), wait: true });
+          turn.handed.add(m.node);
+          const fin = await r.done!; // take() always waits for a job with wait and no watch
+          const ok = fin.outcome === "done";
+          const text = fin.text.trim() || (ok ? "Done." : "It stopped without an answer.");
+          await assistRef?.postAgent?.(sid, applyNamePrefix(text, label, turn.by));
+          return { ok, text };
+        } catch (err) {
+          return no(`I could not hand that to ${label}: ${(err as Error)?.message ?? err}`);
+        }
+      };
+      takeWorkHost = host;
+      disposers.push(() => { if (takeWorkHost === host) takeWorkHost = null; });
     }
     // The step lines of Agent Chat ("verbose"): the turn's tool events, approvals and steers, per chat.
     const stepFeed = createStepFeed();
@@ -855,6 +955,8 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
           clearedChats.delete(sid);
           if (!chatTurns.has(sid)) chatTurns.set(sid, new Map());
           chatTurns.get(sid)!.set(token, (deps.work?.now ?? Date.now)());
+          if (!handTurns.has(sid)) handTurns.set(sid, new Map());
+          handTurns.get(sid)!.set(token, { ...(input.mission_id ? { mission_id: input.mission_id } : {}), ...(input.by ? { by: input.by } : {}), handed: new Set() });
         }
         // The turn's tool events become step lines of this chat while it runs
         if (sid) stepFeed.begin(sid);
@@ -869,6 +971,8 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         } finally {
           unwatch?.();
           if (sid && !ended) stepFeed.end(sid);
+          const asked = handTurns.get(sid);
+          if (asked?.delete(token) && asked.size === 0) handTurns.delete(sid);
           const turns = chatTurns.get(sid);
           if (turns) {
             turns.delete(token);
