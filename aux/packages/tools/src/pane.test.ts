@@ -342,6 +342,12 @@ test("D104: pane_open hands real_browser on only when the agent sets it, and say
   t.done();
 });
 
+test("K50: pane_open's description says canvas only picks where the page shows, and when to pass real_browser false", () => {
+  const spec = paneTools(() => undefined).find((t) => t.name === "pane_open")!;
+  const want = "canvas only picks where the page shows; while the owner's add-on is paired the page is still a tab in the owner's Edge. When the owner says in the canvas, in Kheira or not in my browser, pass real_browser false.";
+  assert.ok(spec.description.includes(want), spec.description);
+});
+
 // The mission agent's pane calls
 // failed three ways although its app pane p-01M9965BJK9P7AK4GCHF0RNWKQ was open and named in its prompt:
 //   pane_act {"intent":"Type Changi airport in the map search","kind":"type","ref":"e8",...}  -> Validation failed: pane_id: missing

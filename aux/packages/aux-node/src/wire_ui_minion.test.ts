@@ -301,6 +301,7 @@ async function canvasRig() {
   fs.mkdirSync(configDir, { recursive: true });
   fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
   const ledger: unknown[] = [];
+  const turns: string[] = [];
   const core = new FakeCore([]);
   core.call = (async (method: string, params: unknown) => {
     if (method === "fleet.status") return { state: "connected", overlord: "ov-1", node_id: "n-1" };
@@ -347,12 +348,12 @@ async function canvasRig() {
     subscribeLive: async (_k: string[], on: (m: unknown) => void) => ((push = on), { close() {} }),
   };
   const w = await wireMinionPages({
-    port: core, runner: null, turns: async () => ({ turn: async () => ({ stop_reason: "end" }), listAgents: async () => ["worker"] }),
+    port: core, runner: null, turns: async () => ({ turn: async (_agent: string, prompt: string) => (turns.push(prompt), { stop_reason: "end" }), listAgents: async () => ["worker"] }),
     stateDir: path.join(dir, "state"), configDir, panes: controller as never, canvasCore: canvasCore as never, onError() {},
   } as never);
   assert.ok(w);
   const base = `http://127.0.0.1:${w.handle.port}`;
-  return { w, base, opened, cdp, ledger, watches, push: (m: unknown) => push(m), done: async () => { await w.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+  return { w, base, opened, turns, cdp, ledger, watches, push: (m: unknown) => push(m), done: async () => { await w.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test("minion page lists the overlord's pane, a mission's pane and a local one with who opened it, newest first", async () => {
@@ -1930,3 +1931,69 @@ test("K45 (d): New chat after a restart counts on from the stored generation, an
     const chat3 = await k45Chat(dir, k45Ledger([]));
     assert.equal(chat3.session(), id);
   }));
+
+// ---- K50: "open <address> in the canvas" on the minion page chat opens the page in Kheira's own pane, with no model turn ----
+
+type K50Body = { url: string; real_browser: false; canvas: "main" };
+function k50Chat(openInCanvas: (body: K50Body) => Promise<void>) {
+  const turns: string[] = [];
+  const make = createMinionChat as unknown as (deps: Record<string, unknown>) => ReturnType<typeof createMinionChat>;
+  const chat = make({
+    turns: async () => ({ turn: async (_a: string, t: string) => (turns.push(t), { stop_reason: "end", text: "fine" }) }),
+    agent: async () => "worker",
+    openInCanvas,
+  });
+  return { chat, turns };
+}
+
+for (const [words, url] of [
+  ["open https://example.com in the canvas", "https://example.com"],
+  ["open example.com in the Kheira canvas", "https://example.com"],
+  ["open http://127.0.0.1:3000 in canvas", "http://127.0.0.1:3000"],
+] as const) {
+  test(`K50: "${words}" opens in Kheira's canvas and starts no model turn`, async () => {
+    const calls: K50Body[] = [];
+    const { chat, turns } = k50Chat(async (b) => void calls.push(b));
+    const say = `Opened ${url} in the Kheira canvas.`;
+    assert.equal(await chat.ask(words), say);
+    assert.deepEqual(calls, [{ url, real_browser: false, canvas: "main" }]);
+    assert.deepEqual(turns, []);
+    assert.deepEqual(chat.history().map((m) => [m.role, m.text]), [["owner", words], ["agent", say]]);
+  });
+}
+
+for (const words of ["open example.com", "open example.com in my browser", "open https://example.com"]) {
+  test(`K50: "${words}" is still a model turn and opens nothing itself`, async () => {
+    const calls: K50Body[] = [];
+    const { chat, turns } = k50Chat(async (b) => void calls.push(b));
+    await chat.ask(words);
+    assert.deepEqual(turns, [words]);
+    assert.deepEqual(calls, []);
+  });
+}
+
+test("K50: a failed canvas open answers with the error's message and starts no model turn", async () => {
+  const { chat, turns } = k50Chat(async () => { throw new Error("no agent on this machine"); });
+  assert.equal(await chat.ask("open https://example.com in the canvas"), "no agent on this machine");
+  assert.deepEqual(turns, []);
+  assert.deepEqual(chat.history().map((m) => [m.role, m.text]), [["owner", "open https://example.com in the canvas"], ["agent", "no agent on this machine"]]);
+});
+
+test("K50: the wired minion page opens \"open <app> in the canvas\" in Kheira's own pane and makes it Main canvas", async () => {
+  const { minionCanvas } = await import("../../mission/src/canvasstate/minion.ts");
+  minionCanvas.clear();
+  minionCanvas.setMain("");
+  const r = await canvasRig();
+  try {
+    const res = await fetch(`${r.base}/mission/api/assist`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "open http://127.0.0.1:5000/app in the canvas" }) });
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.deepEqual(r.opened.map((p) => [p.url, p.trellisOnly]), [["http://127.0.0.1:5000/app", true]]);
+    assert.deepEqual(r.turns, []);
+    const canvas = (await (await fetch(`${r.base}/mission/api/minion/canvas`)).json()) as { main: string };
+    assert.equal(canvas.main, "n-1\0p-new1");
+  } finally {
+    await r.done();
+    minionCanvas.clear();
+    minionCanvas.setMain("");
+  }
+});

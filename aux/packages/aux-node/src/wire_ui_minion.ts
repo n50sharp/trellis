@@ -26,6 +26,7 @@ import type { FleetCorePort } from "./fleet.ts";
 import { evidenceNote, type ChatApprovals } from "../../mission/src/assist/index.ts";
 import { answerByWords, approvalsForChat, approvalsOfMission } from "../../mission/src/assist/api.ts";
 import { approvalWordOf } from "../../mission/src/assist/mission_words.ts";
+import { pageActionOf } from "../../mission/src/assist/chat_actions.ts";
 import { createMinionChatCommand } from "../../mission/src/minionui/command.ts";
 import { missionChatRecord, type LedgerRow, type MissionLedger } from "../../mission/src/minionui/ui.ts";
 import { extUpdateMessage, getRegisteredBrowserStatus, nodeHolds, type ExtStatusSummary } from "../../mission/src/browserext/index.ts";
@@ -619,6 +620,29 @@ async function pageChatLines(ledger: Pick<MissionLedger, "read">, session_id: st
   return out;
 }
 
+// ---- "open <address> in the canvas" on the page chat (K50) ----
+
+/** The address of the owner's words when they ask for it in Kheira's canvas, on this machine; the grammar is Agent Chat's on the overlord. */
+function canvasAddressOf(text: string): string | undefined {
+  const act = pageActionOf(text);
+  if (act?.page_action !== "open_app" || act.args.machine) return undefined;
+  return /^(https?:\/\/\S+) in the canvas$/.exec(String(act.args.app))?.[1];
+}
+
+type CanvasOpen = { url: string; real_browser: false; canvas: "main" };
+
+/** This machine's own Open app route, then Main canvas: the route opens the pane but does not place it. Throws the route's plain error. */
+async function openInPageCanvas(port: number, body: CanvasOpen): Promise<void> {
+  const post = async (route: string, payload: object): Promise<{ node_id?: string; pane_id?: string }> => {
+    const res = await fetch(`http://127.0.0.1:${port}/mission/api/minion/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const out = (await res.json().catch(() => null)) as { node_id?: string; pane_id?: string; error?: { message?: string } } | null;
+    if (!res.ok || !out) throw new Error(out?.error?.message || `I could not open ${body.url} in the Kheira canvas: Kheira's own browser is not available on this machine.`);
+    return out;
+  };
+  const opened = await post("open-app", body);
+  await post("canvas", { key: `${opened.node_id}\0${opened.pane_id}` });
+}
+
 /**
  * Agent Chat of the minion page: the owner's text goes to the node's default agent as one turn.
  * `ready` settles once the session of before the restart and its last lines are loaded; it never rejects.
@@ -644,6 +668,8 @@ export function createMinionChat(deps: {
   taskContext?: () => Promise<string>;
   /** The node's JEV watch (minionFastRoute). Every finished owner turn of this chat is recorded once; the answer is the turn's own. */
   fast?: Pick<FastRoute, "wrap"> | null;
+  /** Opens "open <address> in the canvas" in Kheira's own browser and shows it in Main canvas, with no model turn; rejects with the plain reason. */
+  openInCanvas?: (body: CanvasOpen) => Promise<void>;
   /** Connected browser add-on version status so minion chat names an out-of-date add-on plainly. */
   browserStatus?: () => ExtStatusSummary | null | undefined;
   /**
@@ -817,6 +843,17 @@ export function createMinionChat(deps: {
         if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
         // the chat's "stop" already posted this closing line as its one reply
         if (asked === generation && !ran.stopped) push("agent", say);
+        return say;
+      }
+      // Kheira's own, in code: a model turn leaves real_browser out, and with the add-on paired that is a tab in the owner's Edge (K49)
+      const inCanvas = deps.openInCanvas ? canvasAddressOf(text) : undefined;
+      if (inCanvas) {
+        let say = await deps.openInCanvas!({ url: inCanvas, real_browser: false, canvas: "main" }).then(
+          () => `Opened ${inCanvas} in the Kheira canvas.`,
+          (err: Error) => err.message,
+        );
+        if (deps.agentName) say = applyNamePrefix(say, deps.agentName(), deps.ownerNames?.());
+        if (asked === generation) push("agent", say);
         return say;
       }
       // The owner asked for whatever the agent does in this turn: its pane actions pass the trust-mode gate
@@ -1286,6 +1323,7 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       fast: fastRoute,
       agentName: () => readAgentName(w.stateDir),
       browserStatus: w.browserExt?.status ? () => w.browserExt!.status!() : getRegisteredBrowserStatus,
+      openInCanvas: (body) => openInPageCanvas(handle.port, body), // the page server below; no message arrives before it listens
       ...(w.control ? { ownerTurns: w.control.ownerTurns, approvals: w.control.approvals } : {}),
       // "explore" in this page's chat or the add-on's side panel is run by Kheira, like Agent Chat on the overlord
       explore: { session: nodeExploreSession, skillText: () => exploreSkillText(resolveAuxStateDir(w.stateDir)), incoming: (text) => addonContext.take(text) },
