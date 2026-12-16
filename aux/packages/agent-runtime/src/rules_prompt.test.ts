@@ -77,7 +77,7 @@ for (const [kind, persona, role] of [
     const r = sys.indexOf("Least attention, most value");
     assert.ok(p >= 0 && r > p, "rules come after the persona");
     assert.ok(r < sys.indexOf(`Role: ${role}`), "rules come before the role line");
-    assert.match(sys, /Start every reply with your name: \\"Ada: \\"/);
+    assert.match(sys, /Do not start with your name; the chat shows who is speaking\./);
     assert.ok(!sys.includes("{{name}}"));
     // The standing rule to use learned skills is in the prompt of every agent kind
     assert.match(sys, /5\. Use learned skills: before you work a page or app step/);
@@ -89,7 +89,7 @@ for (const [kind, persona, role] of [
 }
 
 test("no Welcome name: Kheira; owner edit wins; empty file = no rules", async () => {
-  assert.match(await systemPromptFor("worker", "P1.", (d) => ensureRulesFile(d)), /Start every reply with your name: \\"Kheira: \\"/);
+  assert.doesNotMatch(await systemPromptFor("worker", "P1.", (d) => ensureRulesFile(d)), /Start every reply with your name/);
   const edited = await systemPromptFor("worker", "P2.", (d) => {
     ensureRulesFile(d);
     writeFileSync(join(d, "rules.md"), "Owner rule for {{name}}.");

@@ -720,7 +720,7 @@ test("Agent Chat: Talk-to lists the online machine's agent, a message runs a tur
     assert.equal(a.say, "m1.example.test: The disk is 40% full.");
     assert.equal(minionTurns.length, 1);
     assert.equal(minionTurns[0]!.agent, "minion-agent");
-    assert.match(minionTurns[0]!.prompt, /Plain-reply rule[\s\S]*how is the disk\?$/);
+    assert.match(minionTurns[0]!.prompt, /Follow the reply style in your rules[\s\S]*how is the disk\?$/);
 
     const off = await ask({ text: "hello", to: "machine:old.example.test" });
     assert.equal(off.say, "old.example.test is offline");
@@ -732,7 +732,7 @@ test("Agent Chat: Talk-to lists the online machine's agent, a message runs a tur
     assert.match(overlordPrompts[0]!, /T9: running/);
     assert.match(overlordPrompts[0]!, /disk is at 40 percent/);
     assert.equal(minionTurns.length, 2); // mission_tell_machine reached the minion over the fleet
-    assert.match(minionTurns[1]!.prompt, /Plain-reply rule[\s\S]*check disk$/);
+    assert.match(minionTurns[1]!.prompt, /Follow the reply style in your rules[\s\S]*check disk$/);
     assert.match(m.say, /disk is fine/);
   } finally {
     server.close();

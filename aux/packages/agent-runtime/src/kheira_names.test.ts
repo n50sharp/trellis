@@ -14,7 +14,7 @@ test("R104b: no Welcome name -> the agent is Kheira, and the default rules and r
     ensureRulesFile(d);
     assert.equal(DEFAULT_AGENT_NAME, "Kheira");
     assert.equal(readAgentName(d), "Kheira");
-    assert.match(loadRules(d), /Start every reply with your name: "Kheira: "/);
+    assert.match(loadRules(d), /Do not start with your name; the chat shows who is speaking\./);
     assert.doesNotMatch(loadRules(d), /Trellis/);
     assert.equal(applyNamePrefix("Hi", " "), "Kheira: Hi");
   } finally {

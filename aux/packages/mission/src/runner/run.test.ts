@@ -446,7 +446,7 @@ test("R69: a mission task's prompt carries the plain-reply rule and the result k
   await h.runner.idle();
   await tick();
   const prompt = String((h.turns[0] as { prompt?: string; text?: string }).prompt ?? (h.turns[0] as { text?: string }).text ?? JSON.stringify(h.turns[0]));
-  assert.match(prompt, /Plain-reply rule: start with the outcome in one short plain line/);
+  assert.match(prompt, /Follow the reply style in your rules\./);
   assert.match(prompt, /Leave out ids, file paths and error codes unless the owner asks/);
   assert.ok(h.sent.some((s) => s.kind === "task.result"));
 });

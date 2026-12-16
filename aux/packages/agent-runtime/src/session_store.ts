@@ -20,6 +20,7 @@ import { busCall } from "./bus-tools.ts";
 import { CHANGES_TOOLSET } from "./change-tool.ts";
 import { sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
 import { loadRules, withBuiltInRules } from "./default_rules.ts";
+import { rulesForSession } from "./reply_style.ts";
 import type { DenialBreaker } from "./denial.ts";
 import { ESCALATION_TOOLSET } from "./escalate.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
@@ -220,7 +221,7 @@ async function createSession(rt: AgentRuntime, sessionId: string, mission?: Miss
   const notesSnap = await rt.notes.snapshot(sessionId);
   const skillIdx = skillIndex(await rt.skills.list());
   const prefixParts: PrefixParts = {
-    persona: buildSystemPrompt(rt.profile, withBuiltInRules(rt.profile.rules ?? loadRules(rt.stateDir))),
+    persona: buildSystemPrompt(rt.profile, rulesForSession(withBuiltInRules(rt.profile.rules ?? loadRules(rt.stateDir)), rt.agentId, sessionId)),
     notes: notesSnap.block,
     skillIndex: skillIdx,
     toolFrame: TOOL_USE_FRAME,

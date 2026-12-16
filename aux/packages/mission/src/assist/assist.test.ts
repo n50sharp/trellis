@@ -669,7 +669,7 @@ test("D39: the mission agent's tell_machine answer reaches the chat whole (it wa
 });
 
 test("R69: every agent prompt carries the plain-reply rule (helper, mission agent, machine agent)", async () => {
-  const rule = /Plain-reply rule: start with the outcome in one short plain line\. Use everyday words/;
+  const rule = /Follow the reply style in your rules\./;
   assert.match(assistPrompt("operate", "hi", {}), rule);
   assert.match(missionAgentPrompt("brief", "hi"), rule);
   assert.match(workPreamble(), rule);
