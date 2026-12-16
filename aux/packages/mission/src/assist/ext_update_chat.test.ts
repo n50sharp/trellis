@@ -1,10 +1,26 @@
 // In chat, an out-of-date add-on is named plainly when asked about the add-on or when an add-on action fails; same version shows nothing.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
 import { createAssist } from "./assist.ts";
-import { BrowserExtService, CURRENT_EXT_VERSION, extUpdateMessage } from "../browserext/service.ts";
+import { BrowserExtService, extUpdateMessage } from "../browserext/service.ts";
 import type { acceptWebSocket } from "../browserext/ws.ts";
+
+/** Writes the release state GET /mission/api/version reads, so the Kheira side of the comparison is a known version. */
+function seedRelease(dir: string, version: string): string {
+  const stateDir = path.join(dir, "state");
+  fs.mkdirSync(path.join(dir, "aux"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "aux", "state.json"), JSON.stringify({ current: "slot1", slots: { slot1: { version } } }));
+  return stateDir;
+}
+
+async function until(check: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(check(), what);
+}
 
 class FakeSocket {
   sent: string[] = [];
@@ -123,10 +139,11 @@ test("D100: when a browser add-on action fails in chat while version differs, th
 });
 
 test("D100: createAssist without deps.browserStatus reads the active BrowserExtService registered in mission/browserext", async () => {
-  // the add-on version moves with every release; the test only needs a real x.y.z (it used to pin "1.0.4")
-  assert.match(CURRENT_EXT_VERSION, /^\d+\.\d+\.\d+$/);
-  const svc = new BrowserExtService({ nodeId: "effibit01" });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ext-chat-"));
+  const stateDir = seedRelease(dir, "1.2.0");
+  const svc = new BrowserExtService({ nodeId: "effibit01", stateDir });
   try {
+    await until(() => svc.status().current_ext_version === "1.2.0", "the release version is read from the same source as /mission/api/version");
     const { ticket } = svc.issueTicket();
     const { session_token } = svc.pair(ticket);
     const ws = new FakeSocket();
@@ -158,7 +175,7 @@ test("D100: createAssist without deps.browserStatus reads the active BrowserExtS
       },
     });
     const r = await a2.ask({ screen: "operate", text: "click Save in my tab", mission_id: "m1" });
-    assert.match(r.say, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}:`));
+    assert.match(r.say, /Your Edge add-on is 1\.0\.3, Kheira is 1\.2\.0:/);
     assert.match(r.say, /\/get\/trellis-browser-ext\.zip/);
 
     svc.close();
@@ -175,34 +192,36 @@ test("D100: createAssist without deps.browserStatus reads the active BrowserExtS
   }
 });
 
-// V13A pinning tests: these PASS on the current code and are meant to be rewritten when the notice moves from the
-// hand-kept constant to the release version. Two current behaviours are pinned here:
-//   1. extUpdateMessage (mission/src/browserext/service.ts L61-75) skips only when the versions are EQUAL
-//      (`ext === cur`), so a NEWER add-on is still told to reload - the notice is not an "older" check yet.
-//   2. Kheira's side of that comparison is the hand-kept CURRENT_EXT_VERSION constant (L28) both as the default
-//      current_ext_version (L64) and in BrowserExtService.status() (L827); nothing reads the release version.
-test("V13A: a NEWER add-on still gets the reload line (the skip is equality, not age) and Kheira's side is the CURRENT_EXT_VERSION constant", () => {
-  // newer than Kheira (9.9.9 > 1.2.0): still named, with the URL form the chat uses
-  const newer = extUpdateMessage({ connected: true, browser: "Edge", ext_version: "9.9.9" }, true);
-  assert.equal(
-    newer,
-    `Your Edge add-on is 9.9.9, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`,
-    "any difference in either direction produces the notice; only EQUAL is skipped",
-  );
-  // older than Kheira: the same line (the case the owner reports today)
-  const older = extUpdateMessage({ connected: true, browser: "Chrome", ext_version: "1.0.3" }, false);
-  assert.equal(older, `Your Chrome add-on is 1.0.3, Kheira is ${CURRENT_EXT_VERSION}: open Chrome's extensions page and press Reload on the Kheira add-on, or get the new one here`);
-  // no current_ext_version in the status: the constant is the default Kheira side (service.ts L64)
-  assert.match(extUpdateMessage({ connected: true, ext_version: "1.0.3" }, false)!, new RegExp(`Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}:`));
-  // equal, and disconnected: nothing
-  assert.equal(extUpdateMessage({ connected: true, browser: "Edge", ext_version: CURRENT_EXT_VERSION, current_ext_version: CURRENT_EXT_VERSION }, true), null);
-  assert.equal(extUpdateMessage({ connected: false, ext_version: "1.0.3" }, true), null);
-  // the status a node publishes names the constant too, even with no add-on connected
-  const svc = new BrowserExtService({ nodeId: "effibit01" });
+// V13A pins (rewritten for the new behaviour): the notice appears ONLY when the add-on is strictly older than the
+// release version - equal and newer show nothing - and Kheira's side is the release version, not a hand-kept constant.
+test("V13A: only an OLDER add-on gets the reload line; equal and newer show nothing", () => {
+  // newer than Kheira: nothing at all
+  assert.equal(extUpdateMessage({ connected: true, browser: "Edge", ext_version: "9.9.9", current_ext_version: "1.2.0" }, true), null,
+    "a newer add-on is never told to reload");
+  // older than Kheira: the plain line, with the URL form the chat uses
+  const older = extUpdateMessage({ connected: true, browser: "Chrome", ext_version: "1.0.3", current_ext_version: "1.2.0" }, true);
+  assert.equal(older,
+    "Your Chrome add-on is 1.0.3, Kheira is 1.2.0: open Chrome's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)");
+  // patch versions count too: 1.2.0 is older than 1.2.1
+  assert.match(extUpdateMessage({ connected: true, ext_version: "1.2.0", current_ext_version: "1.2.1" }, false)!, /Kheira is 1\.2\.1:/);
+  // equal, disconnected, or a status with no current version: nothing
+  assert.equal(extUpdateMessage({ connected: true, browser: "Edge", ext_version: "1.2.0", current_ext_version: "1.2.0" }, true), null);
+  assert.equal(extUpdateMessage({ connected: false, ext_version: "1.0.3", current_ext_version: "1.2.0" }, true), null);
+  assert.equal(extUpdateMessage({ connected: true, ext_version: "1.0.3" }, true), null);
+});
+
+test("V13A: the status a node publishes names the release version (same source as GET /mission/api/version)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ext-chat-status-"));
   try {
-    assert.equal(svc.status().current_ext_version, CURRENT_EXT_VERSION);
+    const stateDir = seedRelease(dir, "1.4.2");
+    const svc = new BrowserExtService({ nodeId: "effibit01", stateDir });
+    try {
+      await until(() => svc.status().current_ext_version === "1.4.2", "the status names the release version from the state file");
+    } finally {
+      svc.close();
+    }
   } finally {
-    svc.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

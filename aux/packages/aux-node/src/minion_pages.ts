@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
 import { dedupePanesById } from "../../mission/src/canvasstate/index.ts";
-import { CURRENT_EXT_VERSION, type ExtPaneView } from "../../mission/src/browserext/service.ts";
+import { type ExtPaneView } from "../../mission/src/browserext/service.ts";
 import { agentPaneHere } from "./pane_canvas.ts";
 import { createMinionUi, type MinionUiDeps, type MinionUi } from "../../mission/src/minionui/index.ts";
 import { handleChatApprovalHttp, type ChatApprovals } from "../../mission/src/assist/index.ts";
@@ -307,13 +307,24 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   const extZipPath = opts.extZipPath ?? EXT_ZIP_FILE;
   const onError = opts.onError ?? (() => {});
   let boundPort = 0;
-  // The minion page's picker names this machine and the pane its agent acts in ("agent is here"); its canvas says when an
-  // attached tab's add-on is older than this Kheira
-  const minionPaneExtras = (): { node_name: string; agent_pane?: string; ext_current: string } => {
+  // The minion page's picker names this machine and the pane its agent works on; its canvas compares the add-on's
+  // version with the one this Kheira runs (the same value /mission/api/version answers with), and says nothing at all
+  // until that version is known.
+  let releaseVersion: Promise<string> | null = null;
+  const releaseVersionNow = (): Promise<string> => {
+    releaseVersion ??= (async () => {
+      const info = typeof opts.version === "function"
+        ? await opts.version()
+        : await resolveReleaseVersion({ stateDir: opts.stateDir, ...opts.version });
+      return info.version || "";
+    })().catch(() => "");
+    return releaseVersion;
+  };
+  const minionPaneExtras = async (): Promise<{ node_name: string; agent_pane?: string; ext_current: string }> => {
     let node_name = "";
     try { node_name = (opts.machineName ?? os.hostname)(); } catch { /* no name: the page shows none */ }
     const here = agentPaneHere();
-    return { node_name, ...(here ? { agent_pane: here } : {}), ext_current: CURRENT_EXT_VERSION };
+    return { node_name, ...(here ? { agent_pane: here } : {}), ext_current: await releaseVersionNow() };
   };
   // This machine's own Stop (null = not stopped); see the /ops/stop routes below
   let stopState: { at: string; by: string; closed: number } | null = null;
@@ -449,7 +460,7 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
       const nodeId = await thisNode();
       const withNode = <T extends object>(rows: readonly T[]) => rows.map((p) => ({ ...p, node_id: nodeId }));
       const panes = dedupePanesById([...withNode(opts.browserExt?.list?.() ?? []), ...withNode(host?.list() ?? [])]);
-      sendJson(res, 200, { node_id: nodeId, ...minionPaneExtras(), panes });
+      sendJson(res, 200, { node_id: nodeId, ...(await minionPaneExtras()), panes });
       return true;
     }],
     ["POST", "/mission/api/minion/open-app", async (req, res) => {

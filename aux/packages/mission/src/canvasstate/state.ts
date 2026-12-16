@@ -11,7 +11,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { atomicWriteJsonSync } from "@trellis/aux-sdk";
-import { CURRENT_EXT_VERSION } from "../browserext/service.ts";
+import { resolveReleaseVersion } from "../web/version.ts";
 
 export type SlotName = "main" | "second";
 
@@ -93,6 +93,8 @@ export function cleanRow(raw: unknown): CanvasPaneRow | null {
 export interface CanvasStateDeps {
   /** JSON file for the state (stateDir/canvas-state.json); memory only without it. */
   file?: string;
+  /** The node's state folder; the release version is read the same way GET /mission/api/version reads it. */
+  stateDir?: string;
   /** The agents' live panes on the main machine (the pane controller's list), as rows. */
   livePanes?: () => Promise<CanvasPaneRow[]> | CanvasPaneRow[];
 }
@@ -122,6 +124,10 @@ function ownerPicks(r: MissionRec, key: string): void {
 }
 
 export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
+  // Read once per canvas: the same release version GET /mission/api/version answers with.
+  let releaseVersion: Promise<string> | undefined;
+  const currentReleaseVersion = (): Promise<string> =>
+    (releaseVersion ??= resolveReleaseVersion({ stateDir: d.stateDir }).then((v) => v.version || "").catch(() => ""));
   let recs: Record<string, MissionRec> = {};
   if (d.file) {
     try {
@@ -143,9 +149,10 @@ export function createCanvasState(d: CanvasStateDeps = {}): CanvasState {
       const liveKeys = new Set(live.map(paneKey));
       const slots: CanvasView["slots"] = {};
       for (const s of ["main", "second"] as const) if (r.slots[s] !== undefined) slots[s] = r.slots[s];
+      const ext_current = await currentReleaseVersion();
       const body = {
         slots, owner_panes: r.owner_panes, agent_panes, ...(r.agent_pane ? { agent_pane: r.agent_pane } : {}),
-        ...(r.owner_pick === true ? { owner_pick: true as const } : {}), ext_current: CURRENT_EXT_VERSION,
+        ...(r.owner_pick === true ? { owner_pick: true as const } : {}), ext_current,
       };
       const rev = crypto.createHash("sha1").update(JSON.stringify(body)).digest("hex").slice(0, 12);
       return { rev, ...body };

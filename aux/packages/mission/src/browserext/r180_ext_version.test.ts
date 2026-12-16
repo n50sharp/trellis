@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BrowserExtService, CURRENT_EXT_VERSION } from "./service.ts";
+import { BrowserExtService } from "./service.ts";
 import type { acceptWebSocket } from "./ws.ts";
 
 class FakeSocket {
@@ -31,12 +31,12 @@ function connect(svc: BrowserExtService, version: string, browser: string, tabId
 test("R180: each attached tab carries its add-on's version and browser; status names the oldest connected add-on", () => {
   const svc = new BrowserExtService({ nodeId: "n-ryzen", requestTimeoutMs: 200 });
   try {
-    connect(svc, CURRENT_EXT_VERSION, "Edge", 7, "http://127.0.0.1:42003/");
+    connect(svc, "9.9.9", "Edge", 7, "http://127.0.0.1:42003/");
     connect(svc, "1.0.14", "chrome", 9, "http://127.0.0.1:42003/#v=2");
     const tabs = svc.list();
     assert.equal(tabs.length, 2);
     const byVersion = Object.fromEntries(tabs.map((t) => [t.ext_version, t.ext_browser]));
-    assert.deepEqual(byVersion, { [CURRENT_EXT_VERSION]: "Edge", "1.0.14": "chrome" });
+    assert.deepEqual(byVersion, { "9.9.9": "Edge", "1.0.14": "chrome" });
     const s = svc.status();
     assert.equal(s.ext_version, "1.0.14", "the old add-on is the one the owner must hear about");
     assert.equal(s.browser, "chrome", "...named with its own browser");

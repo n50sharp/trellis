@@ -13,7 +13,7 @@ export function extUpdateParts(status) {
   if (!status?.connected) return null;
   const ext = typeof status.ext_version === "string" ? status.ext_version.trim() : "";
   const cur = typeof status.current_ext_version === "string" ? status.current_ext_version.trim() : "";
-  if (!ext || !cur || ext === cur) return null;
+  if (!ext || !cur || !versionOlder(ext, cur)) return null;
   const { name, possessive } = extBrowserLabel(status.browser);
   return {
     prefix: `Your ${name} add-on is ${ext}, Kheira is ${cur}: open ${possessive} extensions page and press Reload on the Kheira add-on, or get the new one `,

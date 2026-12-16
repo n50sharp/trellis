@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { createBrowserExtHttp } from "./http.ts";
 import { createFilePairingStore, createMemoryPairingStore, hashToken } from "./pairing_store.ts";
-import { BrowserExtService, CURRENT_EXT_VERSION, OPEN_TAB_ADDRESS_NOT_CONNECTED, sensitiveRefs, type ExtActionItem, type ExtPaneEvent } from "./service.ts";
+import { BrowserExtService, sensitiveRefs, OPEN_TAB_ADDRESS_NOT_CONNECTED, type ExtActionItem, type ExtPaneEvent } from "./service.ts";
 import type { WsConn } from "./ws.ts";
 
 interface Rig {
@@ -840,7 +840,7 @@ test("D63: a current add-on that does not answer keeps the plain 'did not answer
   const r = await rig({ requestTimeoutMs: 60 });
   try {
     const x = await fakeExt(r, { act: () => ({ ok: true }) });
-    x.ws.send(JSON.stringify({ type: "hello", ext_version: CURRENT_EXT_VERSION, browser: "Edge", caps: ["open_tab", "shot", "attach_tab"] }));
+    x.ws.send(JSON.stringify({ type: "hello", ext_version: "1.2.0", browser: "Edge", caps: ["open_tab", "shot", "attach_tab"] }));
     await new Promise((ok) => setTimeout(ok, 30));
     x.ws.onmessage = null;
     x.attach(4);
@@ -854,9 +854,10 @@ test("D63: a current add-on that does not answer keeps the plain 'did not answer
   }
 });
 
-test("D63: the version the node knows as current is the one in the add-on's manifest.json", () => {
+test("D63: the version the node knows as current is the release version, not the add-on's own manifest", () => {
+  // the add-on manifest is the add-on's business now; the comparison uses the release version (see ext_update.test.ts)
   const manifest = JSON.parse(readFileSync(new URL("../../../browser-ext/static/manifest.json", import.meta.url), "utf8")) as { version: string };
-  assert.equal(CURRENT_EXT_VERSION, manifest.version);
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
 });
 
 test("K29: sensitiveRefs ignores value \"...\" text so non-sensitive fields stay typable while real password fields stay forbidden", async () => {

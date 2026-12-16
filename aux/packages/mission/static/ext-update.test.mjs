@@ -1,10 +1,17 @@
-// D100 (Kheira v1.0.4): minion and overlord pages show one plain line with a download link when the connected add-on version differs, and nothing when it matches.
+// D100 (Kheira v1.0.4): minion and overlord pages show one plain line with a download link when the connected add-on version is OLDER, and nothing when it is equal or newer.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FakeDocument } from "../src/kanban/fakedom.ts";
+import { extUpdateParts } from "./ext-update.mjs";
 import { mountMinionOperate } from "./minion-operate.mjs";
 import { mountOperate } from "./operate.mjs";
+
+test("V13A: the page's rule is only-if-older (unit): older shows, equal and newer show nothing", () => {
+  assert.equal(extUpdateParts({ connected: true, ext_version: "1.0.3", current_ext_version: "1.0.4" }) !== null, true);
+  assert.equal(extUpdateParts({ connected: true, ext_version: "1.0.4", current_ext_version: "1.0.4" }), null);
+  assert.equal(extUpdateParts({ connected: true, ext_version: "1.0.5", current_ext_version: "1.0.4" }), null);
+});
 
 function makeMinionDoc() {
   const doc = new FakeDocument();
@@ -86,7 +93,7 @@ function mockFetch(routes) {
   };
 }
 
-test("D100: minion page shows plain update line and zip link on mismatch, and hides it on match", async () => {
+test("D100: minion page shows plain update line and zip link when the add-on is older, and hides it when it is newer", async () => {
   const doc1 = makeMinionDoc();
   const m1 = mountMinionOperate({
     doc: doc1,
@@ -128,7 +135,7 @@ test("D100: minion page shows plain update line and zip link on mismatch, and hi
       "/mission/api/mode": () => ({ status: 200, body: { mode: "operator" } }),
       "/mission/api/browser/status": () => ({
         status: 200,
-        body: { connected: true, browser: "Edge", ext_version: "1.0.4", current_ext_version: "1.0.4", download: "/get/trellis-browser-ext.zip", tabs: [] },
+        body: { connected: true, browser: "Edge", ext_version: "1.0.5", current_ext_version: "1.0.4", download: "/get/trellis-browser-ext.zip", tabs: [] },
       }),
     }),
   });
@@ -139,7 +146,7 @@ test("D100: minion page shows plain update line and zip link on mismatch, and hi
   m2.close();
 });
 
-test("D100: overlord page shows plain update line and zip link on mismatch, and hides it on match", async () => {
+test("D100: overlord page shows plain update line and zip link when the add-on is older, and hides it when it is newer", async () => {
   const doc1 = makeOverlordDoc();
   const o1 = mountOperate(doc1, {
     canvasPollMs: 0,
@@ -176,7 +183,7 @@ test("D100: overlord page shows plain update line and zip link on mismatch, and 
       "/mission/api/missions": () => ({ status: 200, body: { login: "ngom", missions: [] } }),
       "/mission/api/browser/status": () => ({
         status: 200,
-        body: { connected: true, browser: "Edge", ext_version: "1.0.4", current_ext_version: "1.0.4", download: "/get/trellis-browser-ext.zip", tabs: [] },
+        body: { connected: true, browser: "Edge", ext_version: "1.0.5", current_ext_version: "1.0.4", download: "/get/trellis-browser-ext.zip", tabs: [] },
       }),
     }),
   });

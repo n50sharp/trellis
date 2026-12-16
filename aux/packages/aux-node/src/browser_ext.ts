@@ -456,6 +456,7 @@ export function createBrowserExt(o: BrowserExtWiringOptions): BrowserExtWiring {
   const service = new BrowserExtService({
     nodeId: o.nodeId,
     store: o.pairingStore ?? createFilePairingStore(path.join(resolveAuxStateDir(o.stateDir), PAIRING_FILE)),
+    ...(o.stateDir ? { stateDir: o.stateDir } : {}),
     ...(o.requestTimeoutMs ? { requestTimeoutMs: o.requestTimeoutMs } : {}),
     ...(o.now ? { now: o.now } : {}),
     // one pane_action per act, like the pane controller writes (ledger.append, kind pane_action)

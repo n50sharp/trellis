@@ -1075,6 +1075,7 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     };
     const state = oneCanvasState(createCanvasState({
       ...(deps.stateDir ? { file: path.join(deps.stateDir, "canvas-state.json") } : {}),
+      ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       livePanes: async (): Promise<CanvasPaneRow[]> => {
         const ctl = localPanes() as unknown as { list?: () => Array<Record<string, unknown>> } | null | undefined;
         if (!ctl?.list) return [];

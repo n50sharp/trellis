@@ -8,6 +8,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { hashToken, type PairingRecord, type PairingStore } from "./pairing_store.ts";
 import type { WsConn } from "./ws.ts";
 import { TabHolds, type PaneSession } from "./holds.ts";
+import { resolveReleaseVersion } from "../web/version.ts";
 import { createLogger, type Logger } from "../../../aux-sdk/src/log.ts";
 
 export const TICKET_TTL_MS = 30_000;
@@ -24,8 +25,6 @@ export const OPEN_TAB_ADDRESS_NOT_CONNECTED = "The page is open in your browser,
 export const OPEN_TAB_TOO_OLD = "Update the Kheira browser add-on (reload it) to use Open in my real browser.";
 /** What a request to an out-of-date add-on says when it does not answer (instead of "did not answer"). */
 export const EXT_OUT_OF_DATE = "The browser add-on is out of date: update it";
-/** The add-on version this Kheira ships (static/manifest.json of @trellis/browser-ext; a test keeps the two equal). */
-export const CURRENT_EXT_VERSION = "1.2.0";
 export const SNAPSHOT_BUDGET = 6000;
 
 export interface ExtStatusSummary {
@@ -57,12 +56,12 @@ export function getRegisteredBrowserStatus(): ExtStatusSummary | null {
   return registeredBrowserStatus ? (registeredBrowserStatus() ?? null) : null;
 }
 
-/** Plain one-line notice when a connected add-on's version differs from Kheira's; null when matching or disconnected. */
+/** Plain one-line notice when a connected add-on is older than Kheira; null when equal, newer, or disconnected. */
 export function extUpdateMessage(status: ExtStatusSummary | null | undefined, includeUrl = false): string | null {
   if (!status?.connected) return null;
   const ext = (status.ext_version ?? "").trim();
-  const cur = (status.current_ext_version ?? CURRENT_EXT_VERSION).trim();
-  if (!ext || !cur || ext === cur) return null;
+  const cur = (status.current_ext_version ?? "").trim();
+  if (!ext || !cur || !versionOlder(ext, cur)) return null;
   const { name, possessive } = extBrowserLabel(status.browser);
   const base = `Your ${name} add-on is ${ext}, Kheira is ${cur}: open ${possessive} extensions page and press Reload on the Kheira add-on, or get the new one here`;
   if (!includeUrl) return base;
@@ -192,6 +191,8 @@ export interface BrowserExtOptions {
   onAction?: (paneId: string, item: ExtActionItem) => void;
   onError?: (err: unknown) => void;
   log?: Pick<Logger, "info">;
+  /** The node's state folder; the release version is read the same way GET /mission/api/version reads it. */
+  stateDir?: string;
 }
 
 interface Pending {
@@ -309,12 +310,17 @@ export class BrowserExtService {
   /** Which session holds each pane of this node (the attached tabs and Kheira's own panes): one session per tab. */
   readonly holds: TabHolds;
   private readonly log: Pick<Logger, "info">;
+  /** The running release version (same source as GET /mission/api/version); "" until the first read finishes. */
+  private releaseVersion = "";
 
   constructor(opts: BrowserExtOptions) {
     this.o = opts;
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? createLogger();
     this.holds = new TabHolds({ now: () => this.now() });
+    void resolveReleaseVersion({ stateDir: opts.stateDir })
+      .then((v) => { this.releaseVersion = v.version || ""; })
+      .catch(() => {});
     registerBrowserStatusSupplier(this.statusSupplier);
     if (opts.store) {
       try {
@@ -811,6 +817,11 @@ export class BrowserExtService {
     this.canvas = { main: slots.main ?? null, second: slots.second ?? null };
   }
 
+  /** The release version this Kheira runs; "" when it is not known yet (no notice is shown then). */
+  private currentExtVersion(): string {
+    return this.releaseVersion.trim();
+  }
+
   status(): { connected: boolean; browser?: string; ext_version?: string; current_ext_version: string; tabs: ExtPaneView[] } {
     let browser: string | undefined;
     let ext: string | undefined;
@@ -824,7 +835,7 @@ export class BrowserExtService {
         browser = s.browser || browser;
       } else if (!browser) browser = s.browser || browser;
     }
-    return { connected, ...(browser ? { browser } : {}), ...(ext ? { ext_version: ext } : {}), current_ext_version: CURRENT_EXT_VERSION, tabs: this.list() };
+    return { connected, ...(browser ? { browser } : {}), ...(ext ? { ext_version: ext } : {}), current_ext_version: this.currentExtVersion(), tabs: this.list() };
   }
 
   private request(s: Session, paneId: string, msg: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -835,7 +846,8 @@ export class BrowserExtService {
       const timer = setTimeout(() => {
         s.pending.delete(reqId);
         // An add-on that is out of date (it said hello without open_tab, or with an older version) is told to update
-        const old = !s.caps?.has("open_tab") || versionOlder(s.extVersion, CURRENT_EXT_VERSION);
+        const cur = this.currentExtVersion();
+        const old = !s.caps?.has("open_tab") || (cur ? versionOlder(s.extVersion, cur) : false);
         reject(new BrowserExtError("timeout", old ? EXT_OUT_OF_DATE : `the browser did not answer in ${Math.round((this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / 1000)} s`));
       }, this.o.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
       timer.unref?.();
@@ -1209,7 +1221,7 @@ export class BrowserExtService {
         ? "the link to the browser dropped while this ran; the page may or may not have changed, so read it again before the next step"
         : raw;
       const mismatch = msg !== EXT_OUT_OF_DATE
-        ? extUpdateMessage({ connected: true, browser: s.browser, ext_version: s.extVersion, current_ext_version: CURRENT_EXT_VERSION })
+        ? extUpdateMessage({ connected: true, browser: s.browser, ext_version: s.extVersion, current_ext_version: this.currentExtVersion() })
         : null;
       if (mismatch) msg = `${msg}\n${mismatch}`;
       error = { code, message: msg };

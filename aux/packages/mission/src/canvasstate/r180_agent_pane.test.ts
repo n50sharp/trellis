@@ -8,7 +8,6 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { CURRENT_EXT_VERSION } from "../browserext/service.ts";
 import { cleanRow, createCanvasState } from "./index.ts";
 
 test("R180: the agent's pane becomes the main slot while no owner pick holds; the owner's pick then holds even when the agent moves", async () => {
@@ -45,26 +44,22 @@ test("R180: the agent's pane becomes the main slot while no owner pick holds; th
 test("R180 item 4: the view says Kheira's add-on version, and rows keep the tab's add-on version and session", async () => {
   const s = createCanvasState({ livePanes: () => [{ pane_id: "x-1-ab", node_id: "n-ryzen", source: "browser_ext", ext_version: "1.0.14", session_name: "Changi" }] });
   const v = await s.view("m1");
-  assert.equal(v.ext_current, CURRENT_EXT_VERSION);
+  assert.equal(typeof v.ext_current, "string");
   assert.equal(v.agent_panes[0]!.ext_version, "1.0.14");
   const row = cleanRow({ pane_id: "x-2", node_id: "n-eff", ext_version: "1.0.19", ext_browser: "chrome", session_name: "Agent Chat", evil: "x" });
   assert.deepEqual(row, { pane_id: "x-2", node_id: "n-eff", ext_version: "1.0.19", ext_browser: "chrome", session_name: "Agent Chat" });
 });
 
-// V13A pinning test: PASSES on the current code and must be rewritten when the notice moves to the release version.
-// Today the canvas's Kheira side of the add-on comparison is the hand-kept CURRENT_EXT_VERSION constant
-// (mission/src/canvasstate/state.ts L148, imported at L14) - it is NOT taken from the connected add-on and NOT taken
-// from the release version. So even a NEWER add-on (1.9.0 > 1.2.0) leaves ext_current at the constant, which is why
-// the canvas offers the update for any difference at all, not only when the add-on is older.
-test("V13A: ext_current is the hand-kept CURRENT_EXT_VERSION constant, never the add-on's own version and never a release version", async () => {
-  assert.match(CURRENT_EXT_VERSION, /^\d+\.\d+\.\d+$/, "a hand-kept x.y.z constant in mission/src/browserext/service.ts");
-  // nothing connected: the state still names Kheira's add-on version (it comes from the constant alone)
-  const idle = await createCanvasState({ livePanes: () => [] }).view("m1");
-  assert.equal(idle.ext_current, CURRENT_EXT_VERSION);
-  // a newer add-on attached: Kheira's side stays the constant (the pane's own version is kept beside it for the canvas)
-  const s = createCanvasState({ livePanes: () => [{ pane_id: "x-9-ab", node_id: "n-ryzen", source: "browser_ext", ext_version: "1.9.0" }] });
+// V13A pin (rewritten for the new behaviour): the canvas's Kheira side is the release version, read from the same
+// source as GET /mission/api/version - never the connected add-on's own version and never a hand-kept constant.
+test("V13A: ext_current is the release version, never the add-on's own version", async () => {
+  // a release state file (the same source /mission/api/version reads) with nothing connected
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cs-v13a-"));
+  fs.mkdirSync(path.join(dir, "aux"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "aux", "state.json"), JSON.stringify({ current: "slot1", slots: { slot1: { version: "1.3.1" } } }));
+  const s = createCanvasState({ stateDir: path.join(dir, "state"), livePanes: () => [{ pane_id: "x-9-ab", node_id: "n-ryzen", source: "browser_ext", ext_version: "9.9.9" }] });
   const v = await s.view("m1");
-  assert.equal(v.ext_current, CURRENT_EXT_VERSION, "the constant is not copied from the add-on it is compared against");
-  assert.equal(v.agent_panes[0]!.ext_version, "1.9.0");
-  assert.notEqual(v.ext_current, v.agent_panes[0]!.ext_version, "1.9.0 is newer than the constant, and still differs from it");
+  assert.equal(v.ext_current, "1.3.1", "the canvas names the release version");
+  assert.equal(v.agent_panes[0]!.ext_version, "9.9.9");
+  fs.rmSync(dir, { recursive: true, force: true });
 });

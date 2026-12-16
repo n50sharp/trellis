@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ExplorePaneRow, ExploreSessionPort } from "../../mission/src/assist/explore_chat.ts";
 import { createChatApprovals } from "../../mission/src/assist/index.ts";
-import { CURRENT_EXT_VERSION } from "../../mission/src/browserext/service.ts";
+
 import { EXPLORE_DEFAULT_MS } from "../../mission/src/learn/explore.ts";
 import { isExploring } from "../../mission/src/learn/explore_stop.ts";
 import { buildSkillText } from "../../mission/src/learn/skillfile.ts";
@@ -692,14 +692,14 @@ test("R38 rework + R198-E: the real minion page has no Terminal card (terminal.m
 // Real: the extension service + its HTTP/WebSocket door (a real WebSocket plays the extension), the minion's wireUiMinion
 // pane_op handler, the real carrier shape (terminal.run out, terminal.out back). Only the core port and publisher are fakes.
 
-async function extRig(wrap: ((ext: ReturnType<typeof createBrowserExt>) => unknown) | null) {
+async function extRig(wrap: ((ext: ReturnType<typeof createBrowserExt>) => unknown) | null, stateDir?: string) {
   const sent: Array<{ kind: string; payload: any }> = [];
   const subs: Array<(d: FleetDelivery) => void> = [];
   const port = {
     async call(method: string, params?: any) { if (method === "fleet.send") sent.push(params); return {} as never; },
     subscribe(_k: string[], cb: (d: FleetDelivery) => void) { subs.push(cb); return () => {}; },
   };
-  const ext = createBrowserExt({ nodeId: () => "n_eff", core: { async call() { return [] as never; } }, publisher: { async publish() {} } as never });
+  const ext = createBrowserExt({ nodeId: () => "n_eff", core: { async call() { return [] as never; } }, publisher: { async publish() {} } as never, ...(stateDir ? { stateDir } : {}) });
   setNodeBrowserExt(ext);
   const dispose = wireUiMinion({ port: port as never, agent: async () => "worker", onError: (e) => { throw e; }, panes: (wrap ? wrap(ext) : null) as never });
   const srv = http.createServer((req, res) => void ext.http.handle(req, res).then((d) => d || (res.writeHead(404), res.end())));
@@ -875,10 +875,14 @@ test("D65: the minion page's open-app with real_browser false on a paired node o
 test("D100: wireMinionPages / createMinionChat reads the connected add-on status through the real BrowserExt wiring (no injected browserStatus)", async () => {
   const { wireMinionPages } = await import("./wire_ui_minion.ts");
   const { createChatApprovals } = await import("../../mission/src/assist/approvals.ts");
-  const x = await extRig(null);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "d100-wmp-"));
+  const stateDir = path.join(dir, "state");
+  fs.mkdirSync(path.join(dir, "aux"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "aux", "state.json"), JSON.stringify({ current: "slot1", slots: { slot1: { version: "1.2.0" } } }));
+  const x = await extRig(null, stateDir);
   let w: Awaited<ReturnType<typeof wireMinionPages>> = null;
   try {
+    await until(() => x.ext.service.status().current_ext_version === "1.2.0", "the service reads the release version from the release state");
     x.ws.send(JSON.stringify({ type: "hello", ext_version: "1.0.3", browser: "Edge" }));
     await until(() => x.ext.service.status().connected === true, "connected");
 
@@ -919,7 +923,7 @@ test("D100: wireMinionPages / createMinionChat reads the connected add-on status
       return (await res.json()) as { say: string };
     };
 
-    const expectedLine = `Your Edge add-on is 1.0.3, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`;
+    const expectedLine = "Your Edge add-on is 1.0.3, Kheira is 1.2.0: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)";
     // The notice is a chat/UI line only: no model prompt carries it, whatever the two versions are.
     const noticeInPrompt = /add-on update notice|Your Edge add-on is|press Reload on the Kheira add-on|trellis-browser-ext\.zip/i;
     await postAssist("why is my Edge add-on not working?");
@@ -933,25 +937,27 @@ test("D100: wireMinionPages / createMinionChat reads the connected add-on status
 
     assert.doesNotMatch(prompts.at(-1)!, noticeInPrompt, "failed step: the prompt still has no notice text (only the reply does)");
 
-    // V13A pin: the same add-on now reports a version NEWER than Kheira's. The reply line still follows the current
-    // comparison (service.ts L65, Kheira's side is the hand-kept CURRENT_EXT_VERSION), but the model prompt carries nothing.
+    // V13A pin: the same add-on now reports a version NEWER than Kheira's. The notice is only for an OLDER add-on, so
+    // neither the reply nor the model prompt carries the line now.
     x.ws.send(JSON.stringify({ type: "hello", ext_version: "9.9.9", browser: "Edge" }));
     await until(() => x.ext.service.status().ext_version === "9.9.9", "re-hello with a newer add-on version");
-    assert.equal(x.ext.service.status().current_ext_version, CURRENT_EXT_VERSION, "Kheira's side is the constant, not the release version");
+    assert.equal(x.ext.service.status().current_ext_version, "1.2.0", "Kheira's side is the release version");
     const before = prompts.length;
-    await postAssist("why is my Edge add-on not working?");
-    const newerLine = `Your Edge add-on is 9.9.9, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`;
+    currentReports.push({ ok: false, summary: "click failed" });
+    const r3 = await postAssist("click Save in my tab");
     assert.ok(prompts.length > before, "the ask ran a turn");
+    assert.ok(!r3.say.includes("Kheira is 1.2.0"), `a newer add-on is never told to reload; got: ${r3.say}`);
     const newest = prompts.at(-1)!;
-    assert.ok(!newest.includes(newerLine), `the prompt must not carry the newer-add-on line; got: ${newest}`);
     assert.doesNotMatch(newest, noticeInPrompt, "newer add-on: no notice text in the prompt");
 
-    // equal versions: still nothing in the prompt
-    x.ws.send(JSON.stringify({ type: "hello", ext_version: CURRENT_EXT_VERSION, browser: "Edge" }));
-    await until(() => x.ext.service.status().ext_version === CURRENT_EXT_VERSION, "re-hello with the same add-on version");
+    // equal versions: still nothing in the prompt or the reply
+    currentReports.length = 0;
+    x.ws.send(JSON.stringify({ type: "hello", ext_version: "1.2.0", browser: "Edge" }));
+    await until(() => x.ext.service.status().ext_version === "1.2.0", "re-hello with the same add-on version");
     const beforeEqual = prompts.length;
-    await postAssist("why is my Edge add-on not working?");
+    const r4 = await postAssist("click Save in my tab");
     assert.ok(prompts.length > beforeEqual, "the ask ran a turn");
+    assert.ok(!r4.say.includes("Kheira is 1.2.0"), `an add-on at the release version gets no notice; got: ${r4.say}`);
     assert.doesNotMatch(prompts.at(-1)!, noticeInPrompt, "equal versions: no notice text in the prompt");
   } finally {
     await w?.close();

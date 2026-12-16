@@ -8,7 +8,7 @@ import path from "node:path";
 import { mock, test } from "node:test";
 import { createChatApprovals } from "../../mission/src/assist/approvals.ts";
 import { assistControlFromTurns } from "../../mission/src/assist/control.ts";
-import { CURRENT_EXT_VERSION, extUpdateMessage } from "../../mission/src/browserext/service.ts";
+import { extUpdateMessage } from "../../mission/src/browserext/service.ts";
 import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
 import type { AgentStep } from "../../mission/src/runner/index.ts";
 
@@ -1061,7 +1061,11 @@ test("D38: a hand-off to the main machine itself waits for its task result from 
 
 test("D100: wireUiOverlord Agent Chat reads the connected add-on status through the real BrowserExt wiring (no injected browserStatus)", async () => {
   const { createBrowserExt } = await import("./browser_ext.ts");
-  const ext = createBrowserExt({ nodeId: () => "ov.example.test", core: { async call() { return [] as never; } }, publisher: { async publish() {} } as never });
+  const extDir = fs.mkdtempSync(path.join(os.tmpdir(), "d100-ov-"));
+  const extStateDir = path.join(extDir, "state");
+  fs.mkdirSync(path.join(extDir, "aux"), { recursive: true });
+  fs.writeFileSync(path.join(extDir, "aux", "state.json"), JSON.stringify({ current: "slot1", slots: { slot1: { version: "1.2.0" } } }));
+  const ext = createBrowserExt({ nodeId: () => "ov.example.test", core: { async call() { return [] as never; } }, publisher: { async publish() {} } as never, stateDir: extStateDir });
   const extSrv = http.createServer((req, res) => void ext.http.handle(req, res).then((d) => d || (res.writeHead(404), res.end())));
   extSrv.on("upgrade", (req, sock, head) => void (ext.http.upgrade(req, sock, head) || sock.destroy()));
   await new Promise<void>((r) => extSrv.listen(0, "127.0.0.1", r));
@@ -1071,8 +1075,9 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
   const ws = new WebSocket(`ws://${extBase}/mission/api/browser/session`, [`trellis-ext.${paired.session_token}`]);
   await new Promise<void>((r) => (ws.onopen = () => r()));
   ws.send(JSON.stringify({ type: "hello", ext_version: "1.0.3", browser: "Edge", tabs: [] }));
-  for (let i = 0; i < 200 && !ext.service.status().connected; i++) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 200 && (ext.service.status().current_ext_version !== "1.2.0" || !ext.service.status().connected); i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(ext.service.status().connected, true);
+  assert.equal(ext.service.status().current_ext_version, "1.2.0", "the release version comes from the same source as /mission/api/version");
 
   const core = new Core();
   const prompts: string[] = [];
@@ -1113,27 +1118,21 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
     const r2 = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "click Save in my tab", mission_id: "m1" }) });
     assert.equal(r2.status, 200, await r2.clone().text());
     const b2 = (await r2.json()) as { say: string };
-    assert.match(b2.say, new RegExp(`Your Edge add-on is 1\\.0\\.3, Kheira is ${CURRENT_EXT_VERSION.replace(/\./g, "\\.")}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here`));
+    assert.match(b2.say, /Your Edge add-on is 1\.0\.3, Kheira is 1\.2\.0: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here/);
     assert.match(b2.say, /\/get\/trellis-browser-ext\.zip/);
     assert.doesNotMatch(prompts.at(-1)!, noticeInPrompt, "failed step: the prompt still has no notice text (only the reply does)");
 
-    // V13A pin (passes on the current code, rewrite when the notice moves to the release version): the add-on now reports
-    // a version NEWER than Kheira's - not "old" - and the node's own status still yields the reload line, because the skip
-    // is equality (service.ts L65), not age. Kheira's side is the hand-kept CURRENT_EXT_VERSION constant, in the status
-    // route as well as in the line.
+    // V13A pin: the add-on now reports a version NEWER than Kheira's. The notice is only for an OLDER add-on, so the node
+    // yields no reload line and the status route names the release version.
     ws.send(JSON.stringify({ type: "hello", ext_version: "9.9.9", browser: "Edge", tabs: [] }));
     for (let i = 0; i < 200 && ext.service.status().ext_version !== "9.9.9"; i++) await new Promise((r) => setTimeout(r, 10));
     assert.equal(ext.service.status().ext_version, "9.9.9", "the newer hello reached the add-on service");
-    assert.equal(
-      extUpdateMessage(ext.service.status(), true),
-      `Your Edge add-on is 9.9.9, Kheira is ${CURRENT_EXT_VERSION}: open Edge's extensions page and press Reload on the Kheira add-on, or get the new one here (/get/trellis-browser-ext.zip)`,
-      "a newer add-on is not older, yet the node still reports the reload line",
-    );
+    assert.equal(extUpdateMessage(ext.service.status(), true), null, "a newer add-on is not older, so there is no reload line");
     const st = (await (await fetch(`http://${extBase}/mission/api/browser/status`)).json()) as { current_ext_version: string };
-    assert.equal(st.current_ext_version, CURRENT_EXT_VERSION, "the status route names the constant, not the release version");
+    assert.equal(st.current_ext_version, "1.2.0", "the status route names the release version");
 
     // newer and equal add-on: the ask still sends no notice text to the model
-    for (const v of ["9.9.9", CURRENT_EXT_VERSION]) {
+    for (const v of ["9.9.9", "1.2.0"]) {
       ws.send(JSON.stringify({ type: "hello", ext_version: v, browser: "Edge", tabs: [] }));
       for (let i = 0; i < 200 && ext.service.status().ext_version !== v; i++) await new Promise((r) => setTimeout(r, 10));
       assert.equal(ext.service.status().ext_version, v);
@@ -1149,6 +1148,7 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
     await new Promise<void>((r) => extSrv.close(() => r()));
     ext.service.close();
     server.close();
+    fs.rmSync(extDir, { recursive: true, force: true });
     await ui();
   }
 });
