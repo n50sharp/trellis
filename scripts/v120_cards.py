@@ -1397,6 +1397,16 @@ CARDS += [
          TESTS1ST],
   test="pane tests: the tool text tells the model to press Enter and then click the list item; submit has a description",
   out="the add-on, skills, default Enter behaviour, the chat session (K45)."),
+ TNC(key="k50", who="t3-claude", pts=3, wave=35, after=["k46"],
+  title="v1.2.0 K50 'open <app> in the canvas' on the minion page chat opens Kheira's own pane, not the owner's Edge (K49)",
+  owns=[AN + "wire_ui_minion.ts", AN + "wire_ui_minion.test.ts", "aux/packages/tools/src/pane.ts", "aux/packages/tools/src/pane.test.ts", LEARN],
+  accept=ACC("aux-node", "tools"),
+  steps=["Why: item K50, owner Cheng 16 Dec verbatim 'it still open in the browser when i followed your instruction' (said `open <app> in the canvas`). PROVEN live on effibit01 (docs/e2e-effibit01/2026-12-16/k49-open-in-canvas.md, section 1, owner's own two turns + 5 canvas/Kheira requests): the page chat goes straight to the minion agent (createMinionChat askInner ~L790-829 -> ownerTurn), which has NO canvas rule: it sent real_browser:false 0 of 5 times (true 3 times, left out 3 times, always canvas:\"main\"). With the add-on paired, aux-node/src/browser_ext.ts ~L700 `implicitReal` sends a pane_open with no real_browser to the owner's real Edge, so the page opened in his browser. The overlord chat does this in code before any model (chat_actions.ts L207-210 pageActionOf `open_app ... in the canvas`) and a real page then asks Kheira's own browser (real_browser:false).",
+         "Two small changes, no new option or flag. (1) In wire_ui_minion.ts askInner, before ownerTurn: run pageActionOf from the assist chat_actions on the owner's words; when it returns open_app with the in-the-canvas grammar, open the address directly through this machine's own open-app handler (handleMinionOpenApp behind POST /mission/api/minion/open-app) with real_browser:false and canvas main, push the plain reply (`Opened <address> in the Kheira canvas.`, or the handler's plain error) and do NOT start a model turn. Plain `open example.com` with no canvas words is unchanged (real Edge, as the owner has it today). (2) In tools/src/pane.ts pane_open description (~L276) add: `canvas only picks where the page shows; while the owner's add-on is paired the page is still a tab in the owner's Edge. When the owner says in the canvas, in Kheira or not in my browser, pass real_browser false.` so model-driven opens (mission steps, add-on side panel, reworded asks) get the rule too.",
+         "Tests first, each failing before, REAL words from the K49 table: (a) createMinionChat with a fake open-app handler: `open https://example.com in the canvas`, `open example.com in the Kheira canvas` and `open http://127.0.0.1:3000 in canvas` call the handler once with real_browser false and canvas main, no model turn, plain reply; (b) `open example.com` and `open example.com in my browser` start the model turn as before and call no handler; (c) a handler error becomes a plain reply, never a thrown error; (d) the pane_open description contains the new sentences. Run on Ryzen only. " + TR("trail callers pageActionOf", "trail callers handleMinionOpenApp"),
+         TESTS1ST],
+  test="wire_ui_minion + pane tests: canvas words open Kheira's own pane without a model turn; plain open is unchanged",
+  out="the overlord chat, the add-on itself, closing Edge tabs (Kheira cannot close one), mission-run opens beyond the tool text."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1817,7 +1827,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 35), k
+        assert c["wave"] in range(1, 36), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
