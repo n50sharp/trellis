@@ -1527,6 +1527,26 @@ CARDS += [
          TESTS1ST],
   test="aux-node tests: the page chat turn names the attached page and tells the agent to read it and open its panels",
   out="the model choice, history tools, the empty-reply guard (previous card)."),
+ TNC(key="v13h", who="t3-agy", pts=3, wave=51, after=["v13d"],
+  title="v1.3.0 Talk 1: honest states (Starting voice, Hearing you) and an error when the speech engine never answers",
+  owns=[f"{P}/mission/static/assist-panel.mjs", f"{P}/mission/static/assist-panel.test.mjs", f"{P}/mission/static/voice.mjs", f"{P}/mission/static/voice-work.test.mjs", f"{P}/mission/static/voice-barge.test.mjs", MI + "voice/server.ts", MI + "voice/server.test.ts", MI + "ui/voice_states.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item V13H, Owner Cheng 16 Dec, after P2: \"It show listening but nothing show next to talk.  the setting show the input move when i talked\" (Talk says Listening, no text appears, the Windows input level moves). PROVEN (docs/v1.3.0/voice-talk-diagnosis.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/voice-talk-diagnosis.md), section 1 item 4, section 2): the panel shows `Listening` for five different situations (assets still loading, VAD not started, the engine never answering ready, a silent mic, the panel hearing you); on Ryzen `Listening` showed 22.6 s before the socket was ready and speech in that window is dropped. effibit01's engine itself works (P1 probe: ready 2.1 s, correct transcript), so the owner cannot tell what is wrong.",
+         "Slices VT1 + VT2 of the design (section 4): (VT1) clicking Talk shows `Starting voice...` (a new state `starting`) until voice.mjs reports ready; only then `Listening`; `hearing you` becomes `Hearing you`; the Talk button is shown pressed but the status is not `Listening` while starting. (VT2) no `ready` 20 s after the socket opens -> teardown(\"error\", \"Voice did not start on this machine. Try again.\") shown in red next to Talk; server side: the engine start is capped at 30 s and answers E_ENGINE with a log line naming the step. Plain words only; no new option or flag.",
+         "Tests first, each failing before: a fake createVoice that never calls onState keeps the status `Starting voice...`, never `Listening`; onState hearing you shows `Hearing you`; a fake WebSocket that opens but never sends ready gives the error text at 20 s (fake timers); a makeEngine that never resolves gives E_ENGINE at 30 s. The page tests are *.test.mjs: run them through a bridge MI ui/voice_states.static.test.ts (new, the way other ui/*.static.test.ts run the mission/static tests) so the mission test glob covers them. Existing voice tests stay green. Run on Ryzen only. " + TR("trail callers createVoice", "trail skeleton aux/packages/mission/static/voice.mjs"),
+         TESTS1ST],
+  test="mission tests: Talk says Starting voice until ready; an engine that never answers ends in a plain error",
+  out="the mic hint, prefetch and docs (next card), the side panel Talk (later), the speech engine choice (K56)."),
+ TNC(key="v13i", who="t3-agy", pts=2, wave=52, after=["v13h"],
+  title="v1.3.0 Talk 2: 'No sound from the microphone' hint, background prefetch of the voice files, troubleshooting docs",
+  owns=[f"{P}/mission/static/assist-panel.mjs", f"{P}/mission/static/assist-panel.test.mjs", f"{P}/mission/static/voice.mjs", f"{P}/mission/static/voice-work.test.mjs", "docs/voice.md", MI + "ui/voice_states.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item V13I, Owner Cheng 16 Dec, after P2: \"It show listening but nothing show next to talk.  the setting show the input move when i talked\" (Talk says Listening, no text appears, the Windows input level moves). (docs/v1.3.0/voice-talk-diagnosis.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/voice-talk-diagnosis.md), section 4, slices VT3, VT4, VT5). The input level moves in Windows but nothing reaches Talk: the panel cannot tell a silent stream from a stream it does not hear.",
+         "(VT3) after ready, if the mic stream's level (AnalyserNode on the same stream, text only, Talk stays on) stays under a floor for 8 s, show `No sound from the microphone. Check the input device.`; (VT4) once voice/status says available, start fetching the voice assets in the background (no mic, no socket) so the first click does not wait on downloads; (VT5) docs/voice.md gets a `Talk does nothing` section: the four states, the lock icon (Microphone Allow), the Windows input level, what each message means.",
+         "Tests first, each failing before: a fake stream of zeros shows the hint at 8 s, a stream with signal shows none; status available issues the prefetches and calls getUserMedia zero times. Run on Ryzen only. " + TR("trail callers startVoice", "trail skeleton aux/packages/mission/static/voice.mjs"),
+         TESTS1ST],
+  test="mission tests: a silent mic stream shows the hint; prefetch needs no mic; docs have the troubleshooting section",
+  out="the effibit01 root cause (needs the owner's browser evidence), the engine swap (K56)."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1858,7 +1878,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -1947,7 +1967,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 51), k
+        assert c["wave"] in range(1, 53), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
