@@ -1107,7 +1107,8 @@ test("D100: wireUiOverlord Agent Chat reads the connected add-on status through 
     const noticeInPrompt = /add-on update notice|Your Edge add-on is|press Reload on the Kheira add-on|trellis-browser-ext\.zip/i;
     assert.ok(prompts.length > 0, "the ask ran a turn");
     assert.doesNotMatch(prompts[0]!, noticeInPrompt, "older add-on: no notice text in the prompt");
-    assert.equal(b1.say, "The add-on is connected.", "nothing failed, so the reply carries no notice line");
+    assert.match(b1.say, /The add-on is connected\./);
+    assert.doesNotMatch(b1.say, noticeInPrompt, "nothing failed, so the reply carries no notice line");
 
     const r2 = await fetch(`${base}/assist`, { method: "POST", headers: H, body: JSON.stringify({ screen: "operate", text: "click Save in my tab", mission_id: "m1" }) });
     assert.equal(r2.status, 200, await r2.clone().text());

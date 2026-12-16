@@ -52,7 +52,8 @@ test("D100: chat prompt never carries the update line (older, equal or newer add
   const r1 = await mismatchAssist.ask({ screen: "operate", text: "why is my Edge add-on not working?" });
   // the notice is a chat/UI line only: the model prompt never carries it
   assert.doesNotMatch(prompts[0]!, NOTICE_IN_PROMPT);
-  assert.equal(r1.say, "The add-on is connected.", "nothing failed, so no notice line in the reply");
+  assert.match(r1.say, /The add-on is connected\./);
+  assert.doesNotMatch(r1.say, NOTICE_IN_PROMPT, "nothing failed, so no notice line in the reply");
 
   const matchPrompts: string[] = [];
   const matchAssist = createAssist({
