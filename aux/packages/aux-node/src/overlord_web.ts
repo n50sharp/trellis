@@ -144,8 +144,8 @@ export function createOverlordWeb(b: OverlordBase, d: { plan: OverlordPlan; judg
       }),
     startMission: (missionId, actor) =>
       guarded(async () => {
-        // ONE start rule. A planned mission asks for the same single plan approval the chat uses (the plan card in Agent Chat);
-        // Approve then starts it with plan_approved, so no machine asks again for the same plan. With no chat to ask in, Start starts as before.
+        // Sequence approval rule (design 8.4, 8.5): steps ask in every mode; cards ask only in Apprentice (advisor) —
+        // Operator/Supervisor start at once. With no chat to ask in, Start starts as before.
         if (plan.askPlanApproval(missionId)) return { mission_id: missionId, state: "planned" as const, task_ids: [], awaiting_plan_approval: true };
         const r = await missionStart(plan.planDeps, { mission_id: missionId, by: actor });
         return { mission_id: missionId, state: r.state as MissionState, task_ids: r.steps.map((s) => s.task_id) };

@@ -1,7 +1,8 @@
 // The overlord's runs and plans, built first by startOverlord (missions.ts): this machine's node id and the machine names, which run
 // each mission is on, the planner's journal, planning with its one plan card, a rerun the owner or an agent asked for, and a capability
 // gap's build task. Specs: specs/009-missions/spec.md decisions 1 and 7 (plan, approve, start, rerun); specs/011 decision 6 (capability
-// gap -> one build task -> rollout); docs/spec/05-design.md 3.5. Split out of startOverlord in v1.2.0 N17 (same behaviour).
+// gap -> one build task -> rollout); docs/spec/05-design.md 3.5; docs/v1.3.0/mission-cards-design.md 8.4, 8.5 (item MC6: cards
+// ask sequence approval once only in Apprentice/advisor; Operator and Supervisor start at once). Split out of startOverlord in v1.2.0 N17.
 
 import os from "node:os";
 import path from "node:path";
@@ -215,6 +216,18 @@ export function createOverlordPlan(b: OverlordBase) {
     },
     learnedShows: (app: string, step: { instruction: string; goal?: string; done_when?: string }) => plannerJournal?.learnedShows(app, step) ?? [],
   };
+  /** True when every planned row carries a card (a version-gate fallback strips card/after, so those run as steps). */
+  const isCardsPlan = (missionId: string): boolean => {
+    const { tasks: rows } = missions.get({ mission_id: missionId });
+    return rows.length > 0 && rows.every((r) => Boolean((r as { card?: unknown }).card));
+  };
+  /** Effective mode for sequence approval: cards ask only in Apprentice (advisor); steps ask in every mode. */
+  const needsPlanApproval = (missionId: string): boolean => {
+    if (!isCardsPlan(missionId)) return true;
+    const { mission } = missions.get({ mission_id: missionId });
+    const mode = modes?.effective(missionId) ?? (mission as { mode?: string | null }).mode;
+    return mode === "advisor";
+  };
   /** The chat's one plan card of the mission's current plan revision (machines by name: planning read the fleet just before). */
   const postPlanCard = (missionId: string): void => {
     const { mission, tasks: rows } = missions.get({ mission_id: missionId });
@@ -232,20 +245,26 @@ export function createOverlordPlan(b: OverlordBase) {
     const runTurn = ctx.runTurn;
     if (!runTurn) return;
     const out = await planMission({ ...planDeps, runTurn, planned_by: "overlord" }, missionId);
-    if (out.state === "planned" && ctx.chatApprovals?.postPlan) {
+    if (out.state !== "planned") return;
+    if (!needsPlanApproval(missionId)) {
+      await missionStart(planDeps, { mission_id: missionId, by: "overlord" });
+      return;
+    }
+    if (ctx.chatApprovals?.postPlan) {
       await getSelfId().catch(() => "");
       postPlanCard(missionId); // the re-plan card names machines too (not "Machine: n-local" on Ryzen)
     }
   };
   /**
    * Start on a planned mission shows the plan as the chat's one plan card (kept if one for this revision already waits, else posted)
-   * and waits for its Approve. False when nothing was asked: not planned, or no chat to ask in.
+   * and waits for its Approve. False when nothing was asked: not planned, Operator/Supervisor cards mission, or no chat to ask in.
    */
   const askPlanApproval = (missionId: string): boolean => {
-    const chat = ctx.chatApprovals;
-    if (!chat?.postPlan) return false;
     const { mission } = missions.get({ mission_id: missionId });
     if (mission.state !== "planned") return false;
+    if (!needsPlanApproval(missionId)) return false;
+    const chat = ctx.chatApprovals;
+    if (!chat?.postPlan) return false;
     const waiting = chat.messages().some((m) => m.approval.kind === "plan" && m.approval.mission_id === missionId && m.approval.revision === mission.plan_revision && m.approval.state === "pending");
     if (!waiting) postPlanCard(missionId);
     return true;
@@ -289,9 +308,18 @@ export function createOverlordPlan(b: OverlordBase) {
     if (busy) return { said: busy };
     if (mission.state === "running" || mission.state === "blocked") return { said: runStillRunningText(runNow(mission_id), name) };
     if (mission.state === "judging") return { said: `Run ${runNow(mission_id)} of ${name} is being judged now; ask again when it has ended.` };
-    const planning = (): { said: string } => ({ said: `I am planning run ${runNow(mission_id)} of ${name}; its plan card will be in this chat. The run starts when you approve it.` });
+    const autoCards = (mission as { plan_style?: string }).plan_style === "cards" && (modes?.effective(mission_id) ?? (mission as { mode?: string | null }).mode) !== "advisor";
+    const planning = (): { said: string } => ({
+      said: autoCards
+        ? `I am planning run ${runNow(mission_id)} of ${name}; it will start once the plan is ready.`
+        : `I am planning run ${runNow(mission_id)} of ${name}; its plan card will be in this chat. The run starts when you approve it.`,
+    });
     if (planningRun.has(mission_id)) return planning();
     if (mission.state === "planned") {
+      if (!needsPlanApproval(mission_id)) {
+        await missionStart(planDeps, { mission_id, by: actor });
+        return { said: `Run ${runNow(mission_id)} of ${name} started.` };
+      }
       askPlanApproval(mission_id); // the plan card of this revision, posted once
       return { said: `The plan of ${name} is in this chat. The run starts when you approve it.` };
     }
@@ -341,7 +369,13 @@ export function createOverlordPlan(b: OverlordBase) {
       }
       try {
         await startRerun(m.mission_id, "overlord");
-        await say(m.mission_id, `Setting "${label(m)}" up again for a new run. I plan it with the skills learned last time and ask you to approve the plan once.`);
+        const autoCards = (m as { plan_style?: string }).plan_style === "cards" && (modes?.effective(m.mission_id) ?? (m as { mode?: string | null }).mode) !== "advisor";
+        await say(
+          m.mission_id,
+          autoCards
+            ? `Setting "${label(m)}" up again for a new run. I plan it with the skills learned last time and start it once ready.`
+            : `Setting "${label(m)}" up again for a new run. I plan it with the skills learned last time and ask you to approve the plan once.`,
+        );
         planAndPost(m.mission_id).catch(onError);
       } catch (err) {
         onError(err);

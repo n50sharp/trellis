@@ -123,7 +123,9 @@ async function sayPlan(deps: FanoutDeps, mission: { mission_id: string; name?: s
     /* the node ids are said instead */
   }
   const at = clockWords(new Date());
-  const head = approved ? `Plan approved${at ? ` at ${at}` : ""}. Running these steps:` : `Plan started${at ? ` at ${at}` : ""}. Running these steps:`;
+  const isCards = rows.length > 0 && rows.every((r) => Boolean((r as Partial<CardRow>).card));
+  const what = isCards ? `Running ${rows.length} card${rows.length === 1 ? "" : "s"}:` : "Running these steps:";
+  const head = approved ? `Plan approved${at ? ` at ${at}` : ""}. ${what}` : `Plan started${at ? ` at ${at}` : ""}. ${what}`;
   const title = (mission.name || mission.objective || mission.text || "").trim();
   try {
     await deps.missions.say(mission.mission_id, `${head}\n\n${formatPlanDetail({ mission_id: mission.mission_id, ...(title ? { title } : {}), steps: rows, machines })}`);

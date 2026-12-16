@@ -18,6 +18,7 @@
 // every open approval of the chat, run and Learn ones too, as "cancelled" with stopped: true ("Stopped: ...").
 import type http from "node:http";
 
+import type { MissionCard } from "../card/types.ts";
 import { clockWords, formatPlanDetail } from "../plan/plan_words.ts";
 import { runApprovals as nodeRunApprovals, type RunApproval, type RunApprovals } from "../trust/run_approvals.ts";
 
@@ -42,6 +43,8 @@ export interface PlanApprovalStep {
   for_min?: number;
   /** How the step is done: a skill or the app's command ("command:<name>") with its inputs, "direct" or "agent". */
   way_hint?: "direct" | "agent" | { skill: string; inputs?: Record<string, string> } | null;
+  card?: MissionCard;
+  after?: number[];
 }
 
 export interface PlanApprovalInput {
@@ -168,9 +171,8 @@ export interface ChatApprovalsDeps {
 }
 
 /**
- * The plan the owner approves: a head line, then ONE plain line per step ("Step 2: Zoom to ... (skill: ...)",
- * the skill named only when a learned skill will be used): plan/plan_words.ts, shared with the mission chat line on start. The full
- * blocks (machine, inputs, done when) are not in the card.
+ * The plan the owner approves: for steps, a head line then ONE plain line per step ("Step 2: Zoom to ... (skill: ...)");
+ * for mission cards, "Plan for <name> (N cards, in this order):" and one summary per card (plan/plan_words.ts).
  */
 export function formatPlanSummary(p: PlanApprovalInput): string {
   const changed = (p.changes ?? []).filter((c) => c.trim() !== "");

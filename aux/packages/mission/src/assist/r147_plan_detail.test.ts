@@ -11,7 +11,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LedgerAppendEventInput, LedgerAppendReceipt } from "@trellis/aux-sdk";
-import { createChatApprovals, type PlanApprovalStep } from "./approvals.ts";
+import { createChatApprovals, type PlanApprovalStep, type PlanDecisionHandler } from "./approvals.ts";
+import type { MissionCard } from "../card/types.ts";
 import { Missions } from "../store/api.ts";
 import { MissionStore } from "../store/store.ts";
 import { projectChat, type ChatEvent } from "../chat/project.ts";
@@ -110,6 +111,223 @@ test("R147 / R148(b): once the approved plan starts, the mission chat holds the 
     // starting again (resume) does not say it twice
     await missionStart({ missions: api as never, fleetStatus, tasks }, { mission_id: id, by: "human:cheng" });
     assert.equal(projectChat(ledger, { task: () => null }, { mission_id: id }).filter((m) => /^Plan approved at/.test(m.text)).length, 1);
+  } finally {
+    api.store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const OSIRIS_ORIGIN = "https://osiris.example.test";
+const GEV_ORIGIN = "https://gev.example.test";
+const CARD_MACHINES = { n_eff: "trellis-m-effibit01", n_ryz: "Ryzen" };
+type CardPlanStep = Omit<PlanApprovalStep, "app"> & {
+  app: { app_id: string; source: "web"; origin: string; name: string };
+  card: MissionCard;
+  after: number[];
+};
+
+function makeCardSteps(mission_id = "m-cards"): CardPlanStep[] {
+  return [
+    {
+      step_no: 1,
+      instruction: "Route Marina Bay Sands to Sentosa and report time and distance",
+      assignee: "minion:n_eff",
+      app_origin: OSIRIS_ORIGIN,
+      app: { app_id: "osiris", source: "web", origin: OSIRIS_ORIGIN, name: "OSIRIS" },
+      after: [],
+      card: {
+        card_version: 1,
+        card_id: `${mission_id}/c1`,
+        mission_id,
+        mission_name: "MBS to Sentosa route",
+        card_no: 1,
+        cards: 2,
+        title: "Route Marina Bay Sands to Sentosa and report time and distance",
+        objective: "Route MBS to Sentosa.",
+        apps: [{ app_id: "osiris", source: "web", origin: OSIRIS_ORIGIN, name: "OSIRIS", where: "either", owner_tab_rules: false }],
+        constraints: [],
+        limits: { wall_s: 600, idle_s: 150, soft_requests: 30 },
+        information: { inputs: {}, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+        gates: [
+          { id: "g1", says: "route shown on the page", check: "page", expect: ["Sentosa"], required: true },
+          { id: "g2", says: "minutes and km given", check: "answer", fields: { minutes: "number" }, required: true },
+          { id: "g3", says: "they match the page", check: "page_matches_answer", fields: ["minutes"], required: true },
+        ],
+        returns: { minutes: "number" },
+        watch: null,
+        mode: "advisor",
+        plan_approved: false,
+        after: [],
+      },
+    },
+    {
+      step_no: 2,
+      instruction: "Fly to Sentosa and show it in view",
+      assignee: "minion:n_ryz",
+      app_origin: GEV_ORIGIN,
+      app: { app_id: "gev", source: "web", origin: GEV_ORIGIN, name: "GEV" },
+      after: [1],
+      card: {
+        card_version: 1,
+        card_id: `${mission_id}/c2`,
+        mission_id,
+        mission_name: "MBS to Sentosa route",
+        card_no: 2,
+        cards: 2,
+        title: "Fly to Sentosa and show it in view",
+        objective: "Show Sentosa in view.",
+        apps: [{ app_id: "gev", source: "web", origin: GEV_ORIGIN, name: "GEV", where: "either", owner_tab_rules: false }],
+        constraints: [],
+        limits: { wall_s: 600, idle_s: 150, soft_requests: 30 },
+        information: { inputs: {}, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+        gates: [{ id: "g1", says: "Sentosa in view", check: "page", expect: ["Sentosa"], required: true }],
+        returns: {},
+        watch: null,
+        mode: "advisor",
+        plan_approved: false,
+        after: [1],
+      },
+    },
+  ];
+}
+
+const EXPECTED_CARD_PLAN = [
+  "Plan for MBS to Sentosa route (2 cards, in this order):",
+  "1. effibit01 · OSIRIS · Route Marina Bay Sands to Sentosa and report time and distance",
+  "   Done when: route shown on the page; minutes and km given; they match the page",
+  "2. Ryzen · GEV · Fly to Sentosa and show it in view · waits for card 1",
+  "   Done when: Sentosa in view",
+].join("\n");
+
+test("MC6: formatPlanDetail and postPlan render a 2-card plan with the design 8.4 lines; steps rows unchanged", async () => {
+  const steps = makeCardSteps() as unknown as PlanApprovalStep[];
+  assert.equal(formatPlanDetail({ mission_id: "m-cards", title: "MBS to Sentosa route", steps, machines: CARD_MACHINES }), EXPECTED_CARD_PLAN);
+  assertShortPlan(formatPlanDetail({ mission_id: "m-1", title: "Changi departure", steps: STEPS, machines: { n_eff: "trellis-m-effibit01" } }));
+
+  const decisions: Parameters<PlanDecisionHandler>[0][] = [];
+  const chat = createChatApprovals({
+    runApprovals: null,
+    decide: async () => {},
+    onPlanDecision: (p) => {
+      decisions.push(p);
+    },
+    now: clock(),
+  });
+
+  const posted = chat.postPlan({ mission_id: "m-cards", revision: 1, title: "MBS to Sentosa route", steps, machines: CARD_MACHINES });
+  assert.equal(posted.approval.state, "pending");
+  assert.equal(posted.text, `${EXPECTED_CARD_PLAN}\n\nApprove to run, Change to revise, or Cancel to stop.`);
+
+  const approved = await chat.decide(posted.approval.request_id, "approve", "cheng");
+  assert.equal(approved.state, "approved");
+  const approvedMsg = chat.messages().find((m) => m.approval.request_id === posted.approval.request_id);
+  assert.ok(approvedMsg);
+  assert.equal(approvedMsg!.approval.state, "approved");
+  assert.equal(approvedMsg!.text, `Approved at ${clockWords(approved.decided_at)}. Running now.\n\n${EXPECTED_CARD_PLAN}`);
+
+  const postedChange = chat.postPlan({ mission_id: "m-cards-chg", revision: 1, title: "MBS to Sentosa route", steps, machines: CARD_MACHINES });
+  const changed = await chat.decide(postedChange.approval.request_id, "change", "cheng", "Use Ryzen for card 1");
+  assert.equal(changed.state, "changed");
+  const changedMsg = chat.messages().find((m) => m.approval.request_id === postedChange.approval.request_id);
+  assert.equal(changedMsg?.approval.state, "changed");
+  assert.equal(changedMsg?.text, "Change requested: Plan for MBS to Sentosa route (2 cards, in this order): Re-planning.");
+
+  const postedCancel = chat.postPlan({ mission_id: "m-cards-can", revision: 1, title: "MBS to Sentosa route", steps, machines: CARD_MACHINES });
+  const cancelled = await chat.decide(postedCancel.approval.request_id, "cancel", "cheng");
+  assert.equal(cancelled.state, "cancelled");
+  const cancelledMsg = chat.messages().find((m) => m.approval.request_id === postedCancel.approval.request_id);
+  assert.equal(cancelledMsg?.approval.state, "cancelled");
+  assert.equal(cancelledMsg?.text, "Cancelled: Plan for MBS to Sentosa route (2 cards, in this order): Mission ended.");
+
+  assert.deepEqual(decisions, [
+    { mission_id: "m-cards", revision: 1, decision: "approve", by: "cheng" },
+    { mission_id: "m-cards-chg", revision: 1, decision: "change", by: "cheng", note: "Use Ryzen for card 1" },
+    { mission_id: "m-cards-can", revision: 1, decision: "cancel", by: "cheng" },
+  ]);
+});
+
+test("MC6: sayPlan via missionStart posts Running 2 cards header for auto-start and approved start, and falls back to steps on version gate", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mc6-say-plan-"));
+  const ledger: ChatEvent[] = [];
+  let i = 0;
+  const now = clock();
+  const api = new Missions({
+    store: new MissionStore(join(dir, "mission.db")),
+    append: async (input: LedgerAppendEventInput[]): Promise<LedgerAppendReceipt[]> =>
+      input.map((e) => {
+        const seq = ledger.length + 1;
+        ledger.push({ seq, event_id: `ev-${seq}`, kind: e.kind, ts: now().toISOString(), payload: structuredClone(e.payload) });
+        return { seq, event_id: `ev-${seq}`, hash: `h${seq}`, ts: now().toISOString() };
+      }),
+    newId: () => `m-${String(++i).padStart(26, "0")}`,
+    now,
+  });
+
+  const makeFleetStatus = (effVersion: string | null = "1.3.0") => async () => ({
+    nodes: [
+      { node_id: "n_eff", name: "trellis-m-effibit01", state: "active", scopes: ["work"], capabilities: ["web"], pane_apps: [OSIRIS_ORIGIN] },
+      { node_id: "n_ryz", name: "Ryzen", state: "active", scopes: ["work"], capabilities: ["web"], pane_apps: [GEV_ORIGIN] },
+    ],
+    health: [
+      { node_id: "n_eff", state: "online", info: effVersion ? { aux_version: effVersion } : {} },
+      { node_id: "n_ryz", state: "online", info: { aux_version: "1.3.0" } },
+    ],
+  });
+
+  const createPlannedCardsMission = async (): Promise<string> => {
+    const { mission } = await api.create({
+      text: "MBS to Sentosa route",
+      name: "MBS to Sentosa route",
+      fields: {
+        objective: "MBS to Sentosa route",
+        plan_style: "cards",
+        apps: [
+          { app_id: "osiris", source: "web", origin: OSIRIS_ORIGIN, name: "OSIRIS" },
+          { app_id: "gev", source: "web", origin: GEV_ORIGIN, name: "GEV" },
+        ],
+      },
+    });
+    const id = mission.mission_id;
+    await api.record("mission_planned", { mission_id: id, revision: 1, steps: makeCardSteps(id), by: "overlord" });
+    await api.transition({ mission_id: id, to: "planned", by: "overlord" });
+    return id;
+  };
+
+  let n = 0;
+  const tasks = { create: async () => ({ task: { task_id: `t-${++n}` }, created: true }) };
+
+  try {
+    // Case 1: Operator/Supervisor auto-start (plan_approved omitted)
+    const id1 = await createPlannedCardsMission();
+    const res1 = await missionStart({ missions: api as never, fleetStatus: makeFleetStatus("1.3.0"), tasks }, { mission_id: id1, by: "overlord" });
+    assert.equal(res1.state, "running");
+    assert.equal(api.get({ mission_id: id1 }).mission.state, "running");
+    const planMsgs1 = projectChat(ledger, { task: () => null }, { mission_id: id1 }).filter((m) => /^Plan started at \d\d:\d\d\./.test(m.text));
+    assert.equal(planMsgs1.length, 1);
+    assert.match(planMsgs1[0]!.text, /^Plan started at \d\d:\d\d\. Running 2 cards:\n\n/);
+    assert.equal(planMsgs1[0]!.text.replace(/^Plan started at \d\d:\d\d\. Running 2 cards:\n\n/, ""), EXPECTED_CARD_PLAN);
+
+    // Case 2: Apprentice approved start (plan_approved: true)
+    const id2 = await createPlannedCardsMission();
+    const res2 = await missionStart({ missions: api as never, fleetStatus: makeFleetStatus("1.3.0"), tasks }, { mission_id: id2, by: "human:cheng", plan_approved: true });
+    assert.equal(res2.state, "running");
+    assert.equal(api.get({ mission_id: id2 }).mission.state, "running");
+    const planMsgs2 = projectChat(ledger, { task: () => null }, { mission_id: id2 }).filter((m) => /^Plan approved at \d\d:\d\d\./.test(m.text));
+    assert.equal(planMsgs2.length, 1);
+    assert.match(planMsgs2[0]!.text, /^Plan approved at \d\d:\d\d\. Running 2 cards:\n\n/);
+    assert.equal(planMsgs2[0]!.text.replace(/^Plan approved at \d\d:\d\d\. Running 2 cards:\n\n/, ""), EXPECTED_CARD_PLAN);
+
+    // Case 3: Version-gate fallback to steps (n_eff missing aux_version in health)
+    const id3 = await createPlannedCardsMission();
+    const res3 = await missionStart({ missions: api as never, fleetStatus: makeFleetStatus(null), tasks }, { mission_id: id3, by: "overlord" });
+    assert.equal(res3.state, "running");
+    assert.equal(api.get({ mission_id: id3 }).mission.state, "running");
+    const chat3 = projectChat(ledger, { task: () => null }, { mission_id: id3 });
+    assert.ok(chat3.some((m) => m.text === "trellis-m-effibit01 did not say which Kheira it runs, so this mission runs as steps"));
+    const planMsgs3 = chat3.filter((m) => /^Plan started at \d\d:\d\d\./.test(m.text));
+    assert.equal(planMsgs3.length, 1);
+    assert.match(planMsgs3[0]!.text, /^Plan started at \d\d:\d\d\. Running these steps:/);
+    assert.doesNotMatch(planMsgs3[0]!.text, /Running 2 cards:/);
   } finally {
     api.store.close();
     rmSync(dir, { recursive: true, force: true });

@@ -2,6 +2,7 @@
 // in the owner's words, every step in full: its number and words, the machine (by name) and app, the skill or app command it uses with
 // every input (or plainly that no skill is used, and why), what "done" means, and for a watch how often and how long. No JSON, no ids.
 // Used by the plan approval card in Agent Chat (assist/approvals.ts) and the mission chat line once the plan starts (plan/fanout.ts).
+// Cards plans (docs/v1.3.0/mission-cards-design.md 8.4; item MC6) render one line per card in run order plus its Done when gates.
 // Nothing here names an app.
 //
 // What the owner reads
@@ -10,6 +11,7 @@
 // still built here (planStepLines / formatPlanDetail({ full: true }) / planStepDetail), but nothing owner-facing asks for them by default.
 
 import { isCleanupStep } from "./cleanup.ts";
+import type { MissionCard } from "../card/types.ts";
 import { chatOnlyStep } from "../runner/steps.ts";
 
 export interface PlanWordsStep {
@@ -25,6 +27,8 @@ export interface PlanWordsStep {
   every_s?: number;
   for_min?: number;
   way_hint?: "direct" | "agent" | { skill: string; inputs?: Record<string, string> } | string | null;
+  card?: MissionCard;
+  after?: number[];
 }
 
 const COMMAND = "command:";
@@ -49,6 +53,38 @@ export function appWords(s: PlanWordsStep): string {
   if (s.app && typeof s.app === "object" && s.app.name) return s.app.name;
   if (typeof s.app === "string" && s.app) return s.app;
   return s.app_origin || s.app_id || "";
+}
+
+function cardAppWords(s: PlanWordsStep): string {
+  const apps = s.card?.apps;
+  if (apps && apps.length > 0) {
+    if (apps.length === 1 && !apps[0]!.name && s.app && typeof s.app === "object" && s.app.name) return s.app.name;
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (const a of apps) {
+      const label = a.name?.trim() || a.origin?.trim() || a.app_id?.trim() || "";
+      if (label && !seen.has(label)) {
+        seen.add(label);
+        names.push(label);
+      }
+    }
+    if (names.length > 0) return names.join(", ");
+  }
+  return appWords(s);
+}
+
+/** One card in plain words (design 8.4): "n. <machine> · <app> · <title>" (+ waits for card k), then "   Done when: <gates>". */
+function planCardLines(s: PlanWordsStep, n: number, names?: Record<string, string>): string[] {
+  const card = s.card!;
+  const no = card.card_no || s.step_no || n;
+  const machine = machineWords(s.assignee, names);
+  const app = cardAppWords(s);
+  const title = (card.title || s.instruction).trim();
+  const after = (s.after?.length ? s.after : card.after) ?? [];
+  const waits = after.length === 1 ? ` · waits for card ${after[0]}` : after.length > 1 ? ` · waits for cards ${after.join(", ")}` : "";
+  const head = `${no}. ${[machine, app, title].filter(Boolean).join(" · ")}${waits}`;
+  const gates = (card.gates ?? []).map((g) => g.says.trim()).filter(Boolean).join("; ");
+  return gates ? [head, `   Done when: ${gates}`] : [head];
 }
 
 /** The step's way as an object, a skill written as a JSON string read too. */
@@ -179,9 +215,14 @@ export function formatPlanDetail(
   p: { title?: string; mission_id: string; steps: PlanWordsStep[]; machines?: Record<string, string> },
   opts: { full?: boolean } = {},
 ): string {
-  const count = `${p.steps.length} step${p.steps.length === 1 ? "" : "s"}`;
   const name = p.title ? p.title.trim().slice(0, 80) : p.mission_id;
   const sorted = [...p.steps].sort((a, b) => a.step_no - b.step_no);
+  if (sorted.length > 0 && sorted.every((s) => !!s.card)) {
+    const count = `${sorted.length} card${sorted.length === 1 ? "" : "s"}`;
+    const cards = sorted.flatMap((s, i) => planCardLines(s, i + 1, p.machines));
+    return [`Plan for ${name} (${count}, in this order):`, ...cards].join("\n");
+  }
+  const count = `${p.steps.length} step${p.steps.length === 1 ? "" : "s"}`;
   if (opts.full) {
     const steps = sorted.map((s, i) => planStepLines(s, i + 1, p.machines).join("\n"));
     return [`Plan for ${name} (${count}):`, ...steps].join("\n\n");
