@@ -1407,6 +1407,56 @@ CARDS += [
          TESTS1ST],
   test="wire_ui_minion + pane tests: canvas words open Kheira's own pane without a model turn; plain open is unchanged",
   out="the overlord chat, the add-on itself, closing Edge tabs (Kheira cannot close one), mission-run opens beyond the tool text."),
+ TNC(key="v13a", who="t3-claude", pts=2, wave=40, after=["k50"],
+  title="v1.3.0 add-on 1: version notice from the release version, only when older, out of the model prompt",
+  owns=[MI + "browserext/**", f"{P}/mission/static/ext-update*", AN + "wire_ui_minion.ts", AN + "wire_ui_minion.test.ts", LEARN],
+  accept=ACC("mission", "aux-node"),
+  steps=["Why: item V13A, owner Cheng 16 Dec ('build' on the v1.3.0 batch; scope in " + "docs/v1.3.0/k52-addon-scope.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k52-addon-scope.md), section 5 item 1). PROVEN in 4 live reports (K33, K40, K43, K47): the chat and the model prompt say `Your Chrome add-on is 1.2.5, Kheira is 1.2.0` and `ext_current` is `1.2.0` on every release, because CURRENT_EXT_VERSION in mission/src/browserext/service.ts L28 is a hand-kept constant that nobody bumps; the notice is also put into the model prompt (wire_ui_minion.ts withTaskContext note + add-on notice), where it costs tokens and the model quotes it.",
+         "Take the current add-on version from the release version (the same source as GET /mission/api/version, find it with trail; no new constant, delete CURRENT_EXT_VERSION and its readers' copies). Warn only when the paired add-on is OLDER than that version (versionOlder already exists), never when it is equal or newer. Take the notice out of the model prompt: it shows once as a banner on the page chat and in the side panel (the places that already show ext_update), not in task context text. No new option or flag.",
+         "Tests first, each failing before, REAL shapes: add-on 1.2.5 with release 1.2.10 -> older (warn); add-on equal -> no notice; ext_current equals the release version; the prompt text built by withTaskContext never contains `add-on is` or `press Reload on the Kheira add-on`; ext-update banner tests stay green. Run on Ryzen only. " + TR("trail callers extUpdateMessage", "trail callers versionOlder"),
+         TESTS1ST],
+  test="mission + aux-node tests: ext_current is the release version; notice only when older; never in the model prompt",
+  out="Talk, looks, tab attach, the renderer."),
+ TNC(key="v13d", who="t3-agy", pts=4, wave=40, after=["k50"],
+  title="v1.3.0 add-on 4: one safe markdown chat renderer with streaming and grouped steps, panel and page",
+  owns=[f"{P}/browser-ext/src/sidepanel*.ts", f"{P}/browser-ext/static/sidepanel*", f"{P}/browser-ext/src/render*", f"{P}/mission/static/chat-render*", f"{P}/mission/static/minion-operate*", LEARN],
+  accept=ACC("browser-ext", "mission"),
+  steps=["Why: item V13D, owner Cheng 16 Dec: 'the UX and the chat outputs are so much more professional' (Hermes extension); scope " + "docs/v1.3.0/k52-addon-scope.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k52-addon-scope.md), section 5 item 4, evidence docs/v1.3.0/k51-hermes-browser-extension.md section 0 point 2 and section 3. PROVEN in code: the side panel draws every reply with textContent and white-space: pre-wrap (browser-ext/src/sidepanel.ts L157-162, L364; static/sidepanel.css L287-290): no markdown, no code blocks, no streaming; the model's answers often contain lists, bold and tables (K47 stored replies).",
+         "Write ONE renderer module (plain TypeScript/ESM, no new dependency; Hermes' MIT sanitizer idea is allowed, its code is not to be copied unseen: write it ours): a safe markdown subset (paragraphs, lists, bold/italic, links with rel noopener, inline code, code blocks, tables, headings h1 20 / h2 17 / h3 15 / h4-h6 13 px as the scope doc says) built from a parsed tree and set through DOM nodes, never innerHTML with model text; a sanitizer that drops everything else (script, style, event attributes, javascript: and data: urls). Use it for the side panel AND the page chat. Side panel: show streaming partial text from the same partial route the page uses; one grouped step card per turn with the error first. The type scale, spacing, bubble shapes of the scope doc section 3 are item 5, NOT this card: keep Kheira's current colours and fonts here.",
+         "Tests first, each failing before: the renderer on the 80 K47 stored replies as fixtures (copy 10 real ones into the test as strings): no raw `**`, backtick or table pipes left visible; `<script>`, `<img onerror>`, `[x](javascript:...)` produce no element with a script or handler; a code block keeps its text exactly; streaming partial text re-renders without losing earlier text; a step card puts the failed step first. Run on Ryzen only. " + TR("trail callers renderReply", "trail skeleton aux/packages/browser-ext/src/sidepanel.ts"),
+         TESTS1ST],
+  test="browser-ext + mission tests: the shared renderer shows markdown safely; the side panel streams and groups steps",
+  out="fonts, sizes, colours and layout (item 5, owner picks from a mock), tab attach, Talk."),
+ TNC(key="v13e", who="t3-claude", pts=2, wave=41, after=["v13a"],
+  title="v1.3.0 add-on 8: every add-on path accepts only Kheira's own extension origin",
+  owns=[AN + "minion_pages.ts", AN + "minion_pages.test.ts", MI + "browserext/**", LEARN],
+  accept=ACC("aux-node", "mission"),
+  steps=["Why: item V13E, owner Cheng 16 Dec ('build'); scope " + "docs/v1.3.0/k52-addon-scope.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k52-addon-scope.md), section 5 item 8 (security, doc 94 Security 1). CODE-PROVEN: the add-on paths accept any chrome-extension:// origin (originOk in aux-node/src/minion_pages.ts L612-613 region and the browserext service): any other installed Chromium extension could talk to the owner's node.",
+         "Pin the allowed extension origin to Kheira's own extension id on every add-on path (page API, WebSocket upgrade, the add-on routes): find the id from the add-on's pairing record (the one already stored when the add-on pairs) and refuse other chrome-extension origins with 403; a page on the node's own host is unchanged. No new option or flag, no change to the pairing flow. If the id cannot be known before pairing, the first pairing must still work.",
+         "Tests first, each failing before: a request with Origin chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa to /mission/api/assist is refused 403 after pairing; the paired add-on's own origin works; the node's own page origin works; first pairing works. Run on Ryzen only. " + TR("trail callers originOk", "trail callers hostOk"),
+         TESTS1ST],
+  test="aux-node + mission tests: a foreign extension origin is refused, the paired add-on and the node's own page work",
+  out="pairing flow, attach, looks."),
+ TNC(key="v13b", who="t3-claude", pts=2, wave=42, after=["v13e"],
+  title="v1.3.0 add-on 2: while reconnecting the chat waits and says so; 'Edge is not running' only after 60 s away",
+  owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", LEARN],
+  accept=ACC("aux-node"),
+  steps=["Why: item V13B, owner Cheng 16 Dec ('build'); scope " + "docs/v1.3.0/k52-addon-scope.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k52-addon-scope.md), section 5 item 2, evidence K49 section 1 (live, 16 Dec 02:29-02:31Z): during the install reload the add-on was reconnecting for 1-3 minutes; `pane_open` took the real-Edge path, failed after 30 s with `The Kheira browser add-on could not open ...` and once `Edge is not running on EffiBit01` while the pane list showed `x-addon-reconnecting`; the model then told the owner the wrong thing (browser_ext.ts ~L112-114 wording, L700 implicitReal).",
+         "In browser_ext.ts: while the add-on is in its reconnect window (the pane `x-addon-reconnecting`, or a disconnect less than 60 s ago), a pane_open that needs the add-on waits up to 45 s (the existing OPEN_TAB_WAIT_MS, reuse it) for it to come back, then, if still away, fails with exactly: `The Kheira add-on is reconnecting (it was just updated). Try again in a minute.` The words `Edge is not running` are only used when no add-on has connected for more than 60 s. A successful reconnect inside the wait continues the open as normal. No new option or flag.",
+         "Tests first, each failing before, with the real states: add-on reconnecting, comes back after 5 s -> the open succeeds; stays away 50 s -> the reconnecting sentence, never `Edge is not running`; no add-on for 70 s -> `Edge is not running`; add-on present -> unchanged. Fake timers; run on Ryzen only. " + TR("trail callers OPEN_TAB_WAIT_MS", "trail skeleton aux/packages/aux-node/src/browser_ext.ts"),
+         TESTS1ST],
+  test="browser_ext tests: reconnecting waits then says reconnecting; Edge-not-running only after 60 s away",
+  out="tab attach across a reload (item 3, spike first), the 30 s pane_act timeout wording."),
+ TNC(key="v13c", who="t3-agy", pts=3, wave=43, after=["v13b", "v13d"],
+  title="v1.3.0 add-on 7: Kheira closes a tab it opened itself, never one the owner attached",
+  owns=[AN + "browser_ext.ts", AN + "browser_ext.test.ts", f"{P}/browser-ext/src/**", f"{P}/browser-ext/static/manifest.json", LEARN],
+  accept=ACC("browser-ext", "aux-node"),
+  steps=["Why: item V13C, owner Cheng 16 Dec ('build'); scope " + "docs/v1.3.0/k52-addon-scope.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k52-addon-scope.md), section 5 item 7, evidence K49 section 1: Kheira cannot close an Edge tab (the add-on has no chrome.tabs.remove; close-app only detaches, browser_ext.ts L766-770), so every test or `open` leaves a tab in the owner's Edge (the Example Domain tab he had to close by hand).",
+         "Add the close: the add-on records which tabs IT opened (pane_open through the add-on) and, on `close app` or a close request for that pane, calls chrome.tabs.remove for those tabs only; a tab the owner attached himself is only detached, as today; a tab already gone is a plain no-op. Keep the manifest permission change minimal (tabs is only needed if not already there; say in the learning if one was added: it shows once as an Edge permission prompt on update). No new option or flag.",
+         "Tests first, each failing before: open through the add-on then close -> remove called for that tab; owner-attached tab then close -> detach only, remove NOT called; unknown or already-closed tab -> no throw. Run on Ryzen only. " + TR("trail callers closeApp", "trail skeleton aux/packages/browser-ext/src/service_worker.ts"),
+         TESTS1ST],
+  test="browser-ext + aux-node tests: a tab Kheira opened is closed; an owner-attached tab is only detached",
+  out="owner-attached tabs, the attach model, looks."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1738,7 +1788,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -1827,7 +1877,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 36), k
+        assert c["wave"] in range(1, 44), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
