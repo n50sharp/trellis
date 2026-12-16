@@ -1577,6 +1577,16 @@ CARDS += [
          TESTS1ST],
   test="aux-node + mission tests: name in the header, closed Steps fold, no What I did text, Talk speaks the outcome",
   out="Hermes-style cards (later), the reply wording (previous card), the renderer itself (v13d)."),
+ TNC(key="v13m", who="t3-claude", pts=2, wave=56, after=["v13d"],
+  title="v1.3.0 'open <app> on effibit01' in the Overlord chat: match the real machine names; allow a trailing 'machine'",
+  owns=[f"{P}/mission/static/chat-cards.mjs", f"{P}/mission/static/chat_cards_r198.test.mjs", MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MI + "ui/open_app_machine.static.test.ts", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item V13M, owner Cheng 16 Dec verbatim: \"The earlier change to be able to open apps from overlord on another machine by typing open app on effibit01 does not work anymore after removing the open apps panel.\" PROVEN in headless Chromium on the real Ryzen Operation page (docs/v1.3.0/k59-open-app-on-machine.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k59-open-app-on-machine.md), sections 1, 3, 4): the form is only hidden, but the page matches the typed machine exactly against the list text, which shows `trellis-m-effibit01` and `This main machine (NGOM-RYZEN5800X)`, so `effibit01` and `ryzen` match nothing (chat-cards.mjs L194-199 optionFor, failure L256: `I know no machine called \"effibit01\" here`); the unit test passes only because its fixture invents `effibit01` and `This main machine (ryzen)`. Also verified: the owner's own line `open http://127.0.0.1:3000 on effibit01 machine` went to the MODEL because chat_actions.ts L226-228 stops at the name, and a bare host with a machine (`open example.com on X`) becomes a desktop app.",
+         "(1) optionFor also matches a typed name against the shown name with the fleet prefix removed (`trellis-m-`, `trellis-overlord-`), case ignored; the overlord row answers to `overlord`, `ryzen` or its host, `this machine`, `main machine`; keep exact, else one unique match, else ask, so `effibit` never picks the wrong box. (2) chat_actions.ts L226: the pattern accepts an optional trailing `machine|pc|computer|box` after the name. (3) the same branch turns a BARE_HOST into `https://...` as the canvas branch does. No new option or flag.",
+         "Tests first, each failing before, with the REAL option texts from the K59 run logs (copy them as strings): `open example.com on effibit01` selects the `trellis-m-effibit01` option; `on ryzen` selects the This main machine row; `on effibit` with two matches asks; `open http://127.0.0.1:3000 on effibit01 machine` is answered in code, not by the model; `open example.com on effibit01` sends `https://example.com`. The page tests are *.test.mjs: run them through the bridge MI ui/open_app_machine.static.test.ts (new). Run on Ryzen only. " + TR("trail callers optionFor", "trail callers pageActionOf"),
+         TESTS1ST],
+  test="mission tests: open <app> on <machine> matches real fleet names and a trailing 'machine', with real option texts",
+  out="the live effibit01 open (needs the owner's yes after this lands), the Open app form's visibility."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1908,7 +1918,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j", "v13l"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j", "v13l", "v13m"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -1997,7 +2007,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 56), k
+        assert c["wave"] in range(1, 57), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
