@@ -1607,6 +1607,16 @@ CARDS += [
          TESTS1ST],
   test="browser-ext + mission tests: 13 px scale with a size setting, bubble and composer shapes, bundled open fonts only",
   out="behaviour, tab attach, the Hermes licensed fonts, the Learn view (previous card)."),
+ TNC(key="v13p", who="t3-claude", pts=4, wave=59, after=["v13i"],
+  title="v1.3.0 Talk: the agent's spoken reply is not sent back as the owner's message (Hermes echo guard and hold, ported)",
+  owns=[f"{P}/mission/static/voice.mjs", f"{P}/mission/static/voice-echo.mjs", f"{P}/mission/static/voice-echo.test.mjs", f"{P}/mission/static/voice-barge.test.mjs", f"{P}/mission/static/voice.test.mjs", MI + "ui/talk_echo.static.test.ts", "THIRD_PARTY_NOTICES.md", LEARN],
+  accept=ACC("mission"),
+  steps=["Why: item V13P, owner Cheng 16 Dec verbatim: \"But there is still a problem, the agent reply get feedback into the mic which is wrong\" and \"That why i ask to look at the implementation in hermes newer version on voice dialogues\". REPRODUCED on Ryzen (docs/v1.3.0/k60-talk-echo.md in the harness repo (~/fleet-workspaces/trellis-harness/docs/v1.3.0/k60-talk-echo.md; harness and logs in docs/v1.3.0/k60/), sections 1, 2): at echo levels -50, -38, -26, -14 dBFS (70-855 ms delay) the reply's own voice passes the guard (Silero p 0.9-1.0, Chrome auto gain lifts even -50 dBFS to -17), barge-in cuts the reply and the whole echo is POSTED to the chat as the owner's message (7/7 runs); an echo after the reply ended is posted too. The no-echo control is clean.",
+         "Port two Hermes mechanisms (MIT hermes-agent v1.0.2, hermes-talk v0.25.0; read-only, notes in docs/v1.3.0/k60/hermes-echo-findings.md): (i) the transcript self-echo guard of hermes-agent: `isTtsEcho` (apps/desktop/src/lib/voice-tts-echo.ts, difflib-style ratio >= 0.6, sliding window, min 10 chars) plus the audible-span ledger (voice-audible-speech.ts L20-50): remember the text actually spoken, and drop a transcript that matches it, for captures that start while speaking or within 3 s after playback; (ii) hermes-talk's echo-gate hold after playback (ECHO_GATE_HOLD_MS, 300-700 ms; talk_audio.py L64-71, 418, 455-456) so a short tail fragment is not sent. New voice-echo.mjs holds the ported helpers; voice.mjs uses them where a transcript is about to be posted (L907-924). Licence lines in THIRD_PARTY_NOTICES.md. No new setting. In-page playback for the browser echo canceller is NOT in this card.",
+         "Tests first, each failing before: feed isTtsEcho the 7 real echo transcripts from the K60 logs (copy them as strings) -> dropped; a real interruption sentence that shares only a few words with the reply -> kept; a tail fragment within the hold -> dropped; after the hold -> kept. Pass criteria from the report section 6: rerun the Ryzen harness (docs/v1.3.0/k60/README.md, echo_e2e.mjs) before and after and report: 0 chat POSTs in the -50/-38/-26/-14, realistic-stop and tail runs, 1 POST with the real interruption, control unchanged (today 7/7 echo POSTs). The page tests are *.test.mjs: run them through the bridge MI ui/talk_echo.static.test.ts (new). Run on Ryzen only. " + TR("trail callers bargeIn", "trail skeleton aux/packages/mission/static/voice.mjs"),
+         TESTS1ST],
+  test="mission tests + the Ryzen echo run, so the spoken reply is never posted as the owner's message; a real interruption still is",
+  out="in-page playback for the browser echo canceller, half-duplex, the owner's Windows setting, the speech engine swap."),
  TNC(key="k16", who="t3-claude", pts=3, wave=18, after=["k10"],
   title="v1.2.0 K16 a chat turn that keeps failing or goes quiet must end with a plain message, not hang (owner report)",
   owns=[AR + "loop.ts", AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "model_call.ts", AR + "loop.test.ts", AR + "model_call.test.ts", LEARN],
@@ -1938,7 +1948,7 @@ def _autolink():
                 c["after"].append(o["key"])
         c["after"].sort(key=keys.index)
 
-UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j", "v13l", "v13m", "v13o"}  # n-cards that own mission/static page files (behaviour unchanged)
+UI_KEYS = {"n30", "n31", "n32", "n34", "n41", "n51", "b2", "k3", "k4", "k5", "k7", "k9", "k11", "k14", "k15", "k17", "k18", "k19", "k20", "k21", "v13a", "v13d", "v13h", "v13i", "v13j", "v13l", "v13m", "v13o", "v13p"}  # n-cards that own mission/static page files (behaviour unchanged)
 BRIDGED = {AR + "background/runtime.test.ts"}  # nested test that runs through a flat bridge (agent-runtime/src/*.test.ts import it)
 
 TAIL7 = ("Do NOT connect to effibit01. Ryzen: only through /home/ngom/trellis-demo/ryzen-test.sh (tests) unless a step says more; never "
@@ -2027,7 +2037,7 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["who"] in ("t3-claude", "t3-agy"), k
-        assert c["wave"] in range(1, 59), k
+        assert c["wave"] in range(1, 60), k
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "dep must be in an earlier wave")
