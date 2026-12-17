@@ -1,0 +1,22 @@
+[None] Asked n-local: Open OSIRIS and wait for the map to finish loading; Set Marina Bay Sands as the starting point of the route; Set Sentosa as…
+[None] Plan approved at 02:38. Running these steps:  Plan for Cards test steps 18 Dec 02:37 (4 steps; agents use a learned skill when one fits): Step 1: Open OSIRIS and wait for the map to finish loading Step 2: Set Marina Bay Sands as the startin
+[None] Waiting for the owner's approval on this machine (Apprentice mode) before step 1 of 4: Open OSIRIS and wait for the map to finish loading. Approve, Change, Skip or Stop.
+[None] Waiting for your approval (Apprentice): Step 1 of 4: Open OSIRIS and wait for the map to finish loading
+[None] Step 1 of 4: Open OSIRIS and wait for the map to finish loading
+[None] Step 1 of 4: still working on it (1:00 so far; no action yet).
+[None] Step 1 of 4 · read the page -> ok
+[None] Step 1 of 4 · Open the Directions route panel (clicked e21) -> ok: click e21 (result ok)
+[None] Step 1 of 4 · result: Step 1 is done: OSIRIS is open, the globe is loaded (status LIVE, 14 layers, 94,686 entities), and the Directions route panel is open with an empty "Choose a start" box, a "Choose a destination" box and the DRIVE tab s
+[None] Step 1 of 4 confirmed (agent): page "OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T"; button "$OSIRIS"; button "Swap start and destination"
+[None] Waiting for the owner's approval on this machine (Apprentice mode) before step 2 of 4: Set Marina Bay Sands as the starting point of the route. Approve, Change, Skip or Stop.
+[None] Waiting for your approval (Apprentice): Step 2 of 4: Set Marina Bay Sands as the starting point of the route
+[None] Step 2 of 4: Set Marina Bay Sands as the starting point of the route
+[None] Step 2 of 4 · Type Marina Bay Sands as the route start (typed "Marina Bay Sands" into e56 and submitted) -> failed: error approval_denied: not done: could not ask the owner (broker: app.act ttl_s is fixed at 15m0s); the action was not …
+[None] Step 2 of 4 · Set Scribe start point to the chosen place (did an action on the page) -> failed: the call was not valid: kind: missing
+[None] Step 2 of 4 · Type Marina Bay Sands as the route start (typed "Marina Bay Sands" into e56 and submitted) -> failed: error approval_denied: not done: could not ask the owner (broker: app.act ttl_s is fixed at 15m0s); the action was not …
+[None] Step 2 of 4 · result: I couldn't set the starting point: the app is in approval mode and the approval request could not reach you, so the typing was refused twice and nothing was entered in the start box. The page itself is fine — the Direc
+[None] Step 2 of 4 is not confirmed yet: trying a different way once.
+[None] Step 2 of 4 · Focus the start box in the route panel (clicked e56) -> ok: click e56 (result ok)
+[None] Step 2 of 4 · Type Marina Bay Sands as the route start (typed "Marina Bay Sands" into e56 and submitted) -> failed: error approval_denied: not done: could not ask the owner (broker: app.act ttl_s is fixed at 15m0s); the action was not …
+[None] Step 2 of 4 · result: I couldn't set the starting point this time either: clicking works, but every attempt to type text into the start box is refused because the approval request can't reach you — the same refusal three times now, and the 
+[None] I stopped at step 2 of 4: "Set Marina Bay Sands as the starting point of the route". I tried working on the page myself but cannot confirm that The route panel shows a starting point set and the map is ready for the destination. The page sh

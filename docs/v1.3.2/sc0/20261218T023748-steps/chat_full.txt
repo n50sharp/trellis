@@ -1,0 +1,28 @@
+2026-12-17T18:38:16.627Z instruction overlord | Asked n-local: Open OSIRIS and wait for the map to finish loading; Set Marina Bay Sands as the starting point of the route; Set Sentosa as…
+2026-12-17T18:38:22.231Z text overlord | Plan approved at 02:38. Running these steps:
+
+Plan for Cards test steps 18 Dec 02:37 (4 steps; agents use a learned skill when one fits):
+Step 1: Open OSIRIS and wait for the map to finish loading
+Step 2: Set Marina Bay Sands as the starting point of the route
+Step 3: Set Sentosa as the destination of the route
+Step 4: Read the fastest driving route's minutes and kilometres exactly as the page shows them and report them in the chat
+2026-12-17T18:39:14.339Z report minion:n-local | Waiting for the owner's approval on this machine (Apprentice mode) before step 1 of 4: Open OSIRIS and wait for the map to finish loading. Approve, Change, Skip or Stop.
+2026-12-17T18:39:20.852Z report minion:n-local | Step 1 of 4: Open OSIRIS and wait for the map to finish loading
+2026-12-17T18:40:24.255Z report minion:n-local | Step 1 of 4: still working on it (1:00 so far; no action yet).
+2026-12-17T18:40:24.691Z report minion:n-local | Step 1 of 4 · read the page -> ok
+2026-12-17T18:40:40.501Z report minion:n-local | Step 1 of 4 · Open the Directions route panel (clicked e21) -> ok: click e21 (result ok)
+2026-12-17T18:40:43.239Z report minion:n-local | Step 1 of 4 · result: Step 1 is done: OSIRIS is open, the globe is loaded (status LIVE, 14 layers, 94,686 entities), and the Directions route panel is open with an empty "Choose a start" box, a "Choose a destination" box and the DRIVE tab selected.
+2026-12-17T18:40:43.880Z report minion:n-local | Step 1 of 4 confirmed (agent): page "OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T"; button "$OSIRIS"; button "Swap start and destination"
+2026-12-17T18:40:49.033Z report minion:n-local | Waiting for the owner's approval on this machine (Apprentice mode) before step 2 of 4: Set Marina Bay Sands as the starting point of the route. Approve, Change, Skip or Stop.
+2026-12-17T18:40:50.062Z report minion:n-local | Step 2 of 4: Set Marina Bay Sands as the starting point of the route
+2026-12-17T18:41:09.399Z report minion:n-local | Step 2 of 4 · Type Marina Bay Sands as the route start (typed "Marina Bay Sands" into e56 and submitted) -> failed: error approval_denied: not done: could not ask the owner (broker: app.act ttl_s is fixed at 15m0s); the action was not …
+2026-12-17T18:41:10.885Z report minion:n-local | Step 2 of 4 · Set Scribe start point to the chosen place (did an action on the page) -> failed: the call was not valid: kind: missing
+2026-12-17T18:41:15.684Z report minion:n-local | Step 2 of 4 · Type Marina Bay Sands as the route start (typed "Marina Bay Sands" into e56 and submitted) -> failed: error approval_denied: not done: could not ask the owner (broker: app.act ttl_s is fixed at 15m0s); the action was not …
+2026-12-17T18:41:17.375Z report minion:n-local | Step 2 of 4 · result: I couldn't set the starting point: the app is in approval mode and the approval request could not reach you, so the typing was refused twice and nothing was entered in the start box. The page itself is fine — the Directions panel is still open with the empty "Choose a start" and "Choose a destination" boxes — but I can't type into it until the approval prompt can reach you.
+2026-12-17T18:41:20.619Z report minion:n-local | Step 2 of 4 is not confirmed yet: trying a different way once.
+2026-12-17T18:43:57.617Z report minion:n-local | Step 2 of 4 · Focus the start box in the route panel (clicked e56) -> ok: click e56 (result ok)
+2026-12-17T18:44:03.880Z report minion:n-local | Step 2 of 4 · Type Marina Bay Sands as the route start (typed "Marina Bay Sands" into e56 and submitted) -> failed: error approval_denied: not done: could not ask the owner (broker: app.act ttl_s is fixed at 15m0s); the action was not …
+2026-12-17T18:44:09.645Z report minion:n-local | Step 2 of 4 · result: I couldn't set the starting point this time either: clicking works, but every attempt to type text into the start box is refused because the approval request can't reach you — the same refusal three times now, and the start box stayed empty. What the page shows: OSIRIS is live (globe drawn, 94,682 entities, Directions panel open with the DRIVE tab, the empty "Choose a start" box focused, and the …
+2026-12-17T18:44:11.257Z report minion:n-local | I stopped at step 2 of 4: "Set Marina Bay Sands as the starting point of the route". I tried working on the page myself but cannot confirm that The route panel shows a starting point set and the map is ready for the destination. The page shows: button "Swap start and destination"; textbox "Choose a destination"; panel "Page: OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSIN…. Nothing else is running. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission). If it did work, say "step 2 worked".
+2026-12-17T18:39:14.338Z approval minion:this machine | Waiting for your approval (Apprentice): Step 1 of 4: Open OSIRIS and wait for the map to finish loading
+2026-12-17T18:40:47.419Z approval minion:this machine | Waiting for your approval (Apprentice): Step 2 of 4: Set Marina Bay Sands as the starting point of the route

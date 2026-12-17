@@ -1,0 +1,17 @@
+[None] Asked n-local: Open OSIRIS and wait for the map to finish loading; Set Marina Bay Sands as the starting point of the route; Set Sentosa as…
+[None] Plan approved at 02:45. Running these steps:  Plan for Cards test steps 18 Dec 02:44 (4 steps; agents use a learned skill when one fits): Step 1: Open OSIRIS and wait for the map to finish loading (skill: agent) Step 2: Set Marina Bay Sands
+[None] Waiting for the owner's approval on this machine (Apprentice mode) before step 1 of 4: Open OSIRIS and wait for the map to finish loading. Approve, Change, Skip or Stop.
+[None] Waiting for your approval (Apprentice): Step 1 of 4: Open OSIRIS and wait for the map to finish loading
+[None] Step 1 of 4: Open OSIRIS and wait for the map to finish loading
+[None] Step 1 of 4 · ran the skill "agent" -> failed: no learned skill called "agent"
+[None] Step 1 of 4 · read the page -> ok
+[None] Step 1 of 4: still working on it (1:01 so far; last: page view of x-225255448-cc5072 at 02:47:02 [view 5a5795-1] The content b…).
+[None] Step 1 of 4 · Open the route panel (clicked e21) -> ok: click e21 (result ok)
+[None] Step 1 of 4 · result: The map is up and the directions panel is open, showing a start box, a destination box, and Drive / Walk / Bike options. **What I see on the page:** the OSIRIS globe loaded and live (status LIVE, 14 layers, about 93,00
+[None] Step 1 of 4 is not confirmed yet: trying a different way once.
+[None] Step 1 of 4 · read the page -> ok
+[None] Step 1 of 4 · Check the map and route panel visually (took a picture of the page) -> ok: screenshot: the canvas shows the tab live; use pane_snapshot to read it. The page is 1782x1216 CSS px; x and y clicks use these units (resu…
+[None] Step 1 of 4 · used vision_analyze -> ok: No model on this machine can read images. Do not take more screenshots or look at the screen again in this task; use the page text tools, o…
+[None] Step 1 of 4 · read the page -> ok
+[None] Step 1 of 4 · result: OSIRIS is already open with the map live and the route panel showing, so nothing needed re-opening this time — I confirmed it with a fresh full page read instead of clicking again. **On the page:** the map is running i
+[None] I stopped at step 1 of 4: "Open OSIRIS and wait for the map to finish loading". I tried a saved skill, then working on the page myself but cannot confirm that the map and the route panel are on screen. The page shows: panel "Page: OSIRIS — 
