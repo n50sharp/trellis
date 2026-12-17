@@ -15,12 +15,15 @@ ROOT = tempfile.mkdtemp(prefix="test-inner-")
 GOOD = '{"status":200,"osiris":true,"title":"OSIRIS stand-in"}'
 
 
-def ext(pid, title, ver=VER):
-    return {"pane_id": pid, "source": "browser_ext", "title": title, "ext_version": ver, "lease": {"state": "agent", "holder": ""}}
+def ext(pid, title, ver=VER, url=None):
+    row = {"pane_id": pid, "source": "browser_ext", "title": title, "ext_version": ver, "lease": {"state": "agent", "holder": ""}}
+    if url:
+        row["url"] = url
+    return row
 
 
 def inner(pid, url, **kw):
-    return {"pane_id": pid, "title": "localhost", "url": url, "lease": {"state": "agent", "holder": ""}, **kw}
+    return {"pane_id": pid, "title": "127.0.0.1", "url": url, "lease": {"state": "agent", "holder": ""}, **kw}
 
 
 class Node:
@@ -100,7 +103,8 @@ REMOTE_STUB = r'''#!/bin/bash
 D=$(dirname "$(readlink -f "$0")")
 if [ "${1:-}" = node ]; then
   for a in "$@"; do
-    if [ "$a" = "http://localhost:3000/" ]; then
+    case "$a" in http://*) printf '%s\n' "$a" >> "$D/.probe.log" ;; esac
+    if [ "$a" = "http://127.0.0.1:3000/" ]; then
       [ -s "$D/.probe-ctl" ] && curl -s --max-time 5 "$(cat "$D/.probe-ctl")" >/dev/null
       cat "$D/.probe.json"; exit 0
     fi
@@ -155,7 +159,7 @@ class Run:
         if open_resp is None:
             open_resp = {"pane_id": NEW, "opened_in": "trellis_browser", "source": "owner_open_app"}
         if open_rows is None:
-            open_rows = [inner(NEW, "http://localhost:3000/")]
+            open_rows = [inner(NEW, "http://127.0.0.1:3000/")]
         self.node = node = Node(panes, open_resp, open_rows, panes_status)
 
         def put(name, text):
@@ -213,6 +217,7 @@ class Run:
         self.lines = self.out.splitlines()
         self.drivers = self.read_lines(os.path.join(d, ".driver.log"))
         self.posts = self.read_lines(os.path.join(d, ".post.log"))
+        self.probes = self.read_lines(os.path.join(d, ".probe.log"))
 
     @staticmethod
     def read_lines(path):
@@ -262,7 +267,7 @@ def check_rc(r, want):
 
 
 def check_opened(r):
-    check(r.node.opens() == [{"url": "http://localhost:3000/", "real_browser": False}],
+    check(r.node.opens() == [{"url": "http://127.0.0.1:3000/", "real_browser": False}],
           "open-app requests %r, %s" % (r.node.opens(), short(r)))
 
 
@@ -286,7 +291,7 @@ def inner_line(pid=NEW):
 
 
 OWNER_LINE = "browser: owner tab o-1 ext %s" % VER
-owner_panes = lambda ver=VER: [ext("o-1", "OSIRIS", ver), ext("x-77-mail", "Mail"), inner("p-base", "https://example.com")]
+owner_panes = lambda ver=VER, url=None: [ext("o-1", "OSIRIS", ver, url), ext("x-77-mail", "Mail"), inner("p-base", "https://example.com")]
 _cache = {}
 
 
@@ -303,9 +308,15 @@ def owner():
 
 
 # ---------------------------------------------------------------- (a) inner run
-@case("(a) no owner tab: opens one trellis_browser pane with the exact body")
+@case("(a) no owner tab: opens one trellis_browser pane on http://127.0.0.1:3000/ with the exact body")
 def _():
     check_opened(happy())
+
+
+@case("(a) no owner tab: the node-side load probe is run against http://127.0.0.1:3000/ and not localhost:3000")
+def _():
+    r = happy()
+    check(r.probes and all(u == "http://127.0.0.1:3000/" for u in r.probes), "probe urls %r, %s" % (r.probes, short(r)))
 
 
 @case("(a) no owner tab: pane id is in pane.txt and on stdout")
@@ -391,18 +402,27 @@ def _():
     check_no_open_no_close(r)
 
 
-@case("(b) a baseline pane already on localhost:3000: STOP naming it, nothing opened or closed")
-def _():
-    r = Run(panes=[inner("p-busy", "http://localhost:3000/map"), ext("x-77-mail", "Mail")])
+def baseline_stop(host):
+    r = Run(panes=[inner("p-busy", "http://%s/map" % host), ext("x-77-mail", "Mail")])
     check_rc(r, 2)
     check_stop(r, "p-busy")
     check_no_open_no_close(r)
 
 
+@case("(b) a baseline pane already on localhost:3000: STOP naming it, nothing opened or closed")
+def _():
+    baseline_stop("localhost:3000")
+
+
+@case("(b) a baseline pane already on 127.0.0.1:3000: STOP naming it, nothing opened or closed")
+def _():
+    baseline_stop("127.0.0.1:3000")
+
+
 @case("(b) open-app lands in the real browser: STOP naming the tab, never closed")
 def _():
     r = Run(open_resp={"pane_id": "x-88-real", "opened_in": "real_browser", "source": "browser_ext"},
-            open_rows=[ext("x-88-real", "localhost")])
+            open_rows=[ext("x-88-real", "127.0.0.1")])
     check_rc(r, 2)
     check_opened(r)
     check_stop(r, "x-88-real")
@@ -432,7 +452,7 @@ def _():
 
 @case("(b) two new panes appear: exit 2, only the response id is closed")
 def _():
-    r = Run(open_rows=[inner(NEW, "http://localhost:3000/"), inner("p-new-2", "http://localhost:3000/")])
+    r = Run(open_rows=[inner(NEW, "http://127.0.0.1:3000/"), inner("p-new-2", "http://127.0.0.1:3000/")])
     check_rc(r, 2)
     check_opened(r)
     check_stop(r)
@@ -460,10 +480,10 @@ def _():
 
 @case("(b) pane row keeps a nav_error: did not load, closed once, nothing sent")
 def _():
-    did_not_load(Run(open_rows=[inner(NEW, "http://localhost:3000/", nav_error="net::ERR_CONNECTION_REFUSED")]))
+    did_not_load(Run(open_rows=[inner(NEW, "http://127.0.0.1:3000/", nav_error="net::ERR_CONNECTION_REFUSED")]))
 
 
-@case("(b) pane row never reaches localhost:3000: did not load, closed once, nothing sent")
+@case("(b) pane row never reaches 127.0.0.1:3000: did not load, closed once, nothing sent")
 def _():
     did_not_load(Run(open_rows=[inner(NEW, "about:blank")]))
 
@@ -556,6 +576,40 @@ def _():
     check("STOP: no OSIRIS tab is attached on fakehost. Ask the owner to open OSIRIS and attach the tab with the add-on, then run again." in r.lines,
           "message missing; " + short(r))
     check_no_open_no_close(r)
+
+
+def owner_tab_on(host):
+    r = Run(panes=owner_panes(url="http://%s/" % host))
+    check_rc(r, 0)
+    check(OWNER_LINE in r.lines and len(r.drivers) == 12, "owner line or 12 requests missing; " + short(r))
+    check(r.node.opens() == [] and r.node.closes() == [], "open-app or close-app was sent")
+
+
+def stale_tab_on(host):
+    r = Run(panes=owner_panes("1.2.9", url="http://%s/" % host))
+    check_rc(r, 2)
+    check(RELOAD in r.lines, "message missing; " + short(r))
+    check_no_open_no_close(r)
+
+
+@case("(c) owner tab on localhost:3000 at the node version: owner path, 12 requests, exit 0, no open-app, no close-app")
+def _():
+    owner_tab_on("localhost:3000")
+
+
+@case("(c) owner tab on 127.0.0.1:3000 at the node version: owner path, 12 requests, exit 0, no open-app, no close-app")
+def _():
+    owner_tab_on("127.0.0.1:3000")
+
+
+@case("(c) stale owner tab on localhost:3000: the existing Reload stop, no open-app")
+def _():
+    stale_tab_on("localhost:3000")
+
+
+@case("(c) stale owner tab on 127.0.0.1:3000: the existing Reload stop, no open-app")
+def _():
+    stale_tab_on("127.0.0.1:3000")
 
 
 # ---------------------------------------------------------------- (d) close-app on every exit

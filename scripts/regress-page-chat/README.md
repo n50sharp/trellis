@@ -4,7 +4,7 @@ The owner (16 Dec 2026): "Keep this as the test for future upgrade to ensure cha
 
 There are two parts:
 
-1. **Live**: `run.sh`. It sends the same 12 owner requests through the page chat of the node's OSIRIS tab and checks the result against the numbers below. It needs effibit01 (or another node) with OSIRIS on `http://localhost:3000/`; OSIRIS is shown either in the owner's attached tab or in a pane the run opens in Kheira's own browser.
+1. **Live**: `run.sh`. It sends the same 12 owner requests through the page chat of the node's OSIRIS tab and checks the result against the numbers below. It needs effibit01 (or another node) with OSIRIS on `http://127.0.0.1:3000/`; OSIRIS is shown either in the owner's attached tab or in a pane the run opens in Kheira's own browser.
 2. **Offline**: `aux/packages/agent-runtime/src/model_call_replay.test.ts`. It replays the four real K36 cut shapes × 50 random chunk splits through the whole agent turn, and runs with every agent-runtime test run on Ryzen (`scripts/ryzen-test.sh <tree> agent-runtime`). It needs no node. Never run `node --test` on the Linux box.
 
 ## When and how to run it
@@ -13,8 +13,10 @@ After `release-deploy` has installed the new version on effibit01:
 
 1. Pick where OSIRIS is shown. With no flag the run picks by itself:
 
-   - **Owner tab** (the owner is there and wants to watch). The owner opens OSIRIS (`http://localhost:3000/`), attaches the tab with the add-on and presses **Reload** on the add-on (the install restart drops the tab: fleet lesson, 14 Dec). The run uses that tab. An attached tab on an older add-on is still the Reload stop, it never turns into an inner run.
-   - **Inner pane** (the owner is not there). No OSIRIS tab is attached, and nobody has to do anything. The run opens `http://localhost:3000/` in a new pane of Kheira's own browser on the node (`POST /mission/api/minion/open-app`, `real_browser: false`), sends the 12 requests, and closes that one pane at the end (`POST /mission/api/minion/close-app`), also after a FAIL or Ctrl-C. It closes no other pane, and it never touches the owner's Edge or his tabs.
+   - **Owner tab** (the owner is there and wants to watch). The owner opens OSIRIS (`http://127.0.0.1:3000/`), attaches the tab with the add-on and presses **Reload** on the add-on (the install restart drops the tab: fleet lesson, 14 Dec). The run uses that tab. An attached tab on an older add-on is still the Reload stop, it never turns into an inner run.
+   - **Inner pane** (the owner is not there). No OSIRIS tab is attached, and nobody has to do anything. The run opens `http://127.0.0.1:3000/` in a new pane of Kheira's own browser on the node (`POST /mission/api/minion/open-app`, `real_browser: false`), sends the 12 requests, and closes that one pane at the end (`POST /mission/api/minion/close-app`), also after a FAIL or Ctrl-C. It closes no other pane, and it never touches the owner's Edge or his tabs.
+
+     The inner pane must use the numeric address `127.0.0.1:3000` until the reason `localhost` does not resolve in Kheira's inner browser has been diagnosed.
 
 2. Leave the page chat as the page shows it. Do not press New chat.
 3. From the Linux box:
@@ -31,8 +33,8 @@ After `release-deploy` has installed the new version on effibit01:
    - the add-on version is not the node version (ask the owner to press Reload);
    - `--owner`, and no OSIRIS tab is attached (ask the owner);
    - `--inner`, and an OSIRIS tab is attached (the page chat picks its tab itself, so it could act on his tab: detach it, or run without `--inner`);
-   - inner mode, and another pane already shows `http://localhost:3000/` (close it on the node), or `open-app` did not give one new pane;
-   - inner mode, and the pane did not load: `STOP: the inner pane <id> (opened by this run for http://localhost:3000/) did not load OSIRIS in 60 s: <reason>. Nothing was sent.` The reason says whether the pane could not open the address, OSIRIS does not answer on the node, or something else answers on port 3000. The pane is closed before the script exits.
+   - inner mode, and another pane already shows `http://127.0.0.1:3000/` (close it on the node), or `open-app` did not give one new pane;
+   - inner mode, and the pane did not load: `STOP: the inner pane <id> (opened by this run for http://127.0.0.1:3000/) did not load OSIRIS in 60 s: <reason>. Nothing was sent.` The reason says whether the pane could not open the address, OSIRIS does not answer on the node, or something else answers on port 3000. The pane is closed before the script exits.
 
    Every run says which browser it used, on the screen, on the first line of `result.txt` and in the end post: `browser: owner tab <pane_id> ext <version>` or `browser: inner pane <pane_id> (opened by this run, closed at the end)`.
 4. K45 (the chat survives a restart) needs one node restart, so it is a separate step. Run it **only when the owner has approved a restart**, or around a `release-deploy`:
@@ -48,7 +50,7 @@ After `release-deploy` has installed the new version on effibit01:
 | Step | What happens |
 |---|---|
 | Checks | `GET /mission/api/version`, `GET /mission/api/minion/panes`: an owner tab has source `browser_ext`, a title containing `OSIRIS`, and must have `ext_version` equal to the node version. `GET /mission/api/assist` gives the page chat session. |
-| Inner pane | Only when no owner tab is used. `inner_pane.py` reads the pane list, opens the pane, checks it is the one new pane, and waits until the pane is on `localhost:3000` and the node itself gets OSIRIS there (read-only over ssh; a pane's title in the list is only its host name). Before each request it checks again that its pane is there and no OSIRIS tab was attached meanwhile; otherwise the run stops (FAIL, or exit 2 before the first request). The id is kept in `pane.txt` in the run folder, so a pane left behind (a killed script) can be found and closed. |
+| Inner pane | Only when no owner tab is used. `inner_pane.py` reads the pane list, opens the pane, checks it is the one new pane, and waits until the pane is on `127.0.0.1:3000` and the node itself gets OSIRIS there (read-only over ssh; a pane's title in the list is only its host name). Before each request it checks again that its pane is there and no OSIRIS tab was attached meanwhile; otherwise the run stops (FAIL, or exit 2 before the first request). The id is kept in `pane.txt` in the run folder, so a pane left behind (a killed script) can be found and closed. |
 | Requests | The 12 lines of `requests.tsv`, one at a time, through `POST /mission/api/assist`. The order is a1 b1 t1 c1 k1 m1 a2 b2 t2 c2 k2 m2: three routes, two searches and one more route, each twice. These are the exact K43/K47 texts. Each request runs in the session the page shows, with no New chat and no new session. |
 | Stop rule | `driver.py` polls every 1 s. It waits while any other turn runs. It presses the chat's `/stop` on **its own** turn only, and only after **540 s (9 min) with no new step and no new message**. Any stop counts as a FAIL. |
 | Reads | `remote.sh` connects read-only over ssh (it says so in the topic): ledger sizes via `ledger.mjs` from a `data:` URL, `trellis audit --kind guard_notice`, and `trellis session show missioner <session>`. Nothing is copied to the node. The decrypted session and audit copies are deleted after the analysis (`REGRESS_KEEP=1` keeps them). |

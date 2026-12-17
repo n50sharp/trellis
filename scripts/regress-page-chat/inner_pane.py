@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-OSIRIS_URL = "http://localhost:3000/"
+OSIRIS_URL = "http://127.0.0.1:3000/"
 TIMEOUT_S = float(os.environ.get("REGRESS_INNER_TIMEOUT") or 60)
 CMD, BASE, OUT = sys.argv[1:4]
 PANE_FILE = os.path.join(OUT, "pane.txt")
