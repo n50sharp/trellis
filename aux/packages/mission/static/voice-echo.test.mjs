@@ -413,7 +413,7 @@ async function tailAfterCutEcho(tail, gapMs) {
   return { v, transcripts, cancelsAfterTail: cancels, cancelsAfterEcho };
 }
 
-for (const [tail, gapMs] of [["Car now.", 2400], ["Cardll.", 3500]]) {
+for (const [tail, gapMs] of [["Car now.", 2400], ["Cardll.", 3500], ["Carll.", 4400]]) {
   test(`Talk drops the reply's last words ("${tail}") arriving ${gapMs} ms after an echo-cut reply`, async () => {
     const r = await tailAfterCutEcho(tail, gapMs);
     try {
