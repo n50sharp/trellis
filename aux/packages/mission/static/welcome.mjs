@@ -304,6 +304,7 @@ export function mountWelcome(root, opts = {}) {
     modelNote: byId("model-note"),
     effortField: byId("effort-field"),
     effortSelect: byId("reasoning-effort"),
+    effortNote: byId("effort-unknown-note"),
     keyInput: byId("ai-key"),
     keyHint: byId("key-hint"),
     keyField: byId("key-field"),
@@ -348,6 +349,8 @@ export function mountWelcome(root, opts = {}) {
     selectedModel: "",
     // models that can reason -> their effort ("" = Default), including what the owner picked on this page
     efforts: {},
+    // models in use that the server cannot tell can reason: the choice shows with a note and is not sent
+    unknownModels: new Set(),
     keySet: false,
     flow: null,
     setupComplete: false,
@@ -475,6 +478,18 @@ export function mountWelcome(root, opts = {}) {
     const id = currentModelChoice();
     dom.effortField.hidden = !Object.hasOwn(state.efforts, id);
     if (!dom.effortField.hidden) dom.effortSelect.value = state.efforts[id];
+    if (dom.effortNote) dom.effortNote.hidden = !state.unknownModels.has(id);
+  }
+
+  function markUnknownModel(welcomeData) {
+    const id = welcomeData?.reasoning_unknown;
+    if (!id) return;
+    if (state.role === "minion") {
+      delete state.efforts[id];
+      return;
+    }
+    state.unknownModels.add(id);
+    state.efforts[id] ??= "";
   }
 
   function renderKeyHint() {
@@ -1163,6 +1178,7 @@ export function mountWelcome(root, opts = {}) {
 
     state.providers = orderProviders(welcomeData?.providers);
     state.efforts = { ...welcomeData?.reasoning_efforts };
+    markUnknownModel(welcomeData);
     const savedProvider = welcomeData?.provider || "";
     const hasSaved = Boolean(savedProvider) && state.providers.some((p) => p.id === savedProvider);
     state.selectedProviderId = hasSaved ? savedProvider : state.providers[0]?.id || "";
@@ -1335,7 +1351,7 @@ export function mountWelcome(root, opts = {}) {
       const welcomeRes = await doFetch("/mission/api/welcome", {
         method: "PUT",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ name, provider: preset.id, model, ...(Object.hasOwn(state.efforts, model) ? { reasoning_effort: state.efforts[model] } : {}) }),
+        body: JSON.stringify({ name, provider: preset.id, model, ...(Object.hasOwn(state.efforts, model) && !state.unknownModels.has(model) ? { reasoning_effort: state.efforts[model] } : {}) }),
       });
       const welcomeData = await readJsonSafe(welcomeRes);
       if (!welcomeRes.ok) {
@@ -1344,6 +1360,8 @@ export function mountWelcome(root, opts = {}) {
       }
 
       if (state.setupComplete) {
+        markUnknownModel(welcomeData);
+        renderEffort();
         if (rawKey) {
           state.keySet = true;
           renderKeyHint();

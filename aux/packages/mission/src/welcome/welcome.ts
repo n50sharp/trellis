@@ -2,6 +2,7 @@
 // Writes [model.<id>] into models.toml, sets the overlord agent models, keeps {name,...} in <state>/welcome.json.
 // The key is NOT handled here (it goes to the core). Nothing secret is ever returned.
 // V13J: `reasoning_effort` in a model's section is the owner's effort for that model; no line = Default (nothing sent).
+// V1.3.1: the model in use also gets the choice when it is not in the catalogue (`reasoning_unknown`); no effort is written for it.
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync, CoreError } from "@trellis/aux-sdk";
@@ -21,8 +22,10 @@ export interface WelcomeState {
   setup_complete: boolean;
   role: "overlord" | "minion";
   providers: ProviderPreset[];
-  /** Every model that can reason, with its effort ("" = Default); a model that cannot has no entry. */
+  /** Every model that can reason, and the model in use when that is unknown, with its effort ("" = Default). */
   reasoning_efforts: Record<string, string>;
+  /** The model in use when it is neither in the catalogue nor flagged as reasoning (we cannot tell if it reasons); else "". */
+  reasoning_unknown: string;
 }
 
 export interface WelcomeDeps {
@@ -130,7 +133,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     }
   };
 
-  const reasoningEfforts = (): Record<string, string> => {
+  const reasoningEfforts = (current: string): Pick<WelcomeState, "reasoning_efforts" | "reasoning_unknown"> => {
     const sections = modelSections();
     const out: Record<string, string> = {};
     const add = (id: string) => {
@@ -139,7 +142,9 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     };
     for (const p of presets) for (const m of p.models) if (m.reasoning) add(m.id);
     for (const [id, section] of Object.entries(sections)) if (flaggedReasoning(section)) add(id);
-    return out;
+    const unknown = current !== "" && !Object.hasOwn(out, current) && !presets.some((p) => p.models.some((m) => m.id === current));
+    if (unknown) add(current);
+    return { reasoning_efforts: out, reasoning_unknown: unknown ? current : "" };
   };
 
   const prefill = (): { provider: string; model: string } => {
@@ -184,7 +189,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       setup_complete: s?.setup_complete === true,
       role,
       providers: presets,
-      reasoning_efforts: reasoningEfforts(),
+      ...reasoningEfforts(model),
     };
   };
 

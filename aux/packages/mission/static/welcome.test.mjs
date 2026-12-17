@@ -1439,3 +1439,144 @@ test("V13J submit sends no reasoning_effort key when the field is hidden", async
   assert.equal(await p.ctrl.submit(), true);
   assert.deepEqual(p.puts, [{ name: "Ada", provider: "openai", model: "gpt-4.1" }]);
 });
+
+// V131: effort choice for a current model that is not in the catalogue.
+const V131_UNK = "deepseek/deepseek-v4.1-flash-1017:tee";
+const V131_NOTE = "Sent only if the model supports it.";
+
+async function v131Mount({ model = V131_UNK, unknown = V131_UNK, flow = { step: "welcome" }, putBody = {} } = {}) {
+  const { doc, root } = makeModelDom();
+  const field = doc.createElement("div");
+  field.id = "effort-field";
+  field.hidden = true;
+  const select = doc.createElement("select");
+  select.id = "reasoning-effort";
+  select.value = "";
+  for (const v of ["", "low", "medium", "high"]) {
+    const opt = doc.createElement("option");
+    opt.value = v;
+    select.append(opt);
+  }
+  const note = doc.createElement("p");
+  note.id = "effort-unknown-note";
+  note.className = "field-hint";
+  note.hidden = true;
+  note.textContent = V131_NOTE;
+  field.append(select, note);
+  doc.getElementById("welcome-form").append(field);
+  const efforts = { ...V13J_EFFORTS, ...(unknown ? { [unknown]: "" } : {}) };
+  const puts = [];
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({
+      status: 200,
+      body: { name: "Ada", provider: "openai", model, done: true, providers: V13J_PROVIDERS, reasoning_efforts: efforts, reasoning_unknown: unknown },
+    }),
+    "GET /ops/setup/provider": () => ({ status: 200, body: { key_set: true } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: flow }),
+    "POST /ops/setup/provider": () => ({ status: 200, body: { ok: true } }),
+    "PUT /mission/api/welcome": (body) => {
+      puts.push(body);
+      return { status: 200, body: { ...body, done: true, providers: V13J_PROVIDERS, reasoning_efforts: efforts, reasoning_unknown: unknown, ...putBody } };
+    },
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  const pick = (id) => {
+    const el = doc.getElementById("model");
+    el.value = id;
+    el.dispatch("change");
+  };
+  const other = (id) => {
+    pick(OTHER_MODEL_VALUE);
+    const el = doc.getElementById("model-other");
+    el.value = id;
+    el.dispatch("input");
+    el.dispatch("change");
+  };
+  return { doc, ctrl, field, select, note, puts, pick, other };
+}
+
+test("V131 an unknown current model shows the effort field and the note", async () => {
+  const p = await v131Mount();
+  assert.equal(p.field.hidden, false);
+  assert.equal(p.note.hidden, false);
+  assert.equal(p.note.textContent, V131_NOTE);
+});
+
+test("V131 a catalogue reasoning model shows the field with the note hidden, also after switching from the unknown model", async () => {
+  const k = await v131Mount({ model: "gpt-5", unknown: "" });
+  assert.equal(k.field.hidden, false);
+  assert.equal(k.note.hidden, true);
+  const p = await v131Mount();
+  assert.equal(p.note.hidden, false);
+  p.pick("gpt-5");
+  assert.equal(p.field.hidden, false);
+  assert.equal(p.note.hidden, true);
+  p.other(V131_UNK);
+  assert.equal(p.note.hidden, false);
+});
+
+test("V131 a catalogue non-reasoning model hides the effort field", async () => {
+  const p = await v131Mount({ model: "gpt-4.1", unknown: "" });
+  assert.equal(p.field.hidden, true);
+});
+
+test("V131 a set-up overlord renders the field and note for the unknown model, with Save", async () => {
+  const p = await v131Mount({ flow: { setup_complete: true, role: "overlord" } });
+  assert.equal(p.doc.getElementById("continue-btn").textContent, "Save");
+  assert.equal(p.field.hidden, false);
+  assert.equal(p.note.hidden, false);
+});
+
+test("V131 an unknown model's effort pick stays on the page and is not sent", async () => {
+  const p = await v131Mount({ flow: { setup_complete: true, role: "overlord" } });
+  assert.equal(p.field.hidden, false);
+  p.select.value = "high";
+  p.select.dispatch("change");
+  assert.equal(await p.ctrl.submit(), true);
+  assert.deepEqual(p.puts, [{ name: "Ada", provider: "openai", model: V131_UNK }]);
+  assert.equal(p.select.value, "high");
+  p.pick("o-think");
+  assert.equal(p.select.value, "");
+  p.other(V131_UNK);
+  assert.equal(p.select.value, "high");
+});
+
+test("V131 a known model still sends its effort while reasoning_unknown names another id", async () => {
+  const p = await v131Mount({ model: "gpt-5", flow: { setup_complete: true, role: "overlord" } });
+  p.select.value = "low";
+  p.select.dispatch("change");
+  assert.equal(await p.ctrl.submit(), true);
+  assert.deepEqual(p.puts, [{ name: "Ada", provider: "openai", model: "gpt-5", reasoning_effort: "low" }]);
+});
+
+test("V131 the PUT response's reasoning_unknown shows the field and note for a newly saved model", async () => {
+  const id = "my/brand-new";
+  const p = await v131Mount({
+    model: "gpt-5",
+    unknown: "",
+    flow: { setup_complete: true, role: "overlord" },
+    putBody: { reasoning_unknown: id, reasoning_efforts: { ...V13J_EFFORTS, [id]: "" } },
+  });
+  p.other(id);
+  assert.equal(p.field.hidden, true);
+  assert.equal(await p.ctrl.submit(), true);
+  assert.equal(p.field.hidden, false);
+  assert.equal(p.note.hidden, false);
+});
+
+test("V131 on a minion an unknown model stays hidden", async () => {
+  const p = await v131Mount({ flow: { step: "welcome", role: "minion" } });
+  assert.equal(p.field.hidden, true);
+});
+
+test("V131 welcome.html has the hidden unknown-model note inside the effort field", () => {
+  const html = readFileSync(new URL("./welcome.html", import.meta.url), "utf8");
+  const field = html.match(/<div\b[^>]*\bid="effort-field"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+  assert.ok(field, "#effort-field div exists");
+  const note = field.match(/(<p\b[^>]*\bid="effort-unknown-note"[^>]*>)([^<]*)<\/p>/);
+  assert.ok(note, "#effort-unknown-note p inside #effort-field");
+  assert.match(note[1], /\bclass="field-hint"/);
+  assert.match(note[1], /\bhidden\b/);
+  assert.equal(note[2], V131_NOTE);
+});

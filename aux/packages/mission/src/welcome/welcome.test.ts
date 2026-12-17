@@ -259,8 +259,53 @@ test("V13J get and save report reasoning_efforts for every model that can reason
   fs.appendFileSync(path.join(cfg, "models.toml"), `\n[model."my/thinker"]\nprovider = "x"\nreasoning_effort = "low"\ncapabilities = ["text", "thinking"]\n\n[model."my/plain"]\nprovider = "x"\ncapabilities = ["text"]\n`);
   const expected: Record<string, string> = { "my/thinker": "low" };
   for (const p of PROVIDER_PRESETS) for (const m of p.models) if (!["gpt-4.1", "openai/gpt-4.1"].includes(m.id)) expected[m.id] = "";
-  assert.deepEqual(v13jEfforts(await w.get()), expected);
+  // the prefilled model other.test is not in the catalogue, so it is listed while it is current (V131)
+  assert.deepEqual(v13jEfforts(await w.get()), { ...expected, "other.test": "" });
   const saved = await v13jSave(w, "nous", V13J_DS, "high");
   assert.deepEqual(v13jEfforts(saved), { ...expected, [V13J_DS]: "high" });
   assert.deepEqual(v13jEfforts(await w.get()), { ...expected, [V13J_DS]: "high" });
+});
+
+// V131: the current model when it is not in the catalogue.
+const V131_UNK = "deepseek/deepseek-v4.1-flash-1017:tee";
+const v131Unknown = (s: unknown) => (s as { reasoning_unknown?: string }).reasoning_unknown;
+
+test("V131 an unknown current model is reported as reasoning_unknown with an empty effort, and no effort is written", async () => {
+  const { w, cfg } = setup();
+  const before = v13jEfforts(await w.get());
+  const saved = await v13jSave(w, "nous", V131_UNK, "high");
+  for (const s of [saved, await w.get()]) {
+    assert.equal(s.model, V131_UNK);
+    assert.equal(v131Unknown(s), V131_UNK);
+    const efforts = { ...v13jEfforts(s) };
+    assert.equal(efforts[V131_UNK], "");
+    delete efforts[V131_UNK];
+    const rest = { ...before };
+    delete rest["other.test"];
+    delete efforts["other.test"];
+    assert.deepEqual(efforts, rest);
+  }
+  assert.doesNotMatch(v13jToml(cfg), /reasoning_effort/);
+});
+
+test("V131 a catalogue non-reasoning current model has no reasoning_unknown and no entry", async () => {
+  const { w } = setup();
+  const saved = await v13jSave(w, "openai", "gpt-4.1");
+  for (const s of [saved, await w.get()]) {
+    assert.equal(v131Unknown(s), "");
+    assert.equal("gpt-4.1" in v13jEfforts(s)!, false);
+  }
+});
+
+test("V131 a catalogue reasoning current model has no reasoning_unknown", async () => {
+  const { w } = setup();
+  const saved = await v13jSave(w, "nous", V13J_DS);
+  for (const s of [saved, await w.get()]) assert.equal(v131Unknown(s), "");
+});
+
+test("V131 a non-preset current model hand-flagged reasoning has no reasoning_unknown", async () => {
+  const { w, cfg } = setup();
+  fs.appendFileSync(path.join(cfg, "models.toml"), `\n[model."my/thinker"]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 10\nmax_output = 5\ncapabilities = ["text", "tools", "reasoning"]\n`);
+  const saved = await v13jSave(w, "openrouter", "my/thinker");
+  for (const s of [saved, await w.get()]) assert.equal(v131Unknown(s), "");
 });
