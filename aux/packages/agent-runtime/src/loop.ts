@@ -37,7 +37,6 @@ import { changeProposeTool } from "./change-tool.ts";
 import { checkpointedRegistry, type BeforeWriteHook } from "./checkpoint-wiring.ts";
 import { runDelegatedChildren } from "./delegate.ts";
 import { DenialBreaker } from "./denial.ts";
-import { HISTORY_DEGRADE_CHARS } from "./default_rules.ts";
 import { classifyThrownError, DEFAULT_RETRY_BACKOFFS_MS } from "./errors.ts";
 import { brokerCoreFrom, escalationTools, type BrokerCore } from "./escalate.ts";
 import { makeCoreFetch } from "./fetch.ts";
@@ -88,12 +87,6 @@ export interface AgentRuntimeOptions {
   retryBackoffsMs?: readonly number[];
   /** Idle time after a turn before the session capsule is made. Default 30 min (SESSION_IDLE_MS); tests shorten it. */
   idleCapsuleMs?: number;
-  /**
-   * v131d: history size (chars, estimateMessagesChars) from which every request's system prompt re-adds the tool-call
-   * format reminder, because a long session degrades into writing tool calls as DSML text
-   * (docs/101-v131d-dsml-tool-call-as-text.md). Default HISTORY_DEGRADE_CHARS (885,477); tests shorten it.
-   */
-  historyDegradeChars?: number;
   /** Sessions kept in memory at once (default MAX_SESSIONS_IN_MEMORY); the oldest idle one beyond it is evicted. */
   maxSessionsInMemory?: number;
   /**
@@ -183,8 +176,6 @@ export class AgentRuntime {
   readonly compiler: ContextCompiler;
   readonly retryBackoffsMs: readonly number[];
   readonly idleCapsuleMs: number;
-  /** v131d: history size (chars) at which requests re-add the tool-call format reminder (HISTORY_DEGRADE_CHARS). */
-  readonly historyDegradeChars: number;
   readonly wallGraceMs: number;
   /** R181: follow-ups of a session dropped after a hard wall stop, handed to the fresh session built for its next turn. */
   readonly carriedFollowUps = new Map<string, Array<{ text: string; by: string }>>();
@@ -232,7 +223,6 @@ export class AgentRuntime {
     this.registry = checkpointedRegistry(createDefaultRegistry(), (ctx) => checkpointerFor(this, ctx.sessionId));
     this.retryBackoffsMs = opts.retryBackoffsMs ?? DEFAULT_RETRY_BACKOFFS_MS;
     this.idleCapsuleMs = opts.idleCapsuleMs ?? SESSION_IDLE_MS;
-    this.historyDegradeChars = opts.historyDegradeChars ?? HISTORY_DEGRADE_CHARS;
     this.wallGraceMs = opts.wallGraceMs ?? WALL_GRACE_MS;
     this.maxSessions = Math.max(1, opts.maxSessionsInMemory ?? MAX_SESSIONS_IN_MEMORY);
 
