@@ -23,3 +23,8 @@ aux-*.tar/node_modules/@aws-sdk/nested-clients/dist-types/* keyed_secret # AWS S
 aux-*.tar/node_modules/@earendil-works/pi-ai/README.md keyed_secret # pi-ai README placeholder apiKey: 'your-api-key'
 aux-*.tar/node_modules/openai/*vaults/credentials.* keyed_secret # OpenAI SDK docs placeholder access_token: 'access_token'
 aux-*.tar/node_modules/bignumber.js/* telegram_group_id # bignumber.js docs examples of big negative numbers (-1000000000), not chat ids
+
+# --- bundled open fonts, v1.3.0 (v13o): base64 font data in a data: URL, random substrings that look like a bitcoin address ---
+aux-*.tar/node_modules/@trellis/mission/static/assist-panel.css wallet_btc 3cMSTMCT6zvosQ6Ax9LZ4G1W12G3o # base64 woff2 font data in a data: URL, not an address
+aux-*.tar/node_modules/@trellis/mission/static/assist-panel.css wallet_btc 16nhb3wu45cCzxd4KdR553uyyTFFve # base64 woff2 font data in a data: URL, not an address
+aux-*.tar/node_modules/@trellis/mission/static/assist-panel.css wallet_btc 1fxurK4QxZgAx5fGEtVExwJDW6PZ2E # base64 woff2 font data in a data: URL, not an address
