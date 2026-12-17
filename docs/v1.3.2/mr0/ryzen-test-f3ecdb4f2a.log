@@ -1,0 +1,78 @@
+# ryzen-test.sh <worktree> aux-node at f3ecdb4f2a (temporary commit = 254efa9e without the three skips), run ended 2026-12-17T21:05Z
+# script stdout last line: RYZEN_TEST_END rc=1 sha=f3ecdb4f2a log=/tmp/ryzen-test-f3ecdb4f2a-97920.log (two other failures in that run are outside this card: r181_minion_queue.test.ts:70 reply order, wire_turns.test.ts:212 CC2 listAgents count)
+✔ nodeFindingPane: snapshot text comes from the controller for the pane's agent; a desktop window has no page text; nothing wired gives no pane (0.421664ms)
+✔ wire_services gives startMissions the node's pane source (MissionsContext.pane), so a minion's watch takes pictures (197.394037ms)
+✖ a model saved in Welcome reaches the next mission turn of the running overlord agent (923.442539ms)
+✖ a hand edit of the agent files back to deepseek reaches the next mission turn (426.109171ms)
+✔ control: after the overlord process stops (idle stop or aux restart) the next turn has the new model (658.626752ms)
+✔ after a Welcome save, welcome.json and the agent files hold the same model (74.34661ms)
+✖ after a hand edit of the agent files, Welcome shows the model the files hold (278.160038ms)
+✔ parseModelsResponse keeps context_window / max_output when returned and never guesses (5.083296ms)
+ℹ tests 1198
+ℹ suites 21
+ℹ pass 1192
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+✖ failing tests:
+
+test at src/model_reload.test.ts:78:1
+✖ a model saved in Welcome reaches the next mission turn of the running overlord agent (923.442539ms)
+  AssertionError [ERR_ASSERTION]: the next mission turn must run on the model just saved in Welcome
+  + actual - expected
+  
+  + 'deepseek/deepseek-v4-flash-0731'
+  - 'claude-sonnet-5-5[1m]'
+  
+      at TestContext.<anonymous> (file://~/kheira-ci/runs/f3ecdb4f2a-97920/aux/packages/aux-node/src/model_reload.test.ts:85:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'deepseek/deepseek-v4-flash-0731',
+    expected: 'claude-sonnet-5-5[1m]',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/model_reload.test.ts:88:1
+✖ a hand edit of the agent files back to deepseek reaches the next mission turn (426.109171ms)
+  AssertionError [ERR_ASSERTION]: the next mission turn must run on the model now in overlord.toml
+  + actual - expected
+  
+  + 'claude-sonnet-5-5[1m]'
+  - 'deepseek/deepseek-v4-flash-0731'
+  
+      at TestContext.<anonymous> (file://~/kheira-ci/runs/f3ecdb4f2a-97920/aux/packages/aux-node/src/model_reload.test.ts:98:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'claude-sonnet-5-5[1m]',
+    expected: 'deepseek/deepseek-v4-flash-0731',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/model_reload.test.ts:123:1
+✖ after a hand edit of the agent files, Welcome shows the model the files hold (278.160038ms)
+  AssertionError [ERR_ASSERTION]: Welcome must show the model the agent files hold
+  + actual - expected
+  
+  + 'claude-sonnet-5-5[1m]'
+  - 'deepseek/deepseek-v4-flash-0731'
+  
+      at TestContext.<anonymous> (file://~/kheira-ci/runs/f3ecdb4f2a-97920/aux/packages/aux-node/src/model_reload.test.ts:133:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'claude-sonnet-5-5[1m]',
+    expected: 'deepseek/deepseek-v4-flash-0731',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/r181_minion_queue.test.ts:70:1

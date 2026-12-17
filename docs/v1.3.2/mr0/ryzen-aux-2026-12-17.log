@@ -1,0 +1,66 @@
+# Ryzen C:\ProgramData\Trellis\logs\trellis-aux.log, read-only, 18 Dec ~05:00 SGT (UTC+8). Owner email replaced by <owner>; canvas/memory-projection/mem lines dropped.
+# (a) every aux start, sign-in error, plan failure on 17 Dec (line number: line)
+57231: {"ts":"2026-12-17T00:37:24.786Z","level":"info","msg":"aux.v1 server listening","socket":"\\\\.\\pipe\\trellis-aux","config_dir":"C:\\ProgramData\\Trellis\\auxconf","state_dir":"C:\\ProgramData\\Trellis\\auxstate"}
+57276: {"ts":"2026-12-17T01:10:58.609Z","level":"info","msg":"background agent stopped: nothing to do for 15 min"}
+58126: {"ts":"2026-12-17T08:33:51.362Z","level":"info","msg":"aux.v1 server listening","socket":"\\\\.\\pipe\\trellis-aux","config_dir":"C:\\ProgramData\\Trellis\\auxconf","state_dir":"C:\\ProgramData\\Trellis\\auxstate"}
+58164: {"ts":"2026-12-17T09:07:27.143Z","level":"info","msg":"background agent stopped: nothing to do for 15 min"}
+58793: {"ts":"2026-12-17T13:26:04.589Z","level":"warn","msg":"mission plan failed","mission_id":"m-01MA22WQGTHF3WC4Z20B7NGBGK","reason":"planner_unavailable: unexpected trailing content after string: \rmodel = \"deepseek/deepseek-v4.1-flash-1017:tee\"","said":
+59005: {"ts":"2026-12-17T13:52:22.684Z","level":"warn","msg":"fleet/missions","error":"Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again."}
+59041: {"ts":"2026-12-17T13:54:18.880Z","level":"info","msg":"mission run ended","mission_id":"m-01MA23W93KD5MQ3D71QR3JH47V","run":1,"reason":"stopped by <owner>: Stopped with an error on step 1 of 4: Claude Code is not signed in, or its sign-in has expired. S
+59142: {"ts":"2026-12-17T14:07:41.453Z","level":"warn","msg":"fleet/missions","error":"Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again."}
+59152: {"ts":"2026-12-17T14:09:39.299Z","level":"info","msg":"aux.v1 server listening","socket":"\\\\.\\pipe\\trellis-aux","config_dir":"C:\\ProgramData\\Trellis\\auxconf","state_dir":"C:\\ProgramData\\Trellis\\auxstate"}
+59234: {"ts":"2026-12-17T14:35:27.051Z","level":"info","msg":"background agent stopped: nothing to do for 15 min"}
+59484: {"ts":"2026-12-17T17:11:19.847Z","level":"info","msg":"aux.v1 server listening","socket":"\\\\.\\pipe\\trellis-aux","config_dir":"C:\\ProgramData\\Trellis\\auxconf","state_dir":"C:\\ProgramData\\Trellis\\auxstate"}
+# (b) everything else 13:40-14:10Z
+{"ts":"2026-12-17T13:45:35.638Z","level":"info","msg":"assist timing","screen":"operate","path":"answer","in_code_machine_ms":1,"current_session_id_ms":0,"coded_answer_ms":0,"work_open_ms":0,"load_save_ms":87,"context_ms":0,"mission_machine_ms":4,"main_node_ms":7,"read_pane_ms":204,"browser_tabs_ms"
+{"ts":"2026-12-17T13:46:20.267Z","level":"warn","msg":"panes","error":"browser extension: the link to Kheira on this machine is down (overlay: read EPIPE); the canvas stops updating until it recovers"}
+{"ts":"2026-12-17T13:46:20.674Z","level":"warn","msg":"panes","error":"browser extension: the link to Kheira on this machine is back; the canvas updates again"}
+{"ts":"2026-12-17T13:47:32.634Z","level":"info","msg":"pane opened","pane_id":"x-225255438-cc5072","source":"browser_ext","opened_by":"owner","origin":"http://127.0.0.1:3000"}
+{"ts":"2026-12-17T13:47:33.227Z","level":"warn","msg":"panes","error":"browser extension: the link to Kheira on this machine is down (overlay: read EPIPE); the canvas stops updating until it recovers"}
+{"ts":"2026-12-17T13:47:36.815Z","level":"warn","msg":"panes","error":"browser extension: the link to Kheira on this machine is back; the canvas updates again"}
+{"ts":"2026-12-17T13:47:37.375Z","level":"info","msg":"assist timing","screen":"operate","path":"answer","in_code_machine_ms":1,"current_session_id_ms":2,"coded_answer_ms":1,"work_open_ms":0,"load_save_ms":79,"context_ms":0,"mission_machine_ms":3,"main_node_ms":11,"read_pane_ms":1367,"browser_tabs_m
+{"ts":"2026-12-17T13:47:41.592Z","level":"warn","msg":"panes","error":"browser extension: the link to Kheira on this machine is down (frame: read EPIPE); the canvas stops updating until it recovers"}
+{"ts":"2026-12-17T13:47:46.590Z","level":"warn","msg":"panes","error":"browser extension: the link to Kheira on this machine is back; the canvas updates again"}
+{"ts":"2026-12-17T13:48:06.017Z","level":"info","msg":"pane closed","pane_id":"x-225255417-cc5072","source":"browser_ext","closed_by":"api","origin":"http://127.0.0.1:3000"}
+{"ts":"2026-12-17T13:48:06.865Z","level":"warn","msg":"panes","error":"browser extension: the link to Kheira on this machine is down (overlay: read EPIPE); the canvas stops updating until it recovers"}
+{"ts":"2026-12-17T13:48:06.899Z","level":"warn","msg":"panes","error":"browser extension: the link to Kheira on this machine is back; the canvas updates again"}
+{"ts":"2026-12-17T13:48:21.358Z","level":"info","msg":"assist timing","screen":"operate","path":"answer","in_code_machine_ms":0,"current_session_id_ms":1,"coded_answer_ms":1,"work_open_ms":0,"load_save_ms":203,"context_ms":0,"mission_machine_ms":0,"main_node_ms":0,"read_pane_ms":0,"browser_tabs_ms":
+{"ts":"2026-12-17T13:52:22.684Z","level":"warn","msg":"fleet/missions","error":"Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again."}
+{"ts":"2026-12-17T13:54:18.880Z","level":"info","msg":"mission run ended","mission_id":"m-01MA23W93KD5MQ3D71QR3JH47V","run":1,"reason":"stopped by <owner>: Stopped with an error on step 1 of 4: Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again.",
+{"ts":"2026-12-17T14:06:15.792Z","level":"info","msg":"assist timing","screen":"operate","path":"answer","in_code_machine_ms":0,"current_session_id_ms":0,"coded_answer_ms":0,"work_open_ms":0,"load_save_ms":26,"context_ms":0,"mission_machine_ms":0,"main_node_ms":0,"read_pane_ms":0,"browser_tabs_ms":0
+{"ts":"2026-12-17T14:07:41.453Z","level":"warn","msg":"fleet/missions","error":"Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again."}
+{"ts":"2026-12-17T14:09:39.299Z","level":"info","msg":"aux.v1 server listening","socket":"\\\\.\\pipe\\trellis-aux","config_dir":"C:\\ProgramData\\Trellis\\auxconf","state_dir":"C:\\ProgramData\\Trellis\\auxstate"}
+{"ts":"2026-12-17T14:09:39.550Z","level":"info","msg":"starting aux-node","socket":"\\\\.\\pipe\\trellis-core","interval_ms":1000}
+{"ts":"2026-12-17T14:09:39.554Z","level":"info","msg":"core hello ok","core_version":"1.3.1","node_id":"n-local","role":"overlord","principal":"aux"}
+{"ts":"2026-12-17T14:09:39.598Z","level":"info","msg":"aux-node ready","beats":1}
+{"ts":"2026-12-17T14:09:41.212Z","level":"info","msg":"browser add-on connected","browser":"chrome","ext_version":"1.3.1","tabs":0}
+{"ts":"2026-12-17T14:09:41.212Z","level":"info","msg":"pane opened","pane_id":"x-225255438-cc5072","source":"browser_ext","opened_by":"attached","origin":"http://127.0.0.1:3000"}
+{"ts":"2026-12-17T14:09:51.520Z","level":"warn","msg":"fleet/missions","error":"task 01a21295-0e81-76a6-995c-53830ac822db waits: no online minion fits capability:open_pane"}
+{"ts":"2026-12-17T14:09:51.520Z","level":"warn","msg":"fleet/missions","error":"task 01a2150d-0a8a-703b-ae8e-8b8c07b14ff7 waits: no online minion fits capability:open_pane"}
+{"ts":"2026-12-17T14:09:51.520Z","level":"warn","msg":"fleet/missions","error":"task 01a2150d-0d28-7300-8964-b166aae678b5 waits: no online minion fits capability:open_pane"}
+{"ts":"2026-12-17T14:09:51.521Z","level":"warn","msg":"fleet/missions","error":"task 01a2150d-107d-71c3-9930-133ccf3ab0af waits: no online minion fits capability:open_pane"}
+{"ts":"2026-12-17T14:09:51.521Z","level":"warn","msg":"fleet/missions","error":"task 01a2158a-c4fa-74fa-b79b-05965273f9f2 waits: no online minion fits capability:open_pane"}
+{"ts":"2026-12-17T14:09:51.521Z","level":"warn","msg":"fleet/missions","error":"task 01a2158a-c4ff-7708-a31a-9b3a5f153f1d waits: no online minion fits capability:open_pane"}
+{"ts":"2026-12-17T14:09:51.521Z","level":"warn","msg":"fleet/missions","error":"task 01a2158a-c501-719d-a646-c2bfd3c7d078 waits: no online minion fits capability:open_pane"}
+{"ts":"2026-12-17T14:09:51.521Z","level":"warn","msg":"fleet/missions","error":"task 01a21591-ff48-73b3-be92-fc57a707db70 waits: no online minion fits capability:open_pane"}
+{"ts":"2026-12-17T14:09:51.521Z","level":"warn","msg":"fleet/missions","error":"task 01a21591-ff4b-77a7-89e5-3214c491310a waits: no online minion fits capability:open_pane"}
+{"ts":"2026-12-17T14:09:51.521Z","level":"warn","msg":"fleet/missions","error":"task 01a2450d-f35c-7408-b55b-9becf83e1f56 waits: no online minion fits capability:main-machine"}
+# (c) assist timing (chat) lines 13:45-14:07Z, model fields only
+{"ts": "2026-12-17T13:45:35.638Z", "path": "answer", "pre_model_ms": 276, "model_ms": [10247], "agent_total_ms": 10936, "total_ms": 11765}
+{"ts": "2026-12-17T13:47:37.375Z", "path": "answer", "pre_model_ms": 1425, "model_ms": [11287, 4718, 5696, 4409, 4244, 7609, 7180, 432, 19862, 417, 7623], "agent_total_ms": 104218, "total_ms": 105819}
+{"ts": "2026-12-17T13:48:21.358Z", "path": "answer", "pre_model_ms": 191, "model_ms": [7530], "agent_total_ms": 8347, "total_ms": 10227}
+{"ts": "2026-12-17T14:06:15.792Z", "path": "answer", "pre_model_ms": 17, "model_ms": [4889], "agent_total_ms": 5302, "total_ms": 6080}
+# (d) config files on Ryzen: name | LastWriteTimeUtc | has CRLF; model lines; welcome.json
+background.toml | 2026-12-17T13:29:44.1384257Z | crlf=False
+overlord-assist.toml | 2026-12-17T14:06:06.3805999Z | crlf=False
+overlord-plan.toml | 2026-12-17T14:09:39.5029049Z | crlf=False
+overlord.toml | 2026-12-17T14:06:06.3316797Z | crlf=False
+worker.toml | 2026-12-17T14:06:06.3667043Z | crlf=False
+welcome.json | 2026-12-17T13:45:10.6906705Z | crlf=False
+models.toml | 2026-12-17T13:45:07.3595676Z | crlf=True
+background.toml: model = "deepseek/deepseek-v4.1-flash"
+overlord-assist.toml: model = "deepseek/deepseek-v4.1-flash"
+overlord-plan.toml: model = "deepseek/deepseek-v4.1-flash"
+overlord.toml: model = "deepseek/deepseek-v4.1-flash"
+worker.toml: model = "deepseek/deepseek-v4.1-flash"
+welcome.json provider=claude model=claude-sonnet-5-5[1m] at=2026-12-17T13:45:07.418Z
