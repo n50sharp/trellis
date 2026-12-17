@@ -15,14 +15,6 @@ const POST_PLAYBACK_WINDOW_MS = 3000;
 // Longer than hermes-talk's 300-700 ms hold because the tail was measured starting 750 and 1200 ms after playback.
 const HOLD_MS = 2000;
 const RETAIN_MS = 60_000;
-// A barge-in can be the reply's own echo (250 ms of loud audio is enough), and it closes the audible span at the cut
-// while the room, the capture and the STT run on. The reply's last words then come back as their own short capture
-// well past HOLD_MS, with nothing audible left to match (sweep, docs/99-v131b-talk-echo-tail.md): 2.4 and 3.5 s in.
-// So for this long after a barged capture ends, a short phrase that matches the END of the cut reply is dropped.
-const CUT_TAIL_MS = 6000;
-const MIN_TAIL_LENGTH = 4;
-const LAST_WORDS = 4;
-const WORD_SIMILARITY = 0.65; // "carll" vs "card" scores 0.667
 // Chinese has no spaces between words, so splitting on spaces would call a whole sentence one word.
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 const isShortPhrase = (chars) =>
@@ -91,22 +83,6 @@ function similarity(a, b) {
 
 const similar = (a, b) => similarity(a, b) >= SIMILARITY_THRESHOLD;
 
-// Does `chars` look like the last few words of `reply`? Windows a little either side of its length, as STT mangles a word.
-// Punctuation is dropped first: the reply ends "now?" and STT writes "now.", which alone costs a short match 0.1.
-function endsLike(heardChars, replyChars) {
-  const words = (cs) => cs.filter((c) => /[\p{L}\p{N}\s]/u.test(c));
-  const chars = words(heardChars);
-  const reply = words(replyChars);
-  for (let len = Math.max(MIN_TAIL_LENGTH, chars.length - 2); len <= chars.length + 3 && len <= reply.length; len++) {
-    if (similar(chars, reply.slice(-len))) return true;
-  }
-  // STT also clips a word ("Cardll." for "card now."), which no window of the whole tail scores 0.6 on: so every
-  // heard word must also be close to one of the reply's last words.
-  const heardWords = chars.join("").split(/\s+/).filter(Boolean);
-  const tailWords = reply.join("").split(/\s+/).filter(Boolean).slice(-LAST_WORDS);
-  return heardWords.length > 0 && heardWords.every((w) => tailWords.some((t) => similarity(Array.from(w), Array.from(t)) >= WORD_SIMILARITY));
-}
-
 /**
  * True when `transcript` looks like a capture of `spokenText`: the whole text, or (for a transcript of at
  * least 10 characters) a transcript-sized window of it, is at least 0.6 similar.
@@ -132,8 +108,6 @@ export function isTtsEcho(transcript, spokenText) {
  */
 export function createEchoGuard(now) {
   let spans = [];
-  /** @type {{at: number, text: string} | null} the last barged capture: when it ended, and the whole reply it cut */
-  let lastCut = null;
 
   function audibleBetween(from, to) {
     return spans
@@ -164,12 +138,9 @@ export function createEchoGuard(now) {
       const barged = queued !== null;
       const heard = audibleBetween(startAt - (barged ? BARGE_WINDOW_MS : POST_PLAYBACK_WINDOW_MS), startAt);
       const inHold = !barged && audibleBetween(startAt - HOLD_MS, startAt) !== "";
-      if (barged) lastCut = { at: now(), text: [heard, ...queued].join(" ") };
-      const cutReply = !barged && lastCut && startAt - lastCut.at <= CUT_TAIL_MS ? normalize(lastCut.text) : null;
       return (transcript) => {
         const chars = normalize(transcript);
         if (inHold && chars.length > 0 && isShortPhrase(chars)) return true;
-        if (cutReply && chars.length >= MIN_TAIL_LENGTH && isShortPhrase(chars) && endsLike(chars, cutReply)) return true;
         if (isTtsEcho(transcript, heard)) return true;
         // An echo can run on past the cut. Only the whole reply counts then: a window over words nobody
         // heard yet would swallow short real interruptions.
