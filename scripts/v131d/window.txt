@@ -1,0 +1,26 @@
+regression window 09:09-09:24Z: 86 events, indices 226..311
+  history chars at window start: 634685 ; at window end: 859029
+  assistant replies in window: 75
+  owner messages in window: 11
+
+failures: 7 of 311 assistant replies = 2.3%
+first failure 2026-12-17T09:37:07.8496091Z, last event 2026-12-17T09:48:50.0895737Z, elapsed 0:11:42.239964
+session start 2026-12-17T01:18:03.4507769Z -> first failure 2026-12-17T09:37:07.8496091Z = 8:19:04.398833
+
+owner turns: 63 ; turns with >=1 failure: 7
+turns with failure: [(320, 1), (333, 1), (352, 1), (356, 1), (362, 1), (367, 1), (370, 1)]
+multi-reply turns (>=2 replies) with failure / total multi-reply turns: 7/54
+
+chars added by owner turn (owner msg + replies), last 12 turns:
+  owner@320 events=4  +chars=14086 fail=1
+  owner@324 events=7  +chars=12485 fail=0
+  owner@331 events=2  +chars=6951 fail=0
+  owner@333 events=8  +chars=19710 fail=1
+  owner@341 events=5  +chars=29698 fail=0
+  owner@346 events=6  +chars=24381 fail=0
+  owner@352 events=4  +chars=13451 fail=1
+  owner@356 events=6  +chars=10274 fail=1
+  owner@362 events=3  +chars=10614 fail=1
+  owner@365 events=2  +chars=4690 fail=0
+  owner@367 events=3  +chars=4414 fail=1
+  owner@370 events=4  +chars=5370 fail=1

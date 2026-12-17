@@ -1,0 +1,145 @@
+chars before index 323: compact=856673 default=865942
+chars before index 372: compact=996176 default=1006748
+
+threshold compact chars = 856673 (default 865942), msgs = 323
+BELOW threshold: {'replies': 271, 'fail': 0, 'dsml_call': 0, 'clean_call': 220, 'text_only_no_tool': 51}
+AT/ABOVE threshold: {'replies': 40, 'fail': 7, 'dsml_call': 1, 'clean_call': 27, 'text_only_no_tool': 5}
+failure hist range: 856673..997894 median 973137
+clean-call hist range: 862715..996176 median 929414
+clean calls ABOVE max failure hist (997894): 0 of 27
+
+TURN SHAPE from index 315 to end
+315 09:24:57 assistant_msg call:pane_act len=100
+316 09:25:04 assistant_msg call:pane_act,pane_act,pane_act len=182
+317 09:25:17 assistant_msg call:pane_act len=97
+318 09:25:22 assistant_msg call:pane_snapshot len=78
+319 09:25:28 assistant_msg text len=712
+320 09:36:40 user_msg text len=316
+321 09:36:46 assistant_msg call:pane_act,pane_act len=87
+322 09:37:00 assistant_msg call:pane_act len=197
+323 09:37:07 assistant_msg DSML len=618
+324 09:37:26 user_msg text len=333
+325 09:37:30 assistant_msg call:pane_snapshot len=67
+326 09:37:34 assistant_msg call:pane_act,pane_snapshot len=94
+327 09:37:40 assistant_msg call:pane_act len=129
+328 09:37:44 assistant_msg call:pane_snapshot len=94
+329 09:37:47 assistant_msg call:pane_act len=94
+330 09:37:53 assistant_msg text len=378
+331 09:38:13 user_msg text len=347
+332 09:38:19 assistant_msg text len=415
+333 09:38:58 user_msg text len=358
+334 09:39:05 assistant_msg call:pane_act len=128
+335 09:39:10 assistant_msg DSML len=550
+336 09:39:18 assistant_msg call:pane_snapshot len=0
+337 09:39:20 assistant_msg call:pane_snapshot len=81
+338 09:39:29 assistant_msg call:pane_act len=210
+339 09:39:32 assistant_msg call:pane_act,pane_snapshot len=113
+340 09:39:37 assistant_msg DSML len=472
+341 09:39:47 user_msg text len=334
+342 09:39:53 assistant_msg call:skill_view len=80
+343 09:39:58 assistant_msg call:app_op len=0
+344 09:40:03 assistant_msg call:pane_snapshot len=269
+345 09:40:14 assistant_msg text len=761
+346 09:40:48 user_msg text len=361
+347 09:40:53 assistant_msg call:pane_act,pane_act,pane_snapshot len=129
+348 09:41:04 assistant_msg call:pane_act len=365
+349 09:41:11 assistant_msg call:pane_act,pane_act len=219
+350 09:41:21 assistant_msg call:pane_snapshot len=72
+351 09:41:26 assistant_msg text len=629
+352 09:43:52 user_msg text len=348
+353 09:43:58 assistant_msg call:pane_snapshot,pane_snapshot,pane_act,pane_act,pane_act,pane_snapshot len=77
+354 09:44:06 assistant_msg call:pane_act len=182
+355 09:44:11 assistant_msg DSML len=526
+356 09:44:21 user_msg text len=317
+357 09:44:25 assistant_msg call:pane_snapshot,pane_act len=92
+358 09:44:31 assistant_msg call:pane_act len=115
+359 09:44:35 assistant_msg call:pane_act len=148
+360 09:44:40 assistant_msg call:pane_snapshot len=119
+361 09:44:44 assistant_msg DSML len=635
+362 09:45:11 user_msg text len=366
+363 09:45:18 assistant_msg call:pane_snapshot len=206
+364 09:45:21 assistant_msg DSML len=523
+365 09:45:46 user_msg text len=350
+366 09:45:53 assistant_msg text len=635
+367 09:46:22 user_msg text len=313
+368 09:46:26 assistant_msg call:skill_view len=105
+369 09:46:30 assistant_msg DSML len=350
+370 09:48:34 user_msg text len=18
+371 09:48:40 assistant_msg call:pane_snapshot len=128
+372 09:48:45 assistant_msg call:pane_act len=100
+373 09:48:50 assistant_msg DSML len=404
+
+MARKUP SHAPE
+323 call=- opening_tool_calls=False invoke_name=False closing_invoke=True closing_tool_calls=True parameter=True ff5c_count=28 ascii_pipe=0
+335 call=['pane_act'] opening_tool_calls=False invoke_name=False closing_invoke=True closing_tool_calls=False parameter=True ff5c_count=22 ascii_pipe=0
+340 call=- opening_tool_calls=False invoke_name=False closing_invoke=True closing_tool_calls=True parameter=True ff5c_count=20 ascii_pipe=0
+355 call=- opening_tool_calls=False invoke_name=False closing_invoke=True closing_tool_calls=True parameter=True ff5c_count=24 ascii_pipe=0
+361 call=- opening_tool_calls=False invoke_name=False closing_invoke=True closing_tool_calls=True parameter=True ff5c_count=20 ascii_pipe=0
+364 call=- opening_tool_calls=False invoke_name=False closing_invoke=True closing_tool_calls=True parameter=True ff5c_count=20 ascii_pipe=0
+369 call=- opening_tool_calls=False invoke_name=False closing_invoke=True closing_tool_calls=True parameter=True ff5c_count=16 ascii_pipe=0
+373 call=- opening_tool_calls=False invoke_name=False closing_invoke=True closing_tool_calls=True parameter=True ff5c_count=20 ascii_pipe=0
+
+U+FF5C before 323: []
+U+FF5C in thinking blocks anywhere: []
+
+TIMING
+315 gap_s=- think=228 txt=100 call
+316 gap_s=7.2 think=919 txt=182 call
+317 gap_s=13.1 think=414 txt=97 call
+318 gap_s=4.6 think=607 txt=78 call
+319 gap_s=6.1 think=1078 txt=712 text
+321 gap_s=678.0 think=1567 txt=87 call
+322 gap_s=13.4 think=1308 txt=197 call
+323 gap_s=7.8 think=2201 txt=618 DSML
+325 gap_s=22.7 think=442 txt=67 call
+326 gap_s=4.3 think=908 txt=94 call
+327 gap_s=5.5 think=1237 txt=129 call
+328 gap_s=4.0 think=322 txt=94 call
+329 gap_s=3.2 think=309 txt=94 call
+330 gap_s=5.9 think=485 txt=378 text
+332 gap_s=26.2 think=2672 txt=415 text
+334 gap_s=45.7 think=2658 txt=128 call
+335 gap_s=5.0 think=636 txt=550 DSML
+336 gap_s=7.6 think=0 txt=0 call
+337 gap_s=2.9 think=541 txt=81 call
+338 gap_s=8.5 think=1917 txt=210 call
+339 gap_s=3.4 think=289 txt=113 call
+340 gap_s=4.4 think=462 txt=472 DSML
+342 gap_s=15.9 think=2558 txt=80 call
+343 gap_s=5.3 think=1837 txt=0 call
+344 gap_s=5.2 think=1226 txt=269 call
+345 gap_s=11.2 think=6805 txt=761 text
+347 gap_s=38.8 think=2111 txt=129 call
+348 gap_s=11.4 think=3980 txt=365 call
+349 gap_s=6.3 think=941 txt=219 call
+350 gap_s=10.1 think=523 txt=72 call
+351 gap_s=5.7 think=1478 txt=629 text
+353 gap_s=151.4 think=860 txt=77 call
+354 gap_s=8.0 think=3450 txt=182 call
+355 gap_s=4.9 think=182 txt=526 DSML
+357 gap_s=13.9 think=819 txt=92 call
+358 gap_s=5.8 think=427 txt=115 call
+359 gap_s=4.8 think=514 txt=148 call
+360 gap_s=4.4 think=591 txt=119 call
+361 gap_s=4.3 think=379 txt=635 DSML
+363 gap_s=33.6 think=3211 txt=206 call
+364 gap_s=3.6 think=725 txt=523 DSML
+366 gap_s=31.3 think=1517 txt=635 text
+368 gap_s=33.6 think=828 txt=105 call
+369 gap_s=3.5 think=354 txt=350 DSML
+371 gap_s=130.4 think=720 txt=128 call
+372 gap_s=4.7 think=544 txt=100 call
+373 gap_s=5.0 think=167 txt=404 DSML
+
+OWNER TURNS AFTER 323: 11
+owner@324 replies=[325, 326, 327, 328, 329, 330] failed=[]
+owner@331 replies=[332] failed=[]
+owner@333 replies=[334, 335, 336, 337, 338, 339, 340] failed=[340]
+owner@341 replies=[342, 343, 344, 345] failed=[]
+owner@346 replies=[347, 348, 349, 350, 351] failed=[]
+owner@352 replies=[353, 354, 355] failed=[355]
+owner@356 replies=[357, 358, 359, 360, 361] failed=[361]
+owner@362 replies=[363, 364] failed=[364]
+owner@365 replies=[366] failed=[]
+owner@367 replies=[368, 369] failed=[369]
+owner@370 replies=[371, 372, 373] failed=[373]

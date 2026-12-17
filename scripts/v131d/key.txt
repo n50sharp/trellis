@@ -1,0 +1,178 @@
+{
+ "first_failure": {
+  "index": 323,
+  "ts": "2026-12-17T09:37:07.8496091Z",
+  "hist_chars": 856673,
+  "hist_msgs": 323,
+  "hist_owner": 52,
+  "hist_assistant": 271,
+  "prior_dsml_replies": 0,
+  "tool_calls": [],
+  "n_tool_calls": 0,
+  "text_chars": 618,
+  "dsml_text": true,
+  "dsml_thinking": false
+ },
+ "last_success_before_first_failure": {
+  "index": 322,
+  "ts": "2026-12-17T09:37:00.0972581Z",
+  "hist_chars": 853236,
+  "hist_msgs": 322,
+  "hist_owner": 52,
+  "hist_assistant": 270,
+  "prior_dsml_replies": 0,
+  "tool_calls": [
+   "pane_act"
+  ],
+  "n_tool_calls": 1,
+  "text_chars": 197,
+  "dsml_text": false,
+  "dsml_thinking": false
+ },
+ "last_success_overall": {
+  "index": 372,
+  "ts": "2026-12-17T09:48:45.1044816Z",
+  "hist_chars": 996176,
+  "hist_msgs": 372,
+  "hist_owner": 63,
+  "hist_assistant": 309,
+  "prior_dsml_replies": 7,
+  "tool_calls": [
+   "pane_act"
+  ],
+  "n_tool_calls": 1,
+  "text_chars": 100,
+  "dsml_text": false,
+  "dsml_thinking": false
+ },
+ "buckets": {
+  "0k-100k": {
+   "replies": 31,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 31
+  },
+  "100k-250k": {
+   "replies": 53,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 53
+  },
+  "250k-500k": {
+   "replies": 83,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 83
+  },
+  "500k-700k": {
+   "replies": 52,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 52
+  },
+  "700k-800k": {
+   "replies": 23,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 23
+  },
+  "800k-900k": {
+   "replies": 44,
+   "fail": 2,
+   "with_call_dsml": 1,
+   "clean": 41
+  },
+  "900k-1000k": {
+   "replies": 25,
+   "fail": 5,
+   "with_call_dsml": 0,
+   "clean": 20
+  }
+ },
+ "fail_detail": [
+  {
+   "index": 323,
+   "ts": "2026-12-17T09:37:07.8496091Z",
+   "hist_chars": 856673,
+   "hist_msgs": 323,
+   "text_chars": 618,
+   "prior_dsml_replies": 0,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Search panel is open with Singapore already in the recents. Running the search properly \u2014 typing \"Singapore\".\n\n<\uff5cDSML\uff5cpa"
+  },
+  {
+   "index": 340,
+   "ts": "2026-12-17T09:39:37.1380361Z",
+   "hist_chars": 898175,
+   "hist_msgs": 340,
+   "text_chars": 472,
+   "prior_dsml_replies": 2,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "The text **is** in the box now (verified: value \"Bedok North Road\"). Waiting for the place suggestions to resolve.\n\n<\uff5cDS"
+  },
+  {
+   "index": 355,
+   "ts": "2026-12-17T09:44:11.2922431Z",
+   "hist_chars": 963871,
+   "hist_msgs": 355,
+   "text_chars": 526,
+   "prior_dsml_replies": 3,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Search panel open (combobox focused). Typing \"Singapore\" \u2014 no submit yet, so I can verify it landed.\n\n<\uff5cDSML\uff5cparameter n"
+  },
+  {
+   "index": 361,
+   "ts": "2026-12-17T09:44:44.549483Z",
+   "hist_chars": 973137,
+   "hist_msgs": 361,
+   "text_chars": 635,
+   "prior_dsml_replies": 4,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Camera landed at Singapore country level (ZOOM 5.0 / 200 km). Framing the island \u2014 zooming in to ZOOM 10.0.\n\n<\uff5cDSML\uff5cpara"
+  },
+  {
+   "index": 364,
+   "ts": "2026-12-17T09:45:21.7480192Z",
+   "hist_chars": 982794,
+   "hist_msgs": 364,
+   "text_chars": 523,
+   "prior_dsml_replies": 5,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Camera is still at ZOOM 5.0 \u2014 the earlier zoom batch didn't apply (silent miss again). Doing the zoom-in one click at a "
+  },
+  {
+   "index": 369,
+   "ts": "2026-12-17T09:46:30.0617453Z",
+   "hist_chars": 992476,
+   "hist_msgs": 369,
+   "text_chars": 350,
+   "prior_dsml_replies": 6,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Skill loaded. Confirming the current ZOOM readout before the first click.\n\n<\uff5cDSML\uff5cparameter name=\"intent\" string=\"true\">"
+  },
+  {
+   "index": 373,
+   "ts": "2026-12-17T09:48:50.0895737Z",
+   "hist_chars": 997894,
+   "hist_msgs": 373,
+   "text_chars": 404,
+   "prior_dsml_replies": 7,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Applied and verified: **ZOOM 6.0** (100 km). Next click \u2014 step 2 of 5.\n\n<\uff5cDSML\uff5cparameter name=\"intent\" string=\"true\">Zoo"
+  }
+ ]
+}

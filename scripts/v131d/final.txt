@@ -1,0 +1,31 @@
+SCALE: len(json.dumps(msg)) default separators, ensure_ascii=True (the card's 885,477 = this scale at index 323)
+
+| index | ts | hist chars | msgs before | class | tools |
+| 322 | 09:37:00 | 881902 | 322 | call | pane_act |
+| 323 | 09:37:07 | 885477 | 323 | dsml-only | - |
+| 335 | 09:39:10 | 917655 | 335 | dsml+call | pane_act |
+| 340 | 09:39:37 | 928456 | 340 | dsml-only | - |
+| 355 | 09:44:11 | 996530 | 355 | dsml-only | - |
+| 361 | 09:44:44 | 1006253 | 361 | dsml-only | - |
+| 364 | 09:45:21 | 1016312 | 364 | dsml-only | - |
+| 369 | 09:46:30 | 1026391 | 369 | dsml-only | - |
+| 372 | 09:48:45 | 1030258 | 372 | call | pane_act |
+| 373 | 09:48:50 | 1032069 | 373 | dsml-only | - |
+
+first failure (323): hist=885477 chars, 323 prior msgs, prior owner=52 prior assistant=271, est tokens=221369
+last success before it (322): hist=881902 chars, 322 prior msgs
+last success overall (372): hist=1030258 chars, 372 prior msgs, tools=pane_act
+delta first-failure minus last-success-before = 3575 chars
+max history on a clean tool-call reply = 1030258 (index 372); first-failure hist is 885477 (85.9% of it)
+
+below threshold: 271 replies {'text': 51, 'call': 220}
+at/above threshold: 40 replies {'dsml-only': 7, 'call': 27, 'text': 5, 'dsml+call': 1}
+failure hist: 885477..1032069 (median 1006253)
+clean-call hist (>=TH): 891799..1030258 (median 960671)
+clean calls with MORE history than the FIRST failure (885477): 27 of 27
+clean calls with more history than the MEDIAN failure (1006253): 4 of 27
+
+owner turns=63; turns with a dsml-only reply=7; multi-reply turns=54; multi-reply turns with dsml-only=7
+
+323 text chars=618 ff5c=28 ascii_pipe=0 opening_envelope=True
+323 excerpt first DSML line: '<｜DSML｜parameter name="intent" string="true">Type Singapore in the Search places box and press Enter</｜DSML｜parameter>'

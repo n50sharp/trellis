@@ -1,0 +1,10 @@
+Search panel is open with Singapore already in the recents. Running the search properly — typing "Singapore".
+
+<｜DSML｜parameter name="intent" string="true">Type Singapore in the Search places box and press Enter</｜DSML｜parameter>
+<｜DSML｜parameter name="kind" string="true">type</｜DSML｜parameter>
+<｜DSML｜parameter name="pane_id" string="true">x-128654699-8b728a</｜DSML｜parameter>
+<｜DSML｜parameter name="ref" string="true">e78</｜DSML｜parameter>
+<｜DSML｜parameter name="submit" string="false">true</｜DSML｜parameter>
+<｜DSML｜parameter name="text" string="true">Singapore</｜DSML｜parameter>
+</｜DSML｜invoke>
+</｜DSML｜tool_calls>

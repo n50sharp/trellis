@@ -1,0 +1,485 @@
+{
+ "n_messages": 374,
+ "kinds": {
+  "user_msg": 63,
+  "assistant_msg": 311
+ },
+ "n_assistant": 311,
+ "n_failures": 7,
+ "failure_indices": [
+  323,
+  340,
+  355,
+  361,
+  364,
+  369,
+  373
+ ],
+ "with_call_dsml_indices": [
+  335
+ ],
+ "dsml_in_thinking_indices": [],
+ "first_failure": {
+  "index": 323,
+  "ts": "2026-12-17T09:37:07.8496091Z",
+  "hist_chars": 856673,
+  "hist_msgs": 323,
+  "hist_owner": 52,
+  "hist_assistant": 271,
+  "prior_dsml_replies": 0,
+  "tool_calls": [],
+  "n_tool_calls": 0,
+  "text_chars": 618,
+  "dsml_text": true,
+  "dsml_thinking": false
+ },
+ "last_success_before_first_failure": {
+  "index": 322,
+  "ts": "2026-12-17T09:37:00.0972581Z",
+  "hist_chars": 853236,
+  "hist_msgs": 322,
+  "hist_owner": 52,
+  "hist_assistant": 270,
+  "prior_dsml_replies": 0,
+  "tool_calls": [
+   "pane_act"
+  ],
+  "n_tool_calls": 1,
+  "text_chars": 197,
+  "dsml_text": false,
+  "dsml_thinking": false
+ },
+ "last_success_overall": {
+  "index": 372,
+  "ts": "2026-12-17T09:48:45.1044816Z",
+  "hist_chars": 996176,
+  "hist_msgs": 372,
+  "hist_owner": 63,
+  "hist_assistant": 309,
+  "prior_dsml_replies": 7,
+  "tool_calls": [
+   "pane_act"
+  ],
+  "n_tool_calls": 1,
+  "text_chars": 100,
+  "dsml_text": false,
+  "dsml_thinking": false
+ },
+ "successes_after_first_failure_count": 27,
+ "successes_after_first_failure": [
+  {
+   "index": 325,
+   "ts": "2026-12-17T09:37:30.5411784Z",
+   "hist_chars": 862715,
+   "hist_msgs": 325,
+   "tool_calls": [
+    "pane_snapshot"
+   ],
+   "text_chars": 67
+  },
+  {
+   "index": 326,
+   "ts": "2026-12-17T09:37:34.8623472Z",
+   "hist_chars": 864135,
+   "hist_msgs": 326,
+   "tool_calls": [
+    "pane_act",
+    "pane_snapshot"
+   ],
+   "text_chars": 94
+  },
+  {
+   "index": 327,
+   "ts": "2026-12-17T09:37:40.4080162Z",
+   "hist_chars": 866747,
+   "hist_msgs": 327,
+   "tool_calls": [
+    "pane_act"
+   ],
+   "text_chars": 129
+  },
+  {
+   "index": 328,
+   "ts": "2026-12-17T09:37:44.4465336Z",
+   "hist_chars": 869941,
+   "hist_msgs": 328,
+   "tool_calls": [
+    "pane_snapshot"
+   ],
+   "text_chars": 94
+  },
+  {
+   "index": 329,
+   "ts": "2026-12-17T09:37:47.6073684Z",
+   "hist_chars": 871150,
+   "hist_msgs": 329,
+   "tool_calls": [
+    "pane_act"
+   ],
+   "text_chars": 94
+  },
+  {
+   "index": 334,
+   "ts": "2026-12-17T09:39:05.4051246Z",
+   "hist_chars": 881548,
+   "hist_msgs": 334,
+   "tool_calls": [
+    "pane_act"
+   ],
+   "text_chars": 128
+  },
+  {
+   "index": 336,
+   "ts": "2026-12-17T09:39:18.0335707Z",
+   "hist_chars": 890138,
+   "hist_msgs": 336,
+   "tool_calls": [
+    "pane_snapshot"
+   ],
+   "text_chars": 0
+  },
+  {
+   "index": 337,
+   "ts": "2026-12-17T09:39:20.884238Z",
+   "hist_chars": 890428,
+   "hist_msgs": 337,
+   "tool_calls": [
+    "pane_snapshot"
+   ],
+   "text_chars": 81
+  },
+  {
+   "index": 338,
+   "ts": "2026-12-17T09:39:29.3736158Z",
+   "hist_chars": 892093,
+   "hist_msgs": 338,
+   "tool_calls": [
+    "pane_act"
+   ],
+   "text_chars": 210
+  },
+  {
+   "index": 339,
+   "ts": "2026-12-17T09:39:32.7429257Z",
+   "hist_chars": 896791,
+   "hist_msgs": 339,
+   "tool_calls": [
+    "pane_act",
+    "pane_snapshot"
+   ],
+   "text_chars": 113
+  },
+  {
+   "index": 342,
+   "ts": "2026-12-17T09:39:53.0533222Z",
+   "hist_chars": 900490,
+   "hist_msgs": 342,
+   "tool_calls": [
+    "skill_view"
+   ],
+   "text_chars": 80
+  },
+  {
+   "index": 343,
+   "ts": "2026-12-17T09:39:58.3429058Z",
+   "hist_chars": 906253,
+   "hist_msgs": 343,
+   "tool_calls": [
+    "app_op"
+   ],
+   "text_chars": 0
+  },
+  {
+   "index": 344,
+   "ts": "2026-12-17T09:40:03.5400587Z",
+   "hist_chars": 910492,
+   "hist_msgs": 344,
+   "tool_calls": [
+    "pane_snapshot"
+   ],
+   "text_chars": 269
+  },
+  {
+   "index": 347,
+   "ts": "2026-12-17T09:40:53.5205585Z",
+   "hist_chars": 929414,
+   "hist_msgs": 347,
+   "tool_calls": [
+    "pane_act",
+    "pane_act",
+    "pane_snapshot"
+   ],
+   "text_chars": 129
+  },
+  {
+   "index": 348,
+   "ts": "2026-12-17T09:41:04.8790252Z",
+   "hist_chars": 934718,
+   "hist_msgs": 348,
+   "tool_calls": [
+    "pane_act"
+   ],
+   "text_chars": 365
+  },
+  {
+   "index": 349,
+   "ts": "2026-12-17T09:41:11.1398466Z",
+   "hist_chars": 943785,
+   "hist_msgs": 349,
+   "tool_calls": [
+    "pane_act",
+    "pane_act"
+   ],
+   "text_chars": 219
+  },
+  {
+   "index": 350,
+   "ts": "2026-12-17T09:41:21.2855498Z",
+   "hist_chars": 946742,
+   "hist_msgs": 350,
+   "tool_calls": [
+    "pane_snapshot"
+   ],
+   "text_chars": 72
+  },
+  {
+   "index": 353,
+   "ts": "2026-12-17T09:43:58.361297Z",
+   "hist_chars": 952902,
+   "hist_msgs": 353,
+   "tool_calls": [
+    "pane_snapshot",
+    "pane_snapshot",
+    "pane_act",
+    "pane_act",
+    "pane_act",
+    "pane_snapshot"
+   ],
+   "text_chars": 77
+  },
+  {
+   "index": 354,
+   "ts": "2026-12-17T09:44:06.4010149Z",
+   "hist_chars": 956110,
+   "hist_msgs": 354,
+   "tool_calls": [
+    "pane_act"
+   ],
+   "text_chars": 182
+  },
+  {
+   "index": 357,
+   "ts": "2026-12-17T09:44:25.1752223Z",
+   "hist_chars": 965630,
+   "hist_msgs": 357,
+   "tool_calls": [
+    "pane_snapshot",
+    "pane_act"
+   ],
+   "text_chars": 92
+  },
+  {
+   "index": 358,
+   "ts": "2026-12-17T09:44:31.0020284Z",
+   "hist_chars": 968044,
+   "hist_msgs": 358,
+   "tool_calls": [
+    "pane_act"
+   ],
+   "text_chars": 115
+  },
+  {
+   "index": 359,
+   "ts": "2026-12-17T09:44:35.8192918Z",
+   "hist_chars": 969591,
+   "hist_msgs": 359,
+   "tool_calls": [
+    "pane_act"
+   ],
+   "text_chars": 148
+  },
+  {
+   "index": 360,
+   "ts": "2026-12-17T09:44:40.2181428Z",
+   "hist_chars": 971339,
+   "hist_msgs": 360,
+   "tool_calls": [
+    "pane_snapshot"
+   ],
+   "text_chars": 119
+  },
+  {
+   "index": 363,
+   "ts": "2026-12-17T09:45:18.1825502Z",
+   "hist_chars": 975486,
+   "hist_msgs": 363,
+   "tool_calls": [
+    "pane_snapshot"
+   ],
+   "text_chars": 206
+  },
+  {
+   "index": 368,
+   "ts": "2026-12-17T09:46:26.5870386Z",
+   "hist_chars": 990230,
+   "hist_msgs": 368,
+   "tool_calls": [
+    "skill_view"
+   ],
+   "text_chars": 105
+  },
+  {
+   "index": 371,
+   "ts": "2026-12-17T09:48:40.434899Z",
+   "hist_chars": 994110,
+   "hist_msgs": 371,
+   "tool_calls": [
+    "pane_snapshot"
+   ],
+   "text_chars": 128
+  },
+  {
+   "index": 372,
+   "ts": "2026-12-17T09:48:45.1044816Z",
+   "hist_chars": 996176,
+   "hist_msgs": 372,
+   "tool_calls": [
+    "pane_act"
+   ],
+   "text_chars": 100
+  }
+ ],
+ "max_hist_chars_clean_reply": 996176,
+ "buckets": {
+  "0k-100k": {
+   "replies": 31,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 31
+  },
+  "100k-250k": {
+   "replies": 53,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 53
+  },
+  "250k-500k": {
+   "replies": 83,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 83
+  },
+  "500k-700k": {
+   "replies": 52,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 52
+  },
+  "700k-800k": {
+   "replies": 23,
+   "fail": 0,
+   "with_call_dsml": 0,
+   "clean": 23
+  },
+  "800k-900k": {
+   "replies": 44,
+   "fail": 2,
+   "with_call_dsml": 1,
+   "clean": 41
+  },
+  "900k-1000k": {
+   "replies": 25,
+   "fail": 5,
+   "with_call_dsml": 0,
+   "clean": 20
+  }
+ },
+ "fail_detail": [
+  {
+   "index": 323,
+   "ts": "2026-12-17T09:37:07.8496091Z",
+   "hist_chars": 856673,
+   "hist_msgs": 323,
+   "text_chars": 618,
+   "prior_dsml_replies": 0,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Search panel is open with Singapore already in the recents. Running the search properly \u2014 typing \"Singapore\".\n\n<\uff5cDSML\uff5cpa"
+  },
+  {
+   "index": 340,
+   "ts": "2026-12-17T09:39:37.1380361Z",
+   "hist_chars": 898175,
+   "hist_msgs": 340,
+   "text_chars": 472,
+   "prior_dsml_replies": 2,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "The text **is** in the box now (verified: value \"Bedok North Road\"). Waiting for the place suggestions to resolve.\n\n<\uff5cDS"
+  },
+  {
+   "index": 355,
+   "ts": "2026-12-17T09:44:11.2922431Z",
+   "hist_chars": 963871,
+   "hist_msgs": 355,
+   "text_chars": 526,
+   "prior_dsml_replies": 3,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Search panel open (combobox focused). Typing \"Singapore\" \u2014 no submit yet, so I can verify it landed.\n\n<\uff5cDSML\uff5cparameter n"
+  },
+  {
+   "index": 361,
+   "ts": "2026-12-17T09:44:44.549483Z",
+   "hist_chars": 973137,
+   "hist_msgs": 361,
+   "text_chars": 635,
+   "prior_dsml_replies": 4,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Camera landed at Singapore country level (ZOOM 5.0 / 200 km). Framing the island \u2014 zooming in to ZOOM 10.0.\n\n<\uff5cDSML\uff5cpara"
+  },
+  {
+   "index": 364,
+   "ts": "2026-12-17T09:45:21.7480192Z",
+   "hist_chars": 982794,
+   "hist_msgs": 364,
+   "text_chars": 523,
+   "prior_dsml_replies": 5,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Camera is still at ZOOM 5.0 \u2014 the earlier zoom batch didn't apply (silent miss again). Doing the zoom-in one click at a "
+  },
+  {
+   "index": 369,
+   "ts": "2026-12-17T09:46:30.0617453Z",
+   "hist_chars": 992476,
+   "hist_msgs": 369,
+   "text_chars": 350,
+   "prior_dsml_replies": 6,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Skill loaded. Confirming the current ZOOM readout before the first click.\n\n<\uff5cDSML\uff5cparameter name=\"intent\" string=\"true\">"
+  },
+  {
+   "index": 373,
+   "ts": "2026-12-17T09:48:50.0895737Z",
+   "hist_chars": 997894,
+   "hist_msgs": 373,
+   "text_chars": 404,
+   "prior_dsml_replies": 7,
+   "dsml_tool": "?",
+   "has_opening_tags": false,
+   "has_closing_tags": true,
+   "head": "Applied and verified: **ZOOM 6.0** (100 km). Next click \u2014 step 2 of 5.\n\n<\uff5cDSML\uff5cparameter name=\"intent\" string=\"true\">Zoo"
+  }
+ ],
+ "first_ts": "2026-12-17T01:18:05.4181224Z",
+ "last_ts": "2026-12-17T09:48:50.0895737Z"
+}
