@@ -13,7 +13,6 @@ import { busCall, type RecallHitWire } from "./bus-tools.ts";
 import { budgetStopLine, budgetWarningOf, classifyProviderError, CLAUDE_PLAN_PROFILE, MAX_PROVIDER_RETRIES } from "./errors.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
 import { runCompaction } from "./idle_capsule.ts";
-import { hasDsmlToolCall } from "./reply_clean.ts";
 import type { AgentRuntime } from "./loop.ts";
 import { DEFAULT_MAX_OUTPUT } from "./model_table.ts";
 import { planRecall, RECALL_LIMIT_MS, recallParams } from "./recall_query.ts";
@@ -166,12 +165,6 @@ function keepCallsBeforeText(
   return clean.content.some((b) => b.type === "toolCall") ? clean : undefined;
 }
 
-const DSML_AS_TEXT = "model wrote its tool call as DSML text; no tool ran";
-
-/** v131d: no toolCall block, and a text block carrying DSML call markup. A real call beside stray markup is left to run. */
-const isDsmlCallAsText = (msg: AssistantMessage): boolean =>
-  !msg.content.some((b) => b.type === "toolCall") && msg.content.some((b) => b.type === "text" && hasDsmlToolCall(b.text));
-
 function errorAssistant(m: CatalogModel, stopReason: "error" | "aborted", errorMessage: string): AssistantMessage {
   return { role: "assistant", content: [], api: m.api, provider: m.provider, model: m.id, usage: ZERO_USAGE(), stopReason, errorMessage, timestamp: Date.now() };
 }
@@ -247,17 +240,6 @@ export function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, co
             break;
           }
         } else if (ev.type === "done") {
-          // v131d: a call written as DSML text ran nothing; the reply must not stand as an answer, so it errors into the K35 retry
-          if (isDsmlCallAsText(ev.message)) {
-            try {
-              await rt.appendLedger?.("guard_notice", { kind: "loop", detail: DSML_AS_TEXT }, turn?.sessionId ?? entry.sessionId, turn?.turnId ?? null);
-            } catch {
-              // best-effort ledger note; the turn proceeds
-            }
-            outer.push({ type: "error", reason: "error", error: errorAssistant(m, "error", `stream was interrupted: ${DSML_AS_TEXT}`) });
-            outer.end();
-            return;
-          }
           const clean = sanitizeFusedMessage(ev.message, preToolTextLen);
           const reason = clean !== ev.message ? (clean.stopReason === "length" ? "length" : "toolUse") : ev.reason;
           outer.push({ ...ev, reason, message: clean });

@@ -1,15 +1,7 @@
 // The cleaner for a model's final reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanReply, hasDsmlToolCall } from "./reply_clean.ts";
-
-test("v131d: hasDsmlToolCall sees DSML call tags (fullwidth or ASCII bars), not prose with bars or angle brackets", () => {
-  assert.equal(hasDsmlToolCall('<｜DSML｜parameter name="ref" string="true">e78</｜DSML｜parameter>'), true);
-  assert.equal(hasDsmlToolCall("</｜DSML｜invoke>\n</｜DSML｜tool_calls>"), true);
-  assert.equal(hasDsmlToolCall('<|DSML|invoke name="x">'), true);
-  assert.equal(hasDsmlToolCall("a | b, x < y, <b>bold</b>, ｜ alone, the word DSML, |DSML| only"), false);
-  assert.equal(hasDsmlToolCall("OK"), false);
-});
+import { cleanReply } from "./reply_clean.ts";
 
 test("a clean 'OK' stays exactly 'OK'", () => {
   assert.equal(cleanReply("OK"), "OK");

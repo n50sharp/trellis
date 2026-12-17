@@ -18,16 +18,6 @@ export function cleanReply(text: string): string {
   return foldRepeat(t.trim());
 }
 
-// v131d (docs/101-v131d-dsml-tool-call-as-text.md): a model can write its tool call as ordinary text in DSML markup, the bars U+FF5C
-// (never ASCII in the 8 measured replies; both accepted): <｜DSML｜parameter name="x">..</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>.
-// The opening tool_calls/invoke tags are missing in the stored text, so match any DSML tag of the call family, not the envelope.
-const DSML_CALL_TAG = /[｜|]DSML[｜|](?:tool_calls|invoke|parameter)\b/;
-
-/** True when text carries DSML tool-call markup: a call the model wrote as words, which no tool ever ran. */
-export function hasDsmlToolCall(text: string): boolean {
-  return DSML_CALL_TAG.test(text);
-}
-
 /** "OK OK" -> "OK"; "A.\n\nA.\n\nA." -> "A.". Only when the whole reply is one unit said again and again. */
 function foldRepeat(t: string): string {
   const m = /^([\s\S]+?)(?:\s+\1)+$/.exec(t);
