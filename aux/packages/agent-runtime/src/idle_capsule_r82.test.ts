@@ -12,6 +12,7 @@ import { afterEach, describe, test } from "node:test";
 import { SESSION_IDLE_MS } from "@trellis/context";
 import { CoreClient } from "@trellis/aux-sdk";
 import { connectBus } from "./bus.ts";
+import { TOOL_CALL_FORMAT_MARK } from "./default_rules.ts";
 import { AgentRuntime } from "./loop.ts";
 import { startFakeCoreAndUpstream } from "./test-harness.ts";
 import type { AgentProfile, CatalogModel } from "./types.ts";
@@ -30,7 +31,7 @@ const CATALOG: CatalogModel[] = [model("big", 1_000_000, 64_000), model("claude-
 const SUMMARY = "## Goal\nKeep talking.\n## Decisions\nNone.\n## Open items\nNone.\n## Next actions\n- Wait";
 const OLD = "OLD-CHAT-MARKER";
 
-async function harness(idleCapsuleMs?: number) {
+async function harness(idleCapsuleMs?: number, historyDegradeChars?: number) {
   const workspace = mkdtempSync(join(tmpdir(), "trellis-r82-ws-"));
   const home = mkdtempSync(join(tmpdir(), "trellis-r82-home-"));
   const fake = await startFakeCoreAndUpstream({ injectedApiKey: "sk-test-r82" });
@@ -63,6 +64,7 @@ async function harness(idleCapsuleMs?: number) {
     catalog: hello.catalog,
     retryBackoffsMs: [5, 5, 5],
     ...(idleCapsuleMs !== undefined ? { idleCapsuleMs } : {}),
+    ...(historyDegradeChars !== undefined ? { historyDegradeChars } : {}),
   });
   const cleanup = async () => {
     await runtime.close();
@@ -223,5 +225,26 @@ describe("R82-C1: Agent Chat starts light after a pause", () => {
     for (const k of ["pre_ms", "tools_ms", "ledger_ms", "total_ms"]) assert.equal(typeof r[k], "number", k);
     assert.ok(Array.isArray(r.model_ms) && (r.model_ms as number[]).length === 1, "one model call, one number");
     assert.ok((r.ledger_ms as number) > 0 || (r.ledger_ms as number) === 0);
+  });
+
+  // v131d: the request itself must change once the history is big: from the measured size up the system prompt
+  // re-adds the tool-call format reminder, so the model need not be sent to a fresh /new chat to emit real toolCalls.
+  test("v131d: history over the guard size re-adds the tool-call format reminder; below it the request is unchanged", async () => {
+    // control: the shipped threshold (885,477 chars) is far above this chat, so no reminder is sent
+    const below = await harness();
+    cleanups.push(below.cleanup);
+    for (let i = 1; i <= 3; i++) await below.run(`c${i}`, bigText(i));
+    assert.ok(!below.mainBodies.at(-1)!.includes(TOOL_CALL_FORMAT_MARK), "below the threshold nothing is added");
+
+    // at/above: a short threshold stands in for the measured one, so the same code path runs on a small chat
+    const above = await harness(undefined, 20_000);
+    cleanups.push(above.cleanup);
+    assert.equal((await above.run("g1", "hello")).stop_reason, "end");
+    assert.ok(!above.mainBodies[0]!.includes(TOOL_CALL_FORMAT_MARK), "a small history is untouched");
+    await above.run("g2", bigText(2));
+    await above.run("g3", bigText(3));
+    const big = above.mainBodies.at(-1)!;
+    assert.ok(big.includes(TOOL_CALL_FORMAT_MARK), "the format reminder rides the system prompt once the history is big");
+    assert.equal(big.split(TOOL_CALL_FORMAT_MARK).length - 1, 1, "one copy, never stacked");
   });
 });
