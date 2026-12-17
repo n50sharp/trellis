@@ -481,3 +481,14 @@ test("delete routes answer 503 E_UNAVAILABLE when the service has no delete", as
   const all = await fetch(`${baseUrl}/mission/api/missions/delete-archived`, { method: "POST", body: "{}", headers: { "Content-Type": "application/json" } });
   assert.equal(all.status, 503);
 });
+
+// /mission/ is pinned for every step, and operate.html for welcome/mission/team/operate, in ui_pages.test.ts; the join 302 status was not.
+test("GET /mission/static/operate.html answers 302 to the join page while the flow step is join", async () => {
+  const svc = Object.assign(new FakeMissionService(), {
+    welcome: { welcome: {} as never, flow: { get: async () => ({ step: "join" }) as never }, owner: () => "owner@example.test" },
+  });
+  const { baseUrl } = await startTestServer(svc as unknown as MissionWebService);
+  const res = await fetch(`${baseUrl}/mission/static/operate.html`, { redirect: "manual" });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("location"), "/mission/static/join.html");
+});

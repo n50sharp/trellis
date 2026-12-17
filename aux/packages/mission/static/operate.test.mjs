@@ -4205,6 +4205,106 @@ test("only the one canvas polls /minion-panes/frame, even when an old saved canv
     globalThis.clearTimeout = origClearTimeout;
   }
 });
+
+test("A2: the page's own refresh, feed and timers never navigate or reload; its only URL write is #tab= once", async () => {
+  const doc = makeOperateDom();
+  const timers = makeFakeTimers();
+  const writes = [];
+  const vals = { hash: "", search: "", href: "http://node.test/mission/static/operate.html", pathname: "/mission/static/operate.html" };
+  const location = {
+    assign: (url) => writes.push(`assign=${url}`),
+    replace: (url) => writes.push(`replace=${url}`),
+    reload: () => writes.push("reload"),
+  };
+  for (const key of Object.keys(vals)) {
+    Object.defineProperty(location, key, {
+      get: () => vals[key],
+      set: (v) => {
+        writes.push(`${key}=${v}`);
+        vals[key] = String(v);
+      },
+    });
+  }
+  doc.defaultView = { location };
+  const navigated = [];
+  const streams = [];
+  class FakeES {
+    constructor(url) {
+      this.url = url;
+      this.listeners = [];
+      streams.push(this);
+    }
+    addEventListener(type, fn) {
+      this.listeners.push({ type, fn });
+    }
+    removeEventListener() {}
+    emit() {
+      const ev = (type) => ({ type, data: JSON.stringify({ mission_id: "m-1" }) });
+      this.onopen?.(ev("open"));
+      this.onmessage?.(ev("message"));
+      for (const l of this.listeners) if (l.type !== "error") l.fn(ev(l.type));
+    }
+    close() {}
+  }
+  const urls = [];
+  const bodies = {
+    "/mission/api/missions": { login: "owner@example.test", missions: [{ mission_id: "m-1", objective: "Test", state: "running" }] },
+    "/mission/api/missions/m-1": { mission_id: "m-1", objective: "Test", state: "running", text: "Run" },
+    "/mission/api/m-1/kanban": { mission_id: "m-1", columns: {}, minions: [] },
+    "/api/panes": { panes: [] },
+  };
+  const fetch = async (url) => {
+    const clean = String(url).split("?")[0];
+    urls.push(clean);
+    return { ok: true, status: 200, json: async () => bodies[clean] ?? {} };
+  };
+
+  const orig = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  Object.assign(globalThis, { setInterval: timers.setInterval, clearInterval: timers.clearInterval, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  let op = null;
+  try {
+    op = mountOperate(doc, {
+      fetch,
+      EventSource: FakeES,
+      sessionStorage: makeMemoryStorage(),
+      location,
+      navigate: (url) => navigated.push(url),
+      now: timers.now,
+      setInterval: timers.setInterval,
+      clearInterval: timers.clearInterval,
+      canvasSetInterval: timers.setInterval,
+      canvasClearInterval: timers.clearInterval,
+      shotSetInterval: timers.setInterval,
+      shotClearInterval: timers.clearInterval,
+      feedSetInterval: timers.setInterval,
+      feedClearInterval: timers.clearInterval,
+    });
+    await op.ready;
+    assert.equal(op.state().sampleMode, false, "the page runs against the fake node, not sample data");
+    assert.equal(op.state().selectedId, "m-1");
+    assert.deepEqual(writes, ["hash=#tab=alerts"], "the first refresh writes the open tab once");
+
+    const before = urls.length;
+    for (let i = 0; i < 4; i++) {
+      await timers.advanceBy(15_000);
+      for (const es of streams) es.emit();
+      await timers.advanceBy(1_000);
+    }
+    assert.ok(urls.length > before, "the page's timers and polls fired");
+    assert.ok(streams.length > 0, "the page opened a stream to emit on");
+
+    const listed = urls.filter((u) => u === "/mission/api/missions").length;
+    await op.refresh();
+    assert.ok(urls.filter((u) => u === "/mission/api/missions").length > listed, "refresh really re-selected from the node");
+    await timers.advanceBy(15_000);
+
+    assert.deepEqual(navigated, []);
+    assert.deepEqual(writes, ["hash=#tab=alerts"]);
+  } finally {
+    op?.close();
+    Object.assign(globalThis, orig);
+  }
+});
 }
 
 // ===== merged from static/operate-stop-running.test.mjs =====
