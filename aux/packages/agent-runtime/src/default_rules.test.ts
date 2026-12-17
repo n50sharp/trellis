@@ -3,17 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import {
-  DEFAULT_RULES_TEXT,
-  HISTORY_DEGRADE_CHARS,
-  TOOL_CALL_FORMAT_MARK,
-  applyNamePrefix,
-  ensureRulesFile,
-  loadRules,
-  readAgentName,
-  withBuiltInRules,
-  withToolCallFormatReminder,
-} from "./default_rules.ts";
+import { DEFAULT_RULES_TEXT, applyNamePrefix, ensureRulesFile, loadRules, readAgentName, withBuiltInRules } from "./default_rules.ts";
 
 // The owner's default rules (rules.md): the current text, and the upgrade of every text shipped before it.
 const RULE_5 = `5. Use learned skills: before you work a page or app step, check the learned skills of that app (the skill list or skill tool you have) and use a working skill that fits the step. If none fits, do the step yourself. Always say in the chat which skill you used, or that none fit.`;
@@ -187,28 +177,4 @@ test("R169: an edited, emptied or missing rules.md still gets the built-in Never
   assert.equal(copied.split("Never fabricate").length - 1, 1);
   assert.equal(copied.split("Use learned skills").length - 1, 1);
   assert.equal(withBuiltInRules(withBuiltInRules("x")), withBuiltInRules("x"));
-});
-
-// v131d: long history (docs/101-v131d-dsml-tool-call-as-text.md: first DSML-as-text failure at 885,477 chars /
-// 323 messages, 0/271 replies below it) degrades the model into writing tool calls as DSML text. The guard re-adds a
-// format reminder to the request's system prompt from the measured size up, so no manual /new is needed.
-test("v131d: at or above the measured threshold the system prompt carries the tool-call format reminder", () => {
-  assert.equal(HISTORY_DEGRADE_CHARS, 885_477);
-  const base = "You are a test agent.";
-  const atThreshold = "x".repeat(HISTORY_DEGRADE_CHARS);
-  const out = withToolCallFormatReminder(base, atThreshold.length);
-  assert.ok(out.startsWith(base), "the original prompt stays first");
-  assert.ok(out.includes(TOOL_CALL_FORMAT_MARK));
-  assert.match(out, /real tool call/i);
-  assert.match(out, /never .*as (plain )?text/i);
-  assert.match(out, /DSML/);
-  // repeated calls never stack a second copy
-  assert.equal(withToolCallFormatReminder(out, HISTORY_DEGRADE_CHARS * 2), out);
-});
-
-test("v131d: below the measured threshold the system prompt is unchanged", () => {
-  const base = "You are a test agent.";
-  assert.equal(withToolCallFormatReminder(base, HISTORY_DEGRADE_CHARS - 1), base);
-  assert.equal(withToolCallFormatReminder(base, 0), base);
-  assert.ok(!withToolCallFormatReminder(base, 10_000).includes(TOOL_CALL_FORMAT_MARK));
 });
