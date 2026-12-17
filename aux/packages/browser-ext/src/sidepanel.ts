@@ -708,6 +708,14 @@ menuNewChatBtn?.addEventListener("click", () => {
   setMenuOpen(false);
   void startNewChat();
 });
+// v1.3.1 (t_5eaf44e9): X and Escape close Chrome's side panel by closing its document. The attached tabs and the node
+// session live in the service worker, so nothing is detached and nothing is sent.
+document.getElementById("close-panel-btn")?.addEventListener("click", () => window.close());
+document.addEventListener?.("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.repeat) return;
+  if (menuOpen) setMenuOpen(false);
+  else window.close();
+});
 document.addEventListener?.("click", (ev) => {
   if (!menuOpen) return;
   const target = ev.target as Node | null;
