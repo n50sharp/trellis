@@ -9,8 +9,8 @@
 import type { minion } from "@trellis/fleet";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { ACTION_MAX, clip, inputsWords, plainText, RESULT_MAX } from "./progress.ts";
-import { CHECK_CAP_MS, LATE, evidencePage, isPlaceStep, lenientVerdict, notDoneWords, nothingChosen, pickWords, placeEvidence, placesOf, saidNotDone, withinCap } from "./step_check.ts";
-import { appOpenStep, appShownOnPage, chatOnlyStep, confirmDoneWhen, missingReportData, clockText, nothingChosenQuestion, pausedQuestion, placeShown, saidDone, skillPromptLines, stuckLines, type OwnerReply, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
+import { CHECK_CAP_MS, LATE, evidencePage, followedPick, isPlaceStep, lenientVerdict, namedThings, notDoneWords, nothingChosen, pickWords, placeEvidence, placesOf, saidNotDone, withinCap } from "./step_check.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, confirmDoneWhen, missingReportData, clockText, nothingChosenQuestion, pausedQuestion, placeShown, saidDone, skillPromptLines, stuckLines, type OwnerReply, type StepPick, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
 import { askBeforeEachStep, askWhenUnconfirmed, reportNoAnswer } from "../trust/policy.ts";
 import { runApprovals, type RunDecision } from "../trust/run_approvals.ts";
 import type { MissionAgentPort, MissionTurnOutcome, TurnIO } from "./types.ts";
@@ -42,10 +42,23 @@ interface Tried {
   page: string[];
   /** The live recording of this try, held open for the owner's word (holdLearnForOwner); ended by endHeld. */
   held?: string;
+  /** The app's current data holds nothing that fits the step (StepSkillResult.none): no other way is tried. */
+  none?: true;
 }
 
 function lastTryOf(t: Tried): LastTry {
   return { tried: t.result.tried, evidence: t.result.evidence, ...(t.said ? { said: t.said } : {}) };
+}
+
+/**
+ * What a try at a step picked: the app command's pick, unless the agent's answer names another one first (then that name, with no
+ * ids: the command's row is not it). With no command pick, only a single name the agent gives.
+ */
+function pickOf(seen: StepPick | undefined, said: string | undefined): StepPick | undefined {
+  const names = namedThings(said);
+  const first = names[0];
+  if (seen) return !first || [seen.name, ...Object.values(seen.ids)].some((v) => v.toLowerCase() === first.toLowerCase()) ? seen : { name: first, ids: {} };
+  return names.length === 1 ? { name: first!, ids: {} } : undefined;
 }
 
 /** What came of a skill or app command, in plain words ("done: <what it saw or said>", "failed: <why>"). */
@@ -259,7 +272,7 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
       });
     }
     // A timed watch: the runner checks the page every every_s seconds for for_min minutes, one chat line per check
-    const w = await runWatch(s, run, req, port, spec, total);
+    const w = await runWatch(s, run, req, port, spec, total, followedPick(spec, specs, results));
     if ("out" in w) return { to: "end", out: w.out };
     return { to: "next", results: [w.result], note: `Step ${spec.n} (a watch) ended: ${w.result.evidence}` };
   };
@@ -278,7 +291,7 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
     if ("out" in tried) return { to: "end", out: tried.out };
     // a step that saves, sends, deletes, buys or uploads is never repeated or passed without the owner: it may already have happened
     const careful = SENSITIVE_STEP_RE.test(`${spec.instruction} ${spec.goal}`);
-    if (!tried.result.confirmed && !careful && !st.extraUsed) {
+    if (!tried.result.confirmed && !tried.none && !careful && !st.extraUsed) {
       st.extraUsed = true;
       st.last = lastTryOf(tried);
       await report(clip(`Step ${spec.n} of ${total} is not confirmed yet: trying a different way once.`));
@@ -319,7 +332,7 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
     if (!askWhenUnconfirmed(mode())) {
       // Supervisor: no waiting question on this machine: the step had its one extra try (a step that saves, sends, deletes, buys
       // or uploads gets none: it may already have happened), so the run stops here and says why in the mission's chat
-      const line = clip(`Step ${spec.n} of ${total} could not be confirmed after ${careful ? "one try (it changes something, so it is never repeated)" : "one retry"}, so the run stops here (Supervisor mode: no question is asked). Tried: ${r.tried.join(", ") || "nothing"}. The page shows: ${r.evidence}`, 500);
+      const line = clip(t.none ? `Step ${spec.n} of ${total}: ${r.evidence}, so the run stops here (Supervisor mode: no question is asked).` : `Step ${spec.n} of ${total} could not be confirmed after ${careful ? "one try (it changes something, so it is never repeated)" : "one retry"}, so the run stops here (Supervisor mode: no question is asked). Tried: ${r.tried.join(", ") || "nothing"}. The page shows: ${r.evidence}`, 500);
       await endHeld(s, run, port, spec, t, false);
       return { to: "end", out: { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: line }, line, journal: stepTry(spec, t, r, "blocked") };
     }
@@ -477,11 +490,15 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
   const t0 = clock();
   let seen: string[] = [];
   let said: string | undefined;
-  const result = (way: StepWay | "none", confirmed: boolean, evidence: string, extra: Partial<StepResult> = {}): Tried => ({
-    page: seen,
-    ...(said ? { said } : {}),
-    result: { step: spec.n, instruction: spec.instruction, ...editOf(spec), way, tried: [...tried], confirmed, evidence: clip(evidence, 160), secs: Math.max(0, Math.round((clock() - t0) / 1000)), ...extra },
-  });
+  if (run.pickSeen?.step !== spec.n) delete run.pickSeen;
+  const result = (way: StepWay | "none", confirmed: boolean, evidence: string, extra: Partial<StepResult> = {}): Tried => {
+    const pick = pickOf(run.pickSeen?.pick, said);
+    return {
+      page: seen,
+      ...(said ? { said } : {}),
+      result: { step: spec.n, instruction: spec.instruction, ...editOf(spec), way, tried: [...tried], confirmed, evidence: clip(evidence, 160), secs: Math.max(0, Math.round((clock() - t0) / 1000)), ...(pick ? { pick } : {}), ...extra },
+    };
+  };
   // ONE page read (look and the smarter check together) under a hard cap; a read that fails or runs out of time is "not read", never a refusal.
   // `lenient`: the agent's own "Step done: yes" counts when the page does not show the step failed (lenientVerdict).
   const check = async (res?: StepSkillResult, lenient = false): Promise<{ confirmed: boolean; evidence: string; lenient?: boolean }> => {
@@ -602,7 +619,8 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
     try {
       // The answer is also SHOWN (a command that answers the app's own view address opens it in the pane).
       // in every pane, not only the owner's attached tab: a data command that ran in the background changed nothing on the app screen
-      const got = await untilStop(s, run, port.direct({ pane_id: run.pane_id, step: spec, show: true }));
+      const followed = followedPick(spec, run.specs ?? [], run.stepResults ?? []);
+      const got = await untilStop(s, run, port.direct({ pane_id: run.pane_id, step: spec, show: true, ...(followed ? { pick: followed } : {}) }));
       if (got === CUT) return result("direct", false, "stopped by the owner during the app's direct way");
       res = got;
     } catch (err) {
@@ -610,8 +628,10 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
       res = { status: "failed", message: err instanceof Error ? err.message : String(err) };
     }
     // The app's command (or its direct way), its inputs and what came of it, in the chat
+    if (res.picked) run.pickSeen = { step: spec.n, pick: { name: res.picked, ids: res.pickIds ?? {} } };
     const cmdInputs = inputsWords(spec.command?.inputs);
     await say(`${spec.command ? `ran the app command "${spec.command.name}"${cmdInputs ? ` with ${cmdInputs}` : ""}` : "used the app's direct way"} -> ${skillOutcome(res)}`);
+    if (res.none) return { ...result("direct", false, res.none), none: true };
     if (res.status === "done") {
       const c = await check(res);
       if (c.confirmed) return result("direct", true, c.evidence);

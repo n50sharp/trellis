@@ -4,7 +4,7 @@
 import { CANVAS_APP_RULE } from "./canvas_rule.ts";
 import { clip } from "./progress.ts";
 import { FINDING_RULE, LAYER_ON_RULE, NO_RELOAD_RULE, NO_SETTLE_WAIT_RULE, SEARCH_BOX_RULE, type PlaceAt } from "./step_check.ts";
-import { STEP_DONE_ASK, type OwnerReply, type StepResult, type StepSpec } from "./steps.ts";
+import { STEP_DONE_ASK, type OwnerReply, type StepPick, type StepResult, type StepSpec } from "./steps.ts";
 import { PLAIN_REPLY } from "../chat/plain_reply.ts";
 import { MODE_RULES, type Mode } from "../trust/modes.ts";
 import { askBeforeEachStep, askWhenUnconfirmed } from "../trust/policy.ts";
@@ -57,6 +57,8 @@ export interface Run {
   named?: number;
   /** What each planned once step ended with (way used, confirmed or not, short page evidence), kept for the report. */
   stepResults?: StepResult[];
+  /** What the app command of the step being worked picked, until that step's result is made (its pick, unless the agent then chose another). */
+  pickSeen?: { step: number; pick: StepPick };
   /** What was steered to this task, and when: advice for a stuck step's next try. */
   heard?: Array<{ at: number; text: string }>;
   /** A step of this run went on with doubt (or on the agent's word): from then a bare "Stop" ends the task. */
@@ -359,8 +361,14 @@ export function stepTurnText(run: Run, body: Body, spec: StepSpec, again: string
   return lines.join("\n");
 }
 
-/** One watch check done by the machine's agent: look at the page, keep the target while it shows, else pick one that fits the goal. */
-export function watchTurnText(run: Run, spec: StepSpec, target: string | undefined, notLive?: { target: string | undefined; reason: string }): string {
+/** The line of a watch check that follows what an earlier step picked: that one by name and ids, and no other. */
+function pickLine(pick: StepPick): string {
+  const ids = Object.entries(pick.ids).filter(([, v]) => v.toLowerCase() !== pick.name.toLowerCase()).map(([k, v]) => `, ${k} ${v}`).join("");
+  return `The target you follow: ${pick.name}${ids}. It was picked in an earlier step. Look at the page for it (select it on the page if its details are not showing) and answer with "target":${JSON.stringify(pick.name)}. If the page does not show it, answer "readable":false and say so; never follow another one in its place.`;
+}
+
+/** One watch check done by the machine's agent: look at the page, keep the target while it shows, else pick one that fits the goal (a `pick` from an earlier step is never replaced). */
+export function watchTurnText(run: Run, spec: StepSpec, target: string | undefined, notLive?: { target: string | undefined; reason: string }, pick?: StepPick): string {
   const lines = [`Mission ${run.mission_id}, task ${run.task.task_id}.`];
   const where = run.app.source === "web" ? `web app at ${run.app.origin}` : `desktop app (${run.app.command}) on the virtual desktop`;
   lines.push(`Your app${run.app.name ? ` ${run.app.name}` : ""} is open on your canvas: ${where}, pane ${run.pane_id}. Use that pane (pane_snapshot); never open the same app a second time.`);
@@ -371,7 +379,7 @@ export function watchTurnText(run: Run, spec: StepSpec, target: string | undefin
     // The app command's data is not live: the agent reads what the page itself shows now, and says the time it shows
     lines.push(`The data the app's command gave${notLive.target ? ` for ${notLive.target}` : ""} is not current: ${notLive.reason}. Do not use it. (A layer or feed shown as FALLBACK, a backup feed, is a WORKING state: judge only by the times, never call it failed.) Read the LIVE layer on the page itself (the map or list as it shows now), pick a target that fits the goal and is moving now${notLive.target ? ` (not ${notLive.target})` : ""}, and end \"detail\" with \"at HH:MM:SSZ\", the time the page shows for it, when it shows one.`);
   }
-  lines.push(notLive ? `You have no target yet. Look at the page for what fits the goal and select it if the app needs that.` : target ? `The target you follow: ${target}. Look at the page for it. If it is still there, keep it. If it is gone, pick a new one that fits the goal (select it on the page if the app needs that) and say so.` : `You have no target yet. Look at the page for what fits the goal (the thing already selected, else pick one that fits) and select it if the app needs that.`);
+  lines.push(notLive ? `You have no target yet. Look at the page for what fits the goal and select it if the app needs that.` : pick ? pickLine(pick) : target ? `The target you follow: ${target}. Look at the page for it. If it is still there, keep it. If it is gone, pick a new one that fits the goal (select it on the page if the app needs that) and say so.` : `You have no target yet. Look at the page for what fits the goal (the thing already selected, else pick one that fits) and select it if the app needs that.`);
   lines.push(`This is ONE quick check: look, do not wander. Answer with ONE line of JSON and nothing else: {"readable":true,"target":"<its name>","detail":"<what the page shows about it now, in a few plain words>"}. Use "readable":false when the page cannot be read, and leave "target" out when nothing fits.`);
   lines.push(CANVAS_APP_RULE);
   lines.push(`Use the tools ${MISSION_TOOLS.join(", ")}.`);

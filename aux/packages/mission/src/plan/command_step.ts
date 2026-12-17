@@ -15,7 +15,7 @@
 
 import { rememberValues, runToolWay, type ToolApproval, type ToolClient, type ToolMemory, type ToolWay } from "../learn/tool_way.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, isOld, stampMs } from "../runner/fresh.ts";
-import type { StepSkillResult, StepSpec, WatchReading } from "../runner/steps.ts";
+import type { StepPick, StepSkillResult, StepSpec, WatchReading } from "../runner/steps.ts";
 
 export const COMMAND_PREFIX = "command:";
 /** The radius used with a place's latitude and longitude when the plan gave none. */
@@ -246,6 +246,19 @@ const text = (v: unknown): string | undefined => ((typeof v === "string" && v.tr
 const labelOf = (row: Obj): string | undefined => NAME_FIELDS.map((f) => text(row[f])).find((v) => v !== undefined);
 const isNamed = (row: Obj, target: string): boolean => NAME_FIELDS.some((f) => text(row[f])?.toLowerCase() === target.toLowerCase());
 const num = (row: Obj, ...keys: string[]): number | undefined => keys.map((k) => row[k]).find((v): v is number => typeof v === "number" && Number.isFinite(v));
+/** The fields of a record that name that one thing (icao24, callsign, id...): what a pick carries to the steps after it. */
+const idsOf = (row: Obj): Record<string, string> => Object.fromEntries(Object.entries(row).flatMap(([k, v]) => (identity(k) && text(v) !== undefined ? [[k, text(v)!]] : [])));
+/** A remembered key (already normalised) that names one particular thing. */
+const NAMES_THING = /id$|^(icao24|hex|mmsi|callsign|registration|tail|tailnumber|name)$|^norad/;
+/** What a call on a pane remembers, for a step that follows `pick`: its own ids first, and no id or name of any other thing. */
+function memoryFor(m: { mem: ToolMemory; label?: string }, pick: StepPick | undefined): ToolMemory {
+  if (!pick) return m.mem;
+  const out: ToolMemory = new Map();
+  rememberValues(pick.ids, out);
+  const same = m.label === pick.name;
+  for (const [k, v] of m.mem) if (!out.has(k) && (same || !NAMES_THING.test(k))) out.set(k, v);
+  return out;
+}
 const hasPosition = (row: Obj): boolean => num(row, "lat", "latitude") !== undefined && num(row, "lon", "lng", "longitude") !== undefined;
 
 /** The names under which an empty list means "nothing was found" (any other empty list, such as photos, says nothing about that). */
@@ -315,6 +328,55 @@ export function pickRow(rows: Obj[], pick: string | undefined): Obj | undefined 
   return left.find((r) => r["callsign"]) ?? left[0];
 }
 
+// ---- "leaving" is the owner's condition on a pick ----------------------------------------------------------------------------------
+
+/** The radius a pick of something leaving is read again with, once, when nothing near is leaving. */
+export const LEAVING_RADIUS_KM = 60;
+const AIRCRAFT_WORDS = /\b(?:aircraft|a(?:ir|ero)planes?|planes?|flights?|airliners?|jets?)\b/i;
+const LEAVING_WORDS = /\b(?:leaving|departing|departs?|taking off|takes? off)\b/i;
+const AIRBORNE_WORDS = /\b(?:airborne|in the air)\b/i;
+const ARRIVING_WORDS = /\b(?:arriving|arrives?|landing|lands?)\b/i;
+const LEAVING_PLACE = /\b(?:leaving|departing(?: from)?|taking off from)\s+((?:\p{Lu}[\p{L}\d'’.-]*)(?:\s+\p{Lu}[\p{L}\d'’.-]*){0,4})/u;
+
+interface Moving {
+  /** A record that can be given as leaving / airborne: not on the ground, not stopped, and (leaving) not descending, as far as it says. */
+  fits(row: Obj): boolean;
+  /** What is said when no record fits. */
+  none: string;
+}
+
+/** The condition a step's own words put on the aircraft it takes from a list; undefined when they put none, or the command reads a thing already chosen. */
+function movingRule(step: StepSpec, cmd: StepCommand): Moving | undefined {
+  const words = [step.instruction, step.goal, step.done_when].join(" ");
+  if (readsEarlierAnswer(cmd.inputs) || !AIRCRAFT_WORDS.test(words) || ARRIVING_WORDS.test(words)) return undefined;
+  const leaving = LEAVING_WORDS.test(words);
+  if (!leaving && !AIRBORNE_WORDS.test(words)) return undefined;
+  const place = LEAVING_PLACE.exec(words)?.[1]?.replace(/[.'’-]+$/, "");
+  return {
+    fits: (row) => row["on_ground"] !== true && !((num(row, "speed_mps") ?? 1) <= 0) && !(leaving && (num(row, "vertical_rate_mps") ?? 1) <= 0),
+    none: leaving ? `no aircraft is leaving${place ? ` ${place}` : ""} right now` : "no aircraft is airborne right now",
+  };
+}
+
+/** The same inputs with the radius widened to LEAVING_RADIUS_KM and read by their numbers; undefined when they give no numbers to widen or are that wide already. */
+function widerInputs(inputs: Record<string, string>): Record<string, string> | undefined {
+  const lat = Object.keys(inputs).find((k) => /(^|\.)lat$/.test(k));
+  if (lat !== undefined) {
+    const prefix = lat.slice(0, -3);
+    if (Number(inputs[`${prefix}radius_km`] ?? PLACE_RADIUS_KM) >= LEAVING_RADIUS_KM) return undefined;
+    const out = { ...inputs, [`${prefix}radius_km`]: String(LEAVING_RADIUS_KM) };
+    delete out[`${prefix}place`];
+    return out;
+  }
+  for (const [k, v] of Object.entries(inputs)) {
+    const o = objectText(v);
+    if (o?.["lat"] === undefined || Number(o["radius_km"] ?? PLACE_RADIUS_KM) >= LEAVING_RADIUS_KM) continue;
+    const { place: _place, ...rest } = o;
+    return { ...inputs, [k]: JSON.stringify({ ...rest, radius_km: LEAVING_RADIUS_KM }) };
+  }
+  return undefined;
+}
+
 /** The newest record of a series (a track): by its time, else the last one. */
 function latest(rows: Obj[]): Obj {
   const when = (r: Obj): number => stampMs(r["time"] ?? r["timestamp"]) ?? 0;
@@ -381,9 +443,13 @@ interface Seen {
   found: boolean;
 }
 
-function see(data: unknown, answer: string, pick: string | undefined, target: string | undefined, known: string | undefined, fresh?: Fresh): Seen {
+function see(data: unknown, answer: string, pick: string | undefined, target: string | undefined, known: string | undefined, fresh?: Fresh, moving?: Moving): Seen {
   const rows = rowsOf(data);
-  const named = rows?.filter((r) => labelOf(r) !== undefined) ?? [];
+  let named = rows?.filter((r) => labelOf(r) !== undefined) ?? [];
+  if (moving && named.length > 0) {
+    named = named.filter(moving.fits);
+    if (named.length === 0) return { detail: moving.none, found: false };
+  }
   const whole = answerStamp(data);
   const stampOf = (r: Obj): number | undefined => rowStamp(r) ?? whole;
   if (rows && named.length > 0) {
@@ -440,9 +506,9 @@ export interface CommandPorts {
 
 export interface CommandWay {
   /** The runner's direct way for a once step with a command. `show` (default true; false keeps the view as it is): a view the answer links to is opened in the pane. */
-  direct(p: { pane_id: string; step: StepSpec; show?: boolean }): Promise<StepSkillResult>;
-  /** One check of a watch step with a command: a read, never a change. */
-  watch(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
+  direct(p: { pane_id: string; step: StepSpec; show?: boolean; pick?: StepPick }): Promise<StepSkillResult>;
+  /** One check of a watch step with a command: a read, never a change. `pick`: the thing an earlier step chose; only that one is read. */
+  watch(p: { pane_id: string; step: StepSpec; target?: string; pick?: StepPick }): Promise<WatchReading>;
   /**
    * The data a watch reads went old or froze: the find command of the step before is run again (a read, never a change) and a FRESH
    * pick other than `target` is returned, and remembered so the watch reads it from then on. Undefined when there is no earlier find
@@ -587,10 +653,10 @@ function originNote(data: unknown): string {
 
 export function createCommandWay(ports: CommandPorts): CommandWay {
   /** What the earlier commands on a pane answered. */
-  const memory = new Map<string, { mem: ToolMemory; label?: string; find?: StepCommand }>();
+  const memory = new Map<string, { mem: ToolMemory; label?: string; find?: StepCommand; moving?: Moving }>();
   const limitS = ports.staleAfterS ?? DEFAULT_STALE_AFTER_S;
   const clock = (): number => ports.now?.() ?? Date.now();
-  const of = (pane: string): { mem: ToolMemory; label?: string; find?: StepCommand } => {
+  const of = (pane: string): { mem: ToolMemory; label?: string; find?: StepCommand; moving?: Moving } => {
     let m = memory.get(pane);
     if (!m) {
       if (memory.size >= 50) memory.delete(memory.keys().next().value!);
@@ -599,12 +665,12 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
     return m;
   };
 
-  async function call(pane: string, cmd: StepCommand, readsOnly: boolean): Promise<Asked> {
+  async function call(pane: string, cmd: StepCommand, readsOnly: boolean, pick?: StepPick): Promise<Asked> {
     const tool = await ports.find(pane, cmd.name);
     if (!tool || tool.way.steps.length !== 1) return { status: "failed", message: `this machine has no command "${cmd.name}" for this app` };
     const step = tool.way.steps[0]!;
     if (readsOnly && step.kind !== "read") return { status: "needs_input", message: `"${tool.title}" changes something in the app, so it is never repeated by a watch` };
-    const { args, fallback, missing } = commandArgs(step.args, cmd.inputs, of(pane).mem);
+    const { args, fallback, missing } = commandArgs(step.args, cmd.inputs, memoryFor(of(pane), pick));
     if (missing.length > 0) return { status: "failed", message: `"${tool.title}" needs ${missing.join(", ")} and no earlier answer gave it` };
     const run = (a: Obj) => runToolWay({ ...tool.way, steps: [{ ...step, args: a }] }, { client: tool.client, ...(tool.approve ? { approve: tool.approve } : {}) });
     let r = await run(args);
@@ -670,20 +736,35 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
   }
 
   return {
-    async direct({ pane_id, step, show }) {
+    async direct({ pane_id, step, show, pick: followed }) {
       const cmd = step.command;
       if (!cmd) return { status: "failed", message: "this step names no command" };
-      let a = await call(pane_id, cmd, false);
+      let a = await call(pane_id, cmd, false, followed);
       if (a.status !== "done") return { status: a.status, message: a.message };
       const m = of(pane_id);
       const fresh = (): Fresh => ({ now: clock(), limitS });
-      let seen = see(a.data, a.text, cmd.inputs["pick"], undefined, m.label, fresh());
+      const moving = movingRule(step, cmd);
+      let seen = see(a.data, a.text, cmd.inputs["pick"], undefined, m.label, fresh(), moving);
+      if (!seen.found && moving && rowsOf(a.data)) {
+        // nothing near is leaving: one wider read, and then it is said as it is (a parked aircraft is never given as leaving)
+        const wider = widerInputs(cmd.inputs);
+        const again = wider ? await call(pane_id, { ...cmd, inputs: wider }, false) : undefined;
+        if (again?.status === "done") {
+          a = again;
+          seen = see(a.data, a.text, cmd.inputs["pick"], undefined, m.label, fresh(), moving);
+        }
+        if (!seen.found && rowsOf(a.data)) {
+          const { newest } = answerAge(a.data);
+          if (newest !== undefined && isOld(newest, clock(), limitS)) return { status: "needs_agent", stale: ageWords(newest, clock()), message: `"${a.title}": data not current, from ${ageWords(newest, clock())}; not used, done on the app's screen` };
+          return { status: "failed", message: moving.none, none: moving.none };
+        }
+      }
       if (!seen.found) return { status: "failed", message: `"${a.title}" answered but ${seen.detail}` };
       // The pick is old data (the Ryzen run picked QFA2 from data an hour old): look once more for a fresher answer, then say so plainly
       if (isOld(seen.at, clock(), limitS)) {
-        const again = await call(pane_id, cmd, false);
+        const again = await call(pane_id, cmd, false, followed);
         if (again.status === "done") {
-          const s2 = see(again.data, again.text, cmd.inputs["pick"], undefined, m.label, fresh());
+          const s2 = see(again.data, again.text, cmd.inputs["pick"], undefined, m.label, fresh(), moving);
           if (s2.found) {
             a = again;
             seen = s2;
@@ -701,6 +782,8 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
         rememberValues(seen.row, m.mem);
         m.label = seen.target!;
         m.find = cmd;
+        if (moving) m.moving = moving;
+        else delete m.moving;
       } else rememberValues(a.data, m.mem);
       // How many the answer listed and where/when its data is from, so a step's chat line carries the count, source and time
       const listed = seen.row ? (rowsOf(a.data)?.length ?? 0) : 0;
@@ -709,6 +792,7 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       // Open the view the answer links to, so the owner sees it: in every pane, not only an attached tab or a showing step;
       // an answer with no view address is shown with the app's own show command when it has one; otherwise the line says it ran in the background.
       const pick = seen.row && picksOne(step) ? seen.row : undefined;
+      const picked = seen.row && seen.target ? { picked: seen.target, pickIds: idsOf(seen.row) } : {};
       const shown = show !== false ? await showAnswer(pane_id, cmd, a, m.mem, pick, seen.target) : { how: "", shown: false };
       line += shown.how;
       // A pick is done by the app's current data naming it AND its show/select call working.
@@ -716,16 +800,19 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       // or "ran in the background, nothing shown" leaves the step not confirmed (the line says why; the pick stays remembered for the follow
       // step, and the runner goes its normal not-confirmed way: the agent, one more try, the owner's question)
       // (`picked` kept without `confirmed`: a map that merely sits over the place is never taken as this step's proof)
-      if (pick && !shown.shown) return { status: "done", message: line, ...(seen.target ? { picked: seen.target } : {}) };
+      if (pick && !shown.shown) return { status: "done", message: line, ...picked };
       // A pick out of a current list, shown by the app's show command, is the step's evidence (a canvas-only map shows no text for it);
       // a step that only lists or reads (no pick words) is done by the answer itself
-      return { status: "done", message: line, confirmed: line, ...(seen.row && seen.target ? { picked: seen.target } : {}) };
+      return { status: "done", message: line, confirmed: line, ...picked };
     },
-    async watch({ pane_id, step, target }) {
+    async watch({ pane_id, step, target, pick }) {
       const cmd = step.command;
       if (!cmd) return { readable: false, detail: "this step names no command" };
-      const a = await call(pane_id, cmd, true);
+      const a = await call(pane_id, cmd, true, pick);
       if (a.status !== "done") return { readable: false, detail: a.message };
+      // a list that no longer holds the pick is not read as some other thing in it
+      const named = pick && target ? (rowsOf(a.data)?.filter((r) => labelOf(r) !== undefined) ?? []) : [];
+      if (named.length > 0 && !named.some((r) => [target!, ...Object.values(pick!.ids)].some((v) => isNamed(r, v)))) return { readable: false, detail: `${target} is not in what "${a.title}" answered` };
       const seen = see(a.data, a.text, cmd.inputs["pick"], target, of(pane_id).label);
       return { readable: seen.found, ...(seen.target ? { target: seen.target } : {}), detail: seen.detail, ...(seen.at !== undefined ? { at_ms: seen.at } : {}) };
     },
@@ -735,7 +822,7 @@ export function createCommandWay(ports: CommandPorts): CommandWay {
       if (!find) return undefined;
       const a = await call(pane_id, find, true);
       if (a.status !== "done") return undefined;
-      const seen = see(a.data, a.text, find.inputs["pick"], undefined, undefined, { now: clock(), limitS, proven: true, ...(target ? { avoid: target } : {}) });
+      const seen = see(a.data, a.text, find.inputs["pick"], undefined, undefined, { now: clock(), limitS, proven: true, ...(target ? { avoid: target } : {}) }, m.moving);
       if (!seen.found || !seen.row || seen.at === undefined || isOld(seen.at, clock(), limitS)) return undefined;
       m.mem = new Map();
       rememberValues(seen.row, m.mem);

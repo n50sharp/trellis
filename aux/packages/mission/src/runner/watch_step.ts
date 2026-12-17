@@ -2,16 +2,19 @@
 // seconds) up to for_min minutes after the start: at each check the page is read for the target (StepPort.watchRead, else one short
 // agent turn), the same target is kept while the page shows it, a new one that fits the goal is taken when it is lost, and ONE short
 // line is posted in chat (time, target, what changed). A small picture is kept at the start, at each target change and at the end. No
-// check starts after the end time and no wait goes past it; the owner's Stop ends it at once. A page that cannot be read (or data that
-// is not live) at two checks in a row pauses and asks.
+// check starts after the end time and no wait goes past it; the owner's Stop ends it at once. Data that is not live at two checks in a
+// row pauses and asks. A check that cannot be read asks nothing: an app command that gives no reading hands over to the app's page at
+// once, and only WATCH_NO_READING_MS without any reading ends the watch, not confirmed, with a plain line (v1.3.1).
 import type { minion } from "@trellis/fleet";
 import { clip } from "./progress.ts";
 import { ageWords, DEFAULT_STALE_AFTER_S, FROZEN_AFTER_CHECKS, isOld, stampInText } from "./fresh.ts";
-import { checkLine, clockText, notLiveLine, readingOf, watchPausedQuestion, watchStaleQuestion, type NotLive, type StepPort, type StepResult, type StepSpec, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
+import { checkLine, clockText, notLiveLine, readingOf, watchStaleQuestion, type NotLive, type StepPick, type StepPort, type StepResult, type StepSpec, type WatchReading, type WatchResult, type WatchTargetSpan } from "./steps.ts";
 import type { MissionTurnOutcome, TurnIO } from "./types.ts";
 import { askPaused, BLOCK_OWNER_STOPPED, BLOCK_STEP_UNCONFIRMED, reporterOf, turnOf, type RunnerState } from "./run_lifecycle.ts";
 import { watchTurnText, type Run } from "./turn_text.ts";
 
+/** A watch that got no reading at all for this long ends (not confirmed); fewer failed checks never end it. */
+export const WATCH_NO_READING_MS = 5 * 60_000;
 /** The longest one watch check's agent reading may take (seconds), so a check never runs long past its time. */
 const WATCH_READ_WALL_S = 60;
 /** The last check read by the agent gets this fixed reading time and ENDS at for_min: it starts this many seconds before it, and every earlier read ends before that. */
@@ -21,7 +24,15 @@ const NO_PICK_RE = /no earlier answer gave it/i;
 
 export type WatchEnd = { result: StepResult } | { out: MissionTurnOutcome };
 
-export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest, port: StepPort, spec: StepSpec, total: number): Promise<WatchEnd> {
+const nameKey = (v: string): string => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** A reading's target names the picked thing: its name or one of its ids, alone or with words around it ("SIA203 (Singapore Airlines)"). */
+function isPick(target: string, pick: StepPick): boolean {
+  const t = nameKey(target);
+  return [pick.name, ...Object.values(pick.ids)].map(nameKey).some((v) => v !== "" && (t === v || (v.length >= 4 && t.includes(v))));
+}
+
+/** `pick`: what the step this watch follows chose. It is the target from the first check on, and no other thing is followed in its place (a fresh pick after stale data apart, which is said). */
+export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest, port: StepPort, spec: StepSpec, total: number, pick?: StepPick): Promise<WatchEnd> {
   const clock = s.o.watchClock ?? { now: () => Date.now(), sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) };
   const report = reporterOf(s, run);
   const everyMs = Math.max(1, Math.floor(spec.every_s ?? 30)) * 1000;
@@ -44,16 +55,25 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
   // A watch step with an app command is read by that command (watchCommand), not by looking at the page.
   const commandRead = spec.command && port.watchCommand ? port.watchCommand.bind(port) : undefined;
   const portRead = (commandRead ?? port.watchRead)?.bind(port);
-  // A command watch whose data is old (and the agent read the live screen instead), or that has no pick to follow, is read from the screen from then on
-  let viaScreen = false;
+  // Undefined: the agent reads the screen. A command watch gets there for good when the command gives no reading, or its data is old and the screen's is not
   let nodeRead = portRead;
   const lines: string[] = [];
   const pictures: WatchResult["pictures"] = [];
   const spans: Array<{ target: string; from_s: number; to_s: number; first_detail: string; last_detail: string }> = [];
   let n = 0;
-  let target: string | undefined;
+  let target: string | undefined = pick?.name;
+  /** The pick, while it is still what is watched (stale data may have moved the watch to a fresh one). */
+  const held = (): StepPick | undefined => (pick && target === pick.name ? pick : undefined);
+  /** A reading of the held pick under the pick's own name; a reading of anything else is no reading. */
+  const ofPick = (r: WatchReading): WatchReading => {
+    const p = held();
+    if (!p || !r.readable) return r;
+    if (r.target && !isPick(r.target, p)) return { readable: false, detail: `it shows ${r.target}, not ${p.name}, the one picked` };
+    return { ...r, target: p.name };
+  };
   let prev: { target?: string; detail: string } | undefined;
-  let misses = 0;
+  let misses = 0; // checks whose data was not current
+  let readAt = t0; // when a check last got a reading
   let lastDetail = "";
   let k = 0;
   let ended = "time" as WatchResult["ended"]; // set by askOwner too (a closure: no narrowing)
@@ -108,7 +128,7 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
     });
     return { out: { stop_reason: BLOCK_OWNER_STOPPED, detail: clip(`Stopped by the owner while watching at step ${spec.n} of ${total}: ${spec.instruction}`, 500) } };
   };
-  /** Two checks in a row gave nothing usable: the owner is asked. "skip" ends the watch early; undefined: watch on. */
+  /** Two checks gave only data that is not current: the owner is asked. "skip" ends the watch early; undefined: watch on. */
   const askOwner = async (question: string): Promise<WatchEnd | "skip" | undefined> => {
     run.capStep = { step: spec.n, steps: total };
     run.watching = undefined; // the owner's reply is the answer now (steer's asking branch), not a watch Stop
@@ -116,6 +136,7 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
     run.watching = { stop: stopWatch };
     delete run.capStep;
     misses = 0;
+    readAt = clock.now(); // the wait for the owner is not time without a reading
     if (answer === "stop") return stoppedOut();
     if (answer === "timeout") return { out: { stop_reason: BLOCK_STEP_UNCONFIRMED, detail: clip(question, 500) } };
     if (answer !== "skip") return undefined;
@@ -130,7 +151,7 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
   const viaAgent = async (wall_s: number): Promise<WatchReading> => {
     readingTurn = true;
     try {
-      return await watchViaAgent(s, run, req, spec, target, wall_s);
+      return await watchViaAgent(s, run, req, spec, target, wall_s, undefined, held());
     } finally {
       readingTurn = false;
     }
@@ -147,25 +168,31 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
       await wait(at - clock.now());
       if (stopped || clock.now() > deadline) break;
       n++;
-      let reading: WatchReading;
-      try {
-        if (nodeRead) {
-          reading = await nodeRead({ pane_id: run.pane_id, step: spec, ...(target ? { target } : {}) });
-          // The command cannot read it because no earlier answer gave it the aircraft (a stale pick was not kept): the agent follows it on screen
-          if (commandRead && !viaScreen && !reading.readable && NO_PICK_RE.test(reading.detail)) {
-            viaScreen = true;
-            nodeRead = undefined;
-            await report(clip(`The app command has no aircraft to follow (${reading.detail}), so I follow it on the app's screen.`, 200));
-            reading = await viaAgent(Math.max(1, Math.min(WATCH_READ_WALL_S, Math.floor((deadline - clock.now()) / 1000))));
-          }
-        } else {
-          reading = await viaAgent(final ? WATCH_FINAL_READ_S : Math.max(1, Math.min(WATCH_READ_WALL_S, Math.floor((deadline - reserve - clock.now()) / 1000))));
+      const guarded = async (read: () => Promise<WatchReading>): Promise<WatchReading> => {
+        try {
+          return await read();
+        } catch (err) {
+          s.onError(err);
+          return { readable: false, detail: err instanceof Error ? err.message : String(err) };
         }
-      } catch (err) {
-        s.onError(err);
-        reading = { readable: false, detail: err instanceof Error ? err.message : String(err) };
+      };
+      let reading: WatchReading;
+      if (nodeRead) {
+        const following = held();
+        const read = nodeRead;
+        reading = ofPick(await guarded(() => read({ pane_id: run.pane_id, step: spec, ...(target ? { target } : {}), ...(following ? { pick: following } : {}) })));
+        // The command gave no reading (an empty track, no aircraft to read it for): the app's page is read at once, in this same check
+        if (commandRead && !reading.readable && !stopped) {
+          nodeRead = undefined;
+          const why = reading.detail;
+          await report(clip(NO_PICK_RE.test(why) ? `The app command has no aircraft to follow (${why}), so I follow it on the app's screen.` : `The app command gave no reading${target ? ` for ${target}` : ""} (${clip(why, 90)}), so I read it on the app's screen.`, 200));
+          reading = await guarded(() => viaAgent(Math.max(1, Math.min(WATCH_READ_WALL_S, Math.floor((deadline - clock.now()) / 1000)))));
+        }
+      } else {
+        reading = await guarded(() => viaAgent(final ? WATCH_FINAL_READ_S : Math.max(1, Math.min(WATCH_READ_WALL_S, Math.floor((deadline - reserve - clock.now()) / 1000)))));
       }
       if (stopped) break;
+      reading = ofPick(reading);
       if (n === 1) await picture("start");
       const same = reading.readable && sigOf(reading) === lastSig ? sameRun + 1 : 1;
       let why = judge(reading, same);
@@ -175,6 +202,7 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
       lines.push(line);
       await report(line);
       let live = reading;
+      if (reading.readable) readAt = clock.now();
       if (why && !tried) {
         // Another way, ONCE for this stretch of not-live data: a fresh pick (the find command again), else the agent reads the live page
         tried = true;
@@ -184,8 +212,7 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
         if (alt && alt.readable && !judge(alt, 1)) {
           await report(clip(`The data was not current, so I looked another way and now have fresh data${alt.target ? ` on ${alt.target}` : ""}: ${alt.detail}`, 200));
           // The agent read the live screen because the command's data was old: the command is not read again, the screen is followed
-          if (alt.screen && commandRead && !viaScreen) {
-            viaScreen = true;
+          if (alt.screen && commandRead && nodeRead) {
             nodeRead = undefined;
             await report("The app command's data was old, so I follow the aircraft on the app's screen from now on.");
           }
@@ -198,7 +225,7 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
         }
       }
       if (why) {
-        // not live and nothing fresher: counts like a page that cannot be read (two in a row ask the owner), but nothing is followed
+        // not live and nothing fresher: nothing is followed, and two such checks ask the owner
         lastSig = reading.readable ? sigOf(reading) : lastSig;
         sameRun = same;
         misses++;
@@ -234,12 +261,10 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
         prev = { ...(live.target ? { target: live.target } : {}), detail: live.detail };
         lastDetail = live.detail;
       } else {
-        misses++;
         lastDetail = reading.detail;
-        if (misses >= 2) {
-          const got = await askOwner(watchPausedQuestion({ step: spec.n, steps: total, instruction: spec.instruction, at_s: sec(), detail: lastDetail }));
-          if (got === "skip") break;
-          if (got) return got;
+        if (clock.now() - readAt >= WATCH_NO_READING_MS) {
+          ended = "unread";
+          break;
         }
       }
       if (final) break;
@@ -261,6 +286,11 @@ export async function runWatch(s: RunnerState, run: Run, req: minion.TurnRequest
   const readable = lines.length > 0 && prev !== undefined;
   const targets = targetsOf();
   const watch: WatchResult = { checks: n, lines, pictures, ended, ...(target ? { target } : {}), ...(targets.length > 0 ? { targets } : {}) };
+  if (ended === "unread") {
+    const evidence = `could not read ${target ?? "the page"} for ${WATCH_NO_READING_MS / 60_000} minutes (${lastDetail || "nothing shows"})`;
+    await report(clip(`Watch ended after ${n} check${n === 1 ? "" : "s"}: ${evidence}.`));
+    return { result: { step: spec.n, instruction: spec.instruction, way: "agent", tried: ["agent"], confirmed: false, evidence: clip(evidence, 160), watch } };
+  }
   // A watch that ends on data that is not live says that, never "following"; it is not a confirmed watch
   const evidence = notLive ? `the data is not current: ${notLive}` : prev ? `${target ? `following ${target}: ` : "nothing followed: "}${prev.detail}` : lastDetail || "the page could not be read";
   await report(clip(`Watch done after ${n} check${n === 1 ? "" : "s"}${ended === "skipped" ? " (ended early as you said)" : ""}. ${evidence}`));
@@ -308,9 +338,9 @@ async function watchOtherWay(s: RunnerState, p: {
 }
 
 /** One watch check done by the machine's agent: it looks at the page, keeps the target while it shows, else picks a new one that fits the goal. */
-async function watchViaAgent(s: RunnerState, run: Run, req: minion.TurnRequest, spec: StepSpec, target: string | undefined, wall_s: number, notLive?: { target: string | undefined; reason: string }): Promise<WatchReading> {
+async function watchViaAgent(s: RunnerState, run: Run, req: minion.TurnRequest, spec: StepSpec, target: string | undefined, wall_s: number, notLive?: { target: string | undefined; reason: string }, pick?: StepPick): Promise<WatchReading> {
   const quiet: TurnIO = { step: async () => run.steers.splice(0) };
-  const out = await s.missions.of(run.mission_id).step(() => s.o.agent.runTurn(turnOf(s, run, req, watchTurnText(run, spec, target, notLive), wall_s), quiet));
+  const out = await s.missions.of(run.mission_id).step(() => s.o.agent.runTurn(turnOf(s, run, req, watchTurnText(run, spec, target, notLive, pick), wall_s), quiet));
   if (out.stop_reason !== "end") return { readable: false, detail: clip(out.detail ?? `the agent stopped (${out.stop_reason})`, 100) };
   return readingOf(out.text);
 }

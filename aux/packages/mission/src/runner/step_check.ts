@@ -7,7 +7,8 @@
 //   - placesOf         the places a plan's own steps name with coordinates (an app command's area.place / area.lat / area.lon)
 // Nothing here knows an app. A report-only step (chatOnlyStep) and a step that saves, sends, deletes, buys or uploads never come here.
 
-import { saidDone, wordsOf, placeShown, type StepSpec } from "./steps.ts";
+import { readsEarlierAnswer } from "../plan/command_step.ts";
+import { saidDone, wordsOf, placeShown, type StepPick, type StepResult, type StepSpec } from "./steps.ts";
 import { clip } from "./progress.ts";
 import { positionsOf } from "./positions.ts";
 import { knownPlaceIn } from "./known_places.ts";
@@ -147,13 +148,29 @@ export function nothingChosen(
   results: ReadonlyArray<{ step: number; confirmed: boolean; skipped?: boolean }>,
 ): { chooser: number; why: string } | undefined {
   if (!FOLLOWS_EARLIER_RE.test(`${spec.instruction} ${spec.goal}`)) return undefined;
-  const chooser = [...earlier].reverse().find((s) => s.kind !== "watch" && CHOOSES_RE.test(`${s.instruction} ${s.goal}`));
+  const chooser = chooserOf(earlier);
   if (!chooser) return undefined;
   const r = results.find((x) => x.step === chooser.n);
   if (!r) return undefined;
   if (r.skipped) return { chooser: chooser.n, why: `step ${chooser.n}, which was to choose it, was skipped` };
   if (!r.confirmed) return { chooser: chooser.n, why: `step ${chooser.n}, which was to choose it, was not done` };
   return undefined;
+}
+
+/** The nearest earlier step that was to choose the thing a later step follows. */
+function chooserOf<T extends Pick<StepSpec, "instruction" | "goal" | "kind">>(earlier: ReadonlyArray<T>): T | undefined {
+  return earlier.findLast((s) => s.kind !== "watch" && CHOOSES_RE.test(`${s.instruction} ${s.goal}`));
+}
+
+/**
+ * WHICH thing a step follows: the pick its choosing step was confirmed with. Only for a step that follows an earlier one (its words say
+ * so, or its command reads an earlier answer); undefined when no pick was recorded in this run.
+ */
+export function followedPick(spec: StepSpec, specs: ReadonlyArray<StepSpec>, results: ReadonlyArray<StepResult>): StepPick | undefined {
+  if (!FOLLOWS_EARLIER_RE.test(`${spec.instruction} ${spec.goal}`) && !(spec.command && readsEarlierAnswer(spec.command.inputs))) return undefined;
+  const chooser = chooserOf(specs.filter((s) => s.n < spec.n));
+  const r = chooser && results.find((x) => x.step === chooser.n);
+  return r?.confirmed && !r.skipped ? r.pick : undefined;
 }
 
 const NOT_DONE_RE =

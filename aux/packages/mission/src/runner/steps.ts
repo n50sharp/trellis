@@ -56,6 +56,12 @@ export interface StepSpec {
   done_shows?: LearnedShows[];
 }
 
+/** The one thing a pick step chose: its name and the answer row's identity fields (icao24, callsign, id...; none when only the agent named it). */
+export interface StepPick {
+  name: string;
+  ids: Record<string, string>;
+}
+
 /** What one step ended with, kept for the report. */
 export interface StepResult {
   step: number;
@@ -83,11 +89,13 @@ export interface StepResult {
   learned?: string;
   /** The check never passed, but the owner said the step worked: confirmed by the owner (`way` keeps the last way tried). */
   by_owner?: boolean;
+  /** What this step picked, when it picked one thing: a later step that follows "that same one" reads this one (step_check.ts followedPick). */
+  pick?: StepPick;
 }
 
 /** What one check of a watch step read from the page. */
 export interface WatchReading {
-  /** False when the page could not be read (blank, still loading, the app gone). Two in a row pause the task and ask the owner. */
+  /** False when the page could not be read (blank, still loading, the app gone). A watch goes on; after WATCH_NO_READING_MS without a reading it ends (watch_step.ts). */
   readable: boolean;
   /** The target the page shows now: the one that was asked for while it is still there, a new one that fits the goal when it was lost; none when nothing fits. */
   target?: string;
@@ -114,8 +122,8 @@ export interface WatchResult {
   lines: string[];
   /** A small picture at the start, on each target change and at the end (`ref` as the port's snap gave it). */
   pictures: Array<{ at_s: number; why: "start" | "change" | "end"; ref: string }>;
-  /** time = it ran to for_min; skipped = the owner chose Skip on the unreadable-page question; stopped = owner stopped. */
-  ended: "time" | "skipped" | "stopped";
+  /** time = it ran to for_min; skipped = the owner chose Skip on the not-current-data question; stopped = owner stopped; unread = nothing could be read for WATCH_NO_READING_MS. */
+  ended: "time" | "skipped" | "stopped" | "unread";
   /** The target being followed at the end (none when nothing fit). */
   target?: string;
   /** Targets followed with from/to times (seconds from watch start) and what changed. */
@@ -145,13 +153,17 @@ export interface StepSkillResult {
    * step's words mention the map: a canvas-only map shows no text for it, and the place check is for a step that moves the map.
    */
   picked?: string;
+  /** With `picked`: the picked row's identity fields. */
+  pickIds?: Record<string, string>;
+  /** With status "failed": the app's current data holds nothing that fits the step ("no aircraft is leaving Changi right now"). Said as it is; no agent picks something else. */
+  none?: string;
 }
 
 export interface StepPort {
   /** Runs the learned skill by name with its inputs on the pane (replay with its own goal check, its direct way is part of it). */
   runSkill?(p: StepSkillCall): Promise<StepSkillResult>;
   /** The app's direct way for a step whose hint is "direct": an address change, or the step's command. */
-  direct?(p: { pane_id: string; step: StepSpec; show?: boolean }): Promise<StepSkillResult>;
+  direct?(p: { pane_id: string; step: StepSpec; show?: boolean; pick?: StepPick }): Promise<StepSkillResult>;
   /**
    * The agent is about to work a page step on this pane: a dialog in the middle of the page is closed first, with a control that only closes it
    * (Close, Skip, Not now; never Next, OK, Save, Confirm). `cleared` is what was pressed; `note` goes to the agent when a dialog stays that could not be
@@ -198,7 +210,7 @@ export interface StepPort {
    * One check of a watch step that has a `command`: the command is read again and its answer is the reading. Kept apart from
    * watchRead on purpose: a port with watchRead reads EVERY watch, and only command steps can be read this way.
    */
-  watchCommand?(p: { pane_id: string; step: StepSpec; target?: string }): Promise<WatchReading>;
+  watchCommand?(p: { pane_id: string; step: StepSpec; target?: string; pick?: StepPick }): Promise<WatchReading>;
   /**
    * The data a watch reads went old or froze: look once more for a FRESH target (the find command run again), other than `target`.
    * Undefined when nothing fresher is found or there is no way to look. Never changes anything in the app.
@@ -301,7 +313,7 @@ export function watchStaleQuestion(p: { step: number; steps: number; instruction
   );
 }
 
-/** The ONE plain question when a watch could not read the page at two checks in a row. */
+/** The question a watch asked when it could not read the page twice in a row, up to 1.3.0. The runner no longer asks it (a watch that cannot read ends by itself, watch_step.ts). */
 export function watchPausedQuestion(p: { step: number; steps: number; instruction: string; at_s: number; detail: string }): string {
   return (
     `I stopped watching at ${clockText(p.at_s)} in step ${p.step} of ${p.steps}: "${clip(p.instruction, 100)}". I could not read the page at the last two checks (${clip(p.detail, 100)}). ` +

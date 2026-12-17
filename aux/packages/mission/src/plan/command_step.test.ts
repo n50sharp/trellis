@@ -242,3 +242,141 @@ test("an empty side list does not make an answer empty; a missing id is named on
     { area: { lat: 1.36, lon: 103.99, radius_km: 25 } },
   );
 });
+
+// ---- a pick of an aircraft that is leaving, and the watch of that pick (t_f2031db7) ----------------------------------------------
+
+const sia = { callsign: "SIA203", icao24: "76b453" };
+const parked = { ...sia, lat: 1.363, lon: 103.9884, altitude_m: 30, on_ground: true, speed_mps: 0 };
+const tgw = { callsign: "TGW684", icao24: "76e0aa", lat: 1.4, lon: 104.01, altitude_m: 900, on_ground: false, speed_mps: 120, vertical_rate_mps: 8 };
+const LEAVING = "Pick any aircraft that is leaving Changi and select it so its details show, then post its flight number, airline and destination in the chat";
+const areaStep = (words = LEAVING): StepSpec => ({
+  n: 4,
+  instruction: words,
+  goal: words,
+  done_when: "one aircraft is selected and its details show",
+  kind: "once",
+  command: { name: "Aircraft in area", inputs: { "area.lat": "1.3644", "area.lon": "103.9915", "area.radius_km": "30" } },
+});
+const trackStep: StepSpec = {
+  n: 5,
+  instruction: "Follow that same aircraft for ten minutes",
+  goal: "Follow that same aircraft for ten minutes",
+  done_when: "ten minutes have passed",
+  kind: "watch",
+  every_s: 30,
+  for_min: 10,
+  command: { name: "Get aircraft track", inputs: { icao24: "@icao24" } },
+};
+
+/** A command way over a fake app with an area list (answered per call, the last one repeats) and a track command. */
+function flightRig(lists: Array<Array<Record<string, unknown>>>, now?: () => number) {
+  const calls: Array<{ tool: string; args: Record<string, any> }> = [];
+  let i = 0;
+  const client: CommandTool["client"] = {
+    origin: "http://app.test",
+    call: async (_w: unknown, step: ToolStep) => {
+      calls.push({ tool: step.tool, args: step.args });
+      const data = step.tool === "get_aircraft_track"
+        ? { icao24: step.args["icao24"], points: [{ lat: 1.41, lon: 104.02, altitude_m: 950 }] }
+        : { rows: lists[Math.min(i++, lists.length - 1)] };
+      return { ok: true, data, text: JSON.stringify(data) };
+    },
+  };
+  const ways: Record<string, ToolWay> = {
+    "Aircraft in area": { via: "mcp", endpoint: "/mcp", steps: [{ tool: "aircraft_in_area", args: { area: { lat: 25, lon: 121, radius_km: 100 } }, kind: "read" }] },
+    "Get aircraft track": { via: "mcp", endpoint: "/mcp", steps: [{ tool: "get_aircraft_track", args: { icao24: "00dead" }, kind: "read" }] },
+  };
+  const way = createCommandWay({ find: async (_pane, name) => (ways[name] ? { title: name, way: ways[name]!, client } : undefined), ...(now ? { now } : {}) });
+  return {
+    way,
+    area: () => calls.filter((c) => c.tool === "aircraft_in_area"),
+    tracked: () => calls.filter((c) => c.tool === "get_aircraft_track").map((c) => c.args["icao24"]),
+  };
+}
+const pickIdsOf = (res: object): Record<string, string> | undefined => (res as { pickIds?: Record<string, string> }).pickIds;
+
+test("a leaving pick refuses an on_ground, speed 0 row: widens to 60 km once, then says plainly no aircraft is leaving Changi right now", async () => {
+  const r = flightRig([[parked]]);
+  const res = await r.way.direct({ pane_id: "p", step: areaStep() });
+  assert.equal(res.status, "failed");
+  assert.match(res.message, /no aircraft is leaving Changi right now/);
+  assert.match((res as { none?: string }).none ?? "", /no aircraft is leaving Changi right now/);
+  assert.equal(r.area().length, 2);
+  assert.equal(r.area()[1]!.args["area"].radius_km, 60);
+  assert.ok(!res.message.includes("SIA203 position"));
+  assert.equal(res.picked, undefined);
+  await r.way.watch({ pane_id: "p", step: trackStep });
+  assert.ok(!r.tracked().includes("76b453"), "the parked aircraft is never tracked");
+});
+
+test("a leaving pick takes the airborne row from the wider read", async () => {
+  const r = flightRig([[parked], [parked, tgw]]);
+  const res = await r.way.direct({ pane_id: "p", step: areaStep() });
+  assert.equal(res.picked, "TGW684");
+  assert.equal(pickIdsOf(res)?.["icao24"], "76e0aa");
+});
+
+test("a leaving pick skips parked, stopped and descending rows in the same answer without widening", async () => {
+  const descending = { callsign: "SIA900", icao24: "76b900", lat: 1.37, lon: 104.0, altitude_m: 400, on_ground: false, speed_mps: 90, vertical_rate_mps: -6 };
+  const stopped = { callsign: "SIA901", icao24: "76b901", lat: 1.36, lon: 103.99, altitude_m: 200, on_ground: false, speed_mps: 0 };
+  const r = flightRig([[parked, descending, stopped, tgw]]);
+  const res = await r.way.direct({ pane_id: "p", step: areaStep() });
+  assert.equal(res.picked, "TGW684");
+  assert.equal(r.area().length, 1);
+});
+
+test("without leaving words a parked row is still picked (no extra conditions)", async () => {
+  const r = flightRig([[parked]]);
+  const res = await r.way.direct({ pane_id: "p", step: areaStep("Pick any aircraft near Changi and select it") });
+  assert.equal(res.picked, "SIA203");
+  assert.equal(r.area().length, 1);
+  assert.deepEqual(pickIdsOf(res), sia);
+});
+
+test("a watch given a pick reads that pick's icao24, with empty pane memory and with another aircraft in pane memory", async () => {
+  const other = { ...tgw, callsign: "OTHER1", icao24: "aaa111" };
+  const r = flightRig([[other]]);
+  const first = { pane_id: "p", step: trackStep, pick: { name: "SIA203", ids: { ...sia } } };
+  await r.way.watch(first);
+  assert.deepEqual(r.tracked(), ["76b453"], "empty pane memory: the pick's icao24");
+  const found = await r.way.direct({ pane_id: "p", step: areaStep("Pick any aircraft near Changi and select it") });
+  assert.equal(found.picked, "OTHER1");
+  const second = { pane_id: "p", step: trackStep, pick: { name: "TGW684", ids: { icao24: "76e0aa" } } };
+  await r.way.watch(second);
+  assert.equal(r.tracked().at(-1), "76e0aa", "the pick's icao24, not the pane memory's");
+  const third = { pane_id: "p", step: trackStep, pick: { name: "TGW684", ids: {} } };
+  const seen = await r.way.watch(third);
+  assert.ok(!r.tracked().includes("aaa111"), "a pick with no ids never borrows the pane memory's icao24");
+  assert.equal(seen.readable, false);
+});
+
+test("a list answer without the pick is not read as another aircraft", async () => {
+  const r = flightRig([[tgw]]);
+  const p = { pane_id: "p", step: areaStep("Follow that same aircraft"), target: "SIA203", pick: { name: "SIA203", ids: { ...sia } } };
+  const seen = await r.way.watch(p);
+  assert.equal(seen.readable, false);
+  assert.match(seen.detail, /SIA203/);
+});
+
+test("a leaving pick refuses a taxiing aircraft (on the ground at 8 m/s), from the 09:51 Changi run", async () => {
+  const taxiing = { callsign: "ETD498", icao24: "896180", lat: 1.3611, lon: 103.9957, on_ground: true, speed_mps: 8 };
+  const r = flightRig([[taxiing, tgw]]);
+  const res = await r.way.direct({ pane_id: "p", step: areaStep("Select any aircraft that is leaving Changi so its details show on the screen, and say its flight number, airline and destination in the chat") });
+  assert.equal(res.picked, "TGW684");
+  assert.equal(pickIdsOf(res)?.["icao24"], "76e0aa");
+});
+
+test("old parked rows are stale data, not 'no aircraft is leaving'", async () => {
+  const now = Date.parse("2026-12-17T09:51:00Z");
+  const r = flightRig([[{ ...parked, time: new Date(now - 5 * 3600_000).toISOString() }]], () => now);
+  const res = await r.way.direct({ pane_id: "p", step: areaStep() });
+  assert.equal(res.status, "needs_agent", res.message);
+  assert.ok((res as { stale?: string }).stale, res.message);
+  assert.equal((res as { none?: string }).none, undefined);
+});
+
+test("a list whose rows carry only the pick's icao24 is still read as the pick", async () => {
+  const r = flightRig([[{ icao24: "76b453", lat: 1.4, lon: 104.01, altitude_m: 900 }]]);
+  const seen = await r.way.watch({ pane_id: "p", step: areaStep("Follow that same aircraft"), target: "SIA203", pick: { name: "SIA203", ids: { ...sia } } });
+  assert.equal(seen.readable, true, seen.detail);
+});
