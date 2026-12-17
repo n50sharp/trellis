@@ -4,22 +4,37 @@ The owner (16 Dec 2026): "Keep this as the test for future upgrade to ensure cha
 
 There are two parts:
 
-1. **Live**: `run.sh`. It sends the same 12 owner requests through the page chat of the node's OSIRIS tab and checks the result against the numbers below. It needs effibit01 (or another node with the OSIRIS tab attached).
+1. **Live**: `run.sh`. It sends the same 12 owner requests through the page chat of the node's OSIRIS tab and checks the result against the numbers below. It needs effibit01 (or another node) with OSIRIS on `http://localhost:3000/`; OSIRIS is shown either in the owner's attached tab or in a pane the run opens in Kheira's own browser.
 2. **Offline**: `aux/packages/agent-runtime/src/model_call_replay.test.ts`. It replays the four real K36 cut shapes × 50 random chunk splits through the whole agent turn, and runs with every agent-runtime test run on Ryzen (`scripts/ryzen-test.sh <tree> agent-runtime`). It needs no node. Never run `node --test` on the Linux box.
 
 ## When and how to run it
 
 After `release-deploy` has installed the new version on effibit01:
 
-1. The install restart drops the add-on tab (fleet lesson, 14 Dec). **The owner** opens OSIRIS (`http://localhost:3000/`), attaches the tab with the add-on and presses **Reload** on the add-on. Nobody else touches his browser.
+1. Pick where OSIRIS is shown. With no flag the run picks by itself:
+
+   - **Owner tab** (the owner is there and wants to watch). The owner opens OSIRIS (`http://localhost:3000/`), attaches the tab with the add-on and presses **Reload** on the add-on (the install restart drops the tab: fleet lesson, 14 Dec). The run uses that tab. An attached tab on an older add-on is still the Reload stop, it never turns into an inner run.
+   - **Inner pane** (the owner is not there). No OSIRIS tab is attached, and nobody has to do anything. The run opens `http://localhost:3000/` in a new pane of Kheira's own browser on the node (`POST /mission/api/minion/open-app`, `real_browser: false`), sends the 12 requests, and closes that one pane at the end (`POST /mission/api/minion/close-app`), also after a FAIL or Ctrl-C. It closes no other pane, and it never touches the owner's Edge or his tabs.
+
 2. Leave the page chat as the page shows it. Do not press New chat.
 3. From the Linux box:
 
    ```bash
    bash scripts/regress-page-chat/run.sh            # about 7-12 min; prints ONE table and PASS or FAIL
+   bash scripts/regress-page-chat/run.sh --inner    # inner pane only; stops if an OSIRIS tab is attached
+   bash scripts/regress-page-chat/run.sh --owner    # owner tab only; stops if no OSIRIS tab is attached
    ```
 
-   Exit code: 0 = PASS (warnings allowed), 1 = FAIL, 2 = stopped before sending anything. Exit 2 means one of these, each with a plain message: the node does not answer, no OSIRIS tab is attached, the add-on version is not the node version (Reload needed). In that case, ask the owner and run it again.
+   Exit code: 0 = PASS (warnings allowed), 1 = FAIL, 2 = stopped before sending anything. Exit 2 means one of these, each with a plain `STOP:` line:
+
+   - the node or its pane list does not answer;
+   - the add-on version is not the node version (ask the owner to press Reload);
+   - `--owner`, and no OSIRIS tab is attached (ask the owner);
+   - `--inner`, and an OSIRIS tab is attached (the page chat picks its tab itself, so it could act on his tab: detach it, or run without `--inner`);
+   - inner mode, and another pane already shows `http://localhost:3000/` (close it on the node), or `open-app` did not give one new pane;
+   - inner mode, and the pane did not load: `STOP: the inner pane <id> (opened by this run for http://localhost:3000/) did not load OSIRIS in 60 s: <reason>. Nothing was sent.` The reason says whether the pane could not open the address, OSIRIS does not answer on the node, or something else answers on port 3000. The pane is closed before the script exits.
+
+   Every run says which browser it used, on the screen, on the first line of `result.txt` and in the end post: `browser: owner tab <pane_id> ext <version>` or `browser: inner pane <pane_id> (opened by this run, closed at the end)`.
 4. K45 (the chat survives a restart) needs one node restart, so it is a separate step. Run it **only when the owner has approved a restart**, or around a `release-deploy`:
 
    ```bash
@@ -32,7 +47,8 @@ After `release-deploy` has installed the new version on effibit01:
 
 | Step | What happens |
 |---|---|
-| Checks | `GET /mission/api/version`, `GET /mission/api/minion/panes`: the tab must have source `browser_ext`, a title containing `OSIRIS`, and `ext_version` equal to the node version. Then `GET /mission/api/assist` gives the page chat session. |
+| Checks | `GET /mission/api/version`, `GET /mission/api/minion/panes`: an owner tab has source `browser_ext`, a title containing `OSIRIS`, and must have `ext_version` equal to the node version. `GET /mission/api/assist` gives the page chat session. |
+| Inner pane | Only when no owner tab is used. `inner_pane.py` reads the pane list, opens the pane, checks it is the one new pane, and waits until the pane is on `localhost:3000` and the node itself gets OSIRIS there (read-only over ssh; a pane's title in the list is only its host name). Before each request it checks again that its pane is there and no OSIRIS tab was attached meanwhile; otherwise the run stops (FAIL, or exit 2 before the first request). The id is kept in `pane.txt` in the run folder, so a pane left behind (a killed script) can be found and closed. |
 | Requests | The 12 lines of `requests.tsv`, one at a time, through `POST /mission/api/assist`. The order is a1 b1 t1 c1 k1 m1 a2 b2 t2 c2 k2 m2: three routes, two searches and one more route, each twice. These are the exact K43/K47 texts. Each request runs in the session the page shows, with no New chat and no new session. |
 | Stop rule | `driver.py` polls every 1 s. It waits while any other turn runs. It presses the chat's `/stop` on **its own** turn only, and only after **540 s (9 min) with no new step and no new message**. Any stop counts as a FAIL. |
 | Reads | `remote.sh` connects read-only over ssh (it says so in the topic): ledger sizes via `ledger.mjs` from a `data:` URL, `trellis audit --kind guard_notice`, and `trellis session show missioner <session>`. Nothing is copied to the node. The decrypted session and audit copies are deleted after the analysis (`REGRESS_KEEP=1` keeps them). |
@@ -48,6 +64,7 @@ After `release-deploy` has installed the new version on effibit01:
 | `REGRESS_SSH_KEY` | `~/.ssh/id_ed25519_ryzen` |
 | `REGRESS_NODE_EXE`, `REGRESS_CLI_JS` | the standard Trellis install paths on Windows |
 | `REGRESS_OUT`, `REGRESS_KEEP`, `REGRESS_NO_POST` | see above |
+| `REGRESS_INNER_TIMEOUT` | `60` (seconds: for the new pane to show in the list, and again for OSIRIS to load in it) |
 | `REGRESS_HERMES_ENV`, `REGRESS_TG_CHAT`, `REGRESS_TG_TOPIC` | `~/.hermes/.env`, the Kheira group, `27249` |
 
 ## Pass criteria
@@ -94,7 +111,7 @@ Each `FAIL` line names the criterion and the value. Under the criteria, the scri
 | 11 | `guards.json`: the guard notice detail. If it does not say `kept`, the call was cut while still being written; if it is not followed by `usage > assistant_msg`, the turn did not continue. |
 | 12, 13 | The `failed step` lines (`stale_ref`, wrong ref) and the walls in the table. A slow turn with many replies of 1 call each is the model, not the page. |
 | 14 | Someone pressed New chat during the run, or the page changed chat. Rerun when the owner is not using the chat. |
-| exit 2 | Nothing was sent. Read the STOP line and ask the owner to attach the OSIRIS tab or Reload the add-on. |
+| exit 2 | Nothing was sent. Read the STOP line: it says whether to ask the owner (Reload, attach) or to look at the node (OSIRIS not up, a pane already open). |
 
 Remember the diagnose-first rule (fleet lessons, 14 Dec): a FAIL is a reproduction to diagnose, not a fix card. Rerun once, read the evidence, then write a diagnosis.
 
@@ -102,7 +119,9 @@ Remember the diagnose-first rule (fleet lessons, 14 Dec): a FAIL is a reproducti
 
 | File | Role |
 |---|---|
-| `run.sh` | Entry point: checks, the 12 requests, reads, analysis, topic lines; `--restart-check` for K45 |
+| `run.sh` | Entry point: checks, owner tab or inner pane, the 12 requests, reads, analysis, topic lines; `--restart-check` for K45 |
+| `inner_pane.py` | Inner mode: open the pane, wait for OSIRIS, check before each request, close the pane |
+| `test_inner.sh` | Tests of the two modes against a fake node on 127.0.0.1, and a stored K48 run that pins `analyse.py` and the criteria. bash + python3, about a minute |
 | `requests.tsv` | label, route/search, places, the exact text (from K43/K47 `batch.sh`) |
 | `driver.py` | One request in the page chat, a 1 s poll log, stop only after 9 min of silence (from K25-K47 `run.py`) |
 | `remote.sh` | Read-only ssh: a node probe from a `data:` URL, guard notices, stored session, aux-node start time |
