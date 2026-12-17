@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createVoice, splitSentences, float32ToInt16Base64 } from "./voice.mjs";
+import { createVoice, splitSentences, float32ToInt16Base64, vadOptionsForLang } from "./voice.mjs";
 
 function makeFakeEnv({
   vadDestroyThrows = false,
@@ -303,3 +303,160 @@ test("voice: teardown after a throw closes mic and socket", async () => {
   assert.ok(states2.some((x) => x.s === "error" && /vad init failed/.test(x.reason)));
 });
 
+
+// Card t_c2e60fe6, owner 17 Dec: the turn ends after 2 s of silence.
+const END_OF_SPEECH_LANGS = ["en", "en-US", "EN", "zh", "zh-CN", "auto", undefined, null];
+
+function makeFakeClock(startMs = 10_000) {
+  let current = startMs;
+  let nextId = 1;
+  const timers = new Map();
+  return {
+    now: () => current,
+    setTimeout: (fn, delayMs) => {
+      const id = nextId++;
+      timers.set(id, { at: current + delayMs, fn });
+      return id;
+    },
+    clearTimeout: (id) => { timers.delete(id); },
+    advance: (ms) => {
+      const target = current + ms;
+      for (;;) {
+        let due = null;
+        for (const [id, t] of timers) {
+          if (t.at <= target && (!due || t.at < due[1].at)) due = [id, t];
+        }
+        if (!due) break;
+        timers.delete(due[0]);
+        current = due[1].at;
+        due[1].fn();
+      }
+      current = target;
+    },
+  };
+}
+
+async function bootTimed() {
+  const env = makeFakeEnv();
+  const clock = makeFakeClock();
+  const states = [];
+  const synth = {
+    spoken: [],
+    speak(u) { synth.spoken.push(u); },
+    cancel() {},
+    getVoices: () => [{ lang: "en-US", name: "English", default: true }],
+  };
+  const voice = createVoice({
+    doc: env.doc,
+    win: env.win,
+    wsUrl: "wss://node.local/mission/api/voice",
+    assetsBase: "/mission/api/voice/assets",
+    lang: "en",
+    onState: (state) => states.push(state),
+    speechSynthesis: synth,
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    WebSocket: env.FakeWebSocket,
+    AudioContext: env.FakeAudioContext,
+  });
+  await voice.start();
+  const ws = env.sockets[0];
+  const emit = (frame) => ws.emit("message", { data: JSON.stringify(frame) });
+  emit({ t: "ready", stt: true, tts: true, langs: ["en", "zh"] });
+  const silence = (ms) => {
+    for (let left = ms; left > 0; left -= 500) {
+      clock.advance(Math.min(500, left));
+      env.getVadOpts().onFrameProcessed({ isSpeech: 0.05, notSpeech: 0.95 }, new Float32Array(512));
+    }
+  };
+  return { env, clock, states, synth, voice, ws, emit, silence, vadOpts: env.getVadOpts() };
+}
+
+test("vadOptionsForLang: end of speech is 2 s of silence for every language", () => {
+  for (const lang of END_OF_SPEECH_LANGS) {
+    assert.equal(vadOptionsForLang(lang).redemptionMs, 2000, `lang ${String(lang)}`);
+  }
+});
+
+test("vadOptionsForLang: the other per-language values and thresholds are unchanged", () => {
+  for (const lang of END_OF_SPEECH_LANGS) {
+    const opts = vadOptionsForLang(lang);
+    const zh = typeof lang === "string" && lang.startsWith("zh");
+    assert.equal(opts.minSpeechMs, zh ? 120 : 150, `lang ${String(lang)}`);
+    assert.equal(opts.preSpeechPadMs, zh ? 200 : 250, `lang ${String(lang)}`);
+    assert.equal(opts.positiveSpeechThreshold, 0.5, `lang ${String(lang)}`);
+    assert.equal(opts.negativeSpeechThreshold, 0.35, `lang ${String(lang)}`);
+  }
+});
+
+test("voice: the echo-guard detector values while Trellis speaks are unchanged", async () => {
+  const { env, voice, emit } = await bootTimed();
+  const applied = [];
+  env.getVadInstance().setOptions = (opts) => applied.push(opts);
+  const [id] = voice.say("Hello there.", "en");
+  assert.deepEqual(applied, []);
+  const pcm16 = float32ToInt16Base64(new Float32Array([0.1, -0.1]));
+  emit({ t: "pcm", id, seq: 0, rate: 24000, pcm16, last: false });
+  assert.deepEqual(applied, [
+    { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.65, minSpeechMs: 250 },
+  ]);
+  voice.stop();
+});
+
+for (const lang of ["en", "zh"]) {
+  test(`voice: the 2 s end-of-speech window reaches vad-web for lang ${lang}`, async () => {
+    const env = makeFakeEnv();
+    const voice = createVoice({
+      doc: env.doc,
+      win: env.win,
+      wsUrl: "wss://node.local/mission/api/voice",
+      assetsBase: "/mission/api/voice/assets",
+      lang,
+      WebSocket: env.FakeWebSocket,
+      AudioContext: env.FakeAudioContext,
+    });
+    await voice.start();
+    const { redemptionMs } = env.getVadOpts();
+    voice.stop();
+    assert.equal(redemptionMs, 2000);
+  });
+}
+
+test("voice: state stays 'hearing you' during the silent wait, until vad-web ends the speech", async () => {
+  const { states, voice, ws, silence, vadOpts } = await bootTimed();
+  const utts = () => ws.sent.filter((f) => f.t === "utt").length;
+  vadOpts.onSpeechStart();
+  assert.equal(voice.state, "hearing you");
+  silence(1500);
+  assert.equal(voice.state, "hearing you");
+  assert.equal(utts(), 0);
+  assert.ok(!states.includes("thinking"));
+  vadOpts.onSpeechEnd(new Float32Array(1600));
+  assert.equal(utts(), 1);
+  assert.equal(voice.state, "thinking");
+  voice.stop();
+});
+
+test("voice: a 2 s pause does not let the ack or an announcement speak early", async () => {
+  const { clock, synth, voice, emit, silence, vadOpts } = await bootTimed();
+
+  // Ack: armed at 0 s, owner talks again at 1.5 s, the silent pause 1.5-3.5 s spans the 3 s deadline.
+  emit({ t: "text", id: "utt_0", text: "What is the status?", lang: "en" });
+  clock.advance(1500);
+  vadOpts.onSpeechStart();
+  silence(2000);
+  assert.deepEqual(synth.spoken, []);
+
+  // Announcement: clear replyPending first, so only the owner-speaking guard can hold it back.
+  voice.onReply("");
+  voice.onAnnouncement("Mission alpha finished.");
+  silence(2000);
+  assert.deepEqual(synth.spoken, []);
+  vadOpts.onSpeechEnd(new Float32Array(0));
+  clock.advance(699);
+  assert.deepEqual(synth.spoken, []);
+  clock.advance(1);
+  assert.deepEqual(synth.spoken.map((u) => u.text), ["Mission alpha finished."]);
+  voice.stop();
+});

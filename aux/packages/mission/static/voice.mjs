@@ -11,12 +11,12 @@ const COMMA_TARGET_CHARS = 200;
 // the voice detector needs a louder, longer sound before it counts as the owner talking over it.
 const VAD_BASE = { positiveSpeechThreshold: 0.5, negativeSpeechThreshold: 0.35, minSpeechMs: 150 };
 const VAD_WHILE_SPEAKING = { positiveSpeechThreshold: 0.8, negativeSpeechThreshold: 0.65, minSpeechMs: 250 };
-// Endpointing settings per language, tuned via src/voice/endpointing.ts benchmark:
-// redemptionMs > 600 ms avoids cutting off mid-turn thinking pauses while staying well under vad-web's 1400 ms default.
+// The owner's turn ends after 2000 ms of silence (owner, 17 Dec: "before i finish my statement, it started processing").
+// vad-web's own default is 1400 ms, and his mid-sentence pauses run longer. Real-browser check: scripts/v131a_pause_gate.mjs
 export const VAD_BY_LANG = Object.freeze({
-  en: Object.freeze({ redemptionMs: 750, minSpeechMs: 150, preSpeechPadMs: 250 }),
-  zh: Object.freeze({ redemptionMs: 650, minSpeechMs: 120, preSpeechPadMs: 200 }),
-  auto: Object.freeze({ redemptionMs: 700, minSpeechMs: 150, preSpeechPadMs: 250 }),
+  en: Object.freeze({ redemptionMs: 2000, minSpeechMs: 150, preSpeechPadMs: 250 }),
+  zh: Object.freeze({ redemptionMs: 2000, minSpeechMs: 120, preSpeechPadMs: 200 }),
+  auto: Object.freeze({ redemptionMs: 2000, minSpeechMs: 150, preSpeechPadMs: 250 }),
 });
 
 /** Return initial vad-web MicVAD options for the selected language. */
