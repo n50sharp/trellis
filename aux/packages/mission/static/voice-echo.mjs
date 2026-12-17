@@ -22,7 +22,7 @@ const RETAIN_MS = 60_000;
 const CUT_TAIL_MS = 6000;
 const MIN_TAIL_LENGTH = 4;
 const LAST_WORDS = 4;
-const WORD_SIMILARITY = 0.7;
+const WORD_SIMILARITY = 0.65; // "carll" vs "card" scores 0.667
 // Chinese has no spaces between words, so splitting on spaces would call a whole sentence one word.
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 const isShortPhrase = (chars) =>
