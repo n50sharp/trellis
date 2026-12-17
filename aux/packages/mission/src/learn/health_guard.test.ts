@@ -9,11 +9,10 @@ import { test } from "node:test";
 import { skillHash } from "../../../aux-sdk/src/fingerprint.ts";
 import type { SkillRunPayload } from "../../../aux-sdk/src/types.ts";
 import { openNodeDb, type NodeDb } from "../../../memory/src/db.ts";
-import { applySkillEvent, skillHealth } from "../../../memory/src/skill_runs.ts";
-import { createCandidateSource } from "../../../aux-node/src/fast_route.ts";
+import { applySkillEvent } from "../../../memory/src/skill_runs.ts";
 import { MemStore } from "./fixture.test-util.ts";
 import { deriveGoal } from "./goal.ts";
-import { heldWords, holdReader, isHeld, mayRun, OWNER_RETRY_WORDS, REOPEN_AFTER_MS, type HoldFacts } from "./health_guard.ts";
+import { heldWords, holdReader, mayRun, OWNER_RETRY_WORDS, REOPEN_AFTER_MS, type HoldFacts } from "./health_guard.ts";
 import { LearnService } from "./service.ts";
 import { buildSkillText } from "./skillfile.ts";
 import type { ExecAction, ExecResult, LearnPanePort, LearnStep, LearnTarget, PaneRef, PaneView } from "./types.ts";
@@ -114,14 +113,12 @@ test("C14: the agent asks for a skill 5 times after it fails: 2 runs, then held 
     assert.ok(own.message.startsWith(OWNER_RETRY_WORDS), own.message);
     assert.equal(h.runs.at(-1)!.via, "owner");
     assert.notEqual(h.runs.at(-1)!.result, "held");
-    // a mission run and the fast path are held too; the mission proof writes no second record
+    // a mission run is held too; the mission proof writes no second record
     const nBefore = h.runs.length;
     const m = await h.svc.replay(NAME, "p1", "agent", undefined, undefined, undefined, { run: { via: "mission", defer: true } });
     assert.equal((m as { held?: boolean }).held, true);
     await h.svc.markTest(ID, { status: "not_working", reason: "held", at: new Date().toISOString() }, { via: "mission", pane_id: "p1" });
-    const f = await h.svc.replay(NAME, "p1", "agent", undefined, undefined, undefined, { run: { via: "fast_route" } });
-    assert.equal((f as { held?: boolean }).held, true);
-    assert.deepEqual(h.runs.slice(nBefore).map((r) => `${r.via}:${r.result}`), ["mission:held", "fast_route:held"]);
+    assert.deepEqual(h.runs.slice(nBefore).map((r) => `${r.via}:${r.result}`), ["mission:held"]);
     console.log(`MEMEVAL m13_retries_after_hold=${retriesAfterHold}`);
     console.log(`MEMEVAL m13_reply_held="${answers[2]}"`);
     console.log(`MEMEVAL m13_reply_owner="${own.message.slice(0, OWNER_RETRY_WORDS.length)}"`);
@@ -229,30 +226,4 @@ test("C14: text skills are never held; no health read = nothing held; a failing 
   );
   const broken = holdReader({ stmt: () => ({ get: () => { throw new Error("no such table"); } }) });
   assert.equal(broken("x"), undefined);
-});
-
-test("C14: fast_route never picks a held skill (the candidate list leaves it out); a changed skill is offered again", async () => {
-  const h = await heldNow();
-  const skillsDir = fs.mkdtempSync(path.join(os.tmpdir(), "c14-fast-"));
-  try {
-    fs.mkdirSync(path.join(skillsDir, ID));
-    fs.writeFileSync(path.join(skillsDir, ID, "SKILL.md"), h.store.files.get(ID)!);
-    const other = buildSkillText({ v: 1, app: { name: "Flights app", origin: "http://x.test" }, name: "show weather", start_url: "http://x.test/", steps: [click("DATA LAYERS")] });
-    fs.mkdirSync(path.join(skillsDir, "learned-y"));
-    fs.writeFileSync(path.join(skillsDir, "learned-y", "SKILL.md"), other);
-    const now = () => T0 + 10_000;
-    const withHold = await createCandidateSource({ skillsDir, ttlMs: 0, now, hold: holdReader(h.db) })();
-    assert.deepEqual(withHold.map((c) => c.id), ["learned-y"], "the held skill is not a candidate");
-    const without = await createCandidateSource({ skillsDir, ttlMs: 0, now })();
-    assert.deepEqual(without.map((c) => c.id).sort(), [ID, "learned-y"]);
-    assert.equal(isHeld(holdReader(h.db), ID, now(), { skill_hash: skillHash(h.store.files.get(ID)!) }), true);
-    // the skill is changed (a new step): offered again
-    fs.writeFileSync(path.join(skillsDir, ID, "SKILL.md"), h.store.files.get(ID)!.replace(/"Live Flights: OFF"/g, '"Live flights: OFF"'));
-    const changed = await createCandidateSource({ skillsDir, ttlMs: 0, now, hold: holdReader(h.db) })();
-    assert.deepEqual(changed.map((c) => c.id).sort(), [ID, "learned-y"]);
-    assert.ok(skillHealth(h.db, ID)?.held_since, "the projection still says held; the changed text lifts it");
-  } finally {
-    fs.rmSync(skillsDir, { recursive: true, force: true });
-    h.close();
-  }
 });

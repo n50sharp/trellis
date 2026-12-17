@@ -68,16 +68,15 @@ const META_KEYS = ["agent_id", "turn_id", "model", "mission_id", "task_id"] as c
 
 /**
  * The skill name, its inputs and who ran it, from a pane act's run_skill name. An agent's run_skill call always carries
- * its turn (tools/src/run_skill.ts runMetaOf); the only call without one is the fast path (fast_route.ts runs the same tool with no
- * turn), so no meta part means via fast_route. A meta part that is not readable JSON is dropped; it never breaks the call.
+ * its turn (tools/src/run_skill.ts runMetaOf), so a call with no meta part is still an agent's run. A meta part that is not
+ * readable JSON is dropped; it never breaks the call.
  */
 export function decodeSkillCall(rawName: string, rawInputs?: unknown): { name: string; inputs?: Record<string, string>; run: RunMeta } {
   let head = rawName;
-  let run: RunMeta = { via: "fast_route" };
+  const run: RunMeta = { via: "agent" };
   const m = rawName.lastIndexOf(RUN_META_SEP);
   if (m >= 0) {
     head = rawName.slice(0, m);
-    run = { via: "agent" };
     try {
       const j = JSON.parse(rawName.slice(m + 1)) as Record<string, unknown>;
       for (const k of META_KEYS) if (typeof j?.[k] === "string" && j[k] !== "") run[k] = (j[k] as string).slice(0, 200);
@@ -640,7 +639,7 @@ export function createLearnWiring(o: LearnWiringOptions): LearnWiring | null {
   // The repair hooks (learn_repair.ts): after a run_skill that handed the goal over to the agent, its acts repair the skill.
   const repair = createRepairHooks({ ctl, ext, service });
   const runSkill = async (io: SkillRunIO): Promise<SkillRunResult> => {
-    // The agent's turn and model (or the fast path) go into the run's record
+    // The agent's turn and model go into the run's record
     const { name, inputs, run } = decodeSkillCall(io.name, (io as { inputs?: unknown }).inputs);
     const res = await service.replay(name, io.pane_id, "agent", io.signal, actorPanePort(panes, io), inputs, { run });
     if (service.repairing(io.pane_id)) repair.api.hook(io.pane_id);

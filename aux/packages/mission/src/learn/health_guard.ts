@@ -4,7 +4,7 @@
 // held = the 2 newest judged runs failed with the same failure fingerprint and nothing changed between them (same skill_hash,
 // same app_version), newer than the last skill_hold_lifted. The projection (memory/src/skill_runs.ts holdOf) keeps that
 // fact as skill_health.held_since / hold_fp; this guard reads it once per run and checks what changed since:
-// - a held agent / mission / fast_route run does not run: it returns HELD_WORDS and writes one skill_run {result: held};
+// - a held agent / mission run does not run: it returns HELD_WORDS and writes one skill_run {result: held};
 // - an owner run is never held (it runs, with OWNER_RETRY_WORDS); test / check-up / arrival test runs are how a hold clears;
 // - the hold lifts on a skill change (hash), a working test (the projection: a good run ends the streak), an app version
 //   change, skill_hold_lifted (Try again from chat) or after REOPEN_AFTER_MS (7 days);
@@ -66,7 +66,7 @@ export function holdReader(db: SqlGet): HoldRead {
 }
 
 /** Who may be held: the agent's own runs. The owner is never held; test runs are how a hold clears. */
-const HOLDABLE: ReadonlySet<SkillRunVia> = new Set<SkillRunVia>(["agent", "mission", "fast_route"]);
+const HOLDABLE: ReadonlySet<SkillRunVia> = new Set<SkillRunVia>(["agent", "mission"]);
 
 export interface GuardInput {
   skill: string;
@@ -133,9 +133,4 @@ export function mayRun(read: HoldRead | undefined, i: GuardInput): GuardVerdict 
     ...(typeof f!.failed_step === "number" ? { failed_step: { index: f!.failed_step, ...(f!.failed_step_text ? { text: f!.failed_step_text } : {}) } } : {}),
   };
   return { run: false, held, message: heldWords(f!.error_text) };
-}
-
-/** Is this skill held for an agent run now (fast_route's pick filter; same rules as mayRun with via fast_route). */
-export function isHeld(read: HoldRead | undefined, skill: string, now: number, current?: { skill_hash?: string; app_version?: string }): boolean {
-  return !mayRun(read, { skill, via: "fast_route", now, ...(current?.skill_hash ? { skill_hash: current.skill_hash } : {}), ...(current?.app_version ? { app_version: current.app_version } : {}) }).run;
 }

@@ -1,6 +1,6 @@
 // run_skill passes the turn's id and model (and the mission task)
 // from the ToolContext with the pane act, so the node's skill_run record says which turn and model ran the skill. A call
-// with none of them (the fast path, which has no turn) sends the name exactly as before.
+// with none of them (a call outside a turn) sends the name exactly as before.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -50,15 +50,15 @@ test("C13: an agent turn's run_skill carries agent_id, turn_id, model and the mi
   rmrf(ws);
 });
 
-test("C13: without a turn, model or mission (the fast path) the name is sent exactly as before", async () => {
+test("C13: without a turn, model or mission the name is sent exactly as before", async () => {
   const home = learnedHome();
   const ws = tempDir();
   const f = host();
   const reg = new Registry();
   for (const t of paneTools(() => f.h)) reg.register(t);
-  await reg.runTool("run_skill", { pane_id: "p-1", name: "show cloud layer", intent: "skill: show cloud layer (picked by fast path, 0.2 s)" }, makeCtx(ws, { home }));
+  await reg.runTool("run_skill", { pane_id: "p-1", name: "show cloud layer", intent: "skill: show cloud layer (picked by name, 0.2 s)" }, makeCtx(ws, { home }));
   assert.deepEqual(f.calls[0]!.request, { kind: "run_skill", name: "show cloud layer" });
-  assert.equal(f.calls[0]!.intent, "skill: show cloud layer (picked by fast path, 0.2 s)");
+  assert.equal(f.calls[0]!.intent, "skill: show cloud layer (picked by name, 0.2 s)");
   assert.equal(runMetaOf({ agentId: "a", sessionId: "s", workspace: "" }), undefined);
   assert.deepEqual(runMetaOf({ agentId: "a", sessionId: "s", workspace: "", turnId: "t" }), { agent_id: "a", turn_id: "t" });
   rmrf(home);

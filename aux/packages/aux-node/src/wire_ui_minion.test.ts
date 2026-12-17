@@ -13,12 +13,9 @@ import { createChatApprovals } from "../../mission/src/assist/index.ts";
 
 import { EXPLORE_DEFAULT_MS } from "../../mission/src/learn/explore.ts";
 import { isExploring } from "../../mission/src/learn/explore_stop.ts";
-import { buildSkillText } from "../../mission/src/learn/skillfile.ts";
-import type { LearnedSkillData, LearnStep } from "../../mission/src/learn/types.ts";
 import { createMinionUi } from "../../mission/src/minionui/index.ts";
 import { createRunApprovals } from "../../mission/src/trust/run_approvals.ts";
 import { createBrowserExt, setNodeBrowserExt } from "./browser_ext.ts";
-import { FAST_SHADOW_FILE, readShadowCounts } from "./fast_route.ts";
 import type { FleetDelivery } from "./fleet.ts";
 import type { MissionsCorePort } from "./missions.ts";
 import { paneOpCarrier } from "./pane_route.ts";
@@ -1133,7 +1130,7 @@ const TAB: ExplorePaneRow = { pane_id: "x-7-abcdef", app: "127.0.0.1", title: "G
 const CANVAS: ExplorePaneRow = { pane_id: "p1", app: "http://box", title: "Mission Control", owner_opened: true, in_canvas: true };
 const CTX: AddonMessageContext = { active_tab: { tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }, attached_tabs: [{ tab_id: 7, title: "God's Eye View", url: "http://127.0.0.1:42003/" }] };
 
-function exploreRig(o: { fail?: boolean; explore?: boolean; fast?: boolean; noTab?: boolean } = {}) {
+function exploreRig(o: { fail?: boolean; explore?: boolean; noTab?: boolean } = {}) {
   const log: string[] = [];
   const starts: Array<{ pane_id: string; agent?: string }> = [];
   let active = false;
@@ -1157,19 +1154,7 @@ function exploreRig(o: { fail?: boolean; explore?: boolean; fast?: boolean; noTa
   const prompts: Array<[string, string]> = [];
   let begins = 0;
   let ends = 0;
-  const watched: Array<{ prompt: string; session_id: string }> = [];
   const chat = createMinionChat({
-    ...(o.fast
-      ? {
-          // O9 review: a stand-in for the node's JEV watch (the real one records one fast_decision per finished turn it wraps)
-          fast: {
-            wrap: (turn: (req: { prompt: string; session_id: string }) => Promise<string>) => async (req: { prompt: string; session_id: string }) => {
-              watched.push(req);
-              return turn(req);
-            },
-          },
-        }
-      : {}),
     turns: async () => ({
       turn: async (a: string, t: string) => {
         log.push("turn");
@@ -1190,7 +1175,7 @@ function exploreRig(o: { fail?: boolean; explore?: boolean; fast?: boolean; noTa
           },
         }),
   });
-  return { chat, log, starts, prompts, watched, counts: () => ({ begins, ends, panesCalls }) };
+  return { chat, log, starts, prompts, counts: () => ({ begins, ends, panesCalls }) };
 }
 
 const ASK = "use exploring skill to explore the god eye view";
@@ -1303,25 +1288,6 @@ test("D78 add-on context sniffer: keeps the add-on's tabs for the chat, the rout
   } finally {
     await s.close();
   }
-});
-
-test("O9 review: every turn of an explore request in the minion chat goes through the JEV watch (once each), the answer is unchanged", async () => {
-  const plain = exploreRig();
-  const expected = await plain.chat.ask(ASK);
-  const r = exploreRig({ fast: true });
-  const out = await r.chat.ask(ASK);
-  assert.equal(out, expected, "watch only: the answer is the same");
-  assert.ok(r.prompts.length >= 1);
-  assert.equal(r.watched.length, r.prompts.length, "one watched turn per agent turn");
-  assert.ok(r.watched[0]!.prompt.includes("[kheira-explore"));
-  // R181 review fix: the exploring's turns run in their own agent session, so the chat's session stays free for questions
-  assert.equal(r.watched[0]!.session_id, "minion-page~explore");
-  assert.equal(r.counts().begins, r.prompts.length, "the owner's turn still counts as the owner's");
-  assert.equal(r.counts().ends, r.prompts.length);
-  // a normal message is still watched once
-  const n = exploreRig({ fast: true });
-  await n.chat.ask("what is my disk space");
-  assert.equal(n.watched.length, 1);
 });
 
 // ---- R123: Agent Chat /stop, /steer and /btw on the minion page (and the add-on side panel) reach the real agent runtime
@@ -1578,111 +1544,6 @@ test("minion chat: 'stop' with nothing exploring is an ordinary turn, as before"
   const said = await chat.ask("stop");
   assert.match(said, /Nothing is running\./);
   assert.deepEqual(log, [`turn ${chat.session()}`]);
-});
-
-// ---- O9 (Kheira v1.0.4): JEV watch mode records the minion page chat and the add-on side panel chat. Real files in temp dirs,
-// the real page server, a fake JEV decider and a fake agent. No network. ----
-
-const APP = { name: "Maps", origin: "https://maps.example.test" };
-const click = (name: string): LearnStep => ({ kind: "click", target: { role: "button", name, point: { x: 1, y: 1 }, vw: 100, vh: 100 } });
-
-function shadowRig(mode: "off" | "shadow") {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "o9-"));
-  const state = path.join(dir, "state");
-  const configDir = path.join(dir, "config");
-  fs.mkdirSync(configDir, { recursive: true });
-  fs.writeFileSync(path.join(configDir, "aux.toml"), "[minion_pages]\nport = 0\n");
-  const skillDir = path.join(state, "skills", "learned-maps-cloud");
-  fs.mkdirSync(skillDir, { recursive: true });
-  const data: LearnedSkillData = { v: 1, app: APP, name: "show cloud layer", start_url: `${APP.origin}/`, steps: [click("Layers"), click("Cloud")] };
-  fs.writeFileSync(path.join(skillDir, "SKILL.md"), buildSkillText(data));
-  const ledger: Array<{ kind: string; payload: Record<string, unknown> }> = [];
-  const port = {
-    async hello() { return { role: "minion" }; },
-    async call(method: string, params?: any) {
-      if (method === "ledger.append") ledger.push(...(params?.events ?? []));
-      return method === "fleet.status" ? { state: "connected", overlord: "ov-1", node_id: "n-1" } : {};
-    },
-    subscribe() { return () => {}; },
-    async ledgerAppend(e: any[]) { ledger.push(...e); return []; },
-    async reply() {},
-  };
-  const turnCalls: Array<{ text: string; session_id?: string }> = [];
-  const turns = async () => ({
-    listAgents: async () => ["worker"],
-    turn: async (_agent: string, text: string, opts?: { session_id?: string; onEvent?: (e: TurnEvent) => void }) => {
-      turnCalls.push({ text, ...(opts?.session_id ? { session_id: opts.session_id } : {}) });
-      // the big model runs the learned skill the owner named: this is what the watch compares with JEV's pick
-      opts?.onEvent?.({ type: "tool_execution_start", data: { tool_call_id: "c1", tool: "run_skill", args: { pane_id: "p1", name: "show cloud layer" } } });
-      opts?.onEvent?.({ type: "tool_execution_end", data: { tool_call_id: "c1", ok: true } });
-      return { stop_reason: "end", text: "The layer is on." };
-    },
-  });
-  const decider = { choose: async () => ({ pick: "", confidence: 0.9, margin: 0.8, model: "jev-1.14", ms: 1, mode: "shadow" as const }), yesno: async () => ({ p: 0.9, model: "jev-1.14", ms: 1, mode: "shadow" as const }) };
-  return { dir, state, configDir, port, turns, ledger, turnCalls, wiring: { port, runner: null, turns, stateDir: state, configDir, onError: (e: unknown) => { throw e; }, fast: { settings: () => ({ mode }), decider } } };
-}
-
-const postPage = (port: number, body: unknown) => fetch(`http://127.0.0.1:${port}/mission/api/assist`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-
-test("O9: a minion page chat turn and an add-on chat turn each record one fast_decision, and the answers are unchanged", async () => {
-  const { wireMinionPages } = await import("./wire_ui_minion.ts");
-  const r = shadowRig("shadow");
-  const w = await wireMinionPages(r.wiring as never);
-  assert.ok(w);
-  try {
-    const page = await postPage(w.handle.port, { text: "run show cloud layer" });
-    assert.match(await page.text(), /The layer is on\./);
-    for (let i = 0; i < 100 && r.ledger.filter((e) => e.kind === "fast_decision").length < 1; i++) await sleep(5);
-    assert.equal(r.ledger.filter((e) => e.kind === "fast_decision").length, 1);
-
-    // the browser add-on's side panel: the same route, with the tabs it has attached
-    const addon = await postPage(w.handle.port, { screen: "browser", text: "run show cloud layer please", context: { active_tab: { tab_id: 4, title: "Maps", url: `${APP.origin}/` }, attached_tabs: [] } });
-    assert.match(await addon.text(), /The layer is on\./);
-    for (let i = 0; i < 100 && r.ledger.filter((e) => e.kind === "fast_decision").length < 2; i++) await sleep(5);
-    const fds = r.ledger.filter((e) => e.kind === "fast_decision");
-    assert.equal(fds.length, 2);
-    for (const fd of fds) {
-      assert.equal(fd.payload["use"], "route");
-      assert.equal(fd.payload["decided"], "learned-maps-cloud");
-      assert.equal(fd.payload["agree"], true);
-    }
-    assert.equal(readShadowCounts(path.join(r.state, FAST_SHADOW_FILE))!.exact.cases, 1 + 1);
-    // the agent got the owner's words as before (no hint, no change to the session)
-    assert.equal(r.turnCalls.length, 2);
-    assert.match(r.turnCalls[0]!.text, /run show cloud layer/);
-    assert.equal(r.turnCalls[0]!.session_id, "minion-page");
-  } finally {
-    await w.close();
-    fs.rmSync(r.dir, { recursive: true, force: true });
-  }
-});
-
-test("O9: with JEV off the minion page chat records nothing and answers as before", async () => {
-  const { wireMinionPages } = await import("./wire_ui_minion.ts");
-  const r = shadowRig("off");
-  const w = await wireMinionPages(r.wiring as never);
-  assert.ok(w);
-  try {
-    const page = await postPage(w.handle.port, { text: "run show cloud layer" });
-    assert.match(await page.text(), /The layer is on\./);
-    await sleep(60);
-    assert.deepEqual(r.ledger.filter((e) => e.kind === "fast_decision"), []);
-    assert.equal(fs.existsSync(path.join(r.state, FAST_SHADOW_FILE)), false);
-  } finally {
-    await w.close();
-    fs.rmSync(r.dir, { recursive: true, force: true });
-  }
-});
-
-test("O9: wireUiMinion and wireMinionPages on one node share one fast route (one watch, one count)", async () => {
-  const { minionFastRoute } = await import("./wire_ui_minion.ts");
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "o9s-"));
-  const mk = () => minionFastRoute({ stateDir: state, append: async () => [], agent: async () => "a", panes: () => null, onError: (e) => { throw e; } });
-  const a = mk();
-  const b = mk();
-  assert.ok(a);
-  assert.equal(a, b);
-  fs.rmSync(state, { recursive: true, force: true });
 });
 
 // ---- R110b review (Kheira v1.0.4 follow-up): the add-on side panel's learning label names the real time limit: 15 minutes. ----

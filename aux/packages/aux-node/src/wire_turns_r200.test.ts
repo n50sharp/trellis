@@ -12,7 +12,7 @@ import type { AgentProfile, CatalogModel } from "../../agent-runtime/src/types.t
 import * as assistMod from "../../mission/src/assist/assist.ts";
 import { startAuxApiServer } from "./api.ts";
 import { createAgentTurnRouter } from "./agent_chat_route.ts";
-import { connectAuxRpc, createAuxTurns, observeSessionEvents, overlordRunTurn, type AuxRpc } from "./wire_turns.ts";
+import { connectAuxRpc, createAuxTurns, observeChatEvents, overlordRunTurn, type AuxRpc } from "./wire_turns.ts";
 
 interface TimingShape {
   pre_ms?: number;
@@ -185,7 +185,7 @@ test("N23: overlordRunTurn sends req.recall_text, hands the turn's events to req
   const events: string[] = [];
   const timings: Array<Record<string, unknown>> = [];
   const watched: string[] = [];
-  const stop = observeSessionEvents("s-n23", (ev) => watched.push(ev.type ?? ""));
+  const stop = observeChatEvents("s-n23", (ev) => watched.push(ev.type ?? ""));
   try {
     await run({
       mission_id: "assist:s-n23",
@@ -703,7 +703,7 @@ test("R200 F5a: overlordRunTurn feeds the agent's events to the chat's partial r
     log: () => undefined,
     runTurn: async (prompt: string, opts: { session_id: string }) => {
       runtimeSid = opts.session_id;
-      stopWatching = observeSessionEvents(opts.session_id, (ev) => seen.push(ev.type ?? ""));
+      stopWatching = observeChatEvents(opts.session_id, (ev) => seen.push(ev.type ?? ""));
       return (await run({ mission_id: `assist:${opts.session_id}`, prompt, attempt: 1, ...opts } as never)).text;
     },
   });

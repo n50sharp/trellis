@@ -1,9 +1,7 @@
 // Overlord wiring of the spec 015 UI flow (tasks.md 'HTTP shapes'): welcome, flow, assist, team and terminal
 // services. Reached from missions.ts startMissions next to wireTailOverlord; missions.ts chains http() into its own.
 // Each service is built on its own: one that throws at start is reported through onError and the others stay mounted.
-import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import { randomUUID } from "node:crypto";
-import fs from "node:fs";
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -20,10 +18,7 @@ import { createStepFeed, chatKey } from "../../mission/src/assist/steps.ts";
 import { exploreSkillText, nodeExploreSession, nodeSourceHost } from "./wire_learn.ts";
 import { asksSource, createNodeSourceChat } from "./wire_source_chat.ts";
 import { applyNamePrefix } from "../../agent-runtime/src/default_rules.ts";
-import { ChatWork, fileWorkStore, type QuickPort, type QuickSettings, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
-import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE, readFastToday } from "../../agent-runtime/src/fast.ts";
-import { handleFast, type FastSettingsView } from "../../mission/src/fast/api.ts";
-import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
+import { ChatWork, fileWorkStore, type WorkJob, type WorkStore } from "../../mission/src/chat/work.ts";
 import { createCanvasState, dedupePanesById, handleCanvasState, type CanvasPaneRow, type CanvasState } from "../../mission/src/canvasstate/index.ts";
 import { onPaneCanvas, onPaneUse } from "./pane_canvas.ts";
 import { NO_MISSION_ID as NO_MISSION_CANVAS_ID } from "../../mission/src/openapp/service.ts";
@@ -41,7 +36,7 @@ import type { AskSkills } from "../../mission/src/plan/abilities.ts";
 import type { FleetCorePort, FleetDelivery } from "./fleet.ts";
 import type { OwnerTurns } from "../../pane/src/index.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
-import { createAgentTurnRemote, createAgentTurnRouter, type AgentTurnReq } from "./agent_chat_route.ts";
+import { createAgentTurnRemote, createAgentTurnRouter } from "./agent_chat_route.ts";
 import type { AssistTurnOptions, ChatMachine } from "../../mission/src/assist/assist.ts";
 import { matchExplore, splitCanvasHint } from "../../mission/src/assist/explore_chat.ts";
 import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
@@ -50,9 +45,7 @@ import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } 
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
 import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
 import { createRestartHttpHandler } from "./restart.ts";
-import { createCandidateSource, createFastRoute, createRouteFast, FAST_SHADOW_FILE, readShadowCounts } from "./fast_route.ts";
-import { observeChatEvents, observeSessionEvents } from "./wire_turns.ts";
-import { sharedSkillsDir } from "./skills_home.ts";
+import { observeChatEvents } from "./wire_turns.ts";
 import { resolveAuxStateDir } from "./memory.ts";
 
 // The node's side of the chat agent's take_work tool (tools/src/fleet_work.ts; docs/v1.3.0/k62-overlord-vs-minion.md 5.2).
@@ -289,8 +282,6 @@ export interface UiOverlordDeps {
   machineName?: string;
   /** Override isolation config file path (tests). */
   isolationFile?: string;
-  /** The fast path of watch jobs (tests). Default: <stateDir>/fast.json for the settings and the JEV decider through the core egress. */
-  fast?: { settings: () => QuickSettings; yesno?: QuickPort["yesno"]; audit?: (payload: Record<string, unknown>) => void | Promise<void>; decider?: Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> };
 }
 
 export interface UiOverlordHandle extends Disposer {
@@ -377,9 +368,6 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   if (deps.router && typeof deps.router === "object") (deps.router as { contextMeter?: ContextMeterPort }).contextMeter = deps.contextMeter ?? nodeContextMeter();
   const handlers: Handler[] = [];
   const disposers: Array<() => void> = [];
-  // fast.json is read through one reader; the settings route (mount "fast") drops it after a write so the change is seen at once.
-  let fastReader: { get(): { mode: QuickSettings["mode"]; readings: QuickSettings["readings"]; daily_cap_usd: number } } | undefined;
-  let fastModel: (() => string | undefined) | undefined;
   const mount = (name: string, build: () => Handler): void => {
     try { handlers.push(build()); } catch (err) { onError(Object.assign(new Error(`ui ${name}: ${(err as Error).message}`), { cause: err })); }
   };
@@ -571,67 +559,12 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
   };
   mount("assist", () => {
     const runTurn = deps.runTurn;
-    // One fast.json reader and one JEV decider for the whole overlord: the watch jobs (monitor) and the skill-route shadow
-    // share the same daily cap numbers. fast.json mode is off by default; nothing below does anything while it is off.
-    const fastSettings = (): QuickSettings => {
-      if (deps.fast) return deps.fast.settings();
-      if (!deps.stateDir) return { mode: "off", readings: "off" };
-      fastReader ??= createFastSettingsReader({ file: path.join(deps.stateDir, FAST_SETTINGS_FILE) });
-      const g = fastReader.get();
-      return { mode: g.mode, readings: g.readings };
-    };
-    // the daily cap the owner set through the settings route lives in fast.json; read it from the same reader (0.5 when there is none)
-    const fastCap = (): number => {
-      if (!deps.stateDir) return 0.5;
-      fastReader ??= createFastSettingsReader({ file: path.join(deps.stateDir, FAST_SETTINGS_FILE) });
-      return fastReader.get().daily_cap_usd;
-    };
-    let jevDecider: ReturnType<typeof createFastDecider> | undefined;
-    const jev = (): Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> | undefined => {
-      if (deps.fast?.decider) return deps.fast.decider;
-      if (!deps.coreEndpoint) return undefined;
-      return (jevDecider ??= createFastDecider({
-        fetch: makeCoreFetch(deps.coreEndpoint, "jev", "model"),
-        settings: () => ({ mode: fastSettings().mode, readings: fastSettings().readings, provider: "typesafe", daily_cap_usd: fastCap() }),
-        append: (kind, payload) => deps.append([{ kind, payload }]),
-        ...(deps.stateDir ? { todayFile: path.join(deps.stateDir, FAST_TODAY_FILE) } : {}),
-      }));
-    };
-    // The skill router in WATCH-ONLY mode for this machine's own Agent Chat turns. It never acts: it records what it
-    // would have picked and whether the big model's own run_skill agreed.
-    const fastRoute = deps.stateDir
-      ? ((): ReturnType<typeof createFastRoute> => {
-          const r = createRouteFast({
-            decider: { choose: (q) => jev()?.choose(q as never) ?? Promise.resolve({ fallback: "no_egress" }), yesno: (q) => jev()?.yesno(q as never) ?? Promise.resolve({ fallback: "no_egress" }) },
-            candidates: createCandidateSource({
-              skillsDir: sharedSkillsDir(resolveAuxStateDir(deps.stateDir)),
-              openApps: () => (localPanes()?.list?.() ?? []).map((row) => (typeof row["app"] === "string" ? row["app"] : "")).filter(Boolean),
-            }),
-          });
-          fastModel = r.model;
-          return createFastRoute({
-            settings: fastSettings,
-            router: r.router,
-            observe: observeSessionEvents,
-            append: (kind, payload) => (deps.fast?.audit ? deps.fast.audit(payload) : deps.append([{ kind, payload }])),
-            model: r.model,
-            ...(deps.stateDir ? { stateDir: resolveAuxStateDir(deps.stateDir) } : {}),
-            // Mode "on" runs a confident skill pick through the run_skill tool of this machine's own agent
-            act: {
-              agent: () => "overlord",
-              panes: () => localPanes()?.list?.() ?? [],
-              host: () => localPanes() as never,
-              machine: () => os.hostname(),
-            },
-          });
-        })()
-      : null;
     const routedTurn = createAgentTurnRouter({
       isSelf,
-      local: ((turn: (req: AgentTurnReq) => Promise<string>) => (fastRoute ? fastRoute.wrap(turn) : turn))(async (req) => {
+      local: async (req) => {
         if (!runTurn) throw new Error("the main machine has no agent ready");
         return (await runTurn({ mission_id: `assist:${req.session_id}`, prompt: withPlainRule(req.prompt, req.session_id), attempt: 1, profile: "overlord", ...(req.recall_text ? { recall_text: req.recall_text } : {}) })).text;
-      }),
+      },
       remote: (node, req) => agentTurn.remote(node, req),
     });
     // "use source code <folder>" is matched in code (assist/source_chat.ts), like "explore this app". On this machine it is
@@ -741,59 +674,6 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
     disposers.push(() => { if (selfTimer) clearInterval(selfTimer); selfTimer = null; selfTasks.clear(); });
     disposers.push(port.subscribe(["task.result", "task.blocked"], (d) => { void taskEnded(d.envelope.kind, (d.envelope.payload ?? {}) as Record<string, unknown>).catch(onError); }));
     disposers.push(() => { for (const w of waiting.values()) { clearTimeout(w.timer); w.resolve({ text: "The overlord is shutting down.", outcome: "timeout" }); } waiting.clear(); });
-    // Watch jobs check with a learned read op and a rule in code; fast.json (mode off by default) turns it on.
-    const quick = ((): QuickPort => {
-      const f = deps.fast;
-      const settings = fastSettings;
-      let unknownKind = false;
-      const audit = async (payload: Record<string, unknown>): Promise<void> => {
-        if (f?.audit) return void (await f.audit(payload));
-        if (unknownKind) return;
-        try { await deps.append([{ kind: "fast_decision", payload }]); } catch (err) {
-          if (/kind/i.test(String((err as Error)?.message ?? ""))) unknownKind = true; // an older core does not know the kind: the numbers are a convenience
-        }
-      };
-      const yesno: QuickPort["yesno"] = async (q) => {
-        if (f?.yesno) return f.yesno(q);
-        const decider = jev();
-        if (!decider) return { fallback: "no_egress" };
-        const r = await decider.yesno({ use: "monitor", state: q.state, question: q.question, ids: q.ids });
-        return "fallback" in r ? { fallback: r.fallback } : { p: r.p };
-      };
-      // A read runs through the machine's own op runner (the same tool, principal, trust mode and approvals as the agent's app_op).
-      // No fleet route carries an app op to a minion (pane_op_result rides snapshot / act only), so plans are for the main machine.
-      type OpPanes = { appOp?: (req: Record<string, unknown>) => Promise<unknown> };
-      const ops = (): OpPanes["appOp"] | undefined => { const c = localPanes() as unknown as OpPanes | null | undefined; return c?.appOp ? c.appOp.bind(c) : undefined; };
-      const AGENT = "overlord";
-      return {
-        settings,
-        canRead: async (job) => !!ops() && (await isSelf(job.node)),
-        knownOp: async (_job, read) => {
-          const appOp = ops();
-          if (!appOp) return false;
-          const list = await appOp({ action: "list", agentId: AGENT, app: read.app });
-          return Array.isArray(list) && list.some((o) => (o as { name?: unknown })?.name === read.op);
-        },
-        read: async (_job, read) => {
-          const appOp = ops();
-          if (!appOp) return { ok: false, reason: "no_runner" };
-          const ac = new AbortController();
-          const timer = setTimeout(() => ac.abort(), 120_000);
-          timer.unref?.();
-          try {
-            const a = (await appOp({ action: "call", agentId: AGENT, app: read.app, op: read.op, args: read.args, signal: ac.signal })) as { ok?: boolean; code?: string; tagged?: { data?: unknown } } | null;
-            if (!a?.ok) return { ok: false, reason: String(a?.code ?? "op_failed") };
-            let data = a.tagged?.data;
-            if (typeof data === "string") { try { data = JSON.parse(data); } catch { /* a plain word stays a word */ } }
-            return { ok: true, data };
-          } catch (err) {
-            return { ok: false, reason: String((err as { code?: unknown })?.code ?? "op_failed") };
-          } finally { clearTimeout(timer); }
-        },
-        yesno,
-        audit,
-      };
-    })();
     if (svc.takeWork) {
       const w = deps.work ?? {};
       const store = w.store ?? (deps.stateDir ? fileWorkStore(deps.stateDir) : memWorkStore());
@@ -812,7 +692,6 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
         },
         cancelTask: async (job: WorkJob) => { await svc.cancelWorkTask?.(job.task_id, job.node); },
         onError,
-        quick,
       });
       const cw = chatWork;
       void cw.load().catch(onError);
@@ -1270,35 +1149,6 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       },
     }));
     return (req, res) => handleCanvasState({ state, owner }, req, res);
-  });
-
-  // This machine's fast path settings (mode off / shadow / on, readings, daily cap). A minion keeps its own fast.json.
-  mount("fast", () => {
-    if (!deps.stateDir) return async () => false;
-    const file = path.join(deps.stateDir, FAST_SETTINGS_FILE);
-    const read = (): FastSettingsView => {
-      let j: Record<string, unknown> = {};
-      try { j = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>; } catch { /* defaults */ }
-      return {
-        mode: j["mode"] === "shadow" || j["mode"] === "on" ? j["mode"] : "off",
-        readings: j["readings"] === "reduced" ? "reduced" : "off",
-        daily_cap_usd: typeof j["daily_cap_usd"] === "number" && Number.isFinite(j["daily_cap_usd"]) && j["daily_cap_usd"] > 0 ? j["daily_cap_usd"] : 0.5,
-      };
-    };
-    return (req, res) => handleFast({
-      owner,
-      read,
-      write: (next) => {
-        let j: Record<string, unknown> = {};
-        try { j = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>; } catch { /* a new file */ }
-        atomicWriteJsonSync(file, { ...j, ...next });
-        fastReader = undefined;
-      },
-      agreement: () => readShadowCounts(path.join(resolveAuxStateDir(deps.stateDir), FAST_SHADOW_FILE)),
-      ...(fastModel ? { model: () => fastModel?.() } : { model: () => undefined }),
-      today: () => readFastToday(path.join(deps.stateDir!, FAST_TODAY_FILE)),
-      audit: (kind, payload) => deps.append([{ kind, payload }]),
-    }, req, res);
   });
 
   mount("restart", () => createRestartHttpHandler({ coreCall: (m, params) => port.call(m, params), role: "overlord" }));

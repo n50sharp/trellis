@@ -38,7 +38,7 @@ import { createCanvasRoutes, SocketCoreBridge, type CoreBridge } from "../../can
 import { validateAppUrl } from "../../mission/src/openapp/url.ts";
 import { InputForwarder, type InputBatch, type HumanPaneAction } from "../../pane/src/live/index.ts";
 import type { LeaseRequest } from "../../pane/src/index.ts";
-import type { AuxTurns, TurnEvent } from "./wire_turns.ts";
+import type { AuxTurns } from "./wire_turns.ts";
 import { nodeContextMeter, type ContextMeterPort } from "../../mission/src/web/context_meter.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
 import { cleanReply } from "../../agent-runtime/src/reply_clean.ts";
@@ -56,11 +56,7 @@ import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_c
 import { createIsolationController } from "../../mission/src/welcome/index.ts";
 import { PROVIDER_PRESETS } from "../../mission/src/welcome/providers.ts";
 import { createRestartHttpHandler } from "./restart.ts";
-import { createFastDecider, createFastSettingsReader, FAST_SETTINGS_FILE, FAST_TODAY_FILE } from "../../agent-runtime/src/fast.ts";
-import { makeCoreFetch } from "../../agent-runtime/src/fetch.ts";
-import { createCandidateSource, createFastRoute, createRouteFast, type FastRoute } from "./fast_route.ts";
-import { agentControlOf, observeSessionEvents } from "./wire_turns.ts";
-import { sharedSkillsDir } from "./skills_home.ts";
+import { agentControlOf } from "./wire_turns.ts";
 import { resolveAuxStateDir } from "./memory.ts";
 import path from "node:path";
 
@@ -98,7 +94,7 @@ export interface UiMinionDeps {
   chatCancel?: (req: { agent: string; session_id: string }) => Promise<unknown>;
   /** The short, fresh note of this machine's mission work (mission/src/chat/task_context.ts), built again for every chat turn; it goes in front of the owner's words. */
   taskContext?: () => Promise<string>;
-  /** Where fast.json, fast-shadow.json and the skills folder are (default: this node's aux state dir; a missing fast.json means off). */
+  /** Where this node's state files and the skills folder are (default: this node's aux state dir). */
   stateDir?: string;
   /** This machine's learned skills of an app, for the planner (tests; default: this node's learning service). */
   skillCard?: (app: string) => Promise<SkillsCard["skills"]>;
@@ -106,10 +102,6 @@ export interface UiMinionDeps {
   configDir?: string;
   auxToml?: AuxToml;
   machineName?: string;
-  /** The core socket the JEV call goes out through (default TRELLIS_CORE_SOCKET). */
-  coreEndpoint?: string;
-  /** tests. settings replaces fast.json; decider replaces the JEV client. */
-  fast?: { settings: () => { mode: "off" | "shadow" | "on" }; decider?: Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> };
 }
 
 /** The node's attached browser tabs are panes for the overlord's list/screenshot even when the node has no CDP controller;
@@ -125,111 +117,6 @@ function withExtTabs(base: PaneOpPanes | null | undefined): PaneOpPanes | null |
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
     },
   });
-}
-
-// ---- one JEV watch per node, for every owner chat turn this machine runs -------------------------
-
-/** The watchers of the chat turns the minion page runs straight on the node's turn runner (they carry no wire_turns.ts onEvent of their own). */
-const chatObservers = new Map<string, Set<(ev: TurnEvent) => void>>();
-
-/** The onEvent of a page chat turn: it feeds whoever watches that session (the fast route's observe). Undefined when nobody watches. */
-function chatOnEvent(session_id: string): ((ev: TurnEvent) => void) | undefined {
-  const set = chatObservers.get(session_id);
-  if (!set || set.size === 0) return undefined;
-  return (ev) => {
-    for (const cb of [...set]) {
-      try {
-        cb(ev);
-      } catch {
-        /* an observer never breaks the turn */
-      }
-    }
-  };
-}
-
-export interface MinionFastRouteOpts {
-  stateDir?: string;
-  coreEndpoint?: string;
-  /** Audit (the core's `fast_decision` kind). */
-  append: (kind: string, payload: Record<string, unknown>) => unknown | Promise<unknown>;
-  agent: () => Promise<string | undefined>;
-  /** The panes open on this machine (a controller with list(), or nothing). */
-  panes: () => unknown;
-  /** Tests. settings replaces fast.json; decider replaces the JEV client. A route made with it is never shared. */
-  fast?: UiMinionDeps["fast"];
-  onError: (err: unknown) => void;
-}
-
-/** One route per aux state dir: the fleet agent_turn (wireUiMinion) and the page chats (wireMinionPages) of one node share it. */
-const sharedRoutes = new Map<string, FastRoute>();
-
-/**
- * The skill router in WATCH-ONLY mode around this machine's own turns (its learned skills live here). It never
- * acts: it records what it would have picked and whether the big model's own run_skill agreed. fast.json mode off (the default) = nothing.
- */
-export function minionFastRoute(o: MinionFastRouteOpts): FastRoute | null {
-  let key = "";
-  try {
-    key = resolveAuxStateDir(o.stateDir);
-    if (!o.fast) {
-      const have = sharedRoutes.get(key);
-      if (have) return have;
-    }
-    const state = key;
-    const endpoint = o.coreEndpoint ?? process.env.TRELLIS_CORE_SOCKET?.trim() ?? "";
-    const reader = o.fast ? undefined : createFastSettingsReader({ file: path.join(state, FAST_SETTINGS_FILE) });
-    const settings = (): { mode: "off" | "shadow" | "on" } => (o.fast ? o.fast.settings() : reader!.get());
-    // the daily cap in this machine's fast.json (0.5 when there is none), read through the same reader as the mode
-    const cap = (): number => (reader ? reader.get().daily_cap_usd : 0.5);
-    let decider: ReturnType<typeof createFastDecider> | undefined;
-    const jev = (): Pick<ReturnType<typeof createFastDecider>, "choose" | "yesno"> | undefined =>
-      o.fast?.decider ?? (endpoint ? (decider ??= createFastDecider({
-        fetch: makeCoreFetch(endpoint, "jev", "model"),
-        settings: () => ({ mode: settings().mode, readings: "off", provider: "typesafe", daily_cap_usd: cap() }),
-        append: (kind, payload) => o.append(kind, payload as Record<string, unknown>) as never,
-        todayFile: path.join(state, FAST_TODAY_FILE),
-      })) : undefined);
-    const panesRows = (): Array<Record<string, unknown>> => (o.panes() as { list?: () => Array<Record<string, unknown>> } | null | undefined)?.list?.() ?? [];
-    const r = createRouteFast({
-      decider: { choose: (q) => jev()?.choose(q as never) ?? Promise.resolve({ fallback: "no_egress" }), yesno: (q) => jev()?.yesno(q as never) ?? Promise.resolve({ fallback: "no_egress" }) },
-      candidates: createCandidateSource({
-        skillsDir: sharedSkillsDir(state),
-        openApps: () => panesRows().map((row) => (typeof row["app"] === "string" ? row["app"] : "")).filter(Boolean),
-      }),
-    });
-    const route = createFastRoute({
-      settings,
-      router: r.router,
-      // the fleet's turns (observeSessionEvents) and the page chat's own turns (chatObservers) are both watched
-      observe: (session_id, cb) => {
-        const off = observeSessionEvents(session_id, cb);
-        let set = chatObservers.get(session_id);
-        if (!set) chatObservers.set(session_id, (set = new Set()));
-        set.add(cb);
-        return () => {
-          off();
-          const cur = chatObservers.get(session_id);
-          cur?.delete(cb);
-          if (cur && cur.size === 0) chatObservers.delete(session_id);
-        };
-      },
-      append: (kind, payload) => o.append(kind, payload),
-      model: r.model,
-      stateDir: state,
-      // Mode "on" runs a confident skill pick through the run_skill tool of this machine's own agent
-      act: {
-        agent: () => o.agent().then((a) => a ?? undefined),
-        panes: panesRows,
-        host: () => o.panes() as never,
-        machine: () => os.hostname(),
-      },
-    });
-    if (!o.fast) sharedRoutes.set(key, route);
-    return route;
-  } catch (err) {
-    o.onError(err);
-    return null;
-  }
 }
 
 export function wireUiMinion(deps: UiMinionDeps): Disposer {
@@ -260,18 +147,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
     onError: deps.onError,
     ...(deps.approvals ? { notices: (fn) => deps.approvals!.subscribe(fn) } : {}),
   });
-  // The skill router in WATCH-ONLY mode around this machine's own turn runner (its learned skills live here). It never
-  // acts: it records what it would have picked and whether the big model's own run_skill agreed. fast.json mode off (the default) = nothing.
   minionSourceAudit = (kind, payload) => deps.port.ledgerAppend([{ kind, payload, sensitivity: "internal" } as never]);
-  const fastRoute = minionFastRoute({
-    stateDir: deps.stateDir,
-    coreEndpoint: deps.coreEndpoint,
-    append: (kind, payload) => deps.port.ledgerAppend([{ kind, payload, sensitivity: "internal" } as never]),
-    agent: deps.agent,
-    panes: () => (typeof deps.panes === "function" ? deps.panes() : deps.panes),
-    fast: deps.fast,
-    onError: deps.onError,
-  });
   const ownTurn = async (req: { agent: string | undefined; prompt: string; session_id: string }): Promise<string> => {
     if (!deps.chatTurn) throw new Error("this machine has no agent runner");
     const agent = req.agent ?? (await deps.agent());
@@ -282,7 +158,6 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
   };
   // "explore this app" sent here is run by Kheira in code on this machine: the safe exploring session starts first (after one
   // approval card here, K2: it was not typed on this machine), and only then the agent's turns run, until the time is up, saved to Learned skills
-  const normalTurn = fastRoute ? fastRoute.wrap(ownTurn) : ownTurn;
   const exploringTurn = async (req: { agent: string | undefined; prompt: string; session_id: string }): Promise<string> => {
     // "use source code <folder>" is Kheira's, in code, after ONE approval card; the agent's turn never starts for it
     if (!req.session_id.startsWith("work:") && minionSourceChat().asks(req.prompt)) {
@@ -296,7 +171,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
       const stopped = stopExploringTurn(splitCanvasHint(req.prompt).text, req.session_id);
       if (stopped !== null) return stopped;
     }
-    if (req.session_id.startsWith("work:") || !matchExplore(splitCanvasHint(req.prompt).text)) return normalTurn(req);
+    if (req.session_id.startsWith("work:") || !matchExplore(splitCanvasHint(req.prompt).text)) return ownTurn(req);
     const session = nodeExploreSession();
     if (!session) return "This machine cannot explore an app right now (its learning service is not running), so I did not start.";
     const chatAgent = req.agent ?? (await deps.agent().catch(() => undefined));
@@ -306,7 +181,7 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
       ...(deps.chatCancel ? { cancel: async (session_id: string) => { const agent = chatAgent ?? (await deps.agent().catch(() => undefined)); if (agent) await deps.chatCancel!({ agent, session_id }); } } : {}),
       skillText: () => exploreSkillText(deps.stateDir ? resolveAuxStateDir(deps.stateDir) : undefined),
     })({ text: req.prompt, session_id: req.session_id, ...(chatAgent ? { agent: chatAgent } : {}) });
-    return done ?? normalTurn(req);
+    return done ?? ownTurn(req);
   };
   const agentTurn = createAgentTurnMinion({
     runTurn: exploringTurn,
@@ -679,8 +554,6 @@ export function createMinionChat(deps: {
   ownerNames?: () => readonly string[];
   /** The short, fresh note of this machine's mission work; goes in front of the owner's words for the agent (the chat history keeps what the owner typed). */
   taskContext?: () => Promise<string>;
-  /** The node's JEV watch (minionFastRoute). Every finished owner turn of this chat is recorded once; the answer is the turn's own. */
-  fast?: Pick<FastRoute, "wrap"> | null;
   /** Opens "open <address> in the canvas" in Kheira's own browser and shows it in Main canvas, with no model turn; rejects with the plain reason. */
   openInCanvas?: (body: CanvasOpen) => Promise<void>;
   /** Connected browser add-on version status so minion chat names an out-of-date add-on plainly. */
@@ -778,8 +651,6 @@ export function createMinionChat(deps: {
       await t.cancel?.(agent, session_id);
     },
     steps: (session_id) => stepFeed.observer(chatKey(session_id)),
-    // The node's JEV (watch mode records one fast_decision per finished turn and never changes the answer); explore requests' turns go through it too
-    ...(deps.fast ? { watch: chatOnEvent, wrap: (run) => deps.fast!.wrap(run) } : {}),
     ...(deps.ownerTurns ? { ownerTurns: deps.ownerTurns } : {}),
     releaseHolds,
     ...(deps.agentName ? { agentName: deps.agentName } : {}),
@@ -1005,8 +876,6 @@ export interface MinionPagesWiring {
   stateDir?: string;
   configDir?: string;
   auxToml?: AuxToml;
-  /** tests. settings replaces fast.json; decider replaces the JEV client (same as wireUiMinion's `fast`). */
-  fast?: UiMinionDeps["fast"];
   /** Agent control from Agent Chat (agent_control.ts); without it the chat is a plain turn. */
   control?: { ownerTurns: Pick<OwnerTurns, "begin">; approvals: ChatApprovals };
   /** The browser extension of this node: Connect my browser, pairing and the session on the loopback page server. */
@@ -1282,16 +1151,6 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
     tools: (t) => toolFeed.list({ ...(t.mission_id ? { mission: t.mission_id } : {}), lite: true }).slice(-5).map((r) => `${r.tool} ${r.args_summary}`.trim() + ` (${r.state})`),
   });
   const addonContext = createAddonContextSniffer();
-  // The same JEV watch the fleet's agent_turn has (one per node); the page chat and the add-on's side panel turns go through it
-  const fastRoute = minionFastRoute({
-    stateDir: w.stateDir,
-    coreEndpoint: w.coreEndpoint,
-    append: (kind, payload) => w.port.call("ledger.append", { events: [{ kind, payload, sensitivity: "internal" }] }),
-    agent,
-    panes: () => w.panes,
-    fast: w.fast,
-    onError: w.onError,
-  });
   // A mission's chat on this page is a view of its session in this machine's ledger
   const missionLedger: MissionLedger = {
     read: (p) => Promise.resolve(w.port.call("ledger.read", p)) as never,
@@ -1306,7 +1165,6 @@ export async function wireMinionPages(w: MinionPagesWiring): Promise<{ handle: M
       turns: w.turns,
       agent,
       taskContext,
-      fast: fastRoute,
       agentName: () => readAgentName(w.stateDir),
       browserStatus: w.browserExt?.status ? () => w.browserExt!.status!() : getRegisteredBrowserStatus,
       openInCanvas: (body) => openInPageCanvas(handle.port, body), // the page server below; no message arrives before it listens

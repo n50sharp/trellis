@@ -73,7 +73,7 @@ export interface RunMetaWire {
 
 /**
  * The run's meta from the ToolContext: the turn, the turn's model (when the runtime gives it) and the mission task. Undefined
- * without any of them (the fast path runs this tool outside a turn): the name then goes out exactly as before.
+ * without any of them (a call outside a turn): the name then goes out exactly as before.
  */
 export function runMetaOf(ctx: ToolContext): RunMetaWire | undefined {
   const model = (ctx as { model?: unknown }).model;

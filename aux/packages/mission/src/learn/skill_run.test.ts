@@ -1,5 +1,5 @@
 // See docs/78-v110-design.md 5.1 'Hooks', 5.7, 6.9. Every place a learned skill runs writes exactly
-// one `skill_run` record through skill_run.ts recordRun: owner run, agent run_skill, fast path, test run, check-up run, the
+// one `skill_run` record through skill_run.ts recordRun: owner run, agent run_skill, test run, check-up run, the
 // mission proof and the share arrival test. Input values never appear in a record; app_version only when an MCP server said it.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -109,7 +109,7 @@ test("C13: an agent run_skill writes one skill_run (via agent) with turn_id and 
   assert.ok(!JSON.stringify(r).includes(secret), "the input value is never stored");
 });
 
-test("C13: the fast path writes via fast_route; a test run via test; a check-up run via checkup (one record each)", async () => {
+test("C13: a run tagged fast_route (old records carry it) still writes via fast_route; a test run via test; a check-up run via checkup (one record each)", async () => {
   {
     const { svc, runs } = await setup();
     await svc.replay(NAME, "p1", "agent", undefined, undefined, undefined, { run: { via: "fast_route", agent_id: "coder" } });
@@ -243,7 +243,7 @@ test("C13: app_version comes from an MCP app's server version and is absent othe
   assert.equal(skillRunOf({ test: { status: "working" } }, { via: "test", skill: ID, ...appOf(info, {}, () => "2.3.1") }).app_version, undefined);
 });
 
-test("C13: an agent's run_skill call carries turn_id and model through the pane act name; a call without them is the fast path", () => {
+test("C13: an agent's run_skill call carries turn_id and model through the pane act name; a call without them is still an agent's", () => {
   const meta = { agent_id: "coder", turn_id: "turn-9", model: "glm-5" };
   const withInputs = decodeSkillCall(`Go to [place]\u001f${JSON.stringify({ place: "Tokyo" })}\u001e${JSON.stringify(meta)}`);
   assert.equal(withInputs.name, "Go to [place]");
@@ -253,7 +253,7 @@ test("C13: an agent's run_skill call carries turn_id and model through the pane 
   assert.equal(plain.name, "show cloud layer");
   assert.equal(plain.inputs, undefined);
   assert.equal(plain.run.via, "agent");
-  assert.deepEqual(decodeSkillCall("show cloud layer"), { name: "show cloud layer", run: { via: "fast_route" } });
+  assert.deepEqual(decodeSkillCall("show cloud layer"), { name: "show cloud layer", run: { via: "agent" } });
   // a bad meta part never breaks the call
   assert.equal(decodeSkillCall("show cloud layer\u001e{oops").name, "show cloud layer");
 });

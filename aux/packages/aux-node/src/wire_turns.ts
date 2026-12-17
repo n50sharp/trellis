@@ -39,22 +39,6 @@ export interface TurnEvent {
   data?: Record<string, unknown>;
 }
 
-// A watcher of the tool events of whatever turn runs in a session, without changing the turn. The fast router's
-// shadow (fast_route.ts) registers for the session of an Agent Chat turn and reads the big model's own run_skill calls.
-const sessionObservers = new Map<string, Set<(ev: TurnEvent) => void>>();
-
-/** Sees every event of every turn run in `session_id` (through overlordRunTurn / minionAgentsPort) until the returned function is called. */
-export function observeSessionEvents(session_id: string, cb: (ev: TurnEvent) => void): () => void {
-  let set = sessionObservers.get(session_id);
-  if (!set) sessionObservers.set(session_id, (set = new Set()));
-  set.add(cb);
-  return () => {
-    const cur = sessionObservers.get(session_id);
-    cur?.delete(cb);
-    if (cur && cur.size === 0) sessionObservers.delete(session_id);
-  };
-}
-
 // Watchers of a whole chat: its runtime session (`sid`) and every roll of it (`sid~r2`), so Agent Chat's step lines go on after a roll.
 const chatWatchers = new Map<string, Set<(ev: TurnEvent) => void>>();
 
@@ -72,10 +56,8 @@ export function observeChatEvents(chat: string, cb: (ev: TurnEvent) => void): ()
 
 function watchersOf(session_id: string | undefined): Array<(ev: TurnEvent) => void> {
   if (!session_id) return [];
-  const out = [...(sessionObservers.get(session_id) ?? [])];
   const chat = session_id.replace(/~r\d+$/, "");
-  out.push(...(chatWatchers.get(chat) ?? []));
-  return out;
+  return [...(chatWatchers.get(chat) ?? [])];
 }
 
 /** The onEvent that feeds the session's observers, or none when nobody watches (the turn's options are then exactly as before). */
