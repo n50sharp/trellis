@@ -1,7 +1,7 @@
 // Tests for /mission/ HTTP routes (spec 009 design decisions 5, 7; scenarios 1, 8; tasks.md).
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -491,4 +491,103 @@ test("GET /mission/static/operate.html answers 302 to the join page while the fl
   const res = await fetch(`${baseUrl}/mission/static/operate.html`, { redirect: "manual" });
   assert.equal(res.status, 302);
   assert.equal(res.headers.get("location"), "/mission/static/join.html");
+});
+
+// POST /mission/api/missions: plan_style and mode reach the service's createMission.
+async function postCreate(body: unknown, login: string | null = "cheng") {
+  const inputs: CreateMissionInput[] = [];
+  const svc = new (class extends FakeMissionService {
+    override createMission(input: CreateMissionInput, actor?: string) {
+      inputs.push(input);
+      return super.createMission(input, actor);
+    }
+  })();
+  const { baseUrl } = await startTestServer(svc);
+  const res = await fetch(`${baseUrl}/mission/api/missions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(login ? { "Trellis-Login": login } : {}) },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json()) as { error?: { code?: string; message?: string } };
+  return { status: res.status, error: json.error, inputs, input: inputs[0] as (CreateMissionInput & { mode?: string; fields?: Record<string, unknown> }) | undefined };
+}
+
+for (const [name, body, want] of [
+  ["fields.plan_style cards", { text: "t", fields: { plan_style: "cards" } }, "cards"],
+  ["top-level plan_style cards", { text: "t", plan_style: "cards" }, "cards"],
+  ["top-level plan_style next to a fields object", { text: "t", fields: { objective: "x" }, plan_style: "cards" }, "cards"],
+  ["fields.plan_style steps", { text: "t", fields: { plan_style: "steps" } }, "steps"],
+] as const) {
+  test(`create: ${name} reaches createMission`, async () => {
+    const r = await postCreate(body);
+    assert.equal(r.status, 201);
+    assert.equal(r.input?.fields?.plan_style, want);
+  });
+}
+
+for (const [name, body, message] of [
+  ["fields.plan_style banana", { text: "t", fields: { plan_style: "banana" } }, "plan_style must be steps or cards"],
+  ["top-level plan_style 3", { text: "t", plan_style: 3 }, "plan_style must be steps or cards"],
+  ["mode root", { text: "t", mode: "root" }, "mode must be advisor, operator or supervisor"],
+] as const) {
+  test(`create: ${name} is refused with 400 and createMission is not called`, async () => {
+    const r = await postCreate(body);
+    assert.equal(r.status, 400);
+    assert.equal(r.error?.code, "E_BAD_REQUEST");
+    assert.equal(r.error?.message, message);
+    assert.equal(r.inputs.length, 0);
+  });
+}
+
+test("create: mode operator with an owner login reaches createMission", async () => {
+  const r = await postCreate({ text: "t", mode: "operator" });
+  assert.equal(r.status, 201);
+  assert.equal(r.input?.mode, "operator");
+});
+
+test("create: mode without an owner login is refused with 401 and createMission is not called", async () => {
+  const r = await postCreate({ text: "t", mode: "supervisor" }, null);
+  assert.equal(r.status, 401);
+  assert.equal(r.error?.code, "E_UNAUTHENTICATED");
+  assert.equal(r.error?.message, "no owner login");
+  assert.equal(r.inputs.length, 0);
+});
+
+test("create: no mode in the body means no mode key in the input", async () => {
+  const r = await postCreate({ text: "t" });
+  assert.equal(r.status, 201);
+  assert.ok(r.input && !("mode" in r.input));
+});
+
+test("gate f16: every key of the store's FIELD_KEYS reaches createMission", async () => {
+  const src = readFileSync(new URL("../store/api.ts", import.meta.url), "utf8");
+  const literal = /const FIELD_KEYS = (\[[^\]]*\]) as const/.exec(src);
+  assert.ok(literal, "FIELD_KEYS literal not found in store/api.ts");
+  const keys = JSON.parse(literal[1]!) as string[];
+  const table: Record<string, unknown> = {
+    objective: "watch the pier",
+    success_criteria: ["quiet"],
+    scope: "pier",
+    area_asset: "harbour",
+    apps: ["https://a.example.test"],
+    time_window: { from: "09:00", to: "17:00", tz: "UTC" },
+    constraints: ["read only"],
+    interests: ["ships"],
+    sub_objectives: ["one"],
+    roles: [{ name: "owner", does: "decides" }],
+    machines: ["node-1"],
+    plan_style: "cards",
+  };
+  assert.deepEqual(Object.keys(table).sort(), [...keys].sort());
+  const dropped: string[] = [];
+  for (const [key, value] of Object.entries(table)) {
+    const r = await postCreate({ text: "t", fields: { [key]: value } });
+    assert.equal(r.status, 201, key);
+    try {
+      assert.deepEqual(r.input?.fields?.[key], value);
+    } catch {
+      dropped.push(key);
+    }
+  }
+  assert.deepEqual(dropped, [], `dropped before createMission: ${dropped.join(", ")}`);
 });

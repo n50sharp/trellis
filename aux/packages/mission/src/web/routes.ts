@@ -1,5 +1,6 @@
 // /mission/ HTTP routes on the overlord aux canvas socket (spec 009 design decisions 5, 7; scenarios 1, 8;
 // schema/v1/aux-api.json mission.create, mission.plan_edit, mission.start; docs/spec/05-design.md 3.5, 11).
+// Create and edit keep plan_style, create keeps mode: docs/v1.3.2/v132-design.md f16.
 
 import fs from "node:fs";
 import type http from "node:http";
@@ -41,6 +42,7 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 import { handleMode, type ModeApiDeps } from "../trust/api.ts";
+import { MODES } from "../trust/modes.ts";
 import type { handleRecommendation } from "../trust/recommend.ts";
 import { handleAudit, type AuditDeps } from "../trust/audit.ts";
 import { checkClaudeCliStatus, handleWelcome, type WelcomeApiDeps } from "../welcome/api.ts";
@@ -234,6 +236,19 @@ function parseTimeWindow(v: unknown): TimeWindow | undefined {
   return win.from || win.to || win.tz ? win : undefined;
 }
 
+function parsePlanStyle(v: unknown): MissionFields["plan_style"] {
+  if (v === undefined || v === null) return undefined;
+  if (v !== "steps" && v !== "cards") throw new MissionWebError("E_BAD_REQUEST", "plan_style must be steps or cards");
+  return v;
+}
+
+function parseMode(v: unknown): CreateMissionInput["mode"] {
+  if (v === undefined || v === null) return undefined;
+  const mode = MODES.find((m) => m === v);
+  if (!mode) throw new MissionWebError("E_BAD_REQUEST", "mode must be advisor, operator or supervisor");
+  return mode;
+}
+
 function parseCreateInput(body: Record<string, unknown>): CreateMissionInput {
   const text = asOptionalString(body.text);
   if (!text) {
@@ -277,9 +292,13 @@ function parseCreateInput(body: Record<string, unknown>): CreateMissionInput {
   // The machines the owner picked (pin) reach the store; they were dropped here, so every mission was unpinned
   const machines = asStringList(src.machines, "machines");
   if (machines && machines.length > 0) fields.machines = machines;
+  const planStyle = parsePlanStyle(src.plan_style ?? body.plan_style);
+  if (planStyle) fields.plan_style = planStyle;
 
   const out: CreateMissionInput = Object.keys(fields).length > 0 ? { text, fields } : { text };
   if (name) out.name = name;
+  const mode = parseMode(body.mode);
+  if (mode) out.mode = mode;
   return out;
 }
 
@@ -320,6 +339,8 @@ function parseUpdateInput(body: Record<string, unknown>): UpdateMissionInput {
   }
   const roles = parseRoles(src.roles);
   if (roles) fields.roles = roles;
+  const planStyle = parsePlanStyle(src.plan_style ?? body.plan_style);
+  if (planStyle) fields.plan_style = planStyle;
   if (Object.keys(fields).length > 0) out.fields = fields;
   if (Object.keys(out).length === 0) throw new MissionWebError("E_BAD_REQUEST", "nothing to change");
   return out;
@@ -512,6 +533,8 @@ export function createMissionHandler(options: MountMissionRoutesOptions = {}): {
           const svc = resolveService();
           const body = await readJsonBody(req);
           const input = parseCreateInput(body);
+          // Choosing a mode needs the owner's login, as on POST /mission/api/<id>/mode (trust/api.ts).
+          if (input.mode && !login) throw new MissionWebError("E_UNAUTHENTICATED", "no owner login");
           const result = await svc.createMission(input, actor);
           sendJson(res, 201, normalizeCreateResult(result));
           return true;

@@ -127,3 +127,28 @@ test("PATCH rejects an empty body, a wrong type, a too-long name, and PUT", asyn
     w.done();
   }
 });
+
+test("PATCH saves plan_style (in fields and top level) and refuses an unknown one without appending", async () => {
+  const w = await world();
+  try {
+    const { mission } = await w.api.create({ text: "t" });
+    const id = mission.mission_id;
+    const style = () => (w.api.get({ mission_id: id }).mission as { plan_style?: string }).plan_style;
+    assert.equal((await patch(w.base, id, { fields: { plan_style: "cards" } })).status, 200);
+    assert.equal(style(), "cards");
+
+    assert.equal((await patch(w.base, id, { plan_style: "steps" })).status, 200);
+    const ev = w.events.at(-1)!;
+    assert.equal(ev.kind, "mission_updated");
+    assert.equal((ev.payload as { plan_style?: string }).plan_style, "steps");
+    assert.notEqual(style(), "cards");
+
+    const n = w.events.length;
+    const bad = await patch(w.base, id, { fields: { plan_style: "banana" } });
+    assert.equal(bad.status, 400);
+    assert.equal(((await bad.json()) as { error?: { message?: string } }).error?.message, "plan_style must be steps or cards");
+    assert.equal(w.events.length, n);
+  } finally {
+    w.done();
+  }
+});

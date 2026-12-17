@@ -2102,3 +2102,37 @@ test("N17 pin: the overlord's web service answers a draft mission (list, plan, r
     await h.close();
   }
 });
+
+test("create through the real router: plan_style and mode reach the store and the ledger", async () => {
+  const core = new FakeMissionsCore("overlord");
+  const h = (await startMissions({ core: null, missionsCore: core, pollMs: 60_000, onError: () => {} })) as MissionsHandle;
+  const { mountMissionRoutes } = await import("../../mission/src/web/index.ts");
+  const server = http.createServer();
+  try {
+    mountMissionRoutes(server, { service: h.web! });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const post = async (body: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mission/api/missions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "Trellis-Login": "cheng" },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, 201);
+      return ((await res.json()) as { mission: { mission_id: string } }).mission.mission_id;
+    };
+    const modeSets = (id: string) => core.ledger.filter((e) => e.kind === "mission_mode_set" && (e.payload as { mission_id?: string }).mission_id === id);
+
+    const plain = await post({ text: "no mode" });
+    assert.deepEqual(modeSets(plain), [], "a mission created without mode records no mission_mode_set");
+
+    const id = await post({ text: "two cards", fields: { plan_style: "cards" }, mode: "operator" });
+    const got = (await h.web!.getPlan(id))!;
+    assert.equal((got.mission as { plan_style?: string }).plan_style, "cards");
+    const first = modeSets(id)[0]?.payload as { scope?: string; to?: string; by?: string } | undefined;
+    assert.deepEqual([first?.scope, first?.to, first?.by], ["mission", "operator", "human:cheng"]);
+  } finally {
+    server.closeAllConnections();
+    if (server.listening) await new Promise<void>((r) => server.close(() => r()));
+    await h.close();
+  }
+});

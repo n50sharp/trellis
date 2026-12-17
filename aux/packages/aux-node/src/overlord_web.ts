@@ -101,6 +101,11 @@ export type OverlordWeb = ReturnType<typeof createOverlordWeb>;
 export function createOverlordWeb(b: OverlordBase, d: { plan: OverlordPlan; judge: OverlordJudge; chat: OverlordChat; projection: KanbanProjection; local: LocalMissionRunner | null }) {
   const { ctx, port, onError, missions, tasks, taskStore, consumer } = b;
   const { plan, judge, chat } = d;
+  // Without this hook the store drops CreateParams.mode (v132-design.md f16). Only a create that names a mode records a
+  // mission_mode_set; the others keep reading the configured default. `modes` is bound by missions.ts before any request.
+  missions.modeInit = async (id, p) => {
+    if (p.mode) await plan.planDeps.modes!.init(id, p);
+  };
   /** An attached tab of the owner's own browser (the add-on names its panes x-<n>-...): a mission's stop or archive never closes one. */
   const isAttachedTabPane = (pane_id: string): boolean => /^x-\d+-/.test(pane_id);
   const web: MissionWebService & {
@@ -118,7 +123,7 @@ export function createOverlordWeb(b: OverlordBase, d: { plan: OverlordPlan; judg
     listMissions: (opts) => missions.list(opts?.includeArchived ? { includeArchived: true } : {}).missions.map((m) => record(judge.withBlock(m))),
     createMission: (input, actor) =>
       guarded(async () => {
-        const created = await missions.create({ text: input.text, name: input.name, fields: storeInput(input).fields, by: actor });
+        const created = await missions.create({ text: input.text, name: input.name, fields: storeInput(input).fields, mode: input.mode, by: actor });
         // Spec 009: create -> the overlord agent plans (mission_planned) -> owner reviews -> start. Fire and forget.
         plan.planAndPost(created.mission.mission_id).catch(onError);
         return recorded(created);

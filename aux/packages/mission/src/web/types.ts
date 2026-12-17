@@ -5,6 +5,7 @@
 import type { MissionState } from "../index.ts";
 import type { MissionBlock } from "../plan/resume.ts";
 import type { LeftoversService } from "../cleanup/types.ts";
+import type { CreateParams } from "../store/api.ts";
 
 export type { MissionBlock } from "../plan/resume.ts";
 
@@ -39,6 +40,8 @@ export interface MissionFields {
   systems?: string[];
   /** The machines the owner picked for the mission (name, short name or node id). */
   machines?: string[];
+  /** How the planner plans it: "steps" (the default) or "cards". */
+  plan_style?: "steps" | "cards";
 }
 
 export interface MissionRole {
@@ -103,6 +106,8 @@ export interface CreateMissionInput {
   text: string;
   name?: string;
   fields?: MissionFields;
+  /** The trust mode the mission starts in; absent means the configured default. */
+  mode?: CreateParams["mode"];
 }
 
 /** Edits to a draft or planned mission's setup; only what is present changes (a list sent empty is cleared). */
