@@ -19,7 +19,7 @@ import { isClarifyResult, MISSION_TOOLSET, PageViews, type CleanupToolCore, type
 import { busCall } from "./bus-tools.ts";
 import { CHANGES_TOOLSET } from "./change-tool.ts";
 import { sessionCheckpointer, type BeforeWriteHook } from "./checkpoint-wiring.ts";
-import { loadRules, withBuiltInRules } from "./default_rules.ts";
+import { loadRules, withBuiltInRules, withToolCallFormatReminder } from "./default_rules.ts";
 import { rulesForSession } from "./reply_style.ts";
 import type { DenialBreaker } from "./denial.ts";
 import { ESCALATION_TOOLSET } from "./escalate.ts";
@@ -34,7 +34,7 @@ import { injectSteers } from "./steer.ts";
 import { afterTool, beforeTool, finishCheck, stopTurn, type TurnStop } from "./turn_stop.ts";
 import { buildProvenance, FLEET_TRIGGER, fenceToolContent, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
 import { resolveCatalogModel, toPiModel, type CatalogModel, type TurnUsageSummary } from "./types.ts";
-import { addTurnUsage, computeCallUsage } from "./usage.ts";
+import { addTurnUsage, computeCallUsage, estimateMessagesChars } from "./usage.ts";
 
 /**
  * v1.1.0 C9: the node bus methods a tool may call through ToolCore.busRequest (memory_manage -> memory.manage,
@@ -307,7 +307,12 @@ async function createSession(rt: AgentRuntime, sessionId: string, mission?: Miss
       toolCtxState.pageViews.keepOnly(trimPageViewsOf(rt, entry));
       const built = rt.compiler.build(entry.ctxState, entry.activeTurn?.currentTurnInput ?? { turn_id: entry.lastTurnId ?? "" });
       if (built.length > 0 && built[0]!.role === "system") {
-        built[0] = { ...built[0]!, ...(entry.toolDeclarations.length > 0 ? { toolsAdded: entry.toolDeclarations } : {}), timestamp: 0 } as Message;
+        const sys = built[0]!;
+        // v131d: above the measured history size the request re-adds the tool-call format reminder (docs/101), so the
+        // model gets back to real toolCalls without the owner starting a fresh /new chat.
+        const content =
+          typeof sys.content === "string" ? withToolCallFormatReminder(sys.content, estimateMessagesChars(built), rt.historyDegradeChars) : sys.content;
+        built[0] = { ...sys, content, ...(entry.toolDeclarations.length > 0 ? { toolsAdded: entry.toolDeclarations } : {}), timestamp: 0 } as Message;
       }
       return built;
     },

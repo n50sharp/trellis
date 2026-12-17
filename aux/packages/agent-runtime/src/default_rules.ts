@@ -50,6 +50,26 @@ export const DEFAULT_RULES_TEXT = `${OWN_RULES_TEXT}${SKILL_RULE}\n`;
 // code after the owner's rules.md whatever its text (edited, emptied, or delivered in the profile), so it cannot be edited out.
 export const NEVER_FABRICATE_RULE = `Never fabricate (built in, always on): never say a step, action, search or mission is done, found, tracked, confirmed or working unless a tool result or the fresh page in this turn shows it. Never invent machines, aircraft, numbers, data or progress. If you did not do it or could not check it, say plainly "not done" or "not verified" and what you checked. About a mission, answer only from that mission's own record and live lines; never from other missions or machines it does not use.`;
 
+// v131d (docs/101-v131d-dsml-tool-call-as-text.md): a long session history degrades the model into writing tool calls
+// as DSML text instead of real toolCalls (first failure at 885,477 chars / 323 messages; 0/271 replies below it).
+// From that measured size up, every request's system prompt carries this reminder again, so the model does not need a
+// manual /new chat to emit real tool calls.
+export const HISTORY_DEGRADE_CHARS = 885_477;
+
+export const TOOL_CALL_FORMAT_MARK = "Tool-call format reminder";
+
+export const TOOL_CALL_FORMAT_REMINDER = `${TOOL_CALL_FORMAT_MARK} (added automatically because this session's history is long): write every tool call as a real tool call of the tool interface, never as text. Never put tool-call markup such as DSML, <tool_calls>, <invoke> or fullwidth-pipe blocks in a reply: text that looks like a call does nothing. If a tool is needed, emit the structured call; if it cannot be emitted, say in plain words what is blocked.`;
+
+/**
+ * The system prompt for the next request: the session's own prompt, with the tool-call format reminder added once the
+ * history is at or above HISTORY_DEGRADE_CHARS (or the caller's own threshold). Never adds a second copy.
+ */
+export function withToolCallFormatReminder(systemPrompt: string, historyChars: number, threshold: number = HISTORY_DEGRADE_CHARS): string {
+  if (!(historyChars >= threshold)) return systemPrompt;
+  if (systemPrompt.includes(TOOL_CALL_FORMAT_MARK)) return systemPrompt;
+  return `${systemPrompt}\n\n${TOOL_CALL_FORMAT_REMINDER}`;
+}
+
 const NEVER_FABRICATE_MARK = "Never fabricate";
 const SKILL_RULE_MARK = "Use learned skills";
 
