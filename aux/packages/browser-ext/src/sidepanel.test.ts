@@ -1460,3 +1460,680 @@ test("v13s static: docs/voice.md documents Talk in the add-on side panel", { ski
 test("v13s static: THIRD_PARTY_NOTICES.md credits Jon Komet", () => {
   assert.ok(readFileSync(resolve(repoRoot, "THIRD_PARTY_NOTICES.md"), "utf8").includes("Jon Komet"));
 });
+
+test("v1.3.1: #verbose-btn shares button look/tokens with #chat-send/.sp-btn and has >= 4.5:1 contrast in on and off states", () => {
+  const html = readFileSync(resolve(staticDir, "sidepanel.html"), "utf8");
+  const formMatch = html.match(/<form\b[^>]*id="chat-form"[^>]*>([\s\S]*?)<\/form>/);
+  assert.ok(formMatch, "#chat-form exists in sidepanel.html");
+  const actionsMatch = formMatch[1]!.match(/<div\b[^>]*class="[^"]*\bassist-form-actions\b[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(actionsMatch, ".assist-form-actions exists inside #chat-form");
+  const verboseTag = actionsMatch[1]!.match(/<button\b[^>]*id="verbose-btn"[^>]*>/);
+  assert.ok(verboseTag, "#verbose-btn is inside .assist-form-actions inside #chat-form");
+  const classMatch = verboseTag[0].match(/\bclass="([^"]*)"/);
+  assert.ok(classMatch, "#verbose-btn has class attribute");
+  const classes = classMatch[1]!.split(/\s+/).filter(Boolean);
+  assert.ok(classes.includes("sp-btn"), "#verbose-btn has sp-btn class");
+  assert.ok(classes.includes("sp-btn-sm"), "#verbose-btn has sp-btn-sm class");
+
+  type CssDecl = { prop: string; val: string; rawVal: string; important: boolean };
+  type CssRule = { selector: string; decls: CssDecl[]; order: number };
+  type RgbaColor = { r: number; g: number; b: number; a: number };
+
+  const stripCssComments = (css: string): string => {
+    let out = "";
+    let quote = "";
+    for (let i = 0; i < css.length; i++) {
+      const ch = css[i]!;
+      if (quote) {
+        out += ch;
+        if (ch === "\\" && i + 1 < css.length) out += css[++i]!;
+        else if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        out += ch;
+        continue;
+      }
+      if (ch === "/" && css[i + 1] === "*") {
+        i += 2;
+        while (i < css.length && !(css[i] === "*" && css[i + 1] === "/")) i++;
+        i++;
+        continue;
+      }
+      out += ch;
+    }
+    return out;
+  };
+
+  const findClosing = (s: string, start: number, openCh: string, closeCh: string): number => {
+    let depth = 1;
+    let quote = "";
+    for (let i = start; i < s.length; i++) {
+      const ch = s[i]!;
+      if (quote) {
+        if (ch === "\\" && i + 1 < s.length) i++;
+        else if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === openCh) depth++;
+      else if (ch === closeCh) {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return s.length;
+  };
+
+  const splitTopLevel = (s: string, sep: string): string[] => {
+    const out: string[] = [];
+    let start = 0;
+    let pDepth = 0;
+    let bDepth = 0;
+    let quote = "";
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i]!;
+      if (quote) {
+        if (ch === "\\" && i + 1 < s.length) i++;
+        else if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === "(") pDepth++;
+      else if (ch === ")" && pDepth > 0) pDepth--;
+      else if (ch === "[") bDepth++;
+      else if (ch === "]" && bDepth > 0) bDepth--;
+      else if (ch === sep && pDepth === 0 && bDepth === 0) {
+        out.push(s.slice(start, i));
+        start = i + 1;
+      }
+    }
+    out.push(s.slice(start));
+    return out;
+  };
+
+  const parseStylesheets = (sheets: string[]): { rootVars: Record<string, string>; rules: CssRule[] } => {
+    const rootVars: Record<string, string> = {};
+    const rules: CssRule[] = [];
+    let order = 0;
+    for (const raw of sheets) {
+      const css = stripCssComments(raw);
+      let i = 0;
+      while (i < css.length) {
+        while (i < css.length && /\s/.test(css[i]!)) i++;
+        if (i >= css.length) break;
+        if (css[i] === "@") {
+          let quote = "";
+          while (i < css.length) {
+            const ch = css[i]!;
+            if (quote) {
+              if (ch === "\\" && i + 1 < css.length) i++;
+              else if (ch === quote) quote = "";
+              i++;
+              continue;
+            }
+            if (ch === '"' || ch === "'") {
+              quote = ch;
+              i++;
+              continue;
+            }
+            if (ch === ";") {
+              i++;
+              break;
+            }
+            if (ch === "{") {
+              i = findClosing(css, i + 1, "{", "}") + 1;
+              break;
+            }
+            i++;
+          }
+          continue;
+        }
+        const brace = css.indexOf("{", i);
+        if (brace < 0) break;
+        const selectorText = css.slice(i, brace).trim();
+        const close = findClosing(css, brace + 1, "{", "}");
+        const body = css.slice(brace + 1, close);
+        i = close + 1;
+        const decls: CssDecl[] = [];
+        for (const item of splitTopLevel(body, ";")) {
+          const colon = item.indexOf(":");
+          if (colon < 0) continue;
+          const prop = item.slice(0, colon).trim().toLowerCase();
+          let val = item.slice(colon + 1).trim();
+          let important = false;
+          if (/!\s*important\s*$/i.test(val)) {
+            important = true;
+            val = val.replace(/!\s*important\s*$/i, "").trim();
+          }
+          if (prop) decls.push({ prop, val, rawVal: val, important });
+        }
+        const selectors = splitTopLevel(selectorText, ",").map((s) => s.trim()).filter(Boolean);
+        for (const sel of selectors) {
+          if (sel === ":root") {
+            for (const d of decls) {
+              if (d.prop.startsWith("--")) rootVars[d.prop] = d.val;
+            }
+          } else {
+            rules.push({ selector: sel, decls, order: order++ });
+          }
+        }
+      }
+    }
+    return { rootVars, rules };
+  };
+
+  const resolveVars = (val: string, vars: Record<string, string>, depth = 0): string => {
+    if (depth > 16 || !val.includes("var(")) return val;
+    let out = "";
+    let i = 0;
+    while (i < val.length) {
+      const idx = val.indexOf("var(", i);
+      if (idx < 0) {
+        out += val.slice(i);
+        break;
+      }
+      out += val.slice(i, idx);
+      const end = findClosing(val, idx + 4, "(", ")");
+      const inner = val.slice(idx + 4, end);
+      const parts = splitTopLevel(inner, ",");
+      const name = parts[0]!.trim();
+      const fallback = parts.length > 1 ? parts.slice(1).join(",").trim() : "";
+      const replacement = vars[name] !== undefined && vars[name] !== "" ? vars[name]! : fallback;
+      out += resolveVars(replacement, vars, depth + 1);
+      i = end + 1;
+    }
+    return out;
+  };
+
+  const hasAttr = (el: FakeElement, name: string): boolean => {
+    if (name === "disabled") return Boolean(el.disabled) || el.getAttribute("disabled") !== null;
+    if (name === "hidden") return Boolean(el.hidden) || el.getAttribute("hidden") !== null;
+    return el.getAttribute(name) !== null;
+  };
+
+  const matchCompound = (el: FakeElement, part: string): [number, number, number] | null => {
+    let rest = part.trim();
+    if (!rest) return null;
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    if (rest.startsWith("*")) {
+      rest = rest.slice(1);
+    } else {
+      const tm = /^[a-zA-Z][a-zA-Z0-9_-]*/.exec(rest);
+      if (tm) {
+        if (el.tagName.toLowerCase() !== tm[0]!.toLowerCase()) return null;
+        c += 1;
+        rest = rest.slice(tm[0]!.length);
+      }
+    }
+    while (rest.length > 0) {
+      if (rest.startsWith("#")) {
+        const m = /^#([a-zA-Z0-9_-]+)/.exec(rest);
+        if (!m || el.id !== m[1]) return null;
+        a += 1;
+        rest = rest.slice(m[0]!.length);
+      } else if (rest.startsWith(".")) {
+        const m = /^\.([a-zA-Z0-9_-]+)/.exec(rest);
+        if (!m || !el.classList.contains(m[1]!)) return null;
+        b += 1;
+        rest = rest.slice(m[0]!.length);
+      } else if (rest.startsWith("[")) {
+        const close = findClosing(rest, 1, "[", "]");
+        const inner = rest.slice(1, close).trim();
+        rest = rest.slice(close + 1);
+        const eq = inner.indexOf("=");
+        if (eq < 0) {
+          if (!hasAttr(el, inner)) return null;
+        } else {
+          const attr = inner.slice(0, eq).trim();
+          let expected = inner.slice(eq + 1).trim();
+          if ((expected.startsWith('"') && expected.endsWith('"')) || (expected.startsWith("'") && expected.endsWith("'"))) {
+            expected = expected.slice(1, -1);
+          }
+          if (el.getAttribute(attr) !== expected) return null;
+        }
+        b += 1;
+      } else if (rest.startsWith("::")) {
+        return null;
+      } else if (rest.startsWith(":")) {
+        const m = /^:([a-zA-Z0-9_-]+)/.exec(rest);
+        if (!m) return null;
+        const pseudo = m[1]!.toLowerCase();
+        rest = rest.slice(m[0]!.length);
+        if (rest.startsWith("(")) {
+          const close = findClosing(rest, 1, "(", ")");
+          const arg = rest.slice(1, close).trim();
+          rest = rest.slice(close + 1);
+          if (pseudo === "not") {
+            const subMatches = splitTopLevel(arg, ",").map((s) => matchCompound(el, s)).filter(Boolean);
+            if (subMatches.length > 0) return null;
+            const first = splitTopLevel(arg, ",")[0]?.trim() ?? "";
+            if (first.startsWith("#")) a += 1;
+            else if (first.startsWith(".") || first.startsWith("[") || first.startsWith(":")) b += 1;
+            else c += 1;
+          } else if (pseudo === "is" || pseudo === "where") {
+            const subMatches = splitTopLevel(arg, ",")
+              .map((s) => matchCompound(el, s))
+              .filter((x): x is [number, number, number] => x !== null);
+            if (subMatches.length === 0) return null;
+            if (pseudo === "is") {
+              subMatches.sort((x, y) => y[0] - x[0] || y[1] - x[1] || y[2] - x[2]);
+              a += subMatches[0]![0];
+              b += subMatches[0]![1];
+              c += subMatches[0]![2];
+            }
+          } else {
+            return null;
+          }
+        } else if (pseudo === "disabled") {
+          if (!hasAttr(el, "disabled")) return null;
+          b += 1;
+        } else if (pseudo === "root") {
+          if (el.tagName.toLowerCase() !== "html") return null;
+          b += 1;
+        } else {
+          return null;
+        }
+      } else {
+        return null;
+      }
+    }
+    return [a, b, c];
+  };
+
+  const tokenizeComplex = (selector: string): string[] => {
+    const tokens: string[] = [];
+    let buf = "";
+    let pDepth = 0;
+    let bDepth = 0;
+    let quote = "";
+    const flushBuf = () => {
+      if (buf.trim()) tokens.push(buf.trim());
+      buf = "";
+    };
+    for (let i = 0; i < selector.length; i++) {
+      const ch = selector[i]!;
+      if (quote) {
+        buf += ch;
+        if (ch === "\\" && i + 1 < selector.length) buf += selector[++i]!;
+        else if (ch === quote) quote = "";
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        buf += ch;
+        continue;
+      }
+      if (ch === "(") pDepth++;
+      else if (ch === ")" && pDepth > 0) pDepth--;
+      else if (ch === "[") bDepth++;
+      else if (ch === "]" && bDepth > 0) bDepth--;
+      if (pDepth === 0 && bDepth === 0) {
+        if (ch === ">" || ch === "+" || ch === "~") {
+          flushBuf();
+          if (tokens[tokens.length - 1] === " ") tokens.pop();
+          tokens.push(ch);
+          continue;
+        }
+        if (/\s/.test(ch)) {
+          flushBuf();
+          const last = tokens[tokens.length - 1];
+          if (last && last !== ">" && last !== "+" && last !== "~" && last !== " ") {
+            tokens.push(" ");
+          }
+          continue;
+        }
+      }
+      buf += ch;
+    }
+    flushBuf();
+    if (tokens[tokens.length - 1] === " ") tokens.pop();
+    return tokens;
+  };
+
+  const matchComplex = (el: FakeElement, selector: string): [number, number, number] | null => {
+    const tokens = tokenizeComplex(selector);
+    if (tokens.length === 0) return null;
+    const headSpec = matchCompound(el, tokens[tokens.length - 1]!);
+    if (!headSpec) return null;
+    let [a, b, c] = headSpec;
+    let cur: FakeElement | null = el;
+    let idx = tokens.length - 2;
+    while (idx >= 0) {
+      let comb = tokens[idx]!;
+      if (comb === " " && idx > 0 && (tokens[idx - 1] === ">" || tokens[idx - 1] === "+" || tokens[idx - 1] === "~")) {
+        comb = tokens[--idx]!;
+      }
+      idx--;
+      if (idx < 0) return null;
+      const targetPart = tokens[idx]!;
+      idx--;
+      if (comb === ">") {
+        cur = cur.parentNode;
+        if (!cur) return null;
+        const sp = matchCompound(cur, targetPart);
+        if (!sp) return null;
+        a += sp[0];
+        b += sp[1];
+        c += sp[2];
+      } else if (comb === " ") {
+        let p = cur.parentNode;
+        let matched: [number, number, number] | null = null;
+        while (p) {
+          const sp = matchCompound(p, targetPart);
+          if (sp) {
+            matched = sp;
+            cur = p;
+            break;
+          }
+          p = p.parentNode;
+        }
+        if (!matched) return null;
+        a += matched[0];
+        b += matched[1];
+        c += matched[2];
+      } else if (comb === "+" || comb === "~") {
+        const siblings = cur.parentNode?.children ?? [];
+        const pos = siblings.indexOf(cur);
+        if (pos <= 0) return null;
+        if (comb === "+") {
+          const prev = siblings[pos - 1]!;
+          const sp = matchCompound(prev, targetPart);
+          if (!sp) return null;
+          cur = prev;
+          a += sp[0];
+          b += sp[1];
+          c += sp[2];
+        } else {
+          let matched: [number, number, number] | null = null;
+          for (let s = pos - 1; s >= 0; s--) {
+            const sp = matchCompound(siblings[s]!, targetPart);
+            if (sp) {
+              matched = sp;
+              cur = siblings[s]!;
+              break;
+            }
+          }
+          if (!matched) return null;
+          a += matched[0];
+          b += matched[1];
+          c += matched[2];
+        }
+      } else {
+        return null;
+      }
+    }
+    return [a, b, c];
+  };
+
+  const extractBorderColor = (val: string): string => {
+    if (val === "0" || val === "none") return "transparent";
+    const parts = splitTopLevel(val, " ").map((s) => s.trim()).filter(Boolean);
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i]!;
+      if (/^(#|rgb|rgba|hsl|hsla|transparent|currentcolor)/i.test(p)) return p;
+    }
+    return val;
+  };
+
+  const computeStyle = (el: FakeElement, rules: CssRule[], vars: Record<string, string>) => {
+    const matched: Array<{ spec: [number, number, number]; order: number; decls: CssDecl[] }> = [];
+    for (const rule of rules) {
+      const spec = matchComplex(el, rule.selector);
+      if (spec) matched.push({ spec, order: rule.order, decls: rule.decls });
+    }
+    matched.sort((x, y) => x.spec[0] - y.spec[0] || x.spec[1] - y.spec[1] || x.spec[2] - y.spec[2] || x.order - y.order);
+    const style: Record<string, string> = {};
+    const rawStyle: Record<string, string> = {};
+    const imp: Record<string, boolean> = {};
+    const apply = (k: string, v: string, rv: string, isImp: boolean) => {
+      if (imp[k] && !isImp) return;
+      style[k] = v;
+      rawStyle[k] = rv;
+      if (isImp) imp[k] = true;
+    };
+    for (const m of matched) {
+      for (const d of m.decls) {
+        const val = resolveVars(d.val, vars).replace(/\s+/g, " ").trim();
+        const rawVal = d.rawVal.replace(/\s+/g, " ").trim();
+        if (d.prop === "background") {
+          apply("background", val, rawVal, d.important);
+          if (val === "none" || val === "transparent") {
+            apply("background-image", "none", "none", d.important);
+            apply("background-color", "transparent", "transparent", d.important);
+          } else if (/gradient\(/i.test(val)) {
+            apply("background-image", val, rawVal, d.important);
+            apply("background-color", "transparent", "transparent", d.important);
+          } else {
+            apply("background-image", "none", "none", d.important);
+            apply("background-color", val, rawVal, d.important);
+          }
+        } else if (d.prop === "background-image") {
+          apply("background-image", val, rawVal, d.important);
+        } else if (d.prop === "background-color") {
+          apply("background-color", val, rawVal, d.important);
+        } else if (d.prop === "border") {
+          apply("border", val, rawVal, d.important);
+          apply("border-color", extractBorderColor(val), extractBorderColor(rawVal), d.important);
+        } else if (d.prop === "border-color") {
+          apply("border-color", val, rawVal, d.important);
+        } else {
+          apply(d.prop, val, rawVal, d.important);
+        }
+      }
+    }
+    return { style, rawStyle };
+  };
+
+  const parseColor = (raw: string): RgbaColor => {
+    const s = raw.trim().toLowerCase();
+    if (!s || s === "transparent" || s === "none") return { r: 0, g: 0, b: 0, a: 0 };
+    if (s.startsWith("#")) {
+      const hex = s.slice(1);
+      if (hex.length === 3) {
+        return {
+          r: parseInt(hex[0]! + hex[0]!, 16),
+          g: parseInt(hex[1]! + hex[1]!, 16),
+          b: parseInt(hex[2]! + hex[2]!, 16),
+          a: 1,
+        };
+      }
+      if (hex.length === 6 || hex.length === 8) {
+        return {
+          r: parseInt(hex.slice(0, 2), 16),
+          g: parseInt(hex.slice(2, 4), 16),
+          b: parseInt(hex.slice(4, 6), 16),
+          a: hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1,
+        };
+      }
+    }
+    const rgbm = /^rgba?\((.+)\)$/.exec(s);
+    if (rgbm) {
+      const nums = rgbm[1]!.replace(/\//g, ",").split(/[\s,]+/).filter(Boolean).map(Number);
+      return { r: nums[0]!, g: nums[1]!, b: nums[2]!, a: nums.length >= 4 && !Number.isNaN(nums[3]) ? nums[3]! : 1 };
+    }
+    throw new Error(`Unsupported CSS color: ${raw}`);
+  };
+
+  const compositeOver = (fg: RgbaColor, bg: RgbaColor): RgbaColor => {
+    const a = fg.a + bg.a * (1 - fg.a);
+    if (a === 0) return { r: 0, g: 0, b: 0, a: 0 };
+    return {
+      r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a,
+      g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a,
+      b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a,
+      a,
+    };
+  };
+
+  const extractGradientStops = (gradVal: string): RgbaColor[] => {
+    const idx = gradVal.toLowerCase().indexOf("linear-gradient(");
+    const close = findClosing(gradVal, idx + "linear-gradient(".length, "(", ")");
+    const args = splitTopLevel(gradVal.slice(idx + "linear-gradient(".length, close), ",").map((s) => s.trim());
+    const stops: RgbaColor[] = [];
+    for (let i = 0; i < args.length; i++) {
+      if (i === 0 && /^(to\s+|-?\d+(\.\d+)?(deg|rad|grad|turn))$/i.test(args[i]!)) continue;
+      const colorPart = args[i]!.replace(/\s+\d+(\.\d+)?%\s*$/, "").trim();
+      stops.push(parseColor(colorPart));
+    }
+    return stops;
+  };
+
+  const paintedBackgrounds = (el: FakeElement, rules: CssRule[], vars: Record<string, string>): RgbaColor[] => {
+    const chain: FakeElement[] = [];
+    for (let cur: FakeElement | null = el; cur; cur = cur.parentNode) chain.unshift(cur);
+    let colors: RgbaColor[] = [parseColor(resolveVars("var(--bg-ink)", vars))];
+    for (const node of chain) {
+      if (node.tagName === "BODY") continue;
+      const { style } = computeStyle(node, rules, vars);
+      const bgVal = style["background-image"] && style["background-image"] !== "none"
+        ? style["background-image"]
+        : style["background-color"] || style.background || "";
+      if (!bgVal || bgVal === "none" || bgVal === "transparent") continue;
+      const layers = splitTopLevel(bgVal, ",").reverse();
+      for (const layerRaw of layers) {
+        const layer = layerRaw.trim();
+        if (!layer || layer === "none" || layer === "transparent") continue;
+        if (/^linear-gradient\(/i.test(layer)) {
+          const stops = extractGradientStops(layer);
+          const next: RgbaColor[] = [];
+          for (const bg of colors) {
+            for (const stop of stops) next.push(compositeOver(stop, bg));
+          }
+          colors = next;
+        } else if (!/gradient\(|url\(/i.test(layer)) {
+          const col = parseColor(layer);
+          colors = colors.map((bg) => compositeOver(col, bg));
+        }
+      }
+    }
+    return colors;
+  };
+
+  const luminance = (c: RgbaColor): number => {
+    const lin = (v: number): number => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  };
+
+  const contrastRatio = (fg: RgbaColor, bg: RgbaColor): number => {
+    const f = fg.a < 1 ? compositeOver(fg, bg) : fg;
+    const l1 = luminance(f);
+    const l2 = luminance(bg);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+
+  const emberCss = readFileSync(resolve(staticDir, "ember.css"), "utf8");
+  const sidepanelCss = readFileSync(resolve(staticDir, "sidepanel.css"), "utf8");
+  const { rootVars, rules } = parseStylesheets([emberCss, sidepanelCss]);
+
+  const doc = new FakeDocument();
+  const el = (tag: string, id: string, cls: string): FakeElement => {
+    const node = doc.createElement(tag);
+    if (id) node.id = id;
+    if (cls) node.className = cls;
+    return node;
+  };
+  const spRoot = el("div", "", "sp-root");
+  const chatView = el("main", "chat-view", "sp-view-chat");
+  const assistPanel = el("section", "", "assist-panel card");
+  const chatForm = el("form", "chat-form", "assist-form");
+  const inputWrap = el("div", "", "assist-input-wrap");
+  const actions = el("div", "", "assist-form-actions");
+  const verboseBtn = el("button", "verbose-btn", "sp-btn sp-btn-sm");
+  const chatSend = el("button", "chat-send", "assist-send");
+  const spBtnRef = el("button", "", "sp-btn sp-btn-sm");
+  doc.body.appendChild(spRoot);
+  spRoot.appendChild(chatView);
+  chatView.appendChild(assistPanel);
+  assistPanel.appendChild(chatForm);
+  chatForm.appendChild(inputWrap);
+  inputWrap.appendChild(actions);
+  actions.appendChild(verboseBtn);
+  actions.appendChild(chatSend);
+  doc.body.appendChild(spBtnRef);
+
+  const themes = [
+    { name: "ember dark", vars: rootVars },
+    {
+      name: "light theme",
+      vars: {
+        ...rootVars,
+        "--bg-ink": "#fbf7f2",
+        "--surface-2": "#efe3d5",
+        "--inset": "#f6ede2",
+        "--line-2": "rgba(28, 18, 13, 0.24)",
+        "--text": "#1c120d",
+        "--accent": "#f6bc62",
+        "--accent-deep": "#e07a4f",
+        "--accent-ink": "#261208",
+      },
+    },
+  ];
+
+  for (const theme of themes) {
+    const sendComputed = computeStyle(chatSend, rules, theme.vars);
+    const spBtnComputed = computeStyle(spBtnRef, rules, theme.vars);
+    const expectedOnGrad = resolveVars("linear-gradient(135deg, var(--accent), var(--accent-deep))", theme.vars).replace(/\s+/g, " ").trim();
+    const expectedAccentInk = resolveVars("var(--accent-ink)", theme.vars).replace(/\s+/g, " ").trim();
+    const expectedSurface2 = resolveVars("var(--surface-2)", theme.vars).replace(/\s+/g, " ").trim();
+    const expectedLine2 = resolveVars("var(--line-2)", theme.vars).replace(/\s+/g, " ").trim();
+    const expectedText = resolveVars("var(--text)", theme.vars).replace(/\s+/g, " ").trim();
+
+    verboseBtn.setAttribute("aria-pressed", "true");
+    const onComputed = computeStyle(verboseBtn, rules, theme.vars);
+    assert.equal(onComputed.style["border-radius"], "8px", `${theme.name} ON border-radius === 8px`);
+    assert.equal(onComputed.style.height, "32px", `${theme.name} ON height === 32px`);
+    assert.equal(onComputed.style["font-weight"], "700", `${theme.name} ON font-weight === 700`);
+    assert.equal(onComputed.style["font-weight"], sendComputed.style["font-weight"], `${theme.name} ON font-weight matches #chat-send`);
+    const onBg = onComputed.style["background-image"] && onComputed.style["background-image"] !== "none"
+      ? onComputed.style["background-image"]
+      : onComputed.style.background;
+    const sendBg = sendComputed.style["background-image"] && sendComputed.style["background-image"] !== "none"
+      ? sendComputed.style["background-image"]
+      : sendComputed.style.background;
+    assert.equal(onBg, sendBg, `${theme.name} ON background matches #chat-send`);
+    assert.equal(onBg, expectedOnGrad, `${theme.name} ON background uses linear-gradient(135deg, var(--accent), var(--accent-deep))`);
+    assert.equal(onComputed.style.color, sendComputed.style.color, `${theme.name} ON color matches #chat-send`);
+    assert.equal(onComputed.style.color, expectedAccentInk, `${theme.name} ON color uses var(--accent-ink)`);
+
+    const onFg = parseColor(onComputed.style.color!);
+    for (const bg of paintedBackgrounds(verboseBtn, rules, theme.vars)) {
+      const cr = contrastRatio(onFg, bg);
+      assert.ok(cr >= 4.5, `${theme.name} ON contrast ${cr.toFixed(2)}:1 < 4.5:1`);
+    }
+
+    verboseBtn.setAttribute("aria-pressed", "false");
+    const offComputed = computeStyle(verboseBtn, rules, theme.vars);
+    assert.equal(offComputed.style["border-radius"], "8px", `${theme.name} OFF border-radius === 8px`);
+    assert.equal(offComputed.style.height, "32px", `${theme.name} OFF height === 32px`);
+    assert.equal(offComputed.style["font-weight"], "600", `${theme.name} OFF font-weight === 600`);
+    assert.equal(offComputed.style["font-weight"], spBtnComputed.style["font-weight"], `${theme.name} OFF font-weight matches .sp-btn`);
+    const offBg = offComputed.style["background-color"] && offComputed.style["background-color"] !== "transparent"
+      ? offComputed.style["background-color"]
+      : offComputed.style.background;
+    assert.equal(offBg, spBtnComputed.style["background-color"], `${theme.name} OFF background matches .sp-btn`);
+    assert.equal(offBg, expectedSurface2, `${theme.name} OFF background uses var(--surface-2)`);
+    assert.equal(offComputed.style["border-color"], spBtnComputed.style["border-color"], `${theme.name} OFF border-color matches .sp-btn`);
+    assert.equal(offComputed.style["border-color"], expectedLine2, `${theme.name} OFF border-color uses var(--line-2)`);
+    assert.equal(offComputed.style.color, spBtnComputed.style.color, `${theme.name} OFF color matches .sp-btn`);
+    assert.equal(offComputed.style.color, expectedText, `${theme.name} OFF color uses var(--text)`);
+
+    const offFg = parseColor(offComputed.style.color!);
+    for (const bg of paintedBackgrounds(verboseBtn, rules, theme.vars)) {
+      const cr = contrastRatio(offFg, bg);
+      assert.ok(cr >= 4.5, `${theme.name} OFF contrast ${cr.toFixed(2)}:1 < 4.5:1`);
+    }
+  }
+});

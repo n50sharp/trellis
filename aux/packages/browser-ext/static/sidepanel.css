@@ -1,5 +1,5 @@
 /* Side panel layout: 42 px header with Chat | Learn switch, 28 px status row + drawer, Chat view, Learn view.
-   Look: docs/v1.3.0/k52-addon-scope.md section 3 and docs/v1.3.0/mockups/03b, 03d (owner decisions of 16 Dec). */
+   Tokens: docs/spec/05-design.md section 11. Look: docs/v1.3.0/k52-addon-scope.md section 3 and docs/v1.3.0/mockups/03b, 03d (owner decisions of 16 Dec). */
 
 /* Open fonts (SIL OFL, see THIRD_PARTY_NOTICES.md). Space Grotesk is one variable file for 400 to 600. */
 @font-face {
@@ -1037,21 +1037,18 @@ body {
   border-top: 1px solid var(--line-divider);
 }
 
-/* the Steps on/off chip */
-.assist-form-actions #verbose-btn {
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--rad-pill);
-  font-size: 11px;
-  background: none;
-  color: var(--text-dim);
-  box-shadow: none;
+/* the Steps on/off button: .sp-btn .sp-btn-sm when off, matching #chat-send / .sp-btn-primary when on */
+.assist-form-actions #verbose-btn[aria-pressed="true"] {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  color: var(--accent-ink);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 16px -6px rgba(224, 122, 79, 0.55);
 }
 
-.assist-form-actions #verbose-btn[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: rgba(246, 188, 98, 0.46);
-  color: var(--accent);
+.assist-form-actions #verbose-btn[aria-pressed="true"]:hover:not(:disabled) {
+  filter: brightness(1.07);
+  color: var(--accent-ink);
 }
 
 .assist-form-hint {
