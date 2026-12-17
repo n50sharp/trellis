@@ -304,6 +304,187 @@ test("voice: teardown after a throw closes mic and socket", async () => {
 });
 
 
+// Barge-in probe: while a sentence is audible, loud sound alone does not cut it; a transcribed probe decides.
+const PROBE_S1 = "The mission is running on two machines.";
+const PROBE_REPLY = [
+  PROBE_S1,
+  "The last step finished at three fifteen, and the report is saved in the shared folder.",
+  "Do you want me to start the next card now?",
+].join(" ");
+const PROBE_OWNER = "Wait, stop. check E it 01 machine first, please.";
+
+async function bootProbe({ audible = true } = {}) {
+  const env = makeFakeEnv();
+  let cancels = 0;
+  const synth = { speak() {}, cancel() { cancels += 1; }, getVoices: () => [] };
+  const clock = { t: 1_000_000 };
+  const transcripts = [];
+  const errors = [];
+  const v = createVoice({
+    doc: env.doc,
+    win: env.win,
+    wsUrl: "ws://x/mission/api/voice",
+    assetsBase: "/mission/api/voice/assets",
+    speechSynthesis: synth,
+    WebSocket: env.FakeWebSocket,
+    AudioContext: env.FakeAudioContext,
+    now: () => clock.t,
+    onTranscript: (t) => transcripts.push(t),
+    onError: (e) => errors.push(e),
+  });
+  await v.start();
+  const ws = env.sockets[0];
+  const emit = (frame) => ws.emit("message", { data: JSON.stringify(frame) });
+  emit({ t: "ready", stt: true, tts: false, langs: ["en", "zh"] });
+  v.onReply(PROBE_REPLY);
+  const u = { text: PROBE_S1, onend: () => {}, onerror: () => {} };
+  synth.speak(u);
+  if (audible) u.onstart?.({ type: "start" });
+  clock.t += 500;
+  const vadOpts = env.getVadOpts();
+  vadOpts.onSpeechStart();
+  return {
+    v,
+    ws,
+    transcripts,
+    errors,
+    cancels: () => cancels,
+    frames(n) {
+      for (let i = 0; i < n; i++) {
+        clock.t += 32;
+        vadOpts.onFrameProcessed({ isSpeech: 0.9, notSpeech: 0.1 }, new Float32Array(512).fill(0.1));
+      }
+    },
+    end: () => vadOpts.onSpeechEnd(new Float32Array(1600)),
+    utts: () => ws.sent.filter((f) => f.t === "utt"),
+    interrupts: () => ws.sent.filter((f) => f.t === "interrupt"),
+    text: (id, text) => emit({ t: "text", id, text, lang: "en", ms: 5 }),
+    emit,
+  };
+}
+
+function firstProbe(p) {
+  p.frames(80);
+  const [probe] = p.utts();
+  assert.ok(probe, "a probe utt frame was sent");
+  return probe;
+}
+
+test("voice probe: loud sound over an audible sentence sends one probe and cuts nothing", async () => {
+  const p = await bootProbe();
+  try {
+    p.frames(80);
+    assert.equal(p.cancels(), 0);
+    assert.equal(p.interrupts().length, 0);
+    assert.equal(p.utts().length, 1);
+    assert.equal(p.utts()[0].rate, 16000);
+    assert.equal(typeof p.utts()[0].pcm16, "string");
+  } finally {
+    p.v.stop();
+  }
+});
+
+test("voice probe: an echo verdict cuts nothing and allows a second probe", async () => {
+  const p = await bootProbe();
+  try {
+    const probe = firstProbe(p);
+    assert.equal(p.utts().length, 1);
+    p.text(probe.id, "The mission is running on.");
+    assert.equal(p.cancels(), 0);
+    assert.deepEqual(p.transcripts, []);
+    p.frames(80);
+    assert.equal(p.utts().length, 2);
+    assert.notEqual(p.utts()[1].id, probe.id);
+  } finally {
+    p.v.stop();
+  }
+});
+
+test("voice probe: a longer non-echo verdict cuts before speech end, then the utterance is delivered once", async () => {
+  const p = await bootProbe();
+  try {
+    const probe = firstProbe(p);
+    p.text(probe.id, "Wait, stop. check the");
+    assert.ok(p.cancels() >= 1);
+    assert.ok(p.interrupts().length >= 1);
+    assert.deepEqual(p.transcripts, []);
+    p.end();
+    const last = p.utts().at(-1);
+    assert.notEqual(last.id, probe.id);
+    p.text(last.id, PROBE_OWNER);
+    assert.deepEqual(p.transcripts, [PROBE_OWNER]);
+  } finally {
+    p.v.stop();
+  }
+});
+
+for (const verdict of ["", "Mm."]) {
+  test(`voice probe: verdict ${JSON.stringify(verdict)} cuts nothing`, async () => {
+    const p = await bootProbe();
+    try {
+      const probe = firstProbe(p);
+      p.text(probe.id, verdict);
+      assert.equal(p.cancels(), 0);
+      assert.equal(p.interrupts().length, 0);
+      assert.deepEqual(p.transcripts, []);
+    } finally {
+      p.v.stop();
+    }
+  });
+}
+
+test("voice probe: an error reply to the probe cuts nothing and is not a voice error", async () => {
+  const p = await bootProbe();
+  try {
+    const probe = firstProbe(p);
+    p.emit({ t: "error", id: probe.id, code: "E_BUSY", message: "busy" });
+    assert.equal(p.cancels(), 0);
+    assert.notEqual(p.v.state, "error");
+    assert.deepEqual(p.errors, []);
+  } finally {
+    p.v.stop();
+  }
+});
+
+test("voice probe: a verdict that arrives after speech end is ignored", async () => {
+  const p = await bootProbe();
+  try {
+    const probe = firstProbe(p);
+    p.end();
+    p.text(probe.id, "Wait, stop. check the");
+    assert.deepEqual(p.transcripts, []);
+    assert.equal(p.cancels(), 0);
+  } finally {
+    p.v.stop();
+  }
+});
+
+test("voice probe: a queued sentence that never started playing is cut at once by loud sound", async () => {
+  const p = await bootProbe({ audible: false });
+  try {
+    p.frames(8);
+    assert.ok(p.cancels() >= 1);
+  } finally {
+    p.v.stop();
+  }
+});
+
+test("voice probe: a whole-utterance echo with no probe verdict yet is neither cut nor posted", async () => {
+  const p = await bootProbe();
+  try {
+    p.frames(10);
+    assert.equal(p.cancels(), 0);
+    p.end();
+    const last = p.utts().at(-1);
+    assert.ok(last, "an utt frame was sent at speech end");
+    p.text(last.id, "The mission is running on.");
+    assert.equal(p.cancels(), 0);
+    assert.deepEqual(p.transcripts, []);
+  } finally {
+    p.v.stop();
+  }
+});
+
 // Card t_c2e60fe6, owner 17 Dec: the turn ends after 2 s of silence.
 const END_OF_SPEECH_LANGS = ["en", "en-US", "EN", "zh", "zh-CN", "auto", undefined, null];
 

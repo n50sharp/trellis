@@ -224,7 +224,16 @@ test("Talk drops a short capture that starts right after the reply finished play
 // F: one or two words, or under 12 characters, starting within 2000 ms after playback is echo, whatever it says
 for (const [name, gap, heard, delivered] of [
   ["drops a short capture that starts exactly 2000 ms after playback", 2000, "Car now.", false],
-  ["delivers a short capture that starts one millisecond after the 2000 ms window", 2001, "Car now.", true],
+  ["delivers a short capture that starts one millisecond after the 2000 ms window", 2001, "Go ahead.", true],
+  ["drops the reply's tail heard as \"Car now.\" one millisecond after the 2000 ms window", 2001, "Car now.", false],
+  ["drops the reply's tail heard as \"For now.\" 2591 ms after playback", 2591, "For now.", false],
+  ["drops the reply's tail heard as \"Cardill.\" 3360 ms after playback", 3360, "Cardill.", false],
+  ["keeps a late one-word owner answer \"Yes.\" posted 2591 ms after playback", 2591, "Yes.", true],
+  ["keeps a late one-word owner answer \"Yes.\" posted 3360 ms after playback", 3360, "Yes.", true],
+  ["keeps a late one-word owner answer \"No.\" posted 2591 ms after playback", 2591, "No.", true],
+  ["keeps a late two-word owner answer \"Not now.\" posted 2591 ms after playback", 2591, "Not now.", true],
+  ["keeps a late four-word owner answer \"Stop, check the logs\" posted 2591 ms after playback", 2591, "Stop, check the logs", true],
+  ["keeps a late one-word owner answer \"Cardill.\" posted 4001 ms after playback, past the 4000 ms tail window", 4001, "Cardill.", true],
   ["drops a 7-character tail that starts 1200 ms after playback", 1200, "Cdinell", false],
   ["delivers the same 7-character tail when it starts 2500 ms after playback", 2500, "Cdinell", true],
   ["delivers a four-word interruption that starts 1200 ms after playback", 1200, "Stop, check the logs", true],
@@ -390,6 +399,61 @@ test("Talk delivers a short real interruption while the rest of the reply is sti
     cutInFirstSentence(env, clock);
     finish(env, ws, OWNER);
     assert.deepEqual(transcripts, [OWNER]);
+  } finally {
+    v.stop();
+  }
+});
+
+// P: a barge-in while the reply's last sentence is playing
+function talkOverLastSentence(env, v, clock) {
+  let cancels = 0;
+  env.synth.cancel = () => { cancels += 1; };
+  v.onReply(REPLY);
+  const u1 = start(env, S1);
+  clock.t += 1000;
+  end(u1);
+  const u2 = start(env, S2);
+  clock.t += 1000;
+  end(u2);
+  start(env, S3);
+  clock.t += 500;
+  talkOver(env);
+  return () => cancels;
+}
+
+test("Talk neither cuts nor posts the reply's tail heard while the last sentence plays", async () => {
+  const { env, v, ws, clock, transcripts } = await boot();
+  try {
+    const cancels = talkOverLastSentence(env, v, clock);
+    finish(env, ws, "Card now.");
+    assert.deepEqual(transcripts, []);
+    assert.equal(cancels(), 0);
+    assert.equal(v.beforeSend("x"), "x");
+  } finally {
+    v.stop();
+  }
+});
+
+test("Talk cuts and posts a real interruption of the last sentence, with the interruption note", async () => {
+  const { env, v, ws, clock, transcripts } = await boot();
+  try {
+    const cancels = talkOverLastSentence(env, v, clock);
+    finish(env, ws, OWNER);
+    assert.deepEqual(transcripts, [OWNER]);
+    assert.ok(cancels() >= 1);
+    assert.ok(v.beforeSend(OWNER).startsWith("[I interrupted your last answer"));
+  } finally {
+    v.stop();
+  }
+});
+
+test("Talk cuts and posts a one-word \"Stop.\" over the last sentence", async () => {
+  const { env, v, ws, clock, transcripts } = await boot();
+  try {
+    const cancels = talkOverLastSentence(env, v, clock);
+    finish(env, ws, "Stop.");
+    assert.deepEqual(transcripts, ["Stop."]);
+    assert.ok(cancels() >= 1);
   } finally {
     v.stop();
   }

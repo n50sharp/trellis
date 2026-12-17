@@ -26,6 +26,10 @@ export function vadOptionsForLang(lang = "auto") {
   return { ...VAD_BASE, ...VAD_BY_LANG[key] };
 }
 const BARGE_MIN_SPEECH_MS = 250;
+// Loud sound over a sentence we know is playing may be that sentence coming back through the mic, so it cuts nothing
+// by itself: this much audio is transcribed first, and only words that are not the reply cut it (card t_20a11b02).
+const PROBE_SAMPLES = 1600 * 16;
+const PROBE_PREROLL_FRAMES = 10; // the loud trigger is 250 ms in: keep the start of the first word
 const VAD_FRAME_MS = 32;
 const INTERRUPTED_LABEL = "(interrupted)";
 const ACK_DELAY_MS = 3000;
@@ -322,8 +326,12 @@ export function createVoice({
   let queuedAtBarge = []; // reply sentences the barge-in cut before they started playing
   let startedWhileSpeaking = false;
   let loudMs = 0;
+  // Loud sound over an audible sentence, not yet known to be the owner: { startAt, queued, frames, probeId }
+  let talkOver = null;
+  let preroll = [];
+  const probeIds = new Set();
   const echoGuard = createEchoGuard(now);
-  const echoChecks = new Map(); // utt id -> is this transcript only our own voice?
+  const echoChecks = new Map(); // utt id -> { isOwnReply(transcript), cutIfOwner }
 
   // Working-on-it ack, tool status, and SpeechTiming state
   const internalUtterances = new WeakSet();
@@ -871,6 +879,9 @@ export function createVoice({
     queuedSayIds.clear();
     sayTexts.clear();
     echoChecks.clear();
+    talkOver = null;
+    preroll = [];
+    probeIds.clear();
     currentPcmId = null;
     waitingText = null;
     if (releaseTimer) clearTimeout(releaseTimer);
@@ -906,17 +917,22 @@ export function createVoice({
         break;
       }
       case "text": {
+        if (probeIds.delete(msg.id)) {
+          onProbeText(msg.id, msg.text || "");
+          break;
+        }
         utteranceBeingSent = false;
         const heard = msg.text || "";
-        const isOwnReply = echoChecks.get(msg.id);
+        const check = echoChecks.get(msg.id);
         echoChecks.delete(msg.id);
-        if (isOwnReply?.(heard)) {
+        if (check?.isOwnReply(heard)) {
           // Nobody spoke: post nothing, and do not tell the agent it was interrupted.
           interruption = null;
           setState(muted ? "muted" : "listening");
           maybeSpeakAnnouncement();
           break;
         }
+        if (check?.cutIfOwner && heard.trim() && isSpeaking()) cutReply();
         if (agentBusy && heard.trim()) {
           // Speech never cancels a running agent turn: keep what was heard until the panel is free.
           // Only one waits; a newer one replaces it.
@@ -959,6 +975,10 @@ export function createVoice({
         break;
       }
       case "error": {
+        if (probeIds.delete(msg.id)) {
+          onProbeText(msg.id, "");
+          break;
+        }
         clearReadyTimer();
         utteranceBeingSent = false;
         const reason = plainReason({ message: msg.message || msg.code }, "Voice error");
@@ -1015,20 +1035,36 @@ export function createVoice({
         // The voice pack ships only silero_vad_v5.onnx (32 ms frames, see VAD_FRAME_MS); vad-web 0.0.31 defaults to "legacy"
         model: "v5",
         ...vadOptionsForLang(lang),
-        onFrameProcessed: (probs) => {
+        onFrameProcessed: (probs, frame) => {
           // Barge-in needs 250 ms of loud speech while Trellis talks, with or without setOptions: vad-web 0.0.31 fires
           // onSpeechStart on the FIRST frame over the bar (~32 ms), so one loud echo frame must not stop the reply.
           if (stopped || muted) return;
           const p = probs && typeof probs.isSpeech === "number" ? probs.isSpeech : 0;
           if (!isSpeaking()) {
             loudMs = 0;
+            preroll = [];
             if (ownerSpeakingRaw && p >= VAD_BASE.negativeSpeechThreshold) {
               lastVoicedAt = now();
             }
             return;
           }
           loudMs = p >= VAD_WHILE_SPEAKING.positiveSpeechThreshold ? loudMs + VAD_FRAME_MS : 0;
-          if (loudMs >= BARGE_MIN_SPEECH_MS) bargeIn();
+          if (frame) {
+            if (talkOver) talkOver.frames.push(frame.slice());
+            else preroll = [...preroll.slice(1 - PROBE_PREROLL_FRAMES), frame.slice()];
+          }
+          if (loudMs >= BARGE_MIN_SPEECH_MS && !talkOver) {
+            if (synthRecords.some((r) => r.endAudible)) {
+              talkOver = { startAt: now(), queued: unstartedSentences(), frames: preroll, probeId: null };
+              preroll = [];
+            } else {
+              bargeIn();
+            }
+          }
+          if (talkOver && !talkOver.probeId) sendProbe();
+        },
+        onVADMisfire: () => {
+          talkOver = null;
         },
         onSpeechStart: () => {
           if (stopped || muted) return;
@@ -1048,9 +1084,11 @@ export function createVoice({
         onSpeechEnd: (audioFloat32) => {
           if (stopped || muted) return;
           const barged = bargedThisSpeech;
-          const wasEcho = startedWhileSpeaking && !barged;
+          const unproven = talkOver; // loud over the reply and not cut yet: the transcript decides
+          const wasEcho = startedWhileSpeaking && !barged && !unproven;
           startedWhileSpeaking = false;
           bargedThisSpeech = false;
+          talkOver = null;
           if (wasEcho) return; // only Trellis's own voice came back through the speakers
           const t = now();
           ownerSpeakingRaw = false;
@@ -1061,7 +1099,12 @@ export function createVoice({
             return;
           }
           const id = nextId("utt");
-          echoChecks.set(id, echoGuard.capture(speechStartAt, barged ? queuedAtBarge : null));
+          echoChecks.set(id, {
+            isOwnReply: unproven
+              ? echoGuard.capture(unproven.startAt, unproven.queued)
+              : echoGuard.capture(speechStartAt, barged ? queuedAtBarge : null),
+            cutIfOwner: Boolean(unproven),
+          });
           utteranceBeingSent = true;
           uttSentAt = t;
           scheduleRecovery(RECOVERY_TIMEOUT_MS);
@@ -1145,17 +1188,54 @@ export function createVoice({
     return ids;
   }
 
-  // Owner spoke over Trellis. Order matters: stop the sound here first (same tick, well inside
-  // 100 ms), then tell the node, then show "listening". The agent's running turn is NOT touched.
+  const unstartedSentences = () => synthRecords.filter((r) => !r.endAudible).map((r) => r.u.text);
+
+  // Ask the node what the loud sound says so far. One probe at a time, sent as an ordinary utterance.
+  function sendProbe() {
+    const frames = talkOver.frames;
+    const samples = frames.reduce((n, f) => n + f.length, 0);
+    if (samples < PROBE_SAMPLES) return;
+    const audio = new Float32Array(samples);
+    let at = 0;
+    for (const f of frames) {
+      audio.set(f, at);
+      at += f.length;
+    }
+    talkOver.frames = [];
+    talkOver.probeId = nextId("utt");
+    talkOver.isOwnReply = echoGuard.capture(now(), unstartedSentences());
+    probeIds.add(talkOver.probeId);
+    sendJson({ t: "utt", id: talkOver.probeId, rate: 16000, pcm16: float32ToInt16Base64(audio) });
+  }
+
+  // A word or two from the middle of a sentence is too little to tell from echo: a short interruption
+  // cuts when its whole utterance is transcribed instead.
+  function onProbeText(id, text) {
+    if (talkOver?.probeId !== id) return; // that speech already ended
+    talkOver.probeId = null;
+    const words = text.match(/[\p{L}\p{N}]+/gu) ?? [];
+    const enough = words.length > 2 || /\p{Script=Han}{4}/u.test(text);
+    if (!enough || talkOver.isOwnReply(text) || !isSpeaking()) return;
+    talkOver = null;
+    bargeIn();
+  }
+
+  // Owner spoke over Trellis, and is still speaking.
   function bargeIn() {
     if (stopped || muted || !isSpeaking()) return;
     bargedThisSpeech = true;
-    queuedAtBarge = synthRecords.filter((r) => !r.endAudible).map((r) => r.u.text);
+    queuedAtBarge = unstartedSentences();
     const t = now();
     ownerSpeakingRaw = true;
     speechStartAt = t;
     lastVoicedAt = t;
     scheduleRecovery(RECOVERY_TIMEOUT_MS);
+    cutReply();
+  }
+
+  // Order matters: stop the sound here first (same tick, well inside 100 ms), then tell the node,
+  // then show "listening". The agent's running turn is NOT touched.
+  function cutReply() {
     const hadActiveAnnouncement = Boolean(activeAnnouncement);
     const heard = lastHeard;
     interrupt();
