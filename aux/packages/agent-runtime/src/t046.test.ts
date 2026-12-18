@@ -169,10 +169,15 @@ describe("@trellis/agent-runtime T046", () => {
     assert.equal(p.class, "fallback");
     assert.match(String(p.reason), /503/);
     assert.equal(fb[0]!.session_id, "s-503");
-    // the model is told nothing new: same system prefix, same messages
+    // md0-a: the fallback call names its own model; apart from that one line the system text and messages are unchanged
     const first = h.fake.upstreamRequests[0]!.parsedBody!;
     const last = h.fake.upstreamRequests.at(-1)!.parsedBody!;
-    assert.deepEqual(last.system, first.system);
+    const firstSystem = JSON.stringify(first.system);
+    const lastSystem = JSON.stringify(last.system);
+    assert.match(firstSystem, /You are running on claude-test\./);
+    assert.match(lastSystem, /You are running on claude-fallback\./);
+    assert.doesNotMatch(lastSystem, /claude-test/);
+    assert.equal(lastSystem.replace("You are running on claude-fallback.", "You are running on claude-test."), firstSystem);
     assert.deepEqual(last.messages, first.messages);
     assert.equal(res.text, undefined, "an interactive turn returns no text field");
   });

@@ -445,7 +445,8 @@ export async function executeWithRetryAndFallback(rt: AgentRuntime, session: Ses
     triedModels.add(nextCat.id);
     retryCount = 0;
     rotateRetried = false;
-    // The prefix stays stable: the model is told nothing; the move is recorded in the ledger only.
+    // The messages stay the same; the next call's system text names the new model (md0-a, last line, session_store.ts
+    // withModelLine), so only that line changes. The move itself is recorded in the ledger.
     const reason = redactSecrets(moveReason).slice(0, 500);
     await rt.appendLedger("fallback", { lane: MAIN_LANE, from: prevId, to: nextCat.id, class: "fallback", reason }, turn.sessionId, turn.turnId);
     await rt.appendLedger("model_change", { scope: "session", from: prevId, to: nextCat.id }, turn.sessionId, turn.turnId);

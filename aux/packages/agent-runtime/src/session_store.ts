@@ -2,6 +2,7 @@
 // with the tool hooks and the ledger-first event handling (v1.2.0 N11 split of loop.ts).
 // Spec: docs/spec/03-architecture.md section 5.2 A3, docs/spec/05-design.md sections 2.2, 6.1; stories E04-S03, E04-S04,
 // E20-S01. R200 F4: session.warm builds the session without a turn. T045/T078: provenance and checkpoints per session.
+// v1.3.2 md0-a (docs/v1.3.2/v132-design.md md0-a): every model call's system text names the model it runs on (withModelLine).
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
 import {
   toToolDeclaration,
@@ -218,6 +219,16 @@ export async function getOrCreateSession(rt: AgentRuntime, sessionId: string, mi
   }
 }
 
+/**
+ * md0-a: the system text with one last line naming the model this call runs on (the turn's effectiveModel, else the
+ * session's). Without it the agent could not say which model it is, and the never-fabricate rule made it refuse
+ * (docs/v1.3.2/md0-own-model.md). The line is last, so the frozen prefix holds its bytes over the turns of one model; it
+ * changes only with the model, where the provider's prompt cache is not shared anyway.
+ */
+export function withModelLine(system: string, model: CatalogModel): string {
+  return `${system}\n\nYou are running on ${model.id}.`;
+}
+
 async function createSession(rt: AgentRuntime, sessionId: string, mission?: MissionTurnContext): Promise<SessionEntry> {
   const notesSnap = await rt.notes.snapshot(sessionId);
   const skillIdx = skillIndex(await rt.skills.list());
@@ -307,7 +318,10 @@ async function createSession(rt: AgentRuntime, sessionId: string, mission?: Miss
       toolCtxState.pageViews.keepOnly(trimPageViewsOf(rt, entry));
       const built = rt.compiler.build(entry.ctxState, entry.activeTurn?.currentTurnInput ?? { turn_id: entry.lastTurnId ?? "" });
       if (built.length > 0 && built[0]!.role === "system") {
-        built[0] = { ...built[0]!, ...(entry.toolDeclarations.length > 0 ? { toolsAdded: entry.toolDeclarations } : {}), timestamp: 0 } as Message;
+        // md0-a: the system text ends with the model this call runs on, read now (a model.set or a fallback mid-turn is seen)
+        const sys = built[0]! as unknown as { content: string };
+        const content = withModelLine(sys.content, entry.activeTurn?.effectiveModel ?? entry.sessionModelOverride ?? rt.defaultModel);
+        built[0] = { ...sys, content, ...(entry.toolDeclarations.length > 0 ? { toolsAdded: entry.toolDeclarations } : {}), timestamp: 0 } as unknown as Message;
       }
       return built;
     },
