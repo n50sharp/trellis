@@ -8,8 +8,8 @@ Design (one D-section per card, proven vs guess): docs/v1.3.2/v132-design.md. Pl
 Kinds: fix (cause proven: live run + code), removal (owner order, JEV), diagnosis (reproduce on Ryzen, write findings, NO product
 change), design (options + recommendation; written by chiefengineer, reviewed by Reach), build (written now, HELD until the owner's
 yes or a diagnosis proves the cause; listed in docs/v1.3.2/hold-create.txt). Cheng 18 Dec "Go" then "All": every held
-build card is released with the design's recommended option (cs1: his own pick A1) and carries go=<decision>; they sit in
-waves 8-11 (12 factory cards at 3 per wave) so nothing in waves 1-7 is recreated.
+build card is released with the design's recommended option (cs1: his own pick, A2 on 18 Dec, replacing A1) and
+carries go=<decision>; they sit in waves 8-11 (12 factory cards at 3 per wave) so nothing in waves 1-7 is recreated.
 Lanes: factory (t3-claude / t3-agy) at most 3 cards per wave; chiefengineer (designs) and dev2 (looks) are not factory jobs.
 LIVE lane: cards that drive Kheira on Ryzen through the owner's Edge (OSIRIS) run one at a time, chained by `after`.
 DRY RUN by default; nothing is created unless --create is given, and never a held card unless --release=key names it.
@@ -439,7 +439,7 @@ CARDS = [
           "which names its model. Verdict + the fix card with its failing test if proven."],
    test="none (diagnosis)", out="the fix."),
 # ------------------------------------------------------------------ released builds (waves 8-11): Cheng 18 Dec "Go" + "All"
- # Every design's RECOMMENDED option is applied (OWNER_GO in each body), except cs1: Cheng picked A1 himself on 18 Dec.
+ # Every design's RECOMMENDED option is applied (OWNER_GO in each body); cs1: Cheng's own words 18 Dec 'Go with A2 for claude subscription'.
  # Nothing earlier is recreated: waves 1-7 are created; the waves below hold only the released and new cards.
  C(key="mr1", kind="fix", who="t3-claude", pts=4, wave=8, after=["mr0"], item="17", owner=True,
    go="mr0 fix option A (AgentManager restarts an idle agent whose saved model changed; covers a Welcome save and a hand "
@@ -524,34 +524,50 @@ CARDS = [
    test="mission-setup.test.mjs: the switch posts plan_style (default steps) and shows the stored value",
    out="the planner, the route (f16), the card runner (cz1)."),
  # ------------------------------------------------------------------ wave 9
- C(key="cs1a", kind="build", who="t3-claude", pts=5, wave=9, after=["cs0", "mr1"], item="18", owner=True, tier="complex",
-   go="cs0 option A1, picked by Cheng himself on 18 Dec: Kheira runs the Claude sign-in (link, pasted code) and keeps the "
-      "login in the core vault. cs0 rated A1 cost L, so it is split: cs1a core, cs1b the Welcome page.",
-   title="v1.3.2 cs1a: core Claude sign-in (link, pasted code), login kept in the core vault and given to every claude run",
-   owns=["core/internal/claudeauth/**", "core/internal/claudebridge/claudebridge.go",
-         "core/internal/claudebridge/claudebridge_test.go", "core/internal/egress/bridge.go", "core/internal/egress/bridge_test.go",
-         "core/cmd/trellisd/serve_egress.go", "core/cmd/trellisd/serve_egress_test.go", "core/cmd/trellisd/serve_vault.go",
-         "core/internal/fleetd/frontdoor_claude.go", "core/internal/fleetd/frontdoor_claude_test.go",
-         "core/internal/fleetd/frontdoor_setup.go", "core/internal/fleetd/overlord.go", LEARN],
-   accept=ACC(go=True),
+ C(key="cs1a", kind="build", who="t3-claude", pts=3, wave=9, after=["cs0", "mr1"], item="18", owner=True, tier="complex",
+   go="Cheng 18 Dec, 'Go' then 'All'; for cs1 his words 'Go with A2 for claude subscription' (A2, 18 Dec; replaces his A1 "
+      "pick): Kheira drives Claude Code's own sign-in as its own account; Claude Code keeps the login; nothing in the core "
+      "vault; no OAuth client id of ours. cs0 cut A2 as one card; split: cs1a aux, cs1b the page.",
+   title="v1.3.2 cs1a: aux runs Claude Code's own sign-in as Kheira's account (link, pasted code); a 401 says where to sign in",
+   owns=[MI + "welcome/claude_login.ts", MI + "welcome/claude_login.test.ts", MI + "welcome/api.ts", MI + "welcome/api.test.ts",
+         AR + "errors.ts", AR + "errors_e1.test.ts", LEARN],
+   accept=ACC("mission", "agent-runtime"),
    steps=["Why, item 18 (Cheng 17 Dec: \"i need to cut and paste the auth code after i sign in\"); design " + D +
-          "cs0-claude-signin.md option A1. Copy the Nous shape, do not invent one: nousauth (Manager start/status/signout, "
-          "tokens only in the vault, node scope), nousauth/refresh.go (one refresh at a time, write-back before use), "
-          "frontdoor_nous.go (routes registered in setupRoutes, minions answer 403 'sign in on the overlord'). "
-          + TR("trail ask 'nous sign in device login vault'", "trail skeleton core/internal/claudebridge/claudebridge.go"),
-          "Build: new package core/internal/claudeauth: the authorize link (PKCE), swap the pasted code for access + refresh "
-          "token, save claude_access / claude_refresh / claude_expires_at in the vault, a refresher like nousauth's. Client id "
-          "and endpoints come from core.toml [claude] (like ClientIDFromConfig); no client id written in source; an unset id "
-          "is refused in plain words before any network call. Front door: POST /ops/setup/claude/start -> {url}, POST "
-          "/ops/setup/claude/code {code} -> signed_in|failed, GET .../status (never a token value), POST .../signout. "
-          "claudebridge childEnv keeps dropping every inherited ANTHROPIC_* / CLAUDE_CODE_* and then adds "
-          "CLAUDE_CODE_OAUTH_TOKEN from the vault when one is saved (none saved = today's behaviour).",
-          "Tests first (red on main, quote): start returns a claude.ai link; a code (fake token server) saves the three vault "
-          "entries; the next claude run (testdata fake-claude.sh) gets CLAUDE_CODE_OAUTH_TOKEN and no other inherited "
-          "CLAUDE_CODE_*; no token or code in any log line or status answer; an expired token is refreshed once; signout clears "
-          "the entries; a minion answers 403."],
-   test="claudeauth link/code/vault/refresh tests; claudebridge child env carries the vault token only; no secret in logs",
-   out="the Welcome page and the 401 wording (cs1b); minion sign-in; the claude.exe path warning (cs0 open point 4)."),
+          "cs0-claude-signin.md option A2 and its '## Cards' (follow it). Cause (cs0 Evidence 1-5, VERIFIED on Ryzen): trellisd "
+          "and aux run as Windows SYSTEM; Cheng's C:\\Users\\ngomc\\.claude has a login, SYSTEM's "
+          "C:\\Windows\\System32\\config\\systemprofile\\.claude has none. Every agent's claude is started by trellisd (serve_egress.go:46 -> egress/bridge.go:27-28; claudebridge.go:228-262) "
+          "with its env minus ANTHROPIC_* / CLAUDE_CODE_* (childEnv, claudebridge.go:210-224), so it reads the login of trellisd's "
+          "account; aux is that same account (servePrincipal, core/cmd/trellisd/main.go:709-720). So aux makes the login: "
+          "the runner sets no HOME, USERPROFILE or CLAUDE_CONFIG_DIR of its own, and on a system install it lands in "
+          "systemprofile\\.claude, where the SYSTEM-run worker reads it. No core file: the bridge already uses that login, next "
+          "request (Evidence 9). " + TR("trail skeleton aux/packages/mission/src/welcome/api.ts",
+                                                     "trail callers scrubbedClaudeEnv"),
+          "Tests first (red on main, quote). A fake claude script prints the lines of cs0 Evidence 17 (a claude.ai/oauth/authorize "
+          "link, then 'Paste code here if prompted >') and writes a marker file when it reads a code. claude_login.test.ts + "
+          "api.test.ts: (a) start returns the "
+          "link; (b) a posted code reaches the fake's stdin and status turns ready; (c) the runner and the status check get the "
+          "same env (no ANTHROPIC_* / CLAUDE_CODE_* inherited, same HOME / USERPROFILE); (d) the code never appears in the log; "
+          "(e) timeout and cancel kill the process; a second start -> 409. errors_e1.test.ts: (f) a 401 on the "
+          "Claude plan profile names the machine and points at Welcome.",
+          "Build. claude_login.ts, the runner: `claude auth login --claudeai` always (never Console billing), command and env from "
+          "api.ts's resolveClaudeCommand and scrubbedClaudeEnv (api.ts:56, :78-104; export and share them, do not copy); plain "
+          "pipes, no terminal; one login at a time; find the first https://claude.ai/ URL anywhere in stdout (never match a whole "
+          "line: the words change); write the code to stdin and close it; kill after 10 minutes and on cancel; "
+          "log only start, url-shown, done(rc), timeout (never stdin or the code); after exit rerun `claude auth status` and "
+          "return its line. api.ts routes (same auth as the other Welcome routes): POST /mission/api/welcome/claude/login -> "
+          "{state:'waiting_code', url} (409 if one runs); POST .../claude/login/code {code} -> {state:'signed_in'|'failed', line}; "
+          "DELETE .../claude/login cancels; GET .../claude/status stays. Hints (api.ts:173, :184, :196), cs0 Verdict words: "
+          "'Claude is not signed in for Kheira yet. Kheira runs as its own Windows account, so your own Claude sign-in on this PC "
+          "does not count.'; signed in: the cs0 'Done' line with the plan from auth status. errors.ts 401 (errors.ts:374-378): "
+          "'Claude is not signed in for Kheira on <machine>, or the sign-in has expired. Open Welcome on that machine and press "
+          "Sign in to Claude.' hint 'Welcome > Claude > Sign in to Claude.'",
+          "OPEN (cs0 does not settle; build the default, say so in the handoff): 1. the code passes through Kheira's page (cs0 "
+          "point 2): yes, A2 needs it (SYSTEM has no terminal). 2. <machine>: claudePlanStop has no machine name: use "
+          "os.hostname() of the agent's process (agent and bridge share a machine, Evidence 8-10; GUESS until the live check). "
+          "3. Minions (point 3): Overlord only. 4. claude.exe in a user folder (point 4): not here. 'All three agents' is the "
+          "live check (cs1b)."],
+   test="fake-claude tests (a)-(e) and errors_e1 (f) from cs0 '## Cards', all red on main",
+   out="the Welcome page (cs1b); any core file or vault entry (A1, not picked); minion sign-in; the claude.exe path (point 4)."),
  C(key="bk1a", kind="build", who="t3-claude", pts=5, wave=9, after=["bk0"], item="9", owner=True, tier="complex",
    go="bk0 option A: each machine backs itself up to its own disk, sealed to ONE owner key for the whole fleet; O2 no off-machine "
       "copy for now (one [backup] target line later); O4 browser profiles left out; O5 only the keys encrypted, as today.",
@@ -597,26 +613,37 @@ CARDS = [
    test="the two oa0 tests: bare 'open app' words open the form; named app unchanged; empty-app action presses nothing else",
    out="hiding or showing the button; 'open <unknown name>'; the model's advice text (oa2, not cut)."),
  # ------------------------------------------------------------------ wave 10
- C(key="cs1b", kind="build", who="t3-claude", pts=3, wave=10, after=["cs1a"], item="18", owner=True, tier="normal",
-   go="cs0 option A1 (Cheng's own pick, 18 Dec), the Welcome half; the Overlord's Welcome only (cs1 as cut in cs0).",
-   title="v1.3.2 cs1b: Welcome 'Sign in to Claude' (link, paste the code) over cs1a; a 401 step error says where to sign in",
-   owns=[MI + "welcome/api.ts", MI + "welcome/api.test.ts", MS + "welcome.mjs", MS + "welcome.html", MS + "welcome.css",
-         MS + "welcome.test.mjs", AR + "errors.ts", AR + "errors_e1.test.ts", LEARN],
-   accept=ACC("mission", "agent-runtime"),
-   steps=["Why, item 18; design " + D + "cs0-claude-signin.md (option A1); cs1a gave the core routes /ops/setup/claude/start, "
-          "/code, /status, /signout. Follow the Nous button in welcome.mjs (~L895-978: status, start, sign out). "
-          + TR("trail callers signOutNous", "trail ask 'welcome claude status hint'"),
-          "Welcome Claude row: not signed in -> 'Claude is not signed in for Kheira yet.' and a 'Sign in to Claude' button; "
-          "after it: '1. Open this link and sign in with your Claude account: <link>  2. Claude shows a code. Copy it and "
-          "paste it here.', box 'Paste the code', button 'Finish sign-in'; done -> 'Signed in to Claude. Chat, missions and "
-          "the planner use this sign-in. Kheira keeps it in its vault on this PC.'; wrong or old code -> 'That code did not "
-          "work. Codes work once and only for a few minutes. Start again.'; 10 minutes with no code -> 'The sign-in timed out. "
-          "Start again.' The code is never kept in the page or logged. errors.ts, a 401 step error: 'Claude is not signed in "
-          "for Kheira on <machine>, or the sign-in has expired. Open Welcome on that machine and press Sign in to Claude.'",
-          "Tests first (red on main, quote): the page posts start, shows the link, posts the pasted code, shows signed in; "
-          "the code is not in any stored state; a 401 step error names the machine and points at Welcome."],
-   test="welcome.test.mjs sign-in flow over a fake core; errors_e1.test.ts 401 wording names the machine (fail on main)",
-   out="the core sign-in (cs1a); minion sign-in from the Overlord; other providers."),
+ C(key="cs1b", kind="build", who="t3-claude", pts=2, wave=10, after=["cs1a"], item="18", owner=True, tier="normal",
+   go="Cheng 18 Dec, 'Go' then 'All'; for cs1 his own words 'Go with A2 for claude subscription' (A2, 18 Dec; replaces his A1 "
+      "pick): the Welcome half of cs0 option A2, the Overlord's Welcome only (cs1 as cut in cs0).",
+   title="v1.3.2 cs1b: Welcome 'Sign in to Claude' (link, paste the code) over cs1a's aux routes; Claude Code keeps the login",
+   owns=[MS + "welcome.mjs", MS + "welcome.html", MS + "welcome.test.mjs", LEARN],
+   accept=ACC("mission"),
+   steps=["Why, item 18; design " + D + "cs0-claude-signin.md option A2. Kheira runs as Windows SYSTEM, whose .claude had no "
+          "login (cs0 Evidence 1-5); cs1a made aux run Claude Code's own `claude auth login --claudeai` as that account, so the "
+          "login lands where the SYSTEM-run worker reads it. cs1a's routes: POST /mission/api/welcome/claude/login -> "
+          "{state:'waiting_code', url} (409 if one runs); POST .../claude/login/code {code} -> {state:'signed_in'|'failed', "
+          "line}; DELETE .../claude/login cancels; GET .../claude/status. The page only shows the link and passes the code; it "
+          "stores nothing. Today's Claude row: ensureClaudeUi / renderClaudeAuth / fetchClaudeStatus (welcome.mjs ~L660-740). "
+          + TR("trail skeleton aux/packages/mission/static/welcome.mjs", "trail ask 'welcome claude status hint'"),
+          "Tests first in welcome.test.mjs over a fake fetch (red on main, quote): not signed in shows 'Claude is not signed in "
+          "for Kheira yet. Kheira runs as its own Windows account, so your own Claude sign-in on this PC does not count.' and a "
+          "'Sign in to Claude' button; the button posts start and shows the link; 'Finish sign-in' posts the pasted code once "
+          "and shows the signed-in line; the code is not left in any page state or storage after the post; 'failed' shows the "
+          "wrong-code line; a timeout shows the timed-out line; leaving or cancelling sends DELETE.",
+          "Build, cs0 Verdict words exactly: after the button '1. Open this link and sign in with your Claude account: <link>  2. "
+          "Claude shows a code. Copy it and paste it here.', box 'Paste the code', button 'Finish sign-in'; done 'Signed in to "
+          "Claude (<plan>). Chat, missions and the planner use this sign-in. Kheira does not keep your password or token; Claude "
+          "Code keeps the sign-in on this PC.'; wrong or old code 'That code did not work. Codes work once and only for a few "
+          "minutes. Start again.'; 10 minutes with no code 'The sign-in timed out. Start again.' The link opens in a new tab. "
+          "Page kit classes only; if the look needs welcome.css, stop and say so (cs0 does not list it).",
+          "Live check (orchestrator, after Cheng's install yes; not this card): on Ryzen sign in from Welcome; Test-Path "
+          "C:\\Windows\\System32\\config\\systemprofile\\.claude\\.credentials.json -> True; then one chat answer, one mission "
+          "step and one plan on a Claude model, each with a ledger egress row on profile claude (also proves cs0 Evidence "
+          "19-20). Open points: cs1a's OPEN list holds (code through the page: yes; Overlord only)."],
+   test="welcome.test.mjs: start shows the link, the pasted code is posted once and not kept, signed-in / wrong-code / "
+        "timed-out lines (red on main)",
+   out="the runner, routes and 401 wording (cs1a); minion sign-in from the Overlord; other providers; welcome.css."),
  C(key="bk1b", kind="build", who="t3-claude", pts=2, wave=10, after=["bk1a", "f16"], item="9", owner=True, tier="normal",
    go="bk0 option A, the aux half (O2: no off-machine target set for now; the target line must work).",
    title="v1.3.2 bk1b: minions run the backup schedule; target, keep and 'off' work; Overlord lists each machine's last backup",
