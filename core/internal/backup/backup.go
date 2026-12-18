@@ -1,5 +1,9 @@
-// Spec 013 (E23-S01, design decision 5): overlord backup. backup.run writes one trellis-backup-<stamp>/ dir
+// Spec 013 (E23-S01, design decision 5): backup. backup.run writes one trellis-backup-<stamp>/ dir
 // (tasks.md 'Backup format'), re-checks it, prunes old ones and appends one backup_run event.
+// v1.3.2 bk1a (docs/v1.3.2/bk0-backup-all-machines.md option A, Evidence 9-11): the same run on both roles (an
+// overlord saves its realm key, a minion its pin and highest epoch), plus the vault sealed to the owner key, core
+// config, aux config and state files, and the agents' skills and notes; `backup set-key` gives every machine the one
+// fleet owner key.
 package backup
 
 import (
@@ -8,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -15,13 +20,17 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"trellis.dev/core/internal/accounts"
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/realm"
+	"trellis.dev/core/internal/vault"
 	"trellis.dev/core/internal/version"
 
 	_ "modernc.org/sqlite"
@@ -31,7 +40,61 @@ import (
 type RunParams struct {
 	Target string `json:"target,omitempty"`
 	Keep   int    `json:"keep,omitempty"`
+	// The dirs outside the state dir (see Dirs). Never taken from an RPC: serve backs up its own machine's dirs.
+	Dirs Dirs `json:"-"`
 }
+
+// Dirs are the directories outside the state dir that a backup reads and a restore writes back. An empty field takes
+// this machine's default (resolve).
+type Dirs struct {
+	AuxConfig  string // aux config: agents/*.toml, models.toml, aux.toml. Default env TRELLIS_AUX_CONFIG, else the install's.
+	AuxState   string // aux state: learned skills and state files. Its databases are replayed from the ledger, never saved. Default env TRELLIS_AUX_STATE.
+	CoreConfig string // the dir of core.toml, egress.toml and owner-keys.json. Default the dir of budget.DefaultConfigPath().
+	Homes      string // agent homes: <agent>/skills and <agent>/notes are saved. Default accounts.DefaultConfig().HomesDir.
+}
+
+func (d Dirs) resolve() Dirs {
+	if d.AuxConfig == "" {
+		d.AuxConfig = auxConfigDir()
+	}
+	if d.AuxState == "" {
+		d.AuxState = auxStateDir()
+	}
+	if d.CoreConfig == "" {
+		d.CoreConfig = defaultCoreConfig()
+	}
+	if d.Homes == "" {
+		d.Homes = defaultHomes()
+	}
+	return d
+}
+
+// The install's core config dir and agent homes; package tests point them at temp dirs (TestMain).
+var (
+	defaultCoreConfig = func() string { return filepath.Dir(budget.DefaultConfigPath()) }
+	defaultHomes      = func() string { return accounts.DefaultConfig().HomesDir }
+)
+
+// Where each part sits inside a backup dir.
+const (
+	bkAuxConfig  = "aux/config"
+	bkAuxState   = "aux/state"
+	bkCoreConfig = "core/config"
+	bkAgents     = "agents"
+	bkVault      = "core/vault.enc"
+	bkRealmKey   = "core/realm.key.enc"
+)
+
+// coreConfigFiles are the hand-set core config files (bk0 table); their .bak copies are left out.
+var coreConfigFiles = []string{"core.toml", "egress.toml", "owner-keys.json"}
+
+// agentParts are the parts of an agent home a backup saves (card bk1a: skills and notes; browser profiles are left
+// out, owner decision O4).
+var agentParts = []string{"skills", "notes"}
+
+// isAuxDB names the aux databases (node.db, mission.db, fleet.db and their -wal/-shm): replayed from the ledger on start,
+// so a backup leaves them out and a restore deletes them.
+func isAuxDB(name string) bool { return strings.Contains(name, ".db") }
 
 // RunResult is the backup.run answer.
 type RunResult struct {
@@ -99,6 +162,29 @@ func Target(stateDir, req string) string {
 
 func ownerPubPath(stateDir string) string { return filepath.Join(stateDir, "backup", "owner.pub") }
 
+// SetKey installs the fleet owner public key (the owner.pub of the machine where `backup init-key` ran) as this
+// machine's backup key, so every machine seals to the one owner key. The same key again is a no-op; another key
+// needs force.
+func SetKey(stateDir, pubFile string, force bool) (fp string, err error) {
+	pem, err := os.ReadFile(pubFile)
+	if err != nil {
+		return "", errs.New(errs.E_BAD_REQUEST, "owner public key: "+err.Error())
+	}
+	k, err := ParsePublic(pem)
+	if err != nil {
+		return "", errs.New(errs.E_BAD_REQUEST, "owner public key: "+err.Error())
+	}
+	fp = Fingerprint(k)
+	pubPath := ownerPubPath(stateDir)
+	if old, e := ParsePublic(mustRead(pubPath)); e == nil && !force && Fingerprint(old) != fp {
+		return "", errs.New(errs.E_CONFLICT, "this machine already seals to owner key "+Fingerprint(old)+": pass --force to replace it")
+	}
+	if err := os.MkdirAll(filepath.Dir(pubPath), 0o755); err != nil {
+		return "", err
+	}
+	return fp, os.WriteFile(pubPath, pem, 0o644)
+}
+
 // InitKey writes the owner private key to out (0600) and the public key to <state>/backup/owner.pub.
 func InitKey(stateDir, out string, force bool) (fp string, err error) {
 	pubPath := ownerPubPath(stateDir)
@@ -142,7 +228,7 @@ func Run(stateDir string, p RunParams) (RunResult, error) {
 		return RunResult{}, errs.New(errs.E_INTERNAL, err.Error())
 	}
 	res := RunResult{BackupID: id, Dir: dir, Integrity: "failed"}
-	m, err := write(stateDir, dir, id, start)
+	m, err := write(stateDir, dir, id, start, p.Dirs.resolve())
 	if err == nil {
 		res.Files = len(m.Files)
 		for _, f := range m.Files {
@@ -158,6 +244,9 @@ func Run(stateDir string, p RunParams) (RunResult, error) {
 	}
 	pl := map[string]any{"backup_id": id, "ok": res.OK, "target": target, "files": res.Files, "bytes": res.Bytes,
 		"duration_ms": time.Since(start).Milliseconds(), "integrity": res.Integrity, "by": "core"}
+	if m != nil {
+		pl["role"] = m.Role
+	}
 	if res.Error != "" {
 		pl["error"] = res.Error
 	}
@@ -210,9 +299,13 @@ func nodeID(dbPath string) string {
 	return n
 }
 
-func write(stateDir, dir, id string, at time.Time) (*Manifest, error) {
+func write(stateDir, dir, id string, at time.Time, d Dirs) (*Manifest, error) {
 	ownerPub, _ := ParsePublic(mustRead(ownerPubPath(stateDir)))
-	m := &Manifest{V: 1, BackupID: id, CreatedAt: at.UTC().Format(time.RFC3339), CoreVersion: version.Version}
+	role, err := nodeRole(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	m := &Manifest{V: 1, BackupID: id, Role: string(role), CreatedAt: at.UTC().Format(time.RFC3339), CoreVersion: version.Version}
 	for _, db := range []string{"ledger.db", "registry.db"} {
 		src := filepath.Join(stateDir, db)
 		if _, err := os.Stat(src); err != nil {
@@ -229,35 +322,88 @@ func write(stateDir, dir, id string, at time.Time) (*Manifest, error) {
 			return nil, fmt.Errorf("copy %s: %w", db, err)
 		}
 	}
-	rd := filepath.Join(stateDir, realm.Dir)
-	for _, f := range []string{realm.RealmIDFile, realm.EpochFile} {
-		if err := copyFile(filepath.Join(rd, f), filepath.Join(dir, "core", "realm", f)); err != nil {
+	rd, bd := filepath.Join(stateDir, realm.Dir), filepath.Join(dir, "core", "realm")
+	seal := func(rel string, plain []byte) (*Sealed, error) {
+		sealed, err := Seal(ownerPub, plain)
+		clear(plain)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "core"), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(rel)), sealed, 0o600); err != nil {
+			return nil, err
+		}
+		return &Sealed{Alg: sealAlg, KeyFP: Fingerprint(ownerPub), File: rel}, nil
+	}
+	if role == realm.RoleOverlord {
+		for _, f := range []string{realm.RealmIDFile, realm.EpochFile} {
+			if err := copyFile(filepath.Join(rd, f), filepath.Join(bd, f)); err != nil {
+				return nil, err
+			}
+		}
+		id2, err := realm.LoadIdentity(stateDir)
+		if err != nil {
+			return nil, err
+		}
+		m.RealmID, m.Epoch = id2.RealmID(), id2.Epoch()
+		key, err := os.ReadFile(filepath.Join(rd, realm.RealmKeyFile))
+		if err != nil {
+			return nil, err
+		}
+		if m.RealmKey, err = seal(bkRealmKey, key); err != nil {
+			return nil, err
+		}
+	} else { // minion: the pin and the highest epoch seen; it has no realm key (bk0 Evidence 10)
+		ps, err := realm.OpenPinStore(stateDir)
+		if err != nil {
+			return nil, err
+		}
+		m.RealmID, m.Epoch = ps.Pin().RealmID, ps.Highest()
+		if err := copyFile(filepath.Join(rd, realm.PinFile), filepath.Join(bd, realm.PinFile)); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(bd, realm.HighestFile), []byte(strconv.FormatInt(m.Epoch, 10)+"\n"), 0o644); err != nil {
 			return nil, err
 		}
 	}
-	id2, err := realm.LoadIdentity(stateDir)
+	secrets, err := readVault(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	m.RealmID, m.Epoch = id2.RealmID(), id2.Epoch()
-	key, err := os.ReadFile(filepath.Join(rd, realm.RealmKeyFile))
+	plain, err := json.Marshal(vaultDump{V: 1, Secrets: secrets})
+	for _, s := range secrets {
+		clear(s.Value)
+	}
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := Seal(ownerPub, key)
-	if err != nil {
+	if m.Vault, err = seal(bkVault, plain); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "core"), 0o755); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "core", "realm.key.enc"), sealed, 0o600); err != nil {
-		return nil, err
-	}
-	m.RealmKey = RealmKey{Alg: "x25519-hkdf-sha256-aes256gcm", KeyFP: Fingerprint(ownerPub), File: "core/realm.key.enc"}
-	for _, t := range [][2]string{{filepath.Join(stateDir, "blobs"), "core/blobs"}, {filepath.Join(stateDir, "policy"), "policy"}, {auxConfigDir(), "aux/config"}} {
-		if err := copyTree(t[0], filepath.Join(dir, filepath.FromSlash(t[1]))); err != nil {
+	for _, t := range [][2]string{{filepath.Join(stateDir, "blobs"), "core/blobs"}, {filepath.Join(stateDir, "policy"), "policy"}, {d.AuxConfig, bkAuxConfig}} {
+		if err := copyTree(t[0], filepath.Join(dir, filepath.FromSlash(t[1])), nil); err != nil {
 			return nil, err
+		}
+	}
+	if err := copyTree(d.AuxState, filepath.Join(dir, filepath.FromSlash(bkAuxState)), isAuxDB); err != nil {
+		return nil, err
+	}
+	for _, f := range coreConfigFiles {
+		if err := copyFile(filepath.Join(d.CoreConfig, f), filepath.Join(dir, filepath.FromSlash(bkCoreConfig), f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	agents, _ := os.ReadDir(d.Homes)
+	for _, a := range agents {
+		if !a.IsDir() {
+			continue
+		}
+		for _, part := range agentParts {
+			if err := copyTree(filepath.Join(d.Homes, a.Name(), part), filepath.Join(dir, bkAgents, a.Name(), part), nil); err != nil {
+				return nil, err
+			}
 		}
 	}
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -274,6 +420,88 @@ func write(stateDir, dir, id string, at time.Time) (*Manifest, error) {
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
 	return m, os.WriteFile(filepath.Join(dir, "manifest.json"), b, 0o644)
+}
+
+// nodeRole is the realm role of this machine. A machine with no role file is an overlord when it holds a realm
+// identity (backups before roles existed) and a minion when it holds a pin.
+func nodeRole(stateDir string) (realm.Role, error) {
+	role, err := realm.LoadRole(stateDir)
+	var ee *errs.Error
+	if err == nil || !errors.As(err, &ee) || ee.Code != errs.E_NOT_FOUND {
+		return role, err
+	}
+	rd := filepath.Join(stateDir, realm.Dir)
+	if _, err := os.Stat(filepath.Join(rd, realm.RealmIDFile)); err == nil {
+		return realm.RoleOverlord, nil
+	}
+	if _, err := os.Stat(filepath.Join(rd, realm.PinFile)); err == nil {
+		return realm.RoleMinion, nil
+	}
+	return "", errs.New(errs.E_BAD_REQUEST, "this machine has no realm yet (no role, realm id or pin): nothing to back up")
+}
+
+// vaultSecret is one live vault secret as the sealed core/vault.enc holds it.
+type vaultSecret struct {
+	Scope  string   `json:"scope"`
+	Name   string   `json:"name"`
+	Agents []string `json:"agents,omitempty"`
+	Value  []byte   `json:"value"`
+}
+
+type vaultDump struct {
+	V       int           `json:"v"`
+	Secrets []vaultSecret `json:"secrets"`
+}
+
+// readVault reads every live secret through the vault package's own API (no new export from it: the data key is
+// wrapped by DPAPI or a 0600 file that only the vault unwraps). It opens a scratch copy of vault.json and vault.key,
+// so reading does not mark the live secrets used. No vault.key: no secrets.
+func readVault(stateDir string) ([]vaultSecret, error) {
+	if _, err := os.Stat(filepath.Join(stateDir, vault.KeyFile)); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(ownerPubPath(stateDir)), "vault-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	for _, f := range []string{vault.KeyFile, vault.FileName} {
+		b, err := os.ReadFile(filepath.Join(stateDir, f))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		err = os.WriteFile(filepath.Join(tmp, f), b, 0o600)
+		clear(b)
+		if err != nil {
+			return nil, err
+		}
+	}
+	v, err := vault.Open(tmp)
+	if err != nil {
+		return nil, fmt.Errorf("vault: %w", err)
+	}
+	var out []vaultSecret
+	for _, m := range v.List("") {
+		if m.Revoked != nil {
+			continue
+		}
+		user := "core:backup" // a node secret open to every caller
+		switch {
+		case m.Scope != vault.ScopeNode:
+			user = m.Scope
+		case len(m.Agents) > 0:
+			user = "agent:" + m.Agents[0]
+		}
+		val, err := v.Use(m.Scope, m.Name, user, "backup", "")
+		if err != nil {
+			return nil, fmt.Errorf("vault: read %s/%s: %w", m.Scope, m.Name, err)
+		}
+		out = append(out, vaultSecret{Scope: m.Scope, Name: m.Name, Agents: m.Agents, Value: val})
+	}
+	return out, nil
 }
 
 func mustRead(p string) []byte { b, _ := os.ReadFile(p); return b }
@@ -319,13 +547,14 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
-// copyTree copies a directory; a missing source is an empty tree.
-func copyTree(src, dst string) error {
+// copyTree copies the regular files of a directory, leaving out those whose name skip (when not nil) names; a missing
+// source is an empty tree.
+func copyTree(src, dst string, skip func(name string) bool) error {
 	if _, err := os.Stat(src); err != nil {
 		return nil
 	}
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !d.Type().IsRegular() {
+		if err != nil || d.IsDir() || !d.Type().IsRegular() || (skip != nil && skip(d.Name())) {
 			return err
 		}
 		rel, _ := filepath.Rel(src, p)

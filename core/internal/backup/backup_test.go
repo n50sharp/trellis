@@ -115,3 +115,139 @@ func TestRunVerifyKeepAndKey(t *testing.T) {
 		t.Fatal("flipped byte verified")
 	}
 }
+
+// TestMain points every default dir outside the state dir at a temp dir, so no test reads or writes this machine's
+// install (bk0 Evidence 11: a restore with the env on the live aux config would delete it). Tests that need a dir set
+// it themselves.
+func TestMain(m *testing.M) {
+	tmp, err := os.MkdirTemp("", "backup-test-dirs-")
+	if err != nil {
+		panic(err)
+	}
+	defaultCoreConfig = func() string { return filepath.Join(tmp, "config") }
+	defaultHomes = func() string { return filepath.Join(tmp, "agents") }
+	os.Setenv("TRELLIS_AUX_CONFIG", filepath.Join(tmp, "auxconf"))
+	os.Setenv("TRELLIS_AUX_STATE", filepath.Join(tmp, "auxstate"))
+	code := m.Run()
+	os.RemoveAll(tmp)
+	os.Exit(code)
+}
+
+func writeFiles(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for rel, body := range files {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// bk1a step 2: core config, aux config, learned skills and aux state files, and the agents' skills and notes go into the
+// backup; the aux databases, .bak copies, browser profiles (O4) and checkpoints do not. A restore writes them back
+// into the dirs it is given and touches neither the env's aux dirs nor this machine's defaults (bk0 Evidence 11).
+func TestRestoreUsesGivenDirs(t *testing.T) {
+	OpenOwnLedger = true
+	t.Cleanup(func() { OpenOwnLedger = false })
+	st := newState(t)
+	root := t.TempDir()
+	src := Dirs{AuxConfig: filepath.Join(root, "src", "auxconf"), AuxState: filepath.Join(root, "src", "auxstate"),
+		CoreConfig: filepath.Join(root, "src", "config"), Homes: filepath.Join(root, "src", "agents")}
+	writeFiles(t, src.AuxConfig, map[string]string{"agents/alpha.toml": "a", "models.toml": "m"})
+	writeFiles(t, src.AuxState, map[string]string{"skills/s1.md": "s", "realm-skills/r.md": "r", "team.json": "{}", "node.db": "x", "mission.db-wal": "x"})
+	writeFiles(t, src.CoreConfig, map[string]string{"core.toml": "c", "egress.toml": "e", "owner-keys.json": "[]", "core.toml.bak": "old"})
+	writeFiles(t, src.Homes, map[string]string{"alpha/skills/k.md": "k", "alpha/notes/n.md": "n", "alpha/panes/cookie": "c", "alpha/checkpoints/c1": "c"})
+	key := filepath.Join(root, "owner.key")
+	if _, err := InitKey(st, key, false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(st, RunParams{Target: filepath.Join(root, "tgt"), Dirs: src})
+	if err != nil || !res.OK {
+		t.Fatalf("run: %v %+v", err, res)
+	}
+	saved := []string{"aux/config/agents/alpha.toml", "aux/config/models.toml", "aux/state/skills/s1.md", "aux/state/realm-skills/r.md",
+		"aux/state/team.json", "core/config/core.toml", "core/config/egress.toml", "core/config/owner-keys.json",
+		"agents/alpha/skills/k.md", "agents/alpha/notes/n.md", "core/vault.enc", "core/realm.key.enc"}
+	for _, f := range saved {
+		if _, err := os.Stat(filepath.Join(res.Dir, filepath.FromSlash(f))); err != nil {
+			t.Errorf("backup misses %s", f)
+		}
+	}
+	for _, f := range []string{"aux/state/node.db", "aux/state/mission.db-wal", "core/config/core.toml.bak", "agents/alpha/panes/cookie", "agents/alpha/checkpoints/c1"} {
+		if _, err := os.Stat(filepath.Join(res.Dir, filepath.FromSlash(f))); err == nil {
+			t.Errorf("backup holds %s", f)
+		}
+	}
+
+	// The env names "live" aux dirs; the restore is given others and must leave the live ones alone.
+	live := filepath.Join(root, "live")
+	writeFiles(t, live, map[string]string{"auxconf/agents/live.toml": "live", "auxstate/node.db": "live"})
+	t.Setenv("TRELLIS_AUX_CONFIG", filepath.Join(live, "auxconf"))
+	t.Setenv("TRELLIS_AUX_STATE", filepath.Join(live, "auxstate"))
+	dst := Dirs{AuxConfig: filepath.Join(root, "dst", "auxconf"), AuxState: filepath.Join(root, "dst", "auxstate"),
+		CoreConfig: filepath.Join(root, "dst", "config"), Homes: filepath.Join(root, "dst", "agents")}
+	writeFiles(t, dst.AuxState, map[string]string{"node.db": "stale", "fleet.db-shm": "stale"})
+	writeFiles(t, dst.Homes, map[string]string{"alpha/skills/new-since.md": "x", "alpha/panes/keep": "p"})
+	fresh := filepath.Join(root, "fresh")
+	if _, err := Restore(RestoreConfig{Dir: res.Dir, StateDir: fresh, KeyFile: key, BumpEpoch: true,
+		AuxConfig: dst.AuxConfig, AuxState: dst.AuxState, CoreConfig: dst.CoreConfig, Homes: dst.Homes}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"auxconf/agents/alpha.toml", "auxconf/models.toml", "auxstate/skills/s1.md", "auxstate/realm-skills/r.md", "auxstate/team.json",
+		"config/core.toml", "config/egress.toml", "config/owner-keys.json", "agents/alpha/skills/k.md", "agents/alpha/notes/n.md", "agents/alpha/panes/keep"} {
+		if _, err := os.Stat(filepath.Join(root, "dst", filepath.FromSlash(f))); err != nil {
+			t.Errorf("restore did not write %s", f)
+		}
+	}
+	for _, f := range []string{"auxstate/node.db", "auxstate/fleet.db-shm", "agents/alpha/skills/new-since.md"} {
+		if _, err := os.Stat(filepath.Join(root, "dst", filepath.FromSlash(f))); err == nil {
+			t.Errorf("restore left %s", f)
+		}
+	}
+	for _, f := range []string{"auxconf/agents/live.toml", "auxstate/node.db"} {
+		if string(mustRead(filepath.Join(live, filepath.FromSlash(f)))) != "live" {
+			t.Errorf("restore touched the env's %s", f)
+		}
+	}
+}
+
+// bk1a step 2: `backup set-key` gives every machine the one fleet owner key; a backup made there opens with that
+// owner's private key.
+func TestSetKey(t *testing.T) {
+	root := t.TempDir()
+	key := filepath.Join(root, "owner.key")
+	fp, err := InitKey(filepath.Join(root, "overlord"), key, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := filepath.Join(root, "overlord", "backup", "owner.pub")
+	st := filepath.Join(root, "minion")
+	if got, err := SetKey(st, pub, false); err != nil || got != fp {
+		t.Fatalf("set-key: %q %v, want %s", got, err, fp)
+	}
+	if got, err := SetKey(st, pub, false); err != nil || got != fp {
+		t.Fatalf("same key again: %q %v", got, err)
+	}
+	if string(mustRead(filepath.Join(st, "backup", "owner.pub"))) != string(mustRead(pub)) {
+		t.Fatal("owner.pub not installed")
+	}
+	if _, err := InitKey(filepath.Join(root, "other"), filepath.Join(root, "other.key"), false); err != nil {
+		t.Fatal(err)
+	}
+	otherPub := filepath.Join(root, "other", "backup", "owner.pub")
+	if _, err := SetKey(st, otherPub, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("another key without --force: %v", err)
+	}
+	if _, err := SetKey(st, key, true); err == nil {
+		t.Fatal("a private key file was accepted as the public key")
+	}
+	if s, _ := Status(st); s.KeyFP == nil || *s.KeyFP != fp {
+		t.Fatalf("status key %v, want %s", s.KeyFP, fp)
+	}
+	if _, err := SetKey(st, otherPub, true); err != nil {
+		t.Fatal(err)
+	}
+}

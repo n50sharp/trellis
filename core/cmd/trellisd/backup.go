@@ -1,5 +1,7 @@
-// trellisd backup init-key|run|verify. `run` asks a running serve over the admin
+// trellisd backup init-key|set-key|run|verify. `run` asks a running serve over the admin
 // endpoint (it holds the ledger) and falls back to running in-process like ctl does.
+// v1.3.2 bk1a (docs/v1.3.2/bk0-backup-all-machines.md option A): set-key installs the one fleet owner key on every
+// machine; run --aux-config/--aux-state/--core-config/--homes-dir back up other dirs in-process, with serve stopped.
 package main
 
 import (
@@ -9,6 +11,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/backup"
@@ -16,18 +20,25 @@ import (
 	"trellis.dev/core/internal/ledger"
 )
 
-const backupUsage = "usage: trellisd backup init-key --out <file> [--force] | run [--target dir] [--keep n] | verify <dir>"
+const backupUsage = "usage: trellisd backup init-key --out <file> [--force] | set-key <owner.pub> [--force] | " +
+	"run [--target dir] [--keep n] [--aux-config dir] [--aux-state dir] [--core-config file] [--homes-dir dir] | verify <dir>"
 
 func runBackup(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, backupUsage)
 		return 2
 	}
-	sub := args[0]
+	sub, rest := args[0], args[1:]
+	var pos string // set-key and verify take their file first; flags may follow it
+	if len(rest) > 0 && len(rest[0]) > 0 && rest[0][0] != '-' {
+		pos, rest = rest[0], rest[1:]
+	}
 	fs := flag.NewFlagSet("backup "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	defSock, defPipe := defaultCtlEndpoints()
 	var out, target, socket, pipe, stateDir string
+	var dirs backup.Dirs
+	var coreConfig string
 	var force bool
 	var keep int
 	fs.StringVar(&stateDir, "state-dir", accounts.DefaultConfig().StateDir, "core state directory")
@@ -37,8 +48,18 @@ func runBackup(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	fs.IntVar(&keep, "keep", 0, "run: backups to keep (default 7)")
 	fs.StringVar(&socket, "socket", defSock, "core admin socket")
 	fs.StringVar(&pipe, "pipe", defPipe, "core admin pipe (Windows)")
-	if err := fs.Parse(args[1:]); err != nil {
+	fs.StringVar(&dirs.AuxConfig, "aux-config", "", "run: aux config dir (default env TRELLIS_AUX_CONFIG, else the install's)")
+	fs.StringVar(&dirs.AuxState, "aux-state", "", "run: aux state dir (default env TRELLIS_AUX_STATE, else the install's)")
+	fs.StringVar(&coreConfig, "core-config", "", "run: core.toml; its dir holds the core config files (default the install's)")
+	fs.StringVar(&dirs.Homes, "homes-dir", "", "run: parent directory of the agent homes (default the install's)")
+	if err := fs.Parse(rest); err != nil {
 		return 2
+	}
+	if pos == "" && fs.NArg() > 0 {
+		pos = fs.Arg(0)
+	}
+	if coreConfig != "" {
+		dirs.CoreConfig = filepath.Dir(coreConfig)
 	}
 	fail := func(err error) int { fmt.Fprintln(stderr, "trellisd backup:", err); return 1 }
 	switch sub {
@@ -52,16 +73,40 @@ func runBackup(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			return fail(err)
 		}
 		fmt.Fprintf(stdout, "owner key fingerprint %s\nkeep %s off this machine\n", fp, out)
-	case "run":
-		p := backup.RunParams{Target: target, Keep: keep}
-		var res backup.RunResult
-		err := callCoreRPC(socket, pipe, "backup.run", p, &res)
-		var ee *errs.Error
-		if err != nil && errors.As(err, &ee) {
+	case "set-key":
+		if pos == "" {
+			fmt.Fprintln(stderr, backupUsage)
+			return 2
+		}
+		fp, err := backup.SetKey(stateDir, pos, force)
+		if err != nil {
 			return fail(err)
 		}
-		if err != nil { // no serve answering: run in-process
+		fmt.Fprintf(stdout, "this machine's backups are sealed to owner key %s\n", fp)
+	case "run":
+		p := backup.RunParams{Target: target, Keep: keep, Dirs: dirs}
+		var res backup.RunResult
+		inProcess := dirs != (backup.Dirs{})
+		if inProcess {
+			// Named dirs: serve backs up its own, so this runs here and only while serve is stopped.
+			if err := os.MkdirAll(stateDir, 0o755); err != nil {
+				return fail(err)
+			}
+			lock, err := acquireLedgerLock(filepath.Join(stateDir, "ledger.db"))
+			if err != nil {
+				return fail(fmt.Errorf("serve is running (%v): it backs up its own dirs; stop it to name others", err))
+			}
+			defer lock.Close()
+		} else if err := callCoreRPC(socket, pipe, "backup.run", p, &res); err != nil {
+			var ee *errs.Error
+			if errors.As(err, &ee) {
+				return fail(err)
+			}
+			inProcess = true // no serve answering
+		}
+		if inProcess {
 			backup.OpenOwnLedger = true
+			var err error
 			if res, err = backup.Run(stateDir, p); err != nil {
 				return fail(err)
 			}
@@ -72,11 +117,11 @@ func runBackup(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			return 1
 		}
 	case "verify":
-		if fs.NArg() != 1 {
+		if pos == "" {
 			fmt.Fprintln(stderr, backupUsage)
 			return 2
 		}
-		if err := backup.Verify(fs.Arg(0)); err != nil {
+		if err := backup.Verify(pos); err != nil {
 			return fail(err)
 		}
 		fmt.Fprintln(stdout, "backup verified")

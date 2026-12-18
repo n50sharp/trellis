@@ -30,6 +30,9 @@ func TestRestoreCLI(t *testing.T) {
 	key, target := filepath.Join(root, "owner.key"), filepath.Join(root, "tgt")
 	for _, a := range [][]string{{"init-key", "--out", key}, {"run", "--target", target}} {
 		var o, e bytes.Buffer
+		if a[0] == "run" {
+			a = append(a, tempDirFlags(root)...)
+		}
 		if c := run(append([]string{"backup", a[0], "--state-dir", st, "--socket", sock, "--pipe", pipe}, a[1:]...), &o, &e); c != 0 {
 			t.Fatalf("%v: %q", a, e.String())
 		}
@@ -38,12 +41,12 @@ func TestRestoreCLI(t *testing.T) {
 	dir := filepath.Join(target, ents[0].Name())
 	fresh := filepath.Join(root, "fresh")
 	var o, e bytes.Buffer
-	if c := run([]string{"restore", dir, "--state-dir", fresh, "--owner-key", key}, &o, &e); c == 0 || !strings.Contains(e.String(), "--bump-epoch") {
+	if c := run(append([]string{"restore", dir, "--state-dir", fresh, "--owner-key", key}, tempDirFlags(root)...), &o, &e); c == 0 || !strings.Contains(e.String(), "--bump-epoch") {
 		t.Fatalf("no bump: %d %q", c, e.String())
 	}
 	o.Reset()
 	e.Reset()
-	if c := run([]string{"restore", dir, "--state-dir", fresh, "--owner-key", key, "--bump-epoch"}, &o, &e); c != 0 || !strings.Contains(o.String(), "announces epoch 2") {
+	if c := run(append([]string{"restore", dir, "--state-dir", fresh, "--owner-key", key, "--bump-epoch"}, tempDirFlags(root)...), &o, &e); c != 0 || !strings.Contains(o.String(), "announces epoch 2") {
 		t.Fatalf("restore: %d %q %q", c, o.String(), e.String())
 	}
 	if id, err := realm.LoadIdentity(fresh); err != nil || id.Epoch() != 2 {
