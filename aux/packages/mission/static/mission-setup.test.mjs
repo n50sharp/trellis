@@ -7,7 +7,7 @@ import { FakeDocument } from "../src/kanban/fakedom.ts";
 import { MISSION_ID_STORAGE_KEY, SAMPLE_MISSION_FIXTURE, mountMissionSetup } from "./mission-setup.mjs";
 import { makeFakeFetch, makeMemoryStorage as makeFakeStorage } from "./test-kit.mjs";
 
-function makeMissionSetupDom() {
+function makeMissionSetupDom({ planStyle = false } = {}) {
   const doc = new FakeDocument();
   const make = (tag, id, cls = "") => {
     const el = doc.createElement(tag);
@@ -75,12 +75,20 @@ function makeMissionSetupDom() {
   const btnDeleteCancel = make("button", "btn-delete-cancel");
   deleteRow.append(deleteText, btnDeleteConfirm, btnDeleteCancel);
   const assistSlot = make("aside", "assist-slot");
+  // v1.3.2 ui16: the 'Plan as steps / Plan as task cards' switch is two radios (steps is checked to start with).
+  const planStyleSteps = make("input", "plan-style-steps");
+  planStyleSteps.value = "steps";
+  planStyleSteps.checked = true;
+  const planStyleCards = make("input", "plan-style-cards");
+  planStyleCards.value = "cards";
+  planStyleCards.checked = false;
 
   doc.body.append(
     flowSlot,
     sampleDataTag,
     fieldName,
     fieldObjective,
+    ...(planStyle ? [planStyleSteps, planStyleCards] : []),
     moreDetails,
     setupFeedback,
     btnBackOperate,
@@ -866,4 +874,97 @@ test("R122: a stopped (failed) mission can be set up again too; a running one st
     await api.ready;
     assert.equal(doc.getElementById("btn-next").hidden, locked, state);
   }
+});
+
+// ---- v1.3.2 ui16: the setup page switch "Plan as steps / Plan as task cards" is sent as fields.plan_style ----
+
+const planStyleOf = (call) => call.body.fields.plan_style;
+/** Pick one choice the way a click on its radio does. */
+function pickPlanStyle(doc, which) {
+  doc.getElementById("plan-style-steps").checked = which === "steps";
+  doc.getElementById("plan-style-cards").checked = which === "cards";
+}
+
+test("ui16: mission-setup.html has the switch: two radios, Plan as steps (checked) and Plan as task cards", () => {
+  const html = readFileSync(new URL("./mission-setup.html", import.meta.url), "utf8");
+  assert.match(html, /<input[^>]*id="plan-style-steps"[^>]*value="steps"[^>]*checked/);
+  assert.match(html, /<input[^>]*id="plan-style-cards"[^>]*value="cards"/);
+  assert.doesNotMatch(html, /<input[^>]*id="plan-style-cards"[^>]*checked/);
+  assert.match(html, /Plan as steps/);
+  assert.match(html, /Plan as task cards/);
+});
+
+test("ui16: a new mission posts plan_style 'steps' by default", async () => {
+  const { doc } = makeMissionSetupDom({ planStyle: true });
+  const { fetch: fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
+    "POST /mission/api/missions": () => ({ status: 201, body: { mission: { mission_id: "mis_ps_1", state: "draft" } } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?new=1" }, navigate: () => {} });
+  await api.ready;
+  doc.getElementById("field-objective").value = "Plan style default";
+  await api.handleNext();
+  const post = calls.find((c) => c.method === "POST");
+  assert.equal(planStyleOf(post), "steps");
+});
+
+test("ui16: picking Plan as task cards posts plan_style 'cards' on create", async () => {
+  const { doc } = makeMissionSetupDom({ planStyle: true });
+  const { fetch: fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
+    "POST /mission/api/missions": () => ({ status: 201, body: { mission: { mission_id: "mis_ps_2", state: "draft" } } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?new=1" }, navigate: () => {} });
+  await api.ready;
+  doc.getElementById("field-objective").value = "Plan style cards";
+  pickPlanStyle(doc, "cards");
+  await api.handleNext();
+  assert.equal(planStyleOf(calls.find((c) => c.method === "POST")), "cards");
+});
+
+test("ui16: a mission with no stored plan_style shows Plan as steps and saves 'steps'; picking cards saves 'cards' on update", async () => {
+  const { doc } = makeMissionSetupDom({ planStyle: true });
+  const { fetch: fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
+    "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: PLANNED } }),
+    "PATCH /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: { ...PLANNED, state: "draft" } } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?mission=m-planned" }, navigate: () => {} });
+  await api.ready;
+  assert.equal(doc.getElementById("plan-style-steps").checked, true, "Plan as steps is the shown choice");
+  assert.equal(doc.getElementById("plan-style-cards").checked, false);
+  await api.handleNext();
+  assert.equal(planStyleOf(calls.filter((c) => c.method === "PATCH")[0]), "steps");
+
+  pickPlanStyle(doc, "cards");
+  await api.handleNext();
+  assert.equal(planStyleOf(calls.filter((c) => c.method === "PATCH")[1]), "cards");
+});
+
+test("ui16: a stored 'cards' mission shows Plan as task cards and keeps 'cards' when saved untouched", async () => {
+  const { doc } = makeMissionSetupDom({ planStyle: true });
+  const { fetch: fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true } }),
+    "GET /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: { ...PLANNED, plan_style: "cards" } } }),
+    "PATCH /mission/api/missions/m-planned": () => ({ status: 200, body: { mission: { ...PLANNED, state: "draft" } } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?mission=m-planned" }, navigate: () => {} });
+  await api.ready;
+  assert.equal(doc.getElementById("plan-style-cards").checked, true, "Plan as task cards is the shown choice");
+  assert.equal(doc.getElementById("plan-style-steps").checked, false);
+  await api.handleNext();
+  assert.equal(planStyleOf(calls.find((c) => c.method === "PATCH")), "cards");
+});
+
+test("ui16: a page without the switch sends no plan_style (the mission keeps what it has)", async () => {
+  const { doc } = makeMissionSetupDom();
+  const { fetch: fetchFn, calls } = makeFakeFetch({
+    "GET /mission/api/flow": () => ({ status: 200, body: { setup_complete: true } }),
+    "POST /mission/api/missions": () => ({ status: 201, body: { mission: { mission_id: "mis_ps_3", state: "draft" } } }),
+  });
+  const api = mountMissionSetup({ doc, fetchFn, storage: makeFakeStorage(), location: { search: "?new=1" }, navigate: () => {} });
+  await api.ready;
+  doc.getElementById("field-objective").value = "No switch";
+  await api.handleNext();
+  assert.equal("plan_style" in calls.find((c) => c.method === "POST").body.fields, false);
 });
