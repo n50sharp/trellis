@@ -277,6 +277,25 @@ export function matchStaleModel(modelId, listed) {
   return undefined;
 }
 
+// cs1b (cs0 option A2, Overlord only): the plain words the owner sees while signing in to Claude. The page shows
+// the link and passes the pasted code on; it keeps neither (docs/v1.3.2/cs0-claude-signin.md, Verdict).
+const CLAUDE_LOGIN_URL = "/mission/api/welcome/claude/login";
+const CLAUDE_CODE_URL = "/mission/api/welcome/claude/login/code";
+const CLAUDE_LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
+const CLAUDE_NOT_SIGNED_LINE = "Claude is not signed in for Kheira yet. Kheira runs as its own Windows account, so your own Claude sign-in on this PC does not count.";
+const CLAUDE_STEP1 = "1. Open this link and sign in with your Claude account: ";
+const CLAUDE_STEP2 = "2. Claude shows a code. Copy it and paste it here.";
+const CLAUDE_BAD_CODE_LINE = "That code did not work. Codes work once and only for a few minutes. Start again.";
+const CLAUDE_TIMED_OUT_LINE = "The sign-in timed out. Start again.";
+const CLAUDE_START_FAILED_LINE = "Could not start the Claude sign-in. Try again.";
+const CLAUDE_EMPTY_CODE_LINE = "Paste the code Claude showed you.";
+const CLAUDE_JSON_HEADERS = { Accept: "application/json", "Content-Type": "application/json" };
+
+function claudeDoneLine(plan) {
+  const who = typeof plan === "string" && plan.trim() ? `Signed in to Claude (${plan.trim()}).` : "Signed in to Claude.";
+  return `${who} Chat, missions and the planner use this sign-in. Kheira does not keep your password or token; Claude Code keeps the sign-in on this PC.`;
+}
+
 /**
  * Mount the interactive welcome controller onto root.
  */
@@ -290,6 +309,9 @@ export function mountWelcome(root, opts = {}) {
   const doFetch = opts.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
   const navigate = opts.navigate ?? pageNavigate;
   const nousPollMs = typeof opts.nousPollMs === "number" ? opts.nousPollMs : 2000;
+  const setLoginTimer = opts.timers?.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+  const clearLoginTimer = opts.timers?.clearTimeout ?? ((h) => globalThis.clearTimeout(h));
+  const win = opts.win ?? (typeof window !== "undefined" ? window : null);
   const pageLoader = createPageLoader(doc);
 
   const byId = (id) => root.querySelector(`#${id}`) ?? doc?.getElementById?.(id) ?? null;
@@ -372,8 +394,12 @@ export function mountWelcome(root, opts = {}) {
       state: "",
       line: "",
       hint: "",
+      // what the last sign-in attempt told the owner (wrong code, timed out, ...); never the code itself
+      notice: "",
     },
   };
+  // the sign-in in flight: only flags and a timer, never the link's code or the pasted one
+  const login = { active: false, busy: false, timer: null };
   let modelsPending = Promise.resolve();
   let nousPending = Promise.resolve();
   let claudePending = Promise.resolve();
@@ -695,7 +721,49 @@ export function mountWelcome(root, opts = {}) {
     refreshBtn.className = "btn";
     refreshBtn.textContent = "Check status";
 
-    box.append(costNote, statusLine, hintLine, refreshBtn);
+    const signinBtn = doc.createElement("button");
+    signinBtn.type = "button";
+    signinBtn.id = "claude-signin-btn";
+    signinBtn.className = "btn pri";
+    signinBtn.textContent = "Sign in to Claude";
+    signinBtn.hidden = true;
+
+    const steps = doc.createElement("div");
+    steps.id = "claude-login-steps";
+    steps.hidden = true;
+    const step1 = doc.createElement("p");
+    step1.id = "claude-step1";
+    step1.className = "field-hint";
+    const link = doc.createElement("a");
+    link.id = "claude-login-link";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    step1.append(CLAUDE_STEP1, link);
+    const step2 = doc.createElement("p");
+    step2.id = "claude-step2";
+    step2.className = "field-hint";
+    step2.textContent = CLAUDE_STEP2;
+    const codeInput = doc.createElement("input");
+    codeInput.id = "claude-code";
+    codeInput.type = "text";
+    codeInput.value = "";
+    codeInput.placeholder = "Paste the code";
+    codeInput.setAttribute("aria-label", "Paste the code");
+    codeInput.setAttribute("autocomplete", "off");
+    codeInput.setAttribute("spellcheck", "false");
+    const finishBtn = doc.createElement("button");
+    finishBtn.type = "button";
+    finishBtn.id = "claude-finish-btn";
+    finishBtn.className = "btn pri";
+    finishBtn.textContent = "Finish sign-in";
+    const cancelBtn = doc.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.id = "claude-cancel-btn";
+    cancelBtn.className = "btn";
+    cancelBtn.textContent = "Cancel";
+    steps.append(step1, step2, codeInput, finishBtn, cancelBtn);
+
+    box.append(costNote, statusLine, hintLine, refreshBtn, signinBtn, steps);
     section.append(label, box);
 
     const anchor = dom.keyField || dom.keyInput || dom.continueBtn || dom.errorLine;
@@ -710,7 +778,16 @@ export function mountWelcome(root, opts = {}) {
     dom.claudeStatus = statusLine;
     dom.claudeHint = hintLine;
     dom.claudeRefreshBtn = refreshBtn;
+    dom.claudeSigninBtn = signinBtn;
+    dom.claudeSteps = steps;
+    dom.claudeLink = link;
+    dom.claudeCodeInput = codeInput;
+    dom.claudeFinishBtn = finishBtn;
+    dom.claudeCancelBtn = cancelBtn;
     refreshBtn.addEventListener("click", () => { void fetchClaudeStatus(); });
+    signinBtn.addEventListener("click", () => { void startClaudeLogin(); });
+    finishBtn.addEventListener("click", () => { void finishClaudeLogin(); });
+    cancelBtn.addEventListener("click", () => { void cancelClaudeLogin(); });
   }
 
   function renderClaudeAuth() {
@@ -724,11 +801,146 @@ export function mountWelcome(root, opts = {}) {
     if (dom.keyInput) dom.keyInput.hidden = true;
     if (dom.keyHint) dom.keyHint.hidden = true;
     if (dom.claudeCostNote) dom.claudeCostNote.textContent = "Claude subscription (no cost tracking)";
-    if (dom.claudeStatus) dom.claudeStatus.textContent = state.claude.line || "Checking Claude Code on this machine…";
+    // Sign-in from this page is the Overlord's only (cs1): a minion page keeps showing Claude Code's own status.
+    const canSignIn = state.role !== "minion" && state.claude.state === "not_signed_in";
+    const own = canSignIn ? CLAUDE_NOT_SIGNED_LINE : state.claude.line;
+    if (dom.claudeStatus) dom.claudeStatus.textContent = state.claude.notice || own || "Checking Claude Code on this machine…";
+    // "run claude auth login on this machine" would sign in the wrong Windows account, so it is not shown here
+    const hint = canSignIn ? "" : state.claude.hint;
     if (dom.claudeHint) {
-      dom.claudeHint.textContent = state.claude.hint || "";
-      dom.claudeHint.hidden = !state.claude.hint;
+      dom.claudeHint.textContent = hint || "";
+      dom.claudeHint.hidden = !hint;
     }
+    if (dom.claudeSigninBtn) dom.claudeSigninBtn.hidden = !canSignIn || login.active;
+    if (dom.claudeSteps) dom.claudeSteps.hidden = !login.active;
+    if (dom.claudeFinishBtn) dom.claudeFinishBtn.disabled = login.busy;
+    if (dom.claudeCancelBtn) dom.claudeCancelBtn.disabled = login.busy;
+  }
+
+  function endClaudeLogin() {
+    if (login.timer !== null) clearLoginTimer(login.timer);
+    login.timer = null;
+    login.active = false;
+    if (dom.claudeCodeInput) dom.claudeCodeInput.value = "";
+  }
+
+  /** Best effort: tells the node to stop a waiting sign-in. The page cannot do more if this fails. */
+  function sendClaudeCancel() {
+    if (!doFetch) return Promise.resolve(null);
+    return Promise.resolve(doFetch(CLAUDE_LOGIN_URL, { method: "DELETE", headers: { Accept: "application/json" }, keepalive: true })).catch(() => null);
+  }
+
+  function startClaudeLogin() {
+    const run = (async () => {
+      if (!doFetch || login.busy || login.active) return null;
+      login.busy = true;
+      state.claude.notice = "";
+      setButtonLoading(dom.claudeSigninBtn, true);
+      try {
+        const res = await doFetch(CLAUDE_LOGIN_URL, { method: "POST", headers: CLAUDE_JSON_HEADERS, body: "{}" });
+        const data = await readJsonSafe(res);
+        if (!res?.ok) {
+          state.claude.notice = errorMessage(data, CLAUDE_START_FAILED_LINE);
+          return null;
+        }
+        const url = typeof data?.url === "string" ? data.url : "";
+        // only a plain https link is shown as a link: this text comes from another program's output
+        if (data?.state !== "waiting_code" || !url.startsWith("https://")) {
+          state.claude.notice = CLAUDE_START_FAILED_LINE;
+          void sendClaudeCancel();
+          return null;
+        }
+        dom.claudeLink.href = url;
+        dom.claudeLink.textContent = url;
+        login.active = true;
+        login.timer = setLoginTimer(() => { void timeOutClaudeLogin(); }, CLAUDE_LOGIN_TIMEOUT_MS);
+        login.timer?.unref?.();
+        return data;
+      } catch {
+        state.claude.notice = CLAUDE_START_FAILED_LINE;
+        return null;
+      } finally {
+        login.busy = false;
+        setButtonLoading(dom.claudeSigninBtn, false);
+        renderClaudeAuth();
+        if (login.active) dom.claudeCodeInput?.focus?.();
+      }
+    })();
+    claudePending = run;
+    return run;
+  }
+
+  function finishClaudeLogin() {
+    const run = (async () => {
+      if (!doFetch || login.busy || !login.active) return null;
+      const code = (dom.claudeCodeInput?.value ?? "").trim();
+      if (!code) {
+        state.claude.notice = CLAUDE_EMPTY_CODE_LINE;
+        renderClaudeAuth();
+        return null;
+      }
+      // the box is emptied before the request leaves; the code lives only in this request's body
+      dom.claudeCodeInput.value = "";
+      state.claude.notice = "";
+      login.busy = true;
+      renderClaudeAuth();
+      setButtonLoading(dom.claudeFinishBtn, true);
+      try {
+        const res = await doFetch(CLAUDE_CODE_URL, { method: "POST", headers: CLAUDE_JSON_HEADERS, body: JSON.stringify({ code }) });
+        const data = await readJsonSafe(res);
+        if (res?.ok && data?.state === "signed_in") {
+          endClaudeLogin();
+          state.claude = { state: "ready", line: claudeDoneLine(data?.status?.plan), hint: "", notice: "" };
+          return data;
+        }
+        if (res?.ok) {
+          endClaudeLogin();
+          state.claude.notice = typeof data?.line === "string" && data.line ? data.line : CLAUDE_BAD_CODE_LINE;
+          return data;
+        }
+        // 400 = the box was not a usable code; the sign-in still waits, so keep the box
+        if (res?.status === 400) {
+          state.claude.notice = errorMessage(data, CLAUDE_EMPTY_CODE_LINE);
+          return null;
+        }
+        endClaudeLogin();
+        state.claude.notice = errorMessage(data, CLAUDE_BAD_CODE_LINE);
+        void sendClaudeCancel();
+        return null;
+      } catch {
+        endClaudeLogin();
+        state.claude.notice = CLAUDE_BAD_CODE_LINE;
+        void sendClaudeCancel();
+        return null;
+      } finally {
+        login.busy = false;
+        setButtonLoading(dom.claudeFinishBtn, false);
+        renderClaudeAuth();
+      }
+    })();
+    claudePending = run;
+    return run;
+  }
+
+  /** Cancel button, leaving the page and choosing another provider: stop a waiting sign-in, say nothing if none waits. */
+  function cancelClaudeLogin() {
+    if (!login.active) return Promise.resolve(null);
+    endClaudeLogin();
+    state.claude.notice = "";
+    renderClaudeAuth();
+    const run = sendClaudeCancel();
+    claudePending = run;
+    return run;
+  }
+
+  function timeOutClaudeLogin() {
+    if (!login.active) return Promise.resolve(null);
+    endClaudeLogin();
+    state.claude.notice = CLAUDE_TIMED_OUT_LINE;
+    renderClaudeAuth();
+    const run = sendClaudeCancel();
+    claudePending = run;
+    return run;
   }
 
   function fetchClaudeStatus() {
@@ -738,7 +950,7 @@ export function mountWelcome(root, opts = {}) {
       try {
         const res = await doFetch("/mission/api/welcome/claude/status", { headers: { Accept: "application/json" } });
         if (!res?.ok) {
-          state.claude = { state: "", line: "Could not check Claude Code status.", hint: "" };
+          state.claude = { state: "", line: "Could not check Claude Code status.", hint: "", notice: "" };
           renderClaudeAuth();
           return null;
         }
@@ -747,11 +959,12 @@ export function mountWelcome(root, opts = {}) {
           state: typeof data?.state === "string" ? data.state : "",
           line: typeof data?.line === "string" ? data.line : "",
           hint: typeof data?.hint === "string" ? data.hint : "",
+          notice: "",
         };
         renderClaudeAuth();
         return data;
       } catch {
-        state.claude = { state: "", line: "Could not check Claude Code status.", hint: "" };
+        state.claude = { state: "", line: "Could not check Claude Code status.", hint: "", notice: "" };
         renderClaudeAuth();
         return null;
       } finally {
@@ -1096,6 +1309,7 @@ export function mountWelcome(root, opts = {}) {
     renderNousAuth();
     setFeedback(dom.errorLine, "");
     loadModels(false);
+    if (!isNoKeyProvider(active)) void cancelClaudeLogin();
     if (nextId === "nous") {
       void fetchNousStatus();
     } else if (isNoKeyProvider(active)) {
@@ -1440,6 +1654,9 @@ export function mountWelcome(root, opts = {}) {
       void submit();
     });
   }
+
+  // leaving the page ends a waiting Claude sign-in on the node (it would otherwise run its full 10 minutes)
+  win?.addEventListener?.("pagehide", () => { void cancelClaudeLogin(); });
 
   const ready = load();
 

@@ -8,7 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createMinionUi } from "../src/minionui/ui.ts";
-import { makeFakeFetch } from "./test-kit.mjs";
+import { makeFakeFetch, makeFakeTimers, makeFakeWindow } from "./test-kit.mjs";
 
 const SAMPLE_PROVIDERS = [
   {
@@ -1259,8 +1259,14 @@ test("K54 c4: claude preset hides key field, shows subscription cost notice and 
     const claudeSection = doc.getElementById("claude-auth-section");
     assert.ok(claudeSection && !claudeSection.hidden, "claude auth section must be visible");
     assert.match(claudeSection.textContent, /Claude subscription \(no cost tracking\)/);
-    assert.equal(doc.getElementById("claude-status").textContent, statusCase.line);
-    assert.equal(doc.getElementById("claude-hint").textContent, statusCase.hint);
+    if (statusCase.state === "not_signed_in") {
+      // cs1b: the Overlord page says whose sign-in counts and drops the "run claude auth login here" hint
+      assert.equal(doc.getElementById("claude-status").textContent, CS1B_NOT_SIGNED);
+      assert.equal(doc.getElementById("claude-hint").hidden, true);
+    } else {
+      assert.equal(doc.getElementById("claude-status").textContent, statusCase.line);
+      assert.equal(doc.getElementById("claude-hint").textContent, statusCase.hint);
+    }
 
     // Submit with an old value left in key input -> still ignored and never sent
     doc.getElementById("ai-key").value = "should-never-be-sent";
@@ -1579,4 +1585,218 @@ test("V131 welcome.html has the hidden unknown-model note inside the effort fiel
   assert.match(note[1], /\bclass="field-hint"/);
   assert.match(note[1], /\bhidden\b/);
   assert.equal(note[2], V131_NOTE);
+});
+
+// cs1b: Welcome "Sign in to Claude" over cs1a's aux routes (link, paste the code). The page stores nothing.
+const CS1B_NOT_SIGNED = "Claude is not signed in for Kheira yet. Kheira runs as its own Windows account, so your own Claude sign-in on this PC does not count.";
+const CS1B_STEP1 = "1. Open this link and sign in with your Claude account: ";
+const CS1B_STEP2 = "2. Claude shows a code. Copy it and paste it here.";
+const CS1B_BAD_CODE = "That code did not work. Codes work once and only for a few minutes. Start again.";
+const CS1B_TIMED_OUT = "The sign-in timed out. Start again.";
+const CS1B_URL = "https://claude.ai/oauth/authorize?code=true&client_id=abc";
+const CS1B_DONE = (plan) => `Signed in to Claude (${plan}). Chat, missions and the planner use this sign-in. Kheira does not keep your password or token; Claude Code keeps the sign-in on this PC.`;
+const CS1B_PRESET = {
+  id: "claude",
+  label: "Claude Code (subscription)",
+  base_url: "https://api.anthropic.com",
+  api: "anthropic-messages",
+  key_header: "",
+  key_scheme: "",
+  models: [{ id: "claude-sonnet-5-5[1m]", label: "Claude Sonnet 5.5", context_window: 1_000_000, max_output: 64_000 }],
+};
+const CS1B_NOT_SIGNED_STATUS = {
+  state: "not_signed_in", installed: true, signed_in: false, version: "2.1.346", plan: "",
+  line: "Claude Code 2.1.346 is installed, but not signed in.",
+  hint: "Run claude auth login on this machine, then refresh this check.",
+};
+
+async function cs1bMount({ role = "overlord", routes = {}, timers = makeFakeTimers(), win = makeFakeWindow() } = {}) {
+  const providers = [...SAMPLE_PROVIDERS, CS1B_PRESET];
+  const { doc, root } = makeModelDom();
+  const { fetch, calls } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({ status: 200, body: { name: "Ada", provider: "nous", model: "deepseek/deepseek-v4-flash-0731", done: false, providers } }),
+    "GET /ops/setup/provider": () => ({ status: 200, body: { provider: "nous", key_set: false } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", setup_complete: false, role } }),
+    "GET /mission/api/welcome/models?provider=nous": () => ({ status: 200, body: { provider: "nous", source: "builtin", models: SAMPLE_PROVIDERS[1].models } }),
+    "GET /mission/api/welcome/models?provider=claude": () => ({ status: 200, body: { provider: "claude", source: "builtin", fetched_at: null, message: "", models: CS1B_PRESET.models } }),
+    "GET /mission/api/welcome/claude/status": () => ({ status: 200, body: CS1B_NOT_SIGNED_STATUS }),
+    "DELETE /mission/api/welcome/claude/login": () => ({ status: 200, body: { state: "cancelled" } }),
+    ...routes,
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {}, nousPollMs: 0, timers, win });
+  await ctrl.ready;
+  await ctrl.modelsReady();
+  doc.getElementById("provider").value = "claude";
+  doc.getElementById("provider").dispatch("change");
+  await ctrl.modelsReady();
+  await ctrl.claudeReady();
+  const el = (id) => doc.getElementById(id);
+  return { doc, ctrl, calls, timers, win, el };
+}
+const cs1bCalls = (calls, method, url) => calls.filter((c) => c.method === method && c.url === url);
+const CS1B_LOGIN = "/mission/api/welcome/claude/login";
+const CS1B_CODE = "/mission/api/welcome/claude/login/code";
+
+async function cs1bStarted(extra = {}) {
+  const m = await cs1bMount({
+    ...extra,
+    routes: { [`POST ${CS1B_LOGIN}`]: () => ({ status: 200, body: { state: "waiting_code", url: CS1B_URL } }), ...(extra.routes ?? {}) },
+  });
+  m.el("claude-signin-btn").click();
+  await m.ctrl.claudeReady();
+  return m;
+}
+
+test("cs1b: not signed in shows the plain Kheira-account line and a 'Sign in to Claude' button", async () => {
+  const { el } = await cs1bMount();
+  assert.equal(el("claude-status").textContent, CS1B_NOT_SIGNED);
+  const btn = el("claude-signin-btn");
+  assert.ok(btn, "sign-in button exists");
+  assert.equal(btn.textContent, "Sign in to Claude");
+  assert.equal(btn.hidden, false);
+  assert.equal(el("claude-login-steps").hidden, true, "the link and code box wait for the button");
+  assert.equal(el("claude-hint").hidden, true, "the old 'run claude auth login on this machine' hint is wrong for Kheira's account");
+});
+
+test("cs1b: the button posts start and shows the link (new tab) with the paste box", async () => {
+  const { el, calls } = await cs1bStarted();
+  assert.equal(cs1bCalls(calls, "POST", CS1B_LOGIN).length, 1);
+  assert.equal(el("claude-login-steps").hidden, false);
+  assert.equal(el("claude-signin-btn").hidden, true);
+  assert.equal(el("claude-step1").textContent, CS1B_STEP1 + CS1B_URL);
+  const link = el("claude-login-link");
+  assert.equal(link.href, CS1B_URL);
+  assert.equal(link.target, "_blank");
+  assert.match(link.rel, /noopener/);
+  assert.equal(el("claude-step2").textContent, CS1B_STEP2);
+  assert.equal(el("claude-code").placeholder, "Paste the code");
+  assert.equal(el("claude-finish-btn").textContent, "Finish sign-in");
+});
+
+test("cs1b: start that fails (409 already running) shows the server's words and keeps the button", async () => {
+  const { el } = await cs1bMount({
+    routes: { [`POST ${CS1B_LOGIN}`]: () => ({ status: 409, body: { error: { code: "E_CONFLICT", message: "A Claude sign-in is already running. Finish it or cancel it first." } } }) },
+  });
+  el("claude-signin-btn").click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(el("claude-status").textContent, "A Claude sign-in is already running. Finish it or cancel it first.");
+  assert.equal(el("claude-login-steps").hidden, true);
+  assert.equal(el("claude-signin-btn").hidden, false);
+});
+
+test("cs1b: 'Finish sign-in' posts the pasted code once, shows the signed-in line, and keeps no copy of the code", async () => {
+  let inputWhileInFlight = null;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const m = await cs1bStarted({
+    routes: {
+      [`POST ${CS1B_CODE}`]: async (body) => {
+        inputWhileInFlight = m.el("claude-code").value;
+        await gate;
+        return { status: 200, body: { state: "signed_in", line: "Ready (Claude Max, Claude Code 2.1.346)", status: { state: "ready", plan: "Claude Max" } } };
+      },
+    },
+  });
+  const { el, calls, ctrl } = m;
+  el("claude-code").value = "  SECRET-CODE#abc123  ";
+  el("claude-finish-btn").click();
+  el("claude-finish-btn").click(); // a second press while the first runs must not post again
+  assert.equal(el("claude-code").value, "", "the box is emptied before the request leaves");
+  release();
+  await ctrl.claudeReady();
+  await new Promise((r) => setImmediate(r));
+
+  const posts = cs1bCalls(calls, "POST", CS1B_CODE);
+  assert.equal(posts.length, 1, "the code is posted once");
+  assert.deepEqual(posts[0].body, { code: "SECRET-CODE#abc123" });
+  assert.equal(inputWhileInFlight, "", "no copy left in the box while the request runs");
+  assert.equal(el("claude-status").textContent, CS1B_DONE("Claude Max"));
+  assert.equal(el("claude-login-steps").hidden, true);
+  assert.equal(el("claude-signin-btn").hidden, true);
+  assert.equal(el("claude-code").value, "");
+  assert.doesNotMatch(JSON.stringify(ctrl.state()), /SECRET-CODE/, "the code is not in page state");
+});
+
+test("cs1b: an empty code box posts nothing", async () => {
+  const { el, calls } = await cs1bStarted();
+  el("claude-code").value = "   ";
+  el("claude-finish-btn").click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(cs1bCalls(calls, "POST", CS1B_CODE).length, 0);
+  assert.equal(el("claude-login-steps").hidden, false, "the box stays so the owner can paste");
+});
+
+test("cs1b: a wrong or old code shows the 'did not work' line and offers to start again", async () => {
+  const { el, ctrl } = await cs1bStarted({
+    routes: { [`POST ${CS1B_CODE}`]: () => ({ status: 200, body: { state: "failed", line: CS1B_BAD_CODE, status: { state: "not_signed_in" } } }) },
+  });
+  el("claude-code").value = "nope";
+  el("claude-finish-btn").click();
+  await ctrl.claudeReady();
+  assert.equal(el("claude-status").textContent, CS1B_BAD_CODE);
+  assert.equal(el("claude-login-steps").hidden, true);
+  assert.equal(el("claude-signin-btn").hidden, false);
+  assert.equal(el("claude-code").value, "");
+});
+
+test("cs1b: a timeout answered by the server (409) shows the timed-out line", async () => {
+  const { el, ctrl } = await cs1bStarted({
+    routes: { [`POST ${CS1B_CODE}`]: () => ({ status: 409, body: { error: { code: "E_CONFLICT", message: CS1B_TIMED_OUT } } }) },
+  });
+  el("claude-code").value = "late";
+  el("claude-finish-btn").click();
+  await ctrl.claudeReady();
+  assert.equal(el("claude-status").textContent, CS1B_TIMED_OUT);
+  assert.equal(el("claude-signin-btn").hidden, false);
+});
+
+test("cs1b: 10 minutes with no code shows the timed-out line and cancels the waiting sign-in", async () => {
+  const { el, calls, timers } = await cs1bStarted();
+  await timers.advanceBy(9 * 60 * 1000);
+  assert.equal(el("claude-login-steps").hidden, false, "still waiting at 9 minutes");
+  await timers.advanceBy(60 * 1000 + 1);
+  assert.equal(el("claude-status").textContent, CS1B_TIMED_OUT);
+  assert.equal(el("claude-login-steps").hidden, true);
+  assert.equal(el("claude-signin-btn").hidden, false);
+  assert.equal(cs1bCalls(calls, "DELETE", CS1B_LOGIN).length, 1);
+});
+
+test("cs1b: Cancel sends DELETE and brings the button back", async () => {
+  const { el, calls, ctrl } = await cs1bStarted();
+  el("claude-cancel-btn").click();
+  await ctrl.claudeReady();
+  assert.equal(cs1bCalls(calls, "DELETE", CS1B_LOGIN).length, 1);
+  assert.equal(el("claude-login-steps").hidden, true);
+  assert.equal(el("claude-signin-btn").hidden, false);
+  assert.equal(el("claude-code").value, "");
+});
+
+test("cs1b: leaving the page or the Claude choice while a sign-in waits sends DELETE; with none waiting it sends nothing", async () => {
+  const idle = await cs1bMount();
+  idle.win.dispatchEvent({ type: "pagehide" });
+  idle.ctrl.onProviderChange("nous");
+  await idle.ctrl.claudeReady();
+  assert.equal(cs1bCalls(idle.calls, "DELETE", CS1B_LOGIN).length, 0, "nothing waits, nothing to cancel");
+
+  const left = await cs1bStarted();
+  left.win.dispatchEvent({ type: "pagehide" });
+  await left.ctrl.claudeReady();
+  assert.equal(cs1bCalls(left.calls, "DELETE", CS1B_LOGIN).length, 1, "pagehide cancels");
+
+  const switched = await cs1bStarted();
+  switched.ctrl.onProviderChange("nous");
+  await switched.ctrl.claudeReady();
+  assert.equal(cs1bCalls(switched.calls, "DELETE", CS1B_LOGIN).length, 1, "choosing another provider cancels");
+});
+
+test("cs1b: a signed-in machine shows no sign-in button; a minion page has none either (Overlord only)", async () => {
+  const ready = await cs1bMount({
+    routes: { "GET /mission/api/welcome/claude/status": () => ({ status: 200, body: { state: "ready", installed: true, signed_in: true, version: "2.1.346", plan: "Claude Max", line: "Ready (Claude Max, Claude Code 2.1.346)", hint: "Uses this machine's Claude Code login. Kheira stores no key or token." } }) },
+  });
+  assert.equal(ready.el("claude-status").textContent, "Ready (Claude Max, Claude Code 2.1.346)");
+  assert.equal(ready.el("claude-signin-btn").hidden, true);
+
+  const minion = await cs1bMount({ role: "minion" });
+  assert.equal(minion.el("claude-signin-btn")?.hidden ?? true, true);
+  assert.notEqual(minion.el("claude-status").textContent, CS1B_NOT_SIGNED);
 });
