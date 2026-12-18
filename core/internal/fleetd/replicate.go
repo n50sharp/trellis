@@ -4,6 +4,8 @@ package fleetd
 // ledger.ack, section 3.1 repl_cursor; architecture 6.2): the minion pushes its ledger after the last acked
 // seq in batches of at most 256 events or 1 MiB; a secret event goes as header plus payload_hash only; a
 // failed push is retried after the outbox backoff; the acked seq is kept in repl_cursor of ledger.db.
+// A ledger.ack with reason "gap" carries the overlord's real head (it was restored from an older backup):
+// the minion rewinds its cursor to it and resends (bk1c, docs/v1.3.2/bk0-backup-all-machines.md Evidence 13).
 
 import (
 	"context"
@@ -32,10 +34,15 @@ type LedgerBatch struct {
 	Events  []ledger.Event `json:"events"`
 }
 
-// LedgerAck is the ledger.ack payload: the highest contiguous seq the overlord accepted.
+// LedgerAck is the ledger.ack payload: the highest contiguous seq the overlord accepted. Reason is set
+// when the batch was refused: AckReasonGap means it started after the overlord's head, AckedSeq.
 type LedgerAck struct {
-	AckedSeq int64 `json:"acked_seq"`
+	AckedSeq int64  `json:"acked_seq"`
+	Reason   string `json:"reason,omitempty"`
 }
+
+// AckReasonGap is the ledger.ack reason for a batch that starts after the overlord's head.
+const AckReasonGap = "gap"
 
 // LedgerReader reads ledger events from a seq (ledger.Writer).
 type LedgerReader interface {
@@ -114,12 +121,13 @@ func (p *Replicator) nextBatch(acked int64) (LedgerBatch, error) {
 }
 
 // Push sends every event after the acked seq and returns how many the overlord acked. It stops at the
-// first failed request or when the overlord makes no progress (a refused event).
+// first failed request or when the overlord makes no progress (a refused event). A gap ack behind the cursor
+// rewinds it once per Push.
 func (p *Replicator) Push(ctx context.Context) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	acked, err := p.Acked()
-	timeout, sent := p.Timeout, 0
+	timeout, sent, rewound := p.Timeout, 0, false
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
@@ -137,9 +145,25 @@ func (p *Replicator) Push(ctx context.Context) (int, error) {
 			return sent, fmt.Errorf("fleetd: ledger push from seq %d: %w", b.FromSeq, err)
 		}
 		var ack LedgerAck
-		if rep.Kind != KindLedgerAck || json.Unmarshal(rep.Payload, &ack) != nil ||
-			ack.AckedSeq > b.Events[len(b.Events)-1].Seq {
+		if rep.Kind != KindLedgerAck || json.Unmarshal(rep.Payload, &ack) != nil {
 			return sent, fmt.Errorf("fleetd: ledger push: bad %s reply", rep.Kind)
+		}
+		if ack.Reason == AckReasonGap {
+			if rewound || ack.AckedSeq < 0 || ack.AckedSeq >= acked {
+				return sent, fmt.Errorf("fleetd: ledger push: overlord head %d does not explain a gap at seq %d",
+					ack.AckedSeq, b.FromSeq)
+			}
+			// The overlord was restored to an older head: resend from there (its duplicate check makes it safe).
+			if err := p.setAcked(ack.AckedSeq); err != nil {
+				return sent, err
+			}
+			acked, rewound = ack.AckedSeq, true
+			continue
+		}
+		if last := b.Events[len(b.Events)-1].Seq; ack.AckedSeq > last {
+			// Not re-applied yet (bk1c handoff): the overlord's events after our head are not fetched back.
+			return sent, fmt.Errorf("fleetd: ledger push: overlord already holds seq %d, past this ledger's seq %d "+
+				"(was this machine restored from an older backup?)", ack.AckedSeq, last)
 		}
 		if ack.AckedSeq <= acked {
 			return sent, fmt.Errorf("fleetd: ledger push: overlord refused seq %d", acked+1)

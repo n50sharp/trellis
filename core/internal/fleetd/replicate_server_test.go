@@ -2,8 +2,11 @@ package fleetd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,30 +68,50 @@ func TestReplServerTamperedPushMakesNoProgress(t *testing.T) {
 	}
 }
 
-func TestReplServerGapRefusedWithoutAck(t *testing.T) {
+// A batch past the overlord's head is a gap: Accept returns the head with ErrLedgerGap and the handler answers
+// ledger.ack {acked_seq: head, reason: "gap"} (bk1c; docs/v1.3.2/bk0-backup-all-machines.md Evidence 13), so a
+// minion whose cursor is ahead (the overlord was restored from an older backup) rewinds and resends.
+func TestReplServerGapAnsweredWithHead(t *testing.T) {
 	rg := newReplRig(t)
 	rg.append(t, 6, ledger.SensitivityInternal, jsonPayload)
 	evs := readAll(t, rg)
-	if _, err := rg.srv.Accept("m1", 1, LedgerBatch{FromSeq: 4, Events: evs[3:]}); !errors.Is(err, ErrLedgerGap) {
-		t.Fatalf("gap Accept err = %v, want ErrLedgerGap", err)
+	rg.srv.Seed("m1", 2, evs[1].Hash, evs[1].TS)
+	if head, err := rg.srv.Accept("m1", 1, LedgerBatch{FromSeq: 4, Events: evs[3:]}); !errors.Is(err, ErrLedgerGap) || head != 2 {
+		t.Fatalf("gap Accept = %d, %v; want head 2, ErrLedgerGap", head, err)
 	}
-	if _, err := rg.srv.Accept("m1", 1, LedgerBatch{FromSeq: 1, Events: evs[2:]}); !errors.Is(err, ErrLedgerGap) {
-		t.Fatalf("from_seq not matching events[0] err = %v, want ErrLedgerGap", err)
+	if head, err := rg.srv.Accept("m1", 1, LedgerBatch{FromSeq: 1, Events: evs[2:]}); !errors.Is(err, ErrLedgerGap) || head != 2 {
+		t.Fatalf("from_seq not matching events[0] = %d, %v; want head 2, ErrLedgerGap", head, err)
 	}
-	// Over the link: a minion whose cursor is past the overlord's head gets no ack (request times out).
-	if err := rg.rep.setAcked(3); err != nil {
+	// On the wire: the gap gets an ack carrying the real head and the reason.
+	rep, err := rg.mn.Request(KindLedgerBatch, "m1", LedgerBatch{FromSeq: 6, Events: evs[5:]}, time.Second)
+	if err != nil {
+		t.Fatalf("gap batch got no reply: %v", err)
+	}
+	var ack LedgerAck
+	if rep.Kind != KindLedgerAck || json.Unmarshal(rep.Payload, &ack) != nil || ack.AckedSeq != 2 || ack.Reason != AckReasonGap {
+		t.Fatalf("gap reply %s %s, want ledger.ack acked_seq 2 reason gap", rep.Kind, rep.Payload)
+	}
+	// Over the link: a minion whose cursor (5) is past the head (2) rewinds to 2 and resends 3..6.
+	if err := rg.rep.setAcked(5); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rg.rep.Push(context.Background()); err == nil {
-		t.Fatal("gap push was acked")
+	if n, err := rg.rep.Push(context.Background()); err != nil || n != 4 {
+		t.Fatalf("Push past the head = %d, %v; want 4 (rewound to 2)", n, err)
 	}
-	if a, _ := rg.rep.Acked(); a != 3 || len(rg.seqs()) != 0 {
-		t.Fatalf("acked %d, delivered %v after a gap", a, rg.seqs())
+	if a, _ := rg.rep.Acked(); a != 6 || fmt.Sprint(rg.seqs()) != "[3 4 5 6]" {
+		t.Fatalf("acked %d, delivered %v; want 6 and [3 4 5 6]", a, rg.seqs())
 	}
-	// Seeded with the head aux holds (overlord restart), the same push continues from 4.
-	rg.srv.Seed("m1", 3, evs[2].Hash, evs[2].TS)
-	if n, err := rg.rep.Push(context.Background()); err != nil || n != 3 {
-		t.Fatalf("Push after Seed = %d, %v; want 3", n, err)
+}
+
+// A minion restored from an older backup pushes seq the overlord already holds; until its own events are
+// re-applied (bk1c handoff, not built) the push fails with a plain cause instead of "bad ledger.ack reply".
+func TestReplicateOverlordAheadSaysSo(t *testing.T) {
+	rg := newReplRig(t)
+	rg.append(t, 3, ledger.SensitivityInternal, jsonPayload)
+	rg.srv.Seed("m1", 8, "sha256:restored-minion-head", "2026-12-18T00:00:00Z")
+	_, err := rg.rep.Push(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "overlord already holds seq 8, past this ledger's seq 3") {
+		t.Fatalf("Push behind the overlord: %v; want the plain restored-from-older-backup cause", err)
 	}
 }
 

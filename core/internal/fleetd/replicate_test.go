@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -264,4 +265,126 @@ func TestReplicateBatchLimits(t *testing.T) {
 		t.Fatalf("Push = %d, %v; want 306", n, err)
 	}
 	wantSeqs(t, rg.seqs(), 306)
+}
+
+// restartOverlord drops the overlord's in-memory heads; on its next batch it reseeds m1's head from what its
+// store holds (rg.delivered), as serveReplication does from ledger.Writer.ImportedHead after a restart.
+func (rg *replRig) restartOverlord() {
+	rg.srv.mu.Lock()
+	defer rg.srv.mu.Unlock()
+	rg.srv.heads = nil
+	rg.srv.Head = func(node string) (int64, string, string, string) {
+		rg.mu.Lock()
+		defer rg.mu.Unlock()
+		if node != "m1" || len(rg.delivered) == 0 {
+			return 0, "", "", ""
+		}
+		e := rg.delivered[len(rg.delivered)-1]
+		return e.Seq, e.Hash, e.TS, e.NodeID
+	}
+}
+
+// wantUnbrokenChain checks every delivered event follows the one before it (seq and prev_hash).
+func wantUnbrokenChain(t *testing.T, evs []ledger.Event) {
+	t.Helper()
+	for i := 1; i < len(evs); i++ {
+		if evs[i].Seq != evs[i-1].Seq+1 || evs[i].PrevHash != evs[i-1].Hash {
+			t.Fatalf("chain breaks at delivered[%d] (seq %d): prev_hash %s, seq %d hash %s",
+				i, evs[i].Seq, evs[i].PrevHash, evs[i-1].Seq, evs[i-1].Hash)
+		}
+	}
+}
+
+// T2a (docs/v1.3.2/bk0-backup-all-machines.md Evidence 13, restore order step 7): the overlord is restored
+// from an older backup, so its stored head for m1 (5) is behind the minion's cursor (8). The overlord answers
+// the gap with its real head, the minion rewinds its cursor and resends, and sync resumes.
+func TestReplicateResumesAfterOverlordRestoredOlder(t *testing.T) {
+	rg := newReplRig(t)
+	ctx := context.Background()
+	rg.append(t, 8, ledger.SensitivityInternal, jsonPayload)
+	if n, err := rg.rep.Push(ctx); err != nil || n != 8 {
+		t.Fatalf("Push = %d, %v; want 8", n, err)
+	}
+	rg.mu.Lock()
+	rg.delivered = rg.delivered[:5] // the restored overlord store has m1 up to seq 5
+	rg.mu.Unlock()
+	rg.restartOverlord()
+	rg.append(t, 2, ledger.SensitivityInternal, jsonPayload)
+	if n, err := rg.rep.Push(ctx); err != nil || n != 5 {
+		t.Fatalf("Push after overlord restore = %d, %v; want 5 (seq 6..10 resent)", n, err)
+	}
+	wantSeqs(t, rg.seqs(), 10)
+	rg.mu.Lock()
+	wantUnbrokenChain(t, rg.delivered)
+	rg.mu.Unlock()
+	if a, _ := rg.rep.Acked(); a != 10 {
+		t.Fatalf("acked = %d, want 10", a)
+	}
+}
+
+// T2b (same evidence, restore step 7, minion half): the minion is restored from a backup taken at seq 5 while
+// the overlord already holds 1..8. Its next event must reach the overlord with an unbroken chain (seq 9 after
+// the overlord's 8), which needs the minion to fetch its own events 6..8 back and re-apply them before writing.
+func TestReplicateMinionRestoredOlderContinuesChain(t *testing.T) {
+	t.Skip("BLOCKED (bk1c handoff): re-applying the overlord's copy of seq 6..8 with their original hashes needs a " +
+		"ledger.Writer method and a fetch kind in schema/v1/fleet/kinds.json, both outside bk1c's owns. Red on main " +
+		"(3cf01fc5 on Ryzen: \"bad ledger.ack reply\"); bk1c only names the cause (TestReplicateOverlordAheadSaysSo)")
+	rg := newReplRig(t)
+	ctx := context.Background()
+	rg.append(t, 5, ledger.SensitivityInternal, jsonPayload)
+	if n, err := rg.rep.Push(ctx); err != nil || n != 5 {
+		t.Fatalf("Push = %d, %v; want 5", n, err)
+	}
+	backup := filepath.Join(t.TempDir(), "ledger-backup.db")
+	rg.reopenMinion(t, func() { copyFile(t, rg.ledPath, backup) }) // backup of ledger.db (cursor 5 inside)
+	rg.append(t, 3, ledger.SensitivityInternal, jsonPayload)
+	if n, err := rg.rep.Push(ctx); err != nil || n != 3 {
+		t.Fatalf("Push = %d, %v; want 3", n, err)
+	}
+	rg.reopenMinion(t, func() { copyFile(t, backup, rg.ledPath) }) // restore: ledger and cursor back at 5
+	if _, err := rg.rep.Push(ctx); err != nil {                    // session start, before anything new is written
+		t.Fatalf("Push after minion restore: %v", err)
+	}
+	rg.append(t, 1, ledger.SensitivityInternal, jsonPayload)
+	if _, err := rg.rep.Push(ctx); err != nil {
+		t.Fatalf("Push of the first new event after restore: %v", err)
+	}
+	wantSeqs(t, rg.seqs(), 9)
+	rg.mu.Lock()
+	wantUnbrokenChain(t, rg.delivered)
+	rg.mu.Unlock()
+}
+
+// reopenMinion closes the minion's ledger and cursor, runs between (a file copy) and opens both again.
+func (rg *replRig) reopenMinion(t *testing.T, between func()) {
+	t.Helper()
+	_ = rg.rep.Close()
+	_ = rg.led.Close()
+	between()
+	led, err := ledger.Open(rg.ledPath, "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = led.Close() })
+	rep, err := OpenReplicator(rg.ledPath, "m1", led, func() *fleet.Link { return rg.mn })
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep.Timeout = rg.rep.Timeout
+	t.Cleanup(func() { _ = rep.Close() })
+	rg.led, rg.rep = led, rep
+}
+
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	for _, sfx := range []string{"-wal", "-shm"} {
+		_ = os.Remove(to + sfx)
+	}
+	b, err := os.ReadFile(from)
+	if err == nil {
+		err = os.WriteFile(to, b, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }

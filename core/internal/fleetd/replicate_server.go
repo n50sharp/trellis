@@ -3,8 +3,9 @@ package fleetd
 // Ledger replication (E13-S01; docs/spec/05-design.md section 4 ledger.batch and
 // ledger.ack, sections 3.1 hash rule and 3.5 fleet_events; architecture 6.2, storage principle 1): the
 // overlord verifies every batch (epoch, node id, hash chain from the last accepted head), acks the highest
-// contiguous seq, ignores duplicates, refuses a gap with no ack, hands verified events to aux and reports
-// per-node acked_seq and sync lag for fleet.status.
+// contiguous seq, ignores duplicates, answers a gap with its real head (reason "gap", so a minion whose cursor
+// is ahead after an overlord restore rewinds: bk1c, docs/v1.3.2/bk0-backup-all-machines.md Evidence 13 and
+// restore order step 7), hands verified events to aux and reports per-node acked_seq and sync lag for fleet.status.
 
 import (
 	"crypto/sha256"
@@ -20,7 +21,8 @@ import (
 	"trellis.dev/core/internal/ledger"
 )
 
-// ErrLedgerGap is returned by Accept when a batch starts after the accepted head (no ack is sent).
+// ErrLedgerGap is returned by Accept, with the accepted head, when a batch starts after that head; the
+// handler answers it with ledger.ack {acked_seq: head, reason: "gap"}.
 var ErrLedgerGap = errors.New("fleetd: ledger batch leaves a gap")
 
 // NodeSync is one node's replication state in fleet.status.
@@ -76,7 +78,8 @@ func (s *ReplServer) now() time.Time {
 
 // Accept verifies batch b from node (the authenticated sender; every event must carry it as node_id) sent in epoch and returns the highest contiguous accepted seq.
 // Events at or below the head are duplicates and ignored; the first event that breaks the chain stops
-// the batch (the prefix before it is accepted). A batch starting after head+1 is ErrLedgerGap.
+// the batch (the prefix before it is accepted). A batch starting after head+1 is ErrLedgerGap, returned
+// with the head.
 func (s *ReplServer) Accept(node string, epoch int64, b LedgerBatch) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -97,7 +100,7 @@ func (s *ReplServer) Accept(node string, epoch int64, b LedgerBatch) (int64, err
 	}
 	seq, hash, ts := h.sync.AckedSeq, h.hash, h.ts
 	if b.FromSeq > seq+1 || (len(b.Events) > 0 && b.Events[0].Seq != b.FromSeq) {
-		return 0, fmt.Errorf("%w: from_seq %d, head %d", ErrLedgerGap, b.FromSeq, seq)
+		return seq, fmt.Errorf("%w: from_seq %d, head %d", ErrLedgerGap, b.FromSeq, seq)
 	}
 	var ok []ledger.Event
 	for _, e := range b.Events {
@@ -143,7 +146,8 @@ func (s *ReplServer) Sync() []NodeSync {
 	return out
 }
 
-// Handler is the ledger.batch handler: it replies ledger.ack unless the batch is refused whole.
+// Handler is the ledger.batch handler: it replies ledger.ack, with reason "gap" and the real head for a gap,
+// unless the batch is refused whole (stale epoch, aux down).
 func (s *ReplServer) Handler(link func() *fleet.Link) fleet.KindHandler {
 	return func(env envelope.Envelope, m fleet.Msg) error {
 		var b LedgerBatch
@@ -151,8 +155,12 @@ func (s *ReplServer) Handler(link func() *fleet.Link) fleet.KindHandler {
 			return nil // never valid: no ack
 		}
 		acked, err := s.Accept(env.Sender, env.Epoch, b)
+		if errors.Is(err, ErrLedgerGap) {
+			// The minion's cursor is past our head (we were restored from an older backup): tell it where we are.
+			return link().Reply(env, m, KindLedgerAck, LedgerAck{AckedSeq: acked, Reason: AckReasonGap})
+		}
 		if err != nil {
-			return nil // gap, stale epoch or aux down: no ack, the minion retries
+			return nil // stale epoch or aux down: no ack, the minion retries
 		}
 		return link().Reply(env, m, KindLedgerAck, LedgerAck{AckedSeq: acked})
 	}
