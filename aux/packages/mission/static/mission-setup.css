@@ -274,6 +274,47 @@ textarea.bad {
   border-color: var(--block);
 }
 
+/* v1.3.2 ui16: two-choice switch; the radios stay in the page (keyboard, screen reader) and the labels draw the pill. */
+.plan-style-switch {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--inset);
+  border: 1px solid var(--line-2);
+  border-radius: var(--rad-sm);
+}
+
+.plan-style-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+
+.plan-style-choice {
+  padding: 6px 14px;
+  border-radius: var(--rad-sm);
+  font-size: 13.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.plan-style-choice:hover {
+  color: var(--text);
+}
+
+.plan-style-input:checked + .plan-style-choice {
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.plan-style-input:focus-visible + .plan-style-choice {
+  box-shadow: 0 0 0 2px var(--bg-ink), 0 0 0 4px var(--accent);
+}
+
 .more-details {
   margin-top: 8px;
   border: 1px solid var(--border);

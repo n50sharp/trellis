@@ -145,6 +145,9 @@ export function mountMissionSetup({
   const el = {
     fieldName: doc.getElementById("field-name"),
     fieldObjective: doc.getElementById("field-objective"),
+    // v1.3.2 ui16: the 'Plan as steps / Plan as task cards' switch (the page may leave it out: the mission then keeps its style)
+    planStyleSteps: doc.getElementById("plan-style-steps"),
+    planStyleCards: doc.getElementById("plan-style-cards"),
     subObjectivesList: doc.getElementById("sub-objectives-list"),
     rolesList: doc.getElementById("roles-list"),
     systemsList: doc.getElementById("systems-list"),
@@ -459,6 +462,22 @@ export function mountMissionSetup({
     ensureTrailingRow(el.machinesList, addMachineRow);
   }
 
+  function hasPlanStyleSwitch() {
+    return Boolean(el.planStyleSteps && el.planStyleCards);
+  }
+
+  /** 'cards' only when Plan as task cards is picked; anything else is 'steps', today's way. */
+  function readPlanStyle() {
+    return el.planStyleCards?.checked ? "cards" : "steps";
+  }
+
+  function setPlanStyle(style) {
+    if (!hasPlanStyleSwitch()) return;
+    const cards = style === "cards";
+    el.planStyleCards.checked = cards;
+    el.planStyleSteps.checked = !cards;
+  }
+
   function getForm() {
     const name = (el.fieldName?.value ?? "").trim();
     return {
@@ -529,6 +548,7 @@ export function mountMissionSetup({
     };
     const machines = readMachines();
     if (machines.length > 0) fields.machines = machines;
+    if (hasPlanStyleSwitch()) fields.plan_style = readPlanStyle();
 
     const areaAsset = (el.fieldAreaAsset?.value ?? "").trim();
     const scope = (el.fieldScope?.value ?? "").trim();
@@ -574,6 +594,7 @@ export function mountMissionSetup({
         systems: readSystems(),
         // Sent whenever the page can edit the pin or the mission has one (an emptied list unpins); otherwise left out
         ...(el.machinesList || state.machines.length > 0 ? { machines: readMachines() } : {}),
+        ...(hasPlanStyleSwitch() ? { plan_style: readPlanStyle() } : {}),
         scope: (el.fieldScope?.value ?? "").trim(),
         time_window:
           winFrom || winTo || winTz
@@ -599,6 +620,8 @@ export function mountMissionSetup({
         : [];
     setSystems(systems);
     setMachines(mission.machines);
+    // A mission with no stored style (or the sample one) shows Plan as steps.
+    setPlanStyle(mission.plan_style ?? mission.fields?.plan_style);
 
     if (el.fieldAreaAsset) el.fieldAreaAsset.value = mission.area_asset || "";
     if (el.fieldScope) el.fieldScope.value = mission.scope || "";

@@ -52,6 +52,17 @@
             ></textarea>
           </section>
 
+          <!-- v1.3.2 ui16: how the plan is made. Steps is today's way and the default; saved as fields.plan_style. -->
+          <section class="setup-section">
+            <h3 id="plan-style-label">How to plan</h3>
+            <div class="plan-style-switch" role="radiogroup" aria-labelledby="plan-style-label">
+              <input id="plan-style-steps" class="plan-style-input" type="radio" name="plan-style" value="steps" checked />
+              <label class="plan-style-choice" for="plan-style-steps">Plan as steps</label>
+              <input id="plan-style-cards" class="plan-style-input" type="radio" name="plan-style" value="cards" />
+              <label class="plan-style-choice" for="plan-style-cards">Plan as task cards</label>
+            </div>
+          </section>
+
           <details id="more-details" class="more-details">
             <summary>More details <span id="more-details-count" class="more-count"></span></summary>
             <div class="more-details-body">
