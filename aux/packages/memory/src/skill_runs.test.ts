@@ -107,6 +107,24 @@ test("C12 skill_run, skill_health_review and skill_hold_lifted land in the ledge
   assert.equal(h3.held_since, null);
 });
 
+test("jv3 an old skill_run record that carries via fast_route still loads, counts and reads as \"a quick route\"", async (t) => {
+  const { db, ledger } = await fixture(t, { vectors: false });
+  // the quick route (JEV) is gone from v1.3.2, but ledgers on disk still hold runs written with it: they must keep loading
+  await ledger.append([
+    { kind: "skill_run", sensitivity: "internal", payload: { run_id: "old-ok", skill: "s9", via: "fast_route", result: "worked", skill_hash: "h9h9h9h9h9h9" } },
+    { kind: "skill_run", sensitivity: "internal", payload: failRun("s9", 1, { skill_hash: "h9h9h9h9h9h9", via: "agent" }) },
+  ]);
+  await new Projector({ db, read: ledger.read }).sync();
+  const row = db.db.prepare("SELECT via, result FROM skill_runs WHERE run_id = 'old-ok'").get() as { via: string; result: string };
+  assert.deepEqual({ ...row }, { via: "fast_route", result: "worked" });
+  assert.equal(skillHealth(db, "s9")!.first_bad_run, "s9-r1");
+  const lines = whatChanged(
+    { run_id: "g", at: "2026-12-01", result: "worked", skill_hash: "x", via: "fast_route" },
+    { run_id: "b", at: "2026-12-02", result: "failed", skill_hash: "x", via: "agent" },
+  );
+  assert.deepEqual(lines, [{ kind: "who_ran", text: "It worked when run by a quick route and failed when run by an agent." }]);
+});
+
 test("C12 30 identical failures -> 1 group with count 30; a changed number keeps the same fp", async (t) => {
   const { db, ledger } = await fixture(t, { vectors: false });
   for (let i = 1; i <= 30; i++) ledger.push({ kind: "skill_run", payload: failRun("weather.app:cloud-layer", i), principal: "aux" });

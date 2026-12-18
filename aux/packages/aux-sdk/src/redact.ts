@@ -252,7 +252,7 @@ export function redactCredentialShapes(text: string, opts: Omit<RedactOptions, "
   return text ? shapes(text, opts, { n: 0 }) : text;
 }
 
-/** agent-runtime name (compaction, handover, fallback reasons, fast_privacy gate). */
+/** agent-runtime name (compaction, handover, fallback reasons). */
 export function redactSecrets(text: string): string {
   return redactSensitiveText(text);
 }

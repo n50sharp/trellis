@@ -1,4 +1,4 @@
-// Verify THIRD_PARTY_NOTICES.md covers every licence in VOICE_FILES and the ported hermes-talk / hermes-jev code.
+// Verify THIRD_PARTY_NOTICES.md covers every licence in VOICE_FILES and the ported hermes-talk code.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -53,7 +53,7 @@ test("THIRD_PARTY_NOTICES.md includes all voice pack components and required att
   }
 });
 
-test("THIRD_PARTY_NOTICES.md includes hermes-talk and hermes-jev MIT notices", () => {
+test("THIRD_PARTY_NOTICES.md includes the hermes-talk MIT notice and no hermes-jev notice", () => {
   const notices = readNotices();
 
   // hermes-talk (MIT, full text; ported player, barge-in order, speech timing, endpointing idea)
@@ -71,9 +71,8 @@ test("THIRD_PARTY_NOTICES.md includes hermes-talk and hermes-jev MIT notices", (
     "hermes-talk section must include the full MIT license text",
   );
 
-  // hermes-jev privacy.py (MIT, ported in agent-runtime/src/fast_privacy.ts)
-  assert.match(notices, /^##\s+hermes-jev\b/m, "hermes-jev heading must be present");
-  assert.ok(notices.includes("privacy.py"), "hermes-jev privacy.py must be cited");
-  assert.ok(notices.includes("fast_privacy.ts"), "agent-runtime/src/fast_privacy.ts must be cited");
-  assert.ok(notices.includes("Steve Darlow"), "hermes-jev copyright holder must appear");
+  // JEV was removed in v1.3.2 with the code ported from it: its notice must go with it (a notice for code that is not shipped is wrong)
+  assert.doesNotMatch(notices, /^##\s+hermes-jev\b/m, "no hermes-jev section: its ported code is deleted");
+  assert.ok(!notices.includes("fast_privacy.ts"), "fast_privacy.ts is deleted, so the notices must not cite it");
+  assert.ok(!notices.includes("Steve Darlow"), "the hermes-jev copyright holder appears only in the deleted notice");
 });

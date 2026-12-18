@@ -174,6 +174,7 @@ export interface BgJobRunPayload {
 
 // --- Skill run record and skill health ---
 
+/** "fast_route" is legacy: the quick route (JEV) was removed in v1.3.2, but ledgers on disk still hold runs written with it, so it stays readable. Nothing writes it any more. */
 export type SkillRunVia = "agent" | "owner" | "test" | "checkup" | "mission" | "fast_route" | "share_test" | "turn";
 /** needs_agent counts as failed; needs_input, untested and already_past count as neither good nor bad; held = refused. */
 export type SkillRunResult = "worked" | "failed" | "needs_input" | "needs_agent" | "untested" | "already_past" | "held";

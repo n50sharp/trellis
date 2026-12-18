@@ -231,7 +231,7 @@ const RAN_BY: Record<string, string> = {
   test: "a test run",
   checkup: "the check-up",
   mission: "a mission",
-  fast_route: "a quick route",
+  fast_route: "a quick route", // legacy: only old runs carry it (the quick route was removed in v1.3.2)
   share_test: "the fleet arrival test",
   turn: "an agent turn",
 };
