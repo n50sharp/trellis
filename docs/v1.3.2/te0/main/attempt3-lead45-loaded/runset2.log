@@ -1,0 +1,29 @@
+=== main -50_0 11:01:03 load13.49,11.09,11.49
+rc=1 Node.js v26.8.1
+  probe:  12546ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:  14067ms close 1000 "" clean=true
+=== main -26_250 11:03:51 load24.52,14.87,12.76
+rc=1 Node.js v26.8.1
+  probe:   5593ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:  11901ms close 1000 "" clean=true
+=== main -14_0 11:05:03 load21.37,15.97,13.31
+rc=1 Node.js v26.8.1
+  probe:   6774ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   9175ms close 1000 "" clean=true
+=== main cut_-26_0 11:08:33 load16.00,15.14,13.50
+rc=1 Node.js v26.8.1
+  probe:   4299ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   4722ms close 1000 "" clean=true
+=== main tail_-26 11:09:21 load23.21,17.11,14.24
+rc=1 Node.js v26.8.1
+  probe:   6661ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   7690ms close 1000 "" clean=true
+=== main owner_-26 11:10:24 load27.58,19.93,15.43
+rc=1 Node.js v26.8.1
+  probe:   1522ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   1636ms close 1000 "" clean=true
+=== main none_0 11:12:50 load14.48,17.39,15.13
+rc=4 247451ms BROWSER DISCONNECTED
+  probe:   1473ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   1590ms close 1000 "" clean=true
+=== main done 11:17:08

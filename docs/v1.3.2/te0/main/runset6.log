@@ -1,0 +1,21 @@
+{"out": "/tmp/claude-1000/-home-ngom-fleet-workspaces-trellis-harness--factory-worktrees-t-62565e3c/da3eab7c-9017-4abd-8d0c-043d89e55eb9/scratchpad/wav75/echo_-50.wav", "lead_s": 75.0, "level_dbfs": "-50", "layout": [{"sentence": 1, "start_ms": 0, "dur_ms": 2183}, {"sentence": 2, "start_ms": 2333, "dur_ms": 4621}, {"sentence": 3, "start_ms": 7103, "dur_ms": 2299}], "reply_ms": 9402}
+{"out": "/tmp/claude-1000/-home-ngom-fleet-workspaces-trellis-harness--factory-worktrees-t-62565e3c/da3eab7c-9017-4abd-8d0c-043d89e55eb9/scratchpad/wav75/echo_-38.wav", "lead_s": 75.0, "level_dbfs": "-38", "layout": [{"sentence": 1, "start_ms": 0, "dur_ms": 2183}, {"sentence": 2, "start_ms": 2333, "dur_ms": 4621}, {"sentence": 3, "start_ms": 7103, "dur_ms": 2299}], "reply_ms": 9402}
+{"out": "/tmp/claude-1000/-home-ngom-fleet-workspaces-trellis-harness--factory-worktrees-t-62565e3c/da3eab7c-9017-4abd-8d0c-043d89e55eb9/scratchpad/wav75/echo_-26.wav", "lead_s": 75.0, "level_dbfs": "-26", "layout": [{"sentence": 1, "start_ms": 0, "dur_ms": 2183}, {"sentence": 2, "start_ms": 2333, "dur_ms": 4621}, {"sentence": 3, "start_ms": 7103, "dur_ms": 2299}], "reply_ms": 9402}
+{"out": "/tmp/claude-1000/-home-ngom-fleet-workspaces-trellis-harness--factory-worktrees-t-62565e3c/da3eab7c-9017-4abd-8d0c-043d89e55eb9/scratchpad/wav75/echo_-14.wav", "lead_s": 75.0, "level_dbfs": "-14", "layout": [{"sentence": 1, "start_ms": 0, "dur_ms": 2183}, {"sentence": 2, "start_ms": 2333, "dur_ms": 4621}, {"sentence": 3, "start_ms": 7103, "dur_ms": 2299}], "reply_ms": 9402}
+{"out": "/tmp/claude-1000/-home-ngom-fleet-workspaces-trellis-harness--factory-worktrees-t-62565e3c/da3eab7c-9017-4abd-8d0c-043d89e55eb9/scratchpad/wav75/echo_none.wav", "lead_s": 75.0, "level_dbfs": "none", "layout": [{"sentence": 1, "start_ms": 0, "dur_ms": 2183}, {"sentence": 2, "start_ms": 2333, "dur_ms": 4621}, {"sentence": 3, "start_ms": 7103, "dur_ms": 2299}], "reply_ms": 9402}
+{"out": "/tmp/claude-1000/-home-ngom-fleet-workspaces-trellis-harness--factory-worktrees-t-62565e3c/da3eab7c-9017-4abd-8d0c-043d89e55eb9/scratchpad/wav75/echocut_-26.wav", "lead_s": 75.0, "level_dbfs": "-26", "layout": [{"sentence": 1, "start_ms": 0, "dur_ms": 1000}], "reply_ms": 1000}
+{"out": "/tmp/claude-1000/-home-ngom-fleet-workspaces-trellis-harness--factory-worktrees-t-62565e3c/da3eab7c-9017-4abd-8d0c-043d89e55eb9/scratchpad/wav75/echotail_-26.wav", "lead_s": 85.0, "level_dbfs": "-26", "layout": [{"sentence": 1, "start_ms": 0, "dur_ms": 799}], "reply_ms": 799}
+{"out": "/tmp/claude-1000/-home-ngom-fleet-workspaces-trellis-harness--factory-worktrees-t-62565e3c/da3eab7c-9017-4abd-8d0c-043d89e55eb9/scratchpad/wav75/owner_-26.wav", "lead_s": 76.5, "level_dbfs": "-26", "layout": [{"sentence": 1, "start_ms": 0, "dur_ms": 3680}], "reply_ms": 3680}
+=== main -26_250 12:11:00 load7.51,11.67,12.45
+rc=4 267544ms BROWSER DISCONNECTED
+  probe:    503ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:    581ms close 1000 "" clean=true
+=== main -14_0 12:15:35 load9.25,10.62,11.85
+rc=4 120651ms BROWSER DISCONNECTED
+  probe:    382ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:    479ms close 1000 "" clean=true
+=== main cut_-26_0 12:17:42 load8.83,10.15,11.53
+rc=0 256492ms wrote /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_62565e3c/docs/v1.3.2/te0/main/run_cut_-26_0.json
+  probe:   1885ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   3013ms close 1000 "" clean=true
+=== main tail_-26 12:22:07 load10.82,11.24,11.73

@@ -1,0 +1,18 @@
+  1635ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+ 16540ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
+ 21546ms PAGE CLOSE
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+locator.waitFor: Target page, context or browser has been closed
+Call log:
+  - waiting for locator('.assist-voice-talk').first() to be visible
+
+    at /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_62565e3c/docs/v1.3.2/te0/echo_e2e.mjs:143:12 {
+  log: [
+    "  - waiting for locator('.assist-voice-talk').first() to be visible"
+  ]
+}
+
+Node.js v26.8.1

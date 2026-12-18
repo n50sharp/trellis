@@ -1,0 +1,42 @@
+  3853ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+ 12843ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
+ 13980ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 13981ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 19688ms routed branch file voice.mjs 46340
+ 19736ms routed branch file voice-echo.mjs 7394
+ 25086ms local vad asset bundle.min.js
+ 25087ms local vad asset silero_vad_v5.onnx
+ 25093ms local vad asset ort-wasm-simd-threaded.wasm
+ 27194ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts
+ 28123ms clicked Talk
+ 28381ms page gum {"constraints":"{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"}
+ 28388ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"c7af8b58bab73e727c3085b78d5d559f0622382ea6b0e7b5797419ee9ab99e88\",\"latency\":0.01,
+ 28396ms local vad asset bundle.min.js
+ 28541ms console log VAD | debug > Loading VAD...
+ 28542ms local vad asset silero_vad_v5.onnx
+ 28745ms local vad asset ort-wasm-simd-threaded.mjs
+ 28821ms local vad asset ort-wasm-simd-threaded.wasm
+ 31782ms console log VAD | debug > ...finished loading VAD
+ 31783ms console log VAD | debug > initializing micVAD
+ 33104ms page gum {"constraints":"{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"autoGainControl\":true,\"noiseSuppression\":true}}"}
+ 33105ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"c7af8b58bab73e727c3085b78d5d559f0622382ea6b0e7b5797419ee9ab99e88\",\"latency\":0.01,
+ 33105ms console log using default audio context
+ 33288ms console log VAD | debug > started micVAD
+ 33445ms ws -> {"t":"hello","lang":"auto"}
+ 33466ms ws <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+231327ms ws CLOSED
+231327ms page ws.close {"url":"6e66b.ts.net/mission/api/voice","code":1001,"reason":"idle","clean":true}
+231328ms console log VAD | debug > destroy called
+231826ms page synth.cancel {"playing":null,"queued":0}
+231826ms page synth.cancel {"playing":null,"queued":0}
+232536ms PAGE CLOSE
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+page.evaluate: Target page, context or browser has been closed
+    at /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_62565e3c/docs/v1.3.2/te0/echo_e2e.mjs:170:22 {
+  log: []
+}
+
+Node.js v26.8.1

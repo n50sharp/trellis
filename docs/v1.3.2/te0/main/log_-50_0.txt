@@ -1,0 +1,43 @@
+  3583ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+ 16275ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
+ 17241ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 17259ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 19033ms routed branch file voice.mjs 46340
+ 19282ms routed branch file voice-echo.mjs 7394
+ 26249ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts
+ 26371ms clicked Talk
+ 26687ms page gum {"constraints":"{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"}
+ 26688ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"b00c56a3ccf1f0fbb6fd0dedaa13cb1c44873e67ba60bd18282a5da3c02463f4\",\"latency\":0.01,
+ 41802ms console log VAD | debug > Loading VAD...
+189609ms console log VAD | debug > ...finished loading VAD
+189614ms console log VAD | debug > initializing micVAD
+190222ms page gum {"constraints":"{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"autoGainControl\":true,\"noiseSuppression\":true}}"}
+190223ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"b00c56a3ccf1f0fbb6fd0dedaa13cb1c44873e67ba60bd18282a5da3c02463f4\",\"latency\":0.01,
+190223ms console log using default audio context
+193119ms console log VAD | debug > started micVAD
+196454ms ws -> {"t":"hello","lang":"auto"}
+197996ms ws <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+198480ms tone at page ms 194111
+198490ms schedule {"ok":true,"wait":1814,"echoAt":197111,"gum":186842,"toneT":194111}
+198679ms ui listening|Listening
+200359ms page synth.speak {"text":"The mission is running on two machines."}
+200375ms page synth.start {"text":"The mission is running on two machines."}
+200412ms page synth.speak {"text":"The last step finished at three fifteen,"}
+200412ms page synth.speak {"text":"Do you want me to start the next card no"}
+201316ms page vad.start {}
+202060ms page vad.realstart {}
+202632ms page synth.end {"text":"The mission is running on two machines."}
+202785ms page synth.cancel {"playing":null,"queued":2}
+202789ms ws -> {"t":"interrupt"}
+217526ms page vad.end {"ms":6816}
+218507ms ws -> {"t":"utt","id":"utt_1","rate":16000,"pcm16":"AgD8//3//v8AAA
+218765ms ui thinking|Thinking
+220873ms ui error|No sound from the microphone. Check the input device.
+224186ms page synth.cancel {"playing":null,"queued":0}
+224189ms console log VAD | debug > destroy called
+224219ms ws -> {"t":"bye"}
+224219ms page synth.cancel {"playing":null,"queued":0}
+224550ms PAGE CLOSE
+224796ms CONTEXT CLOSE
+224798ms BROWSER DISCONNECTED
+225502ms wrote /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_62565e3c/docs/v1.3.2/te0/main/run_-50_0.json

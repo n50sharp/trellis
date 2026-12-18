@@ -1,0 +1,52 @@
+  2991ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+ 14269ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
+ 14963ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 14965ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 16279ms routed branch file voice.mjs 46340
+ 16614ms routed branch file voice-echo.mjs 7394
+ 20446ms clicked Talk
+ 21010ms page gum {"constraints":"{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"}
+ 21014ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"257dca048fe388458571762c7dc1f13ed4528260f431c69f25952b5f31c57209\",\"latency\":0.01,
+ 29205ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts
+ 33582ms console log VAD | debug > Loading VAD...
+ 62948ms console log VAD | debug > ...finished loading VAD
+ 62949ms console log VAD | debug > initializing micVAD
+ 63206ms page gum {"constraints":"{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"autoGainControl\":true,\"noiseSuppression\":true}}"}
+ 63207ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"257dca048fe388458571762c7dc1f13ed4528260f431c69f25952b5f31c57209\",\"latency\":0.01,
+ 63394ms console log using default audio context
+ 64790ms console log VAD | debug > started micVAD
+ 65443ms ws -> {"t":"hello","lang":"auto"}
+ 69057ms ws <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+ 76119ms tone at page ms 73260
+ 76134ms schedule {"ok":true,"wait":2704,"echoAt":76260,"gum":60454,"toneT":73260}
+ 76142ms ui listening|Listening
+ 78912ms page synth.speak {"text":"The mission is running on two machines."}
+ 78921ms page synth.start {"text":"The mission is running on two machines."}
+ 78924ms page synth.speak {"text":"The last step finished at three fifteen,"}
+ 78925ms page synth.speak {"text":"Do you want me to start the next card no"}
+ 80028ms page vad.start {}
+ 80377ms page vad.realstart {}
+ 81144ms page synth.end {"text":"The mission is running on two machines."}
+ 81346ms page synth.start {"text":"The last step finished at three fifteen,"}
+ 82260ms ws -> {"t":"utt","id":"utt_1","rate":16000,"pcm16":"BQAAAP3/AQD///
+ 83588ms ws <- {"t":"text","id":"utt_1","text":"The is running on two machines.","lang":"en","ms":912}
+ 84333ms ws -> {"t":"utt","id":"utt_2","rate":16000,"pcm16":"AgAFAP7/CwAFAP
+ 84916ms ws <- {"t":"text","id":"utt_2","text":"Last step finished at 35.","lang":"en","ms":547}
+ 86048ms page synth.end {"text":"The last step finished at three fifteen,"}
+ 86147ms page synth.start {"text":"Do you want me to start the next card no"}
+ 86441ms ws -> {"t":"utt","id":"utt_3","rate":16000,"pcm16":"/v/0//X/8//4/+
+ 88444ms page synth.end {"text":"Do you want me to start the next card no"}
+ 90092ms ws <- {"t":"text","id":"utt_3","text":"A report saved.","lang":"en","ms":790}
+ 93039ms page vad.end {"ms":9856}
+ 93554ms ws -> {"t":"utt","id":"utt_4","rate":16000,"pcm16":"/f/7/wEAAgACAA
+ 93556ms ui thinking|Thinking
+ 98251ms ws <- {"t":"text","id":"utt_4","text":"The running on two machines. Last step finished a 315. A report saved in the share folder. Do you want you to start the next card now.","lang":"en","ms":3021}
+ 98392ms ui error|No sound from the microphone. Check the input device.
+101738ms page synth.cancel {"playing":null,"queued":0}
+101784ms console log VAD | debug > destroy called
+101869ms ws -> {"t":"bye"}
+101881ms page synth.cancel {"playing":null,"queued":0}
+102174ms PAGE CLOSE
+102301ms CONTEXT CLOSE
+102303ms BROWSER DISCONNECTED
+102899ms wrote /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_62565e3c/docs/v1.3.2/te0/main/run_-38_150.json

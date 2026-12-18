@@ -1,0 +1,24 @@
+  4160ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+ 20125ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
+ 20751ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 20753ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 25523ms routed branch file voice.mjs 46340
+ 25605ms routed branch file voice-echo.mjs 7394
+ 33110ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts
+ 34328ms clicked Talk
+ 34520ms page gum {"constraints":"{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"}
+ 34524ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"df07a9c75972852ba1ea11360b0cb55821fb08d73982c4ea1bf0210af7ccf29b\",\"latency\":0.01,
+ 41904ms console log VAD | debug > Loading VAD...
+ 76910ms console log VAD | debug > ...finished loading VAD
+ 76912ms console log VAD | debug > initializing micVAD
+ 77739ms page gum {"constraints":"{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"autoGainControl\":true,\"noiseSuppression\":true}}"}
+ 77742ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"df07a9c75972852ba1ea11360b0cb55821fb08d73982c4ea1bf0210af7ccf29b\",\"latency\":0.01,
+ 77779ms console log using default audio context
+ 82263ms console log VAD | debug > started micVAD
+ 84644ms ws -> {"t":"hello","lang":"auto"}
+ 85103ms ws <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+145250ms tone at page ms 
+145268ms schedule {"ok":false,"why":"no tone"}
+145920ms PAGE CLOSE
+145974ms CONTEXT CLOSE
+145975ms BROWSER DISCONNECTED

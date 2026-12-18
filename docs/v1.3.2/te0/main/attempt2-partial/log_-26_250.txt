@@ -1,0 +1,18 @@
+  2732ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+ 16643ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
+ 17562ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 17563ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 19797ms routed branch file voice.mjs 46340
+ 19916ms routed branch file voice-echo.mjs 7394
+ 22555ms clicked Talk
+ 23060ms page gum {"constraints":"{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"}
+ 23069ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"f31ce3b46acfcce8820c427e4ab2e0233ac3226170c70ec288f1adc4ba47017e\",\"latency\":0.01,
+ 29365ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts
+ 39582ms console log VAD | debug > Loading VAD...
+(node:323622) TimeoutNegativeWarning: -89054.22099999999 is a negative number.
+Timeout duration was set to 1.
+(Use `node --trace-warnings ...` to show where the warning was created)
+142760ms NO READY in 120 s
+142882ms PAGE CLOSE
+143072ms CONTEXT CLOSE
+143072ms BROWSER DISCONNECTED

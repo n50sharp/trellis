@@ -1,0 +1,29 @@
+  5917ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+ 10635ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
+ 11676ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 11677ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 12896ms routed branch file voice.mjs 46340
+ 12964ms routed branch file voice-echo.mjs 7394
+ 15619ms clicked Talk
+ 15868ms page gum {"constraints":"{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"}
+ 15869ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"ce19ed4f0c19d31f968a9ac18c6e9898920824726712457236dbee532a71f0ab\",\"latency\":0.01,
+ 21581ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts
+ 24065ms console log VAD | debug > Loading VAD...
+178754ms console log VAD | debug > ...finished loading VAD
+178755ms console log VAD | debug > initializing micVAD
+179035ms page gum {"constraints":"{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"autoGainControl\":true,\"noiseSuppression\":true}}"}
+179041ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"ce19ed4f0c19d31f968a9ac18c6e9898920824726712457236dbee532a71f0ab\",\"latency\":0.01,
+179055ms console log using default audio context
+181441ms console log VAD | debug > started micVAD
+183136ms ws -> {"t":"hello","lang":"auto"}
+183243ms ws <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+389479ms ws CLOSED
+389502ms page ws.close {"url":"6e66b.ts.net/mission/api/voice","code":1001,"reason":"idle","clean":true}
+389543ms console log VAD | debug > destroy called
+389547ms tone at page ms 
+389551ms page synth.cancel {"playing":null,"queued":0}
+389551ms page synth.cancel {"playing":null,"queued":0}
+389627ms schedule {"ok":false,"why":"no tone"}
+389721ms PAGE CLOSE
+390071ms CONTEXT CLOSE
+390072ms BROWSER DISCONNECTED

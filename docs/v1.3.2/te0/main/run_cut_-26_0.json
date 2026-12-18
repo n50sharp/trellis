@@ -1,0 +1,658 @@
+{
+ "wav": "/tmp/claude-1000/-home-ngom-fleet-workspaces-trellis-harness--factory-worktrees-t-62565e3c/da3eab7c-9017-4abd-8d0c-043d89e55eb9/scratchpad/wav75/echocut_-26.wav",
+ "leadS": 75,
+ "delayMs": 0,
+ "sched": {
+  "ok": true,
+  "wait": 2951,
+  "echoAt": 117626,
+  "gum": 24196,
+  "toneT": 114626
+ },
+ "k60": {
+  "log": [
+   {
+    "t": 20263,
+    "ev": "gum",
+    "constraints": "{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"
+   },
+   {
+    "t": 20264,
+    "ev": "track.settings",
+    "s": "{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"b0ef29d533b6ed9b1ecd096ff8d4ae8e9f8d293798747020279c3ded3ff7ab94\",\"latency\":0.01,\"noiseSuppression\":true,\"sampleRate\":48000,\"sampleSize\":16,\"voiceIsolation\":false}"
+   },
+   {
+    "t": 24196,
+    "ev": "gum",
+    "constraints": "{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"autoGainControl\":true,\"noiseSuppression\":true}}"
+   },
+   {
+    "t": 24196,
+    "ev": "track.settings",
+    "s": "{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"b0ef29d533b6ed9b1ecd096ff8d4ae8e9f8d293798747020279c3ded3ff7ab94\",\"latency\":0.01,\"noiseSuppression\":true,\"sampleRate\":48000,\"sampleSize\":16,\"voiceIsolation\":false}"
+   },
+   {
+    "t": 114626,
+    "ev": "lvl",
+    "db": -11
+   },
+   {
+    "t": 114632,
+    "ev": "lvl",
+    "db": -14
+   },
+   {
+    "t": 114681,
+    "ev": "lvl",
+    "db": -8
+   },
+   {
+    "t": 114800,
+    "ev": "lvl",
+    "db": -8
+   },
+   {
+    "t": 114801,
+    "ev": "lvl",
+    "db": -8
+   },
+   {
+    "t": 114822,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114834,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114853,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114854,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114881,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114891,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114913,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114926,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114945,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114951,
+    "ev": "lvl",
+    "db": -9
+   },
+   {
+    "t": 114994,
+    "ev": "lvl",
+    "db": -18
+   },
+   {
+    "t": 114994,
+    "ev": "lvl",
+    "db": -19
+   },
+   {
+    "t": 117642,
+    "ev": "synth.speak",
+    "text": "The mission is running on two machines."
+   },
+   {
+    "t": 117643,
+    "ev": "synth.start",
+    "text": "The mission is running on two machines."
+   },
+   {
+    "t": 117643,
+    "ev": "synth.speak",
+    "text": "The last step finished at three fifteen,"
+   },
+   {
+    "t": 117643,
+    "ev": "synth.speak",
+    "text": "Do you want me to start the next card no"
+   },
+   {
+    "t": 118798,
+    "ev": "lvl",
+    "db": -23
+   },
+   {
+    "t": 118798,
+    "ev": "lvl",
+    "db": -28
+   },
+   {
+    "t": 118826,
+    "ev": "lvl",
+    "db": -20
+   },
+   {
+    "t": 118826,
+    "ev": "lvl",
+    "db": -20
+   },
+   {
+    "t": 118844,
+    "ev": "p",
+    "p": 0.92
+   },
+   {
+    "t": 118860,
+    "ev": "vad.start"
+   },
+   {
+    "t": 118861,
+    "ev": "lvl",
+    "db": -18
+   },
+   {
+    "t": 118861,
+    "ev": "lvl",
+    "db": -18
+   },
+   {
+    "t": 118882,
+    "ev": "lvl",
+    "db": -18
+   },
+   {
+    "t": 118893,
+    "ev": "p",
+    "p": 0.83
+   },
+   {
+    "t": 118894,
+    "ev": "lvl",
+    "db": -18
+   },
+   {
+    "t": 118918,
+    "ev": "lvl",
+    "db": -18
+   },
+   {
+    "t": 118918,
+    "ev": "lvl",
+    "db": -18
+   },
+   {
+    "t": 118964,
+    "ev": "p",
+    "p": 0.79
+   },
+   {
+    "t": 118965,
+    "ev": "lvl",
+    "db": -20
+   },
+   {
+    "t": 118965,
+    "ev": "lvl",
+    "db": -20
+   },
+   {
+    "t": 118980,
+    "ev": "lvl",
+    "db": -20
+   },
+   {
+    "t": 118983,
+    "ev": "lvl",
+    "db": -20
+   },
+   {
+    "t": 118999,
+    "ev": "p",
+    "p": 0.74
+   },
+   {
+    "t": 119009,
+    "ev": "lvl",
+    "db": -24
+   },
+   {
+    "t": 119024,
+    "ev": "p",
+    "p": 0.89
+   },
+   {
+    "t": 119025,
+    "ev": "lvl",
+    "db": -29
+   },
+   {
+    "t": 119044,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119047,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119081,
+    "ev": "p",
+    "p": 0.94
+   },
+   {
+    "t": 119082,
+    "ev": "lvl",
+    "db": -28
+   },
+   {
+    "t": 119082,
+    "ev": "lvl",
+    "db": -28
+   },
+   {
+    "t": 119132,
+    "ev": "lvl",
+    "db": -25
+   },
+   {
+    "t": 119132,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119164,
+    "ev": "lvl",
+    "db": -25
+   },
+   {
+    "t": 119164,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119192,
+    "ev": "lvl",
+    "db": -25
+   },
+   {
+    "t": 119192,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119280,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119280,
+    "ev": "lvl",
+    "db": -23
+   },
+   {
+    "t": 119281,
+    "ev": "lvl",
+    "db": -23
+   },
+   {
+    "t": 119367,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119367,
+    "ev": "lvl",
+    "db": -26
+   },
+   {
+    "t": 119367,
+    "ev": "lvl",
+    "db": -26
+   },
+   {
+    "t": 119383,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119383,
+    "ev": "vad.realstart"
+   },
+   {
+    "t": 119407,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119408,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119408,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119466,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119466,
+    "ev": "lvl",
+    "db": -20
+   },
+   {
+    "t": 119466,
+    "ev": "lvl",
+    "db": -20
+   },
+   {
+    "t": 119470,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119519,
+    "ev": "lvl",
+    "db": -22
+   },
+   {
+    "t": 119519,
+    "ev": "lvl",
+    "db": -22
+   },
+   {
+    "t": 119521,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119552,
+    "ev": "lvl",
+    "db": -22
+   },
+   {
+    "t": 119592,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119593,
+    "ev": "lvl",
+    "db": -26
+   },
+   {
+    "t": 119593,
+    "ev": "lvl",
+    "db": -25
+   },
+   {
+    "t": 119610,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119640,
+    "ev": "lvl",
+    "db": -26
+   },
+   {
+    "t": 119640,
+    "ev": "lvl",
+    "db": -26
+   },
+   {
+    "t": 119678,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119678,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119678,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119681,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119688,
+    "ev": "lvl",
+    "db": -27
+   },
+   {
+    "t": 119746,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119801,
+    "ev": "lvl",
+    "db": -33
+   },
+   {
+    "t": 119818,
+    "ev": "lvl",
+    "db": -33
+   },
+   {
+    "t": 119873,
+    "ev": "p",
+    "p": 1
+   },
+   {
+    "t": 119888,
+    "ev": "p",
+    "p": 0.98
+   },
+   {
+    "t": 119909,
+    "ev": "synth.end",
+    "text": "The mission is running on two machines."
+   },
+   {
+    "t": 119918,
+    "ev": "p",
+    "p": 0.71
+   },
+   {
+    "t": 120075,
+    "ev": "synth.start",
+    "text": "The last step finished at three fifteen,"
+   },
+   {
+    "t": 122897,
+    "ev": "vad.end",
+    "ms": 2848
+   },
+   {
+    "t": 124745,
+    "ev": "synth.end",
+    "text": "The last step finished at three fifteen,"
+   },
+   {
+    "t": 124913,
+    "ev": "synth.start",
+    "text": "Do you want me to start the next card no"
+   },
+   {
+    "t": 249267,
+    "ev": "synth.end",
+    "text": "Do you want me to start the next card no"
+   },
+   {
+    "t": 249394,
+    "ev": "ws.close",
+    "url": "6e66b.ts.net/mission/api/voice",
+    "code": 1001,
+    "reason": "idle",
+    "clean": true
+   },
+   {
+    "t": 249747,
+    "ev": "synth.cancel",
+    "playing": null,
+    "queued": 0
+   },
+   {
+    "t": 249748,
+    "ev": "synth.cancel",
+    "playing": null,
+    "queued": 0
+   }
+  ],
+  "speakAt": 117641.89999997616,
+  "gum": 24195.899999976158
+ },
+ "posts": [],
+ "frames": [
+  {
+   "ms": 28573,
+   "dir": "->",
+   "t": "hello",
+   "bytes": 27
+  },
+  {
+   "ms": 28619,
+   "dir": "<-",
+   "s": "{\"t\":\"ready\",\"stt\":true,\"tts\":false,\"langs\":[\"en\",\"zh\"]}"
+  },
+  {
+   "ms": 124031,
+   "dir": "->",
+   "t": "utt",
+   "id": "utt_1",
+   "bytes": 68316
+  },
+  {
+   "ms": 125493,
+   "dir": "->",
+   "t": "utt",
+   "id": "utt_2",
+   "bytes": 121564
+  },
+  {
+   "ms": 128586,
+   "dir": "<-",
+   "s": "{\"t\":\"text\",\"id\":\"utt_1\",\"text\":\"This.\",\"lang\":\"en\",\"ms\":3136}"
+  },
+  {
+   "ms": 251816,
+   "dir": "<-",
+   "s": "{\"t\":\"text\",\"id\":\"utt_2\",\"text\":\"The mission is running.\",\"lang\":\"en\",\"ms\":901}"
+  },
+  {
+   "ms": 252385,
+   "dir": "x"
+  }
+ ],
+ "ui": [
+  {
+   "ms": 117155,
+   "s": "error|No sound from the microphone. Check the input device."
+  },
+  {
+   "ms": 125509,
+   "s": "thinking|Thinking"
+  }
+ ],
+ "chat": [
+  "assist-msg assist-msg-agent: ●New Setup10:21OSIRIS is already open on your Main canvas, so nothing was opened this time — the canvas reading shows it",
+  "assist-msg-from at-row: ●New Setup10:21",
+  "assist-msg-text chat-md: OSIRIS is already open on your Main canvas, so nothing was opened this time — the canvas reading shows it live at zoom 8",
+  "assist-msg assist-msg-owner: open osiris",
+  "assist-msg-text: open osiris",
+  "assist-msg assist-msg-agent: ●New Setup10:35Steps (1)I opened a fresh OSIRIS in the Main canvas.The window shows the loading screen (\"GLOBAL SOURCE I",
+  "assist-msg-from at-row: ●New Setup10:35",
+  "assist-msg-text chat-md: I opened a fresh OSIRIS in the Main canvas.The window shows the loading screen (\"GLOBAL SOURCE INTELLIGENCE — ESTABLISHI"
+ ],
+ "routed": [
+  "voice.mjs",
+  "voice-echo.mjs"
+ ],
+ "node": [
+  "  2923ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html",
+  " 15619ms console error Failed to load resource: the server responded with a status of 404 (Not Found)",
+  " 16555ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M",
+  " 16557ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED",
+  " 17830ms routed branch file voice.mjs 46340",
+  " 17919ms routed branch file voice-echo.mjs 7394",
+  " 18638ms local vad asset bundle.min.js",
+  " 18666ms local vad asset silero_vad_v5.onnx",
+  " 18703ms local vad asset ort-wasm-simd-threaded.wasm",
+  " 19054ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts",
+  " 21771ms clicked Talk",
+  " 22606ms page gum {\"constraints\":\"{\\\"audio\\\":{\\\"echoCancellation\\\":true,\\\"noiseSuppression\\\":true,\\\"autoGainControl\\\":true}}\"}",
+  " 22607ms page track.settings {\"s\":\"{\\\"autoGainControl\\\":true,\\\"channelCount\\\":1,\\\"deviceId\\\":\\\"default\\\",\\\"echoCancellation\\\":true,\\\"groupId\\\":\\\"b0ef29d533b6ed9b1ecd096ff8d4ae8e9f8d293798747020279c3ded3ff7ab94\\\",\\\"latency\\\":0.01,",
+  " 22631ms local vad asset bundle.min.js",
+  " 22789ms console log VAD | debug > Loading VAD...",
+  " 22839ms local vad asset silero_vad_v5.onnx",
+  " 23210ms local vad asset ort-wasm-simd-threaded.mjs",
+  " 23418ms local vad asset ort-wasm-simd-threaded.wasm",
+  " 26415ms console log VAD | debug > ...finished loading VAD",
+  " 26444ms console log VAD | debug > initializing micVAD",
+  " 26537ms page gum {\"constraints\":\"{\\\"audio\\\":{\\\"channelCount\\\":1,\\\"echoCancellation\\\":true,\\\"autoGainControl\\\":true,\\\"noiseSuppression\\\":true}}\"}",
+  " 26538ms page track.settings {\"s\":\"{\\\"autoGainControl\\\":true,\\\"channelCount\\\":1,\\\"deviceId\\\":\\\"default\\\",\\\"echoCancellation\\\":true,\\\"groupId\\\":\\\"b0ef29d533b6ed9b1ecd096ff8d4ae8e9f8d293798747020279c3ded3ff7ab94\\\",\\\"latency\\\":0.01,",
+  " 26574ms console log using default audio context",
+  " 28178ms console log VAD | debug > started micVAD",
+  " 28573ms ws -> {\"t\":\"hello\",\"lang\":\"auto\"}",
+  " 28619ms ws <- {\"t\":\"ready\",\"stt\":true,\"tts\":false,\"langs\":[\"en\",\"zh\"]}",
+  "116974ms tone at page ms 114626",
+  "117077ms schedule {\"ok\":true,\"wait\":2951,\"echoAt\":117626,\"gum\":24196,\"toneT\":114626}",
+  "117155ms ui error|No sound from the microphone. Check the input device.",
+  "119981ms page synth.speak {\"text\":\"The mission is running on two machines.\"}",
+  "119981ms page synth.start {\"text\":\"The mission is running on two machines.\"}",
+  "119993ms page synth.speak {\"text\":\"The last step finished at three fifteen,\"}",
+  "119993ms page synth.speak {\"text\":\"Do you want me to start the next card no\"}",
+  "121200ms page vad.start {}",
+  "121721ms page vad.realstart {}",
+  "122256ms page synth.end {\"text\":\"The mission is running on two machines.\"}",
+  "122412ms page synth.start {\"text\":\"The last step finished at three fifteen,\"}",
+  "124031ms ws -> {\"t\":\"utt\",\"id\":\"utt_1\",\"rate\":16000,\"pcm16\":\"EPnO9qb0+vJo8e",
+  "125243ms page vad.end {\"ms\":2848}",
+  "125493ms ws -> {\"t\":\"utt\",\"id\":\"utt_2\",\"rate\":16000,\"pcm16\":\"AAAEAAIAAwAGAA",
+  "125509ms ui thinking|Thinking",
+  "127084ms page synth.end {\"text\":\"The last step finished at three fifteen,\"}",
+  "127278ms page synth.start {\"text\":\"Do you want me to start the next card no\"}",
+  "128586ms ws <- {\"t\":\"text\",\"id\":\"utt_1\",\"text\":\"This.\",\"lang\":\"en\",\"ms\":3136}",
+  "251816ms ws <- {\"t\":\"text\",\"id\":\"utt_2\",\"text\":\"The mission is running.\",\"lang\":\"en\",\"ms\":901}",
+  "251817ms page synth.end {\"text\":\"Do you want me to start the next card no\"}",
+  "252385ms ws CLOSED",
+  "252386ms page ws.close {\"url\":\"6e66b.ts.net/mission/api/voice\",\"code\":1001,\"reason\":\"idle\",\"clean\":true}",
+  "252763ms console log VAD | debug > destroy called",
+  "252763ms page synth.cancel {\"playing\":null,\"queued\":0}",
+  "252767ms page synth.cancel {\"playing\":null,\"queued\":0}",
+  "255928ms PAGE CLOSE",
+  "256166ms CONTEXT CLOSE",
+  "256170ms BROWSER DISCONNECTED"
+ ]
+}

@@ -1,0 +1,29 @@
+=== main -50_0 11:29:58 load6.34,9.22,11.72
+rc=0 225502ms wrote /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_62565e3c/docs/v1.3.2/te0/main/run_-50_0.json
+  probe:   2865ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   3094ms close 1000 "" clean=true
+=== main -26_250 11:33:53 load18.00,12.72,12.52
+rc=4 137584ms BROWSER DISCONNECTED
+  probe:    643ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:    722ms close 1000 "" clean=true
+=== main -14_0 11:36:16 load17.33,14.70,13.29
+rc=4 145975ms BROWSER DISCONNECTED
+  probe:   5007ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   5201ms close 1000 "" clean=true
+=== main cut_-26_0 11:38:53 load13.53,14.28,13.37
+rc=1 Node.js v26.8.1
+  probe:   1229ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   3009ms close 1000 "" clean=true
+=== main tail_-26 11:42:30 load11.97,13.41,13.26
+rc=1 Node.js v26.8.1
+  probe:   3054ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   3164ms close 1000 "" clean=true
+=== main owner_-26 11:43:54 load16.07,14.21,13.54
+rc=1 Node.js v26.8.1
+  probe:    376ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:    478ms close 1000 "" clean=true
+=== main none_0 11:45:55 load7.59,11.64,12.68
+rc=4 280513ms BROWSER DISCONNECTED
+  probe:    998ms <- {"t":"ready","stt":true,"tts":false,"langs":["en","zh"]}
+  probe:   2003ms close 1000 "" clean=true
+=== main done 11:50:43

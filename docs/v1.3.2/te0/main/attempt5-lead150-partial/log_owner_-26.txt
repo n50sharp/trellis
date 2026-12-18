@@ -1,0 +1,32 @@
+  3733ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+ 12989ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
+ 13773ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 13785ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 16108ms routed branch file voice.mjs 46340
+ 16164ms routed branch file voice-echo.mjs 7394
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+locator.click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator('.assist-voice-talk').first()
+    - locator resolved to <button title="Talk" type="button" aria-label="Talk" aria-pressed="false" class="btn voice-btn assist-voice-talk">…</button>
+  - attempting click action
+    - waiting for element to be visible, enabled and stable
+    - element is visible, enabled and stable
+    - scrolling into view if needed
+
+    at /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_62565e3c/docs/v1.3.2/te0/echo_e2e.mjs:144:12 {
+  log: [
+    "  - waiting for locator('.assist-voice-talk').first()",
+    '    - locator resolved to <button title="Talk" type="button" aria-label="Talk" aria-pressed="false" class="btn voice-btn assist-voice-talk">…</button>',
+    '  - attempting click action',
+    '    - waiting for element to be visible, enabled and stable',
+    '    - element is visible, enabled and stable',
+    '    - scrolling into view if needed'
+  ],
+  name: 'TimeoutError'
+}
+
+Node.js v26.8.1
