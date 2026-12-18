@@ -111,8 +111,6 @@ const (
 	KindOpProposed = "op_proposed"
 	KindOpVerified = "op_verified"
 	KindOpSaved    = "op_saved"
-	// One JEV fast-path decision (route, monitor or slot). Ids, numbers and hashes only: never the words sent to JEV.
-	KindFastDecision = "fast_decision"
 
 	// One outcome record per agent turn, appended after turn_end (docs/78-v110-design.md section 1 M2).
 	KindTurnOutcome = "turn_outcome"
@@ -319,7 +317,6 @@ var orderedKinds = []string{
 	KindOpProposed,
 	KindOpVerified,
 	KindOpSaved,
-	KindFastDecision,
 	KindTurnOutcome,
 	KindBgJob,
 	KindBgJobRun,
@@ -429,7 +426,6 @@ var payloadFieldsByKind = map[string][]string{
 	KindOpProposed:                {"session_id", "review_id", "pane_id", "op", "endpoint_sha256", "slots", "calls"},
 	KindOpVerified:                {"session_id", "review_id", "op", "result", "status", "duration_ms"},
 	KindOpSaved:                   {"session_id", "review_id", "op", "skill", "version", "via", "proposal_id"},
-	KindFastDecision:              {"use", "decided", "confidence", "margin", "floor", "jev_model", "latency_ms", "input_tokens", "cost_usd", "outcome", "fallback_reason", "state_sha256", "mission_id", "task_id", "job_id", "agree"},
 	KindTurnOutcome:               {"turn_id", "session_id", "agent_id", "mission_id", "task_id", "goal", "result", "steps", "tools_failed", "tokens_in", "tokens_out", "cache_read", "cache_write", "cost_usd", "cache_hit", "recall_ids", "skills_used", "owner_signal", "review", "ms", "update"},
 	KindBgJob:                     {"job_id", "kind", "for_agent", "ref", "not_before", "dedupe_key"},
 	KindBgJobRun:                  {"job_id", "kind", "for_agent", "status", "attempt", "ms", "model_calls", "cost_usd", "changes", "error"},

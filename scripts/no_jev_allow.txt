@@ -1,0 +1,34 @@
+# What scripts/test_no_jev.py lets through (v1.3.2 jv4, owner order 17 Dec: remove JEV completely).
+# Format: <path glob> | <regex, or * for the whole file> | <reason>      (a glob's * also matches /)
+# Every line needs a reason. A line that matches nothing any more fails the gate: delete it then.
+
+# ---- history: what was written and what ran before JEV was removed. Not code, nothing calls anything. ----
+CHANGELOG.md | * | release history, the owner's own words; the rows stay
+.trail/learnings/* | * | learnings are append-only by repo rule; they record what was decided at the time
+scripts/v*_cards.py | * | briefs of cards that already ran
+docs/v1.3.2/* | * | this release's design and the JEV inventory (jv0) that justify the removal
+docs/e2e-effibit01/* | * | dated end-to-end run reports, logs and screenshots from 4-10 Dec
+docs/research/* | * | dated research notes
+docs/review/* | * | dated review notes from the 5 Dec stocktake
+docs/ux/* | * | dated screenshots (binary)
+docs/v0112b-plan.md | * | plan of a release that already shipped
+docs/v103-effibit01-test-plan.md | * | test plan of a release that already shipped
+
+# ---- false hits: the letters appear by chance, there is no JEV in them ----
+aux/vendor/* | * | binary upstream archives (compressed bytes)
+aux/packages/mission/static/assist-panel.css | 9jEVm | part of a base64 image string
+scripts/regress-page-chat/test_inner.sh | BjEvc | part of a base64 image string
+
+# ---- the gate itself ----
+scripts/test_no_jev.py | * | names the words it forbids
+scripts/no_jev_allow.txt | * | this list
+
+# ---- legacy data: old files on disk may still carry the removed words, so a test loads them to prove they still load ----
+# (these files belong to the aux packages, finished in jv1-jv3; jv4 may not edit them, it only lists them)
+aux/packages/aux-sdk/src/types.ts | \(JEV\) | comment that "fast_route" stays a readable value for old skill runs
+aux/packages/memory/src/skill_runs.test.ts | \(JEV\) | comment on the test that old skill runs written by the removed quick route still load
+aux/packages/mission/src/chat/work_fast.test.ts | 'jev'|"jev"|\bjev: | an old saved job may carry a check rule of the removed kind; it must still load
+aux/packages/mission/src/voice/notices.test.ts | hermes-jev|JEV was removed | the test (and its comment) proves the notice for the removed client is gone
+
+# ---- core keeps a pin that an old ledger still opens ----
+core/internal/events/events_test.go | fast_decision|jev_model | TestOldLedgerWithRemovedKindStillVerifiesAndReads writes the removed kind's old name and one old payload into a ledger to prove an old ledger still verifies and reads; core itself no longer knows the kind

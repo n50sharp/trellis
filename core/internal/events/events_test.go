@@ -178,7 +178,6 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindOpProposed,
 		KindOpVerified,
 		KindOpSaved,
-		KindFastDecision,
 		KindTurnOutcome,
 		KindBgJob,
 		KindBgJobRun,
@@ -287,31 +286,74 @@ func TestEnvelopeSchemaConformance(t *testing.T) {
 	}
 }
 
-// fast_decision is a closed kind with a fixed field list and no free-text field.
-func TestFastDecisionKind(t *testing.T) {
-	if KindFastDecision != "fast_decision" {
-		t.Fatalf("KindFastDecision = %q", KindFastDecision)
+// v1.3.2 jv4 (owner order 17 Dec): the quick-decision kind was removed. Nothing may register or write it again, but a
+// ledger written by an older Kheira still holds events of that kind: it must open, verify, read back and answer a query.
+// The kind is not in core any more, so the test spells the old name and one old payload out.
+const removedKind = "fast_decision"
+
+func TestRemovedKindIsNotRegistered(t *testing.T) {
+	if Valid(removedKind) {
+		t.Fatalf("%s is registered again: it was removed in v1.3.2", removedKind)
 	}
-	found := false
+	if got := PayloadFields(removedKind); len(got) != 0 {
+		t.Fatalf("%s still has payload fields %v", removedKind, got)
+	}
 	for _, k := range orderedKinds {
-		if k == KindFastDecision {
-			found = true
+		if k == removedKind {
+			t.Fatalf("%s is still in orderedKinds", removedKind)
 		}
 	}
-	if !found {
-		t.Fatal("fast_decision missing from orderedKinds")
+}
+
+func TestOldLedgerWithRemovedKindStillVerifiesAndReads(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ledger.db")
+	w, err := ledger.Open(dbPath, "n-old")
+	if err != nil {
+		t.Fatal(err)
 	}
-	want := []string{"use", "decided", "confidence", "margin", "floor", "jev_model", "latency_ms", "input_tokens",
-		"cost_usd", "outcome", "fallback_reason", "state_sha256", "mission_id", "task_id", "job_id", "agree"}
-	got := PayloadFields(KindFastDecision)
-	if m, e := testkit.DiffSets(got, want); len(m) > 0 || len(e) > 0 {
-		t.Fatalf("fast_decision fields: missing=%v extra=%v", m, e)
+	old := []byte(`{"use":"route","decided":"skill-1","confidence":0.9,"margin":0.4,"floor":0.8,"jev_model":"m","latency_ms":210,` +
+		`"input_tokens":120,"cost_usd":0.0002,"outcome":"shadow","state_sha256":"0123","mission_id":"m1","agree":true}`)
+	in := []ledger.Event{
+		{Kind: KindUserMsg, Principal: "aux", Sensitivity: "internal", Payload: []byte(`{"content":"hi"}`)},
+		{Kind: removedKind, Principal: "aux", Sensitivity: "internal", Payload: old},
+		{Kind: KindTurnOutcome, Principal: "aux", Sensitivity: "internal", Payload: []byte(`{"turn_id":"t1"}`)},
 	}
-	for _, f := range got {
-		switch f {
-		case "content", "text", "prompt", "message", "reply", "state":
-			t.Fatalf("fast_decision must hold no free text, found %q", f)
+	if _, err := w.Append(context.Background(), in); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	w, err = ledger.Open(dbPath, "n-old") // a restart: open the same file again
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer w.Close()
+	if err := w.Verify(1); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	got, err := w.Read(1, 10)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if len(got) != len(in) {
+		t.Fatalf("read %d events, want %d", len(got), len(in))
+	}
+	for i := range in {
+		if got[i].Kind != in[i].Kind {
+			t.Fatalf("event %d kind %q, want %q", i, got[i].Kind, in[i].Kind)
 		}
+	}
+	if string(got[1].Payload) != string(old) {
+		t.Fatalf("old payload changed on read: %s", got[1].Payload)
+	}
+	// An event appended after the old ones chains on and still verifies.
+	if _, err := w.Append(context.Background(), []ledger.Event{{Kind: KindUserMsg, Principal: "aux", Sensitivity: "internal", Payload: []byte(`{"content":"after"}`)}}); err != nil {
+		t.Fatalf("append after: %v", err)
+	}
+	if err := w.Verify(1); err != nil {
+		t.Fatalf("verify after append: %v", err)
 	}
 }
 
