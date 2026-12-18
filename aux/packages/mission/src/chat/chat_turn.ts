@@ -45,7 +45,7 @@ export interface ChatTurnPorts {
   steps(session_id: string): (ev: StepEvent) => void;
   /** Whoever else watches the events of a turn in `session_id`; asked when the turn starts, after `wrap` has begun. */
   watch?(session_id: string): ((ev: StepEvent) => void) | undefined;
-  /** Around the turn, with the owner's own words (the node's JEV watch). It may answer without running the turn. */
+  /** Around the turn, with the owner's own words. It may answer without running the turn. */
   wrap?(run: (req: TurnRequest) => Promise<string>): (req: TurnRequest) => Promise<string>;
   /** While a turn of the owner runs, the agent's actions count as the owner's and are reported here. */
   ownerTurns?: { begin(agent: string): { reports: ReadonlyArray<ChatTurnReport>; end(): void } };

@@ -4,10 +4,12 @@
 // condition is met, and as a finding of the mission (so the mission agent's brief shows it). It stops when the owner
 // says stop, the mission ends, or `until` is reached. The jobs live in a JSON file in the aux state dir, so an aux
 // restart picks them up again (load() reschedules from each job's next_at).
+// v1.3.2 jv2 (docs/v1.3.2/v132-design.md, removal cards): the quick check (a check plan read by code or asked of a
+// decider, mission/src/fast/) is gone; every check is an agent turn. A job saved by an older Kheira that still carries a
+// plan loads, drops it and says the quick check is not available any more (dropLegacyPlan).
 import fs from "node:fs/promises";
 import path from "node:path";
 import { atomicWriteJson } from "@trellis/aux-sdk";
-import { applyThreshold, extractValue, parsePlan, planPrompt, readingLabel, reduceReading, thresholdStatus, type CheckPlan, type PlanRead, type Reading } from "../fast/checkplan.ts";
 
 export const DEFAULT_EVERY_MINUTES = 5;
 const RENOTIFY_CHECKS = 12; // a condition that stays met is repeated about once an hour at the default pace
@@ -34,49 +36,21 @@ export interface WorkJob {
   since_alert: number;
   last_status?: string;
   last_check_at?: number;
-  /** The check plan written once when the job was added (a learned read op and a rule in code); absent = every tick is an agent turn. */
-  plan?: CheckPlan;
-  /** The plan was asked for (or could not be); it is never asked for twice. */
-  plan_tried?: boolean;
-  /** Failed quick reads in a row; the third drops the plan. */
-  plan_fails?: number;
-  /** Checks in a row the threshold has held. */
-  plan_streak?: number;
-  /** A plain reason there is no plan (shown to whoever reads the job). */
+  /** Set only on a job saved with a quick-check plan by an older Kheira: the plan is not used any more (shown to whoever reads the job). */
   plan_note?: string;
 }
 
-/** The settings of the fast path, as fast.json says (the caller's reader; re-read at every use). */
-export interface QuickSettings {
-  mode: "off" | "shadow" | "on";
-  readings: "off" | "reduced";
+/** The fields an older Kheira kept for the quick check of a job. */
+const LEGACY_PLAN_FIELDS = ["plan", "plan_tried", "plan_fails", "plan_streak"] as const;
+const PLAN_GONE_NOTE = "the quick check is not available any more, so the agent checks it";
+
+/** A job saved with quick-check fields loads as a plain job: the fields go and the note says why (never throws). */
+function dropLegacyPlan(j: WorkJob): void {
+  const old = j as WorkJob & Partial<Record<(typeof LEGACY_PLAN_FIELDS)[number], unknown>>;
+  if (!LEGACY_PLAN_FIELDS.some((k) => k in old)) return;
+  for (const k of LEGACY_PLAN_FIELDS) delete old[k];
+  j.plan_note = PLAN_GONE_NOTE;
 }
-
-/** What a quick read gives back: the op's answer data, or why it did not work. */
-export type QuickRead = { ok: true; data: unknown; stale?: boolean } | { ok: false; reason: string };
-
-/**
- * What the quick check needs of the machine and of JEV. It replaces a DECISION only: a read still goes through the same
- * tool, principal, trust mode and approvals as the agent's own (the wiring calls the machine's op runner).
- */
-export interface QuickPort {
-  settings(): QuickSettings;
-  /** Can a quick read run on this job's machine? (The main machine only today: no fleet route carries an app op to a minion.) */
-  canRead(job: WorkJob): boolean | Promise<boolean>;
-  /** Is this a learned op of the machine? */
-  knownOp(job: WorkJob, read: PlanRead): Promise<boolean>;
-  /** Runs the learned read op and returns its answer. Never throws (a throw counts as a failed read). */
-  read(job: WorkJob, read: PlanRead): Promise<QuickRead>;
-  /** The decider's yesno (jevcore): only the reduced reading is ever in `state`. */
-  yesno(q: { question: string; state: Record<string, unknown>; ids: { mission_id: string; task_id: string; job_id: string } }): Promise<{ p: number } | { fallback: string }>;
-  /** One fast_decision audit event (ids, numbers, no words). */
-  audit(payload: Record<string, unknown>): void | Promise<void>;
-}
-
-/** A JEV answer must be at least this sure (the decider's own confidence floor) before it counts as a verdict. */
-const JEV_SURE = 0.85;
-/** Failed quick reads in a row after which the job drops its plan for good. */
-export const PLAN_MAX_FAILS = 3;
 
 export interface WorkStore {
   read(): Promise<WorkJob[]>;
@@ -112,8 +86,6 @@ export interface ChatWorkDeps {
   /** Cancels the job's task on its machine. */
   cancelTask?: (job: WorkJob) => Promise<void>;
   onError?: (err: unknown) => void;
-  /** The fast path (absent = every tick is an agent turn, as before). */
-  quick?: QuickPort;
 }
 
 export function parseUntil(until: string | undefined, now: number): number | undefined {
@@ -157,14 +129,13 @@ export class ChatWork {
   #busy = false;
   #loaded = false;
   #closed = false;
-  #waiters: Array<() => void> = [];
-  #learning = new Set<Promise<unknown>>();
 
   constructor(d: ChatWorkDeps) { this.#d = d; }
 
   /** Reads the saved jobs and schedules the next check (call once at start). */
   async load(): Promise<void> {
     this.#jobs = await this.#d.store.read();
+    for (const j of this.#jobs) dropLegacyPlan(j);
     this.#loaded = true;
     this.#arm();
   }
@@ -187,13 +158,12 @@ export class ChatWork {
     this.#jobs.push(job);
     await this.#save();
     this.#arm();
-    if (this.#mode() !== "off") this.#learnLater(job);
     return job;
   }
 
-  /** Resolves when every plan turn started by add() is over (tests; the owner never waits for it). */
+  /** Resolves when every save started so far is over (tests; the owner never waits for it). */
   async settled(): Promise<void> {
-    while (this.#learning.size) await Promise.allSettled([...this.#learning]);
+    await this.#saving;
   }
 
   /** Stops the watching jobs of a mission (of one machine when `node` is given). Returns how many stopped. */
@@ -208,7 +178,7 @@ export class ChatWork {
   status(mission_id: string, node?: string): string {
     return this.active(mission_id, node).map((j) => {
       const seen = j.last_status ? `last look: ${j.last_status}` : "no look yet";
-      return `${j.machine_name} is watching "${j.instruction.slice(0, 80)}" every ${j.every_minutes} min (${j.checks} checks, ${seen}; ${j.met ? "the condition is met now" : "the condition is not met"}).`;
+      return `${j.machine_name} is watching "${j.instruction.slice(0, 80)}" every ${j.every_minutes} min (${j.checks} checks, ${seen}; ${j.met ? "the condition is met now" : "the condition is not met"}${j.plan_note ? `; ${j.plan_note}` : ""}).`;
     }).join(" ");
   }
 
@@ -226,99 +196,6 @@ export class ChatWork {
     const run = this.#saving.then(() => this.#d.store.write(this.#jobs));
     this.#saving = run.catch(() => {});
     return run;
-  }
-
-  #mode(): QuickSettings["mode"] {
-    try { return this.#d.quick?.settings().mode ?? "off"; } catch { return "off"; }
-  }
-
-  /** One machine turn at a time: the plan turn waits for the check that is running, and a tick waits for the plan turn. */
-  async #exclusive(fn: () => Promise<void>): Promise<void> {
-    while (this.#busy && !this.#closed) await new Promise<void>((r) => this.#waiters.push(r));
-    if (this.#closed) return;
-    this.#busy = true;
-    try { await fn(); } finally { this.#release(); this.#arm(); }
-  }
-
-  #release(): void {
-    this.#busy = false;
-    const w = this.#waiters;
-    this.#waiters = [];
-    for (const r of w) r();
-  }
-
-  #learnLater(job: WorkJob): void {
-    const p: Promise<unknown> = this.#exclusive(async () => { await this.#learn(job); await this.#save(); })
-      .catch((e) => this.#d.onError?.(e))
-      .finally(() => this.#learning.delete(p));
-    this.#learning.add(p);
-  }
-
-  /** ONE extra agent turn that names the job's read op, field and rule as JSON (or none); checked strictly. */
-  async #learn(j: WorkJob): Promise<void> {
-    const q = this.#d.quick;
-    if (!q || j.plan_tried || j.state !== "watching") return;
-    j.plan_tried = true;
-    try {
-      if (!(await q.canRead(j))) { j.plan_note = "the quick check runs on the main machine only, so this machine's agent checks it"; return; }
-      const plan = parsePlan(await this.#d.check(j, planPrompt(j)));
-      if (!plan) { j.plan_note = "no quick check fits this job"; return; }
-      if (!(await q.knownOp(j, plan.read))) { j.plan_note = "the op the agent named is not one it has learned"; return; }
-      const first = await q.read(j, plan.read);
-      const reading = first.ok && !first.stale ? extractValue(first.data, plan.extract) : undefined;
-      if (reading === undefined) { j.plan_note = "the field the agent named is not in what the op returns"; return; }
-      if (plan.rule.kind === "threshold" ? applyThreshold(plan.rule, reading) === null : reduceReading(reading) === null) { j.plan_note = "the reading is not something a rule can compare"; return; }
-      j.plan = plan;
-    } catch (err) {
-      j.plan_note = "the quick check could not be set up";
-      this.#d.onError?.(err);
-    }
-  }
-
-  #ids(j: WorkJob): { mission_id: string; task_id: string; job_id: string } { return { mission_id: j.mission_id, task_id: j.task_id, job_id: j.id }; }
-
-  async #audit(j: WorkJob, rest: Record<string, unknown>): Promise<void> {
-    try { await this.#d.quick?.audit({ use: "monitor", decided: "rule", ...this.#ids(j), ...rest }); } catch (e) { this.#d.onError?.(e); }
-  }
-
-  /** A quick read that did not give a usable reading: this tick is an agent turn; the third in a row drops the plan and says so once. */
-  async #readFailed(j: WorkJob, reason: string): Promise<null> {
-    j.plan_streak = 0;
-    j.plan_fails = (j.plan_fails ?? 0) + 1;
-    await this.#audit(j, { outcome: "fell_back", fallback_reason: reason.slice(0, 60) });
-    if (j.plan_fails >= PLAN_MAX_FAILS) {
-      delete j.plan;
-      j.plan_note = "the quick check stopped working, so the agent checks it now";
-      await this.#d.post(j, `${j.machine_name}: the quick check stopped working, so the agent checks it now`).catch((e) => this.#d.onError?.(e));
-    }
-    return null;
-  }
-
-  /** The plan's verdict for this tick without a model; null = this tick is an agent turn. */
-  async #quickCheck(j: WorkJob, plan: CheckPlan, st: QuickSettings): Promise<{ met: boolean; status: string } | null> {
-    const q = this.#d.quick!;
-    const rule = plan.rule;
-    if (rule.kind === "jev" && st.readings !== "reduced") { j.plan_streak = 0; return null; } // JEV sees nothing of the machine unless the owner allowed readings
-    let res: QuickRead;
-    try { res = await q.read(j, plan.read); } catch (e) { res = { ok: false, reason: String((e as Error)?.message ?? e) }; }
-    const reading: Reading | undefined = res.ok && !res.stale ? extractValue(res.data, plan.extract) : undefined;
-    if (reading === undefined) return this.#readFailed(j, res.ok ? (res.stale ? "stale" : "missing_field") : res.reason);
-    if (rule.kind === "threshold") {
-      const cond = applyThreshold(rule, reading);
-      if (cond === null) return this.#readFailed(j, "not_comparable");
-      j.plan_fails = 0;
-      j.plan_streak = cond ? (j.plan_streak ?? 0) + 1 : 0;
-      const met = cond && j.plan_streak >= rule.for_checks;
-      const status = met ? thresholdStatus(rule, plan.extract, reading, rule.for_checks) : `${readingLabel(plan.extract)} is ${reading}`;
-      if (st.mode === "on") await this.#audit(j, { outcome: "acted" });
-      return { met, status };
-    }
-    j.plan_fails = 0;
-    const red = reduceReading(reading);
-    if (red === null) { j.plan_streak = 0; return null; }
-    const a = await q.yesno({ question: rule.question, state: { reading: red, name: readingLabel(plan.extract) }, ids: this.#ids(j) }).catch(() => ({ fallback: "error" }) as { fallback: string });
-    if ("fallback" in a || !Number.isFinite(a.p) || (a.p > 1 - JEV_SURE && a.p < JEV_SURE)) { j.plan_streak = 0; return null; }
-    return { met: a.p >= JEV_SURE, status: `${readingLabel(plan.extract)} is ${red}` };
   }
 
   #arm(): void {
@@ -346,7 +223,7 @@ export class ChatWork {
     } catch (err) {
       this.#d.onError?.(err);
     } finally {
-      this.#release();
+      this.#busy = false;
       this.#arm();
     }
   }
@@ -361,21 +238,12 @@ export class ChatWork {
     j.next_at = now + j.every_minutes * 60_000;
     j.checks += 1;
     j.last_check_at = now;
-    const st: QuickSettings = this.#d.quick ? (() => { try { return this.#d.quick!.settings(); } catch { return { mode: "off", readings: "off" } as QuickSettings; } })() : { mode: "off", readings: "off" };
-    if (st.mode !== "off" && !j.plan_tried && !j.plan) await this.#learn(j); // a job made while the fast path was off
-    // With a plan (and the fast path on or shadowing) the tick starts with the quick read and the rule in code
-    const quick = st.mode !== "off" && j.plan ? await this.#quickCheck(j, j.plan, st) : null;
     let r: { met: boolean; status: string } | null = null;
-    if (quick && st.mode === "on") r = quick;
-    else {
-      try {
-        r = readCheck(await this.#d.check(j, checkPrompt(j)));
-        if (!r) j.last_status = "the agent's answer could not be read";
-      } catch (err) {
-        j.last_status = `no answer: ${(err as Error)?.message ?? err}`;
-      }
-      // shadow: the agent turn is what is acted on; the plan's verdict is only recorded next to it
-      if (quick && r && st.mode === "shadow") await this.#audit(j, { outcome: "shadow", agree: quick.met === r.met });
+    try {
+      r = readCheck(await this.#d.check(j, checkPrompt(j)));
+      if (!r) j.last_status = "the agent's answer could not be read";
+    } catch (err) {
+      j.last_status = `no answer: ${(err as Error)?.message ?? err}`;
     }
     if (!r) return;
     j.last_status = r.status;

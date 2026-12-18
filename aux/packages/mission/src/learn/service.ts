@@ -2,7 +2,7 @@
 // Skills live in the existing skills store (LearnStorePort), tied to the app's origin like any app driver skill.
 // replay, verify and the mission proof (markTest with a run) each write one
 // `skill_run` through skill_run.ts recordRun, after the run and never awaited by its result.
-// before an agent / mission / fast_route run, the guard
+// before an agent or mission run, the guard
 // health_guard.ts mayRun (one indexed read of skill_health) holds a skill that failed the same way twice with nothing changed;
 // verify(id, pane, {data}) test-runs other steps without writing anything (the rollback check), and rollbackTo writes the old
 // steps as version n+1 in saveRepair's order (the current steps kept first).
@@ -983,7 +983,7 @@ export class LearnService {
       throw new LearnError("E_BAD_REQUEST", `"${s.info.title}" belongs to ${s.info.app.origin}; this pane shows ${originOf(app.origin)}`);
     }
     const via: SkillRunVia = opts.run?.via ?? (as === "owner" ? "owner" : "agent");
-    // A skill that failed the same way twice with nothing changed is not run again by an agent, a mission or the fast path.
+    // A skill that failed the same way twice with nothing changed is not run again by an agent or a mission.
     // The guard comes before the run's start time, so a lift it writes is older than the run it lets through.
     const verdict = this.guard(s, via, opts.run, inputs);
     const t0 = this.now().getTime();

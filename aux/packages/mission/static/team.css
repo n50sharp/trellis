@@ -263,8 +263,7 @@ body {
 }
 
 .machines-head h3,
-.authkey-card h3,
-.fast-card h3 {
+.authkey-card h3 {
   margin: 0;
   font-family: var(--font-serif);
   font-size: 15px;
@@ -288,33 +287,6 @@ body {
 .install-hide {
   background: transparent;
   border-color: transparent;
-  color: var(--text-dim);
-}
-
-.more-details {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-2);
-  padding: 10px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.more-details summary {
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--text-2);
-  user-select: none;
-}
-
-.more-details[open] summary {
-  margin-bottom: 10px;
-}
-
-.more-count {
-  font-size: 12px;
-  font-weight: 400;
   color: var(--text-dim);
 }
 
@@ -543,86 +515,4 @@ body {
 .sample-tag[hidden],
 .term-sample-tag[hidden] {
   display: none !important;
-}
-
-.fast-card {
-  margin-top: 22px;
-  padding: 16px 18px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--card-2);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.fast-card h2 {
-  margin: 0;
-}
-
-.fast-mode-row,
-.fast-opts-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.fast-label {
-  font-weight: 600;
-  color: var(--text);
-}
-
-.fast-mode-group {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.fast-mode-btn {
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.fast-mode-btn.active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.fast-mode-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.fast-toggle,
-.fast-cap-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text);
-}
-
-.fast-cap-label input {
-  width: 84px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-}
-
-.fast-stat {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-2);
 }

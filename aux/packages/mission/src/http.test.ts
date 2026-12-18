@@ -12,7 +12,6 @@ import { createBrowserExtHttp } from "./browserext/http.ts";
 import { BrowserExtError, type BrowserExtService } from "./browserext/service.ts";
 import { handleCanvasState } from "./canvasstate/api.ts";
 import type { CanvasState } from "./canvasstate/state.ts";
-import { handleFast, type FastApiDeps } from "./fast/api.ts";
 import { handlePlannerHttp } from "./learn/plan_journal_http.ts";
 import type { PlanJournalStore } from "./learn/plan_journal.ts";
 import { handleSkillHealthHttp } from "./learn/health_http.ts";
@@ -318,26 +317,6 @@ test("pin: canvasstate/api.ts", async () => {
     const arr = await sendReq(`${base}/mission/api/missions/m1/canvas-state`, { method: "POST", body: "[]" });
     assert.equal(arr.status, 400);
     assert.equal((arr.body as ErrorBody).error.code, "E_BAD_REQUEST");
-  });
-});
-
-test("pin: fast/api.ts", async () => {
-  const deps: FastApiDeps = {
-    owner: () => "ana",
-    read: () => ({ mode: "off", readings: "off", daily_cap_usd: 1 }),
-    write: () => {},
-    agreement: () => null,
-    today: () => ({ decisions: 0, avgMs: 0, costUsd: 0, fellBack: 0 }),
-    audit: () => {},
-  };
-  await withServer((req, res) => handleFast(deps, req, res), async (base) => {
-    const bad = await sendReq(`${base}/mission/api/fast/settings`, { method: "POST", body: "{bad" });
-    assert.equal(bad.status, 400);
-    assert.equal((bad.body as ErrorBody).error.code, "E_BAD_REQUEST");
-
-    const big = await sendReq(`${base}/mission/api/fast/settings`, { method: "POST", body: "x".repeat(16_001) });
-    assert.equal(big.status, 400);
-    assert.equal((big.body as ErrorBody).error.code, "E_BAD_REQUEST");
   });
 });
 

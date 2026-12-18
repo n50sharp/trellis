@@ -227,3 +227,16 @@ test("C14: text skills are never held; no health read = nothing held; a failing 
   const broken = holdReader({ stmt: () => ({ get: () => { throw new Error("no such table"); } }) });
   assert.equal(broken("x"), undefined);
 });
+
+// v1.3.2 jv2 pin (green before and after the fast path left mission): who a standing hold stops, per run source.
+test("pin: a standing hold stops agent and mission runs only; owner runs go with the retry line; test, check-up, share test, turn and old quick-route runs go", () => {
+  const facts: HoldFacts = { held_since: new Date(T0).toISOString(), hold_fp: "aaaaaaaaaaaa", error_text: "Step 2 not found" };
+  const at = (via: Parameters<typeof mayRun>[1]["via"]) => mayRun(() => facts, { skill: ID, via, now: T0 + 1000 });
+  for (const via of ["agent", "mission"] as const) {
+    const v = at(via);
+    assert.equal(v.run, false, via);
+    assert.equal(!v.run && v.message, heldWords("Step 2 not found"));
+  }
+  assert.deepEqual(at("owner"), { run: true, note: OWNER_RETRY_WORDS });
+  for (const via of ["test", "checkup", "share_test", "turn", "fast_route"] as const) assert.deepEqual(at(via), { run: true }, via);
+});
