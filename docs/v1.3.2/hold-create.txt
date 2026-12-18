@@ -1,10 +1,3 @@
 # v1.3.2 held cards: written in scripts/v132_cards.py, NOT created until the condition is met.
 # Release one with: python3 scripts/v132_cards.py --create --wave=N --release=<key> (orchestrator, after the condition).
 # key | wave | who | condition
-ui16 | 6 | dev2 | owner: show a plan_style switch on the setup page at all, its default (steps or cards) and its words; dev2 look
-oa1 | 6 | t3-agy | diagnosis: create only if oa0 proves the line (cause) with a test that fails on main
-mr1 | 6 | t3-claude | owner: v1.3.2 builds for items 17/18 are held for Cheng's morning yes; mr0 must have proven the cause
-cz1 | 6 | t3-claude | owner: Cheng's yes on the cz0 design (task-level card + evidence done check)
-k62b | 7 | t3-claude | owner: Cheng picks the reply style in k62d
-cs1 | 7 | t3-claude | owner: Cheng picks the sign-in option in cs0
-bk1 | 7 | t3-claude | owner: Cheng picks the backup option in bk0

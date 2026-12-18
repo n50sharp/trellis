@@ -7,7 +7,9 @@ Design (one D-section per card, proven vs guess): docs/v1.3.2/v132-design.md. Pl
 
 Kinds: fix (cause proven: live run + code), removal (owner order, JEV), diagnosis (reproduce on Ryzen, write findings, NO product
 change), design (options + recommendation; written by chiefengineer, reviewed by Reach), build (written now, HELD until the owner's
-yes or a diagnosis proves the cause; listed in docs/v1.3.2/hold-create.txt).
+yes or a diagnosis proves the cause; listed in docs/v1.3.2/hold-create.txt). Cheng 18 Dec "Go" then "All": every held
+build card is released with the design's recommended option (cs1: his own pick A1) and carries go=<decision>; they sit in
+waves 8-11 (12 factory cards at 3 per wave) so nothing in waves 1-7 is recreated.
 Lanes: factory (t3-claude / t3-agy) at most 3 cards per wave; chiefengineer (designs) and dev2 (looks) are not factory jobs.
 LIVE lane: cards that drive Kheira on Ryzen through the owner's Edge (OSIRIS) run one at a time, chained by `after`.
 DRY RUN by default; nothing is created unless --create is given, and never a held card unless --release=key names it.
@@ -83,6 +85,8 @@ LIVE = ("\n\nLIVE ON RYZEN (this card drives the installed Kheira 1.3.1 on Ryzen
         "the owner's Edge is used) and GET /mission/api/machines (no other machine busy); check nobody else runs a harness (ps, "
         "pane w1:p1). Stop a mission only with POST /mission/api/<id>/stop, never /ops/stop. Point nothing at a real outside site. "
         "Close every tab and pane you opened; tell the orchestrator before and after the run (topic 27249).")
+OWNER_GO = ("OWNER DECISION (Cheng 18 Dec, verbatim: \"Go\", then \"All\" = build every held v1.3.2 card, taking each design's "
+            "RECOMMENDED option on every open point; install is a separate later yes). Applied here: ")
 
 
 def C(**c):
@@ -90,6 +94,7 @@ def C(**c):
     c.setdefault("hold", None)
     c.setdefault("live", False)
     c.setdefault("owner", False)
+    c.setdefault("go", None)  # the owner's decision applied to a released build card (Cheng 18 Dec "Go" + "All")
     c["cid"] = c["key"]  # accept_dryrun.py (kanban-build-orchestration) reads card["cid"] and body_of(card)
     return c
 
@@ -433,75 +438,262 @@ CARDS = [
           "prompts and tool lists (" + TR("trail ask 'task_context model id persona'") + ") and the replies. Compare with Hermes, "
           "which names its model. Verdict + the fix card with its failing test if proven."],
    test="none (diagnosis)", out="the fix."),
- # ------------------------------------------------------------------ held builds (waves 6-7): owner's yes or diagnosis proof first
- C(key="ui16", kind="build", who="dev2", pts=2, wave=6, after=["f16"], item="16", owner=True,
-   hold="owner: show a plan_style switch on the setup page at all, its default (steps or cards) and its words; dev2 look",
-   title="v1.3.2 ui16: setup page switch 'Plan as steps / as task cards' sent with the mission (look by dev2)",
-   owns=[MS + "mission-setup.mjs", MS + "mission-setup.html", MS + "mission-setup.css", MS + "mission-setup.test.mjs", LEARN],
-   accept=ACC("mission"),
-   steps=["Why, item 16: f16 made the route keep plan_style; the owner has no way to pick it. Build only after Cheng says yes.",
-          "One switch in the setup form, default as Cheng picks, sent as fields.plan_style on create and update, read back from the "
-          "mission record. Page kit tokens only; dev2 decides the look. Test first in mission-setup.test.mjs (fails on main)."],
-   test="mission-setup.test.mjs: the switch posts plan_style and shows the stored value", out="the planner and the route."),
- C(key="oa1", kind="build", who="t3-agy", pts=2, wave=6, after=["oa0"], item="14",
-   hold="diagnosis: create only if oa0 proves the line (cause) with a test that fails on main",
-   title="v1.3.2 oa1: 'open app' typed in Agent Chat opens the Open app panel (wired as designed)",
-   owns=[MS + "chat-cards.mjs", MS + "chat-cards.test.mjs", MS + "operate.mjs", MS + "operate.test.mjs", LEARN],
-   accept=ACC("mission"),
-   steps=["Why, item 14; cause and test from " + D + "oa0-open-app-chat.md (this card is created only when that file proves it).",
-          "Wire the line oa0 names so a bare 'open app' opens the panel; a line that names an app or address keeps today's "
-          "behaviour (pin it first). Test first, failing on main as oa0 wrote it."],
-   test="the oa0 test: bare 'open app' opens the panel; named app unchanged", out="the panel's look."),
- C(key="mr1", kind="build", who="t3-claude", pts=4, wave=6, after=["mr0"], item="17", owner=True,
-   hold="owner: v1.3.2 builds for items 17/18 are held for Cheng's morning yes; mr0 must have proven the cause",
-   title="v1.3.2 mr1: a model change in Welcome reaches chat, worker and planner without a restart; Welcome and files agree",
-   owns=[AN + "wire_services.ts", AN + "wire_services.test.ts", AN + "model_reload.test.ts", MI + "welcome/welcome.ts",
+# ------------------------------------------------------------------ released builds (waves 8-11): Cheng 18 Dec "Go" + "All"
+ # Every design's RECOMMENDED option is applied (OWNER_GO in each body), except cs1: Cheng picked A1 himself on 18 Dec.
+ # Nothing earlier is recreated: waves 1-7 are created; the waves below hold only the released and new cards.
+ C(key="mr1", kind="fix", who="t3-claude", pts=4, wave=8, after=["mr0"], item="17", owner=True,
+   go="mr0 fix option A (AgentManager restarts an idle agent whose saved model changed; covers a Welcome save and a hand "
+      "edit), and Welcome shows the agent files' model.",
+   title="v1.3.2 mr1: a model change (Welcome or a hand edit) reaches the next mission turn; Welcome shows the files' model",
+   owns=[AN + "agents.ts", AN + "agents.test.ts", AN + "model_reload.test.ts", MI + "welcome/welcome.ts",
          MI + "welcome/welcome.test.ts", LEARN],
    accept=ACC("aux-node", "mission"),
-   steps=["Why, item 17; cause from " + D + "mr0-model-reload.md ('## Cards' owns win; the orchestrator syncs before create).",
-          "Unskip mr0's tests (they fail on main), then fix the cause mr0 proved: the worker/planner pick up the saved model on "
-          "their next turn; Welcome reads back what the files hold. If an agent is not signed in for its provider, Welcome says "
-          "which agent, in plain words."],
-   test="model_reload.test.ts unskipped: red on main, green after", out="the Claude sign-in flow (cs1)."),
- C(key="cz1", kind="build", who="t3-claude", pts=5, wave=6, after=["cz0", "sc0"], item="19", owner=True, tier="complex",
-   hold="owner: Cheng's yes on the cz0 design (task-level card + evidence done check)",
+   steps=["Why, item 17, causes PROVEN in " + D + "mr0-model-reload.md (Verdict): an agent process reads its model once, at "
+          "bus.hello (aux-node agents.ts ~L762, agent-runtime loop.ts ~L229), and keeps it until it stops; Welcome shows "
+          "welcome.json's model (welcome.ts ~L180), which only a save writes. wire_services.ts is not needed (mr0 Cards). "
+          + TR("trail skeleton aux/packages/aux-node/src/agents.ts", "trail callers startAgent"),
+          "Unskip the three mr0 tests in model_reload.test.ts and quote them failing on main: 'a model saved in Welcome reaches "
+          "the next mission turn of the running overlord agent', 'a hand edit of the agent files back to deepseek reaches the next "
+          "mission turn', 'after a hand edit of the agent files, Welcome shows the model the files hold'. The control test and "
+          "the save test keep passing.",
+          "Fix (option A): AgentManager.startAgent compares the profile's model on disk with the one the running launch said "
+          "hello with; when they differ and no turn or approval is in flight, it stops that process and starts a fresh one (a "
+          "busy agent switches after its turn: test it). Welcome view() reads the model from agents/overlord.toml (provider "
+          "from models.toml); welcome.json keeps only name, by and setup flags.",
+          "Not a known repeat bug, so no live gate; the orchestrator's live check after install: save a model in Welcome, run one "
+          "mission step, read the egress profile in the ledger row."],
+   test="the three mr0 tests in model_reload.test.ts unskipped: red on main, green after; control and save tests stay green",
+   out="the planner's model (overlord-plan.toml is not set by Welcome today; unchanged here); the Claude sign-in (cs1a/cs1b); "
+       "the CR line-end toml reader (mr0's optional card, not cut)."),
+ C(key="cz1", kind="build", who="t3-claude", pts=5, wave=8, after=["cz0", "sc0", "md0"], item="19", owner=True,
+   tier="complex", live=True,
+   go="cz0 option B. Open points, cz0's recommended answers: (1) B; (2) yes, drop learned and skills_hint from what the agent "
+      "reads; (3) if OSIRIS does not show the inputs outside a text box, keep the inputs tie as 'ask the owner' (the safer "
+      "answer); (4) yes, cz1 changes runner/card_loop.ts and card/report.ts.",
    title="v1.3.2 cz1: task-level mission card and evidence done check (no page-word gate, bookkeeping in code)",
-   owns=[MI + "card/render.ts", MI + "card/validate.ts", MI + "card/accept.ts", MI + "card/types.ts", MI + "card/card.test.ts",
-         MI + "card/accept.test.ts", MI + "plan/cards_prompt.ts", MI + "plan/cards_prompt.test.ts", LEARN],
+   owns=[MI + "card/render.ts", MI + "card/validate.ts", MI + "card/accept.ts", MI + "card/types.ts", MI + "card/report.ts",
+         MI + "card/card.test.ts", MI + "card/accept.test.ts", MI + "plan/cards_prompt.ts", MI + "plan/cards_prompt.test.ts",
+         MI + "runner/card_loop.ts", MI + "runner/card_loop.test.ts", MI + "runner/card_evidence.test.ts", LEARN],
    accept=ACC("mission"),
-   steps=["Why, item 19; the build is " + D + "cz0-task-level-card.md exactly (its numbers decide; no speed promise).",
-          "Render the short card; validateCard accepts a card with no page gates; done = evidence lines + every report field "
-          "present; planner prompt shrinks as cz0 says; stored old cards still load. Tests first, incl. the planted wrong-number "
-          "page from cz0."],
-   test="render size and content per cz0; old card loads; wrong number is reported, not passed", out="the steps path."),
- C(key="k62b", kind="build", who="t3-claude", pts=3, wave=7, after=["k62a", "k62d"], item="5", owner=True,
-   hold="owner: Cheng picks the reply style in k62d",
-   title="v1.3.2 k62b: one shared reply-style text in the Overlord and minion personas (as the owner picked)",
-   owns=[AN + "agent_profiles.ts", AN + "agent_profiles.test.ts", MI + "assist/prompts.ts", MI + "assist/prompts.test.ts", LEARN],
-   accept=ACC("aux-node", "mission"),
-   steps=["Why, item 5; evidence " + D + "k62a-reply-compare.md, decision " + D + "k62d-reply-style.md.",
-          "One style text, imported by both personas (one copy), plus any minion-only gap k62a listed. Tests first: both personas "
-          "contain the same style text; nothing else in the prompts changes."],
-   test="both persona texts carry the one style block (fails on main)", out="the chat core."),
- C(key="cs1", kind="build", who="t3-claude", pts=5, wave=7, after=["cs0", "mr1"], item="18", owner=True, tier="complex",
-   hold="owner: Cheng picks the sign-in option in cs0",
-   title="v1.3.2 cs1: Claude sign-in in Welcome the Hermes way (link, paste code), one login for chat, worker and planner",
-   owns=[MI + "welcome/api.ts", MI + "welcome/providers.ts", MI + "welcome/providers.test.ts", MS + "welcome.mjs",
-         MS + "welcome.html", MS + "welcome.test.mjs", AR + "errors.ts", LEARN],
-   accept=ACC("mission", "agent-runtime"),
-   steps=["Why, item 18; the build is " + D + "cs0-claude-signin.md as Cheng picked it (owns may change with it).",
-          "Tests first: sign in once (fake provider), then chat, worker and planner turns all carry the login; expired login says "
-          "which agent in plain words. Live proof on Ryzen is the orchestrator's after install."],
-   test="one sign-in reaches all three agents (fails on main)", out="other providers."),
- C(key="bk1", kind="build", who="t3-claude", pts=5, wave=7, after=["bk0"], item="9", owner=True, tier="complex",
-   hold="owner: Cheng picks the backup option in bk0",
-   title="v1.3.2 bk1: every minion backs up like the Overlord; the Overlord shows each machine's last backup",
-   owns=["core/internal/backup/backup.go", "core/internal/backup/backup_test.go", "core/cmd/trellisd/backup.go",
-         "core/cmd/trellisd/backup_test.go", LEARN],
+   steps=["Why, item 19; the build is " + D + "cz0-task-level-card.md option B exactly (its numbers decide; no speed promise). "
+          "The page-word gate and the value check live in card_loop.ts ~L95-167; the evidence field is parsed in report.ts. "
+          + TR("trail skeleton aux/packages/mission/src/runner/card_loop.ts", "trail callers checkPage"),
+          "First, read the OSIRIS result page once on Ryzen (route set, the pane read the runner uses) and record whether the "
+          "start/destination names show outside a text box; write it in the handoff (it decides the inputs tie, open point 3: "
+          "shown -> the tie checks them; not shown -> the tie asks the owner). Then tests first (all red on main, quote the "
+          "runs): render of the cz0 example card has no mission id, card x of y, limits, mode, skills hint, learned, gates, and "
+          "is under 700 chars; a stored old card with a page gate still loads and is checked as today; the planner reply with no "
+          "gates gets G1 answer + G2 page_matches_answer, both required, and passes today's validateCard; PLANTED WRONG PAGE: "
+          "the page shows 25 min / 14 km for another route, the report says done 25 / 14 for the card's inputs -> not accepted "
+          "(inputs tie or evidence-line miss), rework says why; a report value not inside any quoted line -> not accepted; "
+          "report status failed with numbers -> honest no, not done. Then build: render, cards_prompt shape, parseCardsReply "
+          "fills G1/G2, checkMatch checks quoted evidence lines and the inputs, learnSpec done_when from objective + returns."],
+   test="render size and content per cz0; old card loads and checks as today; planted wrong page is not accepted; "
+        "failed-with-numbers is not done",
+   out="the steps path and its step check (sc0 B1/A1, not cut); the live check of B inside the mission worker (a follow-up)."),
+ C(key="md0-a", kind="fix", who="t3-claude", pts=3, wave=8, after=["md0"], item="10", owner=True, tier="complex",
+   go="md0's recommended place: the agent runtime (one change covers the chat and the mission worker, as Hermes does).",
+   title="v1.3.2 md0-a: every turn's prompt tells the agent which model it is running on (from the turn's own model)",
+   owns=[AR + "session_store.ts", AR + "loop.ts", AR + "md0_model_line.test.ts", AR + "prefix_stable.test.ts", LEARN],
+   accept=ACC("agent-runtime", "aux-node", "mission"),
+   steps=["Why, item 10, cause PROVEN in " + D + "md0-own-model.md (Verdict 1-2): neither the chat's nor the worker's prompt "
+          "names the model, so the never-fabricate rule makes the agent say it cannot read it. Hermes names it "
+          "(agent/system_prompt.py ~L520-538). " + TR("trail ask 'effectiveModel turn model'", "trail callers toolDeclarations"),
+          "Tests first in md0_model_line.test.ts (red on main, quote): (1) a runtime session whose profile model is "
+          "deepseek/deepseek-v4.1-flash with a stub model that records its request: the request text contains "
+          "'deepseek-v4.1-flash'; (2) model.set to a second catalog model, next turn: the request names the second one, not the "
+          "first; (3) a fallback model in a turn is the one named.",
+          "Fix: one plain sentence 'You are running on <model id>.' in every turn's prompt, taken from the turn's "
+          "effectiveModel (loop.ts ~L584; model.set ~L957), placed in the runtime (system prompt or frozen prefix). Keep the "
+          "frozen prefix stable between turns of the same model (prefix_stable tests stay green; change them only if the "
+          "model line must move, and say why). Not a proven repeat, so no live gate."],
+   test="md0_model_line.test.ts: the request names the profile model; after model.set the next turn names the new one",
+   out="the answer rule (md0-b); the goal judgement of md0-c (investigate first, not cut); the chat's own assistNote copy."),
+ C(key="ui16", kind="build", who="dev2", pts=2, wave=8, after=["f16"], item="16", owner=True,
+   go="show the switch; default 'steps' (today's behaviour); words 'Plan as steps' / 'Plan as task cards'; dev2 does the look.",
+   title="v1.3.2 ui16: setup page switch 'Plan as steps / Plan as task cards' sent with the mission (look by dev2)",
+   owns=[MS + "mission-setup.mjs", MS + "mission-setup.html", MS + "mission-setup.css", MS + "mission-setup.test.mjs", LEARN],
+   accept=ACC("mission"),
+   steps=["Why, item 16: f16 (merged) made the create and update routes keep fields.plan_style ('steps' or 'cards'); the owner "
+          "has no way to pick it. " + TR("trail skeleton aux/packages/mission/static/mission-setup.mjs"),
+          "One switch in the setup form with exactly two choices, 'Plan as steps' (value steps, the default, today's behaviour) "
+          "and 'Plan as task cards' (value cards); sent as fields.plan_style on create and on update; an existing mission shows "
+          "its stored value; a mission with none shows 'Plan as steps'. Page kit tokens only; dev2 decides the look.",
+          "Test first in mission-setup.test.mjs (red on main, quote): the default posts plan_style 'steps'; picking task cards "
+          "posts 'cards' on create and on update; a stored 'cards' mission shows 'Plan as task cards'."],
+   test="mission-setup.test.mjs: the switch posts plan_style (default steps) and shows the stored value",
+   out="the planner, the route (f16), the card runner (cz1)."),
+ # ------------------------------------------------------------------ wave 9
+ C(key="cs1a", kind="build", who="t3-claude", pts=5, wave=9, after=["cs0", "mr1"], item="18", owner=True, tier="complex",
+   go="cs0 option A1, picked by Cheng himself on 18 Dec: Kheira runs the Claude sign-in (link, pasted code) and keeps the "
+      "login in the core vault. cs0 rated A1 cost L, so it is split: cs1a core, cs1b the Welcome page.",
+   title="v1.3.2 cs1a: core Claude sign-in (link, pasted code), login kept in the core vault and given to every claude run",
+   owns=["core/internal/claudeauth/**", "core/internal/claudebridge/claudebridge.go",
+         "core/internal/claudebridge/claudebridge_test.go", "core/internal/egress/bridge.go", "core/internal/egress/bridge_test.go",
+         "core/cmd/trellisd/serve_egress.go", "core/cmd/trellisd/serve_egress_test.go", "core/cmd/trellisd/serve_vault.go",
+         "core/internal/fleetd/frontdoor_claude.go", "core/internal/fleetd/frontdoor_claude_test.go",
+         "core/internal/fleetd/frontdoor_setup.go", "core/internal/fleetd/overlord.go", LEARN],
    accept=ACC(go=True),
-   steps=["Why, item 9; the build is " + D + "bk0-backup-all-machines.md as Cheng picked it (owns may change with it).",
-          "Tests first: a minion-role node writes and restores its own backup; the status reaches the Overlord."],
-   test="minion backup + restore round trip (fails on main)", out="the page (a later UI card)."),
+   steps=["Why, item 18 (Cheng 17 Dec: \"i need to cut and paste the auth code after i sign in\"); design " + D +
+          "cs0-claude-signin.md option A1. Copy the Nous shape, do not invent one: nousauth (Manager start/status/signout, "
+          "tokens only in the vault, node scope), nousauth/refresh.go (one refresh at a time, write-back before use), "
+          "frontdoor_nous.go (routes registered in setupRoutes, minions answer 403 'sign in on the overlord'). "
+          + TR("trail ask 'nous sign in device login vault'", "trail skeleton core/internal/claudebridge/claudebridge.go"),
+          "Build: new package core/internal/claudeauth: the authorize link (PKCE), swap the pasted code for access + refresh "
+          "token, save claude_access / claude_refresh / claude_expires_at in the vault, a refresher like nousauth's. Client id "
+          "and endpoints come from core.toml [claude] (like ClientIDFromConfig); no client id written in source; an unset id "
+          "is refused in plain words before any network call. Front door: POST /ops/setup/claude/start -> {url}, POST "
+          "/ops/setup/claude/code {code} -> signed_in|failed, GET .../status (never a token value), POST .../signout. "
+          "claudebridge childEnv keeps dropping every inherited ANTHROPIC_* / CLAUDE_CODE_* and then adds "
+          "CLAUDE_CODE_OAUTH_TOKEN from the vault when one is saved (none saved = today's behaviour).",
+          "Tests first (red on main, quote): start returns a claude.ai link; a code (fake token server) saves the three vault "
+          "entries; the next claude run (testdata fake-claude.sh) gets CLAUDE_CODE_OAUTH_TOKEN and no other inherited "
+          "CLAUDE_CODE_*; no token or code in any log line or status answer; an expired token is refreshed once; signout clears "
+          "the entries; a minion answers 403."],
+   test="claudeauth link/code/vault/refresh tests; claudebridge child env carries the vault token only; no secret in logs",
+   out="the Welcome page and the 401 wording (cs1b); minion sign-in; the claude.exe path warning (cs0 open point 4)."),
+ C(key="bk1a", kind="build", who="t3-claude", pts=5, wave=9, after=["bk0"], item="9", owner=True, tier="complex",
+   go="bk0 option A: each machine backs itself up to its own disk, sealed to ONE owner key for the whole fleet; O2 no off-machine "
+      "copy for now (one [backup] target line later); O4 browser profiles left out; O5 only the keys encrypted, as today.",
+   title="v1.3.2 bk1a: role-aware backup and restore (Overlord and minion), vault and aux files, one fleet owner key",
+   owns=["core/internal/backup/backup.go", "core/internal/backup/backup_test.go", "core/internal/backup/restore.go",
+         "core/internal/backup/restore_test.go", "core/internal/backup/format.go", "core/cmd/trellisd/backup.go",
+         "core/cmd/trellisd/backup_test.go", "core/cmd/trellisd/restore.go", "core/cmd/trellisd/restore_test.go", LEARN],
+   accept=ACC(go=True),
+   steps=["Why, item 9 (Cheng 17 Dec: \"the backup should not be just for overlord but for both overlord and minion\"); design "
+          + D + "bk0-backup-all-machines.md option A, Evidence 9-11, and its 'Restore order on one machine' (follow it). "
+          + TR("trail skeleton core/internal/backup/backup.go", "trail callers Run"),
+          "Build: the same backup run on both roles (Overlord saves the realm key, a minion its pin + highest epoch); add the "
+          "vault (data key sealed to the owner key), core config, aux config (agents/*.toml, models.toml), learned skills, "
+          "agent skills/notes, aux state files; manifest v stays 1 with a new role field (missing = overlord); new command "
+          "`trellisd backup set-key <owner.pub>` so every machine seals to the one fleet owner key. Restore is role-aware, "
+          "refuses while serve holds the ledger lock, opens the key first (wrong key writes nothing). Read core/internal/vault, "
+          "do not change it; if a new exported unwrap is needed, stop and say so.",
+          "Tests first (red on main, quote; temp state dirs, TRELLIS_AUX_CONFIG and --aux-state pointed at temp dirs in every "
+          "test): minion backup + restore keeps role minion and the pin, writes no realm key (main errors at backup.go ~L233); "
+          "a vault secret survives restore; a wrong owner key writes nothing; restore uses only the given aux dirs. The live "
+          "read-only T3 run on scratch copies is the orchestrator's, after install."],
+   test="minion round trip keeps role and pin; vault secret survives restore; wrong key writes nothing (fail on main)",
+   out="aux schedule and the per-machine list (bk1b); fleet sync after a restore (bk1c); the page; off-machine copies."),
+ C(key="oa1", kind="fix", who="t3-claude", pts=2, wave=9, after=["oa0"], item="14",
+   title="v1.3.2 oa1: 'open app' typed in Agent Chat opens the Open app form (no app named), not a model turn",
+   owns=[MI + "assist/chat_actions.ts", MI + "assist/chat_actions.test.ts", MS + "chat-cards.mjs",
+         MS + "chat_cards_r198.test.mjs", LEARN],
+   accept=ACC("mission"),
+   steps=["Why, item 14, cause PROVEN in " + D + "oa0-open-app-chat.md: chat_actions.ts has no rule for words that name the "
+          "Open app panel itself; NOT_AN_APP (~L107) makes 'app' never an app name and the last open rule (~L232-237) fires "
+          "only for an app or address, so 'open app' falls to the model (~L238). operate.mjs is not needed. "
+          + TR("trail callers pageActionOf"),
+          "Tests first, quoted from oa0 (red on main, quote; adapt helper names to the file's real ones). chat_actions.test.ts "
+          "'oa1: open app words open the Open app form, not a model turn': for each of 'open app', 'Open app', 'open an app', "
+          "'open the app', 'please open app', 'open the open app panel': pageActionOf(said) is set, page_action 'open_app', "
+          "args.app ''; unchanged: pageActionOf('open notepad').args.app is 'notepad'; 'open Changi' and 'open osiris' stay "
+          "undefined. chat_cards_r198.test.mjs 'oa1: open_app with no app shows the form and presses nothing': on the file's "
+          "fake page, run('open_app', {app: ''}) clicks the toggle once, Open zero times, and says 'Open app form is open'.",
+          "Fix: in pageActionOf, before the open rule, read 'open [the|an|a] app[s]' / 'open [the] open app (panel|form)' / "
+          "'show the open app form' (same polite head/tail and word cap) as open_app with app '' and say 'Opening the Open "
+          "app form.'; in chat-cards.mjs open_app with an empty app clicks .open-app-btn only if aria-expanded is 'false' and "
+          "answers 'The Open app form is open. Type an address and press Open.' Not a repeat bug: no gate."],
+   test="the two oa0 tests: bare 'open app' words open the form; named app unchanged; empty-app action presses nothing else",
+   out="hiding or showing the button; 'open <unknown name>'; the model's advice text (oa2, not cut)."),
+ # ------------------------------------------------------------------ wave 10
+ C(key="cs1b", kind="build", who="t3-claude", pts=3, wave=10, after=["cs1a"], item="18", owner=True, tier="normal",
+   go="cs0 option A1 (Cheng's own pick, 18 Dec), the Welcome half; the Overlord's Welcome only (cs1 as cut in cs0).",
+   title="v1.3.2 cs1b: Welcome 'Sign in to Claude' (link, paste the code) over cs1a; a 401 step error says where to sign in",
+   owns=[MI + "welcome/api.ts", MI + "welcome/api.test.ts", MS + "welcome.mjs", MS + "welcome.html", MS + "welcome.css",
+         MS + "welcome.test.mjs", AR + "errors.ts", AR + "errors_e1.test.ts", LEARN],
+   accept=ACC("mission", "agent-runtime"),
+   steps=["Why, item 18; design " + D + "cs0-claude-signin.md (option A1); cs1a gave the core routes /ops/setup/claude/start, "
+          "/code, /status, /signout. Follow the Nous button in welcome.mjs (~L895-978: status, start, sign out). "
+          + TR("trail callers signOutNous", "trail ask 'welcome claude status hint'"),
+          "Welcome Claude row: not signed in -> 'Claude is not signed in for Kheira yet.' and a 'Sign in to Claude' button; "
+          "after it: '1. Open this link and sign in with your Claude account: <link>  2. Claude shows a code. Copy it and "
+          "paste it here.', box 'Paste the code', button 'Finish sign-in'; done -> 'Signed in to Claude. Chat, missions and "
+          "the planner use this sign-in. Kheira keeps it in its vault on this PC.'; wrong or old code -> 'That code did not "
+          "work. Codes work once and only for a few minutes. Start again.'; 10 minutes with no code -> 'The sign-in timed out. "
+          "Start again.' The code is never kept in the page or logged. errors.ts, a 401 step error: 'Claude is not signed in "
+          "for Kheira on <machine>, or the sign-in has expired. Open Welcome on that machine and press Sign in to Claude.'",
+          "Tests first (red on main, quote): the page posts start, shows the link, posts the pasted code, shows signed in; "
+          "the code is not in any stored state; a 401 step error names the machine and points at Welcome."],
+   test="welcome.test.mjs sign-in flow over a fake core; errors_e1.test.ts 401 wording names the machine (fail on main)",
+   out="the core sign-in (cs1a); minion sign-in from the Overlord; other providers."),
+ C(key="bk1b", kind="build", who="t3-claude", pts=2, wave=10, after=["bk1a", "f16"], item="9", owner=True, tier="normal",
+   go="bk0 option A, the aux half (O2: no off-machine target set for now; the target line must work).",
+   title="v1.3.2 bk1b: minions run the backup schedule; target, keep and 'off' work; Overlord lists each machine's last backup",
+   owns=[AN + "wire_tail_overlord.ts", AN + "wire_tail_overlord.test.ts", AN + "missions.ts", AN + "missions.test.ts",
+         AN + "config.ts", AN + "config.test.ts", MI + "backup/**", LEARN],
+   accept=ACC("aux-node", "mission"),
+   steps=["Why, item 9; design " + D + "bk0-backup-all-machines.md option A, Evidence 5-6 and 8. config.ts is in owns because "
+          "an empty [backup] schedule becomes 'daily 03:00' (~L656), so 'off' must be added there (not in bk0's list). "
+          + TR("trail callers createBackupSchedule", "trail ask 'backup_run per machine'"),
+          "Build: a minion role starts the same schedule; aux.toml [backup] target and keep reach backup.run; schedule = 'off' "
+          "turns it off; GET /mission/api/backup lists each machine's last backup from the backup_run events the Overlord "
+          "already imports.",
+          "Tests first (red on main, quote): aux.toml target reaches backup.run; a minion role starts the schedule; 'off' "
+          "starts nothing; the list shows one row per machine with its last backup time."],
+   test="target reaches backup.run; minion starts the schedule; 'off' works; per-machine last backup listed (fail on main)",
+   out="the page (a later UI card); core (bk1a, bk1c)."),
+ C(key="md0-b", kind="fix", who="t3-claude", pts=1, wave=10, after=["md0-a"], item="10", owner=True,
+   go="md0-b as md0 proposed: once the prompt names the model, a built-in rule says answer from that line, never browse.",
+   title="v1.3.2 md0-b: a built-in rule: asked which model it is, the agent answers from its model line and never browses",
+   owns=[AR + "default_rules.ts", AR + "default_rules.test.ts", LEARN],
+   accept=ACC("agent-runtime"),
+   steps=["Why, item 10; " + D + "md0-own-model.md (md0-b): chat run 1 spent 70 s and run 2 250 s opening the fleet console "
+          "to find its model, and run 2 offered a model that was not this chat's. md0-a (merged first) put the model line in "
+          "every prompt. " + TR("trail callers withBuiltInRules"),
+          "Test first in default_rules.test.ts (red on main, quote): withBuiltInRules output contains the rule; a prompt built "
+          "with a model line and the rule carries both. Then add the line next to NEVER_FABRICATE_RULE, in plain words: if "
+          "asked which model you are on, answer from the 'You are running on' line; never open a page or run a tool for it."],
+   test="default_rules.test.ts: the answer-from-the-line rule is in withBuiltInRules (fails on main)",
+   out="the model line itself (md0-a)."),
+ # ------------------------------------------------------------------ wave 11
+ C(key="bk1c", kind="build", who="t3-claude", pts=3, wave=11, after=["bk1a"], item="9", owner=True, tier="complex",
+   go="bk0 option A, fleet sync after a restore (closes the T174 hole whatever the option).",
+   title="v1.3.2 bk1c: fleet sync resumes after an Overlord or a minion is restored from an older backup",
+   owns=["core/internal/fleetd/replicate.go", "core/internal/fleetd/replicate_test.go", "core/internal/fleetd/replicate_server.go",
+         "core/internal/fleetd/replicate_server_test.go", "core/internal/fleetd/replicate_wire.go",
+         "core/internal/fleetd/replicate_wire_test.go", LEARN],
+   accept=ACC(go=True),
+   steps=["Why, item 9; design " + D + "bk0-backup-all-machines.md Evidence 13 and restore order step 7: the Overlord answers a "
+          "gap with its real head and the minion rewinds its cursor; a restored minion asks the Overlord for its own events "
+          "after the backup's last seq and re-applies them before writing new ones. "
+          + TR("trail skeleton core/internal/fleetd/replicate.go", "trail ask 'replicate gap cursor head'"),
+          "Tests first, the two T2 cases (red on main, quote): an Overlord restored to an older head + a minion with a newer "
+          "cursor: sync resumes; a minion restored to an older seq: its next event reaches the Overlord with an unbroken chain."],
+   test="the two T2 restore-sync cases from bk0 (fail on main)",
+   out="backup and restore themselves (bk1a); aux (bk1b)."),
+ C(key="k62b", kind="build", who="t3-claude", pts=3, wave=11, after=["k62a", "k62d"], item="5", owner=True,
+   go="k62d option A: the Overlord reply style on both chats with ONE shared style text (REPLY_STYLE stays the only copy); "
+      "cap 1,500 chars per step answer, cut at a line end; one-line status lines stay as they are.",
+   title="v1.3.2 k62b: the mission chat shows the agent's step answer with its Markdown (one reply style on both chats)",
+   owns=[MI + "runner/step_loop.ts", MI + "runner/step_loop.test.ts", MI + "runner/progress.ts",
+         MI + "runner/k62b_result_markdown.test.ts", MI + "assist/assist.ts", MI + "assist/assist.test.ts", LEARN],
+   accept=ACC("mission"),
+   steps=["Why, item 5 (Cheng 17 Dec: \"the respond style of overlord on both systems\"); evidence " + D + "k62a-reply-compare.md "
+          "V1, decision " + D + "k62d-reply-style.md: both agents already get REPLY_STYLE (session_store.ts ~L225); the cause "
+          "is the runner's one-line cut (step_loop.ts ~L711-718 'result:' post, progress.ts plainText ~L28-46). "
+          + TR("trail callers plainText", "trail ask 'step result post mission chat'"),
+          "Test first in k62b_result_markdown.test.ts (red on main, quote): a step whose answer is 'I compared them.\\n\\n| Mode "
+          "| Time |\\n|---|---|\\n| Walk | 60 min |\\nStep done: yes' posts a chat text that still contains '\\n|---|---|\\n' and "
+          "no 'Step done' line; an answer over 1,500 chars is cut at a line end. Then follow the text from say to what the "
+          "mission chat GET returns with the real reporter; if something on the way flattens or clips it, stop and say which "
+          "file. Action, progress and status lines stay one line.",
+          "Drop 'Start your reply with your name only' from missionAgentPrompt (assist.ts ~L586); test: "
+          "missionAgentPrompt('brief', 'hi') has no 'Start your reply with your name' (fails on main)."],
+   test="a Markdown table in a step answer reaches the mission chat with its line breaks (fails on main); no name-only line",
+   out="REPLY_STYLE text; the page; the planner (k62a-g2); the step check (k62a-g1); the chat persona head (k62c)."),
+ C(key="k62c", kind="fix", who="t3-claude", pts=2, wave=11, after=["k62a", "k62d"], item="5",
+   title="v1.3.2 k62c: the chat persona drops the old 'You have no tools' head on upgrade",
+   owns=[AN + "agent_profiles.ts", AN + "agent_profiles.test.ts", LEARN],
+   accept=ACC("aux-node"),
+   steps=["Why, item 5; k62a V3 and k62d E6 (k62d '## Cards', k62c: split from k62b so the two share no file): "
+          "upgradeAssistPersona (agent_profiles.ts ~L169) keeps an old head that contradicts the style and the tools. "
+          + TR("trail callers upgradeAssistPersona"),
+          "Test first (red on main, quote): upgradeAssistPersona of a persona 'You are the Trellis setup assistant. ... You "
+          "have no tools; never claim to have changed anything.' followed by 'Kheira chat rules (r200-xxxxxxxx): ...' returns a "
+          "persona without 'You have no tools'; a persona without the old head is unchanged."],
+   test="upgradeAssistPersona drops 'You have no tools' (fails on main); a current persona is unchanged",
+   out="the runner (k62b); the worker persona on the main machine (k62a V2, not proven)."),
 ]
 
 
@@ -519,7 +711,8 @@ def body_of(c):
     extra = (DIAG if c["kind"] == "diagnosis" else DESIGNRULE if c["kind"] == "design" else "") + (LIVE if c["live"] else "")
     review = ("Reviewers: chiefengineer and reach (never the author)." if c["who"] != "chiefengineer" else
               "Reviewer: reach (the author is chiefengineer).")
-    return ("\n".join(head) + "\n\n" + BRIEF + "\n\n" + c["title"] + "\n\n" + after + RULES + extra + "\n\nSteps, in order:\n" +
+    go = OWNER_GO + c["go"] + "\n\n" if c["go"] else ""
+    return ("\n".join(head) + "\n\n" + BRIEF + "\n\n" + c["title"] + "\n\n" + go + after + RULES + extra + "\n\nSteps, in order:\n" +
             steps + "\n\nTest to write first: " + c["test"] + "\n\nOut of scope: " + c["out"] + "\n\n" + review + "\n\n" + TAIL + "\n")
 
 
@@ -566,8 +759,8 @@ def check():
         assert len(c["title"]) <= 118 and c["title"].startswith("v1.3.2 "), (k, len(c["title"]))
         assert c["accept"].endswith("&& echo accept-ok") and "effibit" not in c["accept"], k
         assert LEARN in c["owns"], k
-        assert (c["kind"] == "build") == bool(c["hold"]) or c["kind"] != "build", (k, "every build card is held")
-        assert not c["owner"] or c["hold"] or c["kind"] == "design", (k, "owner decisions are held or are designs")
+        assert c["kind"] != "build" or c["hold"] or c["go"], (k, "a build card is held or carries the owner's go")
+        assert not c["owner"] or c["hold"] or c["kind"] == "design" or c["go"], (k, "owner decisions: held, design or go")
         if c["kind"] in ("diagnosis", "design"):
             prod = [o for o in c["owns"] if o != LEARN and not o.startswith(D) and not o.endswith(".test.ts")]
             assert not prod, (k, "diagnosis/design owns no product file", prod)
