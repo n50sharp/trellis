@@ -9,7 +9,8 @@ Kinds: fix (cause proven: live run + code), removal (owner order, JEV), diagnosi
 change), design (options + recommendation; written by chiefengineer, reviewed by Reach), build (written now, HELD until the owner's
 yes or a diagnosis proves the cause; listed in docs/v1.3.2/hold-create.txt). Cheng 18 Dec "Go" then "All": every held
 build card is released with the design's recommended option (cs1: his own pick, A2 on 18 Dec, replacing A1) and
-carries go=<decision>; they sit in waves 8-11 (12 factory cards at 3 per wave) so nothing in waves 1-7 is recreated.
+carries go=<decision>; they sit in waves 8-11 (12 factory cards at 3 per wave) so nothing in waves 1-7 is recreated;
+bk1d (wave 12) is the minion half the orchestrator cut out of bk1c (t_0b8e4e94) after its builder proved it needs more files.
 Lanes: factory (t3-claude / t3-agy) at most 3 cards per wave; chiefengineer (designs) and dev2 (looks) are not factory jobs.
 LIVE lane: cards that drive Kheira on Ryzen through the owner's Edge (OSIRIS) run one at a time, chained by `after`.
 DRY RUN by default; nothing is created unless --create is given, and never a held card unless --release=key names it.
@@ -721,6 +722,48 @@ CARDS = [
           "persona without 'You have no tools'; a persona without the old head is unchanged."],
    test="upgradeAssistPersona drops 'You have no tools' (fails on main); a current persona is unchanged",
    out="the runner (k62b); the worker persona on the main machine (k62a V2, not proven)."),
+ # ------------------------------------------------------------------ wave 12
+ C(key="bk1d", kind="build", who="t3-claude", pts=5, wave=12, after=["bk1c"], item="9", owner=True, tier="complex",
+   go="Cheng 'Go' then 'All' (18 Dec): every held build card of v1.3.2; bk1d is the minion half cut out of bk1c by the "
+      "orchestrator because the builder proved it needs the ledger writer, schema and core startup.",
+   title="v1.3.2 bk1d: a minion restored from an older backup takes back its own events from the Overlord before writing",
+   owns=["core/internal/ledger/ledger.go", "core/internal/ledger/ledger_test.go", "core/internal/ledger/reapply.go",
+         "core/internal/ledger/reapply_test.go", "schema/v1/fleet/kinds.json", "schema/v1/fleet/payloads/ledger.fetch.json",
+         "schema/v1/fleet/payloads/ledger.fetch.reply.json", "core/internal/fleet/schema/kinds.json",
+         "core/internal/fleet/schema/payloads/ledger.fetch.json", "core/internal/fleet/schema/payloads/ledger.fetch.reply.json",
+         "core/internal/fleet/kinds_test.go", "core/internal/envelope/envelope.go", "core/internal/fleetd/replicate.go",
+         "core/internal/fleetd/replicate_test.go", "core/internal/fleetd/replicate_server.go",
+         "core/internal/fleetd/replicate_server_test.go", "core/internal/fleetd/replicate_wire.go",
+         "core/internal/fleetd/replicate_wire_test.go", "core/internal/fleetd/minion.go", "core/cmd/trellisd/fleet.go",
+         "core/cmd/trellisd/fleet_test.go", LEARN],
+   accept=ACC(go=True, py="scripts/api_compat.py"),
+   steps=["Why, item 9; design " + D + "bk0-backup-all-machines.md Evidence 13 and restore order step 7. bk1c (t_0b8e4e94) did "
+          "the Overlord half (a gap is answered with the real head, the minion rewinds); its handoff proved the minion half "
+          "needs files bk1c did not own. ledger.Writer has no way to keep an event's original seq/hash/ts (Append assigns "
+          "its own and caches the head), there is no fetch kind, and the catch-up must run before the core writes. "
+          + TR("trail skeleton core/internal/ledger/ledger.go", "trail callers Append", "trail callers startReplicator",
+               "trail ask 'ledger batch import overlord minion'"),
+          "Tests first (red on main, quote): un-skip T2b TestReplicateMinionRestoredOlderContinuesChain (replicate_test.go; "
+          "red on bk1c as 'bad ledger.ack reply'); a ledger test where the new Writer method takes the events after head in "
+          "order and keeps seq, hash and ts, and Head(), Read and Verify then show them; a fleetd test: Overlord holds 1..8, "
+          "the minion restored at 5 fetches 6..8 and its next event is 9 with prev_hash = the Overlord's hash of 8.",
+          "Tamper-refusal test (the hash-chained ledger; must fail on main): one fetched event with a changed payload, ts, "
+          "or hash, a seq gap, or a prev_hash that is not the head is refused; nothing is written; Head() is unchanged.",
+          "Build. ledger: one append-only Writer method (reapply.go) that, in one transaction, checks per event seq = head+1, "
+          "prev_hash = head hash, node id is this ledger's, the hash recomputes (computeEventHash) and the payload matches "
+          "payload_hash, then inserts it as it is and moves the cached head and the index; all or nothing. Schema: "
+          "ledger.fetch (minion to Overlord, from_seq) and ledger.fetch.reply (the events, on the requester's inbox, "
+          "like log.tail), in schema/v1/fleet and the embedded copy (TestEmbeddedSchemaMatchesRepo), the kind table test "
+          "and envelope.go's known and privileged tables (core only). Overlord: answers from ImportedEvents for the "
+          "asking minion only. Minion: when a link session opens, before the Replicator pushes, fetch after its head and "
+          "re-apply; the start site (fleet.go serveFleet or minion.go session) runs it before the core appends.",
+          "OPEN (build the default, say so): 1. secret events reach the Overlord without payload (Withhold, replicate.go): "
+          "re-apply them with no payload if the hash still verifies; if Verify then fails, stop and say so. 2. a minion "
+          "that already wrote past its backup seq: refuse, say so in plain words, rewrite nothing. 3. Overlord not "
+          "reachable at start: carry on, catch up when the link opens; say if anything appends first. api_compat must "
+          "stay OK."],
+   test="T2b un-skipped; ledger re-apply keeps seq/hash/ts; a tampered or gapped event is refused and nothing is written",
+   out="backup and restore themselves (bk1a); aux (bk1b); the Overlord half (bk1c, done)."),
 ]
 
 
@@ -732,7 +775,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c"}
+PENDING = {"bk1b", "bk1c", "bk1d"}
 
 
 def lanes():
