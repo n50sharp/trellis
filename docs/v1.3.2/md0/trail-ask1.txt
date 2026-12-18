@@ -1,0 +1,46 @@
+trail ask — "task_context model id persona"  (lexical)
+
+from Heng's learning · Dec 5 · The explore-score agent run reuses the node's own explore wiring, and needs a model key this box does not have
+  decided     bench/explore-score/agent-run.mjs drives the node's own createLearnWiring + createExplo…
+  ruled out   The full AgentRuntime was not used: it needs a core socket and bus, and Kheira's instal…
+  watch out   No real run has happened yet (5 Dec 2026): ~/trellis-demo/secrets/nous.key is empty, be…
+  .trail/learnings/2026-12-05-the-explore-score-agent-run-reuses-heng.md · took 26 min and ~508k tokens to work out
+
+from Heng's learning · Nov 28 · D7: raise smaller model limits unless pinned and map stale model names
+  .trail/learnings/2026-11-28-d7-raise-smaller-model-limits-unless-heng.md
+
+[trail] learnings saved ≈ 507,125 tokens and ~26 min (estimate): what they took to work out, less the ~1,013 tokens to read them here.
+
+1. [aux/] createTaskContext · function  [symbol]
+   aux/packages/mission/src/chat/task_context.ts:L430-L446
+   function createTaskContext(d: TaskContextDeps): () => Promise<string>
+
+2. [aux/] matchStaleModel · function  [symbol]
+   aux/packages/agent-runtime/src/model_table.ts:L175-L201
+   function matchStaleModel<T extends { id: string; label?: string }>(modelId: string, listed: readonly T[]): T | undefined
+
+3. [aux/] upgradeAssistPersona · function  [symbol]
+   aux/packages/aux-node/src/agent_profiles.ts:L169-L177
+   function upgradeAssistPersona(text: string): string
+
+4. [aux/] modelStream · function  [symbol]
+   aux/packages/agent-runtime/src/model_call.ts:L173-L284
+   function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, context, options]: Parameters<StreamFn>): AssistantMessageEventStream
+
+5. pickModel · function  [symbol]
+   bench/explore-score/agent-lib.mjs:L87-L105
+   function pickModel(presets, { provider, model } = {})
+
+6. [aux/] TaskContext · interface  [symbol]
+   aux/packages/fleet/src/minion/intake.ts:L39-L45
+   interface TaskContext
+
+7. [aux/] taskContext · method  [symbol]
+   aux/packages/mission/src/chat/chat_turn.ts:L57-L57
+   taskContext?(prompt?: string): Promise<string>
+
+8. runAgentExplore · function  [symbol]
+   bench/explore-score/agent-run.mjs:L88-L234
+   async function runAgentExplore({ imp, auxRoot, pane, paneId, origin, url, minutes, outDir, key, tokenCap, provider, model, baseUrl, log: rawLog, title })
+
+matched in: aux/ (6) · (root) (2)

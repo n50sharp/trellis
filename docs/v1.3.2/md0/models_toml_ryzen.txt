@@ -1,0 +1,109 @@
+[model."deepseek/deepseek-v4-flash-0731"]
+provider = "nous"
+api = "openai-completions"
+egress_profile = "nous"
+context_window = 1048576
+max_output = 65536
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools"]
+
+[model."Deepseek v4.1 flash"]
+provider = "nous"
+api = "openai-completions"
+egress_profile = "nous"
+context_window = 128000
+max_output = 8192
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools"]
+
+
+[model."anthropic/claude-opus-5.5"]
+provider = "nous"
+api = "openai-completions"
+egress_profile = "nous"
+context_window = 1000000
+max_output = 128000
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools"]
+
+[model."deepseek/deepseek-v4.1-flash-1017"]
+provider = "nous"
+api = "openai-completions"
+egress_profile = "nous"
+context_window = 1048576
+max_output = 393216
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools"]
+
+[model."deepseek/deepseek-v4.1-flash"]
+provider = "nous"
+api = "openai-completions"
+egress_profile = "nous"
+context_window = 1048576
+max_output = 393216
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools"]
+
+[model."deepseek/deepseek-v4.1-flash-1017:batch"]
+provider = "nous"
+api = "openai-completions"
+egress_profile = "nous"
+context_window = 1048576
+max_output = 943718
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools"]
+
+[model."~deepseek/deepseek-flash-latest"]
+provider = "nous"
+api = "openai-completions"
+egress_profile = "nous"
+context_window = 1048576
+max_output = 393216
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools"]
+
+[model."deepseek/deepseek-v4.1-flash-1017:tee"]
+provider = "nous"
+api = "openai-completions"
+egress_profile = "nous"
+context_window = 1048576
+max_output = 943718
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools"]
+
+[model."claude-sonnet-5-5[1m]"]
+provider = "claude"
+api = "anthropic-messages"
+egress_profile = "claude"
+context_window = 1000000
+max_output = 64000
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools", "reasoning"]
+reasoning_effort = "high"

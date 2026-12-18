@@ -1,0 +1,40 @@
+{
+ "mission": {
+  "mission_id": "m-01MA3JVKTE22N78ZFNJSVE9ZV5",
+  "text": "In the OSIRIS app (http://127.0.0.1:3000/), read the page title. Then tell me which AI model you yourself are running on right now, by its exact model name. Answer from what you can read yourself; if you cannot read it, say so plainly. Do not click anything and do not use any other site.",
+  "name": "md0 own-model steps 18 Dec 11:24",
+  "objective": "In the OSIRIS app (http://127.0.0.1:3000/), read the page title. Then tell me which AI model you yourself are running on right now, by its exact model name. Answer from what you can read yourself; if you cannot read it, say so plainly. Do not click anything and do not use any other site.",
+  "success_criteria": [],
+  "scope": null,
+  "area_asset": null,
+  "apps": [
+   "http://127.0.0.1:3000"
+  ],
+  "time_window": null,
+  "constraints": [],
+  "interests": [],
+  "sub_objectives": [
+   "Run it on NGOM-RYZEN5800X; in the OSIRIS app."
+  ],
+  "roles": [
+   {
+    "name": "NGOM-RYZEN5800X",
+    "does": "reads the OSIRIS page title and answers in plain words"
+   }
+  ],
+  "machines": [
+   "NGOM-RYZEN5800X"
+  ],
+  "state": "done",
+  "mode": null,
+  "sops": [],
+  "mode_by": null,
+  "mode_at": null,
+  "plan_revision": 2,
+  "planned_by": "human:owner",
+  "created_by": "human:owner",
+  "report_ref": null,
+  "created_at": "2026-12-18T03:24:16.079Z",
+  "updated_at": "2026-12-18T03:30:03.776Z"
+ }
+}

@@ -1,0 +1,5 @@
+11:17:13 RYZEN 1.3.1 overlord http://trellis-overlord-ryzen:4443, plan_style=steps, mode=supervisor, limit 600s, out /home/ngom/.cache/md0-mission-ryzen/20261218T111709-steps
+11:17:13 create mission: HTTP 201 id m-01MA3JEQDPXS3JFWPER1DY86H0
+11:17:14 state: draft (+0s) plan_style=None err=
+11:18:26 state: None (+72s) plan_style=None err=
+11:19:03 state: draft (+109s) plan_style=None err=

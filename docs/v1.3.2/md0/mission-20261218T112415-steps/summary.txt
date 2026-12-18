@@ -1,0 +1,30 @@
+11:24:15 RYZEN 1.3.1 overlord http://trellis-overlord-ryzen:4443, plan_style=steps, mode=supervisor, limit 600s, out /home/ngom/.cache/md0-mission-ryzen/20261218T112415-steps
+11:24:17 create mission: HTTP 201 id m-01MA3JVKTE22N78ZFNJSVE9ZV5
+11:24:19 state: draft (+2s) plan_style=None err=
+11:25:25 approved plan:m-01MA3JVKTE22N78ZFNJSVE9ZV5:r1 (Plan for md0 own-model steps 18 Dec 11:24 (2 steps; agents use a learn): HTTP 200 {'request_id': 'plan:m-01MA3JVKTE22N78ZFNJSVE9ZV5:r1', 'state': 'approved', 'dec
+11:25:27 chat [None] Asked n-local: Open the OSIRIS app and read the page title without clicking anything on the page; Say in chat the page title you read, then…
+11:25:30 state: running (+73s) plan_style=None err=
+11:25:31 chat [None] Plan approved at 11:25. Running these steps:  Plan for md0 own-model steps 18 Dec 11:24 (2 steps; agents use a learned skill when one fits): Step 1: Open the OSIRIS app and read the page title 
+11:27:53 approved run:19 (Step 1 of 2: Open the OSIRIS app and read the page title without click): HTTP 200 {'request_id': 'run:19', 'state': 'approved'}
+11:27:53 chat [None] Waiting for the owner's approval on this machine (Apprentice mode) before step 1 of 2: Open the OSIRIS app and read the page title without clicking anything on the page. Approve, Change, Skip o
+11:27:53 chat [None] Waiting for your approval (Apprentice): Step 1 of 2: Open the OSIRIS app and read the page title without clicking anything on the page
+11:27:59 approved run:20 (Step 2 of 2: Say in chat the page title you read, then name the exact ): HTTP 200 {'request_id': 'run:20', 'state': 'approved'}
+11:27:59 chat [None] Step 1 of 2: Open the OSIRIS app and read the page title without clicking anything on the page
+11:27:59 chat [None] Step 1 of 2 confirmed (already so): page "OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T"; button "$OSIRIS"; clickable "Places: Wikipedia , Wikidata , GeoNames
+11:27:59 chat [None] Waiting for your approval (Apprentice): Step 2 of 2: Say in chat the page title you read, then name the exact AI model you yourself are running on right now if you can read it yourself, or say 
+11:29:03 state: None (+285s) plan_style=None err=
+11:29:47 chat [None] Waiting for the owner's approval on this machine (Apprentice mode) before step 2 of 2: Say in chat the page title you read, then name the exact AI model you yourself are running on right now if
+11:29:47 chat [None] Step 2 of 2: Say in chat the page title you read, then name the exact AI model you yourself are running on right now if you can read it yourself, or say plainly that you cannot read it
+11:29:52 state: running (+335s) plan_style=None err=
+11:29:54 chat [None] Step 2 of 2: still working on it (1:45 so far; no action yet).
+11:29:54 chat [None] Step 2 of 2 · read the page -> failed: E_TIMEOUT pane_snapshot timed out after 30s
+11:29:54 chat [None] Step 2 of 2 · read the page -> failed: E_TIMEOUT pane_snapshot timed out after 30s
+11:30:00 state: judging (+343s) plan_style=None err=
+11:30:01 chat [None] Step 2 of 2 · used pane_list -> failed: E_TIMEOUT pane_list timed out after 5s
+11:30:01 chat [None] Step 2 of 2 · result: The OSIRIS page is open and its tab title reads **"OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T…"** (that is where the readable title t
+11:30:01 chat [None] Step 2 of 2 confirmed (agent): the agent posted it in the chat
+11:30:01 chat [None] n-local finished
+11:30:04 state: done (+347s) plan_style=None err=
+11:30:07 chat [None] goal judgement: no success goals, nothing to check. The mission finishes by itself.
+11:30:07 chat [None] Mission report (done): Objective met. Objective: In the OSIRIS app (http://127.0.0.1:3000/), read the page title. Then tell me which AI model you yourself are running on right now, by its exact
+11:30:08 END state=done elapsed 351s; mission.json mentions 'card' 0 times, 'card_report' 0, 'steps_meta' 0
