@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import net from "node:net";
+import os from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -1406,8 +1407,8 @@ const k54Aborts: Array<[string, number, string, string, Record<string, string>, 
     hint: "Wait for the reset, or pick another model yourself.",
   }],
   ["401", 401, "authentication_error", "invalid bearer token", {}, {
-    message: "Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again.",
-    hint: "Run claude auth login on that machine.",
+    message: `Claude is not signed in for Kheira on ${os.hostname()}, or the sign-in has expired. Open Welcome on that machine and press Sign in to Claude.`,
+    hint: "Welcome > Claude > Sign in to Claude.",
   }],
   ["402", 402, "billing_error", "payment required", {}, K54_EXTRA],
   ["400 out of extra usage", 400, "invalid_request_error", "You're out of extra usage", {}, K54_EXTRA],

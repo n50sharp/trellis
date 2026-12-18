@@ -1,6 +1,7 @@
 // Routes GET /mission/api/flow, POST /mission/api/flow/finish, POST /mission/api/flow/reset, GET and PUT /mission/api/welcome
 // plus GET /mission/api/welcome/models?provider=<id>[&refresh=1] and GET /mission/api/welcome/claude/status
-// (spec 015, tasks.md 'HTTP shapes'; K54 card 4).
+// (spec 015, tasks.md 'HTTP shapes'; K54 card 4), and the Claude sign-in as Kheira's own account (v1.3.2 cs1a, harness
+// docs/v1.3.2/cs0-claude-signin.md option A2): POST and DELETE /mission/api/welcome/claude/login, POST .../claude/login/code.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import type http from "node:http";
@@ -9,6 +10,7 @@ import path from "node:path";
 import type { Welcome } from "./welcome.ts";
 import type { IsolationController } from "./isolation.ts";
 import { finishBlocker, type FlowState } from "./flow.ts";
+import { createClaudeLoginRunner, type ClaudeLoginRunner } from "./claude_login.ts";
 import { fail, readJsonObject, sendError, sendJson } from "../http.ts";
 
 export interface ClaudeCliStatus {
@@ -31,6 +33,9 @@ export interface ClaudeCliStatusOptions {
 const HOME_PREFIXES = [".local/bin", ".claude/local", "bin", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const SYSTEM_PREFIXES = ["/opt/homebrew/bin", "/usr/local/bin"];
 const METERED_METHODS = new Set(["api_key", "api_key_helper", "third_party"]);
+/** cs0 Verdict wording: aux and trellisd run as their own account, whose Claude login is not the owner's. */
+const NOT_SIGNED_IN_HINT =
+  "Claude is not signed in for Kheira yet. Kheira runs as its own Windows account, so your own Claude sign-in on this PC does not count.";
 
 function isExecutable(file: string): boolean {
   try {
@@ -53,7 +58,8 @@ function searchPathDirs(dirs: string[], name: string): string | null {
   return null;
 }
 
-function resolveClaudeCommand(opts: ClaudeCliStatusOptions): string | null {
+/** The claude binary Kheira runs: the status check and the sign-in runner (claude_login.ts) share it. */
+export function resolveClaudeCommand(opts: ClaudeCliStatusOptions): string | null {
   const env = opts.env ?? process.env;
   const cmd = opts.command?.trim() || "claude";
   if (path.isAbsolute(cmd) || cmd.includes(path.sep) || cmd.includes("/")) {
@@ -75,7 +81,11 @@ function resolveClaudeCommand(opts: ClaudeCliStatusOptions): string | null {
   return searchPathDirs(prefixes, cmd);
 }
 
-function scrubbedClaudeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/**
+ * The env every Kheira-run claude gets (status check and sign-in): no inherited ANTHROPIC_* / CLAUDE_CODE_*, and no HOME,
+ * USERPROFILE or CLAUDE_CONFIG_DIR of its own, so the login lands in the account's own .claude (cs0 Evidence 1-10).
+ */
+export function scrubbedClaudeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(base)) {
     if (v === undefined) continue;
@@ -103,11 +113,15 @@ function scrubbedClaudeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
+/** How to start claude: a .cmd / .bat claude on Windows runs under cmd.exe. */
+export function claudeInvocation(bin: string, args: string[], env: NodeJS.ProcessEnv): { file: string; argv: string[] } {
+  const isWinCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
+  return isWinCmd ? { file: env.ComSpec || "cmd.exe", argv: ["/d", "/s", "/c", bin, ...args] } : { file: bin, argv: args };
+}
+
 function runClaudeCmd(bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ stdout: string; ok: boolean }> {
   return new Promise((resolve) => {
-    const isWinCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
-    const file = isWinCmd ? env.ComSpec || "cmd.exe" : bin;
-    const argv = isWinCmd ? ["/d", "/s", "/c", bin, ...args] : args;
+    const { file, argv } = claudeInvocation(bin, args, env);
     execFile(file, argv, { env, timeout: timeoutMs, windowsHide: true, maxBuffer: 256 * 1024 }, (err, stdout) => {
       resolve({ stdout: String(stdout ?? ""), ok: !err });
     });
@@ -170,7 +184,7 @@ export async function checkClaudeCliStatus(opts: ClaudeCliStatusOptions = {}): P
       version,
       plan: "",
       line: "Claude Code is using an API key or cloud backend instead of a Claude subscription.",
-      hint: "Run claude auth login with your Claude account on this machine, then refresh this check.",
+      hint: NOT_SIGNED_IN_HINT,
     };
   }
   if (!loggedIn) {
@@ -181,7 +195,7 @@ export async function checkClaudeCliStatus(opts: ClaudeCliStatusOptions = {}): P
       version,
       plan: "",
       line: version ? `Claude Code ${version} is installed, but not signed in.` : "Claude Code is installed, but not signed in.",
-      hint: "Run claude auth login on this machine, then refresh this check.",
+      hint: NOT_SIGNED_IN_HINT,
     };
   }
   const plan = formatPlanLabel(auth?.subscriptionType);
@@ -193,7 +207,7 @@ export async function checkClaudeCliStatus(opts: ClaudeCliStatusOptions = {}): P
     version,
     plan,
     line: details ? `Ready (${details})` : "Ready",
-    hint: "Uses this machine's Claude Code login. Kheira stores no key or token.",
+    hint: `Signed in to Claude${plan ? ` (${plan})` : ""}. Chat, missions and the planner use this sign-in. Kheira does not keep your password or token; Claude Code keeps the sign-in on this PC.`,
   };
 }
 
@@ -207,7 +221,11 @@ export interface WelcomeApiDeps {
   isolation?: IsolationController;
   /** Local Claude Code CLI status probe (defaults to checkClaudeCliStatus). */
   claudeStatus?: () => Promise<ClaudeCliStatus>;
+  /** The Claude sign-in runner (defaults to one runner per process: one sign-in at a time). */
+  claudeLogin?: ClaudeLoginRunner;
 }
+
+let processLogin: ClaudeLoginRunner | undefined;
 
 /** Accepts (req, res, deps) or (deps, req, res). Returns true when it handled the request. */
 export async function handleWelcome(...args: unknown[]): Promise<boolean> {
@@ -221,6 +239,8 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
     p !== "/mission/api/welcome/isolation" &&
     p !== "/mission/api/welcome/models" &&
     p !== "/mission/api/welcome/claude/status" &&
+    p !== "/mission/api/welcome/claude/login" &&
+    p !== "/mission/api/welcome/claude/login/code" &&
     p !== "/mission/api/flow" &&
     p !== "/mission/api/flow/finish" &&
     p !== "/mission/api/flow/reset"
@@ -233,6 +253,26 @@ export async function handleWelcome(...args: unknown[]): Promise<boolean> {
       return true;
     }
     const login = deps.owner(req);
+    if (p === "/mission/api/welcome/claude/login" || p === "/mission/api/welcome/claude/login/code") {
+      const cancel = p === "/mission/api/welcome/claude/login" && m === "DELETE";
+      if (m !== "POST" && !cancel) return sendError(res, fail("E_BAD_REQUEST", "method not allowed", 405)), true;
+      if (!login) return sendError(res, fail("E_UNAUTHENTICATED", "no owner login", 401)), true;
+      const runner = deps.claudeLogin ?? (processLogin ??= createClaudeLoginRunner());
+      if (cancel) {
+        sendJson(res, 200, { state: (await runner.cancel()) ? "cancelled" : "idle" });
+        return true;
+      }
+      if (p === "/mission/api/welcome/claude/login") {
+        sendJson(res, 200, await runner.start());
+        return true;
+      }
+      const body = (await readJsonObject(req)) ?? {};
+      const code = typeof body.code === "string" ? body.code.trim() : "";
+      // one line only: anything after a line break would reach claude as a second answer
+      if (!code || /[\r\n]/.test(code)) return sendError(res, fail("E_BAD_REQUEST", "Paste the code Claude showed you.", 400)), true;
+      sendJson(res, 200, await runner.submit(code));
+      return true;
+    }
     if (p === "/mission/api/welcome/models" && m === "GET") {
       if (!deps.models) return sendError(res, fail("E_NOT_FOUND", "no model list on this node", 404)), true;
       const refresh = url.searchParams.get("refresh") === "1";

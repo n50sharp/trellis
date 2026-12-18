@@ -8,6 +8,7 @@
 //   403 reset-window rate limit, _NOUS_USAGE_WINDOW_402_CODE)
 // - agent/retry_utils.py (reset_delay_from_message)
 
+import os from "node:os";
 import { isContextOverflow, isRetryableAssistantError, type AssistantMessage } from "@earendil-works/pi-ai";
 import { CoreError, type ErrorCode, type ProviderErrorClass } from "@trellis/aux-sdk";
 
@@ -372,9 +373,11 @@ function claudePlanStop(rawMsg: string, status: number | undefined, headers?: He
     };
   }
   if (status === 401) {
+    // v1.3.2 cs1a: the owner signs Kheira in from Welcome (harness docs/v1.3.2/cs0-claude-signin.md Verdict). The machine is
+    // this process's host: the agent and the bridge that called Claude run on the same machine (cs0 Evidence 8-10).
     return {
-      message: "Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again.",
-      hint: "Run claude auth login on that machine.",
+      message: `Claude is not signed in for Kheira on ${os.hostname()}, or the sign-in has expired. Open Welcome on that machine and press Sign in to Claude.`,
+      hint: "Welcome > Claude > Sign in to Claude.",
     };
   }
   if (status === 402 || /extra usage/i.test(rawMsg)) {

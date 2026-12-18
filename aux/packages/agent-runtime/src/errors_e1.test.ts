@@ -2,6 +2,7 @@
 // 403 rate-limit reset windows, Cloudflare/HTML error pages, and Nous 402/401 handling).
 
 import assert from "node:assert/strict";
+import os from "node:os";
 import { describe, test } from "node:test";
 
 import { classifyProviderError, type ClassifyOptions } from "./errors.ts";
@@ -204,9 +205,10 @@ describe("@trellis/agent-runtime E1 error classifier", () => {
       message: "Your Claude plan's usage limit is used up. It resets on Wed, 16 Dec at 15:00 UTC; try again after that.",
       hint: "Wait for the reset, or pick another model yourself.",
     }],
+    // v1.3.2 cs1a (f): a 401 names the machine (the agent's own host: agent and bridge share it) and points at Welcome
     ["401", 401, k54Err("invalid bearer token", "authentication_error"), {}, {
-      message: "Claude Code is not signed in, or its sign-in has expired. Sign in again on that machine, then try again.",
-      hint: "Run claude auth login on that machine.",
+      message: `Claude is not signed in for Kheira on ${os.hostname()}, or the sign-in has expired. Open Welcome on that machine and press Sign in to Claude.`,
+      hint: "Welcome > Claude > Sign in to Claude.",
     }],
     ["402 without a core code", 402, k54Err("payment required", "billing_error"), {}, k54Extra],
     ["400 out of extra usage", 400, k54Err("You're out of extra usage", "invalid_request_error"), {}, k54Extra],

@@ -280,7 +280,8 @@ exit 2
   assert.equal(loggedOut.signed_in, false);
   assert.equal(loggedOut.version, "2.1.346");
   assert.match(loggedOut.line, /not signed in/i);
-  assert.match(loggedOut.hint, /claude auth login/);
+  // cs1a: the hint says why the owner's own sign-in does not count (cs0 Verdict wording)
+  assert.equal(loggedOut.hint, "Claude is not signed in for Kheira yet. Kheira runs as its own Windows account, so your own Claude sign-in on this PC does not count.");
 
   // 3. Installed, metered API key instead of subscription
   if (process.platform !== "win32") {
@@ -291,6 +292,7 @@ exit 2
     assert.equal(metered.state, "not_signed_in");
     assert.equal(metered.signed_in, false);
     assert.match(metered.line, /API key|cloud backend/i);
+    assert.equal(metered.hint, "Claude is not signed in for Kheira yet. Kheira runs as its own Windows account, so your own Claude sign-in on this PC does not count.");
   }
 
   // 4. Ready
@@ -304,6 +306,10 @@ exit 2
   assert.equal(ready.version, "2.1.346");
   assert.equal(ready.plan, "Claude Max");
   assert.match(ready.line, /Ready.*Claude Max.*2\.1\.346/);
+  assert.equal(
+    ready.hint,
+    "Signed in to Claude (Claude Max). Chat, missions and the planner use this sign-in. Kheira does not keep your password or token; Claude Code keeps the sign-in on this PC.",
+  );
 
   // 5. HTTP route GET /mission/api/welcome/claude/status via handleWelcome
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-claude-route-"));
@@ -369,4 +375,33 @@ test("V13J PUT /mission/api/welcome passes reasoning_effort through, GET shows i
   } finally {
     srv.close();
   }
+});
+
+test("cs1a: Claude sign-in routes refuse an empty code, answer idle on a cancel with nothing running, and 405 other methods", async (t) => {
+  const calls: string[] = [];
+  const claudeLogin = {
+    running: () => false,
+    start: async () => (calls.push("start"), { state: "waiting_code" as const, url: "https://claude.ai/oauth/authorize?x=1" }),
+    submit: async (code: string) => {
+      calls.push(`submit:${code}`);
+      throw new Error("not reached");
+    },
+    cancel: async () => (calls.push("cancel"), false),
+  };
+  const srv = http.createServer(async (req, res) => {
+    const deps = { welcome: {} as never, flow: { get: async () => ({}) as never }, owner: () => "ada", claudeLogin };
+    if (!(await handleWelcome(deps, req, res))) { res.writeHead(404); res.end(); }
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mission/api/welcome/claude`;
+  for (const body of ["{}", '{"code":"   "}', '{"code":"a\\nb"}']) {
+    const res = await fetch(`${base}/login/code`, { method: "POST", headers: { "content-type": "application/json" }, body });
+    assert.equal(res.status, 400, body);
+    assert.equal(((await res.json()) as { error: { message: string } }).error.message, "Paste the code Claude showed you.");
+  }
+  const del = await fetch(`${base}/login`, { method: "DELETE" });
+  assert.deepEqual([del.status, await del.json()], [200, { state: "idle" }]);
+  assert.equal((await fetch(`${base}/login`, { method: "GET" })).status, 405);
+  assert.deepEqual(calls, ["cancel"]);
 });
