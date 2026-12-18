@@ -587,3 +587,23 @@ capabilities = ["text","tools","reasoning"]
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("bk1b [backup] schedule: empty is daily 03:00, 'off' (any case, or false) turns it off, a time stays as written", () => {
+  const read = (body: string): TailConfigBackup => {
+    const dir = makeTempDir();
+    try {
+      fs.writeFileSync(path.join(dir, "aux.toml"), body, "utf8");
+      return loadTailConfig(dir).backup;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  assert.equal(read("").schedule, "daily 03:00");
+  assert.equal(read(`[backup]\nschedule = ""\n`).schedule, "daily 03:00");
+  assert.equal(read(`[backup]\nschedule = "off"\n`).schedule, "off");
+  assert.equal(read(`[backup]\nschedule = " OFF "\n`).schedule, "off");
+  assert.equal(read(`[backup]\nschedule = false\n`).schedule, "off");
+  assert.equal(read(`[backup]\nschedule = "daily 04:30"\ntarget = "/mnt/usb/t"\nkeep = 3\n`).schedule, "daily 04:30");
+});
+
+type TailConfigBackup = ReturnType<typeof loadTailConfig>["backup"];

@@ -59,7 +59,7 @@ import { cleanupBusHandlers, createCleanupMinion, createNodeCleanup, type NodeCl
 import { loadAuxToml, originOfHttpUrl, type AuxToml } from "./config.ts";
 import { wireTrustOverlord } from "./wire_trust_overlord.ts";
 import { onMissionEnded, onMissionMode } from "./wire_trust_minion.ts";
-import { wireTailOverlord } from "./wire_tail_overlord.ts";
+import { startBackupSchedule, wireTailOverlord, type BackupClock } from "./wire_tail_overlord.ts";
 import { wireUiOverlord } from "./wire_ui_overlord.ts";
 import { wireNotify } from "./wire_notify.ts";
 import { wireVoiceOverlord } from "./wire_voice.ts";
@@ -129,6 +129,8 @@ export interface MissionsContext {
   onStepStart?: (mission: { id: string; name: string }) => Promise<void> | void;
   /** Overlord: its own A10 pane controller, so the owner's Open app on the main machine opens a pane here. */
   localPanes?: import("../../mission/src/openapp/minion.ts").OpenAppPanes | null;
+  /** Test seam: the clock and timers of the daily backup schedule (every role runs it). */
+  backupClock?: BackupClock;
   /** How long the overlord waits for a minion's clean-up answer (default 15 s; tests shorten it). */
   cleanupTimeoutMs?: number;
   /** How long a chat may be marked working before it counts as stuck (default 30 minutes; tests shorten it). */
@@ -247,7 +249,7 @@ export async function startMissions(ctx: MissionsContext): Promise<MissionsHandl
   }
   const auxToml = ctx.auxToml ?? loadAuxToml(ctx.configDir);
   const config = missionsConfigFromAux(auxToml, role);
-  return role === "overlord" ? startOverlord(ctx, port, config, auxToml, onError) : startMinion(ctx, port, role, config, onError);
+  return role === "overlord" ? startOverlord(ctx, port, config, auxToml, onError) : startMinion(ctx, port, role, config, auxToml, onError);
 }
 
 function dbPath(stateDir: string | undefined, name: string): string {
@@ -602,7 +604,7 @@ export function bindCleanup(
   });
 }
 
-function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, onError: (err: unknown) => void): MissionsHandle {
+function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string, config: MissionsConfig, auxToml: AuxToml, onError: (err: unknown) => void): MissionsHandle {
   // The runner's step lines also go to this machine's work recorder,
   // which the minion page's Agent Chat reads (GET /mission/api/assist workLines), as fleet.ts does for the TaskRunner's lines
   const local = localMissionRunner(ctx, port, config, onError, workNoteSender(ledgerFirstSender(port, onError)));
@@ -625,6 +627,8 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
   });
   // wire_ui_minion.ts owns the terminal.run subscription and hands the clean-up questions over (cleanup_hook.ts).
   const unCleanupRun = setCleanupMinion({ handle: (payload) => cleanupMinion.handle(payload) });
+  // bk1b: a minion backs itself up on the same schedule as the Overlord (its own core's backup.run, aux.toml [backup])
+  const backup = startBackupSchedule({ call: (method, params) => port.call(method, params), config: auxToml.tail.backup, onError, ...(ctx.backupClock ? { clock: ctx.backupClock } : {}) });
   return {
     role,
     handlers,
@@ -635,6 +639,7 @@ function startMinion(ctx: MissionsContext, port: MissionsCorePort, role: string,
     poll: async () => {},
     degradedTick: async () => {},
     async close() {
+      backup?.stop();
       cleanup.stop();
       unCleanupRun();
       setLocalSteer(null);
@@ -877,7 +882,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
   plan.setModes(unwireTrust.modes);
   void unwireTrust.sweepEnded().catch(onError); // D48: panes left by missions that ended before this start close too
   const unwireTail = wireTailOverlord({ port, append, router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
-    config: auxToml.tail, onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}) }); // spec 013 T182
+    config: auxToml.tail, onError, ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}), ...(ctx.backupClock ? { backupClock: ctx.backupClock } : {}) }); // spec 013 T182
   const unwireUi = wireUiOverlord({ ...(ctx.abilitiesTimeoutMs ? { skillsTimeoutMs: ctx.abilitiesTimeoutMs } : {}), port, append, ...(ctx.core?.endpoint ? { coreEndpoint: ctx.core.endpoint } : {}), router: web, ledger: port, fleetStatus: () => port.call("fleet.status", {}),
     ...(ctx.runTurn ? { runTurn: ctx.runTurn } : {}), ...(ctx.assistControl ? { control: ctx.assistControl } : {}), config: auxToml.tail, onError,
     ...(ctx.configDir ? { configDir: ctx.configDir } : {}), ...(ctx.stateDir ? { stateDir: ctx.stateDir } : {}),

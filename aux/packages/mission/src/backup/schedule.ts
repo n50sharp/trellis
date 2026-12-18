@@ -7,6 +7,11 @@ export interface BackupSchedule {
   runNow(): Promise<unknown>;
 }
 
+/** `schedule = "off"` (any case): no timer is ever armed; the Run now button still works. */
+export function isBackupOff(schedule: string): boolean {
+  return schedule.trim().toLowerCase() === "off";
+}
+
 const DAILY_RE = /^(?:daily\s+)?([01]?\d|2[0-3]):([0-5]\d)$/i;
 const MAX_TIMER_MS = 2_147_483_647;
 
@@ -41,7 +46,8 @@ export function createBackupSchedule(opts: {
   target?: string;
   keep?: number;
 }): BackupSchedule {
-  const { hour, minute } = parseBackupSchedule(opts.schedule);
+  const off = isBackupOff(opts.schedule);
+  const { hour, minute } = off ? { hour: 0, minute: 0 } : parseBackupSchedule(opts.schedule);
   const runParams: Record<string, unknown> = {};
   if (opts.target) runParams.target = opts.target;
   if (typeof opts.keep === "number" && opts.keep > 0) runParams.keep = opts.keep;
@@ -73,7 +79,7 @@ export function createBackupSchedule(opts: {
   }
 
   function start(): void {
-    if (running) return;
+    if (running || off) return;
     running = true;
     arm();
   }

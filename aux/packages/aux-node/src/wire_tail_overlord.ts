@@ -8,7 +8,7 @@ import path from "node:path";
 import { createDrafts, handleRules } from "../../mission/src/rules/index.ts";
 import { createPusher, createSpans, handleTraces, type LedgerEventLike, type Pusher } from "../../mission/src/traces/index.ts";
 import { createRollout, handleUpdates } from "../../mission/src/updates/index.ts";
-import { createBackupSchedule, handleBackup, type BackupSchedule } from "../../mission/src/backup/index.ts";
+import { createBackupSchedule, handleBackup, type BackupMachine, type BackupSchedule } from "../../mission/src/backup/index.ts";
 import type { TailConfig } from "./config.ts";
 import type { FleetCorePort } from "./fleet.ts";
 import type { Disposer } from "./wire_trust_minion.ts";
@@ -26,6 +26,8 @@ export interface TailOverlordDeps {
   onError: (err: unknown) => void;
   /** aux state dir (rules drafts live here); a temp dir without one. */
   stateDir?: string;
+  /** test seam for the backup schedule's clock and timers */
+  backupClock?: BackupClock;
   /** test seam for the OTLP POST */
   post?: (url: string, body: unknown) => Promise<void>;
 }
@@ -38,6 +40,30 @@ export interface TailOverlordHandle extends Disposer {
 }
 
 const VERSION_REFRESH_MS = 30_000;
+
+export interface BackupClock {
+  now: () => Date;
+  setTimer: (fn: () => void, ms: number) => unknown;
+}
+
+const realClock: BackupClock = { now: () => new Date(), setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; } };
+
+/**
+ * The daily backup schedule of this machine (bk1b): the Overlord and every minion run the same one, so a machine saves itself with
+ * its own core's backup.run. aux.toml `[backup]` target and keep go to backup.run; `schedule = "off"` arms no timer.
+ */
+export function startBackupSchedule(deps: { call: (method: string, params?: unknown) => Promise<unknown>; config: TailConfig["backup"]; onError: (err: unknown) => void; clock?: BackupClock }): BackupSchedule | undefined {
+  const { config, onError } = deps;
+  const clock = deps.clock ?? realClock;
+  try {
+    const schedule = createBackupSchedule({ call: deps.call, schedule: config.schedule, target: config.target, keep: config.keep, now: clock.now, setTimer: clock.setTimer });
+    schedule.start();
+    return schedule;
+  } catch (err) {
+    if ((err as { code?: string }).code !== "E_UNAVAILABLE") onError(err); // T185 stub answers E_UNAVAILABLE until it lands
+    return undefined;
+  }
+}
 
 export function wireTailOverlord(deps: TailOverlordDeps): TailOverlordHandle {
   const { port, config, onError } = deps;
@@ -97,18 +123,31 @@ export function wireTailOverlord(deps: TailOverlordDeps): TailOverlordHandle {
     now: () => new Date(),
   });
 
-  let schedule: BackupSchedule | undefined;
-  if (config.backup.schedule) {
-    try {
-      schedule = createBackupSchedule({ call, schedule: config.backup.schedule, now: () => new Date(), setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; } });
-      schedule.start();
-    } catch (err) { if ((err as { code?: string }).code !== "E_UNAVAILABLE") onError(err); } // T185 stub answers E_UNAVAILABLE until it lands
-  }
+  const schedule = startBackupSchedule({ call, config: config.backup, onError, ...(deps.backupClock ? { clock: deps.backupClock } : {}) });
+
+  // bk1b: the last backup_run of every machine, from the events this Overlord already reads (its own ledger and the minions' replicated ones)
+  const lastBackup = new Map<string, NonNullable<BackupMachine["last"]>>();
+  const backupMachines = (): BackupMachine[] => {
+    const ids = new Set<string>([...versions.keys(), ...lastBackup.keys()]);
+    return [...ids].sort().map((node_id) => ({ node_id, last: lastBackup.get(node_id) ?? null }));
+  };
 
   const rulesDeps = { call, drafts, fleetStatus: deps.fleetStatus };
   const tracesDeps = { call, spans, fleetStatus: deps.fleetStatus, versionsOf };
   const updatesDeps = { call, rollout };
-  const backupDeps = { call };
+  const backupDeps = { call, machines: backupMachines, ...(schedule ? { schedule } : {}) };
+
+  const noteBackup = (ev: LedgerEventLike): void => {
+    const p = ev.payload ?? {};
+    const node = ev.node_id || self || "local";
+    const old = lastBackup.get(node);
+    if (old && old.at > ev.ts) return; // an older event read late never replaces a newer backup
+    lastBackup.set(node, {
+      at: ev.ts, ok: p["ok"] === true, backup_id: String(p["backup_id"] ?? ""), role: String(p["role"] ?? ""), target: String(p["target"] ?? ""),
+      files: Number(p["files"] ?? 0), bytes: Number(p["bytes"] ?? 0), integrity: String(p["integrity"] ?? ""),
+      ...(typeof p["error"] === "string" && p["error"] ? { error: p["error"] } : {}),
+    });
+  };
 
   const dispose: Disposer = async () => {
     clearInterval(refreshTimer);
@@ -120,6 +159,7 @@ export function wireTailOverlord(deps: TailOverlordDeps): TailOverlordHandle {
       try {
         if (ev.kind === "update_result" && ev.payload) rollout.feed(ev.payload as never);
         spans.project({ ...ev, node_id: ev.node_id || self || "local" });
+        if (ev.kind === "backup_run" && ev.payload) noteBackup(ev);
       } catch (err) { onError(err); }
     },
     async http(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {

@@ -601,6 +601,13 @@ export interface ChangesConfig {
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const posNum = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : d);
 
+/** `[backup] schedule`: empty is the daily 03:00 default, "off" (any case) or `false` turns the schedule off (bk1b). */
+function backupSchedule(v: unknown): string {
+  if (v === false) return "off";
+  const s = str(v);
+  return s.toLowerCase() === "off" ? "off" : s || "daily 03:00";
+}
+
 function decodeNotify(parsed: Record<string, unknown>): NotifyConfig {
   const n = table(parsed.notify);
   const tg = table(n.telegram);
@@ -653,7 +660,7 @@ export function loadAuxToml(configDir: string | undefined, deps: AuxConfigDeps =
     changes: { opt_out: asStringArray(table(parsed.changes).opt_out) },
     trust: { default_mode: mode === "advisor" || mode === "supervisor" ? mode : "operator", default_sops: asStringArray(m.default_sops) },
     tail: {
-      backup: { target: str(b.target), schedule: str(b.schedule) || "daily 03:00", keep: posNum(b.keep, 7) },
+      backup: { target: str(b.target), schedule: backupSchedule(b.schedule), keep: posNum(b.keep, 7) },
       updates: { dir: str(u.dir), drain_s: posNum(u.drain_s, 600) },
       telemetry: { otlp_endpoint: str(t.otlp_endpoint), keep_h: posNum(t.keep_h, 24) },
     },

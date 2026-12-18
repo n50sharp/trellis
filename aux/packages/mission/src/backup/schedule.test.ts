@@ -178,3 +178,32 @@ test("handleBackup serves GET /mission/api/backup and POST /mission/api/backup/r
   const missRes = await fetch(`${baseUrl}/mission/api/other`);
   assert.equal(missRes.status, 404);
 });
+
+test("schedule 'off' starts no timer, shows no next run, and the Run now button still works", async () => {
+  const timers: unknown[] = [];
+  const calls: string[] = [];
+  for (const word of ["off", " OFF ", "Off"]) {
+    const sched = createBackupSchedule({
+      schedule: word,
+      now: () => new Date(2026, 11, 18, 10, 0, 0, 0),
+      setTimer: (fn, ms) => (timers.push({ fn, ms }), timers.length),
+      call: async (method) => (calls.push(method), { ok: true }),
+    });
+    sched.start();
+    assert.equal(sched.nextRun(), null, word);
+    await sched.runNow();
+    sched.stop();
+  }
+  assert.equal(timers.length, 0, "off arms no timer");
+  assert.deepEqual(calls, ["backup.run", "backup.run", "backup.run"]);
+});
+
+test("handleBackup lists every machine with its last backup time (bk1b)", async () => {
+  const machines = [
+    { node_id: "m1.example.test", last: { at: "2026-12-18T03:00:05.000Z", ok: true, backup_id: "b2", role: "minion", files: 7, bytes: 900, integrity: "ok" } },
+    { node_id: "m2.example.test", last: null },
+  ];
+  const baseUrl = await startTestServer({ call: async () => ({ last: null, target: "/t", key_fp: null }), machines: () => machines });
+  const body = (await (await fetch(`${baseUrl}/mission/api/backup`)).json()) as { machines: typeof machines };
+  assert.deepEqual(body.machines, machines);
+});
