@@ -531,10 +531,9 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
         });
       }
 
-      if (scope === "agent") {
-        rewriteAgentModel(configDir, agent, model);
-      }
-
+      // mr1: start (or reuse) the process before the file changes: startAgent restarts an idle agent whose model on disk
+      // differs from its running one, and this model.set switches the running process live instead (one launch, not two).
+      // From the file write to the bus call below there is no await, and the call records the new model when it is sent.
       await agents.startAgent(agent);
       const running = agents.getRunningEntry(agent);
       if (!running) {
@@ -543,6 +542,10 @@ export async function startAuxApiServer(opts: AuxApiServerOptions): Promise<AuxA
           message: `agent "${agent}" is not running`,
           retryable: true,
         });
+      }
+
+      if (scope === "agent") {
+        rewriteAgentModel(configDir, agent, model);
       }
 
       const busParams: Record<string, unknown> = { scope, model };

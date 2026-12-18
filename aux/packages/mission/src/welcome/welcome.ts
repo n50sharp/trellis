@@ -3,6 +3,9 @@
 // The key is NOT handled here (it goes to the core). Nothing secret is ever returned.
 // V13J: `reasoning_effort` in a model's section is the owner's effort for that model; no line = Default (nothing sent).
 // V1.3.1: the model in use also gets the choice when it is not in the catalogue (`reasoning_unknown`); no effort is written for it.
+// v1.3.2 mr1 (harness docs/v1.3.2/v132-design.md "mr1", mr0-model-reload.md symptom 3): the model shown is the one the agent
+// files hold (first of `agents` with a model, the one bus.hello hands out), its provider from models.toml; a hand edit shows.
+// welcome.json's provider/model are only the fallback for a node whose agent files hold no model.
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync, CoreError } from "@trellis/aux-sdk";
@@ -69,6 +72,7 @@ export interface Welcome {
 
 interface Saved {
   name: string;
+  /** What was last saved; shown only when no agent file holds a model (mr1). */
   provider: string;
   model: string;
   by: string;
@@ -147,37 +151,39 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     return { reasoning_efforts: out, reasoning_unknown: unknown ? current : "" };
   };
 
-  const prefill = (): { provider: string; model: string } => {
-    const def = presets.find((p) => p.default) ?? presets[0];
-    let model = "";
-    if (deps.configDir) {
-      for (const a of agents) {
-        try {
-          const prof = loadAgentProfile(deps.configDir, a);
-          if (prof?.model) {
-            model = prof.model;
-            break;
-          }
-        } catch {
-          /* ignore */
-        }
+  /** The model the agent files hold: the first of `agents` whose file has one (overlord first), or "". */
+  const fileModel = (): string => {
+    if (!deps.configDir) return "";
+    for (const a of agents) {
+      try {
+        const model = loadAgentProfile(deps.configDir, a)?.model;
+        if (model) return model;
+      } catch {
+        /* an unreadable file counts as none */
       }
     }
-    let provider = "";
-    if (model) {
-      const section = modelSections()[model];
-      const p = section?.egress_profile ?? section?.provider;
-      if (typeof p === "string") provider = p;
-    }
-    if (!provider) {
-      provider = def?.id ?? "";
-      if (!model) model = def?.models[0]?.id ?? "";
-    }
-    return { provider, model };
+    return "";
+  };
+
+  /** The provider of a model: its models.toml section (egress_profile, else provider), else the preset listing it, else "". */
+  const providerOf = (model: string): string => {
+    const section = modelSections()[model];
+    const p = section?.egress_profile ?? section?.provider;
+    if (typeof p === "string" && p) return p;
+    return presets.find((x) => x.models.some((m) => m.id === model))?.id ?? "";
+  };
+
+  /** The model and provider shown: the agent files' model (mr1), else the saved one, else the default preset's first model. */
+  const current = (s: Saved | null): { provider: string; model: string } => {
+    const def = presets.find((p) => p.default) ?? presets[0];
+    const model = fileModel();
+    if (model) return { model, provider: providerOf(model) || (s?.model === model ? s.provider : "") || (def?.id ?? "") };
+    if (s) return { provider: s.provider, model: s.model };
+    return { provider: def?.id ?? "", model: def?.models[0]?.id ?? "" };
   };
 
   const view = (s: Saved | null): WelcomeState => {
-    const { provider, model } = s ? { provider: s.provider, model: s.model } : prefill();
+    const { provider, model } = current(s);
     const preset = presets.find((p) => p.id === provider);
     return {
       name: s?.name ?? "",

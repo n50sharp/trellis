@@ -26,6 +26,8 @@ async function setup(t: Parameters<typeof tempDir>[0], names: string[], extra: P
   const configDir = writeConfig(dir, Object.fromEntries(names.map((n) => [`agents/${n}.toml`, TOML])));
   const peers = new Map<string, JsonRpcPeer>();
   const turns = { started: 0, release: [] as Array<() => void> };
+  const hellos: Array<{ agent: string; launchId: string; model: string }> = [];
+  const modelSet = { reply: (): unknown => ({ ok: true }) }; // a test swaps it to hold or refuse the agent's model.set answer
   const core = await startFakeCore(dir, {
     // like testutil helloAgent, but a hello answer lost to closeAll() at the end of a test is not an unhandled rejection
     onAgent: async (ctx) => {
@@ -33,8 +35,12 @@ async function setup(t: Parameters<typeof tempDir>[0], names: string[], extra: P
         turns.started++;
         return new Promise((resolve) => turns.release.push(() => resolve({ ok: true })));
       });
+      ctx.peer.handle("model.set", () => modelSet.reply());
       peers.set(ctx.agent, ctx.peer);
-      await ctx.peer.call("bus.hello", { agent: ctx.agent, launch_id: ctx.launchId, version: "0.1.0" }).catch(() => undefined);
+      const res = (await ctx.peer.call("bus.hello", { agent: ctx.agent, launch_id: ctx.launchId, version: "0.1.0" }).catch(() => undefined)) as
+        | { profile?: { model?: string } }
+        | undefined;
+      hellos.push({ agent: ctx.agent, launchId: ctx.launchId, model: String(res?.profile?.model ?? "") });
     },
   });
   const clock = { t: 1_000_000, now: () => clock.t };
@@ -51,7 +57,7 @@ async function setup(t: Parameters<typeof tempDir>[0], names: string[], extra: P
     agents.closeAll();
     await core.close();
   });
-  return { agents, clock, peers, turns, stopped, core };
+  return { agents, clock, peers, turns, stopped, core, configDir, hellos, modelSet };
 }
 
 test("default idle stop is 30 minutes", () => {
@@ -165,6 +171,149 @@ test("the idle timer runs by itself (wired): stops an idle agent, and closeAll c
   clock.t += 31 * MIN;
   await waitFor(() => stopped.length === 1, 2000, "timer stop");
   assert.equal(agents.idleTimerRunning(), false, "no agent left, timer is off");
+});
+
+// v1.3.2 mr1 (v132-design.md "mr1", docs/v1.3.2/mr0-model-reload.md Verdict): an agent keeps the model it said bus.hello
+// with, so startAgent restarts an idle agent whose model on disk changed; a busy one switches after its turn or approval.
+const NEW_MODEL = "deepseek/deepseek-v4-flash-0731";
+const setModel = (configDir: string, agent: string, model: string): void =>
+  fs.writeFileSync(path.join(configDir, "agents", `${agent}.toml`), TOML.replace('model = "claude-sonnet-4-6"', `model = "${model}"`));
+const helloModel = async (hellos: Array<{ launchId: string; model: string }>, launchId: string): Promise<string> => {
+  await waitFor(() => hellos.some((h) => h.launchId === launchId), 2000, "hello");
+  return hellos.find((h) => h.launchId === launchId)!.model;
+};
+
+test("mr1: the model unchanged, the next start keeps the running process", async (t) => {
+  const { agents, hellos } = await setup(t, ["overlord"]);
+  const first = await agents.startAgent("overlord");
+  assert.equal(await helloModel(hellos, first.launch_id), "claude-sonnet-4-6");
+  assert.equal((await agents.startAgent("overlord")).launch_id, first.launch_id);
+  assert.equal(hellos.length, 1, "no second process");
+});
+
+test("mr1: the model changed on disk while the agent is idle, the next start runs a fresh process on the new model", async (t) => {
+  const { agents, hellos, stopped, configDir } = await setup(t, ["overlord"]);
+  const first = await agents.startAgent("overlord");
+  setModel(configDir, "overlord", NEW_MODEL);
+  const second = await agents.startAgent("overlord");
+  assert.notEqual(second.launch_id, first.launch_id);
+  assert.equal(await helloModel(hellos, second.launch_id), NEW_MODEL);
+  await waitFor(() => stopped.length === 1, 2000, "old process stopped");
+  assert.equal(agents.getRunningEntry("overlord")?.launchId, second.launch_id);
+});
+
+test("mr1: two starts at once after a model change make one fresh process", async (t) => {
+  const { agents, hellos, configDir } = await setup(t, ["overlord"]);
+  const first = await agents.startAgent("overlord");
+  setModel(configDir, "overlord", NEW_MODEL);
+  const [a, b] = await Promise.all([agents.startAgent("overlord"), agents.startAgent("overlord")]);
+  assert.equal(a.launch_id, b.launch_id);
+  assert.notEqual(a.launch_id, first.launch_id);
+  assert.equal(await helloModel(hellos, a.launch_id), NEW_MODEL);
+  assert.equal(hellos.length, 2, "exactly one new process");
+});
+
+test("mr1: a model change during a running turn keeps that turn's process; the start after the turn switches", async (t) => {
+  const { agents, hellos, turns, configDir } = await setup(t, ["overlord"]);
+  const first = await agents.startAgent("overlord");
+  await helloModel(hellos, first.launch_id);
+  const turn = agents.getRunningEntry("overlord")!.peer.call("turn.run", {}, { timeoutMs: 0 });
+  await waitFor(() => turns.started === 1, 2000, "turn start");
+
+  setModel(configDir, "overlord", NEW_MODEL);
+  assert.equal((await agents.startAgent("overlord")).launch_id, first.launch_id, "a busy agent is not stopped");
+  assert.equal(hellos.length, 1);
+
+  turns.release.shift()!();
+  await turn;
+  const second = await agents.startAgent("overlord");
+  assert.notEqual(second.launch_id, first.launch_id);
+  assert.equal(await helloModel(hellos, second.launch_id), NEW_MODEL);
+});
+
+test("mr1: an open approval delays the model switch until it is decided", async (t) => {
+  let decide!: () => void;
+  const handlers = {
+    "exec_approval.notice": async () => ({ ok: true }),
+    "exec_approval.unwatch": async () => ({ ok: true }),
+    "exec_approval.watch": () => new Promise((resolve) => (decide = () => resolve({ decision: "approve" }))),
+  };
+  const { agents, peers, hellos, configDir } = await setup(t, ["overlord"], { busExtensions: { handlers } });
+  const first = await agents.startAgent("overlord");
+  await waitFor(() => peers.has("overlord"), 2000, "hello");
+  const watching = peers.get("overlord")!.call("exec_approval.watch", { request_id: "r1", wait_ms: 130_000 }, { timeoutMs: 0 });
+  await waitFor(() => typeof decide === "function", 2000, "watch started");
+
+  setModel(configDir, "overlord", NEW_MODEL);
+  assert.equal((await agents.startAgent("overlord")).launch_id, first.launch_id, "an approval waiting for the owner is not stopped");
+
+  decide();
+  await watching;
+  const second = await agents.startAgent("overlord");
+  assert.notEqual(second.launch_id, first.launch_id);
+  assert.equal(await helloModel(hellos, second.launch_id), NEW_MODEL);
+});
+
+test("mr1: a model.set of scope agent the process accepted is its model: the next start keeps it (aux.v1 model.set is live)", async (t) => {
+  const { agents, hellos, configDir } = await setup(t, ["overlord"]);
+  const first = await agents.startAgent("overlord");
+  await helloModel(hellos, first.launch_id);
+  await agents.getRunningEntry("overlord")!.peer.call("model.set", { scope: "agent", model: NEW_MODEL });
+  setModel(configDir, "overlord", NEW_MODEL);
+  assert.equal((await agents.startAgent("overlord")).launch_id, first.launch_id);
+  assert.equal(hellos.length, 1);
+});
+
+test("mr1: a start while a model.set of scope agent is unanswered keeps the process (aux.v1 model.set writes the file before the answer)", async (t) => {
+  const { agents, hellos, configDir, modelSet } = await setup(t, ["overlord"]);
+  const first = await agents.startAgent("overlord");
+  await helloModel(hellos, first.launch_id);
+  let answer!: () => void;
+  modelSet.reply = () => new Promise((resolve) => (answer = () => resolve({ ok: true })));
+  setModel(configDir, "overlord", NEW_MODEL);
+  const switching = agents.getRunningEntry("overlord")!.peer.call("model.set", { scope: "agent", model: NEW_MODEL });
+  assert.equal((await agents.startAgent("overlord")).launch_id, first.launch_id, "the process is switching to the file's model");
+  await waitFor(() => typeof answer === "function", 2000, "model.set reached the agent");
+  answer();
+  await switching;
+  assert.equal((await agents.startAgent("overlord")).launch_id, first.launch_id);
+  assert.equal(hellos.length, 1);
+});
+
+test("mr1: a model.set of scope agent the process refused leaves its model: a file change still switches", async (t) => {
+  const { agents, hellos, configDir, modelSet } = await setup(t, ["overlord"]);
+  const first = await agents.startAgent("overlord");
+  await helloModel(hellos, first.launch_id);
+  modelSet.reply = () => ({ ok: false });
+  await agents.getRunningEntry("overlord")!.peer.call("model.set", { scope: "agent", model: NEW_MODEL });
+  setModel(configDir, "overlord", NEW_MODEL);
+  const second = await agents.startAgent("overlord");
+  assert.notEqual(second.launch_id, first.launch_id);
+  assert.equal(await helloModel(hellos, second.launch_id), NEW_MODEL);
+});
+
+test("mr1: a model.set of scope session does not change the agent's model: a file change still switches", async (t) => {
+  const { agents, hellos, configDir } = await setup(t, ["overlord"]);
+  const first = await agents.startAgent("overlord");
+  await agents.getRunningEntry("overlord")!.peer.call("model.set", { scope: "session", session_id: "s1", model: NEW_MODEL });
+  setModel(configDir, "overlord", NEW_MODEL);
+  const second = await agents.startAgent("overlord");
+  assert.notEqual(second.launch_id, first.launch_id);
+  assert.equal(await helloModel(hellos, second.launch_id), NEW_MODEL);
+});
+
+test("mr1: a paused agent and the background agent keep their process when the model changes", async (t) => {
+  const { agents, hellos, configDir } = await setup(t, ["overlord", "background"]);
+  const o = await agents.startAgent("overlord");
+  const b = await agents.startAgent("background");
+  await helloModel(hellos, o.launch_id);
+  await helloModel(hellos, b.launch_id);
+  await agents.signalAgent("overlord", "pause");
+  setModel(configDir, "overlord", NEW_MODEL);
+  setModel(configDir, "background", NEW_MODEL);
+  assert.equal((await agents.startAgent("overlord")).launch_id, o.launch_id);
+  assert.equal((await agents.startAgent("background")).launch_id, b.launch_id);
+  assert.equal(hellos.length, 2);
 });
 
 // v1.2.0 M8 (R206/R207): the release bundle runs aux-node from node_modules/@trellis/aux-node/src/*.js (stripped), so

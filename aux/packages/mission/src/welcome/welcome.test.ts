@@ -309,3 +309,37 @@ test("V131 a non-preset current model hand-flagged reasoning has no reasoning_un
   const saved = await v13jSave(w, "openrouter", "my/thinker");
   for (const s of [saved, await w.get()]) assert.equal(v131Unknown(s), "");
 });
+
+// v1.3.2 mr1 (v132-design.md "mr1", docs/v1.3.2/mr0-model-reload.md Verdict symptom 3): Welcome shows the model the
+// agent files hold (the one an agent says bus.hello with), its provider from models.toml; welcome.json is only a fallback.
+test("mr1 after a hand edit of the agent files, get shows the files' model and its provider from models.toml", async () => {
+  const { w, cfg } = setup();
+  await w.save({ name: "Ada", provider: "nous", model: "deepseek/deepseek-v4-flash-0731", by: "human:ada" });
+  for (const a of ["overlord", "assistant"]) fs.writeFileSync(path.join(cfg, "agents", `${a}.toml`), `persona = "p"\nmodel = "other.test"\n`);
+  const g = await w.get();
+  assert.deepEqual([g.name, g.done, g.provider, g.model], ["Ada", true, "x", "other.test"]);
+  assert.equal(g.base_url, "", "provider x has no preset");
+});
+
+test("mr1 the overlord file comes first: a different model in a later agent file is not shown", async () => {
+  const { w, cfg } = setup();
+  await w.save({ name: "Ada", provider: "nous", model: "deepseek/deepseek-v4-flash-0731" });
+  fs.writeFileSync(path.join(cfg, "agents", "assistant.toml"), `persona = "p"\nmodel = "other.test"\n`);
+  assert.equal((await w.get()).model, "deepseek/deepseek-v4-flash-0731");
+});
+
+test("mr1 a file model with no models.toml section takes its provider from the preset that lists it", async () => {
+  const { w, cfg } = setup();
+  await w.save({ name: "Ada", provider: "nous", model: "deepseek/deepseek-v4-flash-0731" });
+  fs.writeFileSync(path.join(cfg, "agents", "overlord.toml"), `persona = "p"\nmodel = "claude-haiku-4-5"\n`);
+  const g = await w.get();
+  assert.deepEqual([g.provider, g.model], ["anthropic", "claude-haiku-4-5"]);
+});
+
+test("mr1 with no agent file holding a model, get shows the saved model (fallback)", async () => {
+  const { cfg, state } = setup();
+  const w = createWelcome({ configDir: cfg, stateDir: state, agents: ["nobody"] });
+  await w.save({ name: "Ada", provider: "openrouter", model: "free/model-x" });
+  const g = await w.get();
+  assert.deepEqual([g.provider, g.model], ["openrouter", "free/model-x"]);
+});

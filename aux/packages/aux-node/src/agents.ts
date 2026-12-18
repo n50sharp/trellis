@@ -4,6 +4,8 @@
 // - schema/v1/aux-api.json (transport.agent_bus, agent.list, agent.start, agent.signal, bus.hello)
 // - docs/78-v110-design.md 6.2, 6.7: the background agent is launched with proc.launch caps {cpu_pct}, is in the
 //   agents list (last, labelled "Background work · <machine>", with its status line), and reaches bg.next / bg.done
+// - harness docs/v1.3.2/v132-design.md "mr1" (findings docs/v1.3.2/mr0-model-reload.md Verdict): an agent keeps the model it
+//   said bus.hello with, so startAgent restarts an idle agent whose model on disk changed (switchesModel)
 
 import net from "node:net";
 import os from "node:os";
@@ -121,6 +123,8 @@ interface ActiveAgentEntry {
   approvalsOpen: number;
   /** A clean stop was sent; the entry is no longer handed out, a new start waits for `closed`. */
   stopping: boolean;
+  /** The model this process runs (mr1): its bus.hello answer, then the last model.set of scope agent it accepted. */
+  runningModel: string;
   closed: Promise<void>;
 }
 
@@ -478,9 +482,12 @@ export class AgentManager {
     }
 
     const existing = this.active.get(agent);
+    let switchFrom: ActiveAgentEntry | null = null;
     if (existing && !existing.peer.isClosed && !existing.stopping) {
       existing.lastActiveAt = this.idleClock.now(); // a send, warm or cron job is use: the idle clock restarts
-      return { launch_id: existing.launchId };
+      if (!this.switchesModel(existing, profile.model)) return { launch_id: existing.launchId };
+      existing.stopping = true; // set before any await: from here no caller is handed this process
+      switchFrom = existing;
     }
 
     const inflight = this.starting.get(agent);
@@ -490,6 +497,8 @@ export class AgentManager {
 
     const stopping = existing && !existing.peer.isClosed ? existing : null;
     const task = (async () => {
+      // mr1: the clean stop of agent.signal stop; when it does not go out, waitStopped kills the process after 5 s
+      if (switchFrom) await callCore(this.core, "proc.signal", { launch_id: switchFrom.launchId, signal: "stop" }).catch(() => {});
       if (stopping) await this.waitStopped(stopping); // M6: a send that meets an idle stop in progress starts a fresh agent
       return this.doStartAgent(agent, opts);
     })().finally(() => {
@@ -499,6 +508,17 @@ export class AgentManager {
     });
     this.starting.set(agent, task);
     return task;
+  }
+
+  /**
+   * mr1: true when the agent files now hold another model than the one this process said bus.hello with, and the process
+   * can be stopped now: running (not paused), no turn and no approval in flight, no start in progress, not the background
+   * agent (its jobs are not counted as turns). A busy agent keeps its process; the first start after its turn switches.
+   */
+  private switchesModel(entry: ActiveAgentEntry, model: string): boolean {
+    if (model === entry.runningModel) return false;
+    if (entry.agent === BACKGROUND_AGENT || entry.state !== "running") return false;
+    return entry.turnsInFlight === 0 && entry.approvalsOpen === 0 && !this.starting.has(entry.agent);
   }
 
   private async doStartAgent(agent: string, opts: StartAgentOptions = {}): Promise<{ launch_id: string }> {
@@ -517,7 +537,7 @@ export class AgentManager {
     }
 
     let peer!: JsonRpcPeer;
-    let helloPromise!: Promise<void>;
+    let helloPromise!: Promise<string>;
     try {
       peer = await attachCoreBus(
         this.core.endpoint,
@@ -533,8 +553,9 @@ export class AgentManager {
       throw err;
     }
 
+    let runningModel: string;
     try {
-      await helloPromise;
+      runningModel = await helloPromise;
     } catch (err: unknown) {
       peer.close();
       await callCore(this.core, "proc.signal", { launch_id: launchId, signal: "kill" }).catch(() => {});
@@ -551,11 +572,12 @@ export class AgentManager {
       turnsInFlight: 0,
       approvalsOpen: 0,
       stopping: false,
+      runningModel,
       closed: new Promise<void>((resolve) => (markClosed = resolve)),
       ...(typeof launchRes.pid === "number" && launchRes.pid > 0 ? { pid: launchRes.pid } : {}),
     };
     this.active.set(agent, entry);
-    this.trackTurns(entry);
+    this.trackCalls(entry);
     this.ensureIdleTimer();
 
     peer.onNotification("event", (params) => {
@@ -575,11 +597,37 @@ export class AgentManager {
     return { launch_id: launchId };
   }
 
-  /** Wraps the agent peer's call() so turn calls are counted (in flight blocks the idle stop; start and end restart its clock). */
-  private trackTurns(entry: ActiveAgentEntry): void {
+  /**
+   * Wraps the agent peer's call() so turn calls are counted (in flight blocks the idle stop; start and end restart its clock),
+   * and a model.set of scope agent the process accepts becomes its runningModel (mr1: aux.v1 model.set switches it live, so
+   * the next start does not restart it for the model now in its file).
+   */
+  private trackCalls(entry: ActiveAgentEntry): void {
     const peer = entry.peer;
     const original = peer.call.bind(peer) as (method: string, params?: unknown, options?: unknown) => Promise<unknown>;
     (peer as unknown as { call: typeof original }).call = (method, params, options) => {
+      if (method === "model.set") {
+        const p = (params ?? {}) as { scope?: unknown; model?: unknown };
+        if (p.scope !== "agent" || typeof p.model !== "string") return original(method, params, options);
+        // recorded when sent, so a start racing the answer does not restart the process for the model it is switching to;
+        // a refused or failed switch puts the previous model back
+        const model = p.model;
+        const previous = entry.runningModel;
+        entry.runningModel = model;
+        const undo = (): void => {
+          if (entry.runningModel === model) entry.runningModel = previous;
+        };
+        return original(method, params, options).then(
+          (r) => {
+            if ((r as { ok?: unknown } | null)?.ok === false) undo();
+            return r;
+          },
+          (err: unknown) => {
+            undo();
+            throw err;
+          },
+        );
+      }
       if (!TURN_METHODS.has(method)) return original(method, params, options);
       entry.turnsInFlight++;
       entry.lastActiveAt = this.idleClock.now();
@@ -680,8 +728,9 @@ export class AgentManager {
     return this.idleTimer !== null;
   }
 
-  private awaitBusHello(peer: JsonRpcPeer, agent: string, launchId: string): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
+  /** Resolves with the model handed to the agent in the bus.hello answer. */
+  private awaitBusHello(peer: JsonRpcPeer, agent: string, launchId: string): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
       let settled = false;
 
       const finishErr = (err: CoreError): void => {
@@ -801,7 +850,7 @@ export class AgentManager {
             return this.trackApproval(agent, method, h(agent, params));
           });
         }
-        resolve();
+        resolve(profile.model);
         return { profile, catalog };
       });
     });

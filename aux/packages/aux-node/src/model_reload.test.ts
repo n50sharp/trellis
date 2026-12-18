@@ -3,7 +3,8 @@
 // the agent files hold. Real Welcome save (mission welcome.ts), real AgentManager (agents.ts) over a fake core
 // socket (testutil.ts): the agent's model is what bus.hello answers in `profile.model` (agents.ts awaitBusHello).
 // On the main machine a mission step runs on agent "overlord" (fleet.ts selfAgent); Welcome also writes
-// overlord-assist (chat) and worker. Tests marked `skip: MR1` fail on main and are made to pass by mr1.
+// overlord-assist (chat) and worker. mr1 (v132-design.md "mr1") unskipped the three tests that failed on main: AgentManager.startAgent
+// now restarts an idle agent whose model on disk differs from its hello, and Welcome shows the agent files' model.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -17,7 +18,6 @@ import { AgentManager } from "./agents.ts";
 import { loadAgentProfile } from "./config.ts";
 import { startFakeCore, tempDir, waitFor, writeConfig } from "./testutil.ts";
 
-const MR1 = "mr0: fails on main, mr1 fixes";
 const DEEPSEEK = "deepseek/deepseek-v4-flash-0731"; // nous preset (providers.ts)
 const CLAUDE = "claude-sonnet-5-5[1m]"; // claude preset, the model of 17 Dec on Ryzen
 const AGENTS = ["overlord", "overlord-assist", "worker"]; // what wire_ui_overlord.ts hands createWelcome
@@ -75,7 +75,7 @@ async function setup(t: Parameters<typeof tempDir>[0]) {
 
 const fileModels = (configDir: string) => Object.fromEntries(AGENTS.map((a) => [a, loadAgentProfile(configDir, a)?.model ?? null]));
 
-test("a model saved in Welcome reaches the next mission turn of the running overlord agent", { skip: MR1 }, async (t) => {
+test("a model saved in Welcome reaches the next mission turn of the running overlord agent", async (t) => {
   const { welcome, configDir, nextTurnModel } = await setup(t);
   assert.equal(await nextTurnModel(), DEEPSEEK, "the overlord starts on deepseek");
 
@@ -85,7 +85,7 @@ test("a model saved in Welcome reaches the next mission turn of the running over
   assert.equal(await nextTurnModel(), CLAUDE, "the next mission turn must run on the model just saved in Welcome");
 });
 
-test("a hand edit of the agent files back to deepseek reaches the next mission turn", { skip: MR1 }, async (t) => {
+test("a hand edit of the agent files back to deepseek reaches the next mission turn", async (t) => {
   // Ryzen 17 Dec: files back to deepseek at 14:06:06Z, the worker still said Claude at 14:07:41Z, until aux restarted.
   const { welcome, configDir, nextTurnModel } = await setup(t);
   await welcome.save({ name: "Cheng", provider: "claude", model: CLAUDE });
@@ -120,7 +120,7 @@ test("after a Welcome save, welcome.json and the agent files hold the same model
   assert.equal((await welcome.get()).model, CLAUDE);
 });
 
-test("after a hand edit of the agent files, Welcome shows the model the files hold", { skip: MR1 }, async (t) => {
+test("after a hand edit of the agent files, Welcome shows the model the files hold", async (t) => {
   // Ryzen 17 Dec: the files say deepseek since 14:06:06Z, welcome.json still says claude-sonnet-5-5[1m] (at 13:45:07Z).
   const { welcome, configDir } = await setup(t);
   await welcome.save({ name: "Cheng", provider: "claude", model: CLAUDE });
