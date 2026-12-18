@@ -72,17 +72,31 @@ test("minion page HTTP: five quick POSTs all answer 200, in order; none is a 500
   dirs.push(stateDir);
   const aux = fakeAux(80);
   const turns = await createAuxTurns(aux.rpc);
-  const chat = createMinionChat({ turns: async () => turns, agent: async () => "missioner" });
+  const inner = createMinionChat({ turns: async () => turns, agent: async () => "missioner" });
+  // The order is explicit, not timed: chat.ask puts the message in the chat's queue in the same synchronous step it is called in
+  // (before its first await), so once ask(Qi) has been called, Qi's place in the queue is fixed. The test sends POST i+1 only after that.
+  const reached = new Map<number, () => void>();
+  const arrived = new Map<number, Promise<void>>();
+  for (const i of [1, 2, 3, 4, 5]) arrived.set(i, new Promise<void>((r) => reached.set(i, r)));
+  const chat = {
+    ...inner,
+    ask: (text: string) => {
+      const answer = inner.ask(text);
+      reached.get(Number(/Q(\d+)/.exec(text)?.[1]))?.();
+      return answer;
+    },
+  };
   const ui = createMinionUi({ stateDir, join: async () => ({ state: "joined", overlord: "o1" }), login: () => "sam", chat });
   const server = http.createServer((req, res) => void ui.handle(req, res).then((done) => done || res.writeHead(404).end()));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mission/api/assist`;
   try {
-    // sent 12 ms apart (so they arrive in order) while each answer takes 80 ms: every later one arrives mid-turn
+    // each POST goes out only after the page's chat has taken the one before it (no timer decides the order); each answer
+    // takes 80 ms, so every later one arrives mid-turn
     const posts: Array<Promise<Response>> = [];
     for (const i of [1, 2, 3, 4, 5]) {
       posts.push(fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: `Q${i} please` }) }));
-      await new Promise((r) => setTimeout(r, 12));
+      await Promise.race([arrived.get(i), new Promise((_, no) => setTimeout(() => no(new Error(`POST Q${i} never reached the chat`)), 5000).unref())]);
     }
     const res = await Promise.all(posts);
     assert.deepEqual(res.map((r) => r.status), [200, 200, 200, 200, 200]);
