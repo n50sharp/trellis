@@ -375,6 +375,23 @@ CARDS = [
           "interruption, control 0.",
           "Verdict: pass, or the failing run with its POST text; '## Cards' only for a failing run."],
    test="none (re-validation run)", out="voice code changes."),
+ C(key="tf1", kind="fix", who="t3-claude", pts=2, wave=5, item="21",
+   title="v1.3.2 tf1: the timing test 'minion page HTTP: five quick POSTs' no longer fails on a plain, quiet main",
+   owns=[AN + "r181_minion_queue.test.ts", LEARN],
+   accept=ACC("aux-node"),
+   steps=["Why, item 21 (PROVEN, 18 Dec): on plain main 26465f86, with no card change and Ryzen quiet, `ryzen-test.sh <main> aux-node` "
+          "failed exactly this test: aux-node pass 1169 fail 1, '✖ minion page HTTP: five quick POSTs all answer 200, in order; none is a 500 "
+          "(989 ms)' (log /tmp/ryzen-test-26465f8608-424979.log). The same test failed in the Ryzen checks of jv0, jv1, jv3 and jv4 "
+          "(each retry passed or failed on a different run). Cause (code reading, to confirm by running it): r181_minion_queue.test.ts "
+          "~L72-81 sends five POSTs 12 ms apart with setTimeout and relies on that spacing for the arrival order, while the fake agent "
+          "answers in 80 ms; on the Ryzen VM timers drift past 12 ms and the order changes. " + TR("trail ask 'r181 minion queue five quick POSTs'"),
+          "Fix the TEST, never the product: make the order explicit instead of timed (send each POST only after the previous request "
+          "has been accepted by the server, e.g. wait for the previous request's server-side arrival before sending the next, or use "
+          "the fake agent's own call order), keep the same assertions (200 x5, answers A1..A5 in order, history order). Product files stay unchanged.",
+          "Proof: run the test 20 times in a loop on Ryzen (ryzen-test.sh for aux-node, or node --test on this file inside the Ryzen "
+          "worktree) before and after; quote both: before = at least one failure in 20 (if 0 of 20 fail, say so and stop: it was load), "
+          "after = 0 of 20. Also name any other aux-node test you saw fail on main in these runs; do not touch them."],
+   test="the same test, 20 runs on Ryzen: some fail before, 0 fail after", out="a quiet merge suite for every later card."),
  C(key="bk0", kind="design", who="chiefengineer", pts=3, wave=4, item="9", owner=True,
    title="v1.3.2 bk0 design: backup for the Overlord AND every minion: what, where, restore path",
    owns=[D + "bk0-backup-all-machines.md", LEARN],
