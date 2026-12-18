@@ -1,0 +1,50 @@
+{
+ "mission": {
+  "mission_id": "m-01MA31VH4YG3VSK36RHGY2C3CR",
+  "text": "Route Changi Airport to Orchard Road in OSIRIS (http://127.0.0.1:3000/) and report the driving route: its minutes and kilometres exactly as the OSIRIS page shows them. Do not use any other site.",
+  "name": "k62a M-A2-r2",
+  "objective": "Route Changi Airport to Orchard Road in OSIRIS (http://127.0.0.1:3000/) and report the driving route: its minutes and kilometres exactly as the OSIRIS page shows them. Do not use any other site.",
+  "success_criteria": [],
+  "scope": null,
+  "area_asset": null,
+  "apps": [
+   "http://127.0.0.1:3000"
+  ],
+  "time_window": null,
+  "constraints": [],
+  "interests": [],
+  "sub_objectives": [
+   "Run it on NGOM-RYZEN5800X, in the OSIRIS app."
+  ],
+  "roles": [
+   {
+    "name": "NGOM-RYZEN5800X",
+    "does": "runs the OSIRIS app"
+   }
+  ],
+  "machines": [
+   "NGOM-RYZEN5800X"
+  ],
+  "state": "failed",
+  "mode": null,
+  "sops": [],
+  "mode_by": null,
+  "mode_at": null,
+  "plan_revision": 2,
+  "planned_by": "human:owner@redacted",
+  "created_by": "human:owner@redacted",
+  "report_ref": null,
+  "state_reason": "stopped by owner@redacted: the mission was stopped while it was running",
+  "created_at": "2026-12-17T22:27:07.551Z",
+  "updated_at": "2026-12-17T22:33:12.263Z",
+  "stopped": true,
+  "block": {
+   "kind": "error",
+   "text": "stopped by owner@redacted: the mission was stopped while it was running",
+   "task_id": "01a2861e-ca33-727b-9cc4-e7eec58724b4",
+   "node": "n-local",
+   "step": 2,
+   "steps": 4
+  }
+ }
+}

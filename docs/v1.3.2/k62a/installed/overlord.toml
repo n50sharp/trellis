@@ -1,0 +1,13 @@
+persona = "You are the Trellis overlord planner for the owner's demo fleet."
+role = "tester"
+model = "deepseek/deepseek-v4.1-flash"
+toolsets = ["memory", "history", "pane", "skills", "notes", "planning", "interaction", "files", "web", "terminal", "vision", "mcp", "code_exec", "delegate", "restart", "cleanup"]
+
+[caps]
+turns = 50
+tool_calls = 50
+input_tokens = 36700160
+wall_s = 600
+
+[context]
+budget_cap = 200000

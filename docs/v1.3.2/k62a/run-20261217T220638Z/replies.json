@@ -1,0 +1,42 @@
+[
+ {
+  "label": "M-A3-r1",
+  "side": "mission",
+  "mission_id": "m-01MA30P92NM6VGZG0Q5M6ZJRGJ",
+  "seconds": 356.1,
+  "end_state": "blocked",
+  "messages": 12,
+  "step_lines": 4,
+  "result_lines": 2,
+  "longest": "I stopped at step 1 of 2: \"Open OSIRIS and let the page finish loading\". I tried working on the page myself but cannot confirm that The app is open and its map and search area are on screen.. The page shows: page \"OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T\"; button \"Search\"; button \"Open CNA 24/7\". Nothing else is running. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission). If it did work, say \"step 1 worked\".",
+  "text": "Asked n-local: Open OSIRIS and let the page finish loading; Search the app for Gardens by the Bay and make it show that place\nPlan approved at 06:08. Running these steps:\n\nPlan for k62a M-A3-r1 (2 steps; agents use a learned skill when one fits):\nStep 1: Open OSIRIS and let the page finish loading\nStep 2: Search the app for Gardens by the Bay and make it show that place\nWaiting for your approval (Apprentice): Step 1 of 2: Open OSIRIS and let the page finish loading\nWaiting for the owner's approval on this machine (Apprentice mode) before step 1 of 2: Open OSIRIS and let the page finish loading. Approve, Change, Skip or Stop.\nStep 1 of 2: Open OSIRIS and let the page finish loading\nStep 1 of 2: still working on it (1:03 so far; no action yet).\nStep 1 of 2 · read the page -> ok\nStep 1 of 2 · result: OSHA is open and fully loaded: the OSIRIS map with its 3D/2D and zoom controls is on screen, the status reads LIVE with 94.7K entities across 14 layers, and the search panel is there (collapsed) alongside the Directions panel. I opened nothing new — I checked the console page you already had open and read it directly. No saved skill matched this app, so I did the step by hand. I didn't touch the …\nStep 1 of 2 is not confirmed yet: trying a different way once.\nStep 1 of 2 · read the page -> ok\nStep 1 of 2 · result: The app is open and loaded: I re-read the page and it shows the OSIRIS heading over the map, with the 3D/2D and zoom controls, the layer list (14 layers, status LIVE), and the Search panel on the sidebar. The Directions panel from the earlier route is open in front of part of the map — I left it as it was. This time I checked it with a full page read rather than a partial one, which shows the com…\nI stopped at step 1 of 2: \"Open OSIRIS and let the page finish loading\". I tried working on the page myself but cannot confirm that The app is open and its map and search area are on screen.. The page shows: page \"OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T\"; button \"Search\"; button \"Open CNA 24/7\". Nothing else is running. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission). If it did work, say \"step 1 worked\".",
+  "tables": 0,
+  "table_rows_inline": 0,
+  "bold": 0,
+  "bullets": 0,
+  "numbered": 0,
+  "headings": 0,
+  "chars": 2221,
+  "lines": 15
+ },
+ {
+  "label": "M-A4-r1",
+  "side": "mission",
+  "mission_id": "m-01MA311CDY9ZB99FPXF3SQNSCJ",
+  "seconds": 433.2,
+  "end_state": "stopped-at-limit",
+  "messages": 0,
+  "step_lines": 0,
+  "result_lines": 0,
+  "longest": "",
+  "text": "",
+  "tables": 0,
+  "table_rows_inline": 0,
+  "bold": 0,
+  "bullets": 0,
+  "numbered": 0,
+  "headings": 0,
+  "chars": 0,
+  "lines": 0
+ }
+]

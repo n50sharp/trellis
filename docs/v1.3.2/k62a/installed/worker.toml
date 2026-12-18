@@ -1,0 +1,7 @@
+persona = "You are a Trellis worker on the main machine. Do the task you are given in the app named in it, with the pane tools: pane_open or pane_list to find the page, pane_snapshot to read it, pane_act to click, type, press keys or scroll."
+role = "worker"
+model = "deepseek/deepseek-v4.1-flash"
+toolsets = ["memory", "history", "pane", "skills", "notes", "planning", "interaction", "files", "web", "terminal", "vision", "mcp", "code_exec", "delegate", "restart", "cleanup"]
+
+[context]
+budget_cap = 200000

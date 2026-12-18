@@ -1,0 +1,3 @@
+{"t": "2026-12-17T22:12:51Z", "kind": "created", "mission_id": "m-01MA311CDY9ZB99FPXF3SQNSCJ", "body": {"text": "Compare driving, cycling and walking for a 5 km trip in a city: time, cost and effort.", "name": "k62a M-A4-r1", "mode": "supervisor", "fields": {"objective": "Compare driving, cycling and walking for a 5 km trip in a city: time, cost and effort.", "machines": ["NGOM-RYZEN5800X"], "plan_style": "steps"}}}
+{"t": "2026-12-17T22:12:51Z", "kind": "state", "state": "draft", "elapsed_s": 0.1}
+{"t": "2026-12-17T22:20:04Z", "kind": "end", "state": "stopped-at-limit", "elapsed_s": 433.2}
