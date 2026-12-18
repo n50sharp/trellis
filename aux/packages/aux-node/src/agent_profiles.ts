@@ -40,10 +40,17 @@ const PLANNER_FORBIDDEN = [...ASSIST_FORBIDDEN, PANE_TOOLSET];
 const PANE_TOOLS_SENTENCE = "You read and drive the apps open on this machine with your pane tools.";
 /** What the persona said before CC6, when the chat answered pane steps as JSON; upgradeAssistPersona swaps it for PANE_TOOLS_SENTENCE. */
 const JSON_PANE_SENTENCE = "You read and drive the apps open on this machine with the pane_act field of the JSON answer the prompt asks for.";
+/** What the persona says about its tools (the part after "what to do next."). */
+const ASSIST_TOOLS_WORDS = `${PANE_TOOLS_SENTENCE} You have no file or terminal tools: never write files. Say what you did, and only what a step really did.`;
 export const ASSIST_PERSONA =
   "You are the Kheira assistant on the main machine. Answer briefly and in plain words about the screen the owner is on: " +
-  `what to fill in, what a button does, what to do next. ${PANE_TOOLS_SENTENCE} ` +
-  "You have no file or terminal tools: never write files. Say what you did, and only what a step really did.";
+  `what to fill in, what a button does, what to do next. ${ASSIST_TOOLS_WORDS}`;
+/** k62c (docs/v1.3.2/k62d-reply-style.md E6): the sentence of the T211 default persona that denies every tool; it contradicts the pane tools. */
+const NO_TOOLS_SENTENCE = "You have no tools; never claim to have changed anything.";
+/** The whole T211 default persona; an installed profile that still has it word for word gets ASSIST_PERSONA instead. */
+const SETUP_PERSONA_T211 =
+  "You are the Trellis setup assistant. Answer briefly and in plain words about the screen the owner is on: " +
+  `what to fill in, what a button does, what to do next. ${NO_TOOLS_SENTENCE}`;
 
 /** The pane rules of the chat helper (one copy: the overlord-assist system prompt, or the message when an old profile lacks it). */
 export const PANE_HELP =
@@ -169,10 +176,16 @@ function personaOf(text: string): { at: number; len: number; prefix: string; val
 export function upgradeAssistPersona(text: string): string {
   const p = personaOf(text);
   if (!p) return `persona = ${JSON.stringify(ASSIST_SYSTEM_PERSONA)}\n${text}`; // first line: a top-level key, before any [table]
-  if (p.value === null || p.value.includes(ASSIST_RULES_BLOCK)) return text;
+  if (p.value === null) return text;
   const cut = p.value.startsWith(ASSIST_RULES_HEAD) ? 0 : p.value.indexOf(`\n\n${ASSIST_RULES_HEAD}`);
-  // the persona line of an installed profile is kept, except the JSON-answer sentence older versions wrote (CC6: pane tools now)
-  const base = ((cut >= 0 ? p.value.slice(0, cut) : p.value).trimEnd() || ASSIST_PERSONA).replace(JSON_PANE_SENTENCE, PANE_TOOLS_SENTENCE);
+  const own = (cut >= 0 ? p.value.slice(0, cut) : p.value).trimEnd();
+  // the persona line of an installed profile is kept, except sentences older versions wrote: the JSON-answer one (CC6: pane
+  // tools now) and the T211 "no tools" one (k62c). The whole T211 default becomes the current default.
+  const base =
+    !own || own === SETUP_PERSONA_T211
+      ? ASSIST_PERSONA
+      : own.replace(JSON_PANE_SENTENCE, PANE_TOOLS_SENTENCE).replace(NO_TOOLS_SENTENCE, ASSIST_TOOLS_WORDS);
+  if (base === own && p.value.includes(ASSIST_RULES_BLOCK)) return text; // current head and rules: nothing to do
   return `${text.slice(0, p.at)}${p.prefix}${JSON.stringify(`${base}\n\n${ASSIST_RULES_BLOCK}`)}${text.slice(p.at + p.len)}`;
 }
 

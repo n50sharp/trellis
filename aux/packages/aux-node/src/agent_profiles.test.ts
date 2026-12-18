@@ -360,3 +360,48 @@ test("CC6: an installed assist profile written before CC6 loses the JSON-answer 
   const persona = /^persona = (".*")$/m.exec(upgradeAssistPersona(text))![1]!;
   assert.equal(JSON.parse(persona), `You are the Kheira assistant on the main machine. Answer briefly. You read and drive the apps open on this machine with your pane tools. Be kind.\n\n${ASSIST_RULES_BLOCK}`);
 });
+
+// k62c (docs/v1.3.2/k62d-reply-style.md E6, k62a V3): an assist profile installed by T211 kept its old default head
+// "You are the Trellis setup assistant ... You have no tools; never claim to have changed anything." in front of the
+// rules block, which contradicts the pane tools and the reply style. The upgrade drops it; a current persona is unchanged.
+test("k62c: upgradeAssistPersona drops the old 'You have no tools' head; a current persona is unchanged", async () => {
+  const { upgradeAssistPersona, ASSIST_RULES_BLOCK, ASSIST_PERSONA, ASSIST_SYSTEM_PERSONA } = await import("./agent_profiles.ts");
+  const persona = (t: string) => JSON.parse(/^persona = (".*")$/m.exec(t)![1]!) as string;
+  const oldHead =
+    "You are the Trellis setup assistant. Answer briefly and in plain words about the screen the owner is on: " +
+    "what to fill in, what a button does, what to do next. You have no tools; never claim to have changed anything.";
+  // the file k62a found installed on the main machine (docs/v1.3.2/k62a/installed/overlord-assist.toml): old head + r200 rules
+  const installed = `persona = ${JSON.stringify(`${oldHead}\n\nKheira chat rules (r200-8778f1e0): old rules`)}\nmodel = "m1"\n`;
+  const up = upgradeAssistPersona(installed);
+  assert.doesNotMatch(persona(up), /You have no tools/);
+  assert.doesNotMatch(persona(up), /Trellis setup assistant/);
+  assert.equal(persona(up), `${ASSIST_PERSONA}\n\n${ASSIST_RULES_BLOCK}`, "the old default head becomes the current default");
+  assert.match(up, /\nmodel = "m1"\n$/, "other lines kept");
+  assert.equal(upgradeAssistPersona(up), up, "idempotent");
+  // the old head alone (no rules block yet) is upgraded the same way
+  assert.equal(persona(upgradeAssistPersona(`persona = ${JSON.stringify(oldHead)}\n`)), ASSIST_SYSTEM_PERSONA);
+  // an owner's own words around the old sentence are kept; only that sentence goes
+  const own = `persona = ${JSON.stringify("I am Ngom's helper. You have no tools; never claim to have changed anything. Be kind.")}\n`;
+  const ownUp = persona(upgradeAssistPersona(own));
+  assert.doesNotMatch(ownUp, /You have no tools/);
+  assert.ok(ownUp.startsWith("I am Ngom's helper. "), ownUp);
+  assert.ok(ownUp.includes(" Be kind.\n\n"), ownUp);
+  // a current persona (no old head) is unchanged
+  const current = `persona = ${JSON.stringify(ASSIST_SYSTEM_PERSONA)}\nrole = "assistant"\n`;
+  assert.equal(upgradeAssistPersona(current), current);
+});
+
+// k62c: the early "already has the current rules block" return must not keep the old head either (an install whose
+// rules block is already current, but whose persona head was never upgraded).
+test("k62c: the old 'You have no tools' head goes even when the rules block is already current", async () => {
+  const { upgradeAssistPersona, ASSIST_SYSTEM_PERSONA, ASSIST_RULES_BLOCK } = await import("./agent_profiles.ts");
+  const persona = (t: string) => JSON.parse(/^persona = (".*")$/m.exec(t)![1]!) as string;
+  const oldHead =
+    "You are the Trellis setup assistant. Answer briefly and in plain words about the screen the owner is on: " +
+    "what to fill in, what a button does, what to do next. You have no tools; never claim to have changed anything.";
+  const text = `persona = ${JSON.stringify(`${oldHead}\n\n${ASSIST_RULES_BLOCK}`)}\nrole = "assistant"\n`;
+  const up = upgradeAssistPersona(text);
+  assert.equal(persona(up), ASSIST_SYSTEM_PERSONA);
+  assert.match(up, /\nrole = "assistant"\n$/);
+  assert.equal(upgradeAssistPersona(up), up, "idempotent");
+});
