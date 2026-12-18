@@ -209,7 +209,7 @@ describe("@trellis/agent-runtime sprint 4", () => {
   test("step 3: 60-turn scripted session with one compaction, stable prefix before/after, lane usage, redaction, and frame", async () => {
     const h = await createSprint4Harness({
       profile: {
-        context: { budget_cap: 2200, tail_floor: 300 }, // A1b: B is the compaction trigger now (was 1.4 B), so the cap sits above the first trigger point
+        context: { budget_cap: 2300, tail_floor: 300 }, // A1b: B is the compaction trigger now (was 1.4 B), so the cap sits above the first trigger point; md0-b: 2200 -> 2300 because the built-in answer-from-the-model-line rule adds about 100 budget to the prefix
         lanes: { compaction: { model: "claude-compaction", fallback: ["claude-fallback"] } },
       },
     });

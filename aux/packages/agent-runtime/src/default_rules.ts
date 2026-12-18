@@ -50,7 +50,13 @@ export const DEFAULT_RULES_TEXT = `${OWN_RULES_TEXT}${SKILL_RULE}\n`;
 // code after the owner's rules.md whatever its text (edited, emptied, or delivered in the profile), so it cannot be edited out.
 export const NEVER_FABRICATE_RULE = `Never fabricate (built in, always on): never say a step, action, search or mission is done, found, tracked, confirmed or working unless a tool result or the fresh page in this turn shows it. Never invent machines, aircraft, numbers, data or progress. If you did not do it or could not check it, say plainly "not done" or "not verified" and what you checked. About a mission, answer only from that mission's own record and live lines; never from other missions or machines it does not use.`;
 
+// md0-b (docs/v1.3.2/md0-own-model.md): the prompt ends with "You are running on <model id>." (md0-a, session_store.ts
+// withModelLine). Built in, always on, so the agent answers from that line instead of opening the fleet console (70 s and
+// 250 s in the md0 chat runs, and run 2 named a model that was not its own).
+export const OWN_MODEL_RULE = `Your own model (built in, always on): if you are asked which model you are on, answer from the "You are running on" line of this prompt; never open a page or run a tool to find it out.`;
+
 const NEVER_FABRICATE_MARK = "Never fabricate";
+const OWN_MODEL_MARK = "Your own model";
 const SKILL_RULE_MARK = "Use learned skills";
 
 /** True for a rules.md text that is one of the shipped defaults (any version), line endings and trailing blank lines ignored: never edited by the owner. */
@@ -60,11 +66,12 @@ export function isUneditedDefault(text: string): boolean {
   return [...OLDER_FOUR_RULES_TEXTS, DEFAULT_RULES_TEXT].some((d) => norm(d) === t);
 }
 
-/** The owner's rules text plus the built-in rules (rule 5, never fabricate, reply style), each added only when the text does not already carry it (no duplicate). */
+/** The owner's rules text plus the built-in rules (rule 5, never fabricate, own model, reply style), each added only when the text does not already carry it (no duplicate). */
 export function withBuiltInRules(text: string): string {
   const parts = [text.trim() ? text.replace(/\s*[\r\n]+$/, "") : ""]; // a trailing space on the owner's last line stays (a profile rule may end in "Ada: ")
   if (!text.includes(SKILL_RULE_MARK)) parts.push(SKILL_RULE);
   if (!text.includes(NEVER_FABRICATE_MARK)) parts.push(NEVER_FABRICATE_RULE);
+  if (!text.includes(OWN_MODEL_MARK)) parts.push(OWN_MODEL_RULE);
   if (!text.includes(REPLY_STYLE_MARK)) parts.push(REPLY_STYLE);
   return parts.filter(Boolean).join("\n");
 }

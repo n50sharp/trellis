@@ -178,3 +178,22 @@ test("R169: an edited, emptied or missing rules.md still gets the built-in Never
   assert.equal(copied.split("Use learned skills").length - 1, 1);
   assert.equal(withBuiltInRules(withBuiltInRules("x")), withBuiltInRules("x"));
 });
+
+// md0-b (docs/v1.3.2/md0-own-model.md): asked which model it is, the agent answers from the "You are running on" line
+// (md0-a, session_store.ts withModelLine) and never opens a page or runs a tool for it.
+test("md0-b: the answer-from-the-model-line rule is built in, once, and sits beside the model line in a session prompt", () => {
+  const RULE = /if you are asked which model you are on, answer from the "You are running on" line[^\n]*never open a page or run a tool to find it out/i;
+  for (const text of ["x", "", "Owner rule for {{name}}.", DEFAULT_RULES_TEXT]) {
+    assert.match(withBuiltInRules(text), RULE);
+    assert.equal(withBuiltInRules(text).split("Your own model").length - 1, 1);
+  }
+  // an owner who copied the built-in block into rules.md still gets it once
+  assert.equal(withBuiltInRules(withBuiltInRules("x")).split("Your own model").length - 1, 1);
+  const d = tmp();
+  fs.writeFileSync(path.join(d, "rules.md"), "Owner rule.");
+  assert.match(loadRules(d), RULE);
+  // a prompt built with the model line (as session_store withModelLine does) carries both the rule and the line
+  const prompt = `${withBuiltInRules("Own.")}\n\nYou are running on claude-test.`;
+  assert.match(prompt, RULE);
+  assert.match(prompt, /You are running on claude-test\.$/);
+});
