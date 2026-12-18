@@ -323,6 +323,8 @@ func DefaultPrivilegedKinds() map[string]bool {
 		"heartbeat.reply":    true,
 		"ledger.batch":       true,
 		"ledger.ack":         true,
+		"ledger.fetch":       true, // bk1d: a restored minion takes its own events back
+		"ledger.fetch.reply": true,
 		"approval.request":   true,
 		"approval.grant":     true,
 		"approval.denied":    true,

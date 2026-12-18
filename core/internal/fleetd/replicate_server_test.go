@@ -205,3 +205,33 @@ func TestReplServerStrippedPayloadRefused(t *testing.T) {
 	}
 	wantSeqs(t, rg.seqs(), 1)
 }
+
+// ledger.fetch is answered in pages (at most MaxBatchEvents events and MaxBatchBytes each); CatchUp asks
+// until the overlord has no more, so a minion restored 300 events back takes all of them.
+func TestReplicateCatchUpPages(t *testing.T) {
+	rg := newReplRig(t)
+	ctx := context.Background()
+	rg.append(t, 5, ledger.SensitivityInternal, jsonPayload)
+	if _, err := rg.rep.Push(ctx); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "ledger-backup.db")
+	rg.reopenMinion(t, func() { copyFile(t, rg.ledPath, backup) })
+	rg.append(t, 300, ledger.SensitivityInternal, jsonPayload)
+	if n, err := rg.rep.Push(ctx); err != nil || n != 300 {
+		t.Fatalf("Push = %d, %v", n, err)
+	}
+	rg.reopenMinion(t, func() { copyFile(t, backup, rg.ledPath) })
+	if n, err := rg.rep.CatchUp(ctx); err != nil || n != 300 {
+		t.Fatalf("CatchUp = %d, %v; want 300", n, err)
+	}
+	rg.mu.Lock()
+	asked, last := len(rg.fetchedBy), rg.delivered[304].Hash
+	rg.mu.Unlock()
+	if asked < 2 {
+		t.Fatalf("overlord asked %d times, want pages", asked)
+	}
+	if seq, hash := rg.led.Head(); seq != 305 || hash != last {
+		t.Fatalf("head %d %s, want 305 %s", seq, hash, last)
+	}
+}

@@ -6,6 +6,8 @@ package fleetd
 // failed push is retried after the outbox backoff; the acked seq is kept in repl_cursor of ledger.db.
 // A ledger.ack with reason "gap" carries the overlord's real head (it was restored from an older backup):
 // the minion rewinds its cursor to it and resends (bk1c, docs/v1.3.2/bk0-backup-all-machines.md Evidence 13).
+// A minion restored from an older backup takes its own events after its head back from the overlord
+// (ledger.fetch, CatchUp) when a link session opens, before it pushes (bk1d, restore order step 7).
 
 import (
 	"context"
@@ -22,10 +24,12 @@ import (
 
 // Fleet kinds and limits of ledger replication.
 const (
-	KindLedgerBatch = "ledger.batch"
-	KindLedgerAck   = "ledger.ack"
-	MaxBatchEvents  = 256
-	MaxBatchBytes   = 1 << 20
+	KindLedgerBatch      = "ledger.batch"
+	KindLedgerAck        = "ledger.ack"
+	KindLedgerFetch      = "ledger.fetch"
+	KindLedgerFetchReply = "ledger.fetch.reply"
+	MaxBatchEvents       = 256
+	MaxBatchBytes        = 1 << 20
 )
 
 // LedgerBatch is the ledger.batch payload.
@@ -41,12 +45,31 @@ type LedgerAck struct {
 	Reason   string `json:"reason,omitempty"`
 }
 
+// LedgerFetch is the ledger.fetch payload: a minion asks for its own events from FromSeq.
+type LedgerFetch struct {
+	FromSeq int64 `json:"from_seq"`
+}
+
+// LedgerFetchReply is the ledger.fetch.reply payload: the asker's events from from_seq as its ledger wrote
+// them (a secret event without payload); More: there are more, ask again after the last.
+type LedgerFetchReply struct {
+	Events []ledger.Event `json:"events"`
+	More   bool           `json:"more,omitempty"`
+}
+
 // AckReasonGap is the ledger.ack reason for a batch that starts after the overlord's head.
 const AckReasonGap = "gap"
 
 // LedgerReader reads ledger events from a seq (ledger.Writer).
 type LedgerReader interface {
 	Read(fromSeq int64, limit int) ([]ledger.Event, error)
+}
+
+// Reapplier is a ledger that can take its own events back as they were written (ledger.Writer).
+type Reapplier interface {
+	Head() (seq int64, hash string)
+	NodeID() string
+	Reapply(ctx context.Context, events []ledger.Event) error
 }
 
 // Replicator pushes one minion's ledger to the overlord.
@@ -105,19 +128,91 @@ func Withhold(e ledger.Event) ledger.Event {
 	return e
 }
 
+// fitBatch withholds secret payloads and keeps the leading events that fit one message: MaxBatchBytes of
+// JSON (always one). cut: some were left out.
+func fitBatch(evs []ledger.Event) (fit []ledger.Event, cut bool) {
+	size := 0
+	for i := range evs {
+		evs[i] = Withhold(evs[i])
+		raw, _ := json.Marshal(evs[i])
+		if size += len(raw); i > 0 && size > MaxBatchBytes {
+			return evs[:i], true
+		}
+	}
+	return evs, false
+}
+
 // nextBatch builds the batch after acked: at most MaxBatchEvents events and MaxBatchBytes of JSON (always one).
 func (p *Replicator) nextBatch(acked int64) (LedgerBatch, error) {
 	evs, err := p.Ledger.Read(acked+1, MaxBatchEvents)
-	b, size := LedgerBatch{FromSeq: acked + 1}, 0
-	for _, e := range evs {
-		e = Withhold(e)
-		raw, _ := json.Marshal(e)
-		if size += len(raw); len(b.Events) > 0 && size > MaxBatchBytes {
+	fit, _ := fitBatch(evs)
+	return LedgerBatch{FromSeq: acked + 1, Events: fit}, err
+}
+
+// CatchUp asks the overlord for this ledger's own events after its head and re-applies them as they were
+// written (ledger.Writer.Reapply), so a minion restored from an older backup continues its chain where the
+// overlord has it. It runs when a link session opens, before the Replicator pushes, and returns how many
+// events it took back (0: the overlord has none past this head). It refuses, writing nothing, when this
+// machine already wrote past its backup (its chain and the overlord's copy differ) or a fetched event does
+// not check; it never rewrites an event. The cursor moves to the new head: the overlord holds those events.
+func (p *Replicator) CatchUp(ctx context.Context) (int, error) {
+	ra, ok := p.Ledger.(Reapplier)
+	if !ok {
+		return 0, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	timeout, n := p.Timeout, 0
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
+		head, hash := ra.Head()
+		l := p.Link()
+		if l == nil {
+			return n, errors.New("fleetd: ledger catch-up: link down")
+		}
+		rep, err := l.Request(KindLedgerFetch, p.NodeID, LedgerFetch{FromSeq: head + 1}, timeout)
+		if err != nil {
+			return n, fmt.Errorf("fleetd: ledger catch-up: ask the overlord for this machine's events from seq %d: %w",
+				head+1, err)
+		}
+		var r LedgerFetchReply
+		if rep.Kind != KindLedgerFetchReply || json.Unmarshal(rep.Payload, &r) != nil {
+			return n, fmt.Errorf("fleetd: ledger catch-up: bad %s reply", rep.Kind)
+		}
+		if len(r.Events) == 0 {
 			break
 		}
-		b.Events = append(b.Events, e)
+		first, last := r.Events[0], r.Events[len(r.Events)-1].Seq
+		if first.NodeID != ra.NodeID() {
+			return n, fmt.Errorf("fleetd: ledger catch-up: the overlord's copy is of ledger %q, this machine's ledger is %q; "+
+				"nothing was written", first.NodeID, ra.NodeID())
+		}
+		if first.Seq == head+1 && first.PrevHash != hash {
+			return n, fmt.Errorf("fleetd: ledger catch-up: this machine already wrote seq %d after it was restored, and it is "+
+				"not the overlord's seq %d, so the overlord's seq %d to %d cannot follow it. Nothing was rewritten; "+
+				"those events stay only on the overlord", head, head, head+1, last)
+		}
+		if err := ra.Reapply(ctx, r.Events); err != nil {
+			return n, fmt.Errorf("fleetd: ledger catch-up: the overlord's copy of seq %d to %d: %w", first.Seq, last, err)
+		}
+		n += len(r.Events)
+		if !r.More {
+			break
+		}
 	}
-	return b, err
+	if n > 0 {
+		head, _ := ra.Head()
+		if acked, err := p.Acked(); err != nil || acked >= head {
+			return n, err
+		}
+		return n, p.setAcked(head)
+	}
+	return n, nil
 }
 
 // Push sends every event after the acked seq and returns how many the overlord acked. It stops at the
@@ -161,9 +256,9 @@ func (p *Replicator) Push(ctx context.Context) (int, error) {
 			continue
 		}
 		if last := b.Events[len(b.Events)-1].Seq; ack.AckedSeq > last {
-			// Not re-applied yet (bk1c handoff): the overlord's events after our head are not fetched back.
+			// CatchUp takes these back when the session opens; it could not (it says why in the log).
 			return sent, fmt.Errorf("fleetd: ledger push: overlord already holds seq %d, past this ledger's seq %d "+
-				"(was this machine restored from an older backup?)", ack.AckedSeq, last)
+				"(was this machine restored from an older backup? see the ledger catch-up message)", ack.AckedSeq, last)
 		}
 		if ack.AckedSeq <= acked {
 			return sent, fmt.Errorf("fleetd: ledger push: overlord refused seq %d", acked+1)

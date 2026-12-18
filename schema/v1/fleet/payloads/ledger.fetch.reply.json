@@ -1,0 +1,94 @@
+{
+  "title": "ledger.fetch.reply",
+  "description": "Overlord answers ledger.fetch on the requester's inbox with the requester's own events from from_seq as its ledger wrote them (node_id its ledger node id, imported 0); a secret event comes without payload_ct. more: there are more, ask again after the last.",
+  "type": "object",
+  "required": [
+    "events"
+  ],
+  "properties": {
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "Ledger event header (design 3.1) plus payload_hash; payload_ct is absent for a withheld (secret) event.",
+        "required": [
+          "seq",
+          "event_id",
+          "node_id",
+          "ts",
+          "kind",
+          "principal",
+          "sensitivity",
+          "payload_hash",
+          "prev_hash",
+          "hash"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "string"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "principal": {
+            "type": "string"
+          },
+          "sensitivity": {
+            "type": "string",
+            "enum": [
+              "public",
+              "internal",
+              "secret"
+            ]
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "payload_ct": {
+            "type": "string",
+            "description": "base64 payload bytes; absent when withheld."
+          },
+          "blob_ref": {
+            "type": "string"
+          },
+          "payload_hash": {
+            "type": "string"
+          },
+          "prev_hash": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "imported": {
+            "type": "integer"
+          },
+          "withheld": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "more": {
+      "type": "boolean"
+    }
+  }
+}

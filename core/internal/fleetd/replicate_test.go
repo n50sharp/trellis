@@ -23,7 +23,7 @@ import (
 // TestReplKindsRegistered pins the wave-0 contract: Link.Request/Seal refuse a kind that is not in the shipped
 // table, so the rig below uses fleet.DefaultKinds() and these rows must stay in schema/v1/fleet/kinds.json.
 func TestReplKindsRegistered(t *testing.T) {
-	for _, k := range []string{KindLedgerBatch, KindLedgerAck} {
+	for _, k := range []string{KindLedgerBatch, KindLedgerAck, KindLedgerFetch, KindLedgerFetchReply} {
 		if _, ok := fleet.DefaultKinds().Lookup(k); !ok {
 			t.Errorf("fleet kind %s is not in the shipped kind table", k)
 		}
@@ -38,10 +38,12 @@ type replRig struct {
 	srv     *ReplServer
 	rep     *Replicator
 	sub     fleet.Subscription
+	fsub    fleet.Subscription
 	epoch   int64
 
 	mu        sync.Mutex
-	delivered []ledger.Event
+	delivered []ledger.Event // what the overlord stores of m1 (it answers ledger.fetch from it)
+	fetchedBy []string       // the node each ledger.fetch was answered for
 }
 
 func newReplRig(t *testing.T) *replRig {
@@ -80,8 +82,22 @@ func newReplRig(t *testing.T) *replRig {
 		rg.delivered = append(rg.delivered, evs...)
 		rg.mu.Unlock()
 		return nil
+	}, Fetch: func(node string, fromSeq int64, limit int) ([]ledger.Event, error) {
+		rg.mu.Lock()
+		defer rg.mu.Unlock()
+		rg.fetchedBy = append(rg.fetchedBy, node)
+		var out []ledger.Event
+		for _, e := range rg.delivered {
+			if node == "m1" && e.Seq >= fromSeq && len(out) < limit {
+				out = append(out, e)
+			}
+		}
+		return out, nil
 	}}
 	if err := rg.ov.OnKind(KindLedgerBatch, rg.srv.Handler(func() *fleet.Link { return rg.ov })); err != nil {
+		t.Fatal(err)
+	}
+	if err := rg.ov.OnKind(KindLedgerFetch, rg.srv.FetchHandler(func() *fleet.Link { return rg.ov })); err != nil {
 		t.Fatal(err)
 	}
 	rg.connect(t)
@@ -102,9 +118,12 @@ func (rg *replRig) connect(t *testing.T) {
 		t.Fatal(err)
 	}
 	rg.sub = sub
+	if rg.fsub, err = rg.ov.Listen("trellis.v1.m.*.req.ledger.fetch"); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func (rg *replRig) cut() { _ = rg.sub.Unsubscribe() }
+func (rg *replRig) cut() { _ = rg.sub.Unsubscribe(); _ = rg.fsub.Unsubscribe() }
 
 func (rg *replRig) append(t *testing.T, n int, sensitivity string, payload func(i int) []byte) {
 	t.Helper()
@@ -323,12 +342,52 @@ func TestReplicateResumesAfterOverlordRestoredOlder(t *testing.T) {
 }
 
 // T2b (same evidence, restore step 7, minion half): the minion is restored from a backup taken at seq 5 while
-// the overlord already holds 1..8. Its next event must reach the overlord with an unbroken chain (seq 9 after
-// the overlord's 8), which needs the minion to fetch its own events 6..8 back and re-apply them before writing.
+// the overlord already holds 1..8. At session start (CatchUp, before the Replicator pushes and before anything
+// new is written) it fetches its own events 6..8 back and re-applies them, so its next event is seq 9 after the
+// overlord's hash of 8 and reaches the overlord with an unbroken chain.
 func TestReplicateMinionRestoredOlderContinuesChain(t *testing.T) {
-	t.Skip("BLOCKED (bk1c handoff): re-applying the overlord's copy of seq 6..8 with their original hashes needs a " +
-		"ledger.Writer method and a fetch kind in schema/v1/fleet/kinds.json, both outside bk1c's owns. Red on main " +
-		"(3cf01fc5 on Ryzen: \"bad ledger.ack reply\"); bk1c only names the cause (TestReplicateOverlordAheadSaysSo)")
+	rg := restoredMinion(t, ledger.SensitivityInternal)
+	ctx := context.Background()
+	if n, err := rg.rep.CatchUp(ctx); err != nil || n != 3 {
+		t.Fatalf("CatchUp after minion restore = %d, %v; want 3 (seq 6..8 taken back)", n, err)
+	}
+	rg.mu.Lock()
+	ovHash8 := rg.delivered[7].Hash
+	rg.mu.Unlock()
+	if seq, hash := rg.led.Head(); seq != 8 || hash != ovHash8 {
+		t.Fatalf("minion head after catch-up = %d %s, want 8 %s (the overlord's)", seq, hash, ovHash8)
+	}
+	if err := rg.led.Verify(1); err != nil {
+		t.Fatalf("minion ledger after catch-up: %v", err)
+	}
+	if _, err := rg.rep.Push(ctx); err != nil { // nothing to resend: the cursor moved with the head
+		t.Fatalf("Push after catch-up: %v", err)
+	}
+	rg.append(t, 1, ledger.SensitivityInternal, jsonPayload)
+	if evs := readAll(t, rg); evs[8].Seq != 9 || evs[8].PrevHash != ovHash8 {
+		t.Fatalf("first new event = seq %d prev %s, want seq 9 after %s", evs[8].Seq, evs[8].PrevHash, ovHash8)
+	}
+	if n, err := rg.rep.Push(ctx); err != nil || n != 1 {
+		t.Fatalf("Push of the first new event after restore = %d, %v; want 1", n, err)
+	}
+	wantSeqs(t, rg.seqs(), 9)
+	rg.mu.Lock()
+	wantUnbrokenChain(t, rg.delivered)
+	fetchedBy := rg.fetchedBy
+	rg.mu.Unlock()
+	if len(fetchedBy) == 0 || fetchedBy[0] != "m1" {
+		t.Fatalf("overlord answered ledger.fetch for %v, want the asking minion m1", fetchedBy)
+	}
+	// A second session start finds nothing more to take back.
+	if n, err := rg.rep.CatchUp(ctx); err != nil || n != 0 {
+		t.Fatalf("second CatchUp = %d, %v; want 0", n, err)
+	}
+}
+
+// restoredMinion: m1 pushes 1..5, is backed up, pushes 6..8 (seq 7 has sensitivity sens7), then is restored
+// from the backup (ledger and cursor back at 5). The overlord holds 1..8.
+func restoredMinion(t *testing.T, sens7 string) *replRig {
+	t.Helper()
 	rg := newReplRig(t)
 	ctx := context.Background()
 	rg.append(t, 5, ledger.SensitivityInternal, jsonPayload)
@@ -337,22 +396,68 @@ func TestReplicateMinionRestoredOlderContinuesChain(t *testing.T) {
 	}
 	backup := filepath.Join(t.TempDir(), "ledger-backup.db")
 	rg.reopenMinion(t, func() { copyFile(t, rg.ledPath, backup) }) // backup of ledger.db (cursor 5 inside)
-	rg.append(t, 3, ledger.SensitivityInternal, jsonPayload)
+	rg.append(t, 1, ledger.SensitivityInternal, jsonPayload)
+	rg.append(t, 1, sens7, jsonPayload)
+	rg.append(t, 1, ledger.SensitivityInternal, jsonPayload)
 	if n, err := rg.rep.Push(ctx); err != nil || n != 3 {
 		t.Fatalf("Push = %d, %v; want 3", n, err)
 	}
 	rg.reopenMinion(t, func() { copyFile(t, backup, rg.ledPath) }) // restore: ledger and cursor back at 5
-	if _, err := rg.rep.Push(ctx); err != nil {                    // session start, before anything new is written
-		t.Fatalf("Push after minion restore: %v", err)
+	return rg
+}
+
+// wantCatchUpRefused checks CatchUp fails with words containing say and leaves the minion's ledger as it was.
+func wantCatchUpRefused(t *testing.T, rg *replRig, say string) {
+	t.Helper()
+	seq, hash := rg.led.Head()
+	n, err := rg.rep.CatchUp(context.Background())
+	if err == nil || n != 0 || !strings.Contains(err.Error(), say) {
+		t.Fatalf("CatchUp = %d, %v; want a refusal saying %q", n, err, say)
 	}
+	if s, h := rg.led.Head(); s != seq || h != hash {
+		t.Fatalf("minion head moved to %d after a refused catch-up (was %d)", s, seq)
+	}
+	if err := rg.led.Verify(1); err != nil {
+		t.Fatalf("minion ledger after a refused catch-up: %v", err)
+	}
+}
+
+// OPEN 2 (card default): the restored minion wrote its own seq 6 before the link opened. Its chain and the
+// overlord's copy differ from seq 6: refused in plain words, nothing rewritten.
+func TestReplicateCatchUpRefusesAfterOwnWrite(t *testing.T) {
+	rg := restoredMinion(t, ledger.SensitivityInternal)
 	rg.append(t, 1, ledger.SensitivityInternal, jsonPayload)
-	if _, err := rg.rep.Push(ctx); err != nil {
-		t.Fatalf("Push of the first new event after restore: %v", err)
+	wantCatchUpRefused(t, rg, "already wrote")
+}
+
+// The overlord's copy of seq 7 was changed (payload, ts or hash): refused, nothing of 6..8 written.
+func TestReplicateCatchUpRefusesTamperedCopy(t *testing.T) {
+	for name, tamper := range map[string]func(e *ledger.Event){
+		"payload": func(e *ledger.Event) { e.Payload = []byte(`{"n":99}`) },
+		"ts":      func(e *ledger.Event) { e.TS = "2020-01-01T00:00:00Z" },
+		"hash":    func(e *ledger.Event) { e.Hash = e.PrevHash },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rg := restoredMinion(t, ledger.SensitivityInternal)
+			rg.mu.Lock()
+			tamper(&rg.delivered[6])
+			rg.mu.Unlock()
+			wantCatchUpRefused(t, rg, "seq 7")
+		})
 	}
-	wantSeqs(t, rg.seqs(), 9)
+}
+
+// OPEN 1 (card default): seq 7 is secret, so the overlord holds it without payload. Its hash still checks
+// (the overlord accepted it), but this ledger's own check would fail on a row with no payload: refused in
+// plain words, nothing written.
+func TestReplicateCatchUpSecretWithoutPayloadRefused(t *testing.T) {
+	rg := restoredMinion(t, ledger.SensitivitySecret)
 	rg.mu.Lock()
-	wantUnbrokenChain(t, rg.delivered)
+	if e := rg.delivered[6]; e.Sensitivity != ledger.SensitivitySecret || e.Payload != nil {
+		t.Fatalf("overlord copy of seq 7 = %+v, want secret without payload", e)
+	}
 	rg.mu.Unlock()
+	wantCatchUpRefused(t, rg, "secret")
 }
 
 // reopenMinion closes the minion's ledger and cursor, runs between (a file copy) and opens both again.

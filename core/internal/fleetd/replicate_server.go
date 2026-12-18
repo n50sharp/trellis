@@ -6,6 +6,7 @@ package fleetd
 // contiguous seq, ignores duplicates, answers a gap with its real head (reason "gap", so a minion whose cursor
 // is ahead after an overlord restore rewinds: bk1c, docs/v1.3.2/bk0-backup-all-machines.md Evidence 13 and
 // restore order step 7), hands verified events to aux and reports per-node acked_seq and sync lag for fleet.status.
+// It answers ledger.fetch with the asking minion's own stored events, as it wrote them (bk1d).
 
 import (
 	"crypto/sha256"
@@ -42,10 +43,11 @@ type replHead struct {
 
 // ReplServer is the overlord side of ledger replication.
 type ReplServer struct {
-	Epoch   func() int64                                               // realm epoch; a batch from another epoch is refused
-	Deliver func(node string, evs []ledger.Event) error                // verified events of sender node, stored under it; nil: dropped
-	Now     func() time.Time                                           // nil: time.Now
-	Head    func(node string) (seq int64, hash, ts, ledgerNode string) // stored head of a sender's imported events (restart); nil: none
+	Epoch   func() int64                                                        // realm epoch; a batch from another epoch is refused
+	Deliver func(node string, evs []ledger.Event) error                         // verified events of sender node, stored under it; nil: dropped
+	Now     func() time.Time                                                    // nil: time.Now
+	Head    func(node string) (seq int64, hash, ts, ledgerNode string)          // stored head of a sender's imported events (restart); nil: none
+	Fetch   func(node string, fromSeq int64, limit int) ([]ledger.Event, error) // node's stored events from fromSeq as it wrote them; nil: no ledger.fetch answer
 
 	mu    sync.Mutex
 	heads map[string]*replHead
@@ -163,6 +165,27 @@ func (s *ReplServer) Handler(link func() *fleet.Link) fleet.KindHandler {
 			return nil // stale epoch or aux down: no ack, the minion retries
 		}
 		return link().Reply(env, m, KindLedgerAck, LedgerAck{AckedSeq: acked})
+	}
+}
+
+// FetchHandler is the ledger.fetch handler: it answers the asking minion (env.Sender, never another node)
+// with its own stored events from from_seq, as its ledger wrote them, one page at a time (more: ask again).
+// No answer when it cannot read them: the minion's request times out and it asks again next session.
+func (s *ReplServer) FetchHandler(link func() *fleet.Link) fleet.KindHandler {
+	return func(env envelope.Envelope, m fleet.Msg) error {
+		var f LedgerFetch
+		if s.Fetch == nil || json.Unmarshal(env.Payload, &f) != nil || f.FromSeq < 1 {
+			return nil
+		}
+		evs, err := s.Fetch(env.Sender, f.FromSeq, MaxBatchEvents)
+		if err != nil {
+			return nil
+		}
+		fit, cut := fitBatch(evs)
+		if fit == nil {
+			fit = []ledger.Event{}
+		}
+		return link().Reply(env, m, KindLedgerFetchReply, LedgerFetchReply{Events: fit, More: cut || len(evs) == MaxBatchEvents})
 	}
 }
 

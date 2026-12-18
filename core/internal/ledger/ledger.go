@@ -580,65 +580,8 @@ func (w *Writer) Verify(fromSeq int64) error {
 			}
 		}
 
-		if ev.BlobRef != "" {
-			if ev.Payload != nil {
-				return &VerifyError{
-					Seq:    ev.Seq,
-					Reason: "both blob_ref and payload_ct are non-null",
-				}
-			}
-			if !validHashFormat(ev.BlobRef) || !validHashFormat(ev.PayloadHash) {
-				return &VerifyError{
-					Seq:    ev.Seq,
-					Reason: "invalid blob_ref or payload_hash format",
-				}
-			}
-		} else {
-			if ev.Payload == nil {
-				return &VerifyError{
-					Seq:    ev.Seq,
-					Reason: "both payload_ct and blob_ref are null",
-				}
-			}
-			actualPayloadHash := sha256Prefixed(ev.Payload)
-			if actualPayloadHash != ev.PayloadHash {
-				return &VerifyError{
-					Seq:    ev.Seq,
-					Reason: fmt.Sprintf("payload_hash mismatch for payload_ct: expected %s, got %s", ev.PayloadHash, actualPayloadHash),
-				}
-			}
-		}
-
-		hdr := headerJSON{
-			Seq:         ev.Seq,
-			EventID:     ev.EventID,
-			NodeID:      ev.NodeID,
-			TS:          ev.TS,
-			AgentID:     nullStringPtr(toNullString(ev.AgentID)),
-			SessionID:   nullStringPtr(toNullString(ev.SessionID)),
-			TurnID:      nullStringPtr(toNullString(ev.TurnID)),
-			Kind:        ev.Kind,
-			Principal:   ev.Principal,
-			Sensitivity: ev.Sensitivity,
-			KeyID:       nullStringPtr(toNullString(ev.KeyID)),
-			BlobRef:     nullStringPtr(toNullString(ev.BlobRef)),
-			PayloadHash: ev.PayloadHash,
-			PrevHash:    ev.PrevHash,
-			Imported:    ev.Imported,
-		}
-
-		computedHash, err := computeEventHash(ev.PrevHash, hdr, ev.PayloadHash)
-		if err != nil {
-			return &VerifyError{
-				Seq:    ev.Seq,
-				Reason: fmt.Sprintf("canonicalize header: %v", err),
-			}
-		}
-		if ev.Hash != computedHash {
-			return &VerifyError{
-				Seq:    ev.Seq,
-				Reason: fmt.Sprintf("hash mismatch: stored %s, computed %s", ev.Hash, computedHash),
-			}
+		if reason := rowProblem(ev); reason != "" {
+			return &VerifyError{Seq: ev.Seq, Reason: reason}
 		}
 
 		expectedPrevHash = ev.Hash
@@ -671,6 +614,56 @@ func (w *Writer) Verify(fromSeq int64) error {
 	}
 
 	return nil
+}
+
+// rowProblem says what is wrong with one stored event on its own: payload_ct or blob_ref against payload_hash,
+// and the design 3.1 hash rule; "" when it holds. Verify and Reapply share it, so a re-applied event verifies.
+func rowProblem(ev Event) string {
+	if ev.BlobRef != "" {
+		if ev.Payload != nil {
+			return "both blob_ref and payload_ct are non-null"
+		}
+		if !validHashFormat(ev.BlobRef) || !validHashFormat(ev.PayloadHash) {
+			return "invalid blob_ref or payload_hash format"
+		}
+	} else {
+		if ev.Payload == nil {
+			return "both payload_ct and blob_ref are null"
+		}
+		if actual := sha256Prefixed(ev.Payload); actual != ev.PayloadHash {
+			return fmt.Sprintf("payload_hash mismatch for payload_ct: expected %s, got %s", ev.PayloadHash, actual)
+		}
+	}
+	return hashProblem(ev)
+}
+
+// hashProblem recomputes ev's hash from its header and payload_hash; "" when it matches.
+func hashProblem(ev Event) string {
+	hdr := headerJSON{
+		Seq:         ev.Seq,
+		EventID:     ev.EventID,
+		NodeID:      ev.NodeID,
+		TS:          ev.TS,
+		AgentID:     nullStringPtr(toNullString(ev.AgentID)),
+		SessionID:   nullStringPtr(toNullString(ev.SessionID)),
+		TurnID:      nullStringPtr(toNullString(ev.TurnID)),
+		Kind:        ev.Kind,
+		Principal:   ev.Principal,
+		Sensitivity: ev.Sensitivity,
+		KeyID:       nullStringPtr(toNullString(ev.KeyID)),
+		BlobRef:     nullStringPtr(toNullString(ev.BlobRef)),
+		PayloadHash: ev.PayloadHash,
+		PrevHash:    ev.PrevHash,
+		Imported:    ev.Imported,
+	}
+	computedHash, err := computeEventHash(ev.PrevHash, hdr, ev.PayloadHash)
+	if err != nil {
+		return fmt.Sprintf("canonicalize header: %v", err)
+	}
+	if ev.Hash != computedHash {
+		return fmt.Sprintf("hash mismatch: stored %s, computed %s", ev.Hash, computedHash)
+	}
+	return ""
 }
 
 func computeEventHash(prevHash string, hdr headerJSON, payloadHash string) (string, error) {

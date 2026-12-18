@@ -227,6 +227,22 @@
       "payload": "payloads/ledger.ack.json"
     },
     {
+      "kind": "ledger.fetch",
+      "subject": "trellis.v1.m.<id>.req.ledger.fetch",
+      "direction": "M2O",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/ledger.fetch.json"
+    },
+    {
+      "kind": "ledger.fetch.reply",
+      "subject": "_INBOX.<id>",
+      "direction": "O2M",
+      "origin": "C",
+      "scope": "none",
+      "payload": "payloads/ledger.fetch.reply.json"
+    },
+    {
       "kind": "task.assign",
       "subject": "trellis.v1.m.<id>.cmd.task.assign",
       "direction": "O2M",

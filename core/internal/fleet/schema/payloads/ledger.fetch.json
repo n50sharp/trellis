@@ -1,0 +1,14 @@
+{
+  "title": "ledger.fetch",
+  "description": "A minion restored from an older backup asks the overlord for its own ledger events from from_seq, before it writes new ones (bk1d; docs/v1.3.2/bk0-backup-all-machines.md restore order step 7). The overlord answers only the asking minion's events.",
+  "type": "object",
+  "required": [
+    "from_seq"
+  ],
+  "properties": {
+    "from_seq": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

@@ -84,16 +84,19 @@ func TestKindTable(t *testing.T) {
 		"live.lease":    {DirO2M, OriginC, "trellis.v1.m.<id>.live.lease", "work", "payloads/live.lease.json"},
 		"live.input":    {DirO2M, OriginC, "trellis.v1.m.<id>.live.input", "work", "payloads/live.input.json"},
 		// mission kinds (design 4): ledger push (C), E31 task run (X, work scope), log.tail (X, view)
-		"ledger.batch":   {DirM2O, OriginC, "trellis.v1.m.<id>.mem.ledger", "none", "payloads/ledger.batch.json"},
-		"ledger.ack":     {DirO2M, OriginC, "_INBOX.<id>", "none", "payloads/ledger.ack.json"},
-		"task.assign":    {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.task.assign", "work", "payloads/task.assign.json"},
-		"task.cancel":    {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.task.cancel", "work", "payloads/task.cancel.json"},
-		"task.claim":     {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.claim", "work", "payloads/task.claim.json"},
-		"task.progress":  {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.progress", "work", "payloads/task.progress.json"},
-		"task.result":    {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.result", "work", "payloads/task.result.json"},
-		"task.blocked":   {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.blocked", "work", "payloads/task.blocked.json"},
-		"log.tail":       {DirO2M, OriginX, "trellis.v1.m.<id>.req.log.tail", "view", "payloads/log.tail.json"},
-		"log.tail.reply": {DirM2O, OriginX, "_INBOX.<id>", "view", "payloads/log.tail.reply.json"},
+		"ledger.batch": {DirM2O, OriginC, "trellis.v1.m.<id>.mem.ledger", "none", "payloads/ledger.batch.json"},
+		"ledger.ack":   {DirO2M, OriginC, "_INBOX.<id>", "none", "payloads/ledger.ack.json"},
+		// bk1d: a minion restored from an older backup takes its own events back (req.> is in its publish permissions)
+		"ledger.fetch":       {DirM2O, OriginC, "trellis.v1.m.<id>.req.ledger.fetch", "none", "payloads/ledger.fetch.json"},
+		"ledger.fetch.reply": {DirO2M, OriginC, "_INBOX.<id>", "none", "payloads/ledger.fetch.reply.json"},
+		"task.assign":        {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.task.assign", "work", "payloads/task.assign.json"},
+		"task.cancel":        {DirO2M, OriginX, "trellis.v1.m.<id>.cmd.task.cancel", "work", "payloads/task.cancel.json"},
+		"task.claim":         {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.claim", "work", "payloads/task.claim.json"},
+		"task.progress":      {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.progress", "work", "payloads/task.progress.json"},
+		"task.result":        {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.result", "work", "payloads/task.result.json"},
+		"task.blocked":       {DirM2O, OriginX, "trellis.v1.m.<id>.evt.task.blocked", "work", "payloads/task.blocked.json"},
+		"log.tail":           {DirO2M, OriginX, "trellis.v1.m.<id>.req.log.tail", "view", "payloads/log.tail.json"},
+		"log.tail.reply":     {DirM2O, OriginX, "_INBOX.<id>", "view", "payloads/log.tail.reply.json"},
 		// fleet memory and T1 change proposals (X, work scope)
 		"memory.propose": {DirM2O, OriginX, "trellis.v1.m.<id>.req.memory.propose", "work", "payloads/memory.propose.json"},
 		"memory.pull":    {DirM2O, OriginX, "trellis.v1.m.<id>.req.memory.pull", "work", "payloads/memory.pull.json"},
@@ -202,17 +205,19 @@ func TestSprint9PayloadSchemas(t *testing.T) {
 	ev := `{"seq":3,"event_id":"e3","node_id":"m1","ts":"2026-11-23T10:00:00Z","kind":"user_msg","principal":"agent:a",` +
 		`"sensitivity":"secret","payload_hash":"sha256:aa","prev_hash":"sha256:bb","hash":"sha256:cc","withheld":true}`
 	good := map[string]string{
-		"ledger.batch":   `{"from_seq":3,"events":[` + ev + `]}`,
-		"ledger.ack":     `{"acked_seq":3}`,
-		"task.assign":    `{"task_id":"t1","run_id":"r1","body":{"instruction":"watch"},"skills":[],"caps":{},"request_id":"q1","mission_id":"m-1"}`,
-		"mission.mode":   `{"mission_id":"m-1","minion":"n1","mode":"advisor","sop_names":[],"sop_allow":[],"set_by":"human:o","at":"2026-11-25T10:00:00Z","seq":4}`,
-		"task.cancel":    `{"task_id":"t1","reason":"owner"}`,
-		"task.claim":     `{"task_id":"t1","run_id":"r1","lease_expires":"2026-11-23T10:05:00Z"}`,
-		"task.progress":  `{"task_id":"t1","run_id":"r1","text":"step 2"}`,
-		"task.result":    `{"task_id":"t1","run_id":"r1","result_ref":"sha256:aa"}`,
-		"task.blocked":   `{"task_id":"t1","run_id":"r1","block_reason":"cancelled"}`,
-		"log.tail":       `{"since":"10m","level":"info"}`,
-		"log.tail.reply": `{"lines":[{"level":"info","msg":"x"}]}`,
+		"ledger.batch":       `{"from_seq":3,"events":[` + ev + `]}`,
+		"ledger.ack":         `{"acked_seq":3}`,
+		"ledger.fetch":       `{"from_seq":6}`,
+		"ledger.fetch.reply": `{"events":[` + ev + `],"more":true}`,
+		"task.assign":        `{"task_id":"t1","run_id":"r1","body":{"instruction":"watch"},"skills":[],"caps":{},"request_id":"q1","mission_id":"m-1"}`,
+		"mission.mode":       `{"mission_id":"m-1","minion":"n1","mode":"advisor","sop_names":[],"sop_allow":[],"set_by":"human:o","at":"2026-11-25T10:00:00Z","seq":4}`,
+		"task.cancel":        `{"task_id":"t1","reason":"owner"}`,
+		"task.claim":         `{"task_id":"t1","run_id":"r1","lease_expires":"2026-11-23T10:05:00Z"}`,
+		"task.progress":      `{"task_id":"t1","run_id":"r1","text":"step 2"}`,
+		"task.result":        `{"task_id":"t1","run_id":"r1","result_ref":"sha256:aa"}`,
+		"task.blocked":       `{"task_id":"t1","run_id":"r1","block_reason":"cancelled"}`,
+		"log.tail":           `{"since":"10m","level":"info"}`,
+		"log.tail.reply":     `{"lines":[{"level":"info","msg":"x"}]}`,
 	}
 	for kind, body := range good {
 		if err := k.ValidatePayload(kind, []byte(body)); err != nil {
@@ -220,16 +225,18 @@ func TestSprint9PayloadSchemas(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		"ledger.batch":   `{"from_seq":3,"events":[{"seq":3}]}`,
-		"ledger.ack":     `{}`,
-		"task.assign":    `{"task_id":"t1","body":"x"}`,
-		"task.cancel":    `{"task_id":"t1"}`,
-		"task.claim":     `{"task_id":"t1","run_id":"r1"}`,
-		"task.progress":  `{"task_id":"t1"}`,
-		"task.result":    `{"task_id":"t1","run_id":"r1"}`,
-		"task.blocked":   `{"task_id":"t1","run_id":"r1"}`,
-		"log.tail":       `{"level":"loud"}`,
-		"log.tail.reply": `{"lines":"x"}`,
+		"ledger.batch":       `{"from_seq":3,"events":[{"seq":3}]}`,
+		"ledger.ack":         `{}`,
+		"ledger.fetch":       `{"from_seq":"6"}`,
+		"ledger.fetch.reply": `{"events":[{"seq":3}]}`,
+		"task.assign":        `{"task_id":"t1","body":"x"}`,
+		"task.cancel":        `{"task_id":"t1"}`,
+		"task.claim":         `{"task_id":"t1","run_id":"r1"}`,
+		"task.progress":      `{"task_id":"t1"}`,
+		"task.result":        `{"task_id":"t1","run_id":"r1"}`,
+		"task.blocked":       `{"task_id":"t1","run_id":"r1"}`,
+		"log.tail":           `{"level":"loud"}`,
+		"log.tail.reply":     `{"lines":"x"}`,
 	}
 	for kind, body := range bad {
 		if err := k.ValidatePayload(kind, []byte(body)); err == nil {
