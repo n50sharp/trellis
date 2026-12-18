@@ -725,9 +725,29 @@ CARDS = [
 
 
 def tier(c):
-    # Cheng 18 Dec: a task that is complex gets the 60-minute cap (45 hit it five times). Live, diagnosis, removal and fix cards
-    # that run the Ryzen suite are complex whatever their points.
-    return c.get("tier") or ("complex" if c["pts"] >= 5 or c.get("live") or c.get("kind") in ("diagnosis", "removal", "fix") else "normal" if c["pts"] >= 3 else "simple")
+    # OWNER-LOCKED (Cheng 10, 13 and 18 Dec 2026; do not change without his permission): tier decides the lane and the model.
+    # complex (>=5 pts or tier= set) -> t3-claude Opus 5.5, 60-minute cap; normal (3-4 pts) -> 70% t3-claude Sonnet 5.5,
+    # 30% t3-agy Gemini 4 Hydrogen; simple (<=2 pts) -> t3-agy Gemini 4 Hydrogen. A card may set tier= explicitly.
+    return c.get("tier") or ("complex" if c["pts"] >= 5 else "normal" if c["pts"] >= 3 else "simple")
+
+
+# Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
+PENDING = {"bk1b", "bk1c"}
+
+
+def lanes():
+    i = 0
+    for c in sorted(CARDS, key=lambda c: (c["wave"], c["key"])):
+        if c["key"] not in PENDING or c["who"] not in FACTORY:
+            continue
+        t = tier(c)
+        if t == "simple":
+            c["who"] = "t3-agy"
+        elif t == "complex":
+            c["who"] = "t3-claude"
+        else:
+            c["who"] = "t3-agy" if i % 10 in (2, 5, 8) else "t3-claude"
+            i += 1
 
 
 def body_of(c):
@@ -771,6 +791,7 @@ def run_card_mod():
 
 
 def check():
+    lanes()
     by = {c["key"]: c for c in CARDS}
     assert len(by) == len(CARDS), "duplicate key"
     rc = run_card_mod()
@@ -778,7 +799,9 @@ def check():
     for c in CARDS:
         k = c["key"]
         assert c["kind"] in ("fix", "removal", "diagnosis", "design", "build"), k
-        assert c["who"] in FACTORY + ("chiefengineer", "dev2"), k
+        # OWNER-LOCKED (Cheng 18 Dec 2026): all work goes to the Software Factory (t3-claude / t3-agy). Only design docs may go to
+        # chiefengineer; ui16 is the one historical dev2 card (built outside the factory by mistake, now under independent review).
+        assert c["who"] in FACTORY or (c["who"] == "chiefengineer" and c["kind"] == "design") or k == "ui16", (k, "all work goes to the factory")
         assert c["kind"] != "design" or c["who"] == "chiefengineer", (k, "designs are chiefengineer's")
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
