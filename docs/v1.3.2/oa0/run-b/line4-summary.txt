@@ -1,0 +1,5 @@
+2026-12-18T02:34:26.381+00:00 before None  {'btn_display': 'none', 'btn_expanded': 'false', 'form_hidden': True, 'form_display': 'none'} 
+2026-12-18T02:34:27.221+00:00 send 1 open osiris {'btn_display': 'none', 'btn_expanded': 'false', 'form_hidden': True, 'form_display': 'none'} 
+2026-12-18T02:34:55.657+00:00 assist_request {"screen":"operate","text":"open osiris","mission_id":"m-01M9VTYY6WREXCVKJ933DCPKPH","canvas":[{"node":"n-local","pane_id":"x-225255442-cc5072","app":"127.0.0.1
+2026-12-18T02:35:17.956+00:00 assist_response 200 {"msg_id": "am_ab4c8cf3", "say": "New Setup: I opened a fresh OSIRIS in the Main canvas.\n\nThe window shows the loading screen (\"GLOBAL SOURCE INTELLIGENCE — ESTABLISHING SECURE CONNECTION…\") with 14 layers enabled, then a world view at zoom 8.2. The last tab with the Singapore directions is still open, just not on the canvas.\n\nNote: no action was run on the screen in this turn.", "page_action": null, "args": null}
+2026-12-18T02:35:25.428+00:00 after 1  {'btn_display': 'none', 'btn_expanded': 'false', 'form_hidden': True, 'form_display': 'none'} 29.3
