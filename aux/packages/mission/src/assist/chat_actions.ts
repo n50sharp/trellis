@@ -204,6 +204,9 @@ export function pageActionOf(text: unknown, openApps?: readonly string[]): PageA
     return r("minion_mode", { machine: m[1]!, mode: null }, `${m[1]} back to the mission's mode.`);
   }
   // Open / close app
+  // v1.3.2 oa1 (docs/v1.3.2/oa0-open-app-chat.md): words naming the Open app form itself open it with no app ("app" is in NOT_AN_APP,
+  // so without this rule they fell to the model). static/chat-cards.mjs open_app with app "" only shows the form.
+  if (/^open\s+(?:the\s+|an?\s+)?apps?$|^(?:open|show)\s+(?:me\s+)?(?:the\s+)?open\s+app\s+(?:panel|form)$/i.test(t)) return r("open_app", { app: "" }, "Opening the Open app form.");
   if (IN_CANVAS.test(t) && (m = new RegExp(`^open\\s+(\\S+)(?:\\s+on\\s+(?:the\\s+)?(?:machine\\s+)?${MACHINE})?$`, "i").exec(t.replace(IN_CANVAS, "")))) {
     const said = m[1]!;
     const url = /^https?:\/\//i.test(said) ? said : BARE_HOST.test(said) ? `https://${said}` : undefined;

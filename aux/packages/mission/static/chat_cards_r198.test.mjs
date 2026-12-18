@@ -464,3 +464,23 @@ test("R198-A2 R199: full screen through the browser; see-through says plainly it
   assert.deepEqual(await actions({}, { doc: shell }).run("see_through", { more: true }), { state: "done", said: "More see-through: 78%." });
   assert.equal((await actions({}).run("no_such_action", {})).state, "failed");
 });
+
+// v1.3.2 oa1 (docs/v1.3.2/oa0-open-app-chat.md, Cards: oa1): "open app" in the chat shows the form and fills or presses nothing.
+test("oa1: open_app with no app shows the form and presses nothing", async () => {
+  const parts = (expanded) => ({ ".open-app-btn": ctl({ attrs: { "aria-expanded": expanded } }), ".open-app-machine": ctl({ options: machineOptions() }), ".open-app-url": ctl(), ".open-app-open": ctl() });
+  const shut = parts("false");
+  const r = await actions(shut).run("open_app", { app: "" });
+  assert.equal(r.state, "done", r.said);
+  assert.equal(shut[".open-app-btn"].clicks, 1, "the toggle was pressed once");
+  assert.equal(shut[".open-app-open"].clicks, 0, "Open was never pressed");
+  assert.deepEqual(shut[".open-app-url"].events, [], "the address was not touched");
+  assert.deepEqual(shut[".open-app-machine"].events, [], "the machine was not touched");
+  assert.equal(r.said, "The Open app form is open. Type an address and press Open.");
+  assert.match(r.said, /Open app form is open/);
+  // already open: the toggle is not pressed again (it would close the form)
+  const open = parts("true");
+  const r2 = await actions(open).run("open_app", { app: "" });
+  assert.equal(r2.state, "done", r2.said);
+  assert.equal(open[".open-app-btn"].clicks, 0);
+  assert.equal(open[".open-app-open"].clicks, 0);
+});

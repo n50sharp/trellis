@@ -466,3 +466,21 @@ test("K15: skill list wordings open the list and never start a watch", () => {
     assert.notEqual(pageActionOf(s)?.page_action, "learn_list", s);
   }
 });
+
+// v1.3.2 oa1 (docs/v1.3.2/oa0-open-app-chat.md, Cards: oa1): the words that name the Open app form itself open it, with no app named.
+test("oa1: open app words open the Open app form, not a model turn", () => {
+  for (const said of ["open app", "Open app", "open an app", "open the app", "please open app", "open the open app panel", "open apps", "open the open app form", "show the open app form", "Open app."]) {
+    const got = pageActionOf(said);
+    assert.ok(got, `"${said}" was not read`);
+    assert.equal(got.page_action, "open_app");
+    assert.equal(got.args.app, "", `"${said}": no app named, the form only`);
+    assert.equal(got.say, "Opening the Open app form.");
+  }
+  // unchanged: a named app, an unknown bare word, a negation, a sentence about the app
+  assert.equal(pageActionOf("open notepad")?.args.app, "notepad");
+  assert.equal(pageActionOf("open Changi"), undefined);
+  assert.equal(pageActionOf("open osiris"), undefined);
+  assert.equal(pageActionOf("don't open app"), undefined);
+  assert.equal(pageActionOf("open the app on effibit01"), undefined);
+  assert.equal(pageActionOf("open app store"), undefined);
+});

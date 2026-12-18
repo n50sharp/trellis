@@ -306,6 +306,11 @@ export function createPageActions(deps) {
     async open_app({ app, machine }) {
       const toggle = find(".open-app-btn");
       if (!toggle) return failed("Open app is not on this page.");
+      // v1.3.2 oa1: "open app" names no app: show the form (the toggle only while it is shut, a second press closes it) and press nothing else
+      if (!app) {
+        if (toggle.getAttribute?.("aria-expanded") === "false") toggle.click();
+        return done("The Open app form is open. Type an address and press Open.");
+      }
       const sel = find(".open-app-machine");
       const url = find(".open-app-url");
       const go = find(".open-app-open");
