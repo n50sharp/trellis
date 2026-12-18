@@ -214,6 +214,25 @@ test("accept -> done: the child goes ready and its assign carries from_cards {c1
   }
 });
 
+test("a failed report with numbers is an honest no: accepted, but its numbers are not a result for the next card (cz0 B, evidence 15)", async () => {
+  const t = rig();
+  try {
+    const { c1, c2 } = await t.create();
+    await t.dispatcher.dispatchReady();
+    // the agent could not do it and quoted what it saw last, from another flight
+    await t.minionReports(report({ status: "failed", summary: "I could not find it; the last one I saw was QFA9", result: { callsign: "QFA9" }, gates: [] }));
+    await t.poll();
+    const accepted = t.ledger.events.find((e) => e.kind === "task_result" && e.payload.task_id === c1 && e.payload.outcome === "accepted")!;
+    assert.deepEqual(accepted.payload.result, {}, "a failed card has no result");
+    assert.match(String(accepted.payload.text), /honest no/);
+    assert.equal(t.tasks.store.get(c2)!.state, "ready");
+    await t.dispatcher.dispatchReady();
+    assert.deepEqual(bodyCard(t.sent.at(-1)!).information.from_cards, {}, "QFA9 never reaches card 2");
+  } finally {
+    t.close();
+  }
+});
+
 test("a failed gate -> returned and re-sent once with the note in owner_notes", async () => {
   const t = rig();
   try {

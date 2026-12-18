@@ -1,4 +1,5 @@
-// Mission card and card report contract (docs/v1.3.0/mission-cards-design.md sections 2.2, 2.3, 2.4, and 8.6 "Change from 2.3"; item MC1 slice S1).
+// Mission card and card report contract (docs/v1.3.0/mission-cards-design.md sections 2.2, 2.3, 2.4, and 8.6 "Change from 2.3"; item MC1 slice S1;
+// v1.3.2 cz1: the report's `evidence` lines, docs/v1.3.2/cz0-task-level-card.md option B).
 
 import type { Mode } from "../trust/modes.ts";
 
@@ -112,6 +113,8 @@ export interface CardReport {
   summary: string;
   result: Record<string, unknown>;
   gates: CardReportGate[];
+  /** The page lines the agent quoted to show its result, copied exactly (v1.3.2 cz0 B). Absent in an old report: an old parser ignores it. */
+  evidence?: string[];
   question?: CardQuestion;
   reason?: string;
   used?: CardUsed;

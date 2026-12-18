@@ -5,6 +5,10 @@
 // (gate_unmet, needs_info, today's reasons). The owner's asks (2.4, 2.7, 8.1; slice S2b): Apprentice before the card, Apprentice and
 // Operator on needs_info and on a gate still unmet after the rework; Supervisor is never asked.
 // run.ts calls cardFor / runCard / cardResultFields; the steps path (step_loop.ts) does not come through here.
+// v1.3.2 cz1 (docs/v1.3.2/cz0-task-level-card.md option B, "What the done check becomes"): the agent reads the task-level card and quotes
+// the page lines that show its result (report `evidence`); checkMatch holds every reported value to those lines and the card's inputs
+// to the page, with no planner-written page words. checkPage stays for old stored cards whose page gates carry them. A failed report is
+// an honest no: no page look, no result numbers.
 import type { minion } from "@trellis/fleet";
 import { renderCard, CARD_REPORT_FENCE } from "../card/render.ts";
 import { parseCardReport } from "../card/report.ts";
@@ -72,10 +76,15 @@ function needsPage(gate: CardGate): boolean {
 }
 
 /** ONE look at the page for all of a report's gates, under the check's cap. A look that fails or runs late is "not read". */
-async function lookOnce(s: RunnerState, run: Run, card: MissionCard, result: Record<string, unknown>): Promise<Page> {
+async function lookOnce(s: RunnerState, run: Run, card: MissionCard, report: CardReport | undefined): Promise<Page> {
   const port = s.o.steps;
   if (!port || !run.pane_id || !card.gates.some(needsPage)) return { readable: false };
-  const keep = [...card.gates.flatMap((g) => g.expect ?? []), ...Object.values(result).filter((v) => typeof v === "string" || typeof v === "number").map(String)];
+  // the page's plain-text lines that hold these words come first in the look (positions.ts panelLines)
+  const keep = [
+    ...card.gates.flatMap((g) => g.expect ?? []),
+    ...[...Object.values(report?.result ?? {}), ...Object.values(card.information.inputs)].filter((v) => typeof v === "string" || typeof v === "number").map(String),
+    ...(report?.evidence ?? []),
+  ];
   try {
     const lines = await withinCap(port.look(run.pane_id, keep), s.o.checkCapMs ?? CHECK_CAP_MS, s.o.checkSleep);
     return lines === LATE ? { readable: false } : { readable: true, lines };
@@ -148,29 +157,73 @@ function valueShown(v: string | number, lines: string[]): boolean {
   return lines.some((l) => flat(l).includes(flat(v)));
 }
 
-function checkMatch(card: MissionCard, gate: CardGate, result: Record<string, unknown>, page: Page): Verdict {
+/** A page line or a quoted line as plain words: no element ref ([e12]), quotes or state marks ((checked), [on]); spaces folded, lower case. */
+function plainLine(t: string): string {
+  return flat(t.replace(/\[@?e\d+\]/g, " ").replace(/["“”]/g, " ").replace(/\((?:checked|selected|pressed|not pressed|expanded|collapsed|focused|disabled)\)|\[(?:on|off)\]/gi, " "));
+}
+
+/**
+ * The part of a quoted line the page confirms: the whole quote when one page line holds it, else the start of it that a long page line
+ * holds (the look cuts a name at 80 characters, learn/service.ts look); undefined when no line does. Values count only inside this text.
+ */
+function confirmedText(quote: string, lines: string[]): string | undefined {
+  const q = plainLine(quote);
+  if (!q) return undefined;
+  for (const l of lines) {
+    const whole = plainLine(l);
+    if (whole.includes(q)) return q;
+    for (const part of [whole, plainLine(/"(.*)"/.exec(l)?.[1] ?? "")]) if (part.length >= 40 && q.startsWith(part)) return part;
+  }
+  return undefined;
+}
+
+/**
+ * page_matches_answer: every line the agent quoted is on a fresh read outside the text boxes, every reported value is inside one of them
+ * (a number anywhere else, a clock or a counter, is not evidence), and every text input of the card shows on the page outside a box (the
+ * stale-page guard). An input the page does not show is "unsure", never "no": only the owner can tie that result to the card
+ * (owner decision 18 Dec, cz0 open point 3; OSIRIS shows the start and destination only in their boxes).
+ */
+function checkMatch(card: MissionCard, gate: CardGate, report: CardReport | undefined, page: Page): Verdict {
   if (!page.readable) return { met: "unsure", evidence: "the page could not be read" };
   // what stands in a box is what somebody typed, not what the app answered
   const lines = page.lines.filter((l) => !/^\s*(?:textbox|searchbox|combobox)\b/i.test(l));
+  const result = report?.result ?? {};
+  const quoted = report?.evidence ?? [];
+  const confirmed: string[] = [];
+  const not: string[] = quoted.length === 0 ? ["your report quotes no lines from the page in evidence"] : [];
+  for (const q of quoted) {
+    const text = confirmedText(q, lines);
+    if (text) confirmed.push(text);
+    else not.push(`not on the page as you quoted it: "${clip(q, 80)}"`);
+  }
   const shown: string[] = [];
-  const not: string[] = [];
   for (const name of fieldNames(gate, card)) {
     const v = result[name];
     if (absent(v)) {
       if (!returnKind(card, name).optional) not.push(`${name} is not in the report`);
-    } else if (typeof v === "string" || typeof v === "number") (valueShown(v, lines) ? shown : not).push(`${name}=${clip(String(v), 60)}`);
-    else return { met: "unsure", evidence: `${name} is not a number or text, so it cannot be looked for on the page` };
+    } else if (typeof v === "string" || typeof v === "number") {
+      const said = `${name}=${clip(String(v), 60)}`;
+      if (valueShown(v, confirmed)) shown.push(said);
+      else not.push(`${said} is not in any line you quoted`);
+    } else return { met: "unsure", evidence: `${name} is not a number or text, so it cannot be looked for on the page` };
   }
-  if (not.length === 0) return shown.length > 0 ? { met: "yes", evidence: `on the page: ${shown.join(", ")}` } : { met: "unsure", evidence: "the report gives no value to look for" };
-  if (!hasContent(lines)) return { met: "unsure", evidence: "the page shows nothing I can read" };
-  return { met: "no", evidence: `not on the page: ${not.join(", ")}` };
+  if (not.length > 0) return hasContent(lines) ? { met: "no", evidence: not.join("; ") } : { met: "unsure", evidence: "the page shows nothing I can read" };
+  const inputs = Object.entries(card.information.inputs).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" ? [`${k}=${clip(v, 60)}`] : []));
+  const unseen = Object.entries(card.information.inputs).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" && !valueShown(v, lines) ? [`${k}=${clip(v, 60)}`] : []));
+  if (unseen.length > 0) {
+    return { met: "unsure", evidence: `the page does not show ${unseen.join(", ")} outside a text box, so this result cannot be tied to the card's inputs; only the owner can confirm it` };
+  }
+  return {
+    met: "yes",
+    evidence: `on the page: ${shown.length > 0 ? `${shown.join(", ")} in ` : ""}${quoted.map((q) => `"${clip(q, 80)}"`).join(", ")}${inputs.length > 0 ? `; inputs shown: ${inputs.join(", ")}` : ""}`,
+  };
 }
 
-function checkGate(run: Run, body: Body, card: MissionCard, gate: CardGate, result: Record<string, unknown>, page: Page): Verdict {
+function checkGate(run: Run, body: Body, card: MissionCard, gate: CardGate, report: CardReport | undefined, page: Page): Verdict {
   switch (gate.check) {
     case "page": return checkPage(run, body, gate, page);
-    case "answer": return checkAnswer(card, gate, result);
-    case "page_matches_answer": return checkMatch(card, gate, result, page);
+    case "answer": return checkAnswer(card, gate, report?.result ?? {});
+    case "page_matches_answer": return checkMatch(card, gate, report, page);
     case "owner": return { met: "unsure", evidence: "only the owner can confirm this" };
     case "judge": return { met: "unsure", evidence: "only the main machine can judge this" };
   }
@@ -178,12 +231,11 @@ function checkGate(run: Run, body: Body, card: MissionCard, gate: CardGate, resu
 
 /** The runner's verdict on every gate of the card, the agent's own claim kept beside it. */
 async function checkGates(s: RunnerState, run: Run, body: Body, card: MissionCard, report: CardReport | undefined): Promise<CardReportGate[]> {
-  const result = report?.result ?? {};
-  const page = await lookOnce(s, run, card, result);
+  const page = await lookOnce(s, run, card, report);
   if (page.readable && page.lines.length > 0) run.lastSeen = page.lines;
   return card.gates.map((gate) => {
     const claimed = report?.gates.find((g) => g.id === gate.id)?.claimed;
-    return { id: gate.id, ...checkGate(run, body, card, gate, result, page), by: "runner", ...(claimed ? { claimed } : {}) };
+    return { id: gate.id, ...checkGate(run, body, card, gate, report, page), by: "runner", ...(claimed ? { claimed } : {}) };
   });
 }
 
@@ -222,20 +274,24 @@ async function judge(s: RunnerState, run: Run, body: Body, card: MissionCard, ou
     case "blocked":
       return { to: "blocked", out: { stop_reason: BLOCK_CAPABILITY_GAP, capability_gap: report.reason || report.summary || "the agent says it cannot go on and gave no reason" } };
     case "failed":
+      // an honest no (cz0 evidence 15): numbers beside "I couldn't" are what the agent saw last, not this card's result
+      return { to: "result", report: { ...report, result: {} }, gates: [] };
     case "done": {
       const gates = await checkGates(s, run, body, card, report);
-      return report.status === "done" && unmet(card, gates).length > 0 ? { to: "rework", report, gates } : { to: "result", report, gates };
+      return unmet(card, gates).length > 0 ? { to: "rework", report, gates } : { to: "result", report, gates };
     }
   }
 }
 
+/** The rework turn, in the card's words: the agent never saw gate ids or card numbers (render.ts), so the checks are named by what they say. */
 function reworkText(card: MissionCard, j: Extract<Judged, { to: "rework" }>): string {
-  const lines = [`Card ${card.card_no} of ${card.cards} (${card.card_id}) is not finished yet.`];
+  const lines = ["The card is not finished yet."];
   if (j.unreadable) lines.push(`I could not read your card report: ${j.unreadable}.`);
   // with no report there is nothing to hold an answer gate against: only what the page itself says is told
   for (const g of unmet(card, j.gates)) {
-    if (j.unreadable && !needsPage(card.gates.find((c) => c.id === g.id)!)) continue;
-    lines.push(`Gate ${g.id} ${g.met === "no" ? "is not met" : "could not be checked"}: ${g.evidence}; finish it or say why.`);
+    const gate = card.gates.find((c) => c.id === g.id)!;
+    if (j.unreadable && !needsPage(gate)) continue;
+    lines.push(`${g.met === "no" ? "Not met" : "Could not check"}: ${gate.says}: ${g.evidence}; finish it or say why.`);
   }
   lines.push("Do not repeat anything you already did that saves, sends, deletes, buys or uploads.");
   lines.push(`End your reply with the ${CARD_REPORT_FENCE} block again. If it cannot be done, say so there with status "failed" or "blocked" and the reason.`);
@@ -345,9 +401,10 @@ async function askCard(s: RunnerState, run: Run, card: MissionCard, q: Question)
   }
 }
 
-/** The learning's view of the card: one job, named by the card's title. */
+/** The learning's view of the card: one job, named by the card's title; done when the objective is met and its result fields reported (cz0 B, no gate texts). */
 function learnSpec(card: MissionCard): StepSpec {
-  return { n: card.card_no, instruction: card.title, goal: card.objective, done_when: card.gates.map((g) => g.says).join("; "), kind: "once" };
+  const fields = Object.keys(card.returns);
+  return { n: card.card_no, instruction: card.title, goal: card.objective, done_when: fields.length > 0 ? `${card.objective} Reported: ${fields.join(", ")}.` : card.objective, kind: "once" };
 }
 
 /** Runs the card: the owner's ask where the mode has one, its turn, the check, one rework turn, and a turn per answer of the owner. The outcome is what run.ts ends the task with. */
@@ -484,5 +541,5 @@ export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest,
   }
   const said = plainText(judged.report.summary || judged.report.reason, 240);
   const gates = gateWords(card, judged.gates);
-  return finish({ ...judged.report, gates: judged.gates }, `${head} ${judged.report.status === "failed" ? "ended without the result" : "done"}${said ? `: ${said}` : ""}${/[.!?]$/.test(said) ? "" : "."} ${gates}`);
+  return finish({ ...judged.report, gates: judged.gates }, `${head} ${judged.report.status === "failed" ? "ended without the result" : "done"}${said ? `: ${said}` : ""}${/[.!?]$/.test(said) ? "" : "."}${gates ? ` ${gates}` : ""}`);
 }

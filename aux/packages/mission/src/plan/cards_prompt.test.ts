@@ -14,6 +14,7 @@ import { MissionProjection, type MissionEvent } from "../store/projection.ts";
 import { missionPlan, type PlanContext } from "./parse.ts";
 import { planMission, planningPrompt, type PlanStep } from "./turn.ts";
 import { CARDS_SHAPE, cardsPromptLines, parseCardsReply, type CardsContext } from "./cards_prompt.ts";
+import { validateCard } from "../card/validate.ts";
 
 const OSIRIS = "https://osiris.example.test";
 const GEV = "https://gev.example.test";
@@ -188,7 +189,7 @@ test("the worked example reply -> one card row with 3 gates, stored and read bac
     assert.deepEqual(row.criterion_refs, [1]);
     assert.deepEqual(row.after, []);
     const card = row.card!;
-    assert.equal(card.gates.length, 3);
+    assert.equal(card.gates.length, 3, "gates the planner still writes are kept and checked as today (an old-shape reply)");
     assert.equal(card.card_id, `${id}/c1`);
     assert.equal(card.mission_id, id);
     assert.equal(card.mission_name, "MBS to Sentosa route");
@@ -307,14 +308,62 @@ function cardsCtx(over: Partial<CardsContext> = {}): CardsContext {
   return { ...base, mission_name: "MBS to Sentosa route", mode: "operator", ...over };
 }
 
-test("parseCardsReply: skills_hint keeps only skills that passed on that machine for that app", () => {
-  const card = workedCard({ information: { inputs: {}, skills_hint: ["osiris-directions-route", "gev-fly-to", "made-up-skill"] } });
-  const parsed = parseCardsReply(reply([card]), cardsCtx());
+/** The cz0 example card as cz1's planner writes it: 9 fields, no gates, no skills_hint, no learned, only the owner's own rule. */
+function cz0Card(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    title: "Route Marina Bay Sands to Sentosa in OSIRIS",
+    objective: "Find the driving route from Marina Bay Sands to Sentosa in OSIRIS and report its travel time and distance.",
+    assignee: "minion:n1",
+    after: [],
+    apps: [{ app_origin: OSIRIS, where: "attached_tab" }],
+    criterion_refs: [1],
+    constraints: ["Do not book anything"],
+    information: { inputs: { start: "Marina Bay Sands", destination: "Sentosa", travel_mode: "driving" }, owner_notes: [] },
+    returns: { route_minutes: "number", distance_km: "number", via: "string?" },
+    ...over,
+  };
+}
+
+test("parseCardsReply: a reply with no gates gets G1 answer + G2 page_matches_answer over every returns field, both required, and passes validateCard", () => {
+  const parsed = parseCardsReply(reply([cz0Card()]), cardsCtx());
   assert.equal(parsed.ok, true, JSON.stringify(parsed));
-  assert.deepEqual((parsed as { steps: PlanStep[] }).steps[0]!.card!.information.skills_hint, ["osiris-directions-route"]);
-  // the same skill on another machine is not a hint for this one
-  const other = parseCardsReply(reply([workedCard({ assignee: "minion:n2", information: { inputs: {}, skills_hint: ["osiris-directions-route"] } })]), cardsCtx());
-  assert.deepEqual((other as { steps: PlanStep[] }).steps[0]!.card!.information.skills_hint, []);
+  const card = (parsed as { steps: PlanStep[] }).steps[0]!.card!;
+  const fields = ["route_minutes", "distance_km", "via"];
+  assert.deepEqual(card.gates, [
+    { id: "G1", says: "The report gives route_minutes, distance_km, via", check: "answer", fields, required: true },
+    { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields, required: true },
+  ]);
+  assert.ok(card.gates.every((g) => g.expect === undefined), "no planner-written page words anywhere");
+  // a stored new card is a valid v1 card for today's validateCard: a rollback checks it with checkAnswer + checkMatch, not as steps
+  const again = validateCard(JSON.parse(JSON.stringify(card)), { apps: APPS, cardNo: 1 });
+  assert.equal(again.ok, true, again.ok ? "" : again.error);
+  if (again.ok) assert.deepEqual(again.card, card);
+  assert.equal(card.card_version, 1);
+  // what the agent no longer reads is not kept from the planner either
+  assert.deepEqual(card.information.skills_hint, []);
+  assert.deepEqual(card.information.learned, []);
+});
+
+test("parseCardsReply: skills_hint and learned are not kept (the agent no longer reads them); gates the planner still writes are kept, as today", () => {
+  const parsed = parseCardsReply(
+    reply([cz0Card({
+      gates: [{ id: "G1", says: "A route is shown", check: "page", expect: ["Marina Bay Sands", "18 min"], required: true }],
+      information: { inputs: { start: "Marina Bay Sands" }, skills_hint: ["osiris-directions-route"], learned: ["pick from the list"], owner_notes: [] },
+    })]),
+    cardsCtx(),
+  );
+  assert.equal(parsed.ok, true, JSON.stringify(parsed));
+  const card = (parsed as { steps: PlanStep[] }).steps[0]!.card!;
+  assert.deepEqual(card.information.skills_hint, []);
+  assert.deepEqual(card.information.learned, []);
+  assert.deepEqual(card.gates, [{ id: "G1", says: "A route is shown", check: "page", expect: ["Marina Bay Sands", "18 min"], required: true }]);
+});
+
+test("parseCardsReply: a card with no returns gets one gate, G1 page_matches_answer (the quoted page lines and the inputs)", () => {
+  const parsed = parseCardsReply(reply([shortCard({ gates: undefined })]), cardsCtx());
+  assert.equal(parsed.ok, true, JSON.stringify(parsed));
+  const card = (parsed as { steps: PlanStep[] }).steps[0]!.card!;
+  assert.deepEqual(card.gates, [{ id: "G1", says: "The page shows the reported result", check: "page_matches_answer", required: true }]);
 });
 
 test("parseCardsReply: 1 to 3 cards, an online assignee, only the mission's apps, only earlier cards in after", () => {
@@ -332,7 +381,7 @@ test("parseCardsReply: 1 to 3 cards, an online assignee, only the mission's apps
   assert.equal(cap.ok, true, JSON.stringify(cap));
 });
 
-test("cardsPromptLines: the cut rules, the field rules, 1-3 cards, no watches, skills only from this machine", () => {
+test("cardsPromptLines: the cut rules, the field rules, 1-3 cards, no watches; no gates, skills or learned asked for", () => {
   const text = cardsPromptLines(cardsCtx()).join("\n");
   for (const want of [
     /One card = one machine, the apps it needs there, and one result that can be checked/,
@@ -345,10 +394,12 @@ test("cardsPromptLines: the cut rules, the field rules, 1-3 cards, no watches, s
     /minion:<id> of an online machine/,
     /capability:<c>/,
     /No watches/,
-    /skills_hint: only skills listed above as working on that machine/,
-    /1 to 4 gates/,
+    /constraints: only the owner's own rules; never mode, tab, reload or time limits/,
+    /returns: the result fields the card reports/,
   ]) assert.match(text, want);
   assert.ok(text.includes(CARDS_SHAPE));
-  const none = cardsPromptLines(cardsCtx({ app_abilities: [] })).join("\n");
-  assert.match(none, /skills_hint: \[\] \(no working skills are known for these apps\)/);
+  for (const gone of [/gates/, /skills_hint/, /learned/, /\bexpect\b/, /words the page shows/]) {
+    assert.doesNotMatch(text, gone, `the planner is no longer asked for ${gone}`);
+  }
+  assert.equal(cardsPromptLines(cardsCtx({ app_abilities: [] })).join("\n"), text, "the machine's skills no longer change the cards prompt");
 });

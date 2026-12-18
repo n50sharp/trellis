@@ -1,15 +1,16 @@
 // The overlord planner's card answer (v1.3.0 mission cards, item MC3 slice S3; docs/v1.3.0/mission-cards-design.md
-// 2.1 cut rules, 2.2 field rules, 8.3 "Storage, no schema change", 8.5 "Who gets which card").
+// 2.1 cut rules, 2.2 field rules, 8.3 "Storage, no schema change", 8.5 "Who gets which card"; v1.3.2 cz1: the task-level card of
+// docs/v1.3.2/cz0-task-level-card.md option B, "How cards_prompt.ts shrinks" and "How it is stored").
 //
 // A mission whose plan_style is "cards" is planned into 1-3 mission cards instead of a step script. cardsPromptLines() is the
 // part of the planning prompt that says how to cut and fill a card; parseCardsReply() turns the planner's answer into ONE plan
 // row per card (step_no = card_no, instruction = title, assignee, app_origin, criterion_refs) that carries the card and its
-// `after` list. Each card goes through validateCard (card/validate.ts, mc1). The parser fills the bookkeeping the planner should
-// not invent (card_id, mission_id, card_no, cards, mode, plan_approved false, from_cards {}) and keeps only skills_hint names that
-// passed their test on the card's machine (the same app_abilities list skillRuleLines / abilityLines show the planner).
+// `after` list. Each card goes through validateCard (card/validate.ts, mc1). The planner fills 9 fields (the task); the parser fills
+// the bookkeeping (card_id, mission_id, card_no, cards, mode, plan_approved false, from_cards {}, skills_hint [] and learned [], which
+// the agent no longer reads) and, when the planner wrote no gates, the done check: G1 answer + G2 page_matches_answer (codeGates).
 
 import { validateCard } from "../card/validate.ts";
-import type { MissionCard } from "../card/types.ts";
+import type { CardGate, MissionCard } from "../card/types.ts";
 import type { Mode } from "../trust/modes.ts";
 import { asRecord } from "../util/coerce.ts";
 import { appFor, originOf, type AppRecord, type PlanContext } from "./parse.ts";
@@ -31,15 +32,12 @@ export const CARDS_SHAPE =
   '{"cards":[{"title":"<one plain line: what the card achieves>","objective":"<ONE sentence: the outcome, not the clicks>",' +
   '"assignee":"minion:<id>|capability:<c>","after":[<numbers of earlier cards it needs>],' +
   '"apps":[{"app_origin":"<allowed app>","where":"attached_tab|canvas|either"}],"criterion_refs":[1],' +
-  '"constraints":["<plain hard rule>"],' +
-  '"information":{"inputs":{"<name>":"<value from the mission>"},"skills_hint":["<a skill listed for that app on that machine>"],"learned":["<what the page shows>"],"owner_notes":["<the owner\'s rule>"]},' +
-  '"gates":[{"id":"G1","says":"<plain check>","check":"page","expect":["<words the page shows when done>"],"required":true},' +
-  '{"id":"G2","says":"<plain check>","check":"answer","fields":{"<result field>":"number"},"required":true}],' +
+  '"constraints":["<the owner\'s own rule>"],' +
+  '"information":{"inputs":{"<name>":"<value from the mission>"},"owner_notes":["<the owner\'s note>"]},' +
   '"returns":{"<result field>":"number|string"}}]}';
 
 /** The cut rules (2.1), the field rules (2.2), who gets which card (8.5) and the answer shape, as planning-prompt lines. */
-export function cardsPromptLines(ctx: PlanContext): string[] {
-  const skills = (ctx.app_abilities ?? []).some((a) => a.skills.length > 0);
+export function cardsPromptLines(_ctx: PlanContext): string[] {
   return [
     "Plan style: cut this mission into mission cards, not steps. One card = one machine, the apps it needs there, and one result that can be checked. The machine's agent gets the whole card at once and works it out itself.",
     "Cut a new card only at:",
@@ -55,13 +53,9 @@ export function cardsPromptLines(ctx: PlanContext): string[] {
     "  - assignee: who does the card: minion:<id> of an online machine listed above that has the card's apps, or capability:<c> when no listed machine fits (the first online machine with it gets the card).",
     "  - after: the numbers of the earlier cards whose result this card needs before it can start ([] when none); only earlier cards.",
     "  - apps: only apps from Allowed apps, each {\"app_origin\":...,\"where\":...}: attached_tab is the owner's own browser tab (never close it, never leave the app), canvas is Kheira's own pane, either lets the machine choose.",
-    "  - constraints: plain hard rules for the agent (the mission's constraints that apply to this card).",
-    "  - information: everything the agent needs and cannot read from the page: inputs (values from the mission text), learned (how the page shows things, from your lessons), owner_notes (the owner's rules).",
-    skills
-      ? "  - skills_hint: only skills listed above as working on that machine for that app (their exact names); a hint for the agent, never an order. Leave it empty when none fits."
-      : "  - skills_hint: [] (no working skills are known for these apps).",
-    '  - gates: 1 to 4 gates, how "done" is checked, each {id, says, check, required}: "page" needs expect (words or states the page shows when done); "answer" needs fields naming entries of returns with their kind; "page_matches_answer" lists returns fields whose values must be on the page; "owner" only when nothing on the page or in the data can show it.',
-    "  - returns: the result fields the card reports, {name: kind}; every field a gate checks is listed here.",
+    "  - constraints: only the owner's own rules; never mode, tab, reload or time limits (the runner says those).",
+    "  - information: what the agent needs and cannot read from the page: inputs (values from the mission text), owner_notes (the owner's notes).",
+    "  - returns: the result fields the card reports, {name: kind}; a kind ending in ? may be left out. The machine checks them against the page itself.",
     "  - criterion_refs: the numbers of the success criteria this card serves.",
     "A card no machine can do yet is still planned, assigned by the capability it needs.",
     "If the objective or sub-objectives name an online machine (by name), give the cards for it to that machine (minion:<id>).",
@@ -108,16 +102,14 @@ function rowOrigin(rec: AppRecord): string {
   return o ?? rec.app_id;
 }
 
-/** The skill names that passed their test for these apps on the card's machine (a capability card: skills not tied to a machine). */
-function machineSkills(ctx: PlanContext, recs: AppRecord[], assignee: string): Set<string> {
-  const out = new Set<string>();
-  for (const a of ctx.app_abilities ?? []) {
-    const rec = appFor(ctx.mission.apps, a.app);
-    if (!rec || !recs.includes(rec)) continue;
-    if (a.node_id !== undefined && assignee !== `minion:${a.node_id}`) continue;
-    for (const k of a.skills) out.add(k.name);
-  }
-  return out;
+/** The done check the code gives a card whose planner wrote no gates (cz0 B): the report gives every returns field (G1) and the page shows
+ * them, inside the lines the agent quoted, with the card's inputs (G2). A card with no returns: G1 is that page check alone. Both required,
+ * so a stored card stays a valid v1 card (1-4 gates) that an older build also checks with checkAnswer + checkMatch. */
+function codeGates(returns: unknown): CardGate[] {
+  const fields = Object.keys(asRecord(returns) ?? {});
+  const page = (id: string): CardGate => ({ id, says: "The page shows the reported result", check: "page_matches_answer", ...(fields.length > 0 ? { fields } : {}), required: true });
+  if (fields.length === 0) return [page("G1")];
+  return [{ id: "G1", says: `The report gives ${fields.join(", ")}`, check: "answer", fields, required: true }, page("G2")];
 }
 
 /** Validates the planner's cards answer: one plan row per card, numbered 1..n in order, each card through validateCard. */
@@ -159,18 +151,9 @@ export function parseCardsReply(text: string, ctx: CardsContext): { ok: true; st
     }
     const refs = Array.isArray(c.criterion_refs) ? c.criterion_refs : [];
     if (!refs.every((r) => Number.isInteger(r))) return { ok: false, error: `card ${n}: criterion_refs must be whole numbers` };
-    // skills_hint: only skills that passed on this machine for these apps; any other name is dropped (a hint, never a refusal)
+    // skills_hint and learned: the agent no longer reads them (render.ts), so none is kept from the planner
     const info = asRecord(c.information);
-    let information: unknown = c.information;
-    if (info) {
-      const working = machineSkills(ctx, recs, assignee);
-      const hints = info.skills_hint;
-      information = {
-        ...info,
-        from_cards: {},
-        ...(Array.isArray(hints) ? { skills_hint: hints.filter((h) => typeof h !== "string" || working.has(h)) } : {}),
-      };
-    }
+    const information: unknown = info ? { ...info, from_cards: {}, skills_hint: [], learned: [] } : c.information;
     const checked = validateCard(
       {
         ...c,
@@ -182,6 +165,8 @@ export function parseCardsReply(text: string, ctx: CardsContext): { ok: true; st
         cards: raw.length,
         apps,
         information,
+        // no gates from the planner: the code's (a reply in the old shape keeps its own, checked as today)
+        gates: c.gates === undefined ? codeGates(c.returns) : c.gates,
         watch: c.watch ?? null,
         mode: ctx.mode ?? "operator",
         plan_approved: false,

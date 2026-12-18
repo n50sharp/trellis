@@ -1,5 +1,6 @@
 // Overlord card acceptance: the review lane of a mission card (docs/v1.3.0/mission-cards-design.md 2.5 point 2,
-// 8.3 "Results ride the review lane" and "from_cards is filled at send time"; item MC7 slice S4a).
+// 8.3 "Results ride the review lane" and "from_cards is filled at send time"; item MC7 slice S4a; v1.3.2 cz1: a failed card's
+// numbers are no result, docs/v1.3.2/cz0-task-level-card.md option B "What the done check becomes" point 1).
 //
 // A card minion ends its run in `review` with its report (runner/card_loop.ts cardResultFields). The overlord does not re-read
 // the page: it trusts the minion RUNNER's check, never the agent's word. acceptCard decides; CardLane records it in the A9 queue
@@ -388,7 +389,9 @@ export class CardLane {
 
   private async accept(task: TaskRow, pend: Pending, line: string, by: string): Promise<void> {
     const mission = task.mission_id ? { mission_id: task.mission_id } : {};
-    const result = pend.report?.result ?? {};
+    // a failed card is an honest no with no result: its numbers (what the agent saw last, cz0 evidence 15) never reach a later card's
+    // from_cards, also when an older minion still sends them
+    const result = pend.report && pend.report.status !== "failed" ? pend.report.result : {};
     // the book first: `done` promotes the children at once and the dispatcher may send them before the next ledger read
     this.d.book.accepted(task.task_id, result);
     await this.d.record("task_result", { task_id: task.task_id, ...mission, outcome: "accepted", result, text: line, by });

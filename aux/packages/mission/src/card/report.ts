@@ -1,4 +1,5 @@
-// Card report parser (docs/v1.3.0/mission-cards-design.md sections 2.3, 2.4, 2.5, and 8.6 "Change from 2.3"; item MC1 slice S1).
+// Card report parser (docs/v1.3.0/mission-cards-design.md sections 2.3, 2.4, 2.5, and 8.6 "Change from 2.3"; item MC1 slice S1;
+// v1.3.2 cz1: the optional `evidence` lines of docs/v1.3.2/cz0-task-level-card.md option B).
 
 import { asRecord, optNum, strList } from "../util/coerce.ts";
 import { CARD_REPORT_FENCE } from "./render.ts";
@@ -71,6 +72,14 @@ function parseQuestion(raw: unknown, required: boolean): CardQuestion | undefine
   return { ask: rec.ask };
 }
 
+/** The page lines the agent quoted: a list (text lines kept, trimmed, empty ones dropped) or one line as text; absent stays absent. */
+function parseEvidence(raw: unknown): string[] | undefined | { error: string } {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === "string") return raw.trim() ? [raw.trim()] : [];
+  if (!Array.isArray(raw)) return { error: "card-report evidence must be a list of lines copied from the page" };
+  return raw.filter((l): l is string => typeof l === "string").map((l) => l.trim()).filter(Boolean);
+}
+
 function parseUsed(raw: unknown): CardUsed | undefined {
   const rec = asRecord(raw);
   if (!rec) return undefined;
@@ -141,6 +150,9 @@ export function parseCardReport(text: string): ParseCardReportResult {
   const question = parseQuestion(raw.question, status === "needs_info");
   if (question && "error" in question) return fail(question.error);
 
+  const evidence = parseEvidence(raw.evidence);
+  if (evidence && "error" in evidence) return fail(evidence.error);
+
   const used = parseUsed(raw.used);
   const stats = parseStats(raw.stats);
 
@@ -152,6 +164,7 @@ export function parseCardReport(text: string): ParseCardReportResult {
       summary,
       result,
       gates,
+      ...(evidence !== undefined ? { evidence } : {}),
       ...(question !== undefined ? { question } : {}),
       ...(typeof raw.reason === "string" ? { reason: raw.reason } : {}),
       ...(used !== undefined ? { used } : {}),

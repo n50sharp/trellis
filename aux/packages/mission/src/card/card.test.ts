@@ -254,62 +254,74 @@ test("validateCard refuses non-null watch in v1.3.0", () => {
   assertPlainRefusal(validateCard(raw, OSIRIS_CTX));
 });
 
-test("renderCard renders every key part of worked example 2.3 under 7316 chars", () => {
+/** The cz0 example card (docs/v1.3.2/cz0-task-level-card.md option B) as cz1's planner path stores it: code-made G1/G2, the owner's own rule
+ * only. skills_hint and learned are filled on purpose: a stored card may carry them, the agent must not read them. */
+function cz0ExampleRaw(): Record<string, unknown> {
+  return {
+    ...workedExampleRaw(),
+    cards: 2,
+    constraints: ["Do not book anything"],
+    gates: [
+      { id: "G1", says: "The report gives route_minutes, distance_km, via", check: "answer", fields: ["route_minutes", "distance_km", "via"], required: true },
+      { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["route_minutes", "distance_km", "via"], required: true },
+    ],
+  };
+}
+
+test("renderCard: the cz0 task-level card says the task and the report, no bookkeeping, under 700 chars", () => {
+  const res = validateCard(cz0ExampleRaw(), OSIRIS_CTX);
+  assert.equal(res.ok, true, res.ok ? "" : res.error);
+  if (!res.ok) return;
+  const card = res.card;
+  const rendered = renderCard(card);
+  assert.ok(rendered.length < 700, `expected under 700 chars, got ${rendered.length}:\n${rendered}`);
+
+  // the task: outcome, app and where, inputs, the owner's own rules, what to report
+  assert.ok(rendered.includes(`Task: ${card.objective}`), rendered);
+  assert.match(rendered, /App: OSIRIS \(https:\/\/osiris\.example\), in the owner's browser tab/);
+  assert.ok(rendered.includes("Inputs: start=Marina Bay Sands; destination=Sentosa; travel_mode=driving"), rendered);
+  assert.ok(rendered.includes("Do not book anything"));
+  assert.ok(rendered.includes("```card-report"), "the report fence is named");
+  for (const field of ['"status"', '"summary"', '"result"', '"route_minutes"', '"distance_km"', '"via"', '"evidence"', '"reason"', '"question"']) {
+    assert.ok(rendered.includes(field), `report rule missing ${field}`);
+  }
+  assert.match(rendered, /copied exactly/, "evidence: the lines on the page, copied exactly");
+
+  // the bookkeeping stays in the stored card and in code
+  for (const [what, words] of [
+    ["mission id", card.mission_id],
+    ["card id", card.card_id],
+    ["mission name", card.mission_name],
+    ["card x of y", "card 1 of 2"],
+    ["limits", "Limits"],
+    ["wall limit", "600"],
+    ["idle limit", "150s"],
+    ["mode", "Mode:"],
+    ["mode label", "Operator"],
+    ["plan approval", "plan_approved"],
+    ["skills hint", "osiris-directions-route"],
+    ["skills hint heading", "Skills hint"],
+    ["learned", card.information.learned[0]!],
+    ["learned heading", "Learned"],
+    ["gates", "G1"],
+    ["gate text", card.gates[1]!.says],
+    ["gate heading", "You are done when"],
+    ["gates in the report", '"gates"'],
+    ["card id in the report", '"card_id"'],
+  ] as const) {
+    assert.ok(!rendered.toLowerCase().includes(words.toLowerCase()), `the card the agent reads must not carry the ${what} (${words}):\n${rendered}`);
+  }
+});
+
+test("renderCard: an old stored card (page gate, mode and time rules in constraints) still renders, without gates or limits", () => {
   const res = validateCard(workedExampleRaw(), OSIRIS_CTX);
   assert.equal(res.ok, true, res.ok ? "" : res.error);
   if (!res.ok) return;
-
   const rendered = renderCard(res.card);
-  assert.ok(rendered.length < 7316, `expected rendered.length < 7316, got ${rendered.length}`);
-
-  // Identity & objective
-  assert.ok(rendered.includes(res.card.card_id));
-  assert.ok(rendered.includes(res.card.mission_id));
-  assert.ok(rendered.includes(res.card.mission_name));
-  assert.ok(rendered.includes(res.card.title));
   assert.ok(rendered.includes(res.card.objective));
-
-  // App name, origin/where, and owner tab rules
-  assert.ok(rendered.includes("OSIRIS"));
-  assert.ok(rendered.includes("https://osiris.example"));
-  assert.match(rendered, /attached[_ ]tab/i);
-  assert.match(rendered, /never close|owner_tab_rules|do not close/i);
-
-  // Constraints & limits
-  for (const c of res.card.constraints) {
-    assert.ok(rendered.includes(c), `missing constraint: ${c}`);
-  }
-  assert.ok(rendered.includes("600"));
-  assert.ok(rendered.includes("150"));
-  assert.ok(rendered.includes("30"));
-
-  // Information: inputs, skills_hint, learned
-  assert.ok(rendered.includes("Marina Bay Sands"));
-  assert.ok(rendered.includes("Sentosa"));
-  assert.ok(rendered.includes("driving"));
-  assert.ok(rendered.includes("osiris-directions-route"));
-  assert.ok(rendered.includes("osiris-search-place-and-close"));
-  assert.ok(rendered.includes(res.card.information.learned[0]!));
-
-  // Gates & returns
-  assert.ok(rendered.includes("You are done when:"));
-  assert.ok(rendered.includes("G1"));
-  assert.ok(rendered.includes("G2"));
-  assert.ok(rendered.includes("G3"));
-  for (const g of res.card.gates) {
-    assert.ok(rendered.includes(g.says), `missing gate text: ${g.says}`);
-  }
-  assert.ok(rendered.includes("route_minutes"));
-  assert.ok(rendered.includes("distance_km"));
-  assert.ok(rendered.includes("via"));
-
-  // Report rule at the end naming card-report fenced JSON block and Hermes-style fields
-  const doneWhenIdx = rendered.indexOf("You are done when:");
-  const reportIdx = rendered.indexOf("card-report");
-  assert.ok(reportIdx > doneWhenIdx, "card-report instruction must come after You are done when:");
-  for (const field of ["status", "summary", "result", "reason", "question"]) {
-    assert.ok(rendered.includes(field), `report rule missing field: ${field}`);
-  }
+  for (const c of res.card.constraints) assert.ok(rendered.includes(c), `the planner's rule is still shown: ${c}`);
+  assert.doesNotMatch(rendered, /You are done when|expect:|Limits:|Skills hint|Learned/);
+  assert.ok(!rendered.includes("A route from Marina Bay Sands to Sentosa is shown in OSIRIS"), "no gate text");
 });
 
 test("parseCardReport parses a good done report and downgrades agent gate claims", () => {
@@ -509,7 +521,7 @@ test("validateCard allows abbreviations like e.g. in a single-sentence objective
   assert.equal(res.ok, true, res.ok ? "" : res.error);
 });
 
-test("renderCard includes after, from_cards, and owner_notes when present", () => {
+test("renderCard includes from_cards and owner_notes when present; after stays bookkeeping", () => {
   const raw = {
     ...workedExampleRaw(),
     card_id: "m-EXAMPLE/c2",
@@ -529,7 +541,24 @@ test("renderCard includes after, from_cards, and owner_notes when present", () =
   const rendered = renderCard(res.card);
   assert.ok(rendered.includes("c1.callsign=QFA2"));
   assert.ok(rendered.includes("Keep Singapore in view"));
-  assert.match(rendered, /After cards:\s*1/);
+  assert.doesNotMatch(rendered, /After cards/);
+});
+
+test("parseCardReport keeps the evidence lines the agent quoted (cz0 B); a bare line is one line; any other kind is refused", () => {
+  const wrap = (o: unknown): string => "Done.\n```card-report\n" + JSON.stringify(o) + "\n```";
+  const base = { status: "done", summary: "18 min, 8.1 km", result: { route_minutes: 18, distance_km: 8.1 } };
+  const ok = parseCardReport(wrap({ ...base, evidence: ["18 min", " 8.1 km ", "", 7] }));
+  assert.equal(ok.ok, true, ok.ok ? "" : ok.error);
+  if (ok.ok) assert.deepEqual(ok.report.evidence, ["18 min", "8.1 km"], "trimmed text lines only");
+  const one = parseCardReport(wrap({ ...base, evidence: "18 min via Keppel Road" }));
+  assert.equal(one.ok, true);
+  if (one.ok) assert.deepEqual(one.report.evidence, ["18 min via Keppel Road"]);
+  const none = parseCardReport(wrap(base));
+  assert.equal(none.ok, true);
+  if (none.ok) assert.equal("evidence" in none.report, false, "no evidence field: none kept (an old report reads as before)");
+  const bad = parseCardReport(wrap({ ...base, evidence: { line: "18 min" } }));
+  assert.equal(bad.ok, false);
+  if (!bad.ok) assert.match(bad.error, /evidence must be a list of lines/);
 });
 
 test("parseCardReport refuses needs_info missing question or question.ask, and non-object JSON", () => {

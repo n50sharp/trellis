@@ -54,6 +54,7 @@ const DONE = {
   status: "done",
   summary: "The drive takes 18 minutes and is 8.1 km.",
   result: { route_minutes: 18, distance_km: 8.1 },
+  evidence: ["18 min", "8.1 km"],
   gates: [{ id: "G1", met: "yes", evidence: "I saw it" }],
 };
 
@@ -144,8 +145,8 @@ test("the one turn is the rendered card with the pane and the fixed rules, in th
   assert.equal(t.session_id, "mission:mis-1");
   assert.equal(t.wall_s, 420);
   assert.equal(t.pane_id, "pane-1");
-  assert.match(t.text, /card 1 of 2 \(mis-1\/c1\): Route Marina Bay Sands to Sentosa in OSIRIS/);
-  assert.match(t.text, /You are done when:/);
+  assert.match(t.text, /Task: Find the driving route from Marina Bay Sands to Sentosa and report its travel time and distance\./);
+  assert.doesNotMatch(t.text, /card 1 of 2|mis-1\/c1|You are done when/, "the bookkeeping stays in code (cz0 B)");
   assert.match(t.text, /pane pane-1/);
   assert.match(t.text, /Record anything you find with mission_finding/);
   assert.doesNotMatch(t.text, /Instruction: /, "not the old one-turn text");
@@ -175,10 +176,11 @@ test("a page gate that is missing gets ONE rework turn in the same session, and 
   await r.run();
   assert.equal(r.turns.length, 2);
   assert.equal(r.turns[1]!.session_id, r.turns[0]!.session_id);
-  assert.match(r.turns[1]!.text, /Gate G1 is not met: the page shows: .*; finish it or say why/);
+  assert.match(r.turns[1]!.text, /Not met: A route to Sentosa is shown: the page shows: .*; finish it or say why/);
   assert.match(r.turns[1]!.text, /Do not repeat anything you already did that saves, sends, deletes, buys or uploads/);
   assert.match(r.turns[1]!.text, /card-report/);
-  assert.doesNotMatch(r.turns[1]!.text, /Gate G2 /, "only the gates that are not met are named");
+  assert.doesNotMatch(r.turns[1]!.text, /Time and distance are given/, "only the checks that are not met are named");
+  assert.doesNotMatch(r.turns[1]!.text, /\bG\d\b|card 1 of 2/, "no gate ids or bookkeeping: the agent never saw them");
   assert.equal(r.result()?.["outcome"], "review");
   assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes", "G3:yes"]);
 });
@@ -205,7 +207,7 @@ test("a page that cannot be read is unsure, never no", async () => {
     assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
     assert.match(String(r.blocked()?.["detail"]), /G1 \? .*G3 \? /);
     assert.doesNotMatch(String(r.blocked()?.["detail"]), /✗/);
-    assert.match(r.turns[1]!.text, /Gate G1 could not be checked: .*; finish it or say why/);
+    assert.match(r.turns[1]!.text, /Could not check: A route to Sentosa is shown: .*; finish it or say why/);
   }
 });
 
@@ -243,7 +245,7 @@ test("an answer gate needs every field present and of the kind returns names", a
     const r = rig({ agent: async (_req, _io, n) => said(n === 1 ? { ...DONE, result } : DONE) });
     await r.run();
     assert.equal(r.turns.length, 2);
-    assert.match(r.turns[1]!.text, /Gate G2 is not met: /);
+    assert.match(r.turns[1]!.text, /Not met: Time and distance are given: /);
     assert.match(r.turns[1]!.text, why);
     assert.equal(r.result()?.["outcome"], "review");
   }
