@@ -530,6 +530,13 @@ test("R69: every agent prompt carries the plain-reply rule (helper, mission agen
   assert.equal(withPlainRule("check", "work:w_1"), "check", "a watch check answers JSON and is left as it is");
 });
 
+test("k62b: the mission agent prompt no longer tells the agent to start with its name only (one reply style on both chats)", () => {
+  const p = missionAgentPrompt("brief", "hi");
+  assert.doesNotMatch(p, /Start your reply with your name/);
+  assert.doesNotMatch(p, /name only/);
+  assert.match(p, /Follow the reply style in your rules\./, "the shared reply style stays");
+});
+
 test("namedMachines finds @name, 'ask X agent' and 'X agent' against D32 names", () => {
   const got = namedMachines("Step 1: ask effibit01 agent to open it. Then @main machine", MACHINES).map((m) => m.node);
   assert.deepEqual(got, ["n_eff"]);

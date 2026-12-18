@@ -8,7 +8,7 @@
 // unconfirmed step, a watch with nothing chosen) is read by resolveAnswer.
 import type { minion } from "@trellis/fleet";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
-import { ACTION_MAX, clip, inputsWords, plainText, RESULT_MAX } from "./progress.ts";
+import { ACTION_MAX, clip, inputsWords, plainText, RESULT_TEXT_MAX, resultText } from "./progress.ts";
 import { CHECK_CAP_MS, LATE, evidencePage, followedPick, isPlaceStep, lenientVerdict, namedThings, notDoneWords, nothingChosen, pickWords, placeEvidence, placesOf, saidNotDone, withinCap } from "./step_check.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, confirmDoneWhen, missingReportData, clockText, nothingChosenQuestion, pausedQuestion, placeShown, saidDone, skillPromptLines, stuckLines, type OwnerReply, type StepPick, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
 import { askBeforeEachStep, askWhenUnconfirmed, reportNoAnswer } from "../trust/policy.ts";
@@ -714,9 +714,10 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
     return { out };
   }
   said = out.text?.trim();
-  // What the step got (the agent's own answer: counts, flight numbers, positions), as a readable chat line
-  const got = plainText(said, RESULT_MAX);
-  if (got) await say(`result: ${got}`, RESULT_MAX + 40);
+  // What the step got (the agent's own answer: counts, flight numbers, positions), in the agent's own Markdown (k62b: the same
+  // reply style as the Overlord chat); the one-line action and status lines stay as they are
+  const got = resultText(said, RESULT_TEXT_MAX);
+  if (got) await say(`result: ${got}`, RESULT_TEXT_MAX + 60);
   // a step that only posts in the chat is done when the agent posted it: the app's page can never show the chat
   // only a step whose whole job is the chat post (chatOnlyStep never takes a page-state step), and not when the agent itself says it did not do it
   // and only when the answer carries the data the step asks for (a callsign, a count), not "I posted the list"

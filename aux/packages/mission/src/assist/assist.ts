@@ -583,7 +583,7 @@ export function missionAgentPrompt(brief: string, ownerText: string, work = fals
     "Answer from the mission context below. Do not use terminal or code tools to read the mission.",
     'To hand work to a machine\'s own agent, reply with JSON {"say": "<short note to the owner>", "tell_machine": {"machine": "<machine name>", "text": "<what to tell that agent>"}}. Otherwise reply with JSON {"say": "<your answer>"}.',
     ...(work ? ['When the owner gives a job for a machine ("@effibit01 your mission is ...", "monitor ... and tell me when ..."), accept it as mission work: {"say": "...", "take_work": {"machine": "<machine name>", "instruction": "<the job>", "steps": ["..."] (optional), "watch": {"every_minutes": 5, "until": "<optional>"} (only for monitor and tell-me-when jobs), "report_when": "<condition>"}}.'] : []),
-    `${PLAIN_REPLY} Start your reply with your name only; never open by addressing the owner.`,
+    PLAIN_REPLY,
     "",
     "Mission context:",
     brief || "(no mission context available)",

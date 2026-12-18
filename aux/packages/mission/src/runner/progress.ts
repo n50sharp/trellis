@@ -45,6 +45,38 @@ export function plainText(raw: string | undefined, max = RESULT_MAX): string {
   return clip(t, max);
 }
 
+/** The longest step answer the mission chat gets (k62b): the agent's own reply with its Markdown, cut at a line end. */
+export const RESULT_TEXT_MAX = 1500;
+
+/**
+ * k62b: the agent's step answer for the mission chat with its Markdown kept (line breaks, a table, a list), the same reply style
+ * as the Overlord chat. Cut out as in plainText: fenced blocks (pane text), <untrusted> wrappers, JSON dumps, the "Step done"
+ * line and "step N:" trace lines. An answer over `max` characters is cut at the last line end that fits, with a "…" line after it.
+ * (plainText stays for the one-line status lines.)
+ */
+export function resultText(raw: string | undefined, max = RESULT_TEXT_MAX): string {
+  let t = (raw ?? "").trim();
+  try {
+    const j = JSON.parse(t) as unknown;
+    if (j && typeof j === "object") t = typeof (j as { summary?: unknown }).summary === "string" ? String((j as { summary: string }).summary) : "";
+  } catch { /* plain text */ }
+  t = t
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/<\/?untrusted[^>]*>/gi, " ")
+    .replace(/[ \t]*\bstep done\s*:[\s*_]*(?:yes|no)\b\.?/gi, "")
+    .replace(/\{[^{}]*"[^"]*"\s*:[^{}]*\}/g, " ") // an inline JSON object
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => !/^\s*step \d+:/i.test(l) && !/^\s*step done\s*:/i.test(l))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (t.length <= max) return t;
+  const cut = t.lastIndexOf("\n", max);
+  if (cut <= 0) return clip(t, max); // one long line: nothing to cut at
+  return `${t.slice(0, cut).trimEnd()}\n…`;
+}
+
 const q = (v: unknown, max = 60): string => `"${clip(String(v).replace(/\s+/g, " ").trim(), max)}"`;
 const strOf = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v.trim() : undefined);
 
