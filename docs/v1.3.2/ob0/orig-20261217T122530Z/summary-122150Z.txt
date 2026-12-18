@@ -1,0 +1,5 @@
+20:21:50 RYZEN 1.3.1, Overlord chat, out /home/ngom/.cache/osiris-ryzen/20261217T122150Z
+20:21:56 open-app: pane p-01MA1Z78S5221NASYH2HPJQV10, opened_in trellis_browser
+20:22:04 a1: route bedok north road to woodland road
+  a1: 18 steps, 1 agent msg, 0 with DSML text | last: Overlord: I couldn't enter the route: OSIRIS looks ready, but my typing into its direction boxes was refused twice, so no route is drawn yet.  **What 
+20:23:30 b1: route changi airport to jurong east
