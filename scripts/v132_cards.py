@@ -506,7 +506,9 @@ CARDS = [
 
 
 def tier(c):
-    return c.get("tier") or ("complex" if c["pts"] >= 5 else "normal" if c["pts"] >= 3 else "simple")
+    # Cheng 18 Dec: a task that is complex gets the 60-minute cap (45 hit it five times). Live, diagnosis, removal and fix cards
+    # that run the Ryzen suite are complex whatever their points.
+    return c.get("tier") or ("complex" if c["pts"] >= 5 or c.get("live") or c.get("kind") in ("diagnosis", "removal", "fix") else "normal" if c["pts"] >= 3 else "simple")
 
 
 def body_of(c):
