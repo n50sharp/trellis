@@ -211,6 +211,29 @@ test("a page that cannot be read is unsure, never no", async () => {
   }
 });
 
+// k62n (d), HELD: the card asks that an unsure gate is never reworked, asked about or blocked by the runner on its own. It is a `todo`
+// test (shown as todo, red today, never fails the run) because the change in card_loop.ts also flips tests in card_evidence.test.ts
+// (the 18 Dec OSIRIS Operator ask, the k62j clock-only report, the k62m 191149 replay), a file this card does not own. When that
+// file may change, drop `todo`, delete the two tests above and below that pin the old behaviour ("a page that cannot be read is
+// unsure, never no" and "the agent's claim never decides a gate only the owner or the main machine can check") and rewrite them
+// to expect: ONE turn, task.result review, the gates unsure with their evidence, no task.blocked, no rework text.
+test("k62n (d): an unsure gate is not reworked or blocked by the runner on its own: the card ends in review with the gate unsure", { todo: "card_loop.ts change held: it flips card_evidence.test.ts tests outside this card's owns" }, async () => {
+  for (const look of [() => Promise.reject(new Error("pane gone")), () => [] as string[]]) {
+    const r = rig({ agent: async () => said(DONE), look });
+    await r.run();
+    assert.equal(r.turns.length, 1, "no rework turn for a doubt");
+    assert.equal(r.blocked(), undefined);
+    assert.equal(r.result()?.["outcome"], "review");
+    assert.deepEqual(mets(r.result()).slice(0, 1), ["G1:unsure"]);
+    assert.match(reportOf(r.result()).gates[0]!.evidence, /./);
+  }
+  const owner = rig({ agent: async () => said(DONE) });
+  await owner.run(cardOf({ gates: [{ id: "G1", says: "It looks nice", check: "owner", required: true }] }));
+  assert.equal(owner.turns.length, 1);
+  assert.equal(owner.blocked(), undefined);
+  assert.deepEqual(mets(owner.result()), ["G1:unsure"]);
+});
+
 test("a broken or missing report gets the rework turn", async () => {
   for (const first of ["I did it.", "```card-report\n{not json\n```", '```card-report\n{"status":"splendid"}\n```']) {
     const r = rig({ agent: async (_req, _io, n) => (n === 1 ? { stop_reason: "end", text: first } : said(DONE)) });

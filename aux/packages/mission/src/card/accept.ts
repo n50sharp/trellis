@@ -30,6 +30,11 @@ export interface GateMiss {
 export interface AcceptDecision {
   to: AcceptTo;
   failed: GateMiss[];
+  /**
+   * k62n: required gates the runner could not tell (met=unsure, its evidence says why). They do not stop the card: with no `failed`
+   * the card is accepted and the owner's line says "not fully checked" and why (design point D: a doubt never stops a mission alone).
+   */
+  unchecked: GateMiss[];
   /** One plain line for the owner. */
   line: string;
   block_reason?: typeof BLOCK_GATE_UNMET;
@@ -63,12 +68,16 @@ function returnMisses(card: MissionCard, result: Record<string, unknown>): GateM
   return out;
 }
 
-function gateMiss(id: string, says: string, g: CardReportGate | undefined): GateMiss | null {
-  if (!g) return { id, says, evidence: "the minion's runner did not check it" };
-  if (g.by !== "runner") return { id, says, evidence: `only the agent says so${g.evidence.trim() ? `: ${clip(g.evidence, 120)}` : ""}` };
-  if (g.met !== "yes") return { id, says, evidence: g.evidence.trim() ? clip(g.evidence, 200) : `the runner's check says ${g.met}` };
-  if (!g.evidence.trim()) return { id, says, evidence: "the runner's check gave no evidence" };
-  return null;
+/**
+ * One required gate: a miss (the runner did not check it, only the agent says so, a proven no, no evidence), `unchecked` (the runner
+ * could not tell and says why, k62n), or neither (yes with evidence).
+ */
+function gateCheck(id: string, says: string, g: CardReportGate | undefined): { miss?: GateMiss; unchecked?: GateMiss } {
+  if (!g) return { miss: { id, says, evidence: "the minion's runner did not check it" } };
+  if (g.by !== "runner") return { miss: { id, says, evidence: `only the agent says so${g.evidence.trim() ? `: ${clip(g.evidence, 120)}` : ""}` } };
+  if (g.met === "no") return { miss: { id, says, evidence: g.evidence.trim() ? clip(g.evidence, 200) : "the runner's check says no" } };
+  if (!g.evidence.trim()) return { miss: { id, says, evidence: "the runner's check gave no evidence" } };
+  return g.met === "yes" ? {} : { unchecked: { id, says, evidence: clip(g.evidence, 200) } };
 }
 
 const cardName = (card: MissionCard): string => `Card ${card.card_no} of ${card.cards}`;
@@ -76,37 +85,43 @@ const missWords = (failed: GateMiss[]): string => clip(failed.map((f) => `${f.id
 
 /**
  * The overlord's check of a card report (design 2.5 point 2). Accept when every required gate is `yes` by the runner with
- * evidence and the answer fields match `returns`; a report with status `failed` is an honest no and is accepted (the mission
- * judge decides). `tries` counts this card's reports so far, this one included: the first miss returns the card, the second
+ * evidence (or `unsure` with evidence: accepted as "not fully checked", k62n) and the answer fields match `returns`; a proven `no`
+ * still counts as a miss; a report with status `failed` is an honest no and is accepted (the mission judge decides). `tries` counts this card's reports so far, this one included: the first miss returns the card, the second
  * asks the owner (Advisor, Operator) or blocks it gate_unmet (Supervisor).
  */
 export function acceptCard(card: MissionCard, report: CardReport | null | undefined, tries: number): AcceptDecision {
   const failed: GateMiss[] = [];
+  const unchecked: GateMiss[] = [];
   if (!report) {
     failed.push({ id: "report", says: "The card sends its report", evidence: "no card report reached the main machine" });
   } else if (report.status === "failed") {
     const why = report.summary.trim() || card.title;
-    return { to: "accept", failed, line: `${cardName(card)} found an honest no: ${clip(why, 200)}. The mission check decides what it means.` };
+    return { to: "accept", failed, unchecked, line: `${cardName(card)} found an honest no: ${clip(why, 200)}. The mission check decides what it means.` };
   } else if (report.status !== "done") {
     failed.push({ id: "status", says: "The card is done", evidence: `the card ended ${report.status}` });
   } else {
     for (const gate of card.gates) {
       if (!gate.required) continue;
-      const miss = gateMiss(gate.id, gate.says, report.gates.find((g) => g.id === gate.id));
-      if (miss) failed.push(miss);
+      const c = gateCheck(gate.id, gate.says, report.gates.find((g) => g.id === gate.id));
+      if (c.miss) failed.push(c.miss);
+      if (c.unchecked) unchecked.push(c.unchecked);
     }
     failed.push(...returnMisses(card, report.result));
   }
-  if (failed.length === 0) return { to: "accept", failed, line: `${cardName(card)} passed its checks: ${clip(card.title, 160)}.` };
+  if (failed.length === 0 && unchecked.length > 0) {
+    return { to: "accept", failed, unchecked, line: `${cardName(card)} is accepted but not fully checked: ${clip(card.title, 160)}. Not fully checked: ${missWords(unchecked)}. Going on; say Stop to end the mission.` };
+  }
+  if (failed.length === 0) return { to: "accept", failed, unchecked, line: `${cardName(card)} passed its checks: ${clip(card.title, 160)}.` };
   if (tries <= 1) {
-    return { to: "return", failed, line: `${cardName(card)} did not pass its checks: ${missWords(failed)}. Sending it once more with what was missing.` };
+    return { to: "return", failed, unchecked: [], line: `${cardName(card)} did not pass its checks: ${missWords(failed)}. Sending it once more with what was missing.` };
   }
   if (card.mode === "supervisor") {
-    return { to: "block", failed, block_reason: BLOCK_GATE_UNMET, line: `${cardName(card)} did not pass its checks twice: ${missWords(failed)}. It stops here.` };
+    return { to: "block", failed, unchecked: [], block_reason: BLOCK_GATE_UNMET, line: `${cardName(card)} did not pass its checks twice: ${missWords(failed)}. It stops here.` };
   }
   return {
     to: "ask",
     failed,
+    unchecked: [],
     line: `I stopped at card ${card.card_no} of ${card.cards}: "${clip(card.title, 100)}". It did not pass its checks twice: ${missWords(failed)}. Nothing else of this card runs. Reply Retry (send this card once more), Accept (take it as it is) or Stop (end the mission).`,
   };
 }

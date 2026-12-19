@@ -65,10 +65,11 @@ test("acceptCard: a gate only the agent claims, no evidence, a missing field or 
   assert.deepEqual(acceptCard(card(1), agentOnly, 1).failed.map((f) => f.id), ["G1"]);
   const noEvidence = report({ gates: [{ id: "G1", met: "yes", by: "runner", evidence: " " }, { id: "G2", met: "yes", by: "runner", evidence: "ok" }] });
   assert.deepEqual(acceptCard(card(1), noEvidence, 1).failed.map((f) => f.id), ["G1"]);
-  const unsure = report({ gates: [{ id: "G1", met: "unsure", by: "runner", evidence: "canvas app, page not readable" }, { id: "G2", met: "yes", by: "runner", evidence: "ok" }] });
-  const u = acceptCard(card(1), unsure, 1);
+  // k62n: an unsure gate WITH evidence is no longer a miss (see the next tests); one with no evidence still is
+  const unsureNoEvidence = report({ gates: [{ id: "G1", met: "unsure", by: "runner", evidence: " " }, { id: "G2", met: "yes", by: "runner", evidence: "ok" }] });
+  const u = acceptCard(card(1), unsureNoEvidence, 1);
   assert.equal(u.to, "return");
-  assert.equal(u.failed[0]!.evidence, "canvas app, page not readable");
+  assert.match(u.failed[0]!.evidence, /no evidence/);
   // the answer fields are checked against `returns` again here: the runner's yes does not cover a missing callsign
   const wrongKind = report({ result: { callsign: 42 } });
   assert.deepEqual(acceptCard(card(1), wrongKind, 1).failed.map((f) => f.id), ["callsign"]);
@@ -77,6 +78,56 @@ test("acceptCard: a gate only the agent claims, no evidence, a missing field or 
   const none = acceptCard(card(1), null, 1);
   assert.equal(none.to, "return");
   assert.match(none.failed[0]!.evidence, /no card report/);
+});
+
+const UNSURE = (evidence = "canvas app, page not readable"): CardReport =>
+  report({ gates: [{ id: "G1", met: "unsure", by: "runner", evidence }, { id: "G2", met: "yes", by: "runner", evidence: "callsign=QFA2" }] });
+
+test("k62n (a): an unsure runner gate with its evidence is accepted, marked not fully checked, with the gate and the reason", () => {
+  const d = acceptCard(card(1), UNSURE(), 1);
+  assert.equal(d.to, "accept");
+  assert.deepEqual(d.failed, []);
+  assert.deepEqual(d.unchecked.map((u) => u.id), ["G1"]);
+  assert.match(d.line, /not fully checked/i);
+  assert.match(d.line, /G1 \(The flight is shown on the page\): canvas app, page not readable/);
+  // every kind of doubt the runner can have takes the same way: a clock-only quote, an input the page does not show, owner and judge gates
+  for (const why of ["the only lines you quoted change by themselves", "the page does not show travel_mode=driving outside a text box", "only the owner can confirm this", "only the main machine can judge this"]) {
+    const x = acceptCard(card(1), UNSURE(why), 1);
+    assert.equal(x.to, "accept", why);
+    assert.match(x.line, new RegExp(why.slice(0, 30)));
+  }
+  // a card whose gates are all yes is plainly passed, not marked
+  const plain = acceptCard(card(1), report(), 1);
+  assert.deepEqual(plain.unchecked, []);
+  assert.doesNotMatch(plain.line, /not fully checked/i);
+  // the same on the second report of a card: still accepted, never asked
+  assert.equal(acceptCard(card(1), UNSURE(), 2).to, "accept");
+  assert.equal(acceptCard(card(1, { mode: "supervisor" }), UNSURE(), 2).to, "accept");
+});
+
+test("k62n (b): a proven mismatch (met=no) still blocks, also beside an unsure gate; the unsure one is not named as the miss", () => {
+  const both = report({ gates: [{ id: "G1", met: "unsure", by: "runner", evidence: "page not readable" }, { id: "G2", met: "no", by: "runner", evidence: "callsign=QFA9 is not on the page" }] });
+  const first = acceptCard(card(1), both, 1);
+  assert.equal(first.to, "return");
+  assert.deepEqual(first.failed.map((f) => f.id), ["G2"]);
+  assert.deepEqual(returnNotes(first), ["last try: G2 not met: callsign=QFA9 is not on the page"]);
+  const sup = acceptCard(card(1, { mode: "supervisor" }), both, 2);
+  assert.equal(sup.to, "block");
+  assert.equal(sup.block_reason, "gate_unmet");
+  assert.doesNotMatch(sup.line, /G1/);
+  assert.equal(acceptCard(card(1), both, 2).to, "ask");
+});
+
+test("k62n (c): what is not a runner's unsure with evidence behaves as before: agent-only claim, no gate, a wrong-kind field, an unsure with no evidence", () => {
+  const agentUnsure = report({ gates: [{ id: "G1", met: "unsure", by: "agent", evidence: "looks fine to me", claimed: "yes" }, { id: "G2", met: "yes", by: "runner", evidence: "ok" }] });
+  assert.deepEqual(acceptCard(card(1), agentUnsure, 1).failed.map((f) => f.id), ["G1"]);
+  const missingGate = report({ gates: [{ id: "G2", met: "yes", by: "runner", evidence: "ok" }] });
+  assert.match(acceptCard(card(1), missingGate, 1).failed[0]!.evidence, /did not check/);
+  assert.deepEqual(acceptCard(card(1), report({ ...UNSURE(), result: { callsign: 42 } }), 1).failed.map((f) => f.id), ["callsign"]);
+  assert.deepEqual(acceptCard(card(1), report({ ...UNSURE(), result: {} }), 1).failed.map((f) => f.id), ["callsign"]);
+  const blank = acceptCard(card(1), UNSURE("  "), 1);
+  assert.equal(blank.to, "return");
+  assert.deepEqual(blank.unchecked, []);
 });
 
 test("acceptCard: status failed is an honest no and is accepted (the mission judge decides)", () => {
@@ -208,6 +259,28 @@ test("accept -> done: the child goes ready and its assign carries from_cards {c1
     assert.deepEqual(bodyCard(child).information.from_cards, { "c1.callsign": "QFA2" });
     // nothing is rewritten in the queue: the stored body keeps the card as planned
     assert.deepEqual((JSON.parse(t.tasks.store.get(c2)!.body) as { card: MissionCard }).card.information.from_cards, {});
+    assert.deepEqual(t.errors, []);
+  } finally {
+    t.close();
+  }
+});
+
+test("k62n: a card with an unsure runner gate goes done through the lane; the owner's text says not fully checked, the result stays the plain fields", async () => {
+  const t = rig();
+  try {
+    const { c1, c2 } = await t.create();
+    await t.dispatcher.dispatchReady();
+    await t.minionReports(UNSURE("the page does not show travel_mode=driving outside a text box"));
+    await t.poll();
+    const outcomes = t.ledger.events.filter((e) => e.kind === "task_result" && e.payload.task_id === c1).map((e) => e.payload.outcome);
+    assert.deepEqual(outcomes, ["review", "accepted", "done"], "no return, no block, no question");
+    const accepted = t.ledger.events.find((e) => e.kind === "task_result" && e.payload.task_id === c1 && e.payload.outcome === "accepted")!;
+    assert.match(String(accepted.payload.text), /not fully checked/i);
+    assert.match(String(accepted.payload.text), /G1 .*travel_mode=driving/);
+    assert.deepEqual(accepted.payload.result, { callsign: "QFA2" }, "the mark rides the text, never the result a later card reads");
+    assert.equal(t.tasks.store.get(c1)!.state, "done");
+    assert.equal(t.tasks.store.get(c2)!.state, "ready");
+    assert.deepEqual(t.asks, []);
     assert.deepEqual(t.errors, []);
   } finally {
     t.close();
