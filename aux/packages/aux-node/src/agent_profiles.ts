@@ -189,6 +189,25 @@ export function upgradeAssistPersona(text: string): string {
   return `${text.slice(0, p.at)}${p.prefix}${JSON.stringify(`${base}\n\n${ASSIST_RULES_BLOCK}`)}${text.slice(p.at + p.len)}`;
 }
 
+const STEP_RULES_HEAD = "Kheira step rules (k62h-";
+const STEP_RULES_TEXT = [WORKER_PERSONA, PANE_HELP].join("\n\n");
+/** k62h: what a mission step on the main machine needs in its system prompt (it runs on agent overlord, not on worker). One copy of the words: WORKER_PERSONA and PANE_HELP. */
+export const STEP_RULES_BLOCK = `${STEP_RULES_HEAD}${createHash("sha256").update(STEP_RULES_TEXT).digest("hex").slice(0, 8)}): they hold for every mission step you run on this machine.\n\n${STEP_RULES_TEXT}`;
+
+/**
+ * k62h (docs/v1.3.2/k62a-reply-compare.md E1): the overlord profile's persona carries the step rules block once. The
+ * owner's own persona words stay in front of it; an older block is replaced. Same shape as upgradeAssistPersona; a persona
+ * we cannot read (multi-line TOML) is left alone. Other lines (role, model, toolsets) never change.
+ */
+export function upgradeOverlordPersona(text: string): string {
+  const p = personaOf(text);
+  if (!p) return `persona = ${JSON.stringify(STEP_RULES_BLOCK)}\n${text}`;
+  if (p.value === null || p.value.includes(STEP_RULES_BLOCK)) return text;
+  const cut = p.value.startsWith(STEP_RULES_HEAD) ? 0 : p.value.indexOf(`\n\n${STEP_RULES_HEAD}`);
+  const own = (cut >= 0 ? p.value.slice(0, cut) : p.value).trimEnd();
+  return `${text.slice(0, p.at)}${p.prefix}${JSON.stringify(own ? `${own}\n\n${STEP_RULES_BLOCK}` : STEP_RULES_BLOCK)}${text.slice(p.at + p.len)}`;
+}
+
 /** True when `<configDir>/agents/overlord-assist.toml` holds the current rules block in its persona (system prompt). */
 export function assistRulesInProfile(configDir: string): boolean {
   const text = readText(path.join(configDir, "agents", `${ASSIST_PROFILE}.toml`));
@@ -458,6 +477,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
     if (text === null) return;
     let next = name === PLANNER_PROFILE ? text : withToolset(text, PANE_TOOLSET); // the planner has no pane tools
     if (name === ASSIST_PROFILE) next = upgradeAssistPersona(restrictAssistToolsets(withToolset(withToolset(next, "vision"), "fleet"), ASSIST_TOOLSETS, [...ASSIST_FORBIDDEN, ...ASSIST_PLAIN_CHAT_DROP]));
+    if (name === "overlord") next = upgradeOverlordPersona(next);
     if (name === PLANNER_PROFILE) next = restrictAssistToolsets(next, PLANNER_TOOLSETS, PLANNER_FORBIDDEN);
     const noLegacy = dropLegacyContextPreset(next);
     if (noLegacy !== next) {

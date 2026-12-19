@@ -405,3 +405,36 @@ test("k62c: the old 'You have no tools' head goes even when the rules block is a
   assert.match(up, /\nrole = "assistant"\n$/);
   assert.equal(upgradeAssistPersona(up), up, "idempotent");
 });
+
+// k62h (docs/v1.3.2/k62a-reply-compare.md E1): mission steps on the main machine run on agent overlord
+// (fleet.ts selfAgent picks overlord because worker.toml has no core account). On install and upgrade,
+// overlord.toml's persona gets WORKER_PERSONA and PANE_HELP (idempotent, keeping the owner's own head
+// and other lines); overlord-assist's persona is unchanged.
+test("k62h: ensureOverlordAgentProfiles gives overlord.toml WORKER_PERSONA and PANE_HELP; overlord-assist unchanged", async () => {
+  const { WORKER_PERSONA, PANE_HELP, ASSIST_SYSTEM_PERSONA } = await import("./agent_profiles.ts");
+  const persona = (t: string) => JSON.parse(/^persona = (".*")$/m.exec(t)![1]!) as string;
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "k62h-overlord-"));
+  try {
+    fs.mkdirSync(path.join(cfg, "agents"));
+    const origOverlord = 'persona = "You are the Trellis overlord planner."\nrole = "tester"\nmodel = "m1"\ntoolsets = ["memory", "pane"]\n';
+    fs.writeFileSync(path.join(cfg, "agents", "overlord.toml"), origOverlord);
+    const res = ensureOverlordAgentProfiles(cfg);
+    assert.ok(res.changed.includes("overlord"), "overlord.toml should be upgraded");
+    const up = read(cfg, "overlord");
+    const upPersona = persona(up);
+    assert.ok(upPersona.startsWith("You are the Trellis overlord planner.\n\n"), "owner head kept");
+    assert.ok(upPersona.includes(WORKER_PERSONA), "overlord persona includes WORKER_PERSONA");
+    assert.ok(upPersona.includes(PANE_HELP), "overlord persona includes PANE_HELP");
+    assert.match(up, /\nrole = "tester"\n/, "role kept");
+    assert.match(up, /\nmodel = "m1"\n/, "model kept");
+    assert.match(up, /\ntoolsets = \["memory", "pane"\]\n/, "toolsets kept");
+    // overlord-assist persona is unchanged
+    assert.equal(persona(read(cfg, "overlord-assist")), ASSIST_SYSTEM_PERSONA);
+    // idempotent on second run
+    const res2 = ensureOverlordAgentProfiles(cfg);
+    assert.equal(res2.changed.includes("overlord"), false, "second run is idempotent");
+    assert.equal(read(cfg, "overlord"), up);
+  } finally {
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+});
