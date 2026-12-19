@@ -932,7 +932,7 @@ CARDS = [
    out="the step check (k62g); the stop path (k62e); the planner and cards_prompt.ts; accept.ts rules; the typing approval (k62i)."),
  # ------------------------------------------------------------------ wave 16 (Cheng 19 Dec 'Open a card and check why the claude subscription fail'; diagnose first)
  C(key="k62k", kind="fix", who="t3-claude", pts=3, wave=16, item="5", owner=True, go=GO62K,
-   title="v1.3.2 k62k: Claude Opus 5.5 on the Claude account fails every request with a 400 about cache_control (diagnose first)",
+   title="v1.3.3 k62k: Claude Opus 5.5 on the Claude account fails every request with a 400 about cache_control (diagnose first)",
    owns=[CB + "claudebridge.go", CB + "claudebridge_test.go", CB + "sse.go", LEARN],
    accept=ACC(go=True),
    steps=["Why (Ryzen v1.3.2, 19 Dec). After the owner set the agents to model claude-opus-5-5[1m] (provider claude, api anthropic-messages, "
