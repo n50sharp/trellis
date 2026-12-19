@@ -29,6 +29,7 @@ CREATE = "--create" in ARGS
 P = "aux/packages"
 AT = "aux/packages/tools/src/"
 AN, AR, MI, MS = f"{P}/aux-node/src/", f"{P}/agent-runtime/src/", f"{P}/mission/src/", f"{P}/mission/static/"
+CB = "core/internal/claudebridge/"
 SDK, MEM = f"{P}/aux-sdk/src/", f"{P}/memory/src/"
 LEARN = ".trail/learnings/**"
 D = "docs/v1.3.2/"
@@ -91,6 +92,7 @@ LIVE = ("\n\nLIVE ON RYZEN (this card drives the installed Kheira 1.3.1 on Ryzen
 OWNER_GO = ("OWNER DECISION (Cheng 18 Dec, verbatim: \"Go\", then \"All\" = build every held v1.3.2 card, taking each design's "
             "RECOMMENDED option on every open point; install is a separate later yes). Applied here: ")
 GO62I = "Cheng 19 Dec: 'Go with 1. Create n install' (create both fix cards, then rebuild and reinstall on Ryzen)"
+GO62K = "Cheng 19 Dec: 'Open a card and check why the claude subscription fail. Check now'"
 GO62 = "Cheng 19 Dec: 'Approved the remaining build and then install' (the K62 gaps from k62a that were never carded)"
 
 
@@ -928,6 +930,45 @@ CARDS = [
           "lines decide; if none remain, 'unsure' not 'no'."],
    test="card_evidence.test.ts: a quoted clock line is not proof or failure, and an input shown only in a text box counts (red on main); a result not on the page stays unmet",
    out="the step check (k62g); the stop path (k62e); the planner and cards_prompt.ts; accept.ts rules; the typing approval (k62i)."),
+ # ------------------------------------------------------------------ wave 16 (Cheng 19 Dec 'Open a card and check why the claude subscription fail'; diagnose first)
+ C(key="k62k", kind="fix", who="t3-claude", pts=3, wave=16, item="5", owner=True, go=GO62K,
+   title="v1.3.2 k62k: Claude Opus 5.5 on the Claude account fails every request with a 400 about cache_control (diagnose first)",
+   owns=[CB + "claudebridge.go", CB + "claudebridge_test.go", CB + "sse.go", LEARN],
+   accept=ACC(go=True),
+   steps=["Why (Ryzen v1.3.2, 19 Dec). After the owner set the agents to model claude-opus-5-5[1m] (provider claude, api anthropic-messages, "
+          "egress_profile claude; C:\\ProgramData\\Trellis\\auxconf\\models.toml and agents\\overlord.toml, overlord-assist.toml, worker.toml, set 19 Dec "
+          "5:02 pm), EVERY Overlord chat request fails, even the one-word ask 'Reply with the single word: ready'. The chat answer is exactly: "
+          "'The model stopped answering (400 {\"error\":{\"message\":\"API Error: 400 A maximum of 4 blocks with cache_control may be provided. "
+          "Found 5.\",\"type\":\"unknown\"},\"type\":\"error\"}), so the answer was not finished.' stop_reason error, 6-17 s per try. Real runs "
+          "(quote): ~/.cache/vision-probe-plain/p1.jsonl (the one-word ask) and ~/.cache/vision-probe-*/v1.jsonl (the vision ask). "
+          "Before 5:02 pm the Nous models answered fine (OSIRIS, 19 Dec). The Ryzen backups agents\\overlord-assist.toml."
+          "bak-20261217-claude and background.toml.bak-20261217-cap show the claude model was tried on 17 Dec too: check whether the same error "
+          "was seen then and say what you found. "
+          + TR("trail ask 'claude bridge request body cache_control'", "trail skeleton core/internal/claudebridge/claudebridge.go",
+               "trail callers parseRequest", "trail ask 'egress profile claude anthropic messages'"),
+          "REPRODUCE (step 1) on Ryzen with a real request through the Claude bridge, and quote the response. Only on Ryzen "
+          "(ryzen-test.sh / kheira-accept): send the one-word ask through the installed bridge path on Ryzen as the "
+          "orchestrator allows (ask the orchestrator in the handoff for a live run; never install or restart Kheira). Quote the request the bridge received and the response. If you cannot reproduce it, say so and stop.",
+          "VERIFIED vs GUESS (step 2), in the handoff, line by line. The orchestrator's lead (NOT verified, prove or rule out): there is no "
+          "cache_control string anywhere in the repo's own source; it exists only in the vendored pi-ai library (@earendil-works/pi-ai/api/"
+          "anthropic-messages), used by aux/packages/agent-runtime/src/sub_agent.ts, steer.ts, lane.ts and the turn runner. The request goes "
+          "through core/internal/claudebridge/claudebridge.go: parseRequest (~L111-170) turns the Anthropic Messages body into frames for "
+          "'claude -p --input-format stream-json ... --tools \'\' --system-prompt-file ...' (argv ~L186), the native claude CLI on the "
+          "subscription login. Guess: pi-ai marks some content blocks with cache_control, the bridge forwards the frames, the CLI adds its own "
+          "markers, the total reaches 5 and the API limit is 4. Prove it by logging the count of cache_control blocks per part (system, tools, each message) in the body the bridge receives and in the frames it hands to the CLI. If the count "
+          "in the body is 4 or fewer and the CLI adds the rest, or if it is some other cause, say so plainly.",
+          "RED TEST (step 3) first in claudebridge_test.go (fails on main for the real cause, quote the failing run; Go tests only through "
+          "ryzen-test.sh go): the frames the bridge sends carry at most 4 cache_control blocks for a body shaped like the real pi-ai request "
+          "(copy the real counts you proved in step 2, not this lead), and the system prompt and message text are otherwise unchanged. The test "
+          "must name the real cause you proved, not the lead above.",
+          "FIX (step 4) at the line step 2 proved: smallest change in claudebridge.go (or sse.go if the error text path is the cause). Keep every existing bridge test green."
+          " If the cause is NOT in owns (the vendored pi-ai library, "
+          "the agent-runtime callers sub_agent.ts, steer.ts, lane.ts, the turn runner, the egress profile, models.toml, or the claude CLI itself), STOP: build nothing, write in result.json which file and why, and do not widen owns. Report any file outside owns and stop.",
+          "OPEN (build the default, say so): 1. where cache_control is cut: default = in the bridge, before the frames go to the CLI, keeping the "
+          "last blocks (the newest are the ones worth caching); never reorder or drop message text. 2. a body with 4 or fewer is passed through "
+          "byte for byte."],
+   test="claudebridge_test.go: the frames sent to the CLI carry at most 4 cache_control blocks for a pi-ai shaped body (red on main), text unchanged",
+   out="the vendored pi-ai library; agent-runtime callers; models.toml and agent toml on Ryzen; any install or restart of Kheira on Ryzen"),
 ]
 
 
@@ -939,7 +980,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j"}
+PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k"}
 
 
 def lanes():
