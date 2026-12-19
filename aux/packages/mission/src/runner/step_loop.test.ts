@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { minion } from "@trellis/fleet";
 import { createMissionRunner } from "./run.ts";
 import { resolveAnswer } from "./step_loop.ts";
+import * as loop from "./step_loop.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
 import type { StepPort } from "./steps.ts";
 import type { MissionAgentPort, MissionTurnRequest } from "./types.ts";
@@ -30,10 +31,10 @@ const followStep = { step_no: 2, instruction: "Follow that same aircraft", goal:
  * names the owner's answers); an answer of undefined leaves that question unanswered (the wait runs out after pauseWaitMs), a function
  * is called instead of answering.
  */
-function rig(o: { steps: Array<Record<string, unknown>>; answers: Array<string | undefined | (() => void)>; pauseWaitMs?: number; mission?: string; mode?: string }) {
+function rig(o: { steps: Array<Record<string, unknown>>; answers: Array<string | undefined | (() => void)>; pauseWaitMs?: number; mission?: string; mode?: string; noAppName?: boolean; pageLines?: string[]; said?: string }) {
   const sent: Sent[] = [];
   const turns: MissionTurnRequest[] = [];
-  const page: Page = { lines: ['textbox "Place: Singapore"'] };
+  const page: Page = { lines: o.pageLines ?? ['textbox "Place: Singapore"'] };
   const mission = o.mission ?? "mis-n22";
   const answers = [...o.answers];
   let asked = 0;
@@ -58,7 +59,7 @@ function rig(o: { steps: Array<Record<string, unknown>>; answers: Array<string |
         page.lines = [...livePage];
         return { stop_reason: "end", text: YES };
       }
-      return { stop_reason: "end", text: NO };
+      return { stop_reason: "end", text: o.said ?? NO };
     },
   };
   const steps: StepPort = { look: async () => [...page.lines] };
@@ -107,7 +108,7 @@ function rig(o: { steps: Array<Record<string, unknown>>; answers: Array<string |
         run_id: "run-t1",
         mission_id: mission,
         app_id: "app-1",
-        app: { app_id: "app-1", source: "web", origin, name: "Map" },
+        app: { app_id: "app-1", source: "web", origin, ...(o.noAppName ? {} : { name: "Map" }) },
         body: JSON.stringify({ mission_id: mission, app_origin: origin, instruction: "do the steps", steps_meta: o.steps, ...(o.mode ? { mode: o.mode } : {}) }),
       } as never);
       let timer: NodeJS.Timeout | undefined;
@@ -308,4 +309,69 @@ test("N22 resolveAnswer: the watch with nothing chosen: worked is a Skip, Retry 
 test("N22 resolveAnswer: a 'go to step' that names no step asks again on both paths (steer never sends one)", () => {
   assert.deepEqual(resolveAnswer("goto", undefined, UNCONFIRMED), { to: "again" });
   assert.deepEqual(resolveAnswer("goto", undefined, NOTHING_CHOSEN), { to: "again" });
+});
+
+// ---- k62g: a step the agent did is not left "not confirmed" (k62a-g1, docs/v1.3.2/k62a-reply-compare.md) ----
+// The page lines are the k62a runs' own: M-A1-r1 / M-A3-r1 (run-20261217T210342Z, run-20261217T220638Z) blocked the load step 3 of 3 on
+// a page that showed the OSIRIS title ('page "OSIRIS — Open Source Intelligence Platform | ..."') and nothing else the done-when names.
+// The mission's app was given by its address only, so the runner had no app name to match the title with. Which name the real runs
+// carried is NOT proven (the runs did not log it); a mission whose app has no name is the case replayed here.
+
+const OSIRIS_TITLE = 'page "OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T"';
+const OSIRIS_PAGE = [OSIRIS_TITLE, 'panel "Page: OSIRIS — Open Source Intelligence Platform | Live Flight …"'];
+const loadStep = { step_no: 1, instruction: "Open OSIRIS and wait for the map to finish loading", goal: "OSIRIS is open", done_when: "The map is on screen and the page has finished loading", kind: "once", way_hint: "agent" };
+const searchStep = { step_no: 1, instruction: "Search OSIRIS for Gardens by the Bay and submit the search", goal: "The map shows Gardens by the Bay", done_when: "The map has moved to Gardens by the Bay", kind: "once", way_hint: "agent" };
+const SAW_MAP = "OSIRIS is open and the map is up.\nStep done: yes";
+
+test("k62g: a load step on the OSIRIS title page is confirmed by the app being open, with no agent turn (M-A1-r1 page, app has no name)", async () => {
+  const r = rig({ steps: [loadStep], answers: [], noAppName: true, pageLines: OSIRIS_PAGE, said: SAW_MAP });
+  await r.run();
+  assert.equal(r.end().kind, "task.result", r.lines().join("\n"));
+  assert.deepEqual(r.results().map(view), [{ step: 1, confirmed: true }]);
+  assert.equal(r.turns.length, 0, "the page already shows the app open: no agent turn that could wander off");
+  assert.ok(r.lines().some((l) => /^Step 1 of 1 confirmed/.test(l) && /the app is open/.test(l)), r.lines().join("\n"));
+  assert.ok(!r.lines().some((l) => /not confirmed yet|I stopped at step/.test(l)), r.lines().join("\n"));
+});
+
+test("k62g: a load step is not confirmed by another site's page (the title names a different app)", async () => {
+  const r = rig({ steps: [loadStep], answers: [undefined], pauseWaitMs: 30, noAppName: true, pageLines: ['page "Example Domain"', 'address "https://example.com/"'], said: SAW_MAP });
+  await r.run();
+  assert.equal(r.end().payload["block_reason"], "step_unconfirmed", "another site's page never confirms an app-open step");
+});
+
+test("k62g: a done-when only the map can show: the agent's 'Step done: yes' counts when the page shows the app open and no failure", async () => {
+  const r = rig({ steps: [searchStep], answers: [], noAppName: true, pageLines: [...OSIRIS_PAGE, 'button "Search"'], said: "The map jumped to Gardens by the Bay.\nStep done: yes" });
+  await r.run();
+  assert.deepEqual(r.results().map(view), [{ step: 1, confirmed: true }], r.lines().join("\n"));
+  assert.ok(r.lines().some((l) => /^Step 1 of 1 confirmed \(agent, lenient\)/.test(l)), r.lines().join("\n"));
+  assert.equal(r.turns.length, 1);
+});
+
+test("k62g: the same map step is not confirmed when the agent says no, or the page is not the app's", async () => {
+  const no = rig({ steps: [searchStep], answers: [undefined], pauseWaitMs: 30, noAppName: true, pageLines: [...OSIRIS_PAGE, 'button "Search"'], said: "I could not find it.\nStep done: no" });
+  await no.run();
+  assert.equal(no.end().payload["block_reason"], "step_unconfirmed", "the agent's own no stands");
+  const other = rig({ steps: [searchStep], answers: [undefined], pauseWaitMs: 30, pageLines: ['page "Example Domain"'], said: "The map jumped to Gardens by the Bay.\nStep done: yes" });
+  await other.run();
+  assert.equal(other.end().payload["block_reason"], "step_unconfirmed", "a page that is not the app: the word alone is not enough");
+});
+
+test("k62g: every step check logs ONE line: the done-when, the page read, the words check's answer and the port's confirm (none here), capped at 160 chars a page line", async () => {
+  const lines: string[] = [];
+  const old = loop.stepCheckLog.write;
+  loop.stepCheckLog.write = (l: string) => void lines.push(l);
+  try {
+    const r = rig({ steps: [loadStep], answers: [undefined], pauseWaitMs: 30, noAppName: true, pageLines: [...OSIRIS_PAGE, `text "${"x".repeat(400)}"`], said: SAW_MAP });
+    await r.run();
+  } finally {
+    loop.stepCheckLog.write = old;
+  }
+  assert.ok(lines.length >= 1, "a check ran and logged");
+  const line = lines[0]!;
+  assert.ok(!line.includes("\n"), "one line");
+  assert.match(line, /step 1/);
+  assert.match(line, /done_when="The map is on screen and the page has finished loading"/);
+  assert.match(line, /page "OSIRIS — Open Source Intelligence Platform/);
+  assert.match(line, /confirm: none/, "no port.confirm in this rig: the log says so");
+  assert.ok(!/x{161}/.test(line), "a page line is cut at 160 chars");
 });

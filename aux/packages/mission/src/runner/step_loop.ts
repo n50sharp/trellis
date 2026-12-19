@@ -10,7 +10,7 @@ import type { minion } from "@trellis/fleet";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { ACTION_MAX, clip, inputsWords, plainText, RESULT_TEXT_MAX, resultText } from "./progress.ts";
 import { CHECK_CAP_MS, LATE, evidencePage, followedPick, isPlaceStep, lenientVerdict, namedThings, notDoneWords, nothingChosen, pickWords, placeEvidence, placesOf, saidNotDone, withinCap } from "./step_check.ts";
-import { appOpenStep, appShownOnPage, chatOnlyStep, confirmDoneWhen, missingReportData, clockText, nothingChosenQuestion, pausedQuestion, placeShown, saidDone, skillPromptLines, stuckLines, type OwnerReply, type StepPick, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, confirmDoneWhen, missingReportData, clockText, nothingChosenQuestion, pausedQuestion, pictureOnlyStep, placeShown, saidDone, skillPromptLines, stuckLines, type OwnerReply, type StepPick, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
 import { askBeforeEachStep, askWhenUnconfirmed, reportNoAnswer } from "../trust/policy.ts";
 import { runApprovals, type RunDecision } from "../trust/run_approvals.ts";
 import type { MissionAgentPort, MissionTurnOutcome, TurnIO } from "./types.ts";
@@ -450,6 +450,18 @@ async function beforeStep(s: RunnerState, run: Run, pause: boolean): Promise<boo
   }
 }
 
+/**
+ * k62g: where the step check's one log line goes (the daemon's stderr). Tests swap `write`. One line per check: the step's done-when, the
+ * page lines read, the words check's answer, the port's confirm (the daemon wires none: "confirm: none"), and the verdict.
+ */
+export const stepCheckLog = { write: (line: string): void => void process.stderr.write(`${line}\n`) };
+
+/** The one line of a step check (no line break, no page line over 160 chars). */
+function stepCheckLine(spec: StepSpec, page: string[], probe: { words: string; confirm: string }, got: { confirmed: boolean; evidence: string; lenient?: boolean }, said: string | undefined): string {
+  const one = (t: string): string => clip(t.replace(/\s+/g, " ").trim(), 160);
+  return `step check: step ${spec.n} done_when="${one(spec.done_when)}" page=[${page.map((l) => `"${one(l)}"`).join("; ")}] words: ${one(probe.words)} confirm: ${probe.confirm} said_done=${said ? (saidNotDone(said) ? "no" : /step done\s*:[\s*_]*yes\b/i.test(said) ? "yes" : "unclear") : "n/a"} -> ${got.confirmed ? "confirmed" : "not confirmed"}${got.lenient ? " (lenient)" : ""}: ${one(got.evidence)}`;
+}
+
 /** The advice for a stuck step: the port's recommendation lines and what was steered to the task, since the step began; newest last. */
 async function adviceFor(s: RunnerState, run: Run, since_ms: number): Promise<string[]> {
   let posted: string[] = [];
@@ -501,7 +513,16 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
   };
   // ONE page read (look and the smarter check together) under a hard cap; a read that fails or runs out of time is "not read", never a refusal.
   // `lenient`: the agent's own "Step done: yes" counts when the page does not show the step failed (lenientVerdict).
+  // k62g: what one check read and answered, for its one log line (stepCheckLine)
+  const probe: { words: string; confirm: string } = { words: "not read", confirm: "none" };
   const check = async (res?: StepSkillResult, lenient = false): Promise<{ confirmed: boolean; evidence: string; lenient?: boolean }> => {
+    probe.words = "not read";
+    probe.confirm = "none";
+    const got = await checkRaw(res, lenient);
+    stepCheckLog.write(stepCheckLine(spec, seen, probe, got, said));
+    return got;
+  };
+  const checkRaw = async (res?: StepSkillResult, lenient = false): Promise<{ confirmed: boolean; evidence: string; lenient?: boolean }> => {
     let page: string[] = [];
     let readable = true as boolean;
     let vetoed = false as boolean;
@@ -516,9 +537,11 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
       const b = ev.confirmed ? ev : { confirmed: false, evidence: confirmDoneWhen(spec.done_when, looked).evidence };
       let c = b.confirmed;
       let v = false;
+      probe.words = `${b.confirmed ? "confirmed" : "no"} (${b.evidence})`;
       if (port.confirm) {
         try {
           c = await port.confirm(spec, looked);
+          probe.confirm = c ? "asked, yes" : "asked, no";
           v = !c;
         } catch (err) {
           s.onError(err);
@@ -561,13 +584,17 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
     // a skill whose own end state the replay SAW is confirmed by that, even when the step's words name it differently
     if (!confirmed && res?.status === "done" && res.confirmed) return { confirmed: true, evidence: `the skill saw: ${res.confirmed}` };
     // A step that opens the app is done when the pane shows the app (its title or address), not only when every panel shows
-    const app = !confirmed && appOpen ? appShownOnPage(page, run.app, spec.done_when) : undefined;
+    const stepWords = `${spec.instruction} ${spec.done_when}`;
+    const app = !confirmed && appOpen ? appShownOnPage(page, run.app, stepWords) : undefined;
     if (app) return { confirmed: true, evidence: `the app is open: ${app}` };
     // The agent said it did the step and the page does not show it failed (an explicit OFF, error text, another place): accepted, marked lenient.
     // Never for a report-only step (its chat answer must carry the data), a step that saves/sends/deletes/buys/uploads, or when the node's own check said no.
     if (!confirmed && lenient && !vetoed && !chatOnlyStep(spec) && !SENSITIVE_STEP_RE.test(`${spec.instruction} ${spec.goal}`)) {
       const v = lenientVerdict({ step: spec, page, ...(said ? { said } : {}), readable, ...(run.places ? { places: run.places } : {}), ...(run.stepStartPage ? { before: run.stepStartPage } : {}), typed: run.typedNow ?? [] });
       if (v.accept) return { confirmed: true, evidence: v.evidence, lenient: true };
+      // k62g (owner default, Cheng 18 Dec): a done-when only the map can show (no page line says it): "Step done: yes" counts when the page shows the app open and no failure
+      const open = !v.failure && readable && page.length > 0 && saidDone(said) && !saidNotDone(said) && pictureOnlyStep(spec) ? appShownOnPage(page, run.app, stepWords) : undefined;
+      if (open) return { confirmed: true, evidence: clip(`the agent saw it on the map, and the app is open with no failure: ${open}`, 160), lenient: true };
     }
     return { confirmed, evidence: base.evidence };
   };

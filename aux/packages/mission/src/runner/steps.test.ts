@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { minion } from "@trellis/fleet";
 import { createMissionRunner } from "./run.ts";
-import { chatOnlyStep, confirmDoneWhen, replyOf, specsOf, type StepPort, type StepSkillCall, type StepSkillResult } from "./steps.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, confirmDoneWhen, pictureOnlyStep, replyOf, specsOf, type StepPort, type StepSkillCall, type StepSkillResult } from "./steps.ts";
 import type { MissionAgentPort, MissionTurnRequest } from "./types.ts";
 
 const origin = "http://app.test:4173";
@@ -332,4 +332,30 @@ test("a position without lat/lon labels is matched against the address", () => {
   const doneWhen = "the view is at 1.3500, 103.9900";
   assert.equal(confirmed(doneWhen, [`address "http://127.0.0.1:4173/#lat=1.3644&lon=103.9915"`]), true);
   assert.equal(confirmed(doneWhen, [`address "http://127.0.0.1:4173/#lat=51.5007&lon=-0.1246"`]), false);
+});
+
+// ---- k62g: the load step on a page that shows the app's title (k62a M-A1-r1 / M-A3-r1) ----
+const TITLE = 'page "OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T"';
+
+test("k62g appOpenStep: a Name the step gives is the app to open, with no app name known; a panel or layer is not", () => {
+  const once = (instruction: string) => ({ instruction, kind: "once" as const });
+  assert.equal(appOpenStep(once("Open OSIRIS and wait for the map to finish loading")), true);
+  assert.equal(appOpenStep(once("Open OSIRIS at http://127.0.0.1:3000 and wait for it to load, saying in the chat each thing you do")), true);
+  assert.equal(appOpenStep(once("Open the Directions panel")), false);
+  assert.equal(appOpenStep(once("Open OSIRIS and turn on Live Flights")), false, "it also does something in the app");
+  assert.equal(appOpenStep(once("open questions about the map")), false, "a plain word, not a Name");
+});
+
+test("k62g appShownOnPage: the title's site name, said as a word by the step, shows the app open; another site's title does not", () => {
+  const words = "Open OSIRIS and wait for the map to finish loading The map is on screen and the page has finished loading";
+  assert.equal(appShownOnPage([TITLE, 'panel "Page: OSIRIS — ..."'], {}, words), TITLE);
+  assert.equal(appShownOnPage(['page "Example Domain"', 'address "https://example.com/"'], {}, words), undefined);
+  assert.equal(appShownOnPage(['page "OSIRISX — maps"'], {}, words), undefined, "a whole word, not part of one");
+});
+
+test("k62g pictureOnlyStep: a done-when the map shows, never an ON/OFF state or a plain panel", () => {
+  assert.equal(pictureOnlyStep({ done_when: "The map has moved to Gardens by the Bay" }), true);
+  assert.equal(pictureOnlyStep({ done_when: "The map is on screen and the page has finished loading" }), true);
+  assert.equal(pictureOnlyStep({ done_when: "The Live Flights layer is ON and the map shows aircraft" }), false);
+  assert.equal(pictureOnlyStep({ done_when: "The details panel lists the callsign" }), false);
 });

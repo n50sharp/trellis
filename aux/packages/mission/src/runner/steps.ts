@@ -648,6 +648,9 @@ export function appOpenStep(spec: Pick<StepSpec, "instruction" | "kind">, appNam
     if (/\b(?:and|then)\s+(?:also\s+)?(?:turn|click|search|find|select|switch|zoom|set|type|enter|bring|follow|track|toggle|enable|disable|add|remove|move|pan|show|filter|pick|choose|press|run|draw|fly|go)\b/i.test(rest)) return false;
     if (name.length >= 3 && what.includes(name)) return true;
     if (/\b(app|application|site|web ?page|page|address|url)\b/.test(what)) return true;
+    // k62g: a Name the step itself gives ("Open OSIRIS and wait ..."), when the runner has no app name (an app given by its address only)
+    // or another one: only a candidate, the page's title must still name it (appShownOnPage)
+    if (/^[A-Z0-9]/.test((m[1] ?? "").trim()) && what.split(" ").length <= 4) return true;
   }
   return false;
 }
@@ -657,6 +660,11 @@ export function appOpenStep(spec: Pick<StepSpec, "instruction" | "kind">, appNam
  * an address on the app's origin. Undefined when the pane shows something else.
  */
 export function appShownOnPage(page: string[], app: { name?: string; origin?: string }, doneWhen = ""): string | undefined {
+  // k62g: the site's own name, the title's first part ("OSIRIS" of "OSIRIS — Open Source Intelligence Platform | ..."), when the step says it as a word
+  const siteIn = (title: string, wanted: string): boolean => {
+    const site = plainWords(title.split(/\s+[—–|-]\s+|\s*\|\s*/)[0] ?? "");
+    return site.length >= 3 && ` ${wanted} `.includes(` ${site} `);
+  };
   const name = app.name ? plainWords(app.name) : "";
   const want = plainWords(doneWhen);
   let origin = "";
@@ -669,7 +677,7 @@ export function appShownOnPage(page: string[], app: { name?: string; origin?: st
     const title = /^page "(.*)"$/.exec(line)?.[1];
     if (title !== undefined) {
       const t = plainWords(title);
-      if (t && ((name.length >= 3 && t.includes(name)) || (t.length >= 4 && want.includes(t)))) return line;
+      if (t && ((name.length >= 3 && t.includes(name)) || (t.length >= 4 && want.includes(t)) || siteIn(title, want))) return line;
       continue;
     }
     const address = /^address "(.*)"$/.exec(line)?.[1];
@@ -682,6 +690,15 @@ export function appShownOnPage(page: string[], app: { name?: string; origin?: st
     }
   }
   return undefined;
+}
+
+/**
+ * k62g: a done-when only a picture can show: the map, the globe or what is in view, with no ON/OFF state to read (the map is a canvas, its page
+ * lines may not say the place). Its proof is the agent's own "Step done: yes", taken when the page shows the app open and no failure.
+ */
+export function pictureOnlyStep(spec: Pick<StepSpec, "done_when">): boolean {
+  if (wordsOf(spec.done_when).exact.some((w) => w === "ON" || w === "OFF")) return false;
+  return /\b(?:map|globe|canvas|on screen|in view|zoomed|cent(?:re|er)(?:d|ed)?|jumped|moved|marker|highlighted)\b/i.test(spec.done_when);
 }
 
 export function saidDone(text: string | undefined): boolean {
