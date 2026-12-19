@@ -375,3 +375,122 @@ test("k62g: every step check logs ONE line: the done-when, the page read, the wo
   assert.match(line, /confirm: none/, "no port.confirm in this rig: the log says so");
   assert.ok(!/x{161}/.test(line), "a page line is cut at 160 chars");
 });
+
+// ---- k62m (v1.3.5): a steps mission is checked on its outcome and the agent's action record, not step by step (Cheng 19 Dec) ----
+// Replay of Ryzen 20261219T204911-steps step 2: the agent typed "Marina Bay Sands" into e56 and clicked the suggestion e1127 (both ok),
+// said "Step done: yes", and the runner's look shows the start box by its label only (look() writes no box value), so the done-when
+// could not be shown and the run stopped. The page is that check's own read (step check log, trimmed).
+const OSIRIS_STEP_PAGE = [
+  'page "OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T"',
+  'address "http://app.test:4173/?layers=maritime,satellites,cctv"',
+  'button "Directions"',
+  'button "Swap start and destination"',
+  'tab "DRIVE"',
+  'textbox "Choose a start"',
+  'button "Clear choose a start"',
+  'textbox "Choose a destination"',
+  'button "START NAVIGATION"',
+  'panel "via Keppel Road/吉宝路"',
+  'panel "18 min"',
+  'panel "8.1 km"',
+  'panel "ZULU 12:53:25Z"',
+];
+const SET_START = { step_no: 1, instruction: "Set Marina Bay Sands as the starting point of the route", goal: "Marina Bay Sands is the route's start", done_when: "The route panel shows Marina Bay Sands as the start", kind: "once", way_hint: "agent" };
+const SHOW_SUMMARY = { step_no: 2, instruction: "Show the route summary", goal: "the summary shows", done_when: 'the panel shows "18 min"', kind: "once", way_hint: "agent" };
+const SET_SAID = 'I set Marina Bay Sands as the start of the route in OSIRIS, and the Directions panel\'s start box now reads "Marina Bay Sands".\n\nStep done: yes';
+
+/** A steps run whose agent may act on the page first (io.step: the runner's action record), in Supervisor (no question waits). */
+function stepRig(o: { said: string; acts?: Array<{ summary: string; action: string; outcome: string; ok?: boolean }>; page?: string[]; mode?: string }) {
+  const sent: Sent[] = [];
+  const turns: MissionTurnRequest[] = [];
+  const sender: minion.FleetSender = { send: async (kind, payload) => void sent.push({ kind, payload: payload as Record<string, unknown> }) };
+  const agent: MissionAgentPort = {
+    runTurn: async (req, io) => {
+      turns.push(req);
+      if (/Do ONLY this step now: Show the route summary/.test(req.text)) return { stop_reason: "end", text: "The summary reads 18 min. Step done: yes" };
+      for (const a of o.acts ?? []) await io.step({ tools: ["pane_act"], ...a });
+      return { stop_reason: "end", text: o.said };
+    },
+  };
+  const mr = createMissionRunner({
+    stepPauseMs: 0,
+    pauseWaitMs: 50,
+    host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] },
+    agent,
+    allowOrigin: () => true,
+    storeBlob: async () => "sha256:k62m",
+    sender,
+    steps: { look: async () => [...(o.page ?? OSIRIS_STEP_PAGE)] },
+  });
+  const runner = new minion.TaskRunner({
+    sender: mr.sender(sender),
+    agents: mr.agents({ listAgents: async () => [{ agent: "m1" }], runTurn: async () => ({ stop_reason: "end", text: "plain" }), cancelTurn: async () => undefined }),
+    defaultAgent: "m1",
+    storeResult: mr.storeResult(async () => "sha256:plain"),
+    scheduleEvery: () => () => undefined,
+  });
+  mr.install(runner);
+  const lines = (): string[] => sent.filter((s) => s.kind === "task.progress").map((s) => String(s.payload["text"] ?? ""));
+  return {
+    turns,
+    lines,
+    blocked: () => sent.find((s) => s.kind === "task.blocked")?.payload,
+    result: () => sent.find((s) => s.kind === "task.result")?.payload,
+    run: async (): Promise<void> => {
+      await runner.assign({
+        task_id: "t1",
+        run_id: "run-t1",
+        mission_id: "mis-k62m",
+        app_id: "app-1",
+        app: { app_id: "app-1", source: "web", origin, name: "OSIRIS" },
+        body: JSON.stringify({ mission_id: "mis-k62m", app_origin: origin, instruction: "do the steps", steps_meta: [SET_START, SHOW_SUMMARY], ...(o.mode === "none" ? {} : { mode: o.mode ?? "supervisor" }) }),
+      } as never);
+      await runner.idle();
+    },
+  };
+}
+const TYPED_AND_PICKED = [
+  { summary: "Clear the start box and type Marina Bay Sands", action: 'clicked e1084, then typed "Marina Bay Sands" into e56', outcome: "ok: batch: 2 of 2 steps done" },
+  { summary: "Pick Marina Bay Sands suggestion as start", action: "clicked e1127", outcome: "ok: click e1127 (result ok)" },
+];
+
+test("k62m A+D (204911-steps replay): a step the page cannot show, done by the agent's own recorded actions, is not a stop: it goes on marked not fully checked", async () => {
+  const r = stepRig({ said: SET_SAID, acts: TYPED_AND_PICKED });
+  await r.run();
+  const all = r.lines().join("\n");
+  assert.equal(r.blocked(), undefined, all);
+  assert.ok(r.lines().some((l) => /^Step 1 of 2 not fully checked: /.test(l)), all);
+  assert.ok(!r.lines().some((l) => /trying a different way once|could not be confirmed/.test(l)), all);
+  assert.ok(r.turns.some((t) => /Do ONLY this step now: Show the route summary/.test(t.text)), "step 2 ran");
+  assert.equal(r.turns.length, 2, "no extra try at step 1");
+  const res = r.result()?.["step_results"] as Array<Record<string, unknown>>;
+  assert.match(String(res?.[0]?.["evidence"]), /not fully checked/);
+});
+
+test("k62m A+D: the same holds where a stuck step would ask the owner (no mode): no question for a step that is only not fully checked", async () => {
+  const r = stepRig({ said: SET_SAID, acts: TYPED_AND_PICKED, mode: "none" });
+  await r.run();
+  assert.equal(r.blocked(), undefined, r.lines().join("\n"));
+  assert.ok(!r.lines().some((l) => /^I stopped at step/.test(l)), r.lines().join("\n"));
+});
+
+test("k62m B: a step whose answer claims typing that the record does not show is a fabrication: it fails and says so", async () => {
+  const r = stepRig({ said: 'I typed "Marina Bay Sands" into the start box and picked it from the list.\n\nStep done: yes', acts: [{ summary: "Read the page", action: "read the page", outcome: "ok" }] });
+  await r.run();
+  const all = r.lines().join("\n");
+  assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed", all);
+  assert.ok(r.lines().some((l) => /you said you typed "Marina Bay Sands", the record of your actions shows no such action/.test(l)), all);
+  assert.ok(!r.turns.some((t) => /Do ONLY this step now: Show the route summary/.test(t.text)), "step 2 never ran");
+});
+
+test("k62m: the lenient path lets no lie through: 'Step done: yes' with no action at all, or the agent's own no, still stop", async () => {
+  for (const [said, acts, page] of [
+    [SET_SAID, [], OSIRIS_STEP_PAGE],
+    ["I could not set the start.\n\nStep done: no", TYPED_AND_PICKED, OSIRIS_STEP_PAGE],
+  ] as const) {
+    const r = stepRig({ said, acts: [...acts], page: [...page] });
+    await r.run();
+    assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed", `${said}\n${r.lines().join("\n")}`);
+    assert.ok(!r.lines().some((l) => /not fully checked/.test(l)), r.lines().join("\n"));
+  }
+});

@@ -8,6 +8,7 @@ import { minion } from "@trellis/fleet";
 import { createMissionRunner } from "./run.ts";
 import { appOpenStep, appShownOnPage, chatOnlyStep, confirmDoneWhen, pictureOnlyStep, replyOf, specsOf, type StepPort, type StepSkillCall, type StepSkillResult } from "./steps.ts";
 import type { MissionAgentPort, MissionTurnRequest } from "./types.ts";
+import * as stepsMod from "./steps.ts";
 
 const origin = "http://app.test:4173";
 
@@ -358,4 +359,30 @@ test("k62g pictureOnlyStep: a done-when the map shows, never an ON/OFF state or 
   assert.equal(pictureOnlyStep({ done_when: "The map is on screen and the page has finished loading" }), true);
   assert.equal(pictureOnlyStep({ done_when: "The Live Flights layer is ON and the map shows aircraft" }), false);
   assert.equal(pictureOnlyStep({ done_when: "The details panel lists the callsign" }), false);
+});
+
+// k62m B: the claims an agent's reply makes (typed / clicked / picked / set / selected + a quoted or named target) and the record that backs them
+type Rec = { text: string; action: string; ok: boolean };
+const unbacked = (text: string, record: Rec[]): string[] => (stepsMod as unknown as { unbackedClaims: (t: string, r: Rec[]) => string[] }).unbackedClaims(text, record);
+const rec = (summary: string, action: string, ok = true): Rec => ({ text: `${summary} ${action}`, action, ok });
+
+test("k62m: a claimed action needs an OK action in the record with the same target, matched loosely", () => {
+  const record = [rec("Clear the start box and type Marina Bay Sands", 'clicked e1084, then typed "Marina Bay Sands" into e56'), rec("Pick Marina Bay Sands suggestion as start", "clicked e1127")];
+  assert.deepEqual(unbacked('I set Marina Bay Sands as the start, typed "marina bay sands" and picked **Marina Bay Sands**.', record), []);
+  assert.deepEqual(unbacked('I typed "Singapore" into the start box.', record), ['typed "Singapore"']);
+  assert.deepEqual(unbacked('I clicked "Swap start and destination".', record), ['clicked "Swap start and destination"']);
+  assert.deepEqual(unbacked('I typed "Marina Bay Sands".', [rec("Type the start", 'typed "Marina Bay Sands" into e56', false)]), ['typed "Marina Bay Sands"'], "a failed action is no receipt");
+  assert.deepEqual(unbacked("I selected Marina Bay Sands.", [rec("Read the page about Marina Bay Sands", "read the page")]), ["selected Marina Bay Sands"], "a read is no receipt for a click");
+  assert.deepEqual(unbacked("Then I picked Marina Bay Sands.", record), [], "a name at the end of a sentence is the name without its full stop");
+});
+
+test("k62m: negations, states and what the page reads are not claims", () => {
+  for (const t of [
+    "I did not type anything and clicked nothing.",
+    'Marina Bay Sands is already set as the start, so I didn\'t type it in again.',
+    'The start box is set to "Marina Bay Sands"; the DRIVE tab is selected.',
+    "Last time I typed the start and picked it from the suggestions.",
+    'I will set "Sentosa" next.',
+    'The page reads "typed Sentosa".',
+  ]) assert.deepEqual(unbacked(t, []), [], t);
 });

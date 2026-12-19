@@ -6,17 +6,31 @@
 // plain question (Retry / Skip / Stop / "step N worked" / "go to step N"); nothing else runs meanwhile. A watch step runs timed checks
 // (watch_step.ts). Every way a step ends is a StepEnd, applied in one place (finishStep); the owner's answer to either question (an
 // unconfirmed step, a watch with nothing chosen) is read by resolveAnswer.
+// k62m (v1.3.5, card t_9db30eaf, Cheng 19 Dec): a step the page cannot show is no stop: when the agent says it is done, nothing proved
+// it not done and its action record (actionRecordOf, filled by watchedTurn) backs every action its answer claims, it goes on marked
+// "not fully checked" (notFullyChecked); a claimed action with no OK record is a fabrication and fails the try.
 import type { minion } from "@trellis/fleet";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { ACTION_MAX, clip, inputsWords, plainText, RESULT_TEXT_MAX, resultText } from "./progress.ts";
 import { CHECK_CAP_MS, LATE, evidencePage, followedPick, isPlaceStep, lenientVerdict, namedThings, notDoneWords, nothingChosen, pickWords, placeEvidence, placesOf, saidNotDone, withinCap } from "./step_check.ts";
-import { appOpenStep, appShownOnPage, chatOnlyStep, confirmDoneWhen, missingReportData, clockText, nothingChosenQuestion, pausedQuestion, pictureOnlyStep, placeShown, saidDone, skillPromptLines, stuckLines, type OwnerReply, type StepPick, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
+import { appOpenStep, appShownOnPage, chatOnlyStep, confirmDoneWhen, missingReportData, clockText, nothingChosenQuestion, pausedQuestion, pictureOnlyStep, placeShown, saidDone, skillPromptLines, stuckLines, unbackedClaims, type ActionRecord, type OwnerReply, type StepPick, type StepPort, type StepResult, type StepSkillResult, type StepSpec, type StepWay } from "./steps.ts";
 import { askBeforeEachStep, askWhenUnconfirmed, reportNoAnswer } from "../trust/policy.ts";
 import { runApprovals, type RunDecision } from "../trust/run_approvals.ts";
 import type { MissionAgentPort, MissionTurnOutcome, TurnIO } from "./types.ts";
 import { askPaused, BLOCK_AGENT_CRASH, BLOCK_OWNER_STOPPED, BLOCK_STEP_UNCONFIRMED, CUT, modeOf, nodeName, nowOf, reporterOf, turnOf, untilStop, type RunnerState } from "./run_lifecycle.ts";
 import { editOf, missionBrief, missionResumeStep, missionWallSeconds, parseBody, planStatusLines, SENSITIVE_STEP_RE, stepTurnText, type EditedSpec, type Run } from "./turn_text.ts";
 import { runWatch } from "./watch_step.ts";
+
+/**
+ * k62m: the record of what the agent did in a run (every tool step it reported, in order), the runner's own lines: what the agent's
+ * words are held to (steps.ts unbackedClaims). One per run, for the whole task: an action of an earlier step or try still counts.
+ */
+const records = new WeakMap<object, ActionRecord[]>();
+export function actionRecordOf(run: object): ActionRecord[] {
+  let r = records.get(run);
+  if (!r) records.set(run, (r = []));
+  return r;
+}
 
 /** How long the runner waits after a plan step ends (confirmed, skipped or answered) before the next step starts (ms; default 3 s). */
 export const DEFAULT_STEP_PAUSE_MS = 3000;
@@ -40,6 +54,10 @@ interface Tried {
   result: StepResult;
   said?: string;
   page: string[];
+  /** k62m: the check proved the step NOT done (the page shows a failure: an explicit OFF, error text, another place; or the node's own check said no). */
+  proven?: string;
+  /** k62m: the agent's answer claims an action its record does not have (a fabrication). */
+  lied?: true;
   /** The live recording of this try, held open for the owner's word (holdLearnForOwner); ended by endHeld. */
   held?: string;
   /** The app's current data holds nothing that fits the step (StepSkillResult.none): no other way is tried. */
@@ -158,7 +176,7 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
     session.recordResult(clipped);
   };
   // The stuck state of the step being worked: when it began, whether its one extra try is spent, what the last try ended with
-  let stuck: { step: number; since: number; extraUsed: boolean; last?: LastTry } | undefined;
+  let stuck: { step: number; since: number; extraUsed: boolean; last?: LastTry; from: number } | undefined;
   // Each end of a once step (confirmed, with doubt, refused and paused, skipped, stopped, blocked) goes to the overlord's planner journal on its chat line
   const ends = new Map<number, number>();
   const stepTry = (spec: StepSpec, t: Tried, r: StepResult, outcome: "confirmed" | "doubt" | "refused" | "skipped" | "stopped" | "blocked"): Record<string, unknown> => {
@@ -277,10 +295,37 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
     return { to: "next", results: [w.result], note: `Step ${spec.n} (a watch) ended: ${w.result.evidence}` };
   };
 
+  /**
+   * k62m (Cheng 19 Dec: verify the outcome, not each step; stop the agent claiming what it did not do). A try the page could not
+   * confirm goes on marked "not fully checked" (no extra try, no stop, no question) when the agent says it is done ("Step done: yes"),
+   * nothing proved it NOT done (Tried.proven: a failure on the page, the node's own no, a report without its data), it is no step that
+   * saves, sends, deletes, buys or uploads, it acted on the page in this step, and every action its answer claims has an OK action in the
+   * run's record. A claim with none is a fabrication: the try stays not confirmed and says why (then the extra try, then the stop or
+   * question as before). Undefined: the step goes the old way.
+   */
+  const notFullyChecked = async (spec: StepSpec, t: Tried, careful: boolean, from: number): Promise<StepEnd | undefined> => {
+    const r = t.result;
+    if (r.confirmed || t.none || careful || t.proven || !r.tried.includes("agent") || !saidDone(t.said) || saidNotDone(t.said)) return undefined;
+    const record = actionRecordOf(run);
+    const lies = unbackedClaims(t.said ?? "", record);
+    if (lies.length > 0) {
+      t.proven = clip(`you said you ${lies.join(", ")}, the record of your actions shows no such action`, 160);
+      t.lied = true;
+      t.result = { ...r, evidence: t.proven };
+      return undefined;
+    }
+    if (!record.slice(from).some((a) => a.ok)) return undefined;
+    run.doubted = true;
+    await endHeld(s, run, port, spec, t, false);
+    const why = `the page does not show it (${clip(r.evidence, 80)}); the agent says it is done and its action record backs what it says`;
+    const ok: StepResult = { ...r, confirmed: true, doubt: true, evidence: clip(`not fully checked: ${why}`, 160) };
+    return { to: "next", results: [ok], note: `Step ${spec.n} was not fully checked: ${why}. Going on.`, line: clip(`Step ${spec.n} of ${total} not fully checked: ${why}. I am going on; say Stop to end the mission.`), journal: stepTry(spec, t, ok, "doubt") };
+  };
+
   /** A once step: its try, ONE extra try when it is not confirmed, then (not confirmed still) the owner's question. */
   const onceStep = async (spec: StepSpec): Promise<StepEnd> => {
     if (stuck?.step !== spec.n) {
-      stuck = { step: spec.n, since: Date.now(), extraUsed: false };
+      stuck = { step: spec.n, since: Date.now(), extraUsed: false, from: actionRecordOf(run).length };
       // the page this step starts from; not reset on the owner's Retry of the same step (the refused tries may have moved the page)
       run.stepStartPage = run.lastSeen;
     }
@@ -291,6 +336,8 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
     if ("out" in tried) return { to: "end", out: tried.out };
     // a step that saves, sends, deletes, buys or uploads is never repeated or passed without the owner: it may already have happened
     const careful = SENSITIVE_STEP_RE.test(`${spec.instruction} ${spec.goal}`);
+    const unsure = await notFullyChecked(spec, tried, careful, st.from);
+    if (unsure) return unsure;
     if (!tried.result.confirmed && !tried.none && !careful && !st.extraUsed) {
       st.extraUsed = true;
       st.last = lastTryOf(tried);
@@ -313,9 +360,11 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
       // an extra try that ran out of time or broke must not make things worse: the owner is asked, as before
     }
     const t = tried;
+    const unsureAfter = await notFullyChecked(spec, t, careful, st.from);
+    if (unsureAfter) return unsureAfter;
     const r = t.result;
-    // Never "with doubt" when the agent's own answer says it could not do it; unrelated buttons are no evidence for it either
-    if (!r.confirmed && !careful && st.last && saidDone(t.said) && !saidNotDone(t.said) && placeShown(spec.done_when, evidencePage(spec.done_when, t.page, run.typedNow ?? []))) {
+    // Never "with doubt" when the agent's own answer says it could not do it, or claims an action its record does not have; unrelated buttons are no evidence for it either
+    if (!r.confirmed && !careful && st.last && !t.lied && saidDone(t.said) && !saidNotDone(t.said) && placeShown(spec.done_when, evidencePage(spec.done_when, t.page, run.typedNow ?? []))) {
       run.doubted = true;
       await endHeld(s, run, port, spec, t, false);
       return { to: "next", results: [{ ...r, confirmed: true, doubt: true, evidence: clip(`with doubt: ${r.evidence}`, 160) }], note: `Step ${spec.n} was checked: not shown on the page, going on with doubt: ${r.evidence}`, line: clip(`Step ${spec.n} of ${total} confirmed with doubt: ${clip(r.evidence, 90)}. I am going on; say Stop to end the mission.`), journal: stepTry(spec, t, r, "doubt") };
@@ -515,14 +564,14 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
   // `lenient`: the agent's own "Step done: yes" counts when the page does not show the step failed (lenientVerdict).
   // k62g: what one check read and answered, for its one log line (stepCheckLine)
   const probe: { words: string; confirm: string } = { words: "not read", confirm: "none" };
-  const check = async (res?: StepSkillResult, lenient = false): Promise<{ confirmed: boolean; evidence: string; lenient?: boolean }> => {
+  const check = async (res?: StepSkillResult, lenient = false): Promise<{ confirmed: boolean; evidence: string; lenient?: boolean; failure?: string }> => {
     probe.words = "not read";
     probe.confirm = "none";
     const got = await checkRaw(res, lenient);
     stepCheckLog.write(stepCheckLine(spec, seen, probe, got, said));
     return got;
   };
-  const checkRaw = async (res?: StepSkillResult, lenient = false): Promise<{ confirmed: boolean; evidence: string; lenient?: boolean }> => {
+  const checkRaw = async (res?: StepSkillResult, lenient = false): Promise<{ confirmed: boolean; evidence: string; lenient?: boolean; failure?: string }> => {
     let page: string[] = [];
     let readable = true as boolean;
     let vetoed = false as boolean;
@@ -595,8 +644,10 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
       // k62g (owner default, Cheng 18 Dec): a done-when only the map can show (no page line says it): "Step done: yes" counts when the page shows the app open and no failure
       const open = !v.failure && readable && page.length > 0 && saidDone(said) && !saidNotDone(said) && pictureOnlyStep(spec) ? appShownOnPage(page, run.app, stepWords) : undefined;
       if (open) return { confirmed: true, evidence: clip(`the agent saw it on the map, and the app is open with no failure: ${open}`, 160), lenient: true };
+      if (v.failure) return { confirmed, evidence: base.evidence, failure: v.failure };
     }
-    return { confirmed, evidence: base.evidence };
+    // k62m: the node's own check said no: proven not done, not merely unconfirmed
+    return { confirmed, evidence: base.evidence, ...(vetoed && !confirmed ? { failure: "the node's own check says it is not done" } : {}) };
   };
   // A step that posts in the chat AND names the app's command or skill ("run Aircraft in area ... and post the result in chat") runs
   // that way first: the runner posts its answer in the chat itself. Only a step with no app way is left to the agent's reply (95cffa25).
@@ -756,14 +807,16 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
   }
   const c = await check(undefined, !lacking);
   const evidence = lacking && !c.confirmed ? `the agent's answer in the chat names no ${lacking}; ${c.evidence}` : c.evidence;
+  // k62m: what proved the step not done (a report step whose answer lacks its data counts too)
+  const proven = c.confirmed ? undefined : lacking ? `the agent's answer in the chat names no ${lacking}` : c.failure;
   if (!c.confirmed && s.o.holdLearnForOwner && token !== undefined && port.learnEnd) {
     // Not confirmed by the check, but the owner may still say it worked: the recording stays open until their answer (endHeld)
     const held = token;
     token = undefined;
-    return { ...result("agent", false, evidence), held };
+    return { ...result("agent", false, evidence), held, ...(proven ? { proven } : {}) };
   }
   const learned = await endLearn(c.confirmed);
-  return result("agent", c.confirmed, evidence, { ...(learned ? { learned } : {}), ...(c.lenient ? { lenient: true } : {}) });
+  return { ...result("agent", c.confirmed, evidence, { ...(learned ? { learned } : {}), ...(c.lenient ? { lenient: true } : {}) }), ...(proven ? { proven } : {}) };
 }
 
 /** The step prompt's lines about the app's working skills (StepPort.appSkills); none when the port cannot say or it fails. */
@@ -808,6 +861,9 @@ export async function watchedTurn(s: RunnerState, run: Run, turn: Parameters<Mis
       last = st.summary;
       // What the agent typed (its action line: typed "..." into e69), so an echo of it on the page is not taken as evidence
       for (const m of (st.action ?? "").matchAll(/typed "([^"]{4,})"/g)) run.typedNow?.push(m[1]!);
+      // k62m: the action record its words are held to (an action that failed is kept, never a receipt)
+      const action = st.action ?? st.summary;
+      actionRecordOf(run).push({ text: `${st.summary} ${st.action ?? ""}`.trim(), action, ok: st.ok !== false && !/^\s*failed\b/i.test(st.outcome ?? "") });
       return io.step(st);
     },
   };

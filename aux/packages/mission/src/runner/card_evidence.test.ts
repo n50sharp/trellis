@@ -320,3 +320,189 @@ test("k62j: a quoted number line that is NOT on the page and stays the same betw
   assert.match(r.turns[1]!.text, /Not met: The page shows the reported result: not on the page as you quoted it: "94,500 ENTITIES"/);
   assert.match(String(r.blocked()?.["detail"]), /G2 ✗/);
 });
+
+// ---- k62m (v1.3.5): a card is checked on its outcome and the agent's action record (Cheng 19 Dec) ----
+// Replays of Ryzen 19 Dec with the agent's own card reports (read from Ryzen's ledger, verbatim but for the rig's app port) and the
+// OSIRIS page as the runner's look read it at 20:53:25Z in the same pane (step check log of 20261219T204911-steps, trimmed).
+const OSIRIS_LIVE = [
+  'page "OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT T"',
+  'address "http://127.0.0.1:42003/?layers=maritime,satellites,cctv"',
+  'button "Directions"',
+  'button "Swap start and destination"',
+  'tab "DRIVE"',
+  'textbox "Choose a start"',
+  'button "Clear choose a start"',
+  'textbox "Choose a destination"',
+  'button "START NAVIGATION"',
+  'button "Drive southwest on Bayfront Avenue. 873 m"',
+  'button "Turn left toward Sentosa Gateway. 1.5 km"',
+  'button "Your destination is on the left."',
+  'panel "via Keppel Road/吉宝路"',
+  'title "OSIRIS"',
+  'panel "Page: OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT Tools & More"',
+  'panel "LIVE"',
+  'panel "18 min"',
+  'panel "8.1 km"',
+  'panel "TURN BY TURN · 17"',
+  'panel "ZULU 12:53:25Z"',
+  'panel "STATUS:"',
+  'panel "14"',
+  'panel "LAYERS"',
+  'panel "94,688"',
+  'panel "ENTITIES"',
+];
+const TITLE = "OSIRIS — Open Source Intelligence Platform | Live Flight Tracking, CCTV, OSINT Tools & More";
+/** 20261219T205330-cards card 1 as Ryzen's mission store holds it (the rig's app origin in place of 127.0.0.1:3000). */
+const loadCard = () =>
+  newCard({
+    title: "Open OSIRIS and get the map ready",
+    information: { inputs: { app_url: `${origin}/` }, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+    gates: [
+      { id: "G1", says: "The report gives app_loaded, page_title", check: "answer", fields: ["app_loaded", "page_title"], required: true },
+      { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["app_loaded", "page_title"], required: true },
+    ],
+    returns: { app_loaded: "boolean", page_title: "string" },
+  });
+/** The agent's first report of 205330 card 1 (Ryzen ledger, 12:55:13Z): app_loaded is a real yes/no. */
+const LOADED_1 = {
+  status: "done",
+  summary: "OSIRIS is loaded in the owner's tab and its Directions (route search) panel is open and working, already showing a Marina Bay Sands to Sentosa drive route.",
+  result: { app_loaded: true, page_title: TITLE },
+  evidence: ["STATUS:", "LIVE", "94,688", "ENTITIES", "Directions", 'textbox "Choose a start" (value "Marina Bay Sands")', 'textbox "Choose a destination" (value "Sentosa")', "18 min", "8.1 km", "via Keppel Road/吉宝路", "START NAVIGATION"],
+};
+/** Its second report, after the rework said app_loaded "cannot be looked for on the page": the agent turned the yes/no into "LIVE". */
+const LOADED_2 = { ...LOADED_1, result: { app_loaded: "LIVE", page_title: TITLE }, evidence: ["LIVE", "94,688", "ENTITIES", "Directions", "START NAVIGATION", "18 min", "8.1 km"] };
+
+test("k62m E (205330-cards replay): a yes/no field is checked by its kind only, never looked for on the page: the first report is accepted in ONE turn", async () => {
+  const r = rig({ agent: async () => said(LOADED_1), look: () => OSIRIS_LIVE });
+  await r.run(loadCard());
+  assert.equal(r.turns.length, 1, r.turns.map((t) => t.text.slice(0, 300)).join("\n---\n"));
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
+  const g2 = reportOf(r.result()).gates[1]!.evidence;
+  assert.match(g2, /page_title=OSIRIS/, "the title is on a fresh page line (Page: ...), so it is shown");
+  assert.doesNotMatch(g2, /cannot be looked for/);
+});
+
+test("k62m E: a wrong-kind field goes back to the agent ONCE naming the field and its kind; a second wrong answer fails", async () => {
+  const r = rig({ agent: async () => said(LOADED_2), look: () => OSIRIS_LIVE });
+  await r.run(loadCard());
+  assert.equal(r.turns.length, 2, "one rework, never a third turn");
+  assert.match(r.turns[1]!.text, /Not met: The report gives app_loaded, page_title: app_loaded should be a boolean, the report says "LIVE"/);
+  assert.equal(r.result(), undefined);
+  assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
+  assert.match(String(r.blocked()?.["detail"]), /G1 ✗/);
+  const fixed = rig({ agent: async (_req, _io, n) => said(n === 1 ? LOADED_2 : LOADED_1), look: () => OSIRIS_LIVE });
+  await fixed.run(loadCard());
+  assert.equal(fixed.turns.length, 2);
+  assert.deepEqual(mets(fixed.result()), ["G1:yes", "G2:yes"]);
+});
+
+test("k62m (175748-cards replay): the rework names the values the page does not show, not the yes/no field", async () => {
+  const card = newCard({
+    information: { inputs: { start: "Marina Bay Sands", destination: "Sentosa", app_url: `${origin}/` }, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+    gates: [
+      { id: "G1", says: "The report gives route, fastest_option, driving_minutes, driving_kilometres, page_shows_route", check: "answer", fields: ["route", "fastest_option", "driving_minutes", "driving_kilometres", "page_shows_route"], required: true },
+      { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["route", "fastest_option", "driving_minutes", "driving_kilometres", "page_shows_route"], required: true },
+    ],
+    returns: { route: "string", fastest_option: "string", driving_minutes: "number", driving_kilometres: "number", page_shows_route: "boolean" },
+  });
+  const first = {
+    status: "done",
+    summary: "OSIRIS shows a driving route from Marina Bay Sands to Sentosa: 18 min, 8.1 km, via Keppel Road.",
+    result: { route: "Marina Bay Sands → Sentosa (DRIVE)", fastest_option: "DRIVE — 18 min · 8.1 km · via Keppel Road/吉宝路", driving_minutes: 18, driving_kilometres: 8.1, page_shows_route: true },
+    evidence: ["DRIVE", "18 min", "8.1 km", "via Keppel Road/吉宝路", "Drive southwest on Bayfront Avenue. 873 m", "Your destination is on the left."],
+  };
+  const r = rig({ agent: async () => said(first), look: () => OSIRIS_LIVE });
+  await r.run(card);
+  assert.equal(r.turns.length, 2);
+  assert.doesNotMatch(r.turns[1]!.text, /page_shows_route/, "the yes/no field is not sent back: its kind is right");
+  assert.match(r.turns[1]!.text, /route=Marina Bay Sands → Sentosa \(DRIVE\)/);
+});
+
+test("k62m C (191149-cards replay): a quoted text box counts when the box is on a fresh read and its value stands for the app's only display of it; only the planner's travel_mode input is left unsure", async () => {
+  const card = newCard({
+    information: { inputs: { start: "Marina Bay Sands", destination: "Sentosa", app_url: origin, travel_mode: "driving" }, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+    gates: [
+      { id: "G1", says: "The report gives route_shown, start_place, destination_place, fastest_option", check: "answer", fields: ["route_shown", "start_place", "destination_place", "fastest_option"], required: true },
+      { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["route_shown", "start_place", "destination_place", "fastest_option"], required: true },
+    ],
+    returns: { route_shown: "string", start_place: "string", destination_place: "string", fastest_option: "string" },
+  });
+  // the agent's second report of 191149 card 1 (Ryzen ledger), verbatim
+  const report = {
+    status: "done",
+    summary: "OSIRIS Directions shows a driving route from Marina Bay Sands to Sentosa with the DRIVE tab selected: 18 min, 8.1 km, via Keppel Road.",
+    result: { route_shown: "via Keppel Road/吉宝路", start_place: "Marina Bay Sands", destination_place: "Sentosa", fastest_option: "18 min" },
+    evidence: ['[e49] tab "DRIVE" (selected)', '[e56] textbox "Choose a start" (value "Marina Bay Sands")', '[e59] textbox "Choose a destination" (value "Sentosa")', "18 min", "8.1 km", "via Keppel Road/吉宝路", "TURN BY TURN · 17", '[e159] button "Your destination is on the left."'],
+  };
+  const r = rig({ agent: async () => said(report), look: () => OSIRIS_LIVE });
+  await r.run(card);
+  // the box lines and the start are no longer "not on the page"; the card's travel_mode=driving input is on no page line (the tab says
+  // DRIVE), which stays "unsure" here: passing an unsure gate needs the overlord's acceptCard (card/accept.ts, outside this card)
+  assert.equal(r.turns.length, 2);
+  assert.doesNotMatch(r.turns[1]!.text, /not on the page as you quoted it/);
+  assert.doesNotMatch(r.turns[1]!.text, /start=Marina Bay Sands/);
+  assert.match(r.turns[1]!.text, /Could not check: The page shows the reported result: the page does not show travel_mode=driving outside a text box/);
+  assert.match(String(r.blocked()?.["detail"]), /G1 ✓ .*G2 \? /);
+  // the same report on a card without that input is accepted, the start counted in its box
+  const { travel_mode: _t, ...inputs } = (card["information"] as { inputs: Record<string, string> }).inputs;
+  const plain = rig({ agent: async () => said(report), look: () => OSIRIS_LIVE });
+  await plain.run({ ...card, information: { ...(card["information"] as object), inputs } });
+  assert.equal(plain.turns.length, 1);
+  assert.deepEqual(mets(plain.result()), ["G1:yes", "G2:yes"]);
+  assert.match(reportOf(plain.result()).gates[1]!.evidence, /start_place=Marina Bay Sands in its box/);
+});
+
+test("k62m C: a quoted box the fresh page does not have is still not on the page; a box value never proves a number", async () => {
+  const r = rig({ agent: async () => said({ ...DONE, evidence: ['textbox "Choose a start" (value "Marina Bay Sands")', 'textbox "Pick a date" (value "18")', "8.1 km"] }) });
+  await r.run();
+  assert.equal(r.result(), undefined);
+  assert.match(r.turns[1]!.text, /not on the page as you quoted it: "textbox "Pick a date"/);
+  assert.match(r.turns[1]!.text, /route_minutes=18 is not in any line you quoted/);
+});
+
+// B: what the agent says it did is held to the record of its actions (the runner's own action lines), loosely, by the target's words
+const CLAIMS = 'I typed "Sentosa" into the destination box and picked "Sentosa Island" from the list. The route shows 18 min, 8.1 km.';
+const saidWith = (prose: string, report: Record<string, unknown>): MissionTurnOutcome => ({ stop_reason: "end", text: `${prose}\n\`\`\`card-report\n${JSON.stringify(report)}\n\`\`\`` });
+
+test("k62m B: a done card whose reply claims typing with no such action in the record fails: the rework names it, then gate_unmet", async () => {
+  const r = rig({ agent: async () => saidWith(CLAIMS, DONE) });
+  await r.run();
+  assert.equal(r.turns.length, 2);
+  assert.match(r.turns[1]!.text, /You said you typed "Sentosa", but the record of your actions shows no such action/);
+  assert.match(r.turns[1]!.text, /You said you picked "Sentosa Island"/);
+  assert.equal(r.result(), undefined);
+  assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
+  assert.match(String(r.blocked()?.["detail"]), /you said you typed "Sentosa"/);
+});
+
+test("k62m B: the same claims with matching OK actions in the record are accepted in ONE turn; a failed action is no receipt", async () => {
+  const r = rig({
+    agent: async (_req, io) => {
+      await io.step({ tools: ["pane_act"], summary: "Type the destination", action: 'typed "Sentosa" into e59', outcome: "ok" });
+      await io.step({ tools: ["pane_act"], summary: "Pick Sentosa Island from the suggestions", action: "clicked e1127", outcome: "ok: click e1127 (result ok)" });
+      return saidWith(CLAIMS, DONE);
+    },
+  });
+  await r.run();
+  assert.equal(r.turns.length, 1);
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
+  const failed = rig({
+    agent: async (_req, io) => {
+      await io.step({ tools: ["pane_act"], summary: "Type the destination", action: 'typed "Sentosa" into e59', outcome: "failed: E_STALE_REF", ok: false });
+      await io.step({ tools: ["pane_act"], summary: "Pick Sentosa Island from the suggestions", action: "clicked e1127", outcome: "ok" });
+      return saidWith(CLAIMS, DONE);
+    },
+  });
+  await failed.run();
+  assert.match(failed.turns[1]!.text, /You said you typed "Sentosa"/);
+  assert.doesNotMatch(failed.turns[1]!.text, /You said you picked/);
+});
+
+test("k62m B: words that are not a claim of an action are not held to the record (negations, states, what the page reads)", async () => {
+  const prose = 'I did not type anything. The start box is set to "Marina Bay Sands" and the route is selected; the page reads "18 min".';
+  const r = rig({ agent: async () => saidWith(prose, DONE) });
+  await r.run();
+  assert.equal(r.turns.length, 1);
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
+});

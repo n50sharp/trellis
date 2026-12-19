@@ -807,3 +807,61 @@ export function pausedQuestion(p: { step: number; steps: number; instruction: st
     `The page shows: ${p.evidence}. Nothing else is running. ${OWNER_ANSWERS} If it did work, say "step ${p.step} worked".`
   );
 }
+
+/**
+ * k62m (v1.3.5, Cheng 19 Dec "the agent claimed he did these steps but didn't"): one entry of a run's action record, the runner's own
+ * line for each tool step the agent took (step_loop.ts watchedTurn): its words (summary and action) and whether it came back OK.
+ */
+export interface ActionRecord {
+  /** The step's summary and action words together: what the target text of a claim is looked for in. */
+  text: string;
+  /** The action words alone ('clicked e1084, then typed "Marina Bay Sands" into e56'): which kind of action it was. */
+  action: string;
+  ok: boolean;
+}
+
+/** A claimed action: one of the five verbs and a quoted ("X", “X”, **X**) or named (Capitalised Words) target right after it. */
+const CLAIM_RE = /\b(typed|clicked|picked|selected|set)\s+(?:(?:on|in|the|as|to)\s+)?(?:"([^"\n]{2,80})"|“([^”\n]{2,80})”|\*\*([^*\n]{2,80})\*\*|([A-Z][\w'’&.-]*(?:\s+(?:of|de|la|[A-Z][\w'’&.-]*))*))/g;
+/** Words right before the verb that make it no claim of a done action: a negation, a plan, or a state ("is set", "already selected"). */
+const NOT_A_CLAIM_RE = /(?:n't|\b(?:not|never|no|nothing|without|will|would|should|could|can|cannot|to|is|are|was|were|be|been|being|already|still))\s+(?:\w+\s+)?$/i;
+const FLAT = (t: string): string => t.replace(/[*"“”]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+
+/** The actions an agent's reply says it did, as "typed \"X\"" / "picked X". Quoted page text ('the page reads "typed X"') is skipped. */
+export function claimedActions(text: string): Array<{ verb: string; target: string; words: string }> {
+  const quoted: Array<[number, number]> = [...text.matchAll(/"[^"\n]*"|“[^”\n]*”/g)].map((m) => [m.index!, m.index! + m[0].length]);
+  const out: Array<{ verb: string; target: string; words: string }> = [];
+  for (const m of text.matchAll(CLAIM_RE)) {
+    const at = m.index!;
+    if (quoted.some(([a, b]) => at > a && at < b)) continue;
+    if (NOT_A_CLAIM_RE.test(text.slice(Math.max(0, at - 30), at))) continue;
+    const verb = m[1]!.toLowerCase();
+    const q = m[2] ?? m[3] ?? m[4];
+    // a named target ends at the sentence: "picked Sentosa." names Sentosa
+    const target = (q ?? (m[5] ?? "").replace(/[.'’-]+$/, "")).trim();
+    if (target.length < 2 || /^(?:I|It|The|A|An)$/.test(target)) continue;
+    out.push({ verb, target, words: `${verb} ${q !== undefined ? `"${target}"` : target}` });
+  }
+  return out;
+}
+
+/**
+ * The claims of a reply with no OK action behind them in the record (cheap, not strict): a typed claim needs an OK action that typed
+ * text overlapping the target; a click, pick, select or set needs an OK click, pick, select, press or typing whose words name the target.
+ * A read of the page is never a receipt. What it returns is told back in plain words ("typed \"Sentosa\"").
+ */
+export function unbackedClaims(text: string, record: readonly ActionRecord[]): string[] {
+  const done = record.filter((r) => r.ok);
+  const overlaps = (a: string, b: string): boolean => a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a));
+  const out: string[] = [];
+  for (const c of claimedActions(text)) {
+    const want = FLAT(c.target);
+    const backed = done.some((r) => {
+      const typed = [...r.action.matchAll(/typed "([^"]*)"/g)].map((m) => FLAT(m[1]!.replace(/…$/, "")));
+      if (c.verb === "typed") return typed.some((t) => overlaps(t, want));
+      if (!/\b(?:clicked|picked|selected|pressed|typed|ran the app command)\b/i.test(r.action)) return false;
+      return FLAT(r.text).includes(want) || typed.some((t) => overlaps(t, want));
+    });
+    if (!backed && !out.includes(c.words)) out.push(c.words);
+  }
+  return out;
+}

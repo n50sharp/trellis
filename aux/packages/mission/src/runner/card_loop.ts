@@ -9,6 +9,9 @@
 // the page lines that show its result (report `evidence`); checkMatch holds every reported value to those lines and the card's inputs
 // to the page, with no planner-written page words. checkPage stays for old stored cards whose page gates carry them. A failed report is
 // an honest no: no page look, no result numbers.
+// k62m (v1.3.5, card t_9db30eaf, Cheng 19 Dec): a done report is also held to the run's action record (a claimed typed / clicked /
+// picked / set / selected with no OK action is a fabrication: one rework, then not done); a yes/no field is checked by its kind only;
+// a text value on a fresh page line counts; a quoted text box counts when the fresh read has it (checkMatch, quotedBox).
 import type { minion } from "@trellis/fleet";
 import { renderCard, CARD_REPORT_FENCE } from "../card/render.ts";
 import { parseCardReport } from "../card/report.ts";
@@ -22,8 +25,8 @@ import { asRecord } from "../util/coerce.ts";
 import { actionLine, clip, plainText } from "./progress.ts";
 import { askPaused, BLOCK_AGENT_CRASH, BLOCK_CAPABILITY_GAP, BLOCK_ORIGIN_NOT_ALLOWED, BLOCK_OWNER_DENIED, BLOCK_OWNER_STOPPED, modeOf, nodeName, nowOf, reporterOf, turnOf, type RunnerState } from "./run_lifecycle.ts";
 import { CHECK_CAP_MS, LATE, evidencePage, withinCap } from "./step_check.ts";
-import { confirmDoneWhen, learnedShowsOf, replyOf, type StepSpec } from "./steps.ts";
-import { STEP_IDLE, watchedTurn } from "./step_loop.ts";
+import { confirmDoneWhen, learnedShowsOf, replyOf, unbackedClaims, type StepSpec } from "./steps.ts";
+import { actionRecordOf, STEP_IDLE, watchedTurn } from "./step_loop.ts";
 import { appRuleLines, paneLine, turnTextFor, type Body, type Run } from "./turn_text.ts";
 import type { AgentStep, MissionTurnOutcome, Steer, TurnIO } from "./types.ts";
 
@@ -180,7 +183,21 @@ function confirmedText(quote: string, lines: string[]): string | undefined {
 /** A time of day (07:18:58, 7:18 PM, 07:18Z): it ticks on its own, so it is never proof and never a failure. */
 const TIME_OF_DAY = /\b\d{1,2}:\d{2}:\d{2}\b|\b\d{1,2}:\d{2}\s*(?:z|utc|gmt|am|pm)\b/i;
 
-const outsideBoxes = (lines: string[]): string[] => lines.filter((l) => !/^\s*(?:textbox|searchbox|combobox)\b/i.test(l));
+const BOX_RE = /^\s*(?:textbox|searchbox|combobox)\b/i;
+const outsideBoxes = (lines: string[]): string[] => lines.filter((l) => !BOX_RE.test(l));
+
+/**
+ * k62m C: a quoted text box as the agent's own page view writes it ('[e56] textbox "Choose a start" (value "Marina Bay Sands")'). The
+ * runner's look names a box by its role and label only (learn/service.ts look writes no value), so the box counts when a fresh read has
+ * that box; its value cannot be read there and stands only for a text the page shows nowhere else (the box is the app's only display of it).
+ */
+function quotedBox(quote: string, lines: string[]): { seen: boolean; value?: string } | undefined {
+  const m = /^\s*(?:\[@?e\d+\]\s*)?(textbox|searchbox|combobox)\s+"([^"]*)"(?:.*?\(value\s+"([^"]*)"\))?/i.exec(quote);
+  if (!m) return undefined;
+  const box = plainLine(`${m[1]} "${m[2]}"`);
+  const seen = lines.some((l) => BOX_RE.test(l) && plainLine(l.replace(/\(value\s+"[^"]*"\)/i, "")) === box);
+  return { seen, ...(m[3] ? { value: m[3] } : {}) };
+}
 
 /** A line as its shape: every number masked, so "94,703 ENTITIES" and "94,711 ENTITIES" are the same line that moved. */
 const shapeOf = (t: string): string => plainLine(t).replace(/\d[\d,.]*/g, "#");
@@ -201,13 +218,18 @@ function changesByItself(quote: string, lines: string[], before: string[] | unde
 }
 
 /**
- * page_matches_answer: every line the agent quoted is on a fresh read outside the text boxes, every reported value is inside one of them
- * (a number anywhere else, a clock or a counter, is not evidence), and every text input of the card shows on the page outside a box (the
- * stale-page guard). An input the page does not show is "unsure", never "no": only the owner can tie that result to the card
+ * page_matches_answer: every line the agent quoted is on a fresh read outside the text boxes, every reported number is inside one of
+ * them (a number anywhere else, a clock or a counter, is not evidence), and every text input of the card shows on the page outside a
+ * box (the stale-page guard). An input the page does not show is "unsure", never "no": only the owner can tie that result to the card
  * (owner decision 18 Dec, cz0 open point 3; OSIRIS shows the start and destination only in their boxes).
  * k62j: a quoted line that changes on its own (a time of day; a counter that differs between two reads) is dropped from the quotes: it is
  * never proof of a value (even when it is still on the page) and never a failure; the other quoted lines decide, and when none is left the
  * gate is "unsure", not "no".
+ * k62m (Cheng 19 Dec, "verify the part of what he sees"): a yes/no (or any field that is not a number or text) is checked by its kind in
+ * the answer gate only and never looked for on the page (it was "unsure" here, and the rework that said so made the agent turn a true into
+ * "LIVE", 205330-cards); a text value counts when a fresh page line outside the boxes holds it, quoted or not (numbers still need a quoted
+ * line: k62j's clock); a quoted text box counts when the fresh read has that box, and its value stands for a text or an input the page
+ * shows nowhere else (quotedBox).
  */
 function checkMatch(card: MissionCard, gate: CardGate, report: CardReport | undefined, page: Page, before?: string[]): Verdict {
   if (!page.readable) return { met: "unsure", evidence: "the page could not be read" };
@@ -218,35 +240,52 @@ function checkMatch(card: MissionCard, gate: CardGate, report: CardReport | unde
   const confirmed: string[] = [];
   const kept: string[] = [];
   const moving: string[] = [];
+  /** the values of quoted boxes the fresh read has (k62m C) */
+  const boxValues: string[] = [];
   const not: string[] = quoted.length === 0 ? ["your report quotes no lines from the page in evidence"] : [];
   for (const q of quoted) {
+    const box = quotedBox(q, page.lines);
+    if (box?.seen) {
+      kept.push(q);
+      if (box.value) boxValues.push(box.value);
+      continue;
+    }
     // a time of day is dropped even when it is still on the page: it is the clock, not the app's answer
-    const text = TIME_OF_DAY.test(q) ? undefined : confirmedText(q, lines);
+    const text = box || TIME_OF_DAY.test(q) ? undefined : confirmedText(q, lines);
     if (text) {
       confirmed.push(text);
       kept.push(q);
-    } else if (changesByItself(q, lines, before)) moving.push(q);
+    } else if (!box && changesByItself(q, lines, before)) moving.push(q);
     else not.push(`not on the page as you quoted it: "${clip(q, 80)}"`);
   }
   // every quoted line moves by itself: nothing was shown wrong, but nothing proves the result either
-  const onlyMoving = quoted.length > 0 && confirmed.length === 0 && not.length === 0;
+  const onlyMoving = quoted.length > 0 && confirmed.length === 0 && boxValues.length === 0 && not.length === 0;
+  const steady = lines.filter((l) => !TIME_OF_DAY.test(l));
+  /** a text the page shows nowhere outside a box, held by a quoted box the fresh read has */
+  const inBox = (v: string): boolean => !valueShown(v, steady) && boxValues.some((b) => flat(b) === flat(v));
   const shown: string[] = [];
   for (const name of fieldNames(gate, card)) {
     const v = result[name];
     if (absent(v)) {
       if (!returnKind(card, name).optional) not.push(`${name} is not in the report`);
-    } else if (typeof v === "string" || typeof v === "number") {
+    } else if (typeof v === "number") {
       const said = `${name}=${clip(String(v), 60)}`;
       if (valueShown(v, confirmed)) shown.push(said);
       else if (!onlyMoving) not.push(`${said} is not in any line you quoted`);
-    } else return { met: "unsure", evidence: `${name} is not a number or text, so it cannot be looked for on the page` };
+    } else if (typeof v === "string") {
+      const said = `${name}=${clip(v, 60)}`;
+      if (valueShown(v, confirmed) || valueShown(v, steady)) shown.push(said);
+      else if (inBox(v)) shown.push(`${said} in its box`);
+      else if (!onlyMoving) not.push(`${said} is not in any line you quoted`);
+    }
+    // anything else (a yes/no, a list) is the answer gate's to check by its kind (k62m)
   }
   if (not.length > 0) return hasContent(lines) ? { met: "no", evidence: not.join("; ") } : { met: "unsure", evidence: "the page shows nothing I can read" };
   if (onlyMoving) {
     return { met: "unsure", evidence: `the only lines you quoted change by themselves (${moving.map((q) => `"${clip(q, 40)}"`).join(", ")}), so they prove nothing; quote a line that stays, such as the result itself` };
   }
   const inputs = Object.entries(card.information.inputs).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" ? [`${k}=${clip(v, 60)}`] : []));
-  const unseen = Object.entries(card.information.inputs).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" && !valueShown(v, lines) ? [`${k}=${clip(v, 60)}`] : []));
+  const unseen = Object.entries(card.information.inputs).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" && !valueShown(v, lines) && !inBox(v) ? [`${k}=${clip(v, 60)}`] : []));
   if (unseen.length > 0) {
     return { met: "unsure", evidence: `the page does not show ${unseen.join(", ")} outside a text box, so this result cannot be tied to the card's inputs; only the owner can confirm it` };
   }
@@ -295,7 +334,7 @@ type Judged =
   | { to: "result"; report: CardReport; gates: CardReportGate[] }
   | { to: "blocked"; out: MissionTurnOutcome }
   | { to: "needs_info"; question: CardQuestion }
-  | { to: "rework"; unreadable?: string; report?: CardReport; gates: CardReportGate[] };
+  | { to: "rework"; unreadable?: string; report?: CardReport; gates: CardReportGate[]; lies?: string[] };
 
 async function judge(s: RunnerState, run: Run, body: Body, card: MissionCard, out: MissionTurnOutcome): Promise<Judged> {
   const rework = async (unreadable: string): Promise<Judged> => ({ to: "rework", unreadable, gates: await checkGates(s, run, body, card, undefined) });
@@ -316,15 +355,26 @@ async function judge(s: RunnerState, run: Run, body: Body, card: MissionCard, ou
       return { to: "result", report: { ...report, result: {} }, gates: [] };
     case "done": {
       const gates = await checkGates(s, run, body, card, report);
-      return unmet(card, gates).length > 0 ? { to: "rework", report, gates } : { to: "result", report, gates };
+      // k62m B: every action the reply says it did needs an OK action in the run's record (cheap: by the target's words)
+      const lies = unbackedClaims(claimText(out.text ?? "", report), actionRecordOf(run));
+      return unmet(card, gates).length > 0 || lies.length > 0 ? { to: "rework", report, gates, ...(lies.length > 0 ? { lies } : {}) } : { to: "result", report, gates };
     }
   }
 }
+
+/** The words of a reply that can claim actions: the prose around the card-report block and the report's summary (not its quoted page lines). */
+function claimText(text: string, report: CardReport): string {
+  return [text.replace(/```card-report[\s\S]*?(?:```|$)/g, " "), report.summary, report.reason ?? ""].join("\n");
+}
+
+/** k62m B: a claim with no OK action behind it, in plain words. */
+const lieWords = (lies: string[] | undefined): string => (lies?.length ? `you said you ${lies.join(", ")}, the record of your actions shows no such action` : "");
 
 /** The rework turn, in the card's words: the agent never saw gate ids or card numbers (render.ts), so the checks are named by what they say. */
 function reworkText(card: MissionCard, j: Extract<Judged, { to: "rework" }>): string {
   const lines = ["The card is not finished yet."];
   if (j.unreadable) lines.push(`I could not read your card report: ${j.unreadable}.`);
+  for (const l of j.lies ?? []) lines.push(`You said you ${l}, but the record of your actions shows no such action. Do it, or report only what you did.`);
   // with no report there is nothing to hold an answer gate against: only what the page itself says is told
   for (const g of unmet(card, j.gates)) {
     const gate = card.gates.find((c) => c.id === g.id)!;
@@ -388,9 +438,9 @@ function infoQuestion(card: MissionCard, q: CardQuestion): Question {
   };
 }
 
-function gateQuestion(card: MissionCard, gates: CardReportGate[]): Question {
+function gateQuestion(card: MissionCard, gates: CardReportGate[], lies?: string[]): Question {
   return {
-    text: `${stoppedAt(card)} I tried twice but cannot confirm that it is done: ${clip(gateWords(card, gates, true), 260)}. Nothing else is running. Say Accept to take it as it is. ${answersLine("try this card once more", "take it as it is")}`,
+    text: `${stoppedAt(card)} I tried twice but cannot confirm that it is done: ${clip([gateWords(card, gates, true), lieWords(lies)].filter(Boolean).join("; "), 260)}. Nothing else is running. Say Accept to take it as it is. ${answersLine("try this card once more", "take it as it is")}`,
     ask: { kind: "gate", choices: ["Retry", "Accept", "Stop"] },
     read: (words) => (ACCEPT_RE.test(words) || approvalWordOf(words) === "approve" ? { to: "accept" } : undefined),
   };
@@ -554,7 +604,7 @@ export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest,
         reworked = true;
       } else {
         if (!askWhenUnconfirmed(mode())) break;
-        const answer = await ask(gateQuestion(card, judged.gates));
+        const answer = await ask(gateQuestion(card, judged.gates, judged.lies));
         if (answer.to === "stop") return stopped();
         if (answer.to === "accept") {
           return finish({ result: {}, summary: "", ...judged.report, status: "done", reason: "accepted by the owner", gates: judged.gates }, `${head} done, accepted by you as it is. ${gateWords(card, judged.gates)}`);
@@ -571,7 +621,7 @@ export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest,
   if (judged.to === "blocked") return judged.out;
   if (judged.to === "needs_info") return { stop_reason: BLOCK_NEEDS_INFO, detail: clip(questionWords(judged.question), LINE_MAX) };
   if (judged.to === "rework") {
-    const why = [judged.unreadable ? `no report I could read (${judged.unreadable})` : "", gateWords(card, judged.gates, true)].filter(Boolean).join(". ");
+    const why = [judged.unreadable ? `no report I could read (${judged.unreadable})` : "", gateWords(card, judged.gates, true), lieWords(judged.lies)].filter(Boolean).join(". ");
     const line = clip(`${head} not done: ${why}`, LINE_MAX);
     await report(line);
     session.recordResult(line);
