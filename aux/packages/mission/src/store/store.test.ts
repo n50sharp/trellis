@@ -522,3 +522,44 @@ test("K4: state_reason persists across rebuild; a stopped mission can move faile
   });
 });
 
+test("recordLocked (k62e): a move whose apply fails after the append (the store moved during the append) ends where asked and the ledger replays to the same state", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mission-store-race-"));
+  const core = new FakeCore();
+  let t = Date.parse("2026-11-24T10:00:00Z");
+  let raceHook: (() => void) | undefined;
+  const api = new Missions({
+    store: new MissionStore(join(dir, "fleet.db")),
+    append: async (e) => {
+      raceHook?.();
+      return core.append(e);
+    },
+    newId: () => "m-00000000000000000000000001",
+    now: () => new Date((t += 1000)),
+  });
+  try {
+    const { mission } = await api.create({ text: "goal" });
+    const id = mission.mission_id;
+    await api.transition({ mission_id: id, to: "planned" });
+    await api.transition({ mission_id: id, to: "running" });
+
+    // Simulate a concurrent store.setState during append that makes projection.apply fail.
+    let raced = false;
+    raceHook = () => {
+      if (raced) return;
+      raced = true;
+      api.store.setState(id, "blocked", "2026-11-24T10:00:30Z"); // the findings consumer moves the store outside the api queue
+    };
+
+    const res = await api.transition({ mission_id: id, to: "failed", reason: "stopped by cheng", by: "human:cheng" });
+    assert.equal(raced, true);
+    assert.equal(res.mission.state, "failed");
+    assert.equal(api.get({ mission_id: id }).mission.state, "failed");
+    // the ledger and the store agree: replaying every appended event gives the same state
+    api.projection.rebuild(core.events);
+    assert.equal(api.get({ mission_id: id }).mission.state, "failed");
+  } finally {
+    api.store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

@@ -404,9 +404,31 @@ export class Missions {
     }
     const applied = this.projection.apply({ seq: r.seq, event_id: r.event_id, kind, ts: r.ts, payload: body });
     if (!applied.applied) {
+      const moved = kind === "mission_state_change" ? await this.reapplyAfterMove(kind, body, applied, r) : null;
+      if (moved) return moved;
       throw new CoreError({ code: "E_INTERNAL", message: `appended ${r.event_id} but apply failed: ${applied.reason}` });
     }
     return { ...applied, event_id: r.event_id, seq: r.seq };
+  }
+
+  /**
+   * A state move whose apply failed AFTER its append: the store moved on during the await (the findings consumer calls store.setState
+   * outside this queue, e.g. the cancel of a Stop turns a step blocked and the poll moves the mission running > blocked, k62e). If the
+   * store already is at `to`, the move is done. Otherwise the same move is appended again from the state the store is in now, when that
+   * is allowed; the first event stays on the ledger and replays as skipped (its `from` no longer matches), so store and ledger agree.
+   * Null when nothing can be done: the caller throws as before.
+   */
+  private async reapplyAfterMove(kind: MissionEventKind, body: Record<string, unknown>, failed: ApplyResult, first: { event_id: string; seq: number }): Promise<RecordResult | null> {
+    if (typeof body.mission_id !== "string" || typeof body.to !== "string") return null;
+    const current = this.store.get(body.mission_id);
+    if (!current) return null;
+    if (current.state === body.to) return { ...failed, applied: true, event_id: first.event_id, seq: first.seq };
+    const retryBody = { ...body, from: current.state, at: this.now().toISOString() };
+    if (!this.projection.check(kind, retryBody).applied) return null;
+    const rr = (await this.append([{ kind, payload: retryBody, sensitivity: "internal" }]))[0];
+    if (!rr || typeof rr.event_id !== "string" || typeof rr.seq !== "number") return null;
+    const applied = this.projection.apply({ seq: rr.seq, event_id: rr.event_id, kind, ts: rr.ts, payload: retryBody });
+    return applied.applied ? { ...applied, event_id: rr.event_id, seq: rr.seq } : null;
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {

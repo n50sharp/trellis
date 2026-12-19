@@ -242,8 +242,18 @@ export function createOverlordJudge(
     if (mission.state !== "running") throw new MissionWebError("E_CONFLICT", "The mission is not running, so there is nothing to stop.");
     const reason = stopReason(loginOf(actor), "the mission was stopped while it was running");
     await (await taskCanceller(reason, actor)).cancelAll(missionId);
-    await missions.transition({ mission_id: missionId, to: "failed", reason, by: actor });
-    return { mission_id: missionId, state: "failed", reason, said: STOPPED_SAID };
+    const { mission: after } = missions.get({ mission_id: missionId });
+    if (after.state === "failed" && isStoppedReason(after.reason ?? "")) {
+      return { mission_id: missionId, state: "failed", reason: after.reason!, said: STOPPED_SAID };
+    }
+    let finalReason = reason;
+    if (after.state === "blocked") {
+      const block = blockFor(after);
+      if (block?.kind === "approval") throw new MissionWebError("E_CONFLICT", APPROVAL_REFUSAL);
+      if (block) finalReason = stopReason(loginOf(actor), block.text);
+    }
+    await missions.transition({ mission_id: missionId, to: "failed", reason: finalReason, by: actor });
+    return { mission_id: missionId, state: "failed", reason: finalReason, said: STOPPED_SAID };
   };
   /** Stop a mission: a running one as above; a blocked one ends failed with its block's line (its tasks end everywhere too, never sent again, R127). */
   const stopMission = async (missionId: string, actor: string): Promise<{ mission_id: string; state: "failed"; reason: string }> => {
