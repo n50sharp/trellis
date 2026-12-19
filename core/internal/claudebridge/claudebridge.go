@@ -170,8 +170,65 @@ func parseRequest(body []byte) (*request, error) {
 	for _, k := range []string{"model", "messages", "system", "stream", "metadata"} {
 		delete(fields, k)
 	}
+	if err := capCacheMarkers(r.frames, fields); err != nil {
+		return nil, err
+	}
 	r.extra = must(json.Marshal(fields))
 	return r, nil
+}
+
+// forwardedMarkers is how many cache_control blocks the bridge may forward to native. The API takes 4 per request
+// and native puts 3 of its own on every request it builds (its two system blocks and its trailing environment
+// message; seen with native 2.1.346). The tools in the extra body and the message frames are merged in as they are,
+// so pi-ai's two markers (last tool, last message block) made 5: 400 "A maximum of 4 blocks with cache_control may
+// be provided. Found 5." The system blocks carry no marker here: parseRequest keeps only their text.
+const forwardedMarkers = 1
+
+// capCacheMarkers cuts the cache_control key from the oldest marked tool or message block until at most
+// forwardedMarkers are left (the newest are the ones worth caching). Nothing else in a block changes; a body
+// that is within the limit is left byte for byte. Only a block's own key counts (pi-ai sets no other).
+func capCacheMarkers(frames []frame, fields map[string]json.RawMessage) error {
+	var tools []json.RawMessage
+	if raw := fields["tools"]; raw != nil && json.Unmarshal(raw, &tools) != nil {
+		tools = nil // not a list: native will refuse it, not ours to judge
+	}
+	var marked []*json.RawMessage // oldest first: tools, then messages in order
+	for i := range tools {
+		if hasMarker(tools[i]) {
+			marked = append(marked, &tools[i])
+		}
+	}
+	for _, f := range frames {
+		for i := range f.Message.Content { // the slice shares its array with r.frames, so a cut shows there
+			if hasMarker(f.Message.Content[i]) {
+				marked = append(marked, &f.Message.Content[i])
+			}
+		}
+	}
+	cut := len(marked) - forwardedMarkers
+	if cut <= 0 {
+		return nil
+	}
+	for _, block := range marked[:cut] {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(*block, &obj); err != nil {
+			return bad("cache_control block: %v", err)
+		}
+		delete(obj, "cache_control")
+		*block = must(json.Marshal(obj))
+	}
+	if tools != nil {
+		fields["tools"] = must(json.Marshal(tools))
+	}
+	return nil
+}
+
+// hasMarker reports whether a block object carries a cache_control (null counts as none, as the API treats it).
+func hasMarker(block json.RawMessage) bool {
+	var b struct {
+		CacheControl json.RawMessage `json:"cache_control"`
+	}
+	return json.Unmarshal(block, &b) == nil && len(b.CacheControl) > 0 && string(b.CacheControl) != "null"
 }
 
 // must is for marshalling values built from already-decoded JSON, which cannot fail.

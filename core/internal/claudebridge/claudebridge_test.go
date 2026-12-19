@@ -172,6 +172,93 @@ func TestSessionIDFollowsConversationStart(t *testing.T) {
 	}
 }
 
+// piAIBody is shaped like what the pi-ai Anthropic client sends (cache_control on every system block, on the last
+// tool and on the last block of the last message; the older messages carry none).
+const piAIBody = `{"model":"claude-opus-5-5","max_tokens":100,"stream":true,` +
+	`"system":[{"type":"text","text":"You are Claude Code.","cache_control":{"type":"ephemeral"}},` +
+	`{"type":"text","text":"be brief","cache_control":{"type":"ephemeral"}}],` +
+	`"tools":[{"name":"read","input_schema":{"type":"object"}},` +
+	`{"name":"write","input_schema":{"type":"object"},"cache_control":{"type":"ephemeral"}}],` +
+	`"messages":[{"role":"user","content":"hi"},` +
+	`{"role":"assistant","content":[{"type":"text","text":"looking"},{"type":"tool_use","id":"toolu_1","name":"read","input":{"path":"a"}}]},` +
+	`{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"file a"},` +
+	`{"type":"text","text":"next","cache_control":{"type":"ephemeral"}}]}]}`
+
+// sentToNative runs body through the fake claude and returns the stdin frames and the extra body it was given.
+func sentToNative(t *testing.T, body string) (frames []string, extra string) {
+	t.Helper()
+	dir, b := fake(t)
+	write(t, filepath.Join(dir, "answer"), okResult+"\n")
+	if _, _, err := runAll(t, b, body); err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, "settings"))), &settings); err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(read(t, filepath.Join(dir, "stdin"))), "\n"), settings.Env["CLAUDE_CODE_EXTRA_BODY"]
+}
+
+// The API takes 4 cache_control blocks per request and native puts 3 of its own on every request it builds (two
+// system blocks and its trailing environment message; checked against native 2.1.346 with the capture server in
+// the card's handoff). So what the bridge forwards (the tools in the extra body and the message frames) may carry
+// one: with the two pi-ai sends, the API answered "A maximum of 4 blocks with cache_control may be provided. Found 5."
+func TestForwardsAtMostOneCacheMarker(t *testing.T) {
+	frames, extra := sentToNative(t, piAIBody)
+	if n := strings.Count(strings.Join(frames, "\n"), `"cache_control"`) + strings.Count(extra, `"cache_control"`); n != 1 {
+		t.Fatalf("%d cache_control markers forwarded to native, want 1 (native adds 3, the API takes 4)\nframes: %s\nextra: %s",
+			n, strings.Join(frames, "\n"), extra)
+	}
+	// The newest block keeps its marker; the text and every other field of every frame and tool is unchanged.
+	wantLast := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"file a"},` +
+		`{"type":"text","text":"next","cache_control":{"type":"ephemeral"}}]},"text_not_typed":true}`
+	if got := frames[len(frames)-1]; got != wantLast {
+		t.Fatalf("last frame\n%s\nwant\n%s", got, wantLast)
+	}
+	var e struct {
+		Tools []map[string]json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal([]byte(extra), &e); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Tools) != 2 || string(e.Tools[1]["name"]) != `"write"` || string(e.Tools[1]["input_schema"]) != `{"type":"object"}` || e.Tools[1]["cache_control"] != nil {
+		t.Fatalf("tools %s", extra)
+	}
+}
+
+// The oldest markers go first, wherever they sit: a marker on an earlier message is cut and the newest is kept.
+func TestCutsOldestCacheMarkersFirst(t *testing.T) {
+	body := `{"model":"m","messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"one","cache_control":{"type":"ephemeral"}}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"two","cache_control":{"type":"ephemeral"}}]},` +
+		`{"role":"user","content":[{"type":"text","text":"three","cache_control":{"type":"ephemeral"}}]}]}`
+	frames, extra := sentToNative(t, body)
+	joined := strings.Join(frames, "\n")
+	if strings.Count(joined, `"cache_control"`) != 1 || strings.Contains(extra, "cache_control") || !strings.Contains(frames[len(frames)-1], `"cache_control"`) {
+		t.Fatalf("frames:\n%s", joined)
+	}
+	for _, text := range []string{`"one"`, `"two"`, `"three"`} {
+		if !strings.Contains(joined, text) {
+			t.Fatalf("text %s lost:\n%s", text, joined)
+		}
+	}
+}
+
+// A body that already carries one marker reaches native byte for byte (key order and spacing included).
+func TestOneCacheMarkerPassesThroughUntouched(t *testing.T) {
+	body := `{"model":"m","max_tokens":9,"tools":[{"name":"b","input_schema":{"type":"object"}},{"name":"a"}],` +
+		`"messages":[{"role":"user","content":[{"text":"hi","type":"text","cache_control":{"ttl":"1h","type":"ephemeral"}}]}]}`
+	frames, extra := sentToNative(t, body)
+	if want := `{"type":"user","message":{"role":"user","content":[{"text":"hi","type":"text","cache_control":{"ttl":"1h","type":"ephemeral"}}]},"text_not_typed":true}`; frames[0] != want {
+		t.Fatalf("frame\n%s\nwant\n%s", frames[0], want)
+	}
+	if want := `{"max_tokens":9,"tools":[{"name":"b","input_schema":{"type":"object"}},{"name":"a"}]}`; extra != want {
+		t.Fatalf("extra\n%s\nwant\n%s", extra, want)
+	}
+}
+
 func TestReplayNeedsZeroTurnAck(t *testing.T) {
 	dir, b := fake(t)
 	write(t, filepath.Join(dir, "ack"), `{"type":"result","subtype":"success","num_turns":1,"is_error":false}`+"\n")
