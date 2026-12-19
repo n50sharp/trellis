@@ -93,6 +93,7 @@ OWNER_GO = ("OWNER DECISION (Cheng 18 Dec, verbatim: \"Go\", then \"All\" = buil
             "RECOMMENDED option on every open point; install is a separate later yes). Applied here: ")
 GO62I = "Cheng 19 Dec: 'Go with 1. Create n install' (create both fix cards, then rebuild and reinstall on Ryzen)"
 GO62K = "Cheng 19 Dec: 'Open a card and check why the claude subscription fail. Check now'"
+GO62L = "Cheng 19 Dec: 'I want the subscription to be resolved in v1.3.3 before it get installed'"
 GO62 = "Cheng 19 Dec: 'Approved the remaining build and then install' (the K62 gaps from k62a that were never carded)"
 
 
@@ -969,6 +970,39 @@ CARDS = [
           "byte for byte."],
    test="claudebridge_test.go: the frames sent to the CLI carry at most 4 cache_control blocks for a pi-ai shaped body (red on main), text unchanged",
    out="the vendored pi-ai library; agent-runtime callers; models.toml and agent toml on Ryzen; any install or restart of Kheira on Ryzen"),
+  # ------------------------------------------------------------------ wave 17 (Cheng 19 Dec 'resolved in v1.3.3 before it get installed'; diagnose first)
+  C(key="k62l", kind="fix", who="t3-claude", pts=3, wave=17, after=["k62k"], item="5", owner=True, go=GO62L,
+    title="v1.3.3 k62l: Claude Opus 5.5 on the Claude account still fails: 400 cache_control ttl 1h after 5m (diagnose first)",
+    owns=[CB + "claudebridge.go", CB + "claudebridge_test.go", CB + "sse.go", LEARN],
+    accept=ACC(go=True),
+    steps=["Why (Ryzen v1.3.3 installed 19 Dec, after k62k merged at b15aa044). k62k fixed the first error ('A maximum of 4 blocks with cache_control may be "
+           "provided. Found 5') by forwarding at most 1 cache marker (capCacheMarkers in claudebridge.go). With the Overlord on model claude-opus-5-5[1m] "
+           "(provider claude, api anthropic-messages, egress_profile claude) the one-word ask 'Reply with the single word: ready' now fails 3 of 3 times with a "
+           "DIFFERENT 400: \"API Error: 400 messages.4.content.0.cache_control.ttl: a ttl='1h' cache_control block must not come after a ttl='5m' "
+           "cache_control bloc[k]...\" (text cut by the chat). Real runs (quote): ~/.cache/claude-retest/r1.jsonl, r2.jsonl, r3.jsonl. Use the capture-server "
+           "method k62k's result.json described (the real claude CLI against a local capture server). "
+           + TR("trail ask 'claude bridge cache_control marker'", "trail skeleton core/internal/claudebridge/claudebridge.go",
+                "trail callers capCacheMarkers"),
+          "REPRODUCE (step 1) on Ryzen through the installed bridge (ryzen-test.sh / kheira-accept; ask the orchestrator in the handoff for a live run; never "
+          "install or restart Kheira). Send the one-word ask, quote the request the bridge received and the response. Then capture the exact request the bridge hands to "
+          "the native claude CLI AND the request the CLI sends on (capture server) and list, in order, every cache_control block with its place (system, tools, "
+          "message index, content index) and its ttl. If you cannot reproduce it, say so and stop.",
+          "VERIFIED vs GUESS (step 2), in the handoff, line by line. The orchestrator's lead (NOT verified, prove or rule out): the bridge forwards one pi-ai "
+          "cache_control marker (ttl 1h or none) in the message frames, the native CLI puts its own ttl 5m markers on its blocks, so after the cap the order of ttl "
+          "values is wrong (a 1h block after a 5m block); messages.4 would be the forwarded marker block. Prove it with the ttl sequence of all cache_control blocks "
+          "in the captured request. If the real cause is another one, say so plainly.",
+          "RED TEST (step 3) first in claudebridge_test.go (fails on main for the real cause, quote the failing run; Go tests only through ryzen-test.sh go): "
+          "for a body shaped like the real request, the cache_control blocks the bridge hands to the CLI never put a ttl 1h block after a ttl 5m block "
+          "(copy the real sequence you captured), and the text is otherwise unchanged. Keep k62k's tests green: a body with 1 marker or none passes byte for byte, "
+          "and forwarded markers never exceed the budget.",
+          "FIX (step 4) at the line step 2 proved: smallest change in claudebridge.go (or sse.go if the error text path is the cause). Weigh with the captured evidence, "
+          "do not pick from the lead: strip the ttl from the forwarded marker, drop the forwarded markers entirely (native adds its own 3), or move the marker. Show the "
+          "ttl sequence of all cache_control blocks before and after the fix, from a real capture, and one real ask answered. Keep every existing bridge test green. "
+          "If the cause is NOT in owns (the vendored pi-ai library, agent-runtime callers, the egress profile, models.toml, or the claude CLI itself), STOP: build nothing, "
+          "write in result.json which file and why, and do not widen owns. Report any file outside owns and stop.",
+          "OPEN (build the default, say so): which marker survives: default = the one the evidence shows is valid in the CLI's own order; never reorder or drop message text."],
+   test="claudebridge_test.go: no ttl 1h cache_control block after a ttl 5m one in what the bridge sends to the CLI, for a pi-ai shaped body (red on main); a body with 1 marker or none passes byte for byte",
+   out="the vendored pi-ai library; agent-runtime callers; models.toml and agent toml on Ryzen; any install or restart of Kheira on Ryzen; effibit01"),
 ]
 
 
@@ -980,7 +1014,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k"}
+PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l"}
 
 
 def lanes():
