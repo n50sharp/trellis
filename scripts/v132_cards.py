@@ -1054,7 +1054,7 @@ def check():
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "after must be an earlier wave")
-        assert len(c["title"]) <= 118 and c["title"].startswith("v1.3.2 "), (k, len(c["title"]))
+        assert len(c["title"]) <= 118 and c["title"].startswith(("v1.3.2 ", "v1.3.3 ")), (k, len(c["title"]))
         assert c["accept"].endswith("&& echo accept-ok") and "effibit" not in c["accept"], k
         assert LEARN in c["owns"], k
         assert c["kind"] != "build" or c["hold"] or c["go"], (k, "a build card is held or carries the owner's go")
