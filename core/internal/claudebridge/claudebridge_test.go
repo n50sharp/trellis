@@ -201,19 +201,16 @@ func sentToNative(t *testing.T, body string) (frames []string, extra string) {
 	return strings.Split(strings.TrimSpace(read(t, filepath.Join(dir, "stdin"))), "\n"), settings.Env["CLAUDE_CODE_EXTRA_BODY"]
 }
 
-// The API takes 4 cache_control blocks per request and native puts 3 of its own on every request it builds (two
-// system blocks and its trailing environment message; checked against native 2.1.346 with the capture server in
-// the card's handoff). So what the bridge forwards (the tools in the extra body and the message frames) may carry
-// one: with the two pi-ai sends, the API answered "A maximum of 4 blocks with cache_control may be provided. Found 5."
-func TestForwardsAtMostOneCacheMarker(t *testing.T) {
+// Native puts 3 cache_control blocks of its own on every request it builds and the API takes 4 (k62k: pi-ai's
+// two markers made 5, "Found 5"), and their ttl must not grow along the request (k62l, see the test below), so the
+// bridge forwards none. The text and every other field of every frame and tool is unchanged.
+func TestForwardsNoCacheMarker(t *testing.T) {
 	frames, extra := sentToNative(t, piAIBody)
-	if n := strings.Count(strings.Join(frames, "\n"), `"cache_control"`) + strings.Count(extra, `"cache_control"`); n != 1 {
-		t.Fatalf("%d cache_control markers forwarded to native, want 1 (native adds 3, the API takes 4)\nframes: %s\nextra: %s",
-			n, strings.Join(frames, "\n"), extra)
+	if n := strings.Count(strings.Join(frames, "\n"), `"cache_control"`) + strings.Count(extra, `"cache_control"`); n != 0 {
+		t.Fatalf("%d cache_control markers forwarded to native, want 0\nframes: %s\nextra: %s", n, strings.Join(frames, "\n"), extra)
 	}
-	// The newest block keeps its marker; the text and every other field of every frame and tool is unchanged.
 	wantLast := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"file a"},` +
-		`{"type":"text","text":"next","cache_control":{"type":"ephemeral"}}]},"text_not_typed":true}`
+		`{"text":"next","type":"text"}]},"text_not_typed":true}`
 	if got := frames[len(frames)-1]; got != wantLast {
 		t.Fatalf("last frame\n%s\nwant\n%s", got, wantLast)
 	}
@@ -223,21 +220,21 @@ func TestForwardsAtMostOneCacheMarker(t *testing.T) {
 	if err := json.Unmarshal([]byte(extra), &e); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.Tools) != 2 || string(e.Tools[1]["name"]) != `"write"` || string(e.Tools[1]["input_schema"]) != `{"type":"object"}` || e.Tools[1]["cache_control"] != nil {
+	if len(e.Tools) != 2 || string(e.Tools[1]["name"]) != `"write"` || string(e.Tools[1]["input_schema"]) != `{"type":"object"}` {
 		t.Fatalf("tools %s", extra)
 	}
 }
 
-// The oldest markers go first, wherever they sit: a marker on an earlier message is cut and the newest is kept.
-func TestCutsOldestCacheMarkersFirst(t *testing.T) {
+// Markers on earlier messages go too, whatever their ttl, and no text is lost.
+func TestCutsCacheMarkersOnEveryMessage(t *testing.T) {
 	body := `{"model":"m","messages":[` +
 		`{"role":"user","content":[{"type":"text","text":"one","cache_control":{"type":"ephemeral"}}]},` +
-		`{"role":"assistant","content":[{"type":"text","text":"two","cache_control":{"type":"ephemeral"}}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"two","cache_control":{"type":"ephemeral","ttl":"1h"}}]},` +
 		`{"role":"user","content":[{"type":"text","text":"three","cache_control":{"type":"ephemeral"}}]}]}`
 	frames, extra := sentToNative(t, body)
 	joined := strings.Join(frames, "\n")
-	if strings.Count(joined, `"cache_control"`) != 1 || strings.Contains(extra, "cache_control") || !strings.Contains(frames[len(frames)-1], `"cache_control"`) {
-		t.Fatalf("frames:\n%s", joined)
+	if strings.Contains(joined, "cache_control") || strings.Contains(extra, "cache_control") {
+		t.Fatalf("frames:\n%s\nextra: %s", joined, extra)
 	}
 	for _, text := range []string{`"one"`, `"two"`, `"three"`} {
 		if !strings.Contains(joined, text) {
@@ -246,12 +243,79 @@ func TestCutsOldestCacheMarkersFirst(t *testing.T) {
 	}
 }
 
-// A body that already carries one marker reaches native byte for byte (key order and spacing included).
-func TestOneCacheMarkerPassesThroughUntouched(t *testing.T) {
+// The API wants the ttl of cache_control blocks never to grow along the request (tools, then system, then messages):
+// a ttl "1h" block after a ttl "5m" (also what a marker without a ttl means) is a 400: "messages.4.content.0.
+// cache_control.ttl: a ttl='1h' cache_control block must not come after a ttl='5m' cache_control block". Native
+// puts its own blocks on every request it builds, and checked with the capture server against native 2.1.346 their
+// ttl follows how it is signed in: on a subscription login all three are "1h" (system.1, system.2, and the trailing
+// environment message that comes after the last frame), on an API key none carries a ttl, so 5m. The bridge cannot
+// know which, so any marker it forwards can land on the wrong side. This is the real captured order, with the
+// forwarded marker where native puts it (a forwarded message marker sits on the last frame, before the trailing
+// message; a forwarded tools marker comes before the system blocks).
+func TestForwardedMarkersNeverBreakTTLOrder(t *testing.T) {
+	ttlRank := func(raw json.RawMessage) int { // 2 = 1h, 1 = 5m (no ttl means 5m)
+		var c struct{ TTL string }
+		_ = json.Unmarshal(raw, &c)
+		if c.TTL == "1h" {
+			return 2
+		}
+		return 1
+	}
+	markers := func(block json.RawMessage) (rank int, ok bool) {
+		var b struct {
+			CacheControl json.RawMessage `json:"cache_control"`
+		}
+		if json.Unmarshal(block, &b) != nil || len(b.CacheControl) == 0 || string(b.CacheControl) == "null" {
+			return 0, false
+		}
+		return ttlRank(b.CacheControl), true
+	}
+	with1h := strings.NewReplacer(`"cache_control":{"type":"ephemeral"}`, `"cache_control":{"type":"ephemeral","ttl":"1h"}`).Replace(piAIBody)
+	for name, body := range map[string]string{"pi-ai without ttl (5m)": piAIBody, "pi-ai with ttl 1h": with1h} {
+		frames, extra := sentToNative(t, body)
+		var e struct{ Tools []json.RawMessage }
+		if err := json.Unmarshal([]byte(extra), &e); err != nil {
+			t.Fatal(err)
+		}
+		for mode, native := range map[string]int{"subscription login (native blocks 1h)": 2, "API key (native blocks 5m)": 1} {
+			var seq []int // in the API's order: tools, native system.1 and system.2, the frames, native's trailing message
+			for _, tool := range e.Tools {
+				if r, ok := markers(tool); ok {
+					seq = append(seq, r)
+				}
+			}
+			seq = append(seq, native, native)
+			for _, f := range frames {
+				var fr struct {
+					Message struct{ Content []json.RawMessage }
+				}
+				if err := json.Unmarshal([]byte(f), &fr); err != nil {
+					t.Fatal(err)
+				}
+				for _, block := range fr.Message.Content {
+					if r, ok := markers(block); ok {
+						seq = append(seq, r)
+					}
+				}
+			}
+			seq = append(seq, native)
+			for i := 1; i < len(seq); i++ {
+				if seq[i] > seq[i-1] {
+					t.Errorf("%s, %s: a ttl 1h block comes after a ttl 5m block (ttl ranks in API order %v, 2 = 1h, 1 = 5m)\nframes: %s\nextra: %s",
+						name, mode, seq, strings.Join(frames, "\n"), extra)
+					break
+				}
+			}
+		}
+	}
+}
+
+// A body without a marker reaches native byte for byte (key order and spacing included).
+func TestBodyWithoutCacheMarkerPassesThroughUntouched(t *testing.T) {
 	body := `{"model":"m","max_tokens":9,"tools":[{"name":"b","input_schema":{"type":"object"}},{"name":"a"}],` +
-		`"messages":[{"role":"user","content":[{"text":"hi","type":"text","cache_control":{"ttl":"1h","type":"ephemeral"}}]}]}`
+		`"messages":[{"role":"user","content":[{"text":"hi","type":"text","cache_control":null}]}]}`
 	frames, extra := sentToNative(t, body)
-	if want := `{"type":"user","message":{"role":"user","content":[{"text":"hi","type":"text","cache_control":{"ttl":"1h","type":"ephemeral"}}]},"text_not_typed":true}`; frames[0] != want {
+	if want := `{"type":"user","message":{"role":"user","content":[{"text":"hi","type":"text","cache_control":null}]},"text_not_typed":true}`; frames[0] != want {
 		t.Fatalf("frame\n%s\nwant\n%s", frames[0], want)
 	}
 	if want := `{"max_tokens":9,"tools":[{"name":"b","input_schema":{"type":"object"}},{"name":"a"}]}`; extra != want {

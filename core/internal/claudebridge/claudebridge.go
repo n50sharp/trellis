@@ -170,54 +170,57 @@ func parseRequest(body []byte) (*request, error) {
 	for _, k := range []string{"model", "messages", "system", "stream", "metadata"} {
 		delete(fields, k)
 	}
-	if err := capCacheMarkers(r.frames, fields); err != nil {
+	if err := stripCacheMarkers(r.frames, fields); err != nil {
 		return nil, err
 	}
 	r.extra = must(json.Marshal(fields))
 	return r, nil
 }
 
-// forwardedMarkers is how many cache_control blocks the bridge may forward to native. The API takes 4 per request
-// and native puts 3 of its own on every request it builds (its two system blocks and its trailing environment
-// message; seen with native 2.1.346). The tools in the extra body and the message frames are merged in as they are,
-// so pi-ai's two markers (last tool, last message block) made 5: 400 "A maximum of 4 blocks with cache_control may
-// be provided. Found 5." The system blocks carry no marker here: parseRequest keeps only their text.
-const forwardedMarkers = 1
-
-// capCacheMarkers cuts the cache_control key from the oldest marked tool or message block until at most
-// forwardedMarkers are left (the newest are the ones worth caching). Nothing else in a block changes; a body
-// that is within the limit is left byte for byte. Only a block's own key counts (pi-ai sets no other).
-func capCacheMarkers(frames []frame, fields map[string]json.RawMessage) error {
+// stripCacheMarkers cuts the cache_control key from every tool and message block: the bridge forwards none.
+// Native puts 3 cache_control blocks of its own on every request it builds (its two system blocks and its trailing
+// environment message, seen with native 2.1.346) and the API takes 4 and wants their ttl never to grow along the
+// request. Both limits broke the pi-ai markers (last tool, last message block): five blocks gave 400 "Found 5"
+// (k62k, which kept one); the one kept sits before native's trailing message, and native's ttl is 1h on a
+// subscription login and 5m on an API key, so a forwarded marker was a 5m block before a 1h one, or the reverse:
+// 400 "messages.4.content.0.cache_control.ttl: a ttl='1h' cache_control block must not come after a ttl='5m'
+// cache_control block" (k62l). The bridge cannot know which login native has, so no forwarded marker is safe;
+// native's trailing marker caches the same prefix. A block without the key is left byte for byte, and no text
+// changes. The system blocks carry no marker here: parseRequest keeps only their text.
+func stripCacheMarkers(frames []frame, fields map[string]json.RawMessage) error {
 	var tools []json.RawMessage
 	if raw := fields["tools"]; raw != nil && json.Unmarshal(raw, &tools) != nil {
 		tools = nil // not a list: native will refuse it, not ours to judge
 	}
-	var marked []*json.RawMessage // oldest first: tools, then messages in order
-	for i := range tools {
-		if hasMarker(tools[i]) {
-			marked = append(marked, &tools[i])
+	toolsChanged := false
+	strip := func(block *json.RawMessage) error {
+		if !hasMarker(*block) {
+			return nil
 		}
-	}
-	for _, f := range frames {
-		for i := range f.Message.Content { // the slice shares its array with r.frames, so a cut shows there
-			if hasMarker(f.Message.Content[i]) {
-				marked = append(marked, &f.Message.Content[i])
-			}
-		}
-	}
-	cut := len(marked) - forwardedMarkers
-	if cut <= 0 {
-		return nil
-	}
-	for _, block := range marked[:cut] {
 		var obj map[string]json.RawMessage
 		if err := json.Unmarshal(*block, &obj); err != nil {
 			return bad("cache_control block: %v", err)
 		}
 		delete(obj, "cache_control")
 		*block = must(json.Marshal(obj))
+		return nil
 	}
-	if tools != nil {
+	for i := range tools {
+		if hasMarker(tools[i]) {
+			toolsChanged = true
+		}
+		if err := strip(&tools[i]); err != nil {
+			return err
+		}
+	}
+	for _, f := range frames {
+		for i := range f.Message.Content { // the slice shares its array with r.frames, so a cut shows there
+			if err := strip(&f.Message.Content[i]); err != nil {
+				return err
+			}
+		}
+	}
+	if toolsChanged {
 		fields["tools"] = must(json.Marshal(tools))
 	}
 	return nil
