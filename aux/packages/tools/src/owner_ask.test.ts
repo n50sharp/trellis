@@ -144,3 +144,40 @@ test("askOwnerToRun: a browser-tab ask carries its pane, kind, class, origin and
     ["denied", "x-7-abc", "click", 'Click button "Delete" on mail.example'],
   ]);
 });
+
+// k62i: the core broker refuses every app.act escalation whose ttl_s is not 900 (core/internal/broker/service.go ~L222, appActTTL);
+// owner_ask.ts sent the local wait (120 s) as ttl_s, so every owner ask failed with "could not ask the owner". The wait the
+// owner sees (wait_ms in the notice) is a separate thing and stays as it is.
+const BROKER_APP_ACT_TTL_S = 900;
+
+test("askOwnerToRun: the app.act escalate carries ttl_s 900 for a terminal ask and a browser-tab ask, the notice keeps its own wait", async () => {
+  const term = recorder();
+  await askOwnerToRun(term.deps, { command: "hostname", agentId: "missioner", workspace: "/ws" });
+  const tab = recorder();
+  await askOwnerToRun(tab.deps, { command: 'textbox "Start"', agentId: "supervisor", workspace: "browser", pane_id: "x-7-abc", kind: "type", class: "send", origin: "https://maps.example", summary: 'Type "Marina Bay Sands" and submit on maps.example' });
+  for (const r of [term, tab]) {
+    assert.equal(r.params[0]![0], "escalate");
+    assert.equal(r.params[0]![1].op, "app.act");
+    assert.equal(r.params[0]![1].ttl_s, BROKER_APP_ACT_TTL_S);
+    assert.deepEqual([...new Set(r.notes.map((n) => n.wait_ms))], [120_000]);
+  }
+  // a shorter wait on this node shortens only what the owner sees, never the ticket's life
+  const short = recorder();
+  await askOwnerToRun({ ...short.deps, waitMs: 5_000 }, { command: "ls", agentId: "a", workspace: "/ws" });
+  assert.equal(short.params[0]![1].ttl_s, BROKER_APP_ACT_TTL_S);
+  assert.deepEqual([...new Set(short.notes.map((n) => n.wait_ms))], [5_000]);
+});
+
+test("askOwnerToRun: a broker that refuses ttl_s other than 900 (as core does) still gets an ask it accepts", async () => {
+  const b = broker("approved");
+  const calls: Array<Record<string, unknown>> = [];
+  const call = async <R>(m: string, p: Record<string, unknown>): Promise<R> => {
+    if (m === "escalate") {
+      calls.push(p);
+      if (p.ttl_s !== BROKER_APP_ACT_TTL_S) throw new Error("broker: app.act ttl_s is fixed at 15m0s");
+    }
+    return b.call<R>(m, p);
+  };
+  assert.deepEqual(await askOwnerToRun({ call }, { command: "hostname", agentId: "missioner", workspace: "/ws" }), { approved: true });
+  assert.equal(calls.length, 1);
+});

@@ -8,6 +8,11 @@
 import { createHash } from "node:crypto";
 
 export const OWNER_ASK_WAIT_MS = 120_000;
+/**
+ * How long the broker keeps an app.act ticket open: the core accepts exactly this ttl_s (broker/service.go appActTTL, 15 min) and
+ * refuses any other with "app.act ttl_s is fixed at 15m0s". It is the ticket's life, not the wait the owner sees (waitMs).
+ */
+export const OWNER_ASK_TICKET_TTL_S = 900;
 
 export type OwnerAskState = "pending" | "approved" | "denied" | "timeout" | "expired";
 
@@ -86,7 +91,7 @@ export async function askOwnerToRun(deps: OwnerAskDeps, req: OwnerAskRequest): P
       op: "app.act",
       args: { pane_id: paneId, step, digest, class: req.class ?? "none", label, origin: req.origin ?? "terminal", confirm: true },
       justification: clip(req.summary === undefined ? `${req.agentId} wants to run: ${clean(req.command)}` : `${req.agentId} wants to: ${said}`, 400),
-      ttl_s: Math.ceil(waitMs / 1000),
+      ttl_s: OWNER_ASK_TICKET_TTL_S,
       wait_ms: 0,
       ...(req.sessionId ? { session_id: req.sessionId } : {}),
     }, 15_000);
