@@ -94,6 +94,9 @@ OWNER_GO = ("OWNER DECISION (Cheng 18 Dec, verbatim: \"Go\", then \"All\" = buil
 GO62I = "Cheng 19 Dec: 'Go with 1. Create n install' (create both fix cards, then rebuild and reinstall on Ryzen)"
 GO62K = "Cheng 19 Dec: 'Open a card and check why the claude subscription fail. Check now'"
 GO62L = "Cheng 19 Dec: 'I want the subscription to be resolved in v1.3.3 before it get installed'"
+GO62M = ("Cheng 19 Dec: 'There is no need to verify each step rather verify the outcomes. The concern I have is the agent claimed he did these steps but didn't. "
+         "How do I prevent this without overly creating too stringent check. As for the outcomes, the agent would reply what he done and he see. "
+         "Basically is to verify the part of what he see.' and approved one design card for v1.3.5")
 GO62 = "Cheng 19 Dec: 'Approved the remaining build and then install' (the K62 gaps from k62a that were never carded)"
 
 
@@ -1003,6 +1006,36 @@ CARDS = [
           "OPEN (build the default, say so): which marker survives: default = the one the evidence shows is valid in the CLI's own order; never reorder or drop message text."],
    test="claudebridge_test.go: no ttl 1h cache_control block after a ttl 5m one in what the bridge sends to the CLI, for a pi-ai shaped body (red on main); a body with 1 marker or none passes byte for byte",
    out="the vendored pi-ai library; agent-runtime callers; models.toml and agent toml on Ryzen; any install or restart of Kheira on Ryzen; effibit01"),
+  # ------------------------------------------------------------------ wave 18 (Cheng 19 Dec 'verify the outcomes, not each step'; design + fix, diagnose first)
+  C(key="k62m", kind="fix", who="t3-claude", pts=5, wave=18, after=["k62l", "k62j"], item="5", owner=True, go=GO62M, tier="complex",
+    title="v1.3.5 k62m: a mission is checked on its outcome and the agent's action record, not step by step (diagnose first)",
+    owns=[MI + "runner/card_loop.ts", MI + "runner/steps.ts", MI + "runner/step_loop.ts", MI + "runner/card_evidence.test.ts",
+          MI + "runner/step_loop.test.ts", MI + "runner/steps.test.ts", MI + "runner/r175_r177_step_check.test.ts",
+          MI + "runner/r146_stop_and_page_steps.test.ts", MI + "runner/r197_modes.test.ts", LEARN],
+    accept=ACC("mission"),
+    steps=["Why (Ryzen v1.3.3/v1.3.4, 19 Dec; ~/.cache/mission-cards-ryzen/<stamp>/chat.txt + mission.json). (1) 20261219T204911-steps: step 2 stopped "
+           "although the log says 'clicked e1127 -> ok' on Marina Bay Sands; the page read shows only 'textbox \"Choose a start\"' (the value is inside the box). (2) "
+           "20261219T190730-steps: step 2 stopped, the agent had set 'Singapore' (wrong place). (3) 20261219T205330-cards: card 1 gate_unmet, G1 'app_loaded should be a boolean, "
+           "the report says \"LIVE\"', G2 page_title not found. (4) 191149-cards, 175748-cards: similar. Code: card_loop.ts checkMatch/KIND_OK; "
+           "steps.ts confirmDoneWhen; step_loop.ts the stop. "+ TR("trail callers checkMatch"),
+           "THE DESIGN (build exactly this). A: NO per-step gate; a step is never blocked for 'not confirmed'; only the OUTCOME is checked (card gate; steps mission: one check at the end). B: ANTI-FABRICATION BY RECEIPT, cheap, not strict: compare the agent's action record (logged lines like 'typed \"X\" into e56 -> ok', "
+           "'clicked e1127 -> ok') with what its reply CLAIMS; each action it says it did (typed X, clicked Y, set Z) needs a matching OK action in the record; a claim with none is "
+           "a fabrication and fails ('you said you typed X, the record shows no such action'). C: 'what I see' is verified in part: the lines the agent quotes as seen must be on a "
+           "FRESH page read (checkMatch/outsideBoxes); clock lines ignored, a text-box value counted when the box is the app's only display (k62j, keep); not every word. D: 'unsure' never stops a mission: it passes on marked 'not fully checked' with the reason. Only a PROVEN mismatch fails: a claimed action not in "
+           "the record, a quoted line not on a fresh page, or a wrong-type field the agent cannot fix. E: a wrong-type report field (e.g. 'LIVE' for a yes/no) goes back "
+           "to the agent ONCE, naming field and type.",
+           "REPRODUCE (step 1, diagnose first): replay the four failures from the stamps (real mission.json, chat.txt) through today's code; quote each verdict.",
+           "VERIFIED vs GUESS (step 2), line by line in the handoff. The orchestrator did NOT read the exact failing quoted line of 205330-cards G2: you must, with the rule that "
+           "rejected it. Same for the others.",
+           "RED TESTS (step 3) first, failing on main (quote the run), one per point A-E (A: an unconfirmed step does not stop the run; B: 'typed X' claimed with no OK record fails, "
+           "passes with it; C: quoted lines on a fresh page pass, a clock line is ignored, a box-only value counts; D: 'unsure' passes marked 'not fully "
+           "checked'; E: a wrong-type field is sent back once, a second wrong answer fails). MUST ALSO PASS: an outcome truly absent (route not set, typing claimed with no record, quoted "
+           "line not on the page) STILL fails: the lenient path lets no lie through.",
+           "FIX (step 4), smallest change in owns, reusing checkMatch/outsideBoxes and the runner's record. Change a test only where it asserts the per-step stop (name it). If the cause or change is outside owns (card/accept.ts, card/types.ts, cards_prompt.ts, step_check.ts, pane or skill code), "
+           "STOP, build nothing, say in result.json which file and why. OPEN (build the default, say so): a claimed action = typed/clicked/picked/set/selected plus a quoted or named "
+           "target, matched to the record by target text, loosely."],
+    test="card_evidence.test.ts and step tests: no per-step stop; a claim with no OK record fails; unsure passes marked; wrong-type field retried once (red on main); absent outcome still fails",
+    out="card/accept.ts, card/types.ts, cards_prompt.ts, step_check.ts; pane and skill code; install, restart or live Ryzen run; effibit01"),
 ]
 
 
@@ -1014,7 +1047,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l"}
+PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l", "k62m"}
 
 
 def lanes():
@@ -1088,7 +1121,7 @@ def check():
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "after must be an earlier wave")
-        assert len(c["title"]) <= 118 and c["title"].startswith(("v1.3.2 ", "v1.3.3 ")), (k, len(c["title"]))
+        assert len(c["title"]) <= 118 and c["title"].startswith(("v1.3.2 ", "v1.3.3 ", "v1.3.5 ")), (k, len(c["title"]))
         assert c["accept"].endswith("&& echo accept-ok") and "effibit" not in c["accept"], k
         assert LEARN in c["owns"], k
         assert c["kind"] != "build" or c["hold"] or c["go"], (k, "a build card is held or carries the owner's go")
