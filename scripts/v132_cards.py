@@ -27,6 +27,7 @@ HOLD_TXT = os.path.join(REPO, "docs/v1.3.2/hold-create.txt")
 ARGS = list(sys.argv[1:])
 CREATE = "--create" in ARGS
 P = "aux/packages"
+AT = "aux/packages/tools/src/"
 AN, AR, MI, MS = f"{P}/aux-node/src/", f"{P}/agent-runtime/src/", f"{P}/mission/src/", f"{P}/mission/static/"
 SDK, MEM = f"{P}/aux-sdk/src/", f"{P}/memory/src/"
 LEARN = ".trail/learnings/**"
@@ -89,6 +90,7 @@ LIVE = ("\n\nLIVE ON RYZEN (this card drives the installed Kheira 1.3.1 on Ryzen
         "Close every tab and pane you opened; tell the orchestrator before and after the run (topic 27249).")
 OWNER_GO = ("OWNER DECISION (Cheng 18 Dec, verbatim: \"Go\", then \"All\" = build every held v1.3.2 card, taking each design's "
             "RECOMMENDED option on every open point; install is a separate later yes). Applied here: ")
+GO62I = "Cheng 19 Dec: 'Go with 1. Create n install' (create both fix cards, then rebuild and reinstall on Ryzen)"
 GO62 = "Cheng 19 Dec: 'Approved the remaining build and then install' (the K62 gaps from k62a that were never carded)"
 
 
@@ -858,6 +860,74 @@ CARDS = [
           "measure with the A1-A4 asks is the orchestrator's on Ryzen after install, not this card."],
    test="the main-machine mission step system prompt carries WORKER_PERSONA or the PANE_HELP rules (red on main)",
    out="the chat persona (k62c, done); the 'name only' line (k62b, done); the step check (k62g)."),
+ # ------------------------------------------------------------------ wave 15 (Cheng 19 Dec 'Go with 1': two diagnose-first cards from the Ryzen v1.3.2 runs; disjoint files)
+ C(key="k62i", kind="fix", who="t3-claude", pts=3, wave=15, after=["k62h"], item="5", owner=True, go=GO62I,
+   title="v1.3.2 k62i: typing into a page in a mission is not refused with 'could not ask the owner' (diagnose first)",
+   owns=[AT + "owner_ask.ts", AT + "owner_ask.test.ts", LEARN],
+   accept=ACC("tools"),
+   steps=["Why (Ryzen v1.3.2, 19 Dec, mission_cards_ryzen.py steps, Supervisor mode, plan approved once). Real runs, quote the lines: "
+          "~/.cache/mission-cards-ryzen/20261219T151129-steps/chat.txt and 20261219T160644-steps/chat.txt: \'Step 2 of 4 · Set route start to "
+          "Marina Bay Sands (typed \'Marina Bay Sands\' into e56 and submitted) -> failed: error approval_denied: not done: could not ask the owner "
+          "(broker: app.act ttl_s is fixed at 15m0s)\'. Clicks and plain typing (no submit) on the same page were ok; the same text came for a "
+          "shell step (card run 20261219T161000-cards: E_POLICY_FORBID exec.run \'hostname\' ... could not ask the owner). "
+          "Which of three causes it is, is NOT PROVEN: (a) the ask is built wrong, (b) the plan approval was meant to cover typing, (c) "
+          "Supervisor mode has nobody to ask. " + TR("trail ask 'app.act approval broker ttl'", "trail callers askOwnerToRun",
+          "trail callers askOwner", "trail skeleton aux/packages/tools/src/owner_ask.ts"),
+          "REPRODUCE (step 1) on Ryzen with a real run and quote it: the two stamps above are real v1.3.2 runs (quote the line and the stamp). "
+          "Add one real run from the broker itself: ryzen-test.sh the core broker test (appact_test.go ~L203-212, 'ttl_s other than 900 is "
+          "refused') and quote the refusal. Do not start a mission yourself; if you need a fresh live run ask the orchestrator in the handoff.",
+          "VERIFIED vs GUESS (step 2), in the handoff, line by line. The orchestrator's reading (NOT verified, check it): the browser-tab ask "
+          "goes mission/src/browserext/service.ts askOwner (~L1387) -> aux-node panes.ts extOwnerApprove -> tools owner_ask.ts askOwnerToRun, "
+          "which sends escalate op app.act with ttl_s = OWNER_ASK_WAIT_MS/1000 = 120 (owner_ask.ts L10, L89); core/internal/broker/service.go "
+          "(~L222) refuses any app.act ttl_s other than 900 (appActTTL, appact.go). The pane's own ask (pane/src/controller/act.ts ~L1052) "
+          "sends 900, so it works. If this is right it is (a) and plan approval or Supervisor mode never come into it. Also read "
+          "tools/src/fleet_work.ts and mission/src/assist/approvals.ts for any ask path that skips the ask in an approved plan, and say what you found.",
+          "RED TEST (step 3) first (fails on main for the real cause, quote the failing run): in owner_ask.test.ts the escalate call of "
+          "askOwnerToRun carries a ttl_s the broker accepts (900) for a terminal ask and a browser-tab ask, while the local wait the owner sees "
+          "(wait_ms in the notice) stays as it is. The test must name the real cause you proved in step 2, not this reading.",
+          "FIX (step 4) at the line step 2 proved: smallest change in owner_ask.ts. Keep a test that a password, payment or one-time-code field is "
+          "still refused (browserext/service.ts ~L1258 'never types into a password'): you may not own that file, so run the existing "
+          "browserext test for it on Ryzen and quote it. If the cause is NOT in owns (core broker, service.ts, panes.ts, the plan approval "
+          "rules), STOP: build nothing, write in result.json which file and why, and do not widen owns. Report any file outside owns and stop.",
+          "OPEN (build the default, say so): 1. a typing step with no approved plan still asks the owner (Supervisor mode: the ask is made and "
+          "answered or times out; it is not auto-granted). 2. a password field is never written by an agent. 3. no plan-approval auto-grant "
+          "unless step 2 proves the design said so."],
+   test="owner_ask.test.ts: the app.act escalate from askOwnerToRun carries ttl_s 900 for a terminal and a browser-tab ask (red on main)",
+   out="the core broker (Go); the pane's own ask (act.ts); the step check (k62g); plan approval rules; the password refusal (kept, not changed)."),
+ C(key="k62j", kind="fix", who="t3-claude", pts=3, wave=15, after=["cz1", "k62g"], item="5", owner=True, go=GO62I,
+   title="v1.3.2 k62j: the card page check ignores a clock and counts text-box values (diagnose first)",
+   owns=[MI + "runner/card_loop.ts", MI + "runner/card_evidence.test.ts", LEARN],
+   accept=ACC("mission"),
+   steps=["Why (Ryzen v1.3.2, 19 Dec, mission_cards_ryzen.py cards). Real runs, quote the lines: 20261219T151702-cards/chat.txt \'Card 1 not "
+          "done: G1 ok The report gives page_title, map_ready, G2 x The page shows the reported result (not on the page as you quoted it: "
+          "\'ZULU 07:18:58Z\')\' (the quote was a LIVE CLOCK that had moved on by the time of the check); and "
+          "20261219T161000-cards/chat.txt \'Card 2 not done: G1 ok ... G2 ? The page shows the reported result (the page does not show "
+          "origin=Marina Bay Sands outside a text box, so this result cannot be tied to the card's inputs...\' (the route start and "
+          "destination show only in text boxes). Same folders hold mission.json. " + TR("trail ask 'card gate page shows the reported result'",
+          "trail skeleton aux/packages/mission/src/runner/card_loop.ts", "trail callers checkMatch", "trail ask 'card_evidence page_matches_answer'"),
+          "REPRODUCE (step 1) with the real data: both stamps are real Ryzen v1.3.2 runs (quote them). Read both mission.json files (the card, "
+          "its gates, the report and its evidence lines) and replay each through checkMatch (card_loop.ts ~L205) in a test with the page lines "
+          "the run saw (chat.txt 'The page shows: ...'); run it on Ryzen only (ryzen-test.sh) and quote the verdict it gives today.",
+          "VERIFIED vs GUESS (step 2), line by line, in the handoff. The orchestrator's reading (NOT verified, check it): (a) checkMatch "
+          "(card_loop.ts ~L200-232) needs each quoted line on a fresh page read, so a quoted clock line cannot match once the clock ticks; "
+          "valueShown/confirmedText have no rule for values that change on their own. (b) checkMatch drops lines starting textbox/searchbox/"
+          "combobox before matching and answers 'unsure' for an input the page shows only in a box (the cz0 decision of 18 Dec, open point 3: "
+          "'only the owner can tie that result to the card'), and that unsure blocks the card as gate_unmet. Note this is the owner's earlier "
+          "decision: Cheng 19 Dec asks that text-box values count as page text for the card's own inputs; say so in the handoff and build that.",
+          "RED TEST (step 3)S first in card_evidence.test.ts (fail on main, quote the failing run): (1) a report whose only quoted line is a clock "
+          "or counter that has since changed is not 'no' because of that line, and a reported value never counts as proved by a clock/counter "
+          "line; (2) a card input that the page shows only as a text-box value counts as shown (verdict yes, not unsure). KEEP these two "
+          "green tests: (3) a reported result that is NOT on the page is still unmet ('no'), and (4) a result number found only in a text box or "
+          "only in a clock line is still not proof of the result.",
+          "FIX (step 4) in card_loop.ts only: treat a line that changes on its own (clock like 07:18:58Z, a ticking counter) as never proof and never "
+          "a failure by itself; read a text box value as page text for inputs only, not for the reported result. Never loosen the check so a "
+          "wrong result passes. If the cause is not in owns (card/accept.ts, card/types.ts, the planner prompt cards_prompt.ts that tells the agent "
+          "what to quote), STOP: build nothing, write in result.json which file and why, and do not widen owns. Report any file outside owns and stop.",
+          "OPEN (build the default, say so): 1. how a changing line is told: default = a time of day, or a number on a line the runner read twice "
+          "that differs between the two reads; no list of site names. 2. a quoted changing line in the report: default = ignored, the other quoted "
+          "lines decide; if none remain, 'unsure' not 'no'."],
+   test="card_evidence.test.ts: a quoted clock line is not proof or failure, and an input shown only in a text box counts (red on main); a result not on the page stays unmet",
+   out="the step check (k62g); the stop path (k62e); the planner and cards_prompt.ts; accept.ts rules; the typing approval (k62i)."),
 ]
 
 
@@ -869,7 +939,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h"}
+PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j"}
 
 
 def lanes():
