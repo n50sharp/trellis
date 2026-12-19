@@ -11,6 +11,7 @@ yes or a diagnosis proves the cause; listed in docs/v1.3.2/hold-create.txt). Che
 build card is released with the design's recommended option (cs1: his own pick, A2 on 18 Dec, replacing A1) and
 carries go=<decision>; they sit in waves 8-11 (12 factory cards at 3 per wave) so nothing in waves 1-7 is recreated;
 bk1d (wave 12) is the minion half the orchestrator cut out of bk1c (t_0b8e4e94) after its builder proved it needs more files.
+k62e-k62h (waves 13-14) are the k62a gaps that were never carded (Cheng 19 Dec: "Approved the remaining build and then install").
 Lanes: factory (t3-claude / t3-agy) at most 3 cards per wave; chiefengineer (designs) and dev2 (looks) are not factory jobs.
 LIVE lane: cards that drive Kheira on Ryzen through the owner's Edge (OSIRIS) run one at a time, chained by `after`.
 DRY RUN by default; nothing is created unless --create is given, and never a held card unless --release=key names it.
@@ -88,6 +89,7 @@ LIVE = ("\n\nLIVE ON RYZEN (this card drives the installed Kheira 1.3.1 on Ryzen
         "Close every tab and pane you opened; tell the orchestrator before and after the run (topic 27249).")
 OWNER_GO = ("OWNER DECISION (Cheng 18 Dec, verbatim: \"Go\", then \"All\" = build every held v1.3.2 card, taking each design's "
             "RECOMMENDED option on every open point; install is a separate later yes). Applied here: ")
+GO62 = "Cheng 19 Dec: 'Approved the remaining build and then install' (the K62 gaps from k62a that were never carded)"
 
 
 def C(**c):
@@ -764,6 +766,98 @@ CARDS = [
           "stay OK."],
    test="T2b un-skipped; ledger re-apply keeps seq/hash/ts; a tampered or gapped event is refused and nothing is written",
    out="backup and restore themselves (bk1a); aux (bk1b); the Overlord half (bk1c, done)."),
+ # ------------------------------------------------------------------ wave 13: the k62a gaps never carded (Cheng 19 Dec)
+ C(key="k62e", kind="fix", who="t3-claude", pts=2, wave=13, after=["k62a"], item="5", owner=True, go=GO62,
+   title="v1.3.2 k62e: Stop on a blocked mission answers 200 and ends it stopped (no E_INTERNAL, no stale 'running')",
+   owns=[AN + "overlord_judge.ts", AN + "k62e_stop_blocked.test.ts", MI + "store/api.ts", MI + "store/store.test.ts",
+         MI + "findings/consume.ts", LEARN],
+   accept=ACC("aux-node", "mission"),
+   steps=["Why, item 5; k62a-g3 (" + D + "k62a-reply-compare.md E3, 'Gaps found on the way'): POST /mission/api/<id>/stop "
+          "answered E_INTERNAL 'appended ... but apply failed: cannot move from running: mission is blocked' while GET "
+          "said running; after the call GET said blocked. " + TR("trail ask 'mission stop blocked state'",
+          "trail callers stopRunningMission", "trail skeleton aux/packages/mission/src/store/api.ts"),
+          "Read first (orchestrator's reading, NOT verified): overlord_judge.ts stopMission (~L249) takes the running path, "
+          "cancelAll, then missions.transition; api.ts recordLocked (~L392) checks the move, awaits the ledger append, then "
+          "applies; projection.ts change (~L306) throws 'cannot move from'. consume.ts (~L347) calls store.setState "
+          "outside the api's serial queue, so the cancel can move the mission to blocked during the append. Prove or rule "
+          "this out with a test before any fix; quote the proof.",
+          "Tests first (red on main, quote both runs). k62e_stop_blocked.test.ts through the real stopMission: (a) a "
+          "mission in blocked (a step block, not an approval) is stopped: 200 shape, ends failed with a stop reason "
+          "(isStoppedReason true, the page shows it as Stopped); (b) a running mission that the findings consumer moves "
+          "to blocked while the stop is in flight ends the same way, never E_INTERNAL; (c) GET after (b) never says "
+          "running. store.test.ts: an apply that fails after the append leaves the store and ledger agreeing.",
+          "Build the smallest fix that turns (a)-(c) green. Not a repeat bug: no gate.",
+          "OPEN (build the default, say so): 1. where to fix: default = the stop re-reads the state after cancelAll and "
+          "moves from the state it then finds, inside the api's serial queue; consume.ts only if the test shows the race "
+          "is there. 2. an approval block still refuses Stop (APPROVAL_REFUSAL) as today. 3. no new 'stopped' state: "
+          "stopped stays failed with a stop reason."],
+   test="a blocked mission is stopped with 200 and ends stopped; a stop racing a block never gives E_INTERNAL (red on main)",
+   out="the step check (k62g); the planner (k62f); the page's Stop button; projection.ts move rules."),
+ C(key="k62f", kind="fix", who="t3-claude", pts=3, wave=13, after=["k62a"], item="5", owner=True, go=GO62,
+   title="v1.3.2 k62f: a plain question with no app is planned as one chat-only answer step, not an app step",
+   owns=[MI + "plan/turn.ts", MI + "plan/turn.test.ts", LEARN],
+   accept=ACC("mission"),
+   steps=["Why, item 5; k62a-g2 and V8 (" + D + "k62a-reply-compare.md): 2 of 2 missions with objective 'Compare driving, "
+          "cycling and walking for a 5 km trip in a city: time, cost and effort.' and apps [] stayed draft with plan_error "
+          "'I could not plan this mission: step 1 uses http://127.0.0.1:3000 which is not in the mission's apps.' (turn.ts "
+          "~L1015). Why the planner chose OSIRIS is NOT PROVEN. " + TR("trail skeleton aux/packages/mission/src/plan/turn.ts",
+          "trail callers planningPrompt", "trail ask 'chat-only answer step plan'"),
+          "Read the planner prompt of run M-A4-r1 first and quote it in the handoff: " + D + "k62a/run-20261217T220638Z/"
+          "M-A4-r1.*. The orchestrator found only the mission record there (objective, apps [], plan_error), no prompt; "
+          "if so, rebuild it with planningPrompt (~L374) from that record in a test, quote it, and name the line that "
+          "brings the app address in (open tabs, machine apps, an example). If the cause is not in turn.ts, STOP and say "
+          "which file; build nothing.",
+          "Test first in turn.test.ts (red on main, quote): a mission with no systems and objective 'Compare driving, "
+          "cycling and walking for a 5 km trip' plans no step with an app address: one chat-only answer step; unchanged: "
+          "a mission whose apps hold OSIRIS still gets its app steps.",
+          "Build the fix in turn.ts at the line the prompt step named.",
+          "OPEN (build the default, say so): 1. a model that still answers with an app step for a no-app mission: default "
+          "= replan once as one chat-only answer step, never a draft with no answer. 2. the wording of the chat-only "
+          "step: the objective as written."],
+   test="no-app objective 'Compare driving, cycling and walking for a 5 km trip' plans one chat-only step (red on main)",
+   out="the step check (k62g); the stop path (k62e); the reply's look (k62b, done); Overlord chat routing."),
+ C(key="k62g", kind="fix", who="t3-claude", pts=3, wave=13, after=["k62a", "k62b"], item="5", owner=True, go=GO62,
+   title="v1.3.2 k62g: a mission step the agent did is not left 'not confirmed' (log the check, red test, then fix)",
+   owns=[MI + "runner/step_loop.ts", MI + "runner/steps.ts", MI + "runner/step_loop.test.ts", MI + "runner/steps.test.ts",
+         LEARN],
+   accept=ACC("mission"),
+   steps=["Why, item 5; k62a-g1 and V4 (" + D + "k62a-reply-compare.md): round 1 blocked the load step 3 of 3 ('cannot "
+          "confirm that The map is on screen and the page has finished loading', M-A1-r1; M-A3-r1 page 'page \"OSIRIS — "
+          "...\"; button \"Search\"'), round 2 confirmed it 3 of 3; M-A3-r2 left a search step 'not confirmed yet' after "
+          "'the map jumped to it'. Why the check said no is NOT PROVEN. " + TR("trail skeleton aux/packages/mission/src/"
+          "runner/step_loop.ts", "trail callers confirmDoneWhen", "trail ask 'step check port.confirm lenient'"),
+          "Diagnose first: in check (step_loop.ts ~L504) log one line per check with done_when, the page lines read, "
+          "confirmDoneWhen's answer and port.confirm's input and answer (orchestrator, not verified: grep finds no "
+          "production port.confirm, only tests; say which is true). Replay the k62a page lines quoted above through "
+          "check and quote the log.",
+          "Tests first, written from that log (red on main, quote): the named done_when with the M-A3-r1 page read is "
+          "confirmed, or the case the log shows wrong. If no failing test can be named after diagnosing, STOP: hand the "
+          "log in and build nothing.",
+          "Fix in step_loop.ts / steps.ts only. Read " + D + "sc0-step-check.md B1 first: the approval ttl refusal is "
+          "B1's (owner_ask.ts), not this card's; do not touch its files.",
+          "OPEN (build the default, say so): 1. a done_when only a picture can show (a map canvas): default = the agent's "
+          "'Step done: yes' counts when the page shows the app open and no failure (as lenient does). 2. keep the log "
+          "line: default yes, one line, no page text over 160 chars."],
+   test="the step check case named from the logged check of a k62a load step (red on main), or a stop with the log",
+   out="the planner (k62f; no bare 'open and wait' rule here); the stop path (k62e); typing approval (sc0 B1)."),
+ # ------------------------------------------------------------------ wave 14 (3 factory cards per wave: k62h after k62c)
+ C(key="k62h", kind="fix", who="t3-claude", pts=2, wave=14, after=["k62a", "k62c"], item="5", owner=True, go=GO62,
+   title="v1.3.2 k62h: the main machine's mission agent gets the worker persona and the pane rules",
+   owns=[AN + "agent_profiles.ts", AN + "agent_profiles.test.ts", AN + "fleet.ts", AN + "fleet.test.ts", LEARN],
+   accept=ACC("aux-node"),
+   steps=["Why, item 5; k62a 'Cards' item 3 and V2 (" + D + "k62a-reply-compare.md E1): mission steps on n-local run on "
+          "agent overlord ('You are the Trellis overlord planner ...', Role tester, 16 toolsets), not on WORKER_PERSONA "
+          "(agent_profiles.ts ~L94); fleet.ts selfAgent (~L274) picks overlord because worker.toml has no core account. "
+          "Whether this changes the wording is NOT PROVEN (V2). " + TR("trail callers selfAgent",
+          "trail ask 'overlord profile persona upgrade'", "trail callers WORKER_PERSONA"),
+          "Test first (red on main, quote): the system prompt built for a main-machine mission step turn contains "
+          "WORKER_PERSONA or the same pane rules as PANE_HELP; the Overlord chat persona (overlord-assist) is unchanged.",
+          "Build: one copy of the text (import PANE_HELP / WORKER_PERSONA, never paste it).",
+          "OPEN (build the default, say so): 1. how: default = the overlord profile persona gets the worker pane rules "
+          "on install and upgrade (idempotent, like upgradeAssistPersona); no new core account. 2. the before/after "
+          "measure with the A1-A4 asks is the orchestrator's on Ryzen after install, not this card."],
+   test="the main-machine mission step system prompt carries WORKER_PERSONA or the PANE_HELP rules (red on main)",
+   out="the chat persona (k62c, done); the 'name only' line (k62b, done); the step check (k62g)."),
 ]
 
 
@@ -775,7 +869,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c", "bk1d"}
+PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h"}
 
 
 def lanes():
