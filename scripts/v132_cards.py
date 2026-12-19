@@ -97,6 +97,8 @@ GO62L = "Cheng 19 Dec: 'I want the subscription to be resolved in v1.3.3 before 
 GO62M = ("Cheng 19 Dec: 'There is no need to verify each step rather verify the outcomes. The concern I have is the agent claimed he did these steps but didn't. "
          "How do I prevent this without overly creating too stringent check. As for the outcomes, the agent would reply what he done and he see. "
          "Basically is to verify the part of what he see.' and approved one design card for v1.3.5")
+GO62N = ("Cheng 19 Dec: 'There is no need to verify each step rather verify the outcomes ... verify the part of what he see.' "
+         "(design point D of k62m: a doubt never stops a mission alone)")
 GO62 = "Cheng 19 Dec: 'Approved the remaining build and then install' (the K62 gaps from k62a that were never carded)"
 
 
@@ -1036,6 +1038,28 @@ CARDS = [
            "target, matched to the record by target text, loosely."],
     test="card_evidence.test.ts and step tests: no per-step stop; a claim with no OK record fails; unsure passes marked; wrong-type field retried once (red on main); absent outcome still fails",
     out="card/accept.ts, card/types.ts, cards_prompt.ts, step_check.ts; pane and skill code; install, restart or live Ryzen run; effibit01"),
+  # ------------------------------------------------------------------ wave 19 (k62m point D for cards: accept.ts was outside k62m's owns)
+  C(key="k62n", kind="fix", who="t3-claude", pts=3, wave=19, after=["k62m"], item="5", owner=True, go=GO62N,
+    title="v1.3.5 k62n: a card gate the runner could not tell is passed on as not fully checked, not blocked (diagnose first)",
+    owns=[MI + "card/accept.ts", MI + "card/accept.test.ts", MI + "runner/card_loop.ts", MI + "runner/card_loop.test.ts", LEARN],
+    accept=ACC("mission"),
+    steps=["Why (k62m's result.json, t_9db30eaf, head 619c927361). k62m built design points A, B, C, E and D for steps only; D for cards needs card/accept.ts, which was outside its owns. "
+           "Today a card gate the minion passes as 'unsure' (an unreadable page, only clock or counter quotes, an input the page does not show, owner or judge gates) is returned and then "
+           "blocked by the overlord: accept.ts gateMiss (around L69, `if (g.met !== \"yes\")`) refuses any required gate that is not yes. Cheng's rule (design point D): a doubt never stops a mission alone. "
+           "Code: find the exact files with trail. " + TR("trail ask 'accept a card report required gate met'", "trail callers gateMiss", "trail skeleton aux/packages/mission/src/card/accept.ts"),
+           "THE CHANGE (build exactly this). accept.ts: a runner gate with met=unsure and its evidence is ACCEPTED as passed, marked 'not fully checked', with the reason (its evidence) shown to the owner in the card result. "
+           "A PROVEN mismatch (met=no) still blocks. A gate with no evidence, a gate the agent only claims (by not runner), a missing gate and a wrong-type answer field behave as today. "
+           "card_loop.ts: stop reworking or blocking an unsure gate on its own (card_loop.test.ts around L199 and L269 pin that an unsure gate is reworked or blocked: change those two tests and name them). "
+           "Do NOT weaken k62m's receipt check: an action the agent claims (typed X, clicked Y) with no matching OK action in the record still fails.",
+           "REPRODUCE (step 1, diagnose first): replay the real Ryzen card runs ~/.cache/mission-cards-ryzen/20261219T191149-cards and 20261219T175748-cards (mission.json, chat.txt) through today's acceptCard and card_loop; "
+           "quote each gate's met value, its evidence and the verdict. Also read k62m's worktree result.json notes. If a run does not show an unsure gate refused, say so.",
+           "VERIFIED vs GUESS (step 2), line by line in the handoff: which gates were unsure, why the runner could not tell, and that the block came from accept.ts gateMiss and not from elsewhere.",
+           "RED TESTS (step 3) first, failing on main (quote the run; mission tests only through ryzen-test.sh mission): (a) a card whose required gate is met=unsure with evidence is accepted and the result is marked 'not fully checked' with the reason; "
+           "(b) a met=no gate still blocks; (c) a claimed action missing from the record still fails (k62m's receipt check is not weakened); (d) an unsure gate is not reworked or blocked by card_loop on its own.",
+           "FIX (step 4), smallest change in owns. If the change is outside owns (card/types.ts, card/report.ts, cards_prompt.ts, step_check.ts, pane or skill code), STOP, build nothing, say in result.json which file and why, and do not widen owns. "
+           "OPEN (build the default, say so): the mark text = 'not fully checked' plus the gate id and the reason, shown in the owner message; an unsure gate with no evidence still counts as not checked and is returned once."],
+    test="accept.test.ts and card_loop.test.ts: an unsure runner gate passes marked 'not fully checked' (red on main); a met=no gate still blocks; a claimed action missing from the record still fails",
+    out="card/types.ts, card/report.ts, cards_prompt.ts, step_check.ts, steps.ts, step_loop.ts; pane and skill code; install, restart or live Ryzen run; effibit01"),
 ]
 
 
@@ -1047,7 +1071,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l", "k62m"}
+PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l", "k62m", "k62n"}
 
 
 def lanes():
