@@ -177,25 +177,59 @@ function confirmedText(quote: string, lines: string[]): string | undefined {
   return undefined;
 }
 
+/** A time of day (07:18:58, 7:18 PM, 07:18Z): it ticks on its own, so it is never proof and never a failure. */
+const TIME_OF_DAY = /\b\d{1,2}:\d{2}:\d{2}\b|\b\d{1,2}:\d{2}\s*(?:z|utc|gmt|am|pm)\b/i;
+
+const outsideBoxes = (lines: string[]): string[] => lines.filter((l) => !/^\s*(?:textbox|searchbox|combobox)\b/i.test(l));
+
+/** A line as its shape: every number masked, so "94,703 ENTITIES" and "94,711 ENTITIES" are the same line that moved. */
+const shapeOf = (t: string): string => plainLine(t).replace(/\d[\d,.]*/g, "#");
+
+/**
+ * A quoted line the page does not show that is a clock or a counter: it has a time of day in it, or it has a number and a line of the
+ * same shape stands in one read of the page and not in the other (a counter that moved between the two reads). `before` is the page as the runner
+ * read it at its earlier check of this run (run.lastSeen); with none yet, only a time of day is known to move.
+ */
+function changesByItself(quote: string, lines: string[], before: string[] | undefined): boolean {
+  if (TIME_OF_DAY.test(quote)) return true;
+  if (!before || !/\d/.test(quote)) return false;
+  const shape = shapeOf(quote);
+  const a = new Set(lines.map(plainLine));
+  const b = new Set(outsideBoxes(before).map(plainLine));
+  const moved = (from: string[], other: Set<string>): boolean => from.some((l) => !other.has(plainLine(l)) && shapeOf(l).includes(shape));
+  return moved(lines, b) && moved(outsideBoxes(before), a);
+}
+
 /**
  * page_matches_answer: every line the agent quoted is on a fresh read outside the text boxes, every reported value is inside one of them
  * (a number anywhere else, a clock or a counter, is not evidence), and every text input of the card shows on the page outside a box (the
  * stale-page guard). An input the page does not show is "unsure", never "no": only the owner can tie that result to the card
  * (owner decision 18 Dec, cz0 open point 3; OSIRIS shows the start and destination only in their boxes).
+ * k62j: a quoted line that changes on its own (a time of day; a counter that differs between two reads) is dropped from the quotes: it is
+ * never proof of a value (even when it is still on the page) and never a failure; the other quoted lines decide, and when none is left the
+ * gate is "unsure", not "no".
  */
-function checkMatch(card: MissionCard, gate: CardGate, report: CardReport | undefined, page: Page): Verdict {
+function checkMatch(card: MissionCard, gate: CardGate, report: CardReport | undefined, page: Page, before?: string[]): Verdict {
   if (!page.readable) return { met: "unsure", evidence: "the page could not be read" };
   // what stands in a box is what somebody typed, not what the app answered
-  const lines = page.lines.filter((l) => !/^\s*(?:textbox|searchbox|combobox)\b/i.test(l));
+  const lines = outsideBoxes(page.lines);
   const result = report?.result ?? {};
   const quoted = report?.evidence ?? [];
   const confirmed: string[] = [];
+  const kept: string[] = [];
+  const moving: string[] = [];
   const not: string[] = quoted.length === 0 ? ["your report quotes no lines from the page in evidence"] : [];
   for (const q of quoted) {
-    const text = confirmedText(q, lines);
-    if (text) confirmed.push(text);
+    // a time of day is dropped even when it is still on the page: it is the clock, not the app's answer
+    const text = TIME_OF_DAY.test(q) ? undefined : confirmedText(q, lines);
+    if (text) {
+      confirmed.push(text);
+      kept.push(q);
+    } else if (changesByItself(q, lines, before)) moving.push(q);
     else not.push(`not on the page as you quoted it: "${clip(q, 80)}"`);
   }
+  // every quoted line moves by itself: nothing was shown wrong, but nothing proves the result either
+  const onlyMoving = quoted.length > 0 && confirmed.length === 0 && not.length === 0;
   const shown: string[] = [];
   for (const name of fieldNames(gate, card)) {
     const v = result[name];
@@ -204,10 +238,13 @@ function checkMatch(card: MissionCard, gate: CardGate, report: CardReport | unde
     } else if (typeof v === "string" || typeof v === "number") {
       const said = `${name}=${clip(String(v), 60)}`;
       if (valueShown(v, confirmed)) shown.push(said);
-      else not.push(`${said} is not in any line you quoted`);
+      else if (!onlyMoving) not.push(`${said} is not in any line you quoted`);
     } else return { met: "unsure", evidence: `${name} is not a number or text, so it cannot be looked for on the page` };
   }
   if (not.length > 0) return hasContent(lines) ? { met: "no", evidence: not.join("; ") } : { met: "unsure", evidence: "the page shows nothing I can read" };
+  if (onlyMoving) {
+    return { met: "unsure", evidence: `the only lines you quoted change by themselves (${moving.map((q) => `"${clip(q, 40)}"`).join(", ")}), so they prove nothing; quote a line that stays, such as the result itself` };
+  }
   const inputs = Object.entries(card.information.inputs).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" ? [`${k}=${clip(v, 60)}`] : []));
   const unseen = Object.entries(card.information.inputs).flatMap(([k, v]) => (typeof v === "string" && v.trim() !== "" && !valueShown(v, lines) ? [`${k}=${clip(v, 60)}`] : []));
   if (unseen.length > 0) {
@@ -215,15 +252,15 @@ function checkMatch(card: MissionCard, gate: CardGate, report: CardReport | unde
   }
   return {
     met: "yes",
-    evidence: `on the page: ${shown.length > 0 ? `${shown.join(", ")} in ` : ""}${quoted.map((q) => `"${clip(q, 80)}"`).join(", ")}${inputs.length > 0 ? `; inputs shown: ${inputs.join(", ")}` : ""}`,
+    evidence: `on the page: ${shown.length > 0 ? `${shown.join(", ")} in ` : ""}${kept.map((q) => `"${clip(q, 80)}"`).join(", ")}${inputs.length > 0 ? `; inputs shown: ${inputs.join(", ")}` : ""}`,
   };
 }
 
-function checkGate(run: Run, body: Body, card: MissionCard, gate: CardGate, report: CardReport | undefined, page: Page): Verdict {
+function checkGate(run: Run, body: Body, card: MissionCard, gate: CardGate, report: CardReport | undefined, page: Page, before?: string[]): Verdict {
   switch (gate.check) {
     case "page": return checkPage(run, body, gate, page);
     case "answer": return checkAnswer(card, gate, report?.result ?? {});
-    case "page_matches_answer": return checkMatch(card, gate, report, page);
+    case "page_matches_answer": return checkMatch(card, gate, report, page, before);
     case "owner": return { met: "unsure", evidence: "only the owner can confirm this" };
     case "judge": return { met: "unsure", evidence: "only the main machine can judge this" };
   }
@@ -231,11 +268,12 @@ function checkGate(run: Run, body: Body, card: MissionCard, gate: CardGate, repo
 
 /** The runner's verdict on every gate of the card, the agent's own claim kept beside it. */
 async function checkGates(s: RunnerState, run: Run, body: Body, card: MissionCard, report: CardReport | undefined): Promise<CardReportGate[]> {
+  const before = run.lastSeen; // k62j: the earlier read of this run, to tell a counter that moved from a wrong quote (no extra look)
   const page = await lookOnce(s, run, card, report);
   if (page.readable && page.lines.length > 0) run.lastSeen = page.lines;
   return card.gates.map((gate) => {
     const claimed = report?.gates.find((g) => g.id === gate.id)?.claimed;
-    return { id: gate.id, ...checkGate(run, body, card, gate, report, page), by: "runner", ...(claimed ? { claimed } : {}) };
+    return { id: gate.id, ...checkGate(run, body, card, gate, report, page, before), by: "runner", ...(claimed ? { claimed } : {}) };
   });
 }
 

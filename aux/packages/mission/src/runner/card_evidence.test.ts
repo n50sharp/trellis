@@ -269,3 +269,54 @@ test("an old stored card with a page gate still loads and its page gate is check
   assert.equal(missing.blocked()?.["block_reason"], "gate_unmet");
   assert.match(String(missing.blocked()?.["detail"]), /G1 ✗ A route to Sentosa is shown \(the page shows: /);
 });
+
+// k62j (v1.3.2): a line that changes on its own (a clock, a ticking counter) is never proof and never a failure by itself.
+// Ryzen 19 Dec 15:17: Card 1 was blocked with 'not on the page as you quoted it: "ZULU 07:18:58Z"' (the clock had ticked on).
+const CLOCK = "ZULU 07:18:58Z";
+const CLOCK_MOVED_ON = (l: string): string => l.replace("ZULU 01:15:38Z", "ZULU 07:19:41Z");
+const CLOCK_QUOTED = (...rest: string[]) => ({ ...DONE, evidence: [...rest, CLOCK] });
+
+test("k62j: a quoted clock that has since moved on is not a failure: the other quoted line decides (ONE turn, ONE look)", async () => {
+  const r = rig({ agent: async () => said(CLOCK_QUOTED(...DONE.evidence)), look: () => ROUTE.map(CLOCK_MOVED_ON) });
+  await r.run();
+  assert.equal(r.turns.length, 1);
+  assert.equal(r.looks(), 1, "a time of day is known to tick: no second read");
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
+  assert.doesNotMatch(reportOf(r.result()).gates[1]!.evidence, /07:18/, "the clock line is not what proved the result");
+});
+
+test("k62j: a report whose only quoted line is a clock is unsure, never no: nothing was shown wrong", async () => {
+  const r = rig({ agent: async () => said({ ...DONE, evidence: [CLOCK] }), look: () => ROUTE.map(CLOCK_MOVED_ON) });
+  await r.run();
+  assert.equal(r.result(), undefined);
+  assert.match(r.turns[1]!.text, /Could not check: The page shows the reported result: .*change by themselves/);
+  assert.doesNotMatch(r.turns[1]!.text, /Not met/);
+  assert.match(String(r.blocked()?.["detail"]), /G2 \? The page shows the reported result/);
+  assert.doesNotMatch(String(r.blocked()?.["detail"]), /G2 ✗/);
+});
+
+test("k62j: a clock line that is still on the page never proves a reported value (the 15 in ZULU 01:15:38Z is not 15 minutes)", async () => {
+  const r = rig({ agent: async () => said({ ...DONE, result: { route_minutes: 15, distance_km: 8.1 }, evidence: ["ZULU 01:15:38Z", "8.1 km"] }) });
+  await r.run();
+  assert.equal(r.result(), undefined);
+  assert.match(r.turns[1]!.text, /Not met: The page shows the reported result: route_minutes=15 is not in any line you quoted/);
+});
+
+test("k62j: a counter that moved since the runner's earlier read of the page is ignored, like a clock: the other quoted line decides", async () => {
+  // read 1 (the card's own check) shows 94,703, read 2 (the rework's) shows 94,711: the agent quoted 94,671 from its own view in between
+  const entities = (n: number) => ROUTE.map((l) => l.replace("94,671", n === 1 ? "94,703" : "94,711"));
+  const r = rig({ agent: async () => said({ ...DONE, evidence: [...DONE.evidence, "94,671 ENTITIES"] }), look: entities });
+  await r.run();
+  assert.equal(r.looks(), 2, "one look per check: no extra read is taken");
+  assert.equal(r.turns.length, 2, "the first check has no earlier read, so the counter line fails it once; the rework's check sees it moved");
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
+});
+
+test("k62j: a quoted number line that is NOT on the page and stays the same between two reads is still unmet (no)", async () => {
+  const r = rig({ agent: async () => said({ ...DONE, evidence: [...DONE.evidence, "94,500 ENTITIES"] }) });
+  await r.run();
+  assert.equal(r.looks(), 2);
+  assert.equal(r.result(), undefined);
+  assert.match(r.turns[1]!.text, /Not met: The page shows the reported result: not on the page as you quoted it: "94,500 ENTITIES"/);
+  assert.match(String(r.blocked()?.["detail"]), /G2 ✗/);
+});
