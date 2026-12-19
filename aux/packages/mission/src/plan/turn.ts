@@ -340,7 +340,7 @@ function alsoCalled(n: MinionInfo): string {
 }
 
 /** The mission, its apps, the online machines and the apps' abilities: the same block in the steps and the cards prompt. */
-function missionBlockLines(ctx: PlanContext): string[] {
+function missionBlockLines(ctx: PlanContext, answerOnly = false): string[] {
   const m = ctx.mission;
   return [
     // The owner's changes come first: above the objective, the skills, the lessons and any earlier plan
@@ -363,12 +363,34 @@ function missionBlockLines(ctx: PlanContext): string[] {
     ...(ctx.minions.length
       ? ctx.minions.map(
           (n) =>
-            `  minion:${n.node_id}${n.name ? ` name=${n.name}` : ""} capabilities=[${n.capabilities.join(", ")}] pane_apps=[${n.pane_apps.join(", ")}]${alsoCalled(n)}`,
+            // A mission with no app never sees the apps open on a machine: that address was the only one in the prompt of M-A4-r1 (k62f)
+            `  minion:${n.node_id}${n.name ? ` name=${n.name}` : ""} capabilities=[${n.capabilities.join(", ")}]${answerOnly ? "" : ` pane_apps=[${n.pane_apps.join(", ")}]`}${alsoCalled(n)}`,
         )
       : ["  (none online; assign by capability:<c>)"]),
     ...pinLines(ctx),
-    ...abilityLines(ctx),
+    ...(answerOnly ? [] : abilityLines(ctx)),
   ];
+}
+
+/** How an answer step is confirmed: the runner reads a step like this as chat-only (runner/steps.ts chatOnlyStep), by the agent's own reply. */
+const ANSWER_DONE = "the answer is posted in the chat";
+const ANSWER_SHAPE = `{"steps":[{"instruction":"<the objective as the owner wrote it>","assignee":"minion:<id>|capability:<c>","done_when":"${ANSWER_DONE}","kind":"once"}]}`;
+
+/** The planning prompt of a mission that names no app (k62f): no app, no machine's open tabs, ONE step that answers in the chat. */
+export function answerPlanningPrompt(ctx: PlanContext): string {
+  return [
+    "You are the overlord planner. This mission names no app: the owner wants it answered in words, in the chat.",
+    "Everything you need is in this message. Do not call any tool.",
+    "",
+    ...missionBlockLines(ctx, true),
+    "",
+    "Plan exactly ONE step, and that step answers the objective in the chat. Write its instruction as the objective, in the owner's own words.",
+    "Do not open, name or use any app, web address or page, and give no app_origin.",
+    "",
+    "Answer with JSON only, no prose:",
+    ANSWER_SHAPE,
+    "If the objective names an online machine (by name), assign the step to that machine (minion:<id>).",
+  ].join("\n");
 }
 
 export function planningPrompt(ctx: PlanContext): string {
@@ -1136,6 +1158,8 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
   if (rec.plan_style === "cards") {
     return planCards(deps, mission_id, { ...ctx, ...(rec.mode ? { mode: rec.mode } : {}), ...(rec.name ? { mission_name: rec.name } : {}) });
   }
+  // A mission that names no app (a plain question): every app step would be refused, so it is one answer step (k62f)
+  if (ctx.allowed_apps.length === 0) return planAnswer(deps, mission_id, ctx);
   let prompt = planningPrompt(ctx);
   let error = "";
   // A valid first plan with something to fix (not detail: a skill that fits left unused, an empty input, a part of the objective left out, a planner lesson) gets the one repair turn; it is still used when that repair answer is unusable
@@ -1196,6 +1220,93 @@ export async function planMission(deps: PlanTurnDeps, mission_id: string): Promi
     prompt = repairPrompt(error, text, ctx);
   }
   return fail(deps, mission_id, `plan_invalid: ${error}`);
+}
+
+/** The machine a planner answer names for its one step, when that answer is exactly one step with no app and a machine that is online. */
+function answerAssignee(text: string, ctx: PlanContext): string | undefined {
+  try {
+    const raw = (planJson(text) as { steps?: unknown })?.steps;
+    if (!Array.isArray(raw) || raw.length !== 1) return undefined;
+    const s = (raw[0] ?? {}) as Record<string, unknown>;
+    if (typeof s.app_origin === "string" && s.app_origin.trim() !== "") return undefined;
+    const a = s.assignee;
+    if (typeof a !== "string") return undefined;
+    return a.startsWith("minion:") ? (ctx.minions.some((m) => `minion:${m.node_id}` === a) ? a : undefined) : /^capability:.+$/.test(a) ? a : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The retry prompt of a no-app mission whose planner answer was not JSON: the same one-step answer shape, no app anywhere (k62f). */
+function answerRepairPrompt(error: string, previous: string, ctx: PlanContext): string {
+  return [
+    `Your plan was refused: ${error}`,
+    "Answer again as ONE JSON object only: no prose before or after it, no code fence, no tool calls. Plan exactly ONE step that answers the objective in the chat, with no app. Same format:",
+    ANSWER_SHAPE,
+    ...pinLines(ctx),
+    "",
+    "Your previous answer was:",
+    previous.slice(0, 4000),
+  ].join("\n");
+}
+
+/**
+ * The plan of a mission that names no app (k62f, a plain question): ONE chat-only answer step whose words are the objective as
+ * written. The planner is asked (no app, no open tabs in its prompt) and gives the machine. A PARSED answer that is anything else
+ * (an app step, several steps) is replanned in code as that one step, so the owner always gets an answer, never a draft. An answer
+ * that is not JSON is not a plan: it gets ONE stricter retry and then fails as `invalid JSON: ...` like every other mission (D32).
+ */
+async function planAnswer(deps: PlanTurnDeps, mission_id: string, ctx: PlanContext): Promise<PlanOutcome> {
+  const objective = ctx.mission.objective.trim();
+  if (objective === "") return fail(deps, mission_id, "plan_invalid: step 1: instruction is required");
+  let prompt = answerPlanningPrompt(ctx);
+  let reply = "";
+  let error = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let r: { reply?: TurnReply; error?: unknown };
+    try {
+      r = await turn(deps, { mission_id, prompt, attempt, profile: PLANNER_PROFILE });
+    } catch (e) {
+      return fail(deps, mission_id, `planner_unavailable: ${(e as Error)?.message ?? String(e)}`);
+    }
+    const cap = capHit(r);
+    if (cap) return fail(deps, mission_id, `cap_reached: ${cap}`);
+    reply = r.reply?.text ?? "";
+    try {
+      planJson(reply);
+      error = "";
+      break;
+    } catch (e) {
+      error = `invalid JSON: ${(e as Error).message}`;
+      prompt = answerRepairPrompt(error, reply, ctx);
+    }
+  }
+  if (error) return fail(deps, mission_id, `plan_invalid: ${error}`);
+  const fallback = pinnedMinions(ctx)[0] ?? namedOnlineMinions(ctx)[0] ?? ctx.minions[0];
+  const assignee = answerAssignee(reply, ctx) ?? (fallback ? `minion:${fallback.node_id}` : undefined);
+  if (!assignee) return fail(deps, mission_id, "plan_invalid: step 1: no minion is online to answer it, so minion:none is not an online minion");
+  const step: PlanStep = {
+    step_no: 1,
+    instruction: objective,
+    assignee,
+    app_origin: "",
+    criterion_refs: ctx.mission.success_criteria.map((_, i) => i + 1),
+    goal: objective,
+    done_when: ANSWER_DONE,
+    kind: "once",
+  };
+  const adjusted = applyNamedMachine(applyOwnerChanges([step], ctx.owner_changes), ctx);
+  const revision = ctx.mission.plan_revision + 1;
+  await deps.missions.record("mission_planned", { mission_id, revision, steps: adjusted.steps, planned_by: deps.planned_by ?? "overlord", by: "overlord" });
+  await deps.missions.transition({ mission_id, to: "planned", reason: "plan ready", by: "overlord" });
+  for (const g of adjusted.gaps) {
+    try {
+      await deps.onPlanGap?.(mission_id, g);
+    } catch {
+      /* the plan itself still saves */
+    }
+  }
+  return { state: "planned", revision, steps: adjusted.steps };
 }
 
 /**

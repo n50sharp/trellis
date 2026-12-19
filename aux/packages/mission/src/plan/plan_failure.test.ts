@@ -91,13 +91,19 @@ test("D28: no apps, the address is only in the text -> it becomes the mission's 
   });
 });
 
-test("D28: no apps and no address in the text -> a plain failure line, still draft", async () => {
+// k62f replaces the old rule (a mission with no app and no address stayed draft): it is a plain question, so it is planned
+// as ONE chat-only answer step (app_origin '') and the owner gets an answer, never a draft with a failure line.
+test("D28/k62f: no apps and no address in the text -> planned as one chat-only answer step, not a draft", async () => {
   await withWorld(async ({ api, ledger }) => {
     const { mission } = await api.create({ text: "tidy up", fields: { objective: "tidy up" } });
+    // even a planner that keeps naming an app gets no draft: the plan is built in code as the one answer step
     const replies = [plan("https://x.example.test"), plan("https://x.example.test")];
     const out = await planMission({ missions: api as never, fleetStatus: status, runTurn: async () => ({ text: replies.shift()! }) }, mission.mission_id);
-    assert.equal(out.state, "draft");
-    assert.match(chatOf(ledger, mission.mission_id).at(-1)!.text, /could not plan this mission: step 1 uses https:\/\/x\.example\.test/);
+    assert.equal(out.state, "planned");
+    assert.equal(api.get({ mission_id: mission.mission_id }).mission.state, "planned");
+    assert.equal(out.steps?.length, 1);
+    assert.equal(out.steps?.[0]?.app_origin, "");
+    assert.equal(chatOf(ledger, mission.mission_id).filter((m) => /could not plan/.test(m.text)).length, 0);
   });
 });
 
