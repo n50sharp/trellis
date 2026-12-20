@@ -683,3 +683,103 @@ test("helper guard: when the node cannot say which machine the chat is for, pane
     await h.core.close();
   }
 });
+
+// ------------------------------------------------ cu7: computer_use desktop tools over the core (picture, pointer verbs, batched)
+
+const JPEG_1PX = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+
+/** A node with a desktop; `machine` set: the agent is the Overlord chat's helper and its mission's machine is that. */
+async function cuHost(machine?: ChatMachine) {
+  const core = await fakeCore((method, params) => {
+    if (method === "pane.list") return { result: { panes: [] } };
+    const rq = (params.request ?? {}) as { kind?: string; action?: string; picture?: boolean; capture_after?: boolean; verb?: string };
+    if (method === "pane.act" && rq.kind === "desktop") {
+      if (rq.action === "status") return { result: { available: true } };
+      if (rq.action === "snapshot") return { result: { ok: true, text: "e1 Window\n  e2 Button \"OK\" id=OkButton", nodes: 2, truncated: false, ...(rq.picture ? { picture: { jpeg: JPEG_1PX, w: 1280, h: 720 }, rects: { e2: { x: 400, y: 300, w: 100, h: 40 } } } : {}) } };
+      if (rq.action === "act")
+        return rq.verb === "key"
+          ? { result: { ok: false, code: "sensitive_batched", message: "\"the key ctrl+s\" needs the owner's yes every time", verdict: "stopped", step: { tier: "UIA" } } }
+          : { result: { ok: true, verdict: "delivered", route: "window_message", via: "WM_LBUTTONDOWN/UP", step: { tier: "UIA" }, ...(rq.capture_after ? { picture: { jpeg: JPEG_1PX, w: 1280, h: 720 } } : {}) } };
+    }
+    if (method === "pane.act" && (rq as { kind?: string }).kind === "app_op") return { result: { ok: false, code: "sensitive_batched", message: "stopped", step: { tier: "UIA" } } };
+    return { error: { code: "E_NOT_FOUND", message: "Method not found", retryable: false } };
+  });
+  const host = await probePaneHost(paneCoreFrom(core.client), machine ? "overlord-assist" : "coder", { delayMs: 1 });
+  const specs = agentPaneTools(host);
+  const cu = new Registry();
+  for (const t of specs) {
+    const v = (t as { computerUse?: Parameters<Registry["register"]>[0] }).computerUse;
+    if (v) cu.register(v);
+  }
+  const busRequest = async () => ({ machine });
+  let n = 0;
+  const run = (name: string, args: Record<string, unknown>) => cu.runTool(name, args, { ...ctx(), ...(machine ? { agentId: "overlord-assist", core: { busRequest } } : {}), toolCallId: `cu-${++n}` });
+  const desk = () => core.calls.filter((x) => x.method === "pane.act" && (x.params.request as { kind?: string; action?: string }).kind === "desktop" && (x.params.request as { action?: string }).action !== "status").map((x) => x.params.request);
+  return { core, host, cu, run, desk };
+}
+
+test("cu7: a computer_use desktop_snapshot asks the node for the picture and gives the model one picture and the boxes", async () => {
+  const h = await cuHost();
+  try {
+    assert.deepEqual(h.cu.list().map((t) => t.name).sort(), ["desktop_act", "desktop_snapshot"]);
+    const r = await h.run("desktop_snapshot", { window: { process: "notepad" } });
+    assert.equal(r.details.isError, false, text(r));
+    assert.equal(r.content.filter((c) => c.type === "image").length, 1);
+    assert.match(text(r), /e2 400,300 100x40/);
+    assert.deepEqual(h.desk(), [{ kind: "desktop", action: "snapshot", window: { process: "notepad" }, picture: true }]);
+  } finally {
+    await h.core.close();
+  }
+});
+
+test("cu7: a computer_use desktop_act reaches the node with verb, point, route, capture_after and batched, and nothing more", async () => {
+  const h = await cuHost();
+  try {
+    const click = await h.run("desktop_act", { window: { process: "notepad" }, verb: "click", point: { x: 410, y: 310 }, capture_after: true });
+    assert.equal(click.details.isError, false, text(click));
+    assert.match(text(click), /^verdict: delivered/);
+    assert.equal(click.content.filter((c) => c.type === "image").length, 1, "capture_after brings the picture back");
+    const key = await h.run("desktop_act", { window: { process: "notepad" }, verb: "key", key: "ctrl+s", batched: true });
+    assert.match(text(key), /^verdict: stopped/);
+    const drag = await h.run("desktop_act", { window: { process: "notepad" }, verb: "drag", point: { x: 1, y: 2 }, to: { x: 3, y: 4 } });
+    assert.equal(drag.details.isError, false, text(drag));
+    const typed = await h.run("desktop_act", { window: { process: "notepad" }, verb: "type", text: "hi", ref: "e2", route: "foreground" });
+    assert.equal(typed.details.isError, false, text(typed));
+    const scroll = await h.run("desktop_act", { window: { process: "notepad" }, verb: "scroll", point: { x: 5, y: 6 }, dy: -2, dx: 1 });
+    assert.equal(scroll.details.isError, false, text(scroll));
+    assert.deepEqual(h.desk(), [
+      { kind: "desktop", action: "act", window: { process: "notepad" }, verb: "click", point: { x: 410, y: 310 }, route: "background", capture_after: true },
+      { kind: "desktop", action: "act", window: { process: "notepad" }, verb: "key", key: "ctrl+s", route: "background", batched: true },
+      { kind: "desktop", action: "act", window: { process: "notepad" }, verb: "drag", point: { x: 1, y: 2 }, to: { x: 3, y: 4 }, route: "background" },
+      { kind: "desktop", action: "act", window: { process: "notepad" }, verb: "type", ref: "e2", text: "hi", route: "foreground" },
+      { kind: "desktop", action: "act", window: { process: "notepad" }, verb: "scroll", point: { x: 5, y: 6 }, dy: -2, dx: 1, route: "background" },
+    ]);
+  } finally {
+    await h.core.close();
+  }
+});
+
+test("cu7: the computer_use variants keep the helper guard: another machine's mission chat refuses the act and sends nothing", async () => {
+  const h = await cuHost(ELSEWHERE);
+  try {
+    const r = await h.run("desktop_act", { window: { process: "notepad" }, verb: "click", point: { x: 1, y: 1 } });
+    assert.equal(r.details.isError, true, text(r));
+    assert.ok(text(r).includes(`E_FORBIDDEN ${OTHER_LINE}`), text(r));
+    assert.deepEqual(h.desk(), []);
+  } finally {
+    await h.core.close();
+  }
+});
+
+test("cu7: app_op's host forwards batched:true to the node (code mode), and leaves it out otherwise", async () => {
+  const h = await cuHost();
+  try {
+    await h.host!.appOps.call({ agentId: "coder", app: "desktop:calculator", op: "do_it", args: {}, batched: true });
+    await h.host!.appOps.call({ agentId: "coder", app: "desktop:calculator", op: "do_it", args: {} });
+    const ops = h.core.calls.filter((x) => x.method === "pane.act" && (x.params.request as { kind?: string }).kind === "app_op").map((x) => x.params.request as Record<string, unknown>);
+    assert.equal(ops[0]!.batched, true);
+    assert.equal("batched" in ops[1]!, false);
+  } finally {
+    await h.core.close();
+  }
+});

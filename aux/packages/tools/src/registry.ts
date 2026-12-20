@@ -12,6 +12,11 @@
 // (`ToolOutput.image`). It reaches every agent's model (owner 20 Dec 2026: all models take pictures, no gate), within
 // the caps (JPEG/PNG, at most 1280 px wide, at most TOOL_IMAGE_MAX_BYTES); otherwise one text line says why.
 // The picture never goes through the text cut or the blob store; `details.picture` carries its sha256, never the bytes.
+//
+// v1.4.0 cu7 step 5 (design sections 4, 5): a tool may carry a `computerUse` variant under the same name (desktop_snapshot,
+// desktop_act). When `ctx.computerUse` is set (the turn's model is flagged computer_use, agent-runtime session_store.ts) the
+// model sees the variant's description and schema, and the call is validated by the variant's own compiled validator and run
+// by the variant's run. Without the flag the model sees exactly today's tool. Availability is always the plain tool's.
 
 import { createHash } from "node:crypto";
 import { compile, type Validator } from "@earendil-works/pi-schema";
@@ -82,6 +87,11 @@ export interface ToolContext {
   pageViews?: PageViews;
   /** Present only while a mission task turn runs; mission_finding is offered only then. */
   mission?: MissionTurnContext;
+  /**
+   * The turn's model is flagged computer_use (models.toml, cu5): tools with a `computerUse` variant offer and run it.
+   * A getter in the agent runtime (session_store.ts), read at each schema read and each call.
+   */
+  computerUse?: boolean;
   /** Called with a `guard_notice` payload (schema/v1/events.json) when the loop guard steers or refuses a call. */
   onGuardNotice?(n: GuardNotice): void;
   emit?(e: { type: string; [k: string]: unknown }): void;
@@ -139,6 +149,13 @@ export interface ToolSpec<A = any> {
   /** What the core is asked before the call runs; null or absent = no policy check for this call. */
   policy?(args: A, ctx: ToolContext): ToolPolicy | null;
   run(args: A, ctx: RunContext, signal: AbortSignal): Promise<ToolOutput>;
+  /** cu7: the same tool for a computer_use turn (ctx.computerUse): its own description, schema, validator, policy and run. */
+  computerUse?: ToolSpec;
+}
+
+/** The spec a call runs: the computer_use variant on a computer_use turn, else the tool itself. */
+function variantFor(spec: ToolSpec, ctx: ToolContext): ToolSpec {
+  return ctx.computerUse === true && spec.computerUse ? spec.computerUse : spec;
 }
 
 /** Thrown by tools for an expected failure; becomes an error result `<code> <message>`. */
@@ -189,13 +206,17 @@ export const TOOL_IMAGE_MAX_WIDTH = 1280;
 export class Registry {
   private readonly tools = new Map<string, ToolSpec>();
   private readonly validators = new Map<string, Validator>();
+  /** The compiled validators of the computer_use variants (cu7), by tool name. */
+  private readonly cuValidators = new Map<string, Validator>();
   private readonly sessions = new Map<string, SessionState>();
 
   register(spec: ToolSpec): this {
     if (!NAME_RE.test(spec.name)) throw new Error(`tool name ${JSON.stringify(spec.name)} must match [a-z0-9_]{1,64}`);
     if (this.tools.has(spec.name)) throw new Error(`tool ${spec.name} already registered`);
     if (!spec.toolset) throw new Error(`tool ${spec.name} has no toolset`);
+    if (spec.computerUse && spec.computerUse.name !== spec.name) throw new Error(`tool ${spec.name}: its computerUse variant must keep the name`);
     this.validators.set(spec.name, compile(spec.schema));
+    if (spec.computerUse) this.cuValidators.set(spec.name, compile(spec.computerUse.schema));
     this.tools.set(spec.name, spec);
     return this;
   }
@@ -235,16 +256,27 @@ export class Registry {
   /** pi-agent-core tools for one agent session. Unavailable tools are left out. */
   async toAgentTools(ctx: ToolContext, toolsets?: readonly string[]): Promise<AgentTool<any, ToolResultDetails>[]> {
     const { available } = await this.availability(ctx, toolsets);
-    return available.map((spec) => ({
-      name: spec.name,
-      label: spec.name,
-      description: spec.description,
-      parameters: spec.schema,
-      executionMode: spec.parallelSafe ? "parallel" : "sequential",
-      replay: spec.replay === "safe" ? "safe" : "never",
-      execute: (toolCallId: string, params: unknown, signal?: AbortSignal) =>
-        this.runTool(spec.name, params, { ...ctx, toolCallId }, signal),
-    }));
+    return available.map((spec) => {
+      const tool: AgentTool<any, ToolResultDetails> = {
+        name: spec.name,
+        label: spec.name,
+        description: spec.description,
+        parameters: spec.schema,
+        executionMode: spec.parallelSafe ? "parallel" : "sequential",
+        replay: spec.replay === "safe" ? "safe" : "never",
+        execute: (toolCallId: string, params: unknown, signal?: AbortSignal) =>
+          this.runTool(spec.name, params, { ...ctx, toolCallId }, signal),
+      };
+      // cu7: description and schema follow the turn's model (ctx.computerUse is a getter), so they are read when the
+      // model request is built, never frozen at session start. Copy these tools with their property descriptors.
+      if (spec.computerUse) {
+        Object.defineProperties(tool, {
+          description: { get: () => variantFor(spec, ctx).description, enumerable: true, configurable: true },
+          parameters: { get: () => variantFor(spec, ctx).schema, enumerable: true, configurable: true },
+        });
+      }
+      return tool;
+    });
   }
 
   /** Session state, created on first use. */
@@ -273,8 +305,9 @@ export class Registry {
 
   /** Runs one tool call. Never throws. */
   async runTool(name: string, args: unknown, ctx: ToolContext & { toolCallId: string }, signal?: AbortSignal): Promise<AgentToolResult<ToolResultDetails>> {
-    const spec = this.tools.get(name);
-    if (!spec) return errorResult(name, `E_NOT_FOUND unknown tool ${name}`);
+    const registered = this.tools.get(name);
+    if (!registered) return errorResult(name, `E_NOT_FOUND unknown tool ${name}`);
+    const spec = variantFor(registered, ctx);
     const state = this.session(ctx.sessionId);
 
     // Loop guard (guard.ts): per turn and result-aware; it may answer without running (steer or duplicate refusal)
@@ -304,7 +337,7 @@ export class Registry {
     state: SessionState,
     signal?: AbortSignal,
   ): Promise<AgentToolResult<ToolResultDetails>> {
-    const validator = this.validators.get(name)!;
+    const validator = (spec === this.tools.get(name) ? this.validators : this.cuValidators).get(name)!;
     if (!validator.check(args)) {
       const errs = validator.errors(args).slice(0, 5).map((e: any) => `${e.path || e.instancePath || "/"} ${e.message ?? ""}`.trim());
       return errorResult(name, `E_BAD_REQUEST invalid arguments for ${name}: ${errs.join("; ") || "schema mismatch"}`);

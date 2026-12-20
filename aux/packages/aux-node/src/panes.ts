@@ -774,7 +774,7 @@ async function appOpRpc(ctl: PaneRpcController, agentId: string, paneId: string 
   const host = composeAppOpHosts(withAppCommands(webOpHost(ctl), commands), deskHost)!;
   if (action === "list") return host.list(app, agentId);
   if (action === "match") return (typeof rq.text === "string" && host.match ? await host.match(app, rq.text, agentId) : undefined) ?? null;
-  return host.call({ agentId, ...(sessionId ? { sessionId } : {}), app, op: op!, args: args ?? {}, ...(paneId && paneId !== "*" ? { paneId } : {}), signal });
+  return host.call({ agentId, ...(sessionId ? { sessionId } : {}), app, op: op!, args: args ?? {}, ...(paneId && paneId !== "*" ? { paneId } : {}), ...(rq.batched === true ? { batched: true } : {}), signal });
 }
 
 const NO_DESKTOP_MESSAGE = "no Windows desktop session on this node";
@@ -954,19 +954,31 @@ export function withDesktopPanes<T extends object>(base: T, desktop: NodeDesktop
   }) as T;
 }
 
-const DESKTOP_VERBS = new Set(["invoke", "select", "toggle", "expand", "collapse", "focus", "setvalue"]);
+const DESKTOP_VERBS = new Set(["invoke", "select", "toggle", "expand", "collapse", "focus", "setvalue", "click", "double_click", "right_click", "type", "key", "scroll", "drag"]);
 const strField = (o: unknown, k: string): string | undefined => {
   const v = o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined;
   return typeof v === "string" && v ? v : undefined;
 };
+/** A point {x, y} of finite numbers (picture pixels), else undefined; anything else in the field is a bad request. */
+function pointField(rq: Record<string, unknown>, k: string): { x: number; y: number } | undefined {
+  const v = rq[k];
+  if (v === undefined || v === null) return undefined;
+  const p = v as { x?: unknown; y?: unknown };
+  if (typeof v !== "object" || typeof p.x !== "number" || typeof p.y !== "number" || !Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new PaneRpcError("E_BAD_REQUEST", `pane.act desktop: ${k} must be {x, y} in picture pixels`);
+  return { x: p.x, y: p.y };
+}
+const numField = (rq: Record<string, unknown>, k: string): number | undefined => (typeof rq[k] === "number" && Number.isFinite(rq[k]) ? (rq[k] as number) : undefined);
 
 /**
  * The desktop tools ride pane.act as {kind:"desktop", action: status | snapshot | act}, like app_learn and app_op. `status` says
  * whether this node has a Windows desktop (the agent's host offers the tools only then); a UI Automation failure comes back as
  * {ok:false, code, message} (uia_no_window, uia_elevated...) because the model reads those codes. The snapshot is always redacted
  * (the owner's window titles and tabs stay hidden) and an act goes through the trust-mode gate and the owner's card on this node.
+ * v1.4.0 cu7: `picture: true` on a snapshot adds the window's picture and the boxes in picture pixels (a computer_use model);
+ * an act may be a pointer or key verb with point/to (picture pixels), text, key, dy/dx, route, batched and capture_after, and its
+ * answer says its verdict (and carries the picture when capture_after asked for it).
  */
-async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: string, rq: Record<string, unknown>, paneId?: string): Promise<unknown> {
+async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: string, rq: Record<string, unknown>, paneId?: string, signal?: AbortSignal): Promise<unknown> {
   const action = rq.action;
   if (action === "status") return { available: Boolean(desktop) };
   if (action !== "snapshot" && action !== "act" && action !== "shot") throw new PaneRpcError("E_BAD_REQUEST", "pane.act desktop: action must be status, snapshot, act or shot");
@@ -976,20 +988,45 @@ async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: stri
   const window = { ...(strField(w, "name") ? { name: strField(w, "name")! } : {}), ...(strField(w, "cls") ? { cls: strField(w, "cls")! } : {}), ...(strField(w, "process") ? { process: strField(w, "process")! } : {}) };
   if (action === "snapshot") {
     try {
-      const r = await desktop.driver.snapshot(window);
-      return { ok: true, text: r.text, nodes: r.nodes, truncated: r.truncated };
+      const r = await desktop.driver.snapshot(window, rq.picture === true ? { picture: true } : {});
+      return { ok: true, text: r.text, nodes: r.nodes, truncated: r.truncated, ...(r.picture ? { picture: r.picture, rects: r.rects ?? {} } : {}) };
     } catch (e) {
       const code = (e as { code?: unknown })?.code;
       return { ok: false, code: typeof code === "string" && code.startsWith("uia_") ? code : "uia_failed", message: (e as Error)?.message ?? String(e) };
     }
   }
   const verb = rq.verb;
-  if (typeof verb !== "string" || !DESKTOP_VERBS.has(verb)) throw new PaneRpcError("E_BAD_REQUEST", "pane.act desktop: verb must be invoke, select, toggle, expand, collapse, focus or setvalue");
+  if (typeof verb !== "string" || !DESKTOP_VERBS.has(verb)) throw new PaneRpcError("E_BAD_REQUEST", `pane.act desktop: verb must be one of ${[...DESKTOP_VERBS].join(", ")}`);
+  const route = rq.route;
+  if (route !== undefined && route !== "background" && route !== "foreground") throw new PaneRpcError("E_BAD_REQUEST", "pane.act desktop: route must be background or foreground");
   const ref = strField(rq, "ref");
   const l = rq.locator && typeof rq.locator === "object" && !Array.isArray(rq.locator) ? rq.locator : undefined;
   const locator = l ? { ...(strField(l, "id") ? { id: strField(l, "id")! } : {}), ...(strField(l, "name") ? { name: strField(l, "name")! } : {}), ...(strField(l, "type") ? { type: strField(l, "type")! } : {}), ...(strField(l, "cls") ? { cls: strField(l, "cls")! } : {}) } : undefined;
-  const r = await desktop.driver.act({ agentId, window, verb: verb as never, ...(ref ? { ref } : {}), ...(locator ? { locator } : {}), ...(typeof rq.value === "string" ? { value: rq.value } : {}) });
-  return r.ok ? { ok: true, step: { tier: "UIA" } } : { ok: false, code: r.code, message: r.message, step: { tier: "UIA" } };
+  const point = pointField(rq, "point");
+  const to = pointField(rq, "to");
+  const dy = numField(rq, "dy");
+  const dx = numField(rq, "dx");
+  const r = await desktop.driver.act({
+    agentId,
+    window,
+    verb: verb as never,
+    ...(ref ? { ref } : {}),
+    ...(locator ? { locator } : {}),
+    ...(typeof rq.value === "string" ? { value: rq.value } : {}),
+    ...(point ? { point } : {}),
+    ...(to ? { to } : {}),
+    ...(typeof rq.text === "string" ? { text: rq.text } : {}),
+    ...(strField(rq, "key") ? { key: strField(rq, "key")! } : {}),
+    ...(dy !== undefined ? { dy } : {}),
+    ...(dx !== undefined ? { dx } : {}),
+    ...(route ? { route } : {}),
+    ...(rq.batched === true ? { batched: true } : {}),
+    ...(rq.capture_after === true ? { captureAfter: true } : {}),
+    ...(signal ? { signal } : {}),
+  });
+  return r.ok
+    ? { ok: true, verdict: r.verdict, step: { tier: "UIA" }, ...(r.route ? { route: r.route, via: r.via, focus_changed: r.focusChanged === true } : {}), ...(r.picture ? { picture: r.picture } : {}) }
+    : { ok: false, verdict: r.verdict, code: r.code, message: r.message, step: { tier: "UIA" } };
 }
 
 async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown, signal: AbortSignal, desktop?: NodeDesktop | null): Promise<unknown> {
@@ -1046,7 +1083,7 @@ async function paneRpcCall(ctl: PaneRpcController, method: string, raw: unknown,
         return agentLearn({ action: rq.action, agent_id: agentId, pane_id: paneId, ...(typeof rq.app_name === "string" && rq.app_name ? { app_name: rq.app_name } : {}), signal });
       }
       if ((rq as { kind?: unknown }).kind === "app_op") return appOpRpc(ctl, agentId, paneId, req as Record<string, unknown>, signal, "pane.act app_op", desktop);
-      if ((rq as { kind?: unknown }).kind === "desktop") return desktopRpc(desktop, agentId, req as Record<string, unknown>, paneId);
+      if ((rq as { kind?: unknown }).kind === "desktop") return desktopRpc(desktop, agentId, req as Record<string, unknown>, paneId, signal);
       // The vision tool asks any pane for kind "screenshot"; a window Open app started answers from this node's desktop
       if (desktop && isDesktopPaneId(paneId) && (rq as { kind?: unknown }).kind === "screenshot") return desktopShotRpc(desktop, paneId);
       const intent = paneStr(p, "intent", method, false);

@@ -14,7 +14,7 @@ import { bindBrowserTabMission } from "./wire_services.ts";
 import type { MissionsHandle } from "./missions.ts";
 import { ADDON_RECONNECTING_PANE_ID, createAddonLink, desktopOpsFromSkills, learnedOpsFromSkills, LivePaneController, SocketCoreApi, startPaneSocket, startPanes, withDesktopPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
 import { CorePaneHost, agentPaneTools, probePaneHost, type PaneCore } from "../../agent-runtime/src/pane-host.ts";
-import { FakeUia, fakeCalculator, fakeNotepad } from "../../pane/src/desktop/fake.ts";
+import { FakeUia, FakeWindowState, fakeCalculator, fakeNotepad } from "../../pane/src/desktop/fake.ts";
 import { createNodeDesktop, desktopSupported, helperLayer, helperMode, type DesktopStep, type UiaOpLike } from "../../pane/src/desktop/index.ts";
 import { Registry } from "../../tools/src/registry.ts";
 import { ownOriginCheck } from "../../skills/src/driver.ts";
@@ -1737,4 +1737,120 @@ test("V13B: createAddonLink.isReconnecting tracks paired reconnect window", () =
   assert.equal(link.isReconnecting(), true);
   paired = false;
   assert.equal(link.isReconnecting(), false);
+});
+
+// ---------------------------------------------------------------- cu7: computer use through the production wiring, end to end
+// DesktopToolHost.act (tools app_op.ts) -> CoreDesktopHost (agent-runtime pane-host.ts) -> desktopRpc (this file) -> DesktopDriver.act
+
+describe("cu7: computer_use desktop tools through the real path (picture, pointer verbs, stale picture, last act)", () => {
+  class BoxUia extends FakeUia {
+    readonly boxes = new Map<string, { x: number; y: number; w: number; h: number }>();
+    override async snapshot(win: Parameters<FakeUia["snapshot"]>[0], opts?: Parameters<FakeUia["snapshot"]>[1]) {
+      const s = await super.snapshot(win, opts);
+      for (const n of s.nodes) {
+        const b = this.boxes.get(n.runtimeId);
+        if (b) n.rect = { ...b };
+      }
+      return s;
+    }
+  }
+
+  async function cuChain(mode: "allow" | "confirm" = "allow", approved = true) {
+    const dir = makeTempDir("trellis-cu7-");
+    const core = fakeCore({ decision: "approve" });
+    const ctl = new PaneController({ api: core.api });
+    const uia = new BoxUia();
+    const w = new FakeWindowState({ handle: "0x77", title: "Paint - owner-holiday.png", className: "MSPaintApp", pid: 77, process: "mspaint" });
+    w.rect = { w: 2560, h: 1440 };
+    uia.shotSize = { w: 2560, h: 1440 };
+    const ok = w.add({ controlType: "Button", name: "OK", automationId: "OkButton", patterns: [] });
+    const save = w.add({ controlType: "Button", name: "Save", automationId: "SaveButton", patterns: [] });
+    uia.addWindow(w);
+    uia.boxes.set("42.0", { x: 0, y: 0, w: 2560, h: 1440 });
+    uia.boxes.set(ok.runtimeId, { x: 800, y: 600, w: 200, h: 80 });
+    uia.boxes.set(save.runtimeId, { x: 200, y: 100, w: 160, h: 60 });
+    const asked: string[] = [];
+    const desktop = createNodeDesktop({
+      layer: () => uia,
+      ops: () => [],
+      gate: () => ({ decision: mode, rule: `mode-${mode}`, mode: "operator" }),
+      approve: async (q) => (asked.push(q.summary), { approved }),
+      record: () => undefined,
+      sleep: async () => undefined,
+    });
+    const socketPath = path.join(dir, "pane.sock");
+    const srv = await startPaneSocket(ctl, socketPath, { desktop });
+    const host = await probePaneHost(socketPaneCore(socketPath), "coder", { attempts: 1 });
+    assert.ok(host?.desktop);
+    const reg = new Registry();
+    for (const t of agentPaneTools(host)) {
+      const v = (t as { computerUse?: Parameters<Registry["register"]>[0] }).computerUse;
+      if (v) reg.register(v);
+    }
+    const ctx = { agentId: "coder", sessionId: "s1", workspace: dir, home: dir } as never;
+    let n = 0;
+    return {
+      uia, w, desktop, asked,
+      run: (name: string, args: unknown) => reg.runTool(name, args, { ...(ctx as object), toolCallId: `cu-${++n}` } as never),
+      async done() {
+        await ctl.closeAll("stop");
+        await srv.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  }
+  const out = (r: { content: Array<{ type: string; text?: string }> }) => r.content.map((c) => c.text ?? "").join("");
+  const inputs = (u: FakeUia) => u.calls.filter((c) => c.startsWith("input"));
+
+  it("snapshot gives one picture and boxes; a click at a picture point reaches the window at window pixels; the driver keeps the last act", async () => {
+    const c = await cuChain();
+    try {
+      const snap = await c.run("desktop_snapshot", { window: { process: "mspaint" } });
+      assert.equal(snap.content.filter((x) => x.type === "image").length, 1, out(snap));
+      assert.match(out(snap), /400,300 100x40/, "OK's box in picture pixels");
+      assert.equal(out(snap).includes("owner-holiday"), false, "the window title stays hidden in the text");
+      const act = await c.run("desktop_act", { window: { process: "mspaint" }, verb: "click", point: { x: 410, y: 310 } });
+      assert.match(out(act), /^verdict: delivered/);
+      assert.deepEqual(inputs(c.uia), ["input click 820,620 left x1"]);
+      const last = c.desktop.driver.lastAct("0x77");
+      assert.equal(last?.verb, "click");
+      assert.deepEqual(last?.point, { x: 820, y: 620 });
+      assert.match(last!.label, /OK/);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("an act after the window changed answers screenshot_required and sends nothing; capture_after brings the new picture", async () => {
+    const c = await cuChain();
+    try {
+      const none = await c.run("desktop_act", { window: { process: "mspaint" }, verb: "click", point: { x: 410, y: 310 } });
+      assert.match(out(none), /^verdict: screenshot_required/);
+      await c.run("desktop_snapshot", { window: { process: "mspaint" } });
+      const first = await c.run("desktop_act", { window: { process: "mspaint" }, verb: "click", point: { x: 410, y: 310 }, capture_after: true });
+      assert.equal(first.content.filter((x) => x.type === "image").length, 1, out(first));
+      assert.match(out((await c.run("desktop_act", { window: { process: "mspaint" }, verb: "double_click", point: { x: 410, y: 310 } })) as never), /^verdict: delivered/);
+      const stale = await c.run("desktop_act", { window: { process: "mspaint" }, verb: "click", point: { x: 410, y: 310 } });
+      assert.match(out(stale), /^verdict: screenshot_required/);
+      assert.deepEqual(inputs(c.uia), ["input click 820,620 left x1", "input click 820,620 left x2"]);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("a click on Save asks the owner on this node and a no sends nothing; batched Save stops; ctrl+s asks", async () => {
+    const c = await cuChain("allow", false);
+    try {
+      await c.run("desktop_snapshot", { window: { process: "mspaint" } });
+      const save = await c.run("desktop_act", { window: { process: "mspaint" }, verb: "click", point: { x: 110, y: 60 } });
+      assert.match(out(save), /^verdict: denied/);
+      assert.equal(c.asked.length, 1);
+      const key = await c.run("desktop_act", { window: { process: "mspaint" }, verb: "key", key: "ctrl+s" });
+      assert.match(out(key), /^verdict: denied/);
+      assert.equal(c.asked.length, 2);
+      assert.deepEqual(inputs(c.uia), []);
+    } finally {
+      await c.done();
+    }
+  });
 });

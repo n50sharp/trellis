@@ -8,14 +8,21 @@
 // always asks the owner, in every trust mode, one ask per act, and never inside a batch (`batched:true` stops with
 // `sensitive_batched`). The words are the web panes' own (driver/safety.ts classifyAction + isSensitiveAct), imported, not copied.
 
+// v1.4.0 cu7 (design 4, 5, 6.1; 13 cu7): for a computer_use model the snapshot also gives ONE picture of the window and every
+// element's box in picture pixels (the point space of desktop_act), and act takes pointer and key verbs (click, double_click,
+// right_click, type, key, scroll, drag) at a picture point or a ref, over cu6a's background input. A point act needs a picture
+// taken after the last act on that window (else `screenshot_required`); a point with no named control under it asks (fail
+// closed); ctrl+s, alt+s, ctrl+enter and Enter that submits ask like Save/Send. The last act per window is kept for the canvas.
+
 import { createHash } from "node:crypto";
 import type { ActInfo, ModeDecision } from "../driver/actions.ts";
+import { resolveKeyPress } from "../driver/keys.ts";
 import type { OpApprovalRequest } from "../driver/op_call.ts";
 import { classifyAction, isSensitiveAct, type AppActClass } from "../driver/safety.ts";
 import { locateIn, describeLocator } from "./locate.ts";
 import { checkArgs, planOf, runUiaOp, type UiaOpLike, type UiaRunCode } from "./replay.ts";
 import { formatSnapshot, looksElevated, matchWindow } from "./snapshot.ts";
-import { ELEVATED_REASON, UIA_MAX_NODES, UiaError, type UiaActVerb, type UiaLayer, type UiaLocator, type UiaSnapshot, type UiaWindow, type UiaWindowQuery } from "./types.ts";
+import { ELEVATED_REASON, UIA_MAX_NODES, UIA_SHOT_MAX_W, UiaError, type UiaActVerb, type UiaInputResult, type UiaInputTarget, type UiaLayer, type UiaLocator, type UiaNode, type UiaRect, type UiaSnapshot, type UiaWindow, type UiaWindowQuery } from "./types.ts";
 
 export const DESKTOP_APP_PREFIX = "desktop:";
 export const isDesktopApp = (app: string): boolean => app.toLowerCase().startsWith(DESKTOP_APP_PREFIX);
@@ -57,6 +64,106 @@ export function sensitiveAct(verb: string, c: { controlType?: string; name?: str
 
 /** The answer of a batched sensitive act: plain words for the owner and for the program that stops here. */
 const batchedStop = (name: string): string => `${name === "an unnamed control" ? name : `"${name}"`} needs the owner's yes every time, so it cannot run inside a batch. The program stops here; ask for this one act on its own.`;
+
+/** A control as the web classifier reads it (its type as the role, its AutomationId as words). */
+const asTarget = (n: UiaNode) => ({ role: n.controlType, name: n.name, label: asWords(n.automationId) });
+
+/**
+ * cu7: is this key one the owner is always asked about? ctrl+s and alt+s (Save, Send) by their letters; Enter, ctrl+enter and
+ * any Enter that submits through the web classifier (Enter in a search box does not). `focus` is the control the key goes to,
+ * when the agent named one; with none the focus is unknown and an Enter asks (fail closed).
+ */
+export function sensitiveKey(key: string, focus?: UiaNode): SensitiveAct {
+  let r: ReturnType<typeof resolveKeyPress>;
+  try {
+    r = resolveKeyPress({ key });
+  } catch {
+    return { sensitive: true, irreversible_class: "submit_unknown_form", name: `the key ${key}` }; // a key we cannot read is not let through unasked
+  }
+  const name = `the key ${key}`;
+  const mods = new Set(r.modifiers);
+  if ((mods.has("ctrl") || mods.has("alt")) && r.keyName === "s") return { sensitive: true, irreversible_class: "submit_unknown_form", name };
+  const cls = classifyAction({ kind: "key", key, ...(focus ? { focused: asTarget(focus), target: asTarget(focus) } : {}) });
+  return isSensitiveAct(cls) ? { sensitive: true, irreversible_class: cls.irreversibleClass, name } : { ...NOT_SENSITIVE, name };
+}
+
+// --- cu7 verbs ------------------------------------------------------------------------------------------------------------
+
+/** The pointer and key verbs (cu6a's background input); the UIA pattern verbs stay as they were. */
+export type DesktopInputVerb = "click" | "double_click" | "right_click" | "type" | "key" | "scroll" | "drag";
+export type DesktopActVerb = UiaActVerb | DesktopInputVerb;
+const INPUT_VERBS: ReadonlySet<string> = new Set<DesktopInputVerb>(["click", "double_click", "right_click", "type", "key", "scroll", "drag"]);
+export const isInputVerb = (v: string): v is DesktopInputVerb => INPUT_VERBS.has(v);
+/** background: UIA pattern or window messages (cu6a). foreground: bring the window up or the system pointer (cu6b), only with the owner's yes (cu8). */
+export type DesktopRoute = "background" | "foreground";
+/** A point in PICTURE pixels: the picture the last desktop_snapshot (or capture_after) of that window gave. */
+export interface DesktopPoint {
+  x: number;
+  y: number;
+}
+/** One picture of a window, as the model sees it (base64 JPEG). */
+export interface DesktopPicture {
+  jpeg: string;
+  w: number;
+  h: number;
+}
+/**
+ * What an act's answer says, like Hermes's computer_use `verdict`: delivered (Windows took it; not proof the app reacted),
+ * route_refused (the window ignores background input; foreground needs the owner's yes), needs_consent (foreground asked
+ * without that yes), screenshot_required, denied, drafted, stopped (a sensitive act inside a batch), failed.
+ */
+export type DesktopVerdict = "delivered" | "route_refused" | "needs_consent" | "screenshot_required" | "denied" | "drafted" | "stopped" | "failed";
+const verdictOf = (code: string): DesktopVerdict =>
+  code === "background_unavailable" ? "route_refused" : code === "foreground_needs_consent" ? "needs_consent" : code === "screenshot_required" ? "screenshot_required" : code === "approval_denied" ? "denied" : code === "mode_drafted" ? "drafted" : code === "sensitive_batched" ? "stopped" : "failed";
+
+/** The last act on a window, for the canvas overlay (cu9 reads it): where (window pixels from the frame's top-left), what, when. */
+export interface DesktopLastAct {
+  window: string;
+  verb: DesktopActVerb;
+  /** The point the input went to, window pixels. */
+  point?: DesktopPoint;
+  /** The box of the control acted on (or under the point), window pixels. */
+  rect?: UiaRect;
+  /** Plain words for the owner: `click on Button "OK"`. */
+  label: string;
+  at: string;
+}
+
+/** How a window's last picture maps onto the window: picture pixels x scale = window pixels. */
+interface PictureMap {
+  w: number;
+  h: number;
+  scale: number;
+  /** The window's size when the picture was taken (absent when the helper gave no box for it). */
+  winW?: number;
+  winH?: number;
+}
+
+const root = (s: UiaSnapshot): UiaNode | undefined => s.nodes.find((n) => n.depth === 0);
+
+/** The deepest, then smallest, named-or-not control (not the window itself) whose box holds the window point. */
+function nodeAt(s: UiaSnapshot, p: DesktopPoint): UiaNode | undefined {
+  const r = root(s)?.rect;
+  if (!r) return undefined;
+  const sx = r.x + p.x;
+  const sy = r.y + p.y;
+  let best: UiaNode | undefined;
+  for (const n of s.nodes) {
+    if (n.depth === 0 || n.offscreen || !n.rect || n.rect.w <= 0 || n.rect.h <= 0) continue;
+    if (sx < n.rect.x || sy < n.rect.y || sx >= n.rect.x + n.rect.w || sy >= n.rect.y + n.rect.h) continue;
+    if (!best || n.depth > best.depth || (n.depth === best.depth && n.rect.w * n.rect.h < best.rect!.w * best.rect!.h)) best = n;
+  }
+  return best;
+}
+
+/** A control's box relative to the window's frame (window pixels), when both boxes are known. */
+function inWindow(s: UiaSnapshot | undefined, n: UiaNode | undefined): UiaRect | undefined {
+  const r = s && root(s)?.rect;
+  return r && n?.rect ? { x: n.rect.x - r.x, y: n.rect.y - r.y, w: n.rect.w, h: n.rect.h } : undefined;
+}
+
+/** A control in plain words for the owner's card and the canvas label. */
+const plainOf = (n: UiaNode | undefined): string => (!n ? "an unnamed spot" : n.name ? `${n.controlType} "${n.name}"` : n.automationId ? `${n.controlType} ${n.automationId}` : `an unnamed ${n.controlType}`);
 
 export interface DesktopStep {
   kind: "op" | "desktop";
@@ -232,12 +339,54 @@ export interface DesktopSnapshotResult {
   window: UiaWindow;
   nodes: number;
   truncated: boolean;
+  /** cu7, only when asked (`picture: true`): one picture of the window. Absent when the helper cannot take pictures. */
+  picture?: DesktopPicture;
+  /** cu7, with the picture: every control's box by ref, in picture pixels (the window itself left out). */
+  rects?: Record<string, UiaRect>;
 }
+
+export interface DesktopActRequest {
+  agentId: string;
+  window: UiaWindowQuery;
+  verb: DesktopActVerb;
+  ref?: string;
+  locator?: UiaLocator;
+  /** setvalue's text. */
+  value?: string;
+  /** cu7: where a pointer verb lands (or `type` / `key` aims), picture pixels of the window's last picture. */
+  point?: DesktopPoint;
+  /** cu7: drag's end, picture pixels. */
+  to?: DesktopPoint;
+  /** cu7: the text `type` sends. */
+  text?: string;
+  /** cu7: the key `key` presses: "Enter", "ctrl+a", "shift+Tab". */
+  key?: string;
+  /** cu7: scroll's wheel notches: dy > 0 down, dx > 0 right. */
+  dy?: number;
+  dx?: number;
+  /** cu7: background (default) or foreground (only with the owner's yes for this app in this mission, cu8). */
+  route?: DesktopRoute;
+  /** cu3: inside a program (code mode): a sensitive act stops instead of asking. */
+  batched?: boolean;
+  /** cu7: answer with a fresh picture of the window after the act (only then: pictures cost tokens). */
+  captureAfter?: boolean;
+  signal?: AbortSignal;
+}
+
+export type DesktopActResult =
+  | { ok: true; verdict: "delivered"; step: DesktopStep; route?: UiaInputResult["route"]; via?: string; focusChanged?: boolean; picture?: DesktopPicture }
+  | { ok: false; verdict: DesktopVerdict; code: string; message: string; step?: DesktopStep };
+
+const SCREENSHOT_REQUIRED = "the window may have changed since your last picture of it (an act ran, or it was resized); take desktop_snapshot again and give the point on the new picture";
 
 export class DesktopDriver {
   private readonly d: DesktopDeps;
   /** The last snapshot per window handle: refs (e1..) in an act call point into it. */
   private readonly last = new Map<string, UiaSnapshot>();
+  /** cu7: the last picture per window handle; gone once an act may have changed the window. */
+  private readonly pics = new Map<string, PictureMap>();
+  /** cu7: the last act per window handle (the canvas overlay, cu9). */
+  private readonly acts = new Map<string, DesktopLastAct>();
   constructor(d: DesktopDeps) {
     this.d = d;
   }
@@ -253,6 +402,12 @@ export class DesktopDriver {
     return matchWindow(await (await this.layer()).windows(), q);
   }
 
+  /** cu7: the last act on a window (by handle), for the canvas overlay. */
+  lastAct(handle: string): DesktopLastAct | undefined {
+    const a = this.acts.get(handle);
+    return a ? { ...a } : undefined;
+  }
+
   private async pick(layer: UiaLayer, q: UiaWindowQuery): Promise<UiaWindow> {
     const win = matchWindow(await layer.windows(), q)[0];
     if (!win) throw new UiaError("uia_no_window", `no open window matches ${JSON.stringify(q)}. Open the app first`);
@@ -261,33 +416,68 @@ export class DesktopDriver {
     return win;
   }
 
-  /** A UIA tree snapshot with refs (rung 2). Owner content (titles, tabs, status bar) is redacted unless `redact: false`. */
-  async snapshot(q: UiaWindowQuery, o: { redact?: boolean; maxNodes?: number } = {}): Promise<DesktopSnapshotResult> {
+  /**
+   * A picture of the window and how it maps onto the window, kept as the window's current picture. The window's box comes from
+   * `snap` (UIA gives screen pixels); a window without one maps 1:1 only when the picture was not scaled down.
+   */
+  private async picture(layer: UiaLayer, win: UiaWindow, snap: UiaSnapshot): Promise<{ pic: DesktopPicture; map: PictureMap } | undefined> {
+    if (!layer.capture) return undefined;
+    const shot = await layer.capture(win, { maxW: UIA_SHOT_MAX_W });
+    const box = root(snap)?.rect;
+    const scale = box && box.w > 0 ? box.w / shot.w : shot.w < UIA_SHOT_MAX_W ? 1 : NaN;
+    const map: PictureMap = { w: shot.w, h: shot.h, scale, ...(box ? { winW: box.w, winH: box.h } : {}) };
+    this.pics.set(win.handle, map);
+    return { pic: { jpeg: shot.jpeg, w: shot.w, h: shot.h }, map };
+  }
+
+  /**
+   * A UIA tree snapshot with refs (rung 2). Owner content (titles, tabs, status bar) is redacted unless `redact: false`.
+   * cu7: `picture: true` adds one picture of the window and the controls' boxes in picture pixels.
+   */
+  async snapshot(q: UiaWindowQuery, o: { redact?: boolean; maxNodes?: number; picture?: boolean } = {}): Promise<DesktopSnapshotResult> {
     const layer = await this.layer();
     const win = await this.pick(layer, q);
     const snap = await layer.snapshot(win, { maxNodes: o.maxNodes ?? UIA_MAX_NODES });
     if ((await layer.isElevated?.(win).catch(() => undefined)) === undefined && looksElevated(snap)) throw new UiaError("uia_elevated", `${win.process || win.className}: ${ELEVATED_REASON} (the window shows no named controls)`);
     this.last.set(win.handle, snap);
-    return { text: formatSnapshot(snap, { redact: o.redact !== false }), window: win, nodes: snap.nodes.length, truncated: snap.truncated };
+    const out: DesktopSnapshotResult = { text: formatSnapshot(snap, { redact: o.redact !== false }), window: win, nodes: snap.nodes.length, truncated: snap.truncated };
+    if (!o.picture) return out;
+    const p = await this.picture(layer, win, snap);
+    if (!p) return out;
+    const rects: Record<string, UiaRect> = {};
+    if (Number.isFinite(p.map.scale)) {
+      for (const n of snap.nodes) {
+        const r = n.depth === 0 || n.offscreen ? undefined : inWindow(snap, n);
+        if (!r || r.w <= 0 || r.h <= 0) continue;
+        const k = p.map.scale;
+        const box = { x: Math.round(r.x / k), y: Math.round(r.y / k), w: Math.max(1, Math.round(r.w / k)), h: Math.max(1, Math.round(r.h / k)) };
+        if (box.x >= p.map.w || box.y >= p.map.h || box.x + box.w <= 0 || box.y + box.h <= 0) continue; // not in the picture
+        rects[n.ref] = box;
+      }
+    }
+    return { ...out, picture: p.pic, rects };
   }
 
   /**
-   * Acts on one control through a UIA pattern (rung 1: invoke, select, toggle, expand, collapse, focus, setvalue). The control
-   * is a ref from the last snapshot of that window or a locator. This is the screen path: the owner's trust mode decides
-   * (Apprentice asks for every act); there is no mouse or keyboard input.
+   * Acts on one control through a UIA pattern (rung 1: invoke, select, toggle, expand, collapse, focus, setvalue), or (cu7)
+   * sends background pointer and key input (click, double_click, right_click, type, key, scroll, drag) at a picture point or a
+   * ref. The control is a ref from the last snapshot of that window or a locator. The owner's trust mode decides (Apprentice asks
+   * for every act); a sensitive control or key always asks, and inside a batch stops instead.
    */
-  async act(req: { agentId: string; window: UiaWindowQuery; verb: UiaActVerb; ref?: string; locator?: UiaLocator; value?: string; batched?: boolean }): Promise<{ ok: true; step: DesktopStep } | { ok: false; code: string; message: string; step?: DesktopStep }> {
+  async act(req: DesktopActRequest): Promise<DesktopActResult> {
     const now = this.d.now ?? Date.now;
     const t0 = now();
     const base = { kind: "desktop" as const, tier: "UIA" as const, agent_id: req.agentId, app: `${DESKTOP_APP_PREFIX}${req.window.process ?? req.window.cls ?? req.window.name ?? "window"}`, action: req.verb };
-    const stop = async (code: string, message: string, rule?: string): Promise<{ ok: false; code: string; message: string; step: DesktopStep }> => {
+    const stop = async (code: string, message: string, rule?: string): Promise<DesktopActResult> => {
       const s: DesktopStep = { ...base, at: new Date().toISOString(), result: code === "mode_drafted" ? "drafted" : code === "approval_denied" ? "denied" : "failed", code, ms: now() - t0, ...(rule ? { rule } : {}), summary: `UIA ${req.verb}: ${code}` };
       await emit(this.d, s);
-      return { ok: false, code, message, step: s };
+      return { ok: false, verdict: verdictOf(code), code, message, step: s };
     };
     try {
+      if (req.route === "foreground") return await stop("foreground_needs_consent", "foreground input (bringing the window to the front or moving the real pointer) needs the owner's yes for this app in this mission, and that ask is not offered yet; use route background");
       const layer = await this.layer();
       const win = await this.pick(layer, req.window);
+      if (isInputVerb(req.verb)) return await this.input(layer, win, req, base, stop);
       let snap = this.last.get(win.handle);
       let node = req.ref ? snap?.nodes.find((n) => n.ref === req.ref) : snap && req.locator ? locateIn(snap.nodes, req.locator, false)?.node : undefined;
       if (!node && req.locator) {
@@ -311,15 +501,138 @@ export class DesktopDriver {
         summary: `${req.verb} ${node.controlType} ${node.name ? `"${node.name}" ` : ""}on ${win.process || win.className} (Windows desktop)`,
       }, sens.sensitive);
       if (!g.ok) return await stop(g.code, g.message, g.rule);
-      await layer.act(win, node.runtimeId, req.verb, req.value);
-      await (this.d.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(350);
-      this.last.delete(win.handle); // the tree moved on; refs of the old snapshot are no longer trusted
-      const s: DesktopStep = { ...base, at: new Date().toISOString(), result: "ok", ms: now() - t0, ...(g.rule ? { rule: g.rule } : {}), summary: `UIA ${req.verb} ${node.controlType}` };
-      await emit(this.d, s);
-      return { ok: true, step: s };
+      await layer.act(win, node.runtimeId, req.verb as UiaActVerb, req.value);
+      return await this.done(layer, win, req, base, t0, g.rule, { label: `${req.verb} on ${plainOf(node)}`, rect: inWindow(snap, node) });
     } catch (e) {
       if (e instanceof UiaError) return await stop(e.code, e.message);
       return await stop("uia_failed", (e as Error)?.message ?? String(e));
     }
+  }
+
+  /** After a delivered act: settle, drop the window's refs and picture (it moved on), keep the last act, take the picture if asked. */
+  private async done(
+    layer: UiaLayer,
+    win: UiaWindow,
+    req: DesktopActRequest,
+    base: Omit<DesktopStep, "at" | "result" | "ms" | "summary">,
+    t0: number,
+    rule: string | undefined,
+    where: { label: string; point?: DesktopPoint; rect?: UiaRect | undefined },
+    input?: UiaInputResult,
+  ): Promise<DesktopActResult> {
+    const now = this.d.now ?? Date.now;
+    await (this.d.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(350);
+    this.last.delete(win.handle); // the tree moved on; refs of the old snapshot are no longer trusted
+    this.pics.delete(win.handle); // and so may the picture: a point needs a new one
+    const at = new Date().toISOString();
+    this.acts.set(win.handle, { window: win.handle, verb: req.verb, ...(where.point ? { point: where.point } : {}), ...(where.rect ? { rect: where.rect } : {}), label: where.label, at });
+    let picture: DesktopPicture | undefined;
+    if (req.captureAfter) {
+      // the picture's map needs the window's box: one more UIA look, not shown (its refs would not match the agent's)
+      const p = await this.picture(layer, win, await layer.snapshot(win, { maxNodes: 1, maxDepth: 0 })).catch(() => undefined);
+      picture = p?.pic;
+    }
+    const s: DesktopStep = { ...base, at, result: "ok", ms: now() - t0, ...(rule ? { rule } : {}), summary: `UIA ${req.verb}${input ? ` (${input.route})` : ""}` } as DesktopStep;
+    await emit(this.d, s);
+    return { ok: true, verdict: "delivered", step: s, ...(input ? { route: input.route, via: input.via, focusChanged: input.focusChanged } : {}), ...(picture ? { picture } : {}) };
+  }
+
+  /** cu7: one pointer or key verb through cu6a's background input. */
+  private async input(
+    layer: UiaLayer,
+    win: UiaWindow,
+    req: DesktopActRequest,
+    base: Omit<DesktopStep, "at" | "result" | "ms" | "summary">,
+    stop: (code: string, message: string, rule?: string) => Promise<DesktopActResult>,
+  ): Promise<DesktopActResult> {
+    const t0 = (this.d.now ?? Date.now)();
+    const verb = req.verb as DesktopInputVerb;
+    const can: Record<DesktopInputVerb, keyof UiaLayer> = { click: "click", double_click: "doubleClick", right_click: "rightClick", type: "typeText", key: "key", scroll: "scroll", drag: "drag" };
+    if (typeof layer[can[verb]] !== "function") return stop("uia_not_supported", "this machine's desktop helper cannot send pointer or key input (it needs the newer helper)");
+
+    // Where: a ref of the last snapshot, or a point on the window's current picture (mapped to window pixels).
+    let snap: UiaSnapshot | undefined;
+    const toWindow = async (p: DesktopPoint): Promise<DesktopPoint | DesktopActResult> => {
+      const map = this.pics.get(win.handle);
+      if (!map) return stop("screenshot_required", SCREENSHOT_REQUIRED);
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || p.x < 0 || p.y < 0 || p.x >= map.w || p.y >= map.h) return stop("uia_outside_window", `the point ${p.x},${p.y} is outside the picture (${map.w} x ${map.h})`);
+      if (!Number.isFinite(map.scale)) return stop("uia_not_supported", "the helper gave no size for this window, so a point on its picture cannot be placed; act on a ref instead");
+      // one fresh look (not shown): the control under the point is classified as it is now, and a resized window is caught
+      snap ??= await layer.snapshot(win, { maxNodes: UIA_MAX_NODES });
+      const box = root(snap)?.rect;
+      if (box && map.winW !== undefined && (box.w !== map.winW || box.h !== map.winH)) {
+        this.pics.delete(win.handle);
+        return stop("screenshot_required", SCREENSHOT_REQUIRED);
+      }
+      return { x: Math.round(p.x * map.scale), y: Math.round(p.y * map.scale) };
+    };
+    type Spot = { at: UiaInputTarget; node: UiaNode | undefined; point?: DesktopPoint; rect?: UiaRect };
+    const spot = async (p: DesktopPoint | undefined, ref: string | undefined): Promise<Spot | DesktopActResult | undefined> => {
+      if (ref) {
+        const last = this.last.get(win.handle);
+        const n = last?.nodes.find((x) => x.ref === ref);
+        if (!n) return stop("uia_stale", `ref ${ref} is not in the last snapshot of this window; take a new desktop_snapshot`);
+        return { at: { runtimeId: n.runtimeId }, node: n, rect: inWindow(last, n) };
+      }
+      if (!p) return undefined;
+      const w = await toWindow(p);
+      if ("ok" in w) return w;
+      const n = nodeAt(snap!, w);
+      return { at: w, node: n, point: w, rect: inWindow(snap, n) };
+    };
+    const isResult = (x: unknown): x is DesktopActResult => typeof x === "object" && x !== null && "ok" in x;
+
+    const from = await spot(req.point, req.ref);
+    if (isResult(from)) return from;
+    let to: Spot | DesktopActResult | undefined;
+    if (verb === "drag") {
+      to = await spot(req.to, undefined);
+      if (isResult(to)) return to;
+    }
+    const needsSpot = verb === "click" || verb === "double_click" || verb === "right_click" || verb === "scroll" || verb === "drag";
+    if (needsSpot && !from) return stop("uia_not_supported", `${verb} needs a point on the window's picture or a ref`);
+    if (verb === "drag" && !to) return stop("uia_not_supported", "drag needs a point to end at (to)");
+    if (verb === "type" && !req.text) return stop("uia_not_supported", "type needs the text to send");
+    if (verb === "key" && !req.key) return stop("uia_not_supported", "key needs the key to press");
+    if ((verb === "type" || verb === "key") && from?.node?.password) return stop("uia_not_supported", "a password field is never written by an agent; the owner types it");
+
+    // Is it one the owner is always asked about? A pointer act with no named control under it asks (fail closed, cu3 'unnamed').
+    const named = (v: string, s: Spot | undefined): SensitiveAct => sensitiveAct(v, s?.node ?? {});
+    let sens: SensitiveAct;
+    if (verb === "click" || verb === "double_click") sens = named("invoke", from as Spot);
+    else if (verb === "right_click" || verb === "scroll") sens = named("focus", from as Spot);
+    else if (verb === "drag") {
+      const a = named("focus", from as Spot);
+      sens = a.sensitive ? a : named("invoke", to as Spot);
+    } else if (verb === "key") sens = sensitiveKey(req.key!, from?.node);
+    else sens = /[\r\n]/.test(req.text!) ? sensitiveKey("Enter", from?.node) : from ? named("setvalue", from) : NOT_SENSITIVE; // a new line submits like Enter
+    if (sens.sensitive && req.batched) return stop("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
+
+    const where = from?.point ? ` at ${from.point.x},${from.point.y}` : "";
+    const target = verb === "key" ? `the key ${req.key}` : verb === "type" ? `${req.text!.length} characters` : `${plainOf(from?.node)}${where}`;
+    const words = verb === "key" ? `press ${target}` : verb === "type" ? `type ${target}${from ? ` into ${plainOf(from.node)}${where}` : ""}` : verb === "drag" ? `drag from ${target} to ${plainOf((to as Spot).node)}` : `${verb.replace("_", " ")} on ${target}`;
+    const info: ActInfo = { kind: "page_tool", label: `input:${words}`.slice(0, 120), origin: base.app, irreversible: sens.sensitive, irreversible_class: sens.irreversible_class, state_changing: true };
+    const g = await allow(this.d, info, {
+      agent_id: req.agentId,
+      app: base.app,
+      op: `${verb}`,
+      description: words,
+      host: base.app,
+      origin: base.app,
+      arg_names: verb === "type" ? ["text"] : verb === "key" ? ["key"] : [],
+      summary: `${words} in ${win.process || win.className} (Windows desktop)`,
+    }, sens.sensitive);
+    if (!g.ok) return stop(g.code, g.message, g.rule);
+
+    const o = req.signal ? { signal: req.signal } : {};
+    let r: UiaInputResult;
+    if (verb === "click") r = await layer.click!(win, from!.at, o);
+    else if (verb === "double_click") r = await layer.doubleClick!(win, from!.at, o);
+    else if (verb === "right_click") r = await layer.rightClick!(win, from!.at, o);
+    else if (verb === "scroll") r = await layer.scroll!(win, from!.at, { ...(req.dy ? { dy: req.dy } : {}), ...(req.dx ? { dx: req.dx } : {}) }, o);
+    else if (verb === "drag") r = await layer.drag!(win, from!.at, (to as Spot).at, o);
+    else if (verb === "type") r = await layer.typeText!(win, req.text!, { ...o, ...(from ? { at: from.at } : {}) });
+    else r = await layer.key!(win, req.key!, { ...o, ...(from ? { at: from.at } : {}) });
+    return this.done(layer, win, req, base, t0, g.rule, { label: words, ...(from?.point ? { point: from.point } : {}), rect: from?.rect }, r);
   }
 }

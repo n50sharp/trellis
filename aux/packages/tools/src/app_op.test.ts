@@ -2,7 +2,7 @@
 // @trellis/pane driver/op_call.test.ts; here: one call, no clicks, untrusted tag, fetch handed over for public ops.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Registry, type AgentFetch } from "./registry.ts";
+import { Registry, type AgentFetch, type ToolSpec } from "./registry.ts";
 import { paneTools, type AppOpHost, type PaneToolHost } from "./pane.ts";
 import { makeCtx, rmrf, tempDir, text } from "./testutil.ts";
 
@@ -256,4 +256,132 @@ test("desktop_snapshot's description says a window Open app started is a pane an
   assert.match(snap.description, /desktop:<id>/);
   assert.match(snap.description, /vision_analyze/);
   assert.match(snap.description, /untrusted app content/, "the trust note stays");
+});
+
+// --- cu7: a computer_use model gets the picture and the pointer/key verbs; any other model keeps today's tools exactly ----------
+
+const FAKE_JPEG = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+const BASE = { toolset: "pane", policy: undefined as never, parallelSafe: false as const };
+
+function cuTools(answer?: (req: Parameters<DesktopToolHost["act"]>[0]) => Awaited<ReturnType<DesktopToolHost["act"]>>) {
+  const seen: { snap: unknown[]; act: Array<Parameters<DesktopToolHost["act"]>[0]> } = { snap: [], act: [] };
+  const host: DesktopToolHost = {
+    snapshot: async (q, o) => (seen.snap.push([q, o]), {
+      text: "window Paint: 3 controls\ne1 Window\n  e2 Button \"Save\" id=SaveButton [Invoke]\n  e3 Button \"OK\" id=OkButton [Invoke]",
+      nodes: 3,
+      truncated: false,
+      ...(o?.picture ? { picture: { jpeg: FAKE_JPEG, w: 1280, h: 720 }, rects: { e2: { x: 100, y: 50, w: 80, h: 30 }, e3: { x: 400, y: 300, w: 100, h: 40 } } } : {}),
+    }),
+    act: async (req) => (seen.act.push(req), answer ? answer(req) : { ok: true, verdict: "delivered", route: "window_message", via: "WM_LBUTTONDOWN/UP", step: { tier: "UIA" } }),
+  };
+  const specs = desktopTools(() => host, BASE);
+  const today = new Registry();
+  for (const t of specs) today.register(t);
+  const cu = new Registry();
+  for (const t of specs) {
+    const v = (t as { computerUse?: ToolSpec }).computerUse;
+    assert.ok(v, `${t.name} has a computer_use variant`);
+    assert.equal(v!.name, t.name, "the same tool name");
+    cu.register(v!);
+  }
+  const ws = tempDir();
+  const ctx = makeCtx(ws, {});
+  let i = 0;
+  return {
+    seen, specs, today, cu,
+    run: (r: Registry, n: string, a: unknown) => r.runTool(n, a, { ...ctx, toolCallId: `cu-${++i}` }),
+    done: () => rmrf(ws),
+  };
+}
+
+test("cu7: a model without computer_use keeps today's desktop tools: same schema, no picture, the same act answer", async () => {
+  const s = cuTools();
+  const act = s.specs.find((t) => t.name === "desktop_act")!;
+  const props = (act.schema as { properties: Record<string, { enum?: string[] }> }).properties;
+  assert.deepEqual(Object.keys(props), ["window", "verb", "ref", "locator", "value"]);
+  assert.deepEqual(props.verb!.enum, ["invoke", "select", "toggle", "expand", "collapse", "focus", "setvalue"]);
+  assert.deepEqual(Object.keys((s.specs.find((t) => t.name === "desktop_snapshot")!.schema as { properties: object }).properties), ["window"]);
+  const snap = await s.run(s.today, "desktop_snapshot", { window: { process: "mspaint" } });
+  assert.equal(snap.content.some((c) => c.type === "image"), false, "no picture");
+  assert.equal(text(snap).includes("picture pixels"), false);
+  assert.deepEqual(s.seen.snap, [[{ process: "mspaint" }, { agentId: "agent-test" }]], "today's snapshot call, no picture asked");
+  const r = await s.run(s.today, "desktop_act", { window: { process: "mspaint" }, verb: "invoke", ref: "e3" });
+  assert.equal(text(r), "invoke done on e3. Take a new desktop_snapshot before the next act: the refs moved on.");
+  assert.deepEqual(Object.keys(s.seen.act[0]!).sort(), ["agentId", "ref", "verb", "window"]);
+  const click = await s.run(s.today, "desktop_act", { window: { process: "mspaint" }, verb: "click", point: { x: 1, y: 2 } });
+  assert.equal(click.isError, true, "click is not a verb for this model");
+  s.done();
+});
+
+test("cu7: for a computer_use model desktop_snapshot returns the text, the boxes in picture pixels and ONE picture", async () => {
+  const s = cuTools();
+  const r = await s.run(s.cu, "desktop_snapshot", { window: { process: "mspaint" } });
+  assert.ok(!r.isError, text(r));
+  assert.match(text(r), /untrusted app content/);
+  assert.match(text(r), /e2 Button "Save"/);
+  assert.match(text(r), /picture pixels/);
+  assert.match(text(r), /e2 100,50 80x30/);
+  assert.match(text(r), /e3 400,300 100x40/);
+  assert.match(text(r), /1280 x 720/);
+  const images = r.content.filter((c) => c.type === "image");
+  assert.equal(images.length, 1, "one picture");
+  assert.equal(((s.seen.snap[0] as unknown[])[1] as { picture?: boolean }).picture, true);
+  assert.equal((r.details as { picture?: { width?: number } }).picture?.width, 1, "the registry measured the real JPEG");
+  s.done();
+});
+
+test("cu7: computer_use desktop_act takes click, double_click, right_click, type, key, scroll, drag with a picture point and a route", async () => {
+  const s = cuTools();
+  const w = { process: "mspaint" };
+  const calls: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+    [{ verb: "click", point: { x: 410, y: 310 } }, { verb: "click", point: { x: 410, y: 310 }, route: "background" }],
+    [{ verb: "double_click", ref: "e3" }, { verb: "double_click", ref: "e3", route: "background" }],
+    [{ verb: "right_click", point: { x: 5, y: 6 }, route: "foreground" }, { verb: "right_click", point: { x: 5, y: 6 }, route: "foreground" }],
+    [{ verb: "type", text: "hello", point: { x: 500, y: 50 } }, { verb: "type", text: "hello", point: { x: 500, y: 50 }, route: "background" }],
+    [{ verb: "key", key: "ctrl+s" }, { verb: "key", key: "ctrl+s", route: "background" }],
+    [{ verb: "scroll", point: { x: 640, y: 360 }, dy: 3 }, { verb: "scroll", point: { x: 640, y: 360 }, dy: 3, route: "background" }],
+    [{ verb: "drag", point: { x: 1, y: 1 }, to: { x: 9, y: 9 }, capture_after: true }, { verb: "drag", point: { x: 1, y: 1 }, to: { x: 9, y: 9 }, route: "background", captureAfter: true }],
+    [{ verb: "invoke", ref: "e3" }, { verb: "invoke", ref: "e3", route: "background" }],
+  ];
+  for (const [args, want] of calls) {
+    const r = await s.run(s.cu, "desktop_act", { window: w, ...args });
+    assert.ok(!r.isError, `${JSON.stringify(args)}: ${text(r)}`);
+    assert.match(text(r), /^verdict: delivered/);
+    const { agentId, window, signal, ...got } = s.seen.act.at(-1)!;
+    assert.equal(agentId, "agent-test");
+    assert.deepEqual(window, w);
+    assert.ok(signal instanceof AbortSignal, "the call's signal goes with it (cancel releases held input)");
+    assert.deepEqual(got, want);
+  }
+  for (const bad of [{ verb: "click" }, { verb: "type" }, { verb: "key" }, { verb: "scroll", point: { x: 1, y: 1 } }, { verb: "drag", point: { x: 1, y: 1 } }]) {
+    const r = await s.run(s.cu, "desktop_act", { window: w, ...bad });
+    assert.equal(r.isError, true, JSON.stringify(bad));
+  }
+  assert.equal(s.seen.act.length, calls.length, "a bad call never reaches the node");
+  s.done();
+});
+
+test("cu7: the act answer says its verdict; capture_after adds the picture; a stale picture answers screenshot_required", async () => {
+  const s = cuTools((req) =>
+    req.captureAfter
+      ? { ok: true, verdict: "delivered", route: "window_message", via: "WM_LBUTTONDOWN/UP", picture: { jpeg: FAKE_JPEG, w: 1280, h: 720 } }
+      : req.verb === "key"
+        ? { ok: false, code: "sensitive_batched", message: "\"the key ctrl+s\" needs the owner's yes every time", verdict: "stopped" }
+        : { ok: false, code: "screenshot_required", message: "the window changed since your last picture; take desktop_snapshot again", verdict: "screenshot_required" },
+  );
+  const w = { process: "mspaint" };
+  const stale = await s.run(s.cu, "desktop_act", { window: w, verb: "click", point: { x: 1, y: 1 } });
+  assert.equal(stale.isError, true);
+  assert.match(text(stale), /^verdict: screenshot_required/);
+  assert.match(text(stale), /desktop_snapshot/);
+  assert.equal((stale.details.data as { verdict?: string }).verdict, "screenshot_required");
+  const pic = await s.run(s.cu, "desktop_act", { window: w, verb: "click", point: { x: 1, y: 1 }, capture_after: true });
+  assert.ok(!pic.isError, text(pic));
+  assert.equal(pic.content.filter((c) => c.type === "image").length, 1, "the picture after the act");
+  const plain = await s.run(s.cu, "desktop_act", { window: w, verb: "click", point: { x: 1, y: 1 } });
+  assert.equal(plain.content.some((c) => c.type === "image"), false, "a picture only on request");
+  const b = await s.run(s.cu, "desktop_act", { window: w, verb: "key", key: "ctrl+s", batched: true });
+  assert.equal(s.seen.act.at(-1)!.batched, true, "batched is forwarded unchanged");
+  assert.match(text(b), /^verdict: stopped/);
+  s.done();
 });

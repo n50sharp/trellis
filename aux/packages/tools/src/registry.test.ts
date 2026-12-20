@@ -294,3 +294,57 @@ test("cu4: pictures over the width or byte cap, or not JPEG/PNG, are not shown",
   assert.deepEqual(res.content[1], { type: "image", data: ok.toString("base64"), mimeType: "image/jpeg" }, "the media type comes from the bytes");
   assert.equal(res.details.picture?.width, 1280);
 });
+
+// v1.4.0 cu7 step 5: a tool may carry a `computerUse` variant (same name); a turn whose model is flagged computer_use
+// (ctx.computerUse) gets that variant's description, schema, validator and run; every other turn gets today's tool.
+function cuSpec(): ToolSpec {
+  return spec({
+    name: "dual",
+    description: "Plain tool.",
+    schema: obj({ v: str() }),
+    async run(a: any) {
+      return `plain ${a.v}`;
+    },
+    computerUse: spec({
+      name: "dual",
+      description: "Computer use tool.",
+      schema: obj({ v: str(), x: opt(int()) }),
+      async run(a: any) {
+        return `cu ${a.v} ${a.x ?? "-"}`;
+      },
+    }),
+  });
+}
+
+test("cu7: a computer_use turn gets the variant's description, schema, validator and run", async () => {
+  const r = new Registry().register(cuSpec());
+  const [t] = await r.toAgentTools(makeCtx("/tmp", { computerUse: true }));
+  assert.equal(t!.description, "Computer use tool.");
+  assert.ok("x" in ((t!.parameters as any).properties ?? {}), "the variant's schema");
+  assert.equal(text(await t!.execute("c1", { v: "a", x: 3 })), "cu a 3", "the variant's validator accepts x and its run answers");
+  assert.equal(text(await r.runTool("dual", { v: "b", x: 4 }, makeCtx("/tmp", { computerUse: true }))), "cu b 4");
+});
+
+test("cu7: a model without the flag sees exactly today's tool (schema, validator, run)", async () => {
+  const r = new Registry().register(cuSpec());
+  const ctx = makeCtx("/tmp");
+  const [t] = await r.toAgentTools(ctx);
+  assert.equal(t!.description, "Plain tool.");
+  assert.deepEqual(t!.parameters, obj({ v: str() }));
+  assert.equal(text(await t!.execute("c1", { v: "a" })), "plain a");
+  const bad = await r.runTool("dual", { v: "a", x: 3 }, makeCtx("/tmp", { computerUse: false }));
+  assert.equal(bad.isError, true, "the plain validator refuses the variant-only field");
+  assert.match(text(bad), /E_BAD_REQUEST/);
+});
+
+test("cu7: the variant follows the turn's model: a getter read at each schema read and call", async () => {
+  const r = new Registry().register(cuSpec());
+  let cu = false;
+  const ctx = { ...makeCtx("/tmp"), get computerUse() { return cu; } };
+  const [t] = await r.toAgentTools(ctx);
+  assert.equal(t!.description, "Plain tool.");
+  cu = true;
+  assert.equal(t!.description, "Computer use tool.", "the model switched to a computer_use model mid-session");
+  assert.ok("x" in ((t!.parameters as any).properties ?? {}));
+  assert.equal(text(await t!.execute("c2", { v: "z", x: 1 })), "cu z 1");
+});

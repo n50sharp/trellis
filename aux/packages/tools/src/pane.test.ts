@@ -544,3 +544,33 @@ test("pane_act tool text tells the model to press Enter and then click the list 
     s.done();
   }
 });
+
+test("cu7: paneTools' desktop tools carry the computer_use variant (picture + pointer verbs) and the registered ones stay today's", async () => {
+  const f = fakeHost();
+  const seen: unknown[] = [];
+  const desktop = {
+    async snapshot(w: unknown, o: unknown) {
+      seen.push([w, o]);
+      return { text: "[e1] Edit", nodes: 1, truncated: false, picture: { jpeg: "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", w: 640, h: 480 }, rects: { e1: { x: 1, y: 2, w: 3, h: 4 } } };
+    },
+    async act() {
+      return { ok: true as const };
+    },
+  };
+  const specs = paneTools(() => ({ ...f.host, desktop }));
+  const act = specs.find((t) => t.name === "desktop_act")! as { schema: { properties: Record<string, { enum?: string[] }> }; computerUse?: { schema: { properties: Record<string, { enum?: string[] }> } } };
+  assert.deepEqual(act.schema.properties.verb!.enum, ["invoke", "select", "toggle", "expand", "collapse", "focus", "setvalue"], "today's verbs for every other model");
+  assert.ok(act.computerUse, "the computer_use variant rides on the spec");
+  for (const v of ["click", "double_click", "right_click", "type", "key", "scroll", "drag"]) assert.ok(act.computerUse!.schema.properties.verb!.enum!.includes(v), v);
+  for (const p of ["point", "to", "text", "key", "dy", "dx", "route", "capture_after", "batched"]) assert.ok(p in act.computerUse!.schema.properties, p);
+  assert.deepEqual(act.computerUse!.schema.properties.route!.enum, ["background", "foreground"]);
+  const snapCu = (specs.find((t) => t.name === "desktop_snapshot") as { computerUse?: Parameters<Registry["register"]>[0] }).computerUse!;
+  const reg = new Registry().register(snapCu);
+  const ws = tempDir();
+  const ctx = makeCtx(ws);
+  const r = await reg.runTool("desktop_snapshot", { window: { cls: "Notepad" } }, { ...ctx, toolCallId: "tc-cu1" });
+  assert.equal(r.content.filter((c) => c.type === "image").length, 1);
+  assert.match(text(r), /e1 1,2 3x4/);
+  assert.deepEqual(seen, [[{ cls: "Notepad" }, { agentId: ctx.agentId, picture: true }]]);
+  rmrf(ws);
+});

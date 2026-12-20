@@ -36,6 +36,17 @@ const CATALOG: CatalogModel[] = [
     // that last gate is models.toml + toPiModel (cu5/cu16), not this card
     capabilities: ["tools", "image"],
   },
+  // cu7 step 5: a model flagged computer_use (models.toml, cu5)
+  {
+    id: "claude-cu",
+    provider: "anthropic",
+    api: "anthropic-messages",
+    egress_profile: "anthropic",
+    context_window: 200_000,
+    max_output: 4096,
+    cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+    capabilities: ["tools", "image", "computer_use"],
+  },
 ];
 
 /** A PNG header (signature + IHDR) of the given size; `fill` makes each picture's bytes different. */
@@ -64,14 +75,14 @@ const snapTool: ToolSpec = {
   },
 };
 
-async function harness(t: TestContext) {
+async function harness(t: TestContext, model = "claude-test") {
   const workspace = mkdtempSync(join(tmpdir(), "trellis-cu4-ws-"));
   const home = mkdtempSync(join(tmpdir(), "trellis-cu4-home-"));
   const fake = await startFakeCoreAndUpstream();
   const profile: AgentProfile = {
     persona: "You are a helpful test agent.",
     role: "worker",
-    model: "claude-test",
+    model,
     toolsets: ["files"],
     caps: { turns: 50, tool_calls: 50, input_tokens: 100_000_000, wall_s: 300 },
     learning: { review: false, curator: false },
@@ -83,6 +94,7 @@ async function harness(t: TestContext) {
   const hello = await bus.request<{ profile: AgentProfile; catalog: CatalogModel[] }>("bus.hello", { agent: "test-agent", launch_id: "launch-1", version: "0.0.0" });
   const runtime = new AgentRuntime({ agentId: "test-agent", workspace, home, stateDir: home, coreEndpoint: fake.coreEndpoint, core, bus, profile: hello.profile, catalog: hello.catalog });
   runtime.registry.register(snapTool);
+  runtime.registry.register(dualTool);
   t.after(async () => {
     await runtime.close();
     bus.close();
@@ -144,4 +156,60 @@ test("cu4: a tool's picture reaches the next model request; only the newest per 
   const text = (results[0]!.payload as { content: Array<{ type: string; text?: string }> }).content;
   assert.ok(text.every((b) => b.type === "text"));
   assert.match(text.map((b) => b.text).join("\n"), new RegExp(`picture of Notepad at 10:40:00, sha256 ${sha(SHOTS[0]!)}, bytes not kept`));
+});
+
+/** cu7 step 5: a tool with a computer_use variant (same name, wider schema, its own run), like desktop_act. */
+const dualTool: ToolSpec = {
+  name: "dual_act",
+  description: "Plain act.",
+  schema: obj({ v: str() }),
+  toolset: "files",
+  available: () => true,
+  timeoutMs: 5_000,
+  maxResultBytes: 4_000,
+  parallelSafe: false,
+  async run(a: { v: string }) {
+    return `plain ${a.v}`;
+  },
+  computerUse: {
+    name: "dual_act",
+    description: "Computer use act.",
+    schema: obj({ v: str(), point: opt(str()) }),
+    toolset: "files",
+    available: () => true,
+    timeoutMs: 5_000,
+    maxResultBytes: 4_000,
+    parallelSafe: false,
+    async run(a: { v: string; point?: string }) {
+      return `cu ${a.v} at ${a.point ?? "-"}`;
+    },
+  },
+};
+
+type WireTool = { name: string; description?: string; input_schema?: { properties?: Record<string, unknown> } };
+const wireTool = (req: RecordedUpstreamRequest): WireTool | undefined =>
+  ((req.parsedBody as { tools?: WireTool[] }).tools ?? []).find((w) => w.name === "dual_act");
+
+test("cu7: a turn on a computer_use model sends the variant's schema and runs the variant", TIMEOUT, async (t) => {
+  const h = await harness(t, "claude-cu");
+  h.fake.enqueueStep({ type: "anthropic_tool_calls", calls: [{ id: "tc-1", name: "dual_act", input: { v: "a", point: "10,20" } }] });
+  h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Done"] });
+  assert.equal((await h.run("t1", "click it")).stop_reason, "end");
+  const w = wireTool(h.fake.upstreamRequests[0]!);
+  assert.equal(w?.description, "Computer use act.");
+  assert.ok(w?.input_schema?.properties && "point" in w.input_schema.properties, "the variant's schema reaches the model");
+  const res = h.fake.ledgerEvents.find((e) => e.kind === "tool_result");
+  assert.match(JSON.stringify(res?.payload), /cu a at 10,20/, "the variant's validator and run answered");
+});
+
+test("cu7: a turn on a model without the flag sends today's schema and runs today's tool", TIMEOUT, async (t) => {
+  const h = await harness(t, "claude-test");
+  h.fake.enqueueStep({ type: "anthropic_tool_calls", calls: [{ id: "tc-1", name: "dual_act", input: { v: "a" } }] });
+  h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Done"] });
+  assert.equal((await h.run("t1", "do it")).stop_reason, "end");
+  const w = wireTool(h.fake.upstreamRequests[0]!);
+  assert.equal(w?.description, "Plain act.");
+  assert.ok(!(w?.input_schema?.properties && "point" in w.input_schema.properties), "no variant field for a plain model");
+  const res = h.fake.ledgerEvents.find((e) => e.kind === "tool_result");
+  assert.match(JSON.stringify(res?.payload), /plain a/);
 });

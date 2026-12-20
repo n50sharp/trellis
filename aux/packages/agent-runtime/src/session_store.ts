@@ -34,7 +34,7 @@ import { trimPageHistory } from "./page_history.ts";
 import { injectSteers } from "./steer.ts";
 import { afterTool, beforeTool, finishCheck, stopTurn, type TurnStop } from "./turn_stop.ts";
 import { buildProvenance, FLEET_TRIGGER, fenceToolContent, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
-import { resolveCatalogModel, toPiModel, type CatalogModel, type TurnUsageSummary } from "./types.ts";
+import { resolveCatalogModel, supportsComputerUse, toPiModel, type CatalogModel, type TurnUsageSummary } from "./types.ts";
 import { addTurnUsage, computeCallUsage } from "./usage.ts";
 
 /**
@@ -262,6 +262,13 @@ async function createSession(rt: AgentRuntime, sessionId: string, mission?: Miss
     get mission() {
       return toolCtxState.mission;
     },
+    // v1.4.0 cu7 step 5: the running turn's model is flagged computer_use (models.toml, cu5); read at each schema read and
+    // each tool call, so desktop_snapshot / desktop_act offer and run their computer_use variant (tools registry.ts variantFor)
+    // only on such a turn. Outside a turn: false (today's tools).
+    get computerUse() {
+      const m = (entry as SessionEntry | undefined)?.activeTurn?.effectiveModel;
+      return m ? supportsComputerUse(m) : false;
+    },
     pageViews: toolCtxState.pageViews,
     workspace: rt.workspace,
     home: rt.home,
@@ -296,11 +303,16 @@ async function createSession(rt: AgentRuntime, sessionId: string, mission?: Miss
   };
 
   // T078 / R87: every tool result passes the denial breaker and the no-image-model count (entry is assigned below, before any tool runs).
-  const tools: AgentTool[] = (await rt.registry.toAgentTools(toolCtx, toolsets)).map((t) => ({
-    ...t,
-    execute: async (...a: Parameters<typeof t.execute>) => afterTool(entry.activeTurn, t.name, await t.execute(...a), (n) => entry.toolCtxState.onGuardNotice?.(n)),
-  }));
-  const toolDeclarations = tools.map(toToolDeclaration);
+  // cu7: copied with their property descriptors, never spread: a tool with a computer_use variant reads its description and
+  // schema through getters (registry.ts toAgentTools), so they follow the turn's model.
+  const tools: AgentTool[] = (await rt.registry.toAgentTools(toolCtx, toolsets)).map((t) =>
+    Object.defineProperty(Object.defineProperties({}, Object.getOwnPropertyDescriptors(t)), "execute", {
+      value: async (...a: Parameters<typeof t.execute>) => afterTool(entry.activeTurn, t.name, await t.execute(...a), (n) => entry.toolCtxState.onGuardNotice?.(n)),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    }) as AgentTool,
+  );
 
   const agent = new Agent({
     initialState: {
@@ -337,7 +349,10 @@ async function createSession(rt: AgentRuntime, sessionId: string, mission?: Miss
     agent,
     ctxState: rebuilt.ctxState,
     viewSeq: rebuilt.maxSeq,
-    toolDeclarations,
+    // cu7: read when used (a computer_use turn declares the variant schemas), not frozen at session start
+    get toolDeclarations() {
+      return tools.map(toToolDeclaration);
+    },
     lastKnownSkillIndex: skillIdx,
     lastTurnId: rebuilt.lastTurnId,
     sessionModelOverride: rebuilt.sessionModelOverride,

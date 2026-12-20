@@ -7,7 +7,7 @@
 // mission's session. The node tells one agent's sessions apart only here, where each call carries its session id.
 // The Overlord chat's helper in a mission's chat acts only on that mission's machine (onMissionMachine below).
 
-import { appLearnTools, isWaitCall, paneTools, ToolError, type DesktopActVerbArg, type DesktopLocatorArg, type DesktopToolHost, type DesktopWindowArg, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolContext, type ToolSpec } from "@trellis/tools";
+import { appLearnTools, isWaitCall, paneTools, ToolError, type DesktopToolHost, type DesktopWindowArg, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView, type PaneActView, type PaneLeaseView, type PaneToolHost, type PaneView, type ToolContext, type ToolSpec } from "@trellis/tools";
 
 import type { ChatMachine } from "../../mission/src/assist/assist.ts";
 
@@ -208,7 +208,8 @@ export class CoreAppOpHost implements AppOpHost {
 
   async call(req: Parameters<AppOpHost["call"]>[0]): Promise<AppOpCallView> {
     if (this.guard) await this.guard(req.agentId, req.paneId, req.sessionId);
-    return this.ask<AppOpCallView>(req.agentId, req.paneId, { action: "call", app: req.app, op: req.op, args: req.args, ...(req.sessionId ? { session_id: req.sessionId } : {}) }, req.signal);
+    // batched (cu3; code mode, cu14b) rides along unchanged: the node's desktop op runner stops a sensitive op inside a batch
+    return this.ask<AppOpCallView>(req.agentId, req.paneId, { action: "call", app: req.app, op: req.op, args: req.args, ...(req.sessionId ? { session_id: req.sessionId } : {}), ...(req.batched ? { batched: true } : {}) }, req.signal);
   }
 }
 
@@ -216,6 +217,8 @@ export class CoreAppOpHost implements AppOpHost {
  * The desktop tools over the core: pane.act with {kind:"desktop", action}, answered by aux-node's desktop (panes.ts
  * desktopRpc). `status` says whether this node has a Windows desktop; snapshot and act carry the window to look at and the control to
  * act on. The owner's trust mode and approval card run on the node, so an act can wait for the owner (the pane.act timeout).
+ * v1.4.0 cu7: a computer_use model's snapshot asks for the picture (`picture: true`) and gets it back with the boxes; its act carries
+ * the pointer/key fields (point, to, text, key, dy, dx), route, capture_after and batched, each only when given.
  */
 export class CoreDesktopHost implements DesktopToolHost {
   private readonly core: PaneCore;
@@ -224,9 +227,9 @@ export class CoreDesktopHost implements DesktopToolHost {
     this.core = core;
   }
 
-  private ask<R>(agentId: string, request: Record<string, unknown>, timeoutMs: number): Promise<R> {
+  private ask<R>(agentId: string, request: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<R> {
     // pane_id "*": a desktop call names no pane
-    return this.core.call<R>("pane.act", { agent_id: agentId, pane_id: "*", request: { kind: "desktop", ...request } }, { timeoutMs });
+    return this.core.call<R>("pane.act", { agent_id: agentId, pane_id: "*", request: { kind: "desktop", ...request } }, { timeoutMs, ...(signal ? { signal } : {}) });
   }
 
   async available(agentId: string): Promise<boolean> {
@@ -234,15 +237,36 @@ export class CoreDesktopHost implements DesktopToolHost {
     return r?.available === true;
   }
 
-  async snapshot(window: DesktopWindowArg, o: { redact?: boolean; agentId?: string } = {}): Promise<{ text: string; nodes: number; truncated: boolean }> {
+  async snapshot(window: DesktopWindowArg, o: { redact?: boolean; agentId?: string; picture?: boolean } = {}): ReturnType<DesktopToolHost["snapshot"]> {
     // redact is never sent: the node always hides the owner's titles and tabs from an agent
-    const r = await this.ask<{ ok: boolean; text?: string; nodes?: number; truncated?: boolean; code?: string; message?: string }>(o.agentId ?? "agent", { action: "snapshot", window }, TIMEOUT_MS.snapshot);
+    const r = await this.ask<{ ok: boolean; text?: string; nodes?: number; truncated?: boolean; code?: string; message?: string; picture?: { jpeg?: unknown; w?: unknown; h?: unknown }; rects?: unknown }>(o.agentId ?? "agent", { action: "snapshot", window, ...(o.picture ? { picture: true } : {}) }, TIMEOUT_MS.snapshot);
     if (!r?.ok) throw Object.assign(new Error(r?.message ?? "desktop snapshot failed"), { code: r?.code ?? "uia_failed" });
-    return { text: r.text ?? "", nodes: r.nodes ?? 0, truncated: r.truncated === true };
+    const out = { text: r.text ?? "", nodes: r.nodes ?? 0, truncated: r.truncated === true };
+    const p = r.picture;
+    if (!o.picture || !p || typeof p.jpeg !== "string" || typeof p.w !== "number" || typeof p.h !== "number") return out;
+    const rects = r.rects && typeof r.rects === "object" && !Array.isArray(r.rects) ? (r.rects as Record<string, { x: number; y: number; w: number; h: number }>) : {};
+    return { ...out, picture: { jpeg: p.jpeg, w: p.w, h: p.h }, rects };
   }
 
-  act(req: { agentId: string; window: DesktopWindowArg; verb: DesktopActVerbArg; ref?: string; locator?: DesktopLocatorArg; value?: string }): ReturnType<DesktopToolHost["act"]> {
-    return this.ask(req.agentId, { action: "act", window: req.window, verb: req.verb, ...(req.ref ? { ref: req.ref } : {}), ...(req.locator ? { locator: req.locator } : {}), ...(req.value !== undefined ? { value: req.value } : {}) }, TIMEOUT_MS.act);
+  act(req: Parameters<DesktopToolHost["act"]>[0]): ReturnType<DesktopToolHost["act"]> {
+    const request = {
+      action: "act",
+      window: req.window,
+      verb: req.verb,
+      ...(req.ref ? { ref: req.ref } : {}),
+      ...(req.locator ? { locator: req.locator } : {}),
+      ...(req.value !== undefined ? { value: req.value } : {}),
+      ...(req.point ? { point: req.point } : {}),
+      ...(req.to ? { to: req.to } : {}),
+      ...(req.text !== undefined ? { text: req.text } : {}),
+      ...(req.key ? { key: req.key } : {}),
+      ...(req.dy ? { dy: req.dy } : {}),
+      ...(req.dx ? { dx: req.dx } : {}),
+      ...(req.route ? { route: req.route } : {}),
+      ...(req.batched ? { batched: true } : {}),
+      ...(req.captureAfter ? { capture_after: true } : {}),
+    };
+    return this.ask(req.agentId, request, TIMEOUT_MS.act, req.signal);
   }
 }
 
@@ -284,17 +308,22 @@ async function machineRefusal(ctx: ToolContext, doing: "act" | "open"): Promise<
   return m.cannot_see ? `refused: ${m.cannot_see}` : `refused: that pane is on ${m.node}, not on ${m.name}, the machine of this mission.`;
 }
 
-/** `spec`, refused before it runs when it would act on another machine than the chat's mission works on. */
+/**
+ * `spec`, refused before it runs when it would act on another machine than the chat's mission works on. A desktop tool's
+ * computer_use variant (cu7, the same tool for a computer_use model) gets the same guard.
+ */
 function onMissionMachine(spec: ToolSpec): ToolSpec {
-  return {
-    ...spec,
+  const guarded = (s: ToolSpec): ToolSpec => ({
+    ...s,
     async run(args, ctx, signal) {
-      const doing = paneDoing(spec.name, args as Record<string, unknown>);
+      const doing = paneDoing(s.name, args as Record<string, unknown>);
       const line = doing ? await machineRefusal(ctx, doing) : undefined;
       if (line) throw new ToolError("E_FORBIDDEN", line);
-      return spec.run(args, ctx, signal);
+      return s.run(args, ctx, signal);
     },
-  };
+  });
+  const { computerUse, ...plain } = spec;
+  return computerUse ? Object.assign(guarded(plain), { computerUse: guarded(computerUse) }) : guarded(plain);
 }
 
 /** The app_learn tool when the node's pane host can learn an app's API (the core-backed host); none otherwise. */

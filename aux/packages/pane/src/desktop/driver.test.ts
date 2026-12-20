@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { FakeUia, FakeWindowState, fakeCalculator, fakeNotepad } from "./fake.ts";
+import type { UiaRect, UiaSnapshot, UiaWindow } from "./types.ts";
 import { DesktopDriver, DesktopOpRunner, isDesktopApp, type DesktopStep } from "./driver.ts";
 import type { UiaOpLike } from "./replay.ts";
 
@@ -339,4 +340,211 @@ test("an AutomationId in camel case (DeleteButton) is read as words", async () =
   const r = await new DesktopDriver(t.deps).act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "DeleteButton" } });
   assert.equal(r.ok, true, r.ok ? "" : r.message);
   assert.equal(t.asked.length, 1);
+});
+
+// --- cu7: the picture with element boxes, pointer and key verbs, route, stale picture, last act (design 4, 5, 6.1; 13 cu7) --------
+// A window 2560 px wide: the helper's picture is 1280 wide, so a picture point is doubled into window pixels. The window's
+// frame starts at screen 100,50 (UIA boxes are screen pixels).
+
+class RectUia extends FakeUia {
+  /** runtimeId -> screen box; "42.0" is the window itself. */
+  readonly boxes = new Map<string, UiaRect>();
+  override async snapshot(win: UiaWindow, opts: { maxNodes?: number } = {}): Promise<UiaSnapshot> {
+    const s = await super.snapshot(win, opts);
+    for (const n of s.nodes) {
+      const b = this.boxes.get(n.runtimeId);
+      if (b) n.rect = { ...b };
+    }
+    return s;
+  }
+}
+
+function paintRig(mode: "allow" | "confirm" = "allow", approved = true) {
+  const uia = new RectUia();
+  const w = new FakeWindowState({ handle: "0x77", title: "Paint - owner-holiday.png", className: "MSPaintApp", pid: 77, process: "mspaint" });
+  w.rect = { w: 2560, h: 1440 };
+  uia.shotSize = { w: 2560, h: 1440 };
+  const save = w.add({ controlType: "Button", name: "Save", automationId: "SaveButton", patterns: ["Invoke"] });
+  const ok = w.add({ controlType: "Button", name: "OK", automationId: "OkButton", patterns: ["Invoke"] });
+  const search = w.add({ controlType: "Edit", name: "Search", automationId: "SearchBox", patterns: ["Value"] });
+  const pwd = w.add({ controlType: "Edit", name: "Password", automationId: "Pwd", patterns: ["Value"], password: true });
+  const canvas = w.add({ controlType: "Pane", className: "CanvasHost" });
+  uia.addWindow(w);
+  uia.boxes.set("42.0", { x: 100, y: 50, w: 2560, h: 1440 });
+  uia.boxes.set(save.runtimeId, { x: 300, y: 150, w: 160, h: 60 }); // window 200,100 -> picture 100,50 80x30
+  uia.boxes.set(ok.runtimeId, { x: 900, y: 650, w: 200, h: 80 }); // window 800,600 -> picture 400,300 100x40
+  uia.boxes.set(search.runtimeId, { x: 1100, y: 150, w: 400, h: 60 }); // window 1000,100 -> picture 500,50
+  uia.boxes.set(pwd.runtimeId, { x: 1100, y: 250, w: 400, h: 60 }); // window 1000,200 -> picture 500,100
+  uia.boxes.set(canvas.runtimeId, { x: 100, y: 850, w: 2560, h: 640 }); // window 0,800 -> picture 0,400
+  const asked: string[] = [];
+  const steps: DesktopStep[] = [];
+  const deps = {
+    layer: () => uia,
+    gate: () => ({ decision: mode, rule: `mode-${mode}`, mode: "operator" }),
+    approve: async (q: { summary: string }) => (asked.push(q.summary), { approved }),
+    record: (s: DesktopStep) => void steps.push(s),
+    sleep,
+  };
+  const d = new DesktopDriver(deps);
+  const q = { process: "mspaint" };
+  const inputs = () => uia.calls.filter((c) => c.startsWith("input") || c.startsWith("act "));
+  return { uia, w, d, q, asked, steps, inputs, save, ok, search, pwd, canvas };
+}
+
+test("cu7: snapshot with picture gives the text, one picture and every box in picture pixels; without it, today's answer", async () => {
+  const t = paintRig();
+  const plain = await t.d.snapshot(t.q);
+  assert.equal("picture" in plain, false, "no picture unless asked");
+  assert.equal("rects" in plain, false);
+  assert.equal(t.uia.calls.some((c) => c.startsWith("capture")), false, "no picture taken for a plain snapshot");
+  const s = await t.d.snapshot(t.q, { picture: true });
+  assert.ok(s.picture, "one picture");
+  assert.equal(s.picture!.w, 1280);
+  assert.equal(s.picture!.h, 720);
+  assert.equal(typeof s.picture!.jpeg, "string");
+  assert.equal(t.uia.calls.filter((c) => c.startsWith("capture")).length, 1);
+  const lineRef = (id: string) => new RegExp(`(e\\d+)[^\\n]*id=${id}\\b`).exec(s.text)?.[1];
+  assert.deepEqual(s.rects![lineRef("SaveButton")!], { x: 100, y: 50, w: 80, h: 30 });
+  assert.deepEqual(s.rects![lineRef("OkButton")!], { x: 400, y: 300, w: 100, h: 40 });
+  assert.equal(s.rects!["e1"], undefined, "the window itself has no box in the list");
+});
+
+test("cu7: a click at a picture point lands at window pixels (x2), goes through the gate, and is the window's last act", async () => {
+  const t = paintRig();
+  await t.d.snapshot(t.q, { picture: true });
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 } });
+  assert.equal(r.ok, true, r.ok ? "" : `${r.code} ${r.message}`);
+  assert.equal(r.verdict, "delivered");
+  assert.deepEqual(t.inputs(), ["input click 820,620 left x1"]);
+  assert.equal(t.asked.length, 0, "OK is not sensitive; Operator allows");
+  const last = t.d.lastAct("0x77");
+  assert.ok(last);
+  assert.equal(last!.verb, "click");
+  assert.deepEqual(last!.point, { x: 820, y: 620 });
+  assert.deepEqual(last!.rect, { x: 800, y: 600, w: 200, h: 80 }, "the box of the control under the point, window pixels");
+  assert.match(last!.label, /click/);
+  assert.match(last!.label, /OK/);
+  assert.ok(!Number.isNaN(Date.parse(last!.at)));
+  assert.equal(t.steps.at(-1)!.result, "ok");
+});
+
+test("cu7: a click on Save under the point asks the owner in every mode; a no sends nothing", async () => {
+  const t = paintRig("allow", false);
+  await t.d.snapshot(t.q, { picture: true });
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 110, y: 60 } });
+  assert.equal(r.ok, false);
+  assert.equal(r.ok ? "" : r.code, "approval_denied");
+  assert.equal(r.verdict, "denied");
+  assert.equal(t.asked.length, 1);
+  assert.match(t.asked[0]!, /Save/);
+  assert.deepEqual(t.inputs(), [], "nothing was sent");
+});
+
+test("cu7: a pointer act with no named control under the point asks (fail closed): an unnamed pane, or only the window", async () => {
+  const t = paintRig("allow", true);
+  await t.d.snapshot(t.q, { picture: true });
+  const onCanvas = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 640, y: 500 } });
+  assert.equal(onCanvas.ok, true);
+  assert.equal(t.asked.length, 1, "the unnamed canvas pane asks");
+  assert.match(t.asked[0]!, /unnamed/);
+  await t.d.snapshot(t.q, { picture: true });
+  const nowhere = await t.d.act({ agentId: "a1", window: t.q, verb: "scroll", point: { x: 1000, y: 200 }, dy: 3 });
+  assert.equal(nowhere.ok, true);
+  assert.equal(t.asked.length, 2, "a point with only the window under it asks too");
+  assert.deepEqual(t.inputs(), ["input click 1280,1000 left x1", "input scroll 2000,400 dy=3"]);
+});
+
+test("cu7: a point act with no picture, after another act, or after the window was resized answers screenshot_required", async () => {
+  const t = paintRig();
+  const none = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 } });
+  assert.equal(none.ok ? "" : none.code, "screenshot_required");
+  assert.equal(none.verdict, "screenshot_required");
+  await t.d.snapshot(t.q, { picture: true });
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 } })).ok, true);
+  const again = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 } });
+  assert.equal(again.ok ? "" : again.code, "screenshot_required", "the last act may have changed the window");
+  // capture_after brings a fresh picture with the answer: the next point act may use it
+  await t.d.snapshot(t.q, { picture: true });
+  const withPic = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, captureAfter: true });
+  assert.equal(withPic.ok, true);
+  assert.ok(withPic.ok && withPic.picture, "capture_after returns the picture");
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "double_click", point: { x: 410, y: 310 } })).ok, true);
+  // the owner resized the window: the old picture no longer maps onto it
+  await t.d.snapshot(t.q, { picture: true });
+  t.uia.boxes.set("42.0", { x: 100, y: 50, w: 2000, h: 1440 });
+  const resized = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 } });
+  assert.equal(resized.ok ? "" : resized.code, "screenshot_required");
+  assert.deepEqual(t.inputs(), ["input click 820,620 left x1", "input click 820,620 left x1", "input click 820,620 left x2"]);
+});
+
+test("cu7: keys ctrl+s, alt+s, ctrl+enter and Enter count as Save/Send and ask; Enter in a search box and Tab do not", async () => {
+  const t = paintRig("allow", true);
+  for (const key of ["ctrl+s", "alt+s", "ctrl+Enter", "Enter"]) {
+    const before = t.asked.length;
+    const r = await t.d.act({ agentId: "a1", window: t.q, verb: "key", key });
+    assert.equal(r.ok, true, `${key}: ${r.ok ? "" : r.message}`);
+    assert.equal(t.asked.length, before + 1, `${key} asks`);
+  }
+  const searchRef = /(e\d+)[^\n]*id=SearchBox/.exec((await t.d.snapshot(t.q)).text)![1]!;
+  const n = t.asked.length;
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Enter", ref: searchRef })).ok, true);
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" })).ok, true);
+  assert.equal(t.asked.length, n, "Enter in a search box and Tab do not ask");
+  const batched = await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "ctrl+s", batched: true });
+  assert.equal(batched.ok ? "" : batched.code, "sensitive_batched");
+  assert.equal(batched.verdict, "stopped");
+  assert.equal(t.asked.length, n, "a batched Save asks nothing");
+});
+
+test("cu7: type with a new line counts as Enter; a password field is never typed into; plain text goes through", async () => {
+  const t = paintRig("allow", true);
+  const snap = await t.d.snapshot(t.q);
+  const ref = (id: string) => new RegExp(`(e\\d+)[^\\n]*id=${id}\\b`).exec(snap.text)![1]!;
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hello" })).ok, true);
+  assert.equal(t.asked.length, 0);
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hello\n" })).ok, true);
+  assert.equal(t.asked.length, 1, "a typed new line submits like Enter");
+  await t.d.snapshot(t.q);
+  const pw = await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hunter2", ref: ref("Pwd") });
+  assert.equal(pw.ok ? "" : pw.code, "uia_not_supported");
+  assert.equal(t.inputs().length, 2, "nothing typed into the password field");
+});
+
+test("cu7: route foreground is not offered without the owner's yes; a window that refuses background input says route_refused", async () => {
+  const t = paintRig();
+  await t.d.snapshot(t.q, { picture: true });
+  const fg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" });
+  assert.equal(fg.ok ? "" : fg.code, "foreground_needs_consent");
+  assert.equal(fg.verdict, "needs_consent");
+  assert.deepEqual(t.inputs(), []);
+  t.w.backgroundRefused = "this app ignores background clicks";
+  const bg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 } });
+  assert.equal(bg.ok ? "" : bg.code, "background_unavailable");
+  assert.equal(bg.verdict, "route_refused");
+});
+
+test("cu7: a ref target is sent as the element; drag goes from a point to a point; scroll and right click reach the layer", async () => {
+  const t = paintRig("allow", true);
+  const snap = await t.d.snapshot(t.q, { picture: true });
+  const okRef = /(e\d+)[^\n]*id=OkButton/.exec(snap.text)![1]!;
+  const byRef = await t.d.act({ agentId: "a1", window: t.q, verb: "click", ref: okRef });
+  assert.equal(byRef.ok, true);
+  assert.equal(byRef.ok && byRef.route, "uia_pattern", "an element with Invoke is clicked through its pattern");
+  assert.deepEqual(t.d.lastAct("0x77")!.rect, { x: 800, y: 600, w: 200, h: 80 });
+  await t.d.snapshot(t.q, { picture: true });
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "drag", point: { x: 400, y: 300 }, to: { x: 450, y: 320 } })).ok, true);
+  await t.d.snapshot(t.q, { picture: true });
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "right_click", point: { x: 410, y: 310 } })).ok, true);
+  assert.deepEqual(t.inputs(), [`input click ${t.ok.runtimeId} left x1`, `act invoke ${t.ok.runtimeId}`, "input drag 800,600 -> 900,640", "input click 820,620 right x1"]);
+  assert.equal(t.uia.held.size, 0);
+});
+
+test("cu7: a pattern verb answers verdict delivered and is the last act too", async () => {
+  const t = paintRig();
+  const snap = await t.d.snapshot(t.q);
+  const okRef = /(e\d+)[^\n]*id=OkButton/.exec(snap.text)![1]!;
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "invoke", ref: okRef });
+  assert.equal(r.ok, true);
+  assert.equal(r.verdict, "delivered");
+  assert.equal(t.d.lastAct("0x77")!.verb, "invoke");
 });
