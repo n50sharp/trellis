@@ -189,17 +189,37 @@ const TIME_OF_DAY = /\b\d{1,2}:\d{2}:\d{2}\b|\b\d{1,2}:\d{2}\s*(?:z|utc|gmt|am|p
 const BOX_RE = /^\s*(?:textbox|searchbox|combobox)\b/i;
 const outsideBoxes = (lines: string[]): string[] => lines.filter((l) => !BOX_RE.test(l));
 
+const VALUE_RE = /\(value\s+["“”]([^"“”]*)["“”]\)/i;
+
 /**
- * k62m C: a quoted text box as the agent's own page view writes it ('[e56] textbox "Choose a start" (value "Marina Bay Sands")'). The
- * runner's look names a box by its role and label only (learn/service.ts look writes no value), so the box counts when a fresh read has
- * that box; its value cannot be read there and stands only for a text the page shows nowhere else (the box is the app's only display of it).
+ * k62m C, k62r: a quoted text box as the agent's own page view writes it ('[e56] textbox "Choose a start" (value "Marina Bay Sands")'), or
+ * with the role word and ref left off ('Choose a start (value "Marina Bay Sands")', the 20261220T121428-cards quote). The runner's look
+ * names a box by its role and label only (learn/service.ts look writes no value), so the box counts when a fresh read has a box of that
+ * name; a read line that does carry a value must hold the quoted one (a box holding another value is a proven miss, not a box seen).
+ * With no value on the read, the quoted value cannot be read there and stands only for a text the page shows nowhere else (the box is
+ * the app's only display of it). Case and spacing are loose.
  */
 function quotedBox(quote: string, lines: string[]): { seen: boolean; value?: string } | undefined {
-  const m = /^\s*(?:\[@?e\d+\]\s*)?(textbox|searchbox|combobox)\s+"([^"]*)"(?:.*?\(value\s+"([^"]*)"\))?/i.exec(quote);
+  const m = /^\s*(?:\[@?e\d+\]\s*)?(?:(textbox|searchbox|combobox)\s+)?["“”]?([^"“”]*?)["“”]?(?:\s*\((?!value\b)[^)]*\))*(?:\s*\(value\s+["“”]([^"“”]*)["“”]\))?(?:\s*\([^)]*\))*\s*$/i.exec(quote);
   if (!m) return undefined;
-  const box = plainLine(`${m[1]} "${m[2]}"`);
-  const seen = lines.some((l) => BOX_RE.test(l) && plainLine(l.replace(/\(value\s+"[^"]*"\)/i, "")) === box);
-  return { seen, ...(m[3] ? { value: m[3] } : {}) };
+  const [, role, name, value] = m;
+  // without the role word the value wrapper is what says this quote is a box; a bare name is a line the page must show as written
+  if (!role && value === undefined) return undefined;
+  const label = plainLine(name ?? "");
+  if (!label) return undefined;
+  const held = lines.filter((l) => BOX_RE.test(l) && plainLine(l.replace(VALUE_RE, "").replace(BOX_RE, "")) === label && (!role || plainLine(BOX_RE.exec(l)![0]) === role.toLowerCase()));
+  const seen = held.some((l) => {
+    const on = VALUE_RE.exec(l)?.[1];
+    return on === undefined || value === undefined || flat(on) === flat(value);
+  });
+  return { seen, ...(value ? { value } : {}) };
+}
+
+/** k62r: a bare quoted text that a box on the fresh read holds as its value (the read line carries '(value "...")'), and no line outside the boxes holds. */
+function boxHolding(quote: string, lines: string[]): string | undefined {
+  const q = plainLine(quote);
+  if (!q) return undefined;
+  return lines.some((l) => BOX_RE.test(l) && plainLine(VALUE_RE.exec(l)?.[1] ?? "") === q) ? quote : undefined;
 }
 
 /** A line as its shape: every number masked, so "94,703 ENTITIES" and "94,711 ENTITIES" are the same line that moved. */
@@ -255,8 +275,12 @@ function checkMatch(card: MissionCard, gate: CardGate, report: CardReport | unde
     }
     // a time of day is dropped even when it is still on the page: it is the clock, not the app's answer
     const text = box || TIME_OF_DAY.test(q) ? undefined : confirmedText(q, lines);
+    const held = text || box || TIME_OF_DAY.test(q) ? undefined : boxHolding(q, page.lines);
     if (text) {
       confirmed.push(text);
+      kept.push(q);
+    } else if (held) {
+      boxValues.push(held);
       kept.push(q);
     } else if (!box && changesByItself(q, lines, before)) moving.push(q);
     else not.push(`not on the page as you quoted it: "${clip(q, 80)}"`);

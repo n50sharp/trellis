@@ -479,6 +479,101 @@ test("k62m C: a quoted box the fresh page does not have is still not on the page
   assert.match(r.turns[1]!.text, /route_minutes=18 is not in any line you quoted/);
 });
 
+// ---- k62r (v1.3.7): a text box quoted as the agent's page view writes its label and value, without the role word ----
+// 20261220T121428-cards (Ryzen, v1.3.6): G2 failed with 'not on the page as you quoted it: "Choose a start (value "Marina Bay Sands")"'.
+// The runner's look names a box by role and label only (learn/service.ts look), so a box's value is never on the fresh read.
+const boxCard = (): Record<string, unknown> =>
+  newCard({
+    information: { inputs: { start: "Marina Bay Sands", destination: "Sentosa", app_url: origin }, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+    gates: [
+      { id: "G1", says: "The report gives route_shown, start_place, destination_place, fastest_option", check: "answer", fields: ["route_shown", "start_place", "destination_place", "fastest_option"], required: true },
+      { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["route_shown", "start_place", "destination_place", "fastest_option"], required: true },
+    ],
+    returns: { route_shown: "string", start_place: "string", destination_place: "string", fastest_option: "string" },
+  });
+const BOX_RESULT = { route_shown: "via Keppel Road/吉宝路", start_place: "Marina Bay Sands", destination_place: "Sentosa", fastest_option: "18 min" };
+const boxReport = (evidence: string[], result: Record<string, unknown> = BOX_RESULT) => ({ status: "done", summary: "OSIRIS shows a drive from Marina Bay Sands to Sentosa: 18 min, 8.1 km, via Keppel Road.", result, evidence });
+const STEADY = ["18 min", "8.1 km", "via Keppel Road/吉宝路"];
+
+test("k62r (a): a box quoted as 'Choose a start (value \"Marina Bay Sands\")' with no role word counts as seen when the fresh read has that box", async () => {
+  const r = rig({ agent: async () => said(boxReport(['Choose a start (value "Marina Bay Sands")', 'Choose a destination (value "Sentosa")', ...STEADY])), look: () => OSIRIS_LIVE });
+  await r.run(boxCard());
+  assert.equal(r.turns.length, 1, r.turns.map((t) => t.text.slice(0, 400)).join("\n---\n"));
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
+  const g2 = reportOf(r.result()).gates[1]!.evidence;
+  assert.doesNotMatch(g2, /not on the page as you quoted it/);
+  assert.match(g2, /start_place=Marina Bay Sands in its box/);
+  assert.match(g2, /destination_place=Sentosa/, "Sentosa is also on a page line (Gateway), so it needs no box");
+});
+
+test("k62r (b): the same with the role word and the ref kept, and with loose case and spacing, counts as seen", async () => {
+  const r = rig({ agent: async () => said(boxReport(['[e56] textbox "Choose a start" (value "Marina Bay Sands")', '[e59] textbox "Choose a destination" (value "Sentosa")', ...STEADY])), look: () => OSIRIS_LIVE });
+  await r.run(boxCard());
+  assert.equal(r.turns.length, 1);
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
+  const loose = rig({ agent: async () => said(boxReport(['[e56]  CHOOSE  a start (value "marina bay  sands")', 'choose a destination (value "SENTOSA")', ...STEADY])), look: () => OSIRIS_LIVE });
+  await loose.run(boxCard());
+  assert.equal(loose.turns.length, 1);
+  assert.deepEqual(mets(loose.result()), ["G1:yes", "G2:yes"]);
+});
+
+// a page read whose box lines carry the value (the agent's own view does; the runner's look does not yet)
+const WITH_VALUES = OSIRIS_LIVE.map((l) => (l === 'textbox "Choose a start"' ? 'textbox "Choose a start" (value "Marina Bay Sands")' : l === 'textbox "Choose a destination"' ? 'textbox "Choose a destination" (value "Sentosa")' : l));
+
+test("k62r (c): a bare value counts when a text box on the fresh read holds exactly it and no other line does", async () => {
+  const r = rig({ agent: async () => said(boxReport(["Marina Bay Sands", "Sentosa", ...STEADY])), look: () => WITH_VALUES });
+  await r.run(boxCard());
+  assert.equal(r.turns.length, 1, r.turns.map((t) => t.text.slice(0, 400)).join("\n---\n"));
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
+  // and the full quote of a box that holds that value on the read
+  const both = rig({ agent: async () => said(boxReport(['Choose a start (value "Marina Bay Sands")', 'Choose a destination (value "Sentosa")', ...STEADY])), look: () => WITH_VALUES });
+  await both.run(boxCard());
+  assert.equal(both.turns.length, 1);
+  assert.deepEqual(mets(both.result()), ["G1:yes", "G2:yes"]);
+});
+
+test("k62r (d): a quote naming a box the page lacks, a box holding another value, or a text shown nowhere STILL fails", async () => {
+  const lacks = rig({ agent: async () => said(boxReport(['Choose a start (value "Marina Bay Sands")', 'Pick a date (value "18 Dec")', ...STEADY])), look: () => OSIRIS_LIVE });
+  await lacks.run(boxCard());
+  assert.equal(lacks.result(), undefined);
+  assert.match(lacks.turns[1]!.text, /not on the page as you quoted it: "Pick a date \(value "18 Dec"\)"/);
+  assert.doesNotMatch(lacks.turns[1]!.text, /not on the page as you quoted it: "Choose a start/);
+  // the read has the box with a different value: that is a proven miss
+  const other = rig({ agent: async () => said(boxReport(['Choose a start (value "Raffles Place")', 'Choose a destination (value "Sentosa")', ...STEADY], { ...BOX_RESULT, start_place: "Raffles Place" })), look: () => WITH_VALUES });
+  await other.run(boxCard());
+  assert.equal(other.result(), undefined);
+  assert.match(other.turns[1]!.text, /not on the page as you quoted it: "Choose a start \(value "Raffles Place"\)"/);
+  // a bare text that is on no line and in no box
+  const bare = rig({ agent: async () => said(boxReport(["Raffles Place", ...STEADY])), look: () => WITH_VALUES });
+  await bare.run(boxCard());
+  assert.equal(bare.result(), undefined);
+  assert.match(bare.turns[1]!.text, /not on the page as you quoted it: "Raffles Place"/);
+  // a text-box name alone, with no value, is still no quote of a line the page shows
+  const name = rig({ agent: async () => said(boxReport(["Choose a start", ...STEADY])), look: () => OSIRIS_LIVE });
+  await name.run(boxCard());
+  assert.equal(name.result(), undefined);
+});
+
+test("k62r (e): a claimed typing with no matching OK action in the record still fails, whatever the quotes are", async () => {
+  const prose = 'I typed "Marina Bay Sands" into the start box and picked "Sentosa Island" from the list.';
+  const r = rig({ agent: async () => saidWith(prose, boxReport(['Choose a start (value "Marina Bay Sands")', 'Choose a destination (value "Sentosa")', ...STEADY])), look: () => OSIRIS_LIVE });
+  await r.run(boxCard());
+  assert.equal(r.turns.length, 2);
+  assert.match(r.turns[1]!.text, /You said you typed "Marina Bay Sands", but the record of your actions shows no such action/);
+  assert.equal(r.result(), undefined);
+  assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
+});
+
+test("k62r (f): a box value never proves a number, and a clock quote stays dropped (k62j)", async () => {
+  const r = rig({ agent: async () => said({ ...DONE, result: { route_minutes: 18, distance_km: 8.1 }, evidence: ['Choose a start (value "18")', "8.1 km"] }), look: () => OSIRIS_LIVE });
+  await r.run();
+  assert.equal(r.result(), undefined);
+  assert.match(r.turns[1]!.text, /route_minutes=18 is not in any line you quoted/);
+  const clock = rig({ agent: async () => said({ ...DONE, evidence: ["ZULU 12:53:25Z", '[e56] textbox "Choose a start" (value "Marina Bay Sands")'] }), look: () => OSIRIS_LIVE });
+  await clock.run();
+  assert.equal(clock.result(), undefined, "a box and a clock prove no number");
+});
+
 // B: what the agent says it did is held to the record of its actions (the runner's own action lines), loosely, by the target's words
 const CLAIMS = 'I typed "Sentosa" into the destination box and picked "Sentosa Island" from the list. The route shows 18 min, 8.1 km.';
 const saidWith = (prose: string, report: Record<string, unknown>): MissionTurnOutcome => ({ stop_reason: "end", text: `${prose}\n\`\`\`card-report\n${JSON.stringify(report)}\n\`\`\`` });
