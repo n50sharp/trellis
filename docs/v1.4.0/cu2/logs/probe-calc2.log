@@ -1,0 +1,9 @@
+14:09:14.317 proc ApplicationFrameHost pid=49724 responding=True top-level: 3936588:ApplicationFrameWindow:vis:514x739 | 17697888:IME:hid:0x0
+14:09:14.341 proc CalculatorApp pid=55012 responding=False top-level: 10424780:Windows.UI.Core.CoreWindow:vis:498x730 | 6165316:IME:hid:0x0
+14:09:14.360 frame children: 5836532:ApplicationFrameTitleBarWindow:vis:498x32 | 23398028:ApplicationFrameTitleBarWindow:hid:0x0 | 4526408:ApplicationFrameInputSinkWindow:vis:498x698 fg=Chrome_WidgetWin_1
+14:09:14.502 uia root child CoreWindow: none
+14:09:14.535 CalculatorResults under frame: not found
+14:09:14.665 CalculatorApp threads=52 suspended_threads=52
+14:09:14.701 FromHandle(CoreWindow 10424780): name='' parent=0
+14:09:14.718 CalculatorResults via CoreWindow: not found
+14:09:14.728 num7Button via CoreWindow: not found

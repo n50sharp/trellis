@@ -1,0 +1,12 @@
+14:17:14.215 spike calc routes=L4,L3 top=3936588 cls=ApplicationFrameWindow rect=676,483,1190,1222 idle_ms=232110656 desktop=Default fg=Chrome_WidgetWin_1 cursor=3257,0
+14:17:14.441 calc state: threads=52 suspended=52 responding=False results='CalculatorResults not found' frame children: 5836532:ApplicationFrameTitleBarWindow:vis:498x32 | 23398028:ApplicationFrameTitleBarWindow:hid:0x0 | 4526408:ApplicationFrameInputSinkWindow:vis:498x698
+14:17:14.530 ROW app=calc action=any (while suspended) target=element(num7Button) route=L4 verdict=REFUSED | call: FindFirst AutomationId=num7Button | evidence: element not found; threads=52 suspended=52 responding=False | cursor=3257,0 idle_ms=232111000 fg=Chrome_WidgetWin_1
+14:17:14.619 L3 while suspended: child under point=ApplicationFrameInputSinkWindow; CoreWindow hwnd=10424780 parent=0
+14:17:15.537 ROW app=calc action=type '7' (while suspended) target=CoreWindow route=L3 verdict=NOT-DELIVERED | call: to CoreWindow: post-failed err=183 | evidence: results='CalculatorResults not found' threads=52 suspended=52 responding=False | cursor=3257,0 idle_ms=232112000 fg=Chrome_WidgetWin_1
+14:17:15.545 no-focus wake 1: SetWindowPos(TOP,NOACTIVATE)=True err=183
+14:17:18.607 after wake 1: threads=52 suspended=52 responding=False results='CalculatorResults not found' fg=Chrome_WidgetWin_1
+14:17:19.384 no-focus wake 2: ShowWindow(MINNOACTIVE)=True ShowWindow(SHOWNOACTIVATE)=True
+14:17:22.445 after wake 2: threads=52 suspended=52 responding=False results='CalculatorResults not found' fg=Chrome_WidgetWin_1
+14:17:22.453 frame children now: 5836532:ApplicationFrameTitleBarWindow:vis:498x32 | 23398028:ApplicationFrameTitleBarWindow:hid:0x0 | 4526408:ApplicationFrameInputSinkWindow:vis:498x698
+14:17:22.618 calc still suspended: threads=52 suspended=52 responding=False; the background routes stop here
+14:17:22.628 end calc idle_ms=232119094 cursor=3257,0 desktop=Default

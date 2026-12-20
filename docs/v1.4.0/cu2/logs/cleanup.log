@@ -1,0 +1,22 @@
+14:58:40.937 close notepad: no own window
+14:58:41.102 calc: WindowPattern.Close sent
+14:58:41.444 earth: WindowPattern.Close sent
+14:58:42.591 excel: workbook closed without saving (workbooks before=0)
+14:58:42.614 excel: Quit sent
+14:58:46.751 after close: CalculatorApp processes=0
+14:58:46.782 after close: googleearth processes=1
+14:58:46.818 after close: excel processes=1
+leftover cu2 tasks: 0
+14:59:35.643 pid 14344 (EXCEL): Close sent to XLMAIN
+14:59:44.596 pid 14344: still running after graceful close (windows: ); Stop-Process
+14:59:45.693 pid 14344: alive=False
+14:59:45.905 pid 59172: close failed on Qt5QWindowPopupDropShadowSaveBits: Exception calling "GetCurrentPattern" with "1" argument(s): "Unsupported Pattern."
+14:59:45.918 pid 59172: close failed on SysShadow: Exception calling "GetCurrentPattern" with "1" argument(s): "Unsupported Pattern."
+14:59:45.929 pid 59172 (googleearth): Close sent to Qt5QWindowIcon
+14:59:55.443 pid 59172: still running after graceful close (windows: Qt5QWindowPopupDropShadowSaveBits,SysShadow,Qt5QWindowIcon); Stop-Process
+14:59:56.498 pid 59172: alive=False
+15:00:05.628 pid 11656: still running after graceful close (windows: ); Stop-Process
+15:00:06.676 pid 11656: alive=False
+15:00:06.873 pid 55336 (Notepad): Close sent to Notepad
+15:00:08.888 pid 55336: alive=False
+leftover cu2 tasks: 0

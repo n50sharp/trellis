@@ -1,0 +1,15 @@
+14:55:47.617 spike notepad routes=L4,L3 top=659330 cls=Notepad rect=581,160,2255,1138 idle_ms=234424016 desktop=Default fg=Chrome_WidgetWin_1 cursor=3257,0
+14:55:48.773 doc hwnd=7541906 cls=RichEditD2DPT rect=587,235,1662x865
+14:55:48.815 points: word=707,296 dragA=595,278 dragB=887,332 centre=1418,668 line_h=18
+14:55:49.731 ROW app=notepad action=click target=point route=L4 verdict= | call: TextPattern.RangeFromPoint().Select() | evidence: caret  ->  | cursor=3257,0 idle_ms=234426156 fg_before=RichEditD2DPT fg=RichEditD2DPT
+14:55:51.009 ROW app=notepad action=click target=point route=L3 verdict= | call: child=RichEditD2DPT posted,posted client=120,61 | evidence: caret  ->  | cursor=3257,0 idle_ms=234427438 fg_before=RichEditD2DPT fg=RichEditD2DPT
+14:55:56.293 ROW app=notepad action=click target=element(File menu) route=L4 verdict=DELIVERED | call: ExpandCollapse.Expand() | evidence: state=Expanded menu_items_seen=2 | cursor=3257,0 idle_ms=234432719 fg_before=RichEditD2DPT fg=Notepad(TARGET)
+14:56:00.892 ROW app=notepad action=click target=element(File menu) route=L3 verdict=NOT-DELIVERED | call: child=Microsoft.UI.Content.DesktopChildSiteBridge posted,posted client=25,16 | evidence: state=Collapsed menu_items_seen=0 | cursor=3257,0 idle_ms=234437313 fg_before=Notepad(TARGET) fg=Notepad(TARGET)
+14:56:01.809 ROW app=notepad action=double target=point route=L4 verdict= | call: RangeFromPoint+ExpandToEnclosingUnit(Word)+Select | evidence: selection='' | cursor=3257,0 idle_ms=234438235 fg_before=Notepad(TARGET) fg=Notepad(TARGET)
+14:56:02.920 ROW app=notepad action=double target=point route=L3 verdict= | call: child=RichEditD2DPT posted,posted,posted,posted client=120,61 | evidence: selection='' | cursor=3257,0 idle_ms=234439344 fg_before=Notepad(TARGET) fg=Notepad(TARGET)
+14:56:02.937 ROW app=notepad action=right target=point route=L4 verdict=NO-ROUTE | call: none | evidence: UIA has no pattern that opens a context menu | cursor=3257,0 idle_ms=234439360 fg_before=Notepad(TARGET) fg=Notepad(TARGET)
+14:56:11.607 ROW app=notepad action=right target=point route=L3 verdict=DELIVERED | call: child=RichEditD2DPT posted,posted client=120,61 | evidence: menu items (Copy/Paste/Select all...) before=0 after=1 | cursor=3257,0 idle_ms=234448031 fg_before=Notepad(TARGET) fg=Notepad(TARGET)
+14:56:15.932 context menu after Escape posted: items=1
+14:56:16.757 ROW app=notepad action=type target=text route=L4 verdict=DELIVERED | call: ValuePattern.SetValue (replaces the whole text) | evidence: value starts 'cu2typed line 001 al' | cursor=3257,0 idle_ms=234453188 fg_before=Notepad(TARGET) fg=Notepad(TARGET)
+14:56:18.103 ROW app=notepad action=type target=text route=L3 verdict=DELIVERED | call: to=RichEditD2DPT posted 9 | evidence: value starts 'cu2typed line 001 al' | cursor=3257,0 idle_ms=234454531 fg_before=Notepad(TARGET) fg=Notepad(TARGET)
+leftover cu2 tasks: 0

@@ -1,0 +1,10 @@
+14:40:51.844 spike excel routes=L3 top=7867180 cls=XLMAIN rect=537,77,2635,1373 idle_ms=233528250 desktop=Default fg=Chrome_WidgetWin_1 cursor=3257,0
+14:40:53.318 grid hwnd=9045008 cls=EXCEL7 home: active=A1 sel=A1 scrollrow=1 B2='2' A3='r2' fg=Chrome_WidgetWin_1
+14:40:53.462 C5 element: name='C5' pats=Invoke+Value+GridItem+SelectionItem+Text
+14:40:53.477 points: C5=731,407 B2=667,347 D6=795,427 rawpoint=965,557 child-under-C5=EXCEL7 fg=Chrome_WidgetWin_1
+14:40:54.171 dbg home done
+14:40:54.197 dbg act L3 click start
+14:40:54.207 dbg act returned: child=EXCEL7 posted,posted client=186,110
+14:40:55.000 dbg xl-read: active=C5 sel=C5 scrollrow=1 B2='2' A3='r2'
+14:40:55.240 dbg fb: 12
+14:40:55.258 ROW app=excel action=click target=element(cell C5) centre route=L3 verdict=DELIVERED | call: child=EXCEL7 posted,posted client=186,110 | evidence: active=C5 sel=C5 scrollrow=1 B2='2' A3='r2' | formula bar='12' | cursor=3257,0 idle_ms=233531703 fg_before=Chrome_WidgetWin_1 fg=Chrome_WidgetWin_1

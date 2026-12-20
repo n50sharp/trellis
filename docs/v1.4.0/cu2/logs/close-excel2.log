@@ -1,0 +1,5 @@
+14:28:17.646 close excel: no own window
+14:28:21.819 excel: empty window of our pid 14344 closed (WindowPattern.Close)
+14:28:24.895 after close: CalculatorApp processes=1
+14:28:24.940 after close: googleearth processes=1
+14:28:24.981 after close: excel processes=1

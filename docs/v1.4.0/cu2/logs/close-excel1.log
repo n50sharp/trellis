@@ -1,0 +1,5 @@
+14:26:53.480 excel: workbook closed without saving (workbooks before=0)
+14:26:53.643 excel: Quit sent
+14:26:57.758 after close: CalculatorApp processes=1
+14:26:57.796 after close: googleearth processes=1
+14:26:57.844 after close: excel processes=1

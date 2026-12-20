@@ -1,0 +1,15 @@
+﻿14:07:46.189 discover calc idle_ms=231542656 desktop=Default cursor=3257,0
+14:07:49.438 launch calc window after 2190 ms hwnd=3936588 cls=ApplicationFrameWindow pid=49724 rect=676,483,1190,1222 fg=Chrome_WidgetWin_1
+14:07:53.659 top hwnd=3936588 cls=ApplicationFrameWindow rect=676,483,1190,1222 iconic=False fg=Chrome_WidgetWin_1 preexisting=False
+14:07:53.672 children: 5836532:ApplicationFrameTitleBarWindow:vis:498x32 | 23398028:ApplicationFrameTitleBarWindow:hid:0x0 | 4526408:ApplicationFrameInputSinkWindow:vis:498x698
+14:07:53.903 new top-level since start: hwnd=3936588 cls=ApplicationFrameWindow pid=49724 name='Calculator'
+14:07:53.912 --- UIA tree (control view, redacted)
+14:07:54.272 Window name='Calculator' id='' cls='ApplicationFrameWindow' hwnd=3936588 rect=676,483,514x739 pats=Window+Transform
+14:07:54.286   Window name='Calculator' id='TitleBar' cls='ApplicationFrameTitleBarWindow' hwnd=5836532 rect=684,484,498x32 pats=Value
+14:07:54.292     MenuBar name='System' id='SystemMenuBar' cls='' rect=,,x pats=
+14:07:54.302       MenuItem name='System' id='' cls='' rect=,,x pats=ExpandCollapse
+14:07:54.316     Button name='Minimize Calculator' id='Minimize' cls='' rect=1044,484,46x32 pats=Invoke
+14:07:54.324     Button name='Maximize Calculator' id='Maximize' cls='' rect=1090,484,46x32 pats=Invoke
+14:07:54.330     Button name='Close Calculator' id='Close' cls='' rect=1136,484,46x32 pats=Invoke
+14:07:54.340   Pane name='' id='' cls='ApplicationFrameInputSinkWindow' hwnd=4526408 rect=684,516,498x698 pats=
+14:07:54.355 cursor after=3257,0 idle_ms=231550828

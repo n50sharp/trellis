@@ -1,0 +1,9 @@
+14:42:01.872 idle_ms=233598297 desktop=Default cursor=3257,0 fg=Chrome_WidgetWin_1
+14:42:02.266 notepad own window hwnd=659330 pid=55336 rect=581,160,2255,1138 iconic=False
+14:42:02.393 calc own window hwnd=3936588 pid=49724 rect=676,483,1190,1222 iconic=False
+14:42:02.541 earth own window hwnd=1771700 pid=59172 rect=-8,-8,3448,1400 iconic=False
+14:42:02.691 excel own window hwnd=7867180 pid=14344 rect=537,77,2635,1373 iconic=False
+14:42:03.330 excel read: active=G13 sel=G13 scrollrow=1 B2='2' A3='r2'
+14:42:03.361 excel top-level windows: 6952062:HardwareMonitorWindowClass:hid:0x0 | 5772058:WMS Notif Engine:Dispatch Window Class:hid:0x0 | 2887592:ThunderMain:hid:0x0 | 9241422:MsoStdCompMgr:hid:0x0 | 2623654:MsoPeopleSearchMessages:hid:136x39 | 1512170:OleDdeWndClass:hid:0x0 | 7867180:XLMAIN:vis:2098x1296 | 6099270:ComboLBox:hid:100x163 | 2361528:ComboLBox:hid:100x163 | 6489888:OfficePowerManagerWindow:hid:136x39 | 11471984:ARC Event Window 00:hid:0x0 | 18158564:ARC Event Window 00:hid:0x0 | 3740038:ARC Event Window 00:hid:0x0 | 1512630:XLMAIN:hid:2098x1296 | 8982398:IME:hid:0x0 | 1444132:MSCTFIME UI:hid:0x0 | 7671910:IME:hid:0x0
+14:42:03.416 CalculatorApp pid=55012 top-level: 10424780:Windows.UI.Core.CoreWindow:vis:498x730 | 6165316:IME:hid:0x0
+14:42:03.435 EXCEL pid=14344 top-level: 6952062:HardwareMonitorWindowClass:hid:0x0 | 5772058:WMS Notif Engine:Dispatch Window Class:hid:0x0 | 2887592:ThunderMain:hid:0x0 | 9241422:MsoStdCompMgr:hid:0x0 | 2623654:MsoPeopleSearchMessages:hid:136x39 | 1512170:OleDdeWndClass:hid:0x0 | 7867180:XLMAIN:vis:2098x1296 | 6099270:ComboLBox:hid:100x163 | 2361528:ComboLBox:hid:100x163 | 6489888:OfficePowerManagerWindow:hid:136x39 | 11471984:ARC Event Window 00:hid:0x0 | 18158564:ARC Event Window 00:hid:0x0 | 3740038:ARC Event Window 00:hid:0x0 | 1512630:XLMAIN:hid:2098x1296 | 8982398:IME:hid:0x0 | 1444132:MSCTFIME UI:hid:0x0 | 7671910:IME:hid:0x0

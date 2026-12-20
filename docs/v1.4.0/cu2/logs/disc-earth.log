@@ -1,0 +1,23 @@
+﻿14:10:08.352 discover earth idle_ms=231684813 desktop=Default cursor=3257,0
+14:10:13.047 launch earth window after 3954 ms hwnd=1771700 cls=Qt5QWindowIcon pid=59172 rect=-8,-8,3448,1400 fg=Chrome_WidgetWin_1
+14:10:17.080 top hwnd=1771700 cls=Qt5QWindowIcon rect=-8,-8,3448,1400 iconic=False fg=Chrome_WidgetWin_1 preexisting=False
+14:10:17.093 children: 1840286:Qt5QWindowIcon:vis:3440x20 | 3735772:Qt5QWindowIcon:vis:3440x1349 | 19337062:Qt5QWindowIcon:vis:3440x1349 | 9374744:Qt5QWindowIcon:vis:4x1349 | 3806140:Qt5QWindowIcon:hid:100x30 | 8719844:Qt5QWindowIcon:vis:620x1349 | 4130932:Qt5QWindowIcon:vis:2816x1349 | 14028642:Qt5
+14:10:17.353 new top-level since start: hwnd=1771700 cls=Qt5QWindowIcon pid=59172 name='Google Earth Pro'
+14:10:17.362 --- UIA tree (control view, redacted)
+14:10:18.876 Window name='Google Earth Pro' id='' cls='Qt5QWindowIcon' hwnd=1771700 rect=-8,-8,3456x1408 pats=Window+Transform
+14:10:18.886   Window name='Start-up Tips' id='' cls='Qt5QWindowToolSaveBits' hwnd=2888334 rect=1349,443,742x505 pats=Window+Transform
+14:10:18.897   Pane name='Google Earth Pro' id='' cls='Qt5QWindow' hwnd=5442192 rect=1807,473,448x514 pats=
+14:10:18.907   Pane name='menubarWindow' id='' cls='Qt5QWindowIcon' hwnd=1840286 rect=0,23,3440x20 pats=
+14:10:18.918   Pane name='widgetWindow' id='' cls='Qt5QWindowIcon' hwnd=3735772 rect=0,43,3440x1349 pats=
+14:10:18.932     Pane name='MainWindowHSplitterWindow' id='' cls='Qt5QWindowIcon' hwnd=19337062 rect=0,43,3440x1349 pats=
+14:10:18.938       Pane name='qt_splithandle_Window' id='' cls='Qt5QWindowIcon' hwnd=9374744 rect=620,43,4x1349 pats=
+14:10:18.944       Pane name='LeftPanelVSplitterWindow' id='' cls='Qt5QWindowIcon' hwnd=8719844 rect=0,43,620x1349 pats=
+14:10:18.952       Pane name='main_stack_Window' id='' cls='Qt5QWindowIcon' hwnd=4130932 rect=624,43,2816x1349 pats=
+14:10:18.967         Pane name='main_page_Window' id='' cls='Qt5QWindowIcon' hwnd=14028642 rect=624,43,2816x1349 pats=
+14:10:18.974           Pane name='CenterPanelFrameWindow' id='' cls='Qt5QWindowIcon' hwnd=4592424 rect=624,43,2816x1349 pats=
+14:10:19.001             Pane name='RenderFrameWindow' id='' cls='Qt5QWindowIcon' hwnd=8590258 rect=624,69,2816x1323 pats=
+14:10:19.008               Pane name='Render WindowWindow' id='' cls='Qt5QWindowIcon' hwnd=4330316 rect=624,69,2816x1323 pats=
+14:10:19.014                 Pane name='QWidgetClassWindow' id='' cls='Qt5QWindowIcon' hwnd=6164700 rect=624,69,2816x1323 pats=
+14:10:19.024                   Pane name='RenderWidgetWindow' id='' cls='Qt5QWindowIcon' hwnd=1970852 rect=624,69,2816x1323 pats=
+14:10:19.037             Pane name='toolbarFrameWindow' id='' cls='Qt5QWindowIcon' hwnd=2954284 rect=624,43,2816x26 pats=
+14:10:19.044 cursor after=3257,0 idle_ms=231695516

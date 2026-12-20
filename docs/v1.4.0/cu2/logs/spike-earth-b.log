@@ -1,0 +1,21 @@
+14:56:49.817 spike earth routes=L4,L3 top=1771700 cls=Qt5QWindowIcon rect=-8,-8,3448,1400 idle_ms=234486219 desktop=Default fg=Notepad cursor=3257,0
+14:56:51.019 Start-up Tips closed: True
+14:56:51.138 render hwnd=1970852 rect=624,69,3440,1392 toolbar=624,43,3440,69 leftpanel=8719844 visible=True window=-8,-8,3448,1400
+14:57:12.122 settle: view still changing after 15 s
+14:57:12.135 3D view picture (DWM thumbnail): thumb hr=0/0 mean=249.3 colours=20 magenta_cells=0
+14:57:12.488 same moment, PrintWindow(render, flags=2) returned True distinct_colours=1
+14:57:15.544 control (no action, 2.5 s): meandiff=1.56 changed_cells=22/1152
+14:57:15.558 ROW app=earth action=all actions target=3D view, toolbar, search box route=L4 verdict=NO-ROUTE | call: none | evidence: Qt in Earth exposes only native window panes to UIA: no buttons, no edit box, no patterns except Window | cursor=3257,0 idle_ms=234511985 fg_before=Notepad fg=Notepad
+14:57:16.831 ROW app=earth action=click target=point(toolbar first button: Hide Sidebar) route=L3 verdict=DELIVERED | call: child=Qt5QWindowIcon posted,posted client=14,13 | evidence: left panel visible True -> False, rect 0,43,620,1392 -> 0,43,620,1392 | cursor=3257,0 idle_ms=234513250 fg_before=Notepad fg=Notepad
+14:57:18.040 sidebar restore click: visible=True
+14:57:38.919 settle: view still changing after 15 s
+14:57:42.484 ROW app=earth action=double target=element(RenderWidgetWindow) centre route=L3 verdict=NOT-DELIVERED | call: child=Qt5QWindowIcon posted,posted,posted,posted client=1503,661 | evidence: 3D view picture meandiff=4.87 changed_cells=47/1152 (DELIVERED if > 60 cells changed) | cursor=3257,0 idle_ms=234538906 fg_before=Notepad fg=Notepad
+14:57:44.267 ROW app=earth action=right target=element(RenderWidgetWindow) centre route=L3 verdict=NOT-DELIVERED | call: child=Qt5QWindowIcon posted,posted client=1503,661 | evidence: new visible top-level windows of Earth:  | cursor=3257,0 idle_ms=234540688 fg_before=Notepad fg=Notepad
+14:57:50.397 ROW app=earth action=scroll target=element(RenderWidgetWindow) centre route=L3 verdict=NOT-DELIVERED | call: child=Qt5QWindowIcon posted | evidence: 3D view picture meandiff=0 changed_cells=0/1152 (DELIVERED if > 60 cells changed) | cursor=3257,0 idle_ms=234546813 fg_before=Notepad fg=Notepad
+14:57:56.704 ROW app=earth action=drag target=3D view centre -> +400,+120 route=L3 verdict=NOT-DELIVERED | call: child=Qt5QWindowIcon posted,posted | evidence: 3D view picture meandiff=0 changed_cells=0/1152 (DELIVERED if > 60 cells changed) | cursor=3257,0 idle_ms=234553125 fg_before=Notepad fg=Notepad
+14:58:03.351 ROW app=earth action=key Left arrow (held 1 s) target=RenderWidgetWindow route=L3 verdict=NOT-DELIVERED | call: to=Qt5QWindowIcon posted held 25 | evidence: 3D view picture meandiff=0 changed_cells=0/1152 (DELIVERED if > 60 cells changed) | cursor=3257,0 idle_ms=234559766 fg_before=Notepad fg=Notepad
+14:58:06.133 ROW app=earth action=type 'cu2' in search box target=point(side panel top +200,+40) route=L3 verdict=DELIVERED (picture changed; text itself not readable) | call: child=Qt5QWindowIcon posted,posted client=200,40 ; to=Qt5QWindowIcon posted 3 | evidence: search area picture meandiff=0.55 changed_cells=4/1152 | cursor=3257,0 idle_ms=234562563 fg_before=Notepad fg=Notepad
+14:58:07.804 after ctrl+a + Backspace by L3 : meandiff=0.55 changed_cells=4/1152 vs before typing
+14:58:07.814 ROW app=earth action=key Enter target=search box route=all verdict=NOT-RUN | call: none | evidence: Enter would run a web search and fly the view; ctrl+a/Backspace were used to clear the box instead | cursor=3257,0 idle_ms=234564235 fg_before=Notepad fg=Notepad
+14:58:07.823 end earth idle_ms=234564250 cursor=3257,0 desktop=Default
+leftover cu2 tasks: 0

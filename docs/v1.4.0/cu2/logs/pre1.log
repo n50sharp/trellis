@@ -1,0 +1,12 @@
+time 2026-12-20T14:02:07.1711880+08:00
+session 1 integrity-limited-task
+idle_ms 231203703
+input_desktop Default
+screensaver_running False
+foreground hwnd=67488 class=Chrome_WidgetWin_1 pid=30104
+cursor 3257,0
+proc notepad count=1 pids=55336
+proc calculatorapp count=0 pids=
+proc excel count=0 pids=
+proc googleearth count=0 pids=
+proc applicationframehost count=1 pids=49724
