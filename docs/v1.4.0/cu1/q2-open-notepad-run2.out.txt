@@ -1,0 +1,3 @@
+# run2 after the helper was stopped (run1): Open app notepad again, 2026-12-20T04:54:38Z
+{"error":{"code":"uia_unavailable","message":"the UI Automation helper is not running","retryable":false}}
+HTTP 502 total 0.876855s

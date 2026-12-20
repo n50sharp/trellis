@@ -1,0 +1,8 @@
+2026-12-20T12:40:32.3548098+08:00
+ApplicationFrameHost pid=49724 sess=1 title=''
+--- leftover scheduled tasks
+trellis-uia-64424b00 state=Ready lastRun=12/02/2026 08:23:42 lastResult=1 action=-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\ProgramData\Trellis\aux\a\packages\pane\src\desktop\helper\uia-helper.ps1" -Port 63474 -TokenFile <elided>
+trellis-uia-8f5c4e6f state=Ready lastRun=12/16/2026 13:55:49 lastResult=1 action=-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\ProgramData\Trellis\aux\b\node_modules\@trellis\pane\src\desktop\helper\uia-helper.ps1" -Port 62623 -TokenFile <elided>
+--- helper processes in any session
+--- loopback connections of powershell (helper client sockets)
+--- aux node listening ports (session 0)

@@ -1,0 +1,39 @@
+@echo off
+rem Trellis demo: aux (node) loop for the overlord, started by the TrellisAux scheduled task (SYSTEM, at startup). Runs the ACTIVE aux slot.
+:loop
+set TRELLIS_PROTOTYPE_OPEN=1
+rem v0.11.0 R75-8: aux runs as SYSTEM, so desktop control (UI Automation helper) starts in this signed-in user's session
+set TRELLIS_UIA_USER=<owner-user>
+rem workaround (v0.11.0): aux writes the helper's one-use token file to %TEMP%; SYSTEM's C:\Windows\Temp is unreadable for the user, so use a temp dir the user can read
+set TEMP=C:\ProgramData\Trellis\uiatmp
+set TMP=C:\ProgramData\Trellis\uiatmp
+set SLOT=a
+"C:\Program Files\Trellis\bin\node.exe" "C:\ProgramData\Trellis\aux-slot.mjs" > "C:\ProgramData\Trellis\aux-slot.cmd"
+call "C:\ProgramData\Trellis\aux-slot.cmd"
+set MAIN=C:\ProgramData\Trellis\aux\%SLOT%\packages\aux-node\src\main.ts
+rem v1.2.0 M8: the bundle has no packages dir; aux starts from the stripped @trellis JS (older slots keep the old path)
+if exist "C:\ProgramData\Trellis\aux\%SLOT%\node_modules\@trellis\aux-node\src\main.js" set MAIN=C:\ProgramData\Trellis\aux\%SLOT%\node_modules\@trellis\aux-node\src\main.js
+"C:\Program Files\Trellis\bin\node.exe" "%MAIN%" --socket \\.\pipe\trellis-core --aux-socket \\.\pipe\trellis-aux --aux-config "C:\ProgramData\Trellis\auxconf" --aux-state "C:\ProgramData\Trellis\auxstate" --interval-ms 1000 >> "C:\ProgramData\Trellis\logs\trellis-aux.log" 2>&1
+ping -n 4 127.0.0.1 >nul
+goto loop---- 
+set SLOT=a
+---- 
+ Volume in drive C is Primary Drive
+ Volume Serial Number is 7874-12BC
+
+ Directory of C:\ProgramData\Trellis\logs
+
+26/11/2026  07:56 am    <DIR>          .
+01/12/2026  09:15 pm    <DIR>          ..
+25/11/2026  07:12 pm                 0 boot.log
+20/12/2026  11:24 am        23,126,952 trellis-aux.log
+20/12/2026  11:14 am               841 upgrade-ui.log
+               3 File(s)     23,127,793 bytes
+
+ Directory of C:\ProgramData\Trellis\uiatmp
+
+20/12/2026  12:07 pm    <DIR>          .
+01/12/2026  09:15 pm    <DIR>          ..
+20/12/2026  10:47 am    <DIR>          trellis-background
+               0 File(s)              0 bytes
+               3 Dir(s)  303,064,965,120 bytes free

@@ -1,0 +1,8 @@
+12:47:26.038 Earth: window after 4409 ms title='Google Earth Pro' pid=38076
+12:47:53.489 Earth (15 s after window): window 3456x1408 dpi=96 minimised=False frames=20 printwindow_false=0 | PrintWindow ms median=144.7 worst=1173.1 best=102.9 | full helper Shot (PrintWindow+scale<=1280+JPEG70) ms median=498.9 worst=1458.1 | jpeg_base64_chars(first)=32268 | first-frame blank check: distinct_colours=3 avg_luminance=219.6
+12:47:59.454 Earth closed=True gone=True
+12:48:11.950 Excel: main window after 11750 ms title='Excel' class=XLMAIN pid=64740
+12:48:23.363 Excel (4 s after window): window 2098x1296 dpi=96 minimised=False frames=20 printwindow_false=0 | PrintWindow ms median=84.8 worst=143.1 best=57.6 | full helper Shot (PrintWindow+scale<=1280+JPEG70) ms median=333.2 worst=503.4 | jpeg_base64_chars(first)=85548 | first-frame blank check: distinct_colours=6 avg_luminance=210.5
+12:48:28.977 Excel closed=True gone=True
+12:48:29.483 DONE
+leftover cu1 tasks: 0

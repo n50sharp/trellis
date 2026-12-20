@@ -1,0 +1,13 @@
+[model."Deepseek v4.1 flash"]
+provider = "nous"
+api = "openai-completions"
+egress_profile = "nous"
+context_window = 128000
+max_output = 8192
+cost_input = 0
+cost_output = 0
+cost_cache_read = 0
+cost_cache_write = 0
+capabilities = ["text", "tools", "image"]
+
+

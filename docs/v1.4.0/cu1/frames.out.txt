@@ -1,0 +1,14 @@
+12:45:09.116 session=1 user=<owner-user>
+12:45:13.490 NOTEPAD (product Open app window, handle 659330): window 1674x978 dpi=96 minimised=False frames=20 printwindow_false=0 | PrintWindow ms median=36.8 worst=60.9 best=25.8 | full helper Shot (PrintWindow+scale<=1280+JPEG70) ms median=165.4 worst=465.1 | jpeg_base64_chars(first)=109880 | first-frame blank check: distinct_colours=11 avg_luminance=238.8
+12:45:18.011 Calculator: window after 3449 ms, title='Calculator' class=ApplicationFrameWindow windowpid=49724 startedpid=27064
+12:45:22.557 Calculator: window 514x739 dpi=96 minimised=False frames=20 printwindow_false=0 | PrintWindow ms median=12.7 worst=21.7 best=7.8 | full helper Shot (PrintWindow+scale<=1280+JPEG70) ms median=23.7 worst=35.6 | jpeg_base64_chars(first)=15096 | first-frame blank check: distinct_colours=4 avg_luminance=204.1
+12:45:26.807 Calculator: closed by UIA WindowPattern.Close=True, window gone=True
+12:45:33.904 Google Earth Pro: window after 6549 ms, title='Google Earth Pro' class=Qt5QWindowIcon windowpid=67752 startedpid=67752
+12:45:43.574 Google Earth Pro: window 3456x1408 dpi=96 minimised=False frames=20 printwindow_false=0 | PrintWindow ms median=117.6 worst=134.4 best=89.5 | full helper Shot (PrintWindow+scale<=1280+JPEG70) ms median=274.5 worst=321.4 | jpeg_base64_chars(first)=31696 | first-frame blank check: distinct_colours=3 avg_luminance=219.6
+12:45:47.931 Google Earth Pro: closed by UIA WindowPattern.Close=True, window gone=True
+12:45:51.539 Excel: window after 3135 ms, title='Opening - Microsoft Excel' class=MsoSplash windowpid=24264 startedpid=24264
+12:45:55.551 Excel: window gone
+12:45:59.668 Excel: closed by UIA WindowPattern.Close=False, window gone=True
+12:45:59.922 Excel: still open after close: 'Excel' class=XLMAIN
+12:45:59.933 DONE
+leftover cu1 tasks: 0

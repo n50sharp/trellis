@@ -1,0 +1,7 @@
+You cannot call a method on a null-valued expression.
+At C:\Users\<owner-user>\cu1-scratch\nous-models.ps1:3 char:1
++ $k=(Get-Content 'C:\ProgramData\Trellis\secrets\nous.key' -Raw).Trim( ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], ParentContainsErrorRecordException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+ 

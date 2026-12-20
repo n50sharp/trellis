@@ -1,0 +1,40 @@
+2026-12-20T12:36:44.8925944+08:00
+--- Uninstall registry (HKLM 64/32, HKCU), name matches
+total programs listed: 557
+Microsoft 365 - en-us | v16.0.20625.20232 | Microsoft Corporation | loc=C:\Program Files\Microsoft Office
+Microsoft Visual Studio Team Foundation Server 2017 Update 9 Office Integration Language Pack (x64) - ENU | v15.129.37829 | Microsoft Corporation | loc=
+Office 16 Click-to-Run Extensibility Component | v16.0.20625.20232 | Microsoft Corporation | loc=
+Office 16 Click-to-Run Localization Component | v16.0.14131.20278 | Microsoft Corporation | loc=
+Microsoft Teams Meeting Add-in for Microsoft Office | v1.24.13006 | Microsoft | loc=
+Microsoft Visual Studio Team Foundation Server 2017 Update 9 Office Integration (x64) | v15.129.37829 | Microsoft Corporation | loc=
+Google Earth Pro | v7.3.7.1463 | Google | loc=
+--- Appx/MSIX packages, name matches
+Microsoft.Office.OneNote | 16001.14326.22594.0 | C:\Program Files\WindowsApps\Microsoft.Office.OneNote_16001.14326.22594.0_x64__8wekyb3d8bbwe
+MicrosoftWindows.NarratorScript.Excel | 2.0.7.0 | C:\Program Files\WindowsApps\MicrosoftWindows.NarratorScript.Excel_2.0.7.0_neutral__cw5n1h2txyewy
+Microsoft.OfficePushNotificationUtility | 16.0.20625.20232 | C:\Program Files\WindowsApps\Microsoft.OfficePushNotificationUtility_16.0.20625.20232_neutral__8wekyb3d8bbwe
+Microsoft.Office.ActionsServer | 16.0.20625.20232 | C:\Program Files\WindowsApps\Microsoft.Office.ActionsServer_16.0.20625.20232_neutral__8wekyb3d8bbwe
+Microsoft.MicrosoftOfficeHub | 159.0.4402.72 | C:\Program Files\WindowsApps\Microsoft.MicrosoftOfficeHub_159.0.4402.72_neutral__8wekyb3d8bbwe
+--- Start-menu shortcuts (all users + current user), name matches
+C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Excel.lnk -> C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE
+C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Google Earth Pro.lnk -> C:\Program Files\Google\Google Earth Pro\client\googleearth.exe
+C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Microsoft Office Tools\Office Language Preferences.lnk -> C:\Program Files\Microsoft Office\root\Office16\SETLANG.EXE
+--- Get-StartApps matches
+Excel | Microsoft.Office.EXCEL.EXE.15
+Google Earth Pro | {6D809377-6AF0-444B-8957-A3773F02200E}\Google\Google Earth Pro\client\googleearth.exe
+Office Language Preferences | Microsoft.Office.SETLANG.EXE.15
+--- known exe paths
+True C:\Program Files\Google\Google Earth Pro\client\googleearth.exe
+False C:\Program Files (x86)\Google\Google Earth Pro\client\googleearth.exe
+True C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE
+False C:\Program Files (x86)\Microsoft Office\root\Office16\EXCEL.EXE
+False C:\Program Files\Microsoft Office\Office16\EXCEL.EXE
+--- App Paths registry
+HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe = C:\Program Files\Microsoft Office\Root\Office16\EXCEL.EXE
+none HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe
+none HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\googleearth.exe
+none HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\googleearth.exe
+--- Microsoft 365 / click-to-run
+ProductReleaseIds=O365HomePremRetail Version=16.0.20625.20232 Platform=x64
+--- others the helper opens by name
+Calculator | Microsoft.WindowsCalculator_8wekyb3d8bbwe!App
+Notepad | Microsoft.WindowsNotepad_8wekyb3d8bbwe!App

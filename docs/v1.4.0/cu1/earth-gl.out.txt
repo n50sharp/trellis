@@ -1,0 +1,8 @@
+12:53:36.477 Earth window 3456x1408 at (-8,-8); foreground-is-earth=False
+12:53:36.845 PrintWindow flags=0 returned True; globe area: distinct_colours=1 avg_luminance=255
+12:53:36.983 PrintWindow flags=1 returned True; globe area: distinct_colours=1 avg_luminance=255
+12:53:37.145 PrintWindow flags=2 returned True; globe area: distinct_colours=1 avg_luminance=255
+12:53:37.170 Earth is not the foreground window: screen copy skipped (it could include other windows)
+12:53:42.363 Earth closed=True gone=True
+12:53:42.372 DONE
+leftover cu1 tasks: 0

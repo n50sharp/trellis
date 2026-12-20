@@ -1,0 +1,60 @@
+C:\ProgramData\Trellis\auxconf\agents
+C:\ProgramData\Trellis\auxconf\audit
+C:\ProgramData\Trellis\auxconf\aux.toml
+C:\ProgramData\Trellis\auxconf\context.toml
+C:\ProgramData\Trellis\auxconf\models.toml
+C:\ProgramData\Trellis\auxconf\models.toml.bak-19dec-vision
+C:\ProgramData\Trellis\auxconf\models.toml.bak-19dec-vision2
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-11-27T15-20-03-419Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-11-28T04-28-48-072Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-11-28T04-33-10-330Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-11-28T11-25-05-908Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-11-29T07-41-16-259Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-11-29T15-55-07-661Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-11-29T23-50-00-222Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-11-30T11-28-59-379Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-12-01T02-10-59-612Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-12-02T08-25-25-273Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-12-07T00-27-17-518Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-12-15T03-10-46-883Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-2026-12-19T09-01-06-895Z
+C:\ProgramData\Trellis\auxconf\models.toml.bak-pre-image-20261129
+C:\ProgramData\Trellis\auxconf\audit\config-upgrades.jsonl
+---- 
+1:[model."deepseek/deepseek-v4-flash-0731"]
+2:provider = "nous"
+4:egress_profile = "nous"
+13:[model."Deepseek v4.1 flash"]
+14:provider = "nous"
+16:egress_profile = "nous"
+23:capabilities = ["text", "tools", "image"]
+26:[model."anthropic/claude-opus-5.5"]
+27:provider = "nous"
+29:egress_profile = "nous"
+36:capabilities = ["text", "tools", "image"]
+38:[model."deepseek/deepseek-v4.1-flash-1017"]
+39:provider = "nous"
+41:egress_profile = "nous"
+48:capabilities = ["text", "tools", "image"]
+50:[model."deepseek/deepseek-v4.1-flash"]
+51:provider = "nous"
+53:egress_profile = "nous"
+60:capabilities = ["text", "tools", "image"]
+62:[model."deepseek/deepseek-v4.1-flash-1017:batch"]
+63:provider = "nous"
+65:egress_profile = "nous"
+74:[model."~deepseek/deepseek-flash-latest"]
+75:provider = "nous"
+77:egress_profile = "nous"
+86:[model."deepseek/deepseek-v4.1-flash-1017:tee"]
+87:provider = "nous"
+89:egress_profile = "nous"
+98:[model."claude-sonnet-5-5[1m]"]
+99:provider = "claude"
+101:egress_profile = "claude"
+111:[model."claude-opus-5-5[1m]"]
+112:provider = "claude"
+114:egress_profile = "claude"
+124:[model."deepseek/deepseek-v4.1-flash-1214:tee"]
+125:provider = "nous"
+127:egress_profile = "nous"

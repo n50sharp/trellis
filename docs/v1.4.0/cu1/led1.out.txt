@@ -1,0 +1,11 @@
+ledger.db 305 MB 2026-12-20T12:15:36.0092904+08:00
+ledger.db-shm 0 MB 2026-12-20T11:14:05.8759313+08:00
+ledger.db-wal 4 MB 2026-12-20T12:31:15.9666825+08:00
+ledger.db.index.db 20 MB 2026-12-20T12:18:12.7366889+08:00
+ledger.db.index.db-shm 0 MB 2026-12-20T11:14:15.7509417+08:00
+ledger.db.index.db-wal 4 MB 2026-12-20T12:18:13.6424869+08:00
+ledger.db.lock 0 MB 2026-11-25T19:12:55.8713704+08:00
+ledger.db 320212992
+ledger.db-shm 32768
+ledger.db-wal 4132392
+v26.13.0

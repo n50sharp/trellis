@@ -1,0 +1,59 @@
+11214 2026-11-28T14:17:41 image=https://upload.wikimedia.org/wikipedia/c ok=false E_UPSTREAM HTTP 404 fetching the image
+11229 2026-11-28T14:17:51 image=p-01M8H89TWRTCZD2M70AFMAR5WS ok=false E_UNAVAILABLE no image-capable model: add one to models.toml with capabilities including "image"
+11253 2026-11-28T14:22:57 image=https://www.gstatic.com/webp/gallery/1.p ok=false E_UPSTREAM HTTP 404 fetching the image
+11285 2026-11-28T14:29:29 image=https://www.gstatic.com/webp/gallery/1.p ok=false E_UPSTREAM HTTP 404 fetching the image
+11644 2026-11-29T01:17:55 image=https://upload.wikimedia.org/wikipedia/c ok=true ok len=94
+19263 2026-12-02T12:43:59 image=x-225252970-80281e ok=true ok len=191
+21300 2026-12-03T06:14:30 image=p-01M8X8H75P9JPPK8S0BVNH5X15 ok=true ok len=191
+24200 2026-12-05T07:34:10 image=pantheon ok=false Validation failed for tool "vision_analyze":
+  - image: missing
+  - pane_id: unknown field
+  - idea: unknown f
+24207 2026-12-05T07:34:13 image=p-01M92HY1DB38FZRX38QHAHKMPM ok=true ok len=191
+28821 2026-12-06T14:47:01 image=x-225253142-a43f73 ok=true ok len=191
+29348 2026-12-06T16:31:13 image=x-225253142-a43f73 ok=true ok len=191
+30284 2026-12-06T17:09:02 image=x-225253142-a43f73 ok=true ok len=191
+30942 2026-12-06T17:28:35 image=x-225253142-a43f73 ok=true ok len=191
+31368 2026-12-06T17:38:52 image=x-225253142-a43f73 ok=true ok len=191
+32848 2026-12-07T00:04:04 image=x-225253142-a43f73 ok=false Validation failed for tool "vision_analyze":
+  - pane_id: unknown field
+
+Received arguments:
+{
+  "pane_id": "x
+32855 2026-12-07T00:04:06 image=x-225253142-a43f73 ok=true ok len=191
+33761 2026-12-07T00:41:14 image=x-225253142-a43f73 ok=true ok len=191
+35792 2026-12-07T09:26:29 image=p-01M97X22AAEWMZ57MZ9FGJ6QBF ok=true ok len=191
+36504 2026-12-07T10:50:43 image=x-225253142-a43f73 ok=true ok len=191
+38074 2026-12-07T12:43:30 image=x-225253142-a43f73 ok=true ok len=191
+38955 2026-12-07T14:29:30 image=http://localhost:1/none ok=false E_POLICY_FORBID net.request "localhost" is forbidden by policy (forbid-net-metadata-and-loopback). Do not retr
+40187 2026-12-07T15:39:11 image=x-225253142-a43f73 ok=true ok len=191
+41926 2026-12-07T17:53:02 image=p-01M98T428B1ZE3EVEF9PJNFWX8 ok=true ok len=191
+43405 2026-12-07T19:40:44 image=p-01M9906WQNYEJXW80VFQNYE0SB ok=true ok len=191
+45283 2026-12-07T22:59:29 image=p-01M99BKECC3M1B1AQ56V9SPZWE ok=true ok len=191
+46098 2026-12-08T00:33:53 image=x-225253689-cc5072 ok=true ok len=191
+52328 2026-12-10T04:04:44 image=x-225253839-cc5072 ok=true ok len=191
+62125 2026-12-14T09:49:06 image=p-01M9SZ7CEP49J1QEJM99VWF7B5 ok=true ok len=191
+71224 2026-12-17T12:20:54 image=x-225255408-cc5072 ok=true ok len=191
+72999 2026-12-17T13:46:58 image=x-225255417-cc5072 ok=true ok len=191
+75645 2026-12-17T18:37:10 image=x-225255442-cc5072 ok=true ok len=191
+75919 2026-12-17T18:49:45 image=x-225255448-cc5072 ok=true ok len=191
+77744 2026-12-17T21:20:58 image=x-225255454-cc5072 ok=true ok len=191
+77859 2026-12-17T21:29:33 image=x-225255458-cc5072 ok=true ok len=191
+79776 2026-12-18T02:58:43 image=x-225255479-cc5072 ok=true ok len=191
+81455 2026-12-19T05:36:32 image=x-225255451-cc5072 ok=true ok len=191
+83206 2026-12-19T07:16:51 image=x-225255442-cc5072 ok=true ok len=191
+83992 2026-12-19T09:52:03 image=x-225255486-cc5072 ok=false E_UNAVAILABLE this node's pane controller does not return screenshot bytes yet; give a file path or an https U
+84007 2026-12-19T09:52:13 image=x-225255442-cc5072 ok=false E_UNAVAILABLE this node's pane controller does not return screenshot bytes yet; give a file path or an https U
+85234 2026-12-19T12:48:52 image=x-225255486-cc5072 ok=false E_UNAVAILABLE this node's pane controller does not return screenshot bytes yet; give a file path or an https U
+85247 2026-12-19T12:49:00 image=x-225255442-cc5072 ok=false E_UNAVAILABLE this node's pane controller does not return screenshot bytes yet; give a file path or an https U
+86448 2026-12-19T16:50:27 image=D:\kheira-ci\probe_kheira.png ok=false E_POLICY_ASK fs.read "D:\\kheira-ci\\probe_kheira.png" needs approval. Use the escalate tool to ask the owner 
+86461 2026-12-19T16:50:38 image=https://www.google.com/logos/doodles/202 ok=false E_UPSTREAM HTTP 404 fetching the image
+86468 2026-12-19T16:50:40 image=https://www.google.com/images/branding/g ok=true ok len=842
+88969 2026-12-20T00:15:02 image=D:\kheira-ci\probe_kheira.png ok=false E_POLICY_ASK fs.read "D:\\kheira-ci\\probe_kheira.png" needs approval. Use the escalate tool to ask the owner 
+88982 2026-12-20T00:15:42 image=https://www.google.com/images/branding/g ok=false E_UPSTREAM vision model Deepseek v4.1 flash answered HTTP 404: {"status":404,"message":"Model 'Deepseek v4.1 f
+88998 2026-12-20T00:15:51 image=x-225255498-cc5072 ok=false E_UNAVAILABLE this node's pane controller does not return screenshot bytes yet; give a file path or an https U
+89005 2026-12-20T00:15:54 image=https://www.google.com/images/branding/g ok=false E_UPSTREAM vision model Deepseek v4.1 flash answered HTTP 404: {"status":404,"message":"Model 'Deepseek v4.1 f
+90104 2026-12-20T01:31:30 image=D:\kheira-ci\probe_kheira.png ok=false E_POLICY_ASK fs.read "D:\\kheira-ci\\probe_kheira.png" needs approval. Use the escalate tool to ask the owner 
+91012 2026-12-20T03:26:19 image=D:\kheira-ci\probe_kheira.png ok=false E_POLICY_ASK fs.read "D:\\kheira-ci\\probe_kheira.png" needs approval. Use the escalate tool to ask the owner 
+91024 2026-12-20T03:26:35 image=https://www.google.com/images/branding/g ok=false E_UPSTREAM vision model Deepseek v4.1 flash answered HTTP 404: {"status":404,"message":"Model 'Deepseek v4.1 f

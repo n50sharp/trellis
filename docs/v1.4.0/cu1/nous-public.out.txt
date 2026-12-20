@@ -1,0 +1,4 @@
+2026-12-20T04:35:33Z
+nous noauth: HTTP 200 611423 bytes
+{"data":[{"id":"prime-intellect/intellect-4","canonical_slug":"prime-intellect/intellect-4-20261218","hugging_face_id":"PrimeIntellect/INTELLECT-4","is_open_weight":true,"name":"Prime Intellect: INTELLECT-4","created":1797646072,"description":"INTELLECT-4 is a 284B-parameter Mixture-of-Experts model
+openrouter public: HTTP 200 960205 bytes

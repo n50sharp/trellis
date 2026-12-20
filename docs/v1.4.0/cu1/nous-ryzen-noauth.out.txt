@@ -1,0 +1,5 @@
+from Ryzen, no key sent: status 200 in 2288 ms, 611423 bytes
+models: 421
+deepseek/deepseek-v4.1-flash-1214:batch input=text,image
+deepseek/deepseek-v4.1-flash-1214:tee input=text,image
+deepseek/deepseek-v4.1-flash-1214 input=text,image

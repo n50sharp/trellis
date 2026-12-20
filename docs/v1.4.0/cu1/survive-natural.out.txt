@@ -1,0 +1,95 @@
+2026-12-20T04:57:54Z
+[calc run1 natural] 12:57:59.563 started by Start-Process pid=69472, my parent is this task's powershell pid=37832
+[calc run1 natural] 12:58:01.057 READY window after 1640 ms class=ApplicationFrameWindow windowpid=49724 handle=8523608 NEWPIDS=26632
+[calc run1 natural] 12:58:01.075 DONE
+[calc run1 natural] +3s after the task ended/was stopped: app pids 26632 alive=[26632] (1 of 1)
+[calc run1 natural] +10s after the task ended/was stopped: app pids 26632 alive=[26632] (1 of 1)
+[calc run1 natural] close: 12:58:21.174 closed 'Calculator' (ApplicationFrameWindow) => True, gone=True
+[calc run1 natural] close: 12:58:21.312 DONE
+[calc run1 natural] after graceful close, still running: []
+[calc run2 natural] 12:58:30.763 started by Start-Process pid=27348, my parent is this task's powershell pid=48252
+[calc run2 natural] 12:58:32.244 READY window after 1636 ms class=ApplicationFrameWindow windowpid=49724 handle=2429152 NEWPIDS=39952
+[calc run2 natural] 12:58:32.271 DONE
+[calc run2 natural] +3s after the task ended/was stopped: app pids 39952 alive=[39952] (1 of 1)
+[calc run2 natural] +10s after the task ended/was stopped: app pids 39952 alive=[39952] (1 of 1)
+[calc run2 natural] close: 12:58:51.218 closed 'Calculator' (ApplicationFrameWindow) => True, gone=True
+[calc run2 natural] close: 12:58:51.357 DONE
+[calc run2 natural] after graceful close, still running: []
+[calc run3 natural] 12:59:00.849 started by Start-Process pid=62328, my parent is this task's powershell pid=11600
+[calc run3 natural] 12:59:02.307 READY window after 1596 ms class=ApplicationFrameWindow windowpid=49724 handle=1970772 NEWPIDS=27372
+[calc run3 natural] 12:59:02.322 DONE
+[calc run3 natural] +3s after the task ended/was stopped: app pids 27372 alive=[27372] (1 of 1)
+[calc run3 natural] +10s after the task ended/was stopped: app pids 27372 alive=[27372] (1 of 1)
+[calc run3 natural] close: 12:59:21.917 closed 'Calculator' (ApplicationFrameWindow) => True, gone=True
+[calc run3 natural] close: 12:59:22.049 DONE
+[calc run3 natural] after graceful close, still running: []
+[earth-path run1 natural] 12:59:31.004 started by Start-Process pid=65624, my parent is this task's powershell pid=49176
+[earth-path run1 natural] 12:59:35.075 READY window after 4230 ms class=Qt5QWindowIcon windowpid=65624 handle=3478312 NEWPIDS=65624
+[earth-path run1 natural] 12:59:35.092 DONE
+[earth-path run1 natural] +3s after the task ended/was stopped: app pids 65624 alive=[65624] (1 of 1)
+[earth-path run1 natural] +10s after the task ended/was stopped: app pids 65624 alive=[65624] (1 of 1)
+[earth-path run1 natural] close: 12:59:51.796 windows of pid 65624: 1
+[earth-path run1 natural] close: 12:59:51.959   handle=3478312 class=Qt5QWindowIcon title='Google Earth Pro' rect=3456x1408 iconic=False
+[earth-path run1 natural] close: 12:59:52.130   close 3478312 => True
+[earth-path run1 natural] close: 12:59:58.393 windows left: 0
+[earth-path run1 natural] close: 12:59:58.417 DONE
+[earth-path run1 natural] after graceful close, still running: []
+[earth-path run2 natural] 13:00:07.992 started by Start-Process pid=10720, my parent is this task's powershell pid=12696
+[earth-path run2 natural] 13:00:11.913 READY window after 4040 ms class=Qt5QWindowIcon windowpid=10720 handle=2626436 NEWPIDS=10720
+[earth-path run2 natural] 13:00:11.932 DONE
+[earth-path run2 natural] +3s after the task ended/was stopped: app pids 10720 alive=[10720] (1 of 1)
+[earth-path run2 natural] +10s after the task ended/was stopped: app pids 10720 alive=[10720] (1 of 1)
+[earth-path run2 natural] close: 13:00:28.919 windows of pid 10720: 1
+[earth-path run2 natural] close: 13:00:29.099   handle=2626436 class=Qt5QWindowIcon title='Google Earth Pro' rect=3456x1408 iconic=False
+[earth-path run2 natural] close: 13:00:29.261   close 2626436 => True
+[earth-path run2 natural] close: 13:00:35.490 windows left: 0
+[earth-path run2 natural] close: 13:00:35.496 DONE
+[earth-path run2 natural] after graceful close, still running: []
+[earth-path run3 natural] 13:00:45.123 started by Start-Process pid=48996, my parent is this task's powershell pid=37940
+[earth-path run3 natural] 13:00:49.258 READY window after 4290 ms class=Qt5QWindowIcon windowpid=48996 handle=83103658 NEWPIDS=48996
+[earth-path run3 natural] 13:00:49.287 DONE
+[earth-path run3 natural] +3s after the task ended/was stopped: app pids 48996 alive=[48996] (1 of 1)
+[earth-path run3 natural] +10s after the task ended/was stopped: app pids 48996 alive=[48996] (1 of 1)
+[earth-path run3 natural] close: 13:01:06.195 windows of pid 48996: 1
+[earth-path run3 natural] close: 13:01:06.377   handle=83103658 class=Qt5QWindowIcon title='Google Earth Pro' rect=3456x1408 iconic=False
+[earth-path run3 natural] close: 13:01:06.547   close 83103658 => True
+[earth-path run3 natural] close: 13:01:12.784 windows left: 0
+[earth-path run3 natural] close: 13:01:12.789 DONE
+[earth-path run3 natural] after graceful close, still running: []
+[excel-path run1 natural] 13:01:22.576 started by Start-Process pid=60900, my parent is this task's powershell pid=3460
+[excel-path run1 natural] 13:01:26.018 READY window after 3622 ms class=XLMAIN windowpid=60900 handle=30672256 NEWPIDS=60900
+[excel-path run1 natural] 13:01:26.033 DONE
+[excel-path run1 natural] +3s after the task ended/was stopped: app pids 60900 alive=[60900] (1 of 1)
+[excel-path run1 natural] +10s after the task ended/was stopped: app pids 60900 alive=[60900] (1 of 1)
+[excel-path run1 natural] close: 13:01:41.497 windows of pid 60900: 1
+[excel-path run1 natural] close: 13:01:41.654   handle=30672256 class=XLMAIN title='Excel' rect=2098x1296 iconic=False
+[excel-path run1 natural] close: 13:01:41.808   close 30672256 => True
+[excel-path run1 natural] close: 13:01:48.069 windows left: 0
+[excel-path run1 natural] close: 13:01:48.076 DONE
+[excel-path run1 natural] after graceful close, still running: []
+[excel-path run2 natural] 13:01:58.274 started by Start-Process pid=39448, my parent is this task's powershell pid=47124
+[excel-path run2 natural] 13:02:01.709 READY window after 3591 ms class=XLMAIN windowpid=39448 handle=13700756 NEWPIDS=39448
+[excel-path run2 natural] 13:02:01.722 DONE
+[excel-path run2 natural] +3s after the task ended/was stopped: app pids 39448 alive=[39448] (1 of 1)
+[excel-path run2 natural] +10s after the task ended/was stopped: app pids 39448 alive=[39448] (1 of 1)
+[excel-path run2 natural] close: 13:02:17.749 windows of pid 39448: 1
+[excel-path run2 natural] close: 13:02:17.927   handle=13700756 class=XLMAIN title='Excel' rect=2098x1296 iconic=False
+[excel-path run2 natural] close: 13:02:18.099   close 13700756 => True
+[excel-path run2 natural] close: 13:02:24.350 windows left: 0
+[excel-path run2 natural] close: 13:02:24.367 DONE
+[excel-path run2 natural] after graceful close, still running: []
+[excel-path run3 natural] 13:02:33.909 started by Start-Process pid=37052, my parent is this task's powershell pid=61904
+[excel-path run3 natural] 13:02:37.815 READY window after 4094 ms class=XLMAIN windowpid=37052 handle=5375680 NEWPIDS=37052
+[excel-path run3 natural] 13:02:37.829 DONE
+[excel-path run3 natural] +3s after the task ended/was stopped: app pids 37052 alive=[37052] (1 of 1)
+[excel-path run3 natural] +10s after the task ended/was stopped: app pids 37052 alive=[37052] (1 of 1)
+[excel-path run3 natural] close: 13:02:54.992 windows of pid 37052: 1
+[excel-path run3 natural] close: 13:02:55.175   handle=5375680 class=XLMAIN title='Excel' rect=2098x1296 iconic=False
+[excel-path run3 natural] close: 13:02:55.353   close 5375680 => True
+[excel-path run3 natural] close: 13:03:01.591 windows left: 0
+[excel-path run3 natural] close: 13:03:01.597 DONE
+[excel-path run3 natural] after graceful close, still running: []
+[earth-explorer run1 natural] 13:03:11.307 started by explorer.exe shell:AppsFolder (not a child of this task)
+[earth-explorer run1 natural] 13:03:16.473 READY window after 5207 ms class=Qt5QWindowIcon windowpid=24984 handle=3932864 NEWPIDS=24984
+[earth-explorer run1 natural] 13:03:16.484 DONE
+[earth-explorer run1 natural] +3s after the task ended/was sto

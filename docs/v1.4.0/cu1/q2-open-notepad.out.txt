@@ -1,0 +1,4 @@
+# Q2 product end-to-end: Open app Notepad on Ryzen (overlord), 2026-12-20T04:42:13Z
+POST /mission/api/missions/_none/open-app {node_id:overlord, desktop_app:notepad}
+{"pane_id":"desktop:659330","node_id":"n-local","title":"<owner file> - Notepad","desktop_app":"notepad","window":{"title":"<owner file> - Notepad","process":"Notepad","pid":55336},"window_query":{"name":"<owner file> - Notepad","process":"Notepad"},"source":"owner_open_app","opened_by":"<owner-email>"}
+HTTP 200 total 11.102544s

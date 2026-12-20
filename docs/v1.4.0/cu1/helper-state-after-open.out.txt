@@ -1,0 +1,11 @@
+2026-12-20T12:42:43.6359957+08:00
+--- helper processes
+pid=61064 session=1 parent=3528 started=2026-12-20T12:42:18.3406079+08:00 cmd="powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\ProgramData\Trellis\aux\a\node_modules\@trellis\pane\src\desktop\helper\uia-helper.ps1" -Port 63519 -TokenFile <elided>
+--- parent of helper
+parent: svchost.exe pid=3528 sess=0
+--- trellis-uia tasks
+trellis-uia-64424b00 state=Ready user=<owner-user> logon=Interactive run=Limited lastRun=12/02/2026 08:23:42 lastResult=1
+trellis-uia-844c502e state=Running user=<owner-user> logon=Interactive run=Limited lastRun=12/20/2026 12:42:18 lastResult=267009
+trellis-uia-8f5c4e6f state=Ready user=<owner-user> logon=Interactive run=Limited lastRun=12/16/2026 13:55:49 lastResult=1
+--- notepad processes
+notepad pid=55336 sess=1 started=2026-12-20T12:42:22.0807415+08:00
