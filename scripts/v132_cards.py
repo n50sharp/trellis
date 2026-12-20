@@ -102,6 +102,8 @@ GO62N = ("Cheng 19 Dec: 'There is no need to verify each step rather verify the 
 GO62O = ("Cheng 20 Dec: 'There is no need to verify each step rather verify the outcomes ... verify the part of what he see.' "
          "and 'Install after build and do full test again'")
 GO62P = "Cheng 20 Dec: 'After you sort out the opus issues.' (about Claude Opus 5.5 on Kheira)"
+GO62R = ("Cheng 19 Dec: 'There is no need to verify each step rather verify the outcomes. The concern i have is the agent claimed he did these steps but didn't. ... "
+         "Basically is to verify the part of what he see.'")
 GO62 = "Cheng 19 Dec: 'Approved the remaining build and then install' (the K62 gaps from k62a that were never carded)"
 
 
@@ -1121,6 +1123,32 @@ CARDS = [
            "OPEN (build the default, say so): the repeat gets the first call's result text word for word; the stop on a real loop is unchanged."],
     test="turn_stop.test.ts and r181_wall_hang.test.ts: three identical pane_snapshot calls in one reply all return the first call's result (red on main); the same call across replies still stops the turn",
     out="loop.ts and the model call code; pane driver, pane skill and mission code; the claude bridge; any install, restart or live Ryzen run; effibit01"),
+
+  # ------------------------------------------------------------------ wave 22 (k62o shipped in v1.3.6 but a text-box quote in the page-read format still blocks on Ryzen)
+  C(key="k62r", kind="fix", who="t3-claude", pts=3, wave=22, after=["k62o"], item="5", owner=True, go=GO62R,
+    title='v1.3.7 k62r: a card gate quotes a text-box value as "(value ...)" and is refused as not on the page (diagnose first)',
+    owns=[MI + "card/accept.ts", MI + "card/accept.test.ts", MI + "runner/card_loop.ts", MI + "runner/card_loop.test.ts", MI + "runner/card_evidence.test.ts", LEARN],
+    accept=ACC("mission"),
+    steps=["Why (VERIFIED, real Ryzen run on v1.3.6, full test, 20 Dec 12:14-12:17, ~/.cache/mission-cards-ryzen/20261220T121428-cards, summary.txt and mission.json block.text). Cards-style mission 'route Marina Bay Sands to Sentosa in OSIRIS' blocks at card 1: "
+           "'Card 1 not done: G1 ok The report gives minutes, kilometres, G2 FAIL The page shows the reported result (not on the page as you quoted it: \"Choose a start (value \"Marina Bay Sands\")\"; not on the page as you quoted it: \"Choose a destination (val...)'. "
+           "So v1.3.6 (k62o merged 054c08ed) still blocks: the agent quoted a text-box value in the page-read format and the gate counts the quote as missing from the page (a proven miss) instead of reading a text-box value as seen. "
+           "The same mission passes in steps style (292s) on the same build. Earlier v1.3.5 failures: 20261220T091202-cards, 20261219T205330-cards. "
+           "Cheng's rule: verify the outcome by what the agent saw; catch a claimed action that did not happen, never refuse what the page shows. "
+           "Code: find the exact files with trail. " + TR("trail ask 'card gate quoted text box value not on the page'", "trail callers quotedBox", "trail skeleton aux/packages/mission/src/runner/card_loop.ts"),
+           "REPRODUCE (step 1, diagnose first): read the FULL G2 text (mission.json block.text and chat.txt in that run directory) and the gate's evidence, then replay it through checkMatch in card_loop.ts, acceptCard in accept.ts and the card_loop tests. "
+           "Quote the agent's quotes, the page read, each verdict and the line of code that returned it.",
+           "VERIFIED vs GUESS (step 2), line by line in the handoff; read the code, do not guess. Orchestrator's reading, UNPROVEN until replayed: quotedBox (card_loop.ts ~L197) matches only a quote that starts with the role word "
+           "(textbox, searchbox or combobox, then the name, then (value \"...\")); the agent's quote has no role word, so quotedBox is undefined, confirmedText searches outsideBoxes(page.lines) (boxes left out by design), "
+           "the quote lands in `not` (~L262) and the gate is met=no. Say why k62o did not cover this and whether the page read holds that textbox. If it is something else, say what, with the quoted code.",
+           "RED TESTS (step 3) first, failing on main (quote the run; mission tests only through ryzen-test.sh mission): (a) the exact quote 'Choose a start (value \"Marina Bay Sands\")' against a page read with that textbox: not met=no; "
+           "(b) the same with the role word and ref kept (k62m C); (c) the bare value 'Marina Bay Sands' when the page holds it only as a text-box value.",
+           "FIX (step 4), smallest change in owns. A quote whose content is on the fresh page read as a text-box value (name and value, with or without the '(value ...)' wrapper and the role word) counts as seen. Tests that must also pass: "
+           "(d) a quote naming text absent from the page, or a text box holding a different value, STILL fails (met=no); (e) a claimed action (typed, clicked, picked) with no matching OK action in the record STILL fails (k62m's receipt check is not weakened); "
+           "(f) the k62j clock and counter rule is unchanged; a box holds what somebody typed, so a result number still needs a quoted line outside the boxes. "
+           "If the cause or the change is outside owns (card/types.ts, card/report.ts, cards_prompt.ts, step_check.ts, steps.ts, step_loop.ts, pane or skill code), STOP, build nothing, say in result.json which file and why, and do not widen owns. "
+           "OPEN (build the default, say so): match by name and value from the quote, loosely (case, spacing); both must match one textbox line."],
+    test="card_loop.test.ts, card_evidence.test.ts and accept.test.ts: the real quote 'Choose a start (value \"Marina Bay Sands\")' against a page with that textbox counts as seen (red on main); a quote of text absent from the page still fails; a claimed action missing from the record still fails",
+    out="card/types.ts, card/report.ts, cards_prompt.ts, step_check.ts, steps.ts, step_loop.ts; pane and skill code; install, restart or live Ryzen run; effibit01"),
 ]
 
 
@@ -1132,7 +1160,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l", "k62m", "k62n", "k62o", "k62p", "k62q"}
+PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l", "k62m", "k62n", "k62o", "k62p", "k62q", "k62r"}
 
 
 def lanes():
@@ -1206,7 +1234,7 @@ def check():
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "after must be an earlier wave")
-        assert len(c["title"]) <= 118 and c["title"].startswith(("v1.3.2 ", "v1.3.3 ", "v1.3.5 ", "v1.3.6 ")), (k, len(c["title"]))
+        assert len(c["title"]) <= 118 and c["title"].startswith(("v1.3.2 ", "v1.3.3 ", "v1.3.5 ", "v1.3.6 ", "v1.3.7 ")), (k, len(c["title"]))
         assert c["accept"].endswith("&& echo accept-ok") and "effibit" not in c["accept"], k
         assert LEARN in c["owns"], k
         assert c["kind"] != "build" or c["hold"] or c["go"], (k, "a build card is held or carries the owner's go")
