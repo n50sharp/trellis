@@ -101,6 +101,7 @@ GO62N = ("Cheng 19 Dec: 'There is no need to verify each step rather verify the 
          "(design point D of k62m: a doubt never stops a mission alone)")
 GO62O = ("Cheng 20 Dec: 'There is no need to verify each step rather verify the outcomes ... verify the part of what he see.' "
          "and 'Install after build and do full test again'")
+GO62P = "Cheng 20 Dec: 'After you sort out the opus issues.' (about Claude Opus 5.5 on Kheira)"
 GO62 = "Cheng 19 Dec: 'Approved the remaining build and then install' (the K62 gaps from k62a that were never carded)"
 
 
@@ -1082,6 +1083,44 @@ CARDS = [
            "OPEN (build the default, say so): the mark text is 'not fully checked' plus the gate id and the reason, as k62n."],
     test="accept.test.ts, card_loop.test.ts and card_evidence.test.ts: the real G2 text from 20261220T011409-cards no longer blocks (red on main); a claimed action missing from the record still fails; a proven mismatch still blocks",
     out="card/types.ts, card/report.ts, cards_prompt.ts, step_check.ts, steps.ts, step_loop.ts; pane and skill code; install, restart or live Ryzen run; effibit01"),
+
+  # ------------------------------------------------------------------ wave 21 (Cheng 20 Dec 'After you sort out the opus issues'; two real Opus faults on Ryzen, diagnose first)
+  C(key="k62p", kind="fix", who="t3-claude", pts=3, wave=21, after=["k62n", "cs1a"], item="5", owner=True, go=GO62P,
+    title='v1.3.6 k62p: Claude Opus 5.5 [1m] is refused as "extra usage" on Ryzen, the plain model answers (diagnose first)',
+    owns=[CB + "claudebridge.go", CB + "claudebridge_test.go", CB + "sse.go", AR + "errors.ts", AR + "errors_e1.test.ts", LEARN],
+    accept=ACC(go=True),
+    steps=["Why (VERIFIED by the orchestrator on Ryzen, 20 Dec 2026, Kheira v1.3.5: SYSTEM service, sign-in ngomch@gmail.com, plan max_5x, claude CLI 2.1.351 at C:\\Users\\ngomc\\.local\\bin\\claude.exe). "
+           "With agents set to model 'claude-opus-5-5[1m]' every Kheira ask fails with 'Claude says this needs extra usage or a billing change on your plan' (errors.ts claudePlanStop: status 402, or a raw message matching /extra usage/i). "
+           "The same account, run as SYSTEM through the claude CLI, answers one word for claude-opus-5-5, claude-opus-5-5[1m] and claude-sonnet-5-5 (all 'ready'). Through Kheira with model 'claude-opus-5-5' (no [1m]) 2 of 2 asks were answered. "
+           "It worked with [1m] on v1.3.4 until about 20 Dec 00:40 (+08), then started failing mid-run. The raw upstream status and message are NOT logged anywhere (trellis-aux.log only has the translated sentence), so you must capture them. "
+           + TR("trail ask 'claude bridge model 1m context'", "trail skeleton core/internal/claudebridge/claudebridge.go", "trail callers claudePlanStop", "trail skeleton aux/packages/agent-runtime/src/errors.ts"),
+           "REPRODUCE (step 1) with the real claude CLI 2.1.351 on Ryzen and a local capture server, the method k62k and k62l used (ryzen-test.sh; never install or restart Kheira). Send the one-word ask for the [1m] model and for the plain model, with the headers and betas the bridge forwards "
+           "(the context-1m beta, the full anthropic-beta list) and then without them, and find WHICH part makes Claude demand extra usage. Quote the request the CLI sends, the upstream status and the raw error text. If you cannot reproduce it, say so and stop.",
+           "VERIFIED vs GUESS (step 2), line by line in the handoff. The evidence above is verified; the cause is NOT. Candidates, all unproven: the bridge or the CLI adds the 1M-context beta for a [1m] model and this plan is charged extra for it; "
+           "the [1m] suffix is passed on wrongly; Claude changed the rule for max_5x about 20 Dec 00:40. Say which one the capture shows, with the quoted header or body.",
+           "RED TEST (step 3) first, failing on main (quote the run; Go tests only through ryzen-test.sh go; TypeScript tests through ryzen-test.sh agent-runtime): the real request or error you captured, as a Go test in claudebridge_test.go for the bridge side and an errors_e1.test.ts case for the message side.",
+           "FIX (step 4), smallest change within owns, either do not send what triggers the 1M-context charge, or map the [1m] model correctly; AND log the raw upstream status and message (no token, no secret, cut to a sane length) "
+           "so the next occurrence can be diagnosed from trellis-aux.log. Keep the owner sentence honest: when the cause is that the 1M-context variant needs extra usage on this plan, say exactly that ('the 1M-context variant needs extra usage on this plan'), not a generic billing change. "
+           "Keep every existing bridge and errors test green. If the cause is outside owns (the vendored pi-ai library, models.toml or agent toml on Ryzen, the egress profile, the claude CLI itself), STOP, build nothing, say in result.json which file and why, and do not widen owns. "
+           "OPEN (build the default, say so): which side fixes it: default = the bridge stops asking for the 1M context when the plan cannot use it, and the owner sentence names the 1M variant."],
+    test="claudebridge_test.go and errors_e1.test.ts: the captured [1m] request no longer triggers the extra-usage refusal (red on main), the raw upstream status and message are logged without secrets, the owner sentence names the 1M-context variant when that is the cause",
+    out="the vendored pi-ai library; models.toml and agent toml on Ryzen; the egress profile; the claude CLI; any install or restart of Kheira on Ryzen; effibit01"),
+  C(key="k62q", kind="fix", who="t3-claude", pts=3, wave=21, after=["k62n"], item="5", owner=True, go=GO62P,
+    title="v1.3.6 k62q: Opus reads the page many times in one reply, the repeats are refused and it gives up (diagnose first)",
+    owns=[AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "r181_wall_hang.test.ts", AR + "page_history.ts", AT + "pane.ts", LEARN],
+    accept=ACC("agent-runtime", "tools"),
+    steps=["Why (real Ryzen run, v1.3.5, Claude Opus 5.5 plain model, Kheira's canvas OSIRIS regression, ~/.cache/osiris-ryzen/20261220T001559Z/m2.jsonl, 20 Dec 00:40-00:43 UTC). "
+           "The agent sent many identical 'read the page' (pane_snapshot) calls inside ONE reply. turn_stop.ts:171 (duplicateCallReason) answered all repeats with 'Not run: the same pane_snapshot call with the same arguments is already in this reply (call <id>); use its result.' "
+           "and the agent then told the owner 'I could not read the page three times; nothing changed on the page' after 57 steps, never finishing the route. The same request passed on DeepSeek v4.1 flash at the same build (18 min, 8.1 km via Keppel Road). "
+           + TR("trail ask 'duplicate tool call same reply not run'", "trail callers sameCallEarlier", "trail callers duplicateCallReason", "trail skeleton aux/packages/agent-runtime/src/turn_stop.ts"),
+           "REPRODUCE (step 1) from m2.jsonl and the guard code (turn_stop.ts sameCallEarlier, the block near line 392, loop.ts where the result goes back): list each pane_snapshot call of the reply, its id, whether the FIRST call's result was delivered to the model in the same turn, and what the model saw for each repeat. Tests only through ryzen-test.sh agent-runtime.",
+           "VERIFIED vs GUESS (step 2), line by line in the handoff. UNPROVEN: whether the first call's result reaches the model in the same turn, so that 'use its result' is true, or the model never sees it (parallel calls in one reply run together, so the first result may come back only with the repeats). Say which is true, with the quoted lines.",
+           "RED TEST (step 3) first, failing on main (quote the run): a reply with the same pane_snapshot call three times gives the model the same result text for each, not a 'Not run' failure; and a real runaway loop (the same call over and over across replies) still stops with the repeat message (r181_wall_hang.test.ts keeps its coverage).",
+           "FIX (step 4), smallest change within owns, a repeated identical read inside one reply returns the SAME result text as the first call (or is collapsed so the model never sees a failure for a harmless repeat); a side-effect tool is never answered this way; the runaway-loop stop across replies stays. "
+           "Show one real run or a replay of m2.jsonl through the new code. If the cause or change is outside owns (loop.ts, the model call code, pane driver or skill code), STOP, build nothing, say in result.json which file and why, and do not widen owns. "
+           "OPEN (build the default, say so): the repeat gets the first call's result text word for word; the stop on a real loop is unchanged."],
+    test="turn_stop.test.ts and r181_wall_hang.test.ts: three identical pane_snapshot calls in one reply all return the first call's result (red on main); the same call across replies still stops the turn",
+    out="loop.ts and the model call code; pane driver, pane skill and mission code; the claude bridge; any install, restart or live Ryzen run; effibit01"),
 ]
 
 
@@ -1093,7 +1132,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l", "k62m", "k62n", "k62o"}
+PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l", "k62m", "k62n", "k62o", "k62p", "k62q"}
 
 
 def lanes():
