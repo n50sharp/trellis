@@ -157,9 +157,11 @@ export interface HelperLayerOptions {
   scriptPath?: string;
   /** `direct`: this process runs in the owner's session. `task`: it runs as SYSTEM in session 0 (needs `user`). Default: from the environment. */
   mode?: "direct" | "task";
-  /** The logged-in user the helper runs as (task mode), DOMAIN\\user or user. Default: $TRELLIS_UIA_USER. */
+  /** The logged-in user the helper runs as (task mode), DOMAIN\\user or user. Default: console user lookup, falling back to $TRELLIS_UIA_USER. */
   user?: string;
   env?: NodeJS.ProcessEnv;
+  /** Test seam: looks up the user currently signed in at the console session. Default: query/WTS via exec.powershell. */
+  consoleUser?: () => Promise<string | undefined> | string | undefined;
   /** Test seam: replaces startHelper. */
   start?: (o: Parameters<typeof startHelper>[0]) => Promise<StartedHelper>;
   exec?: HelperExec;
@@ -192,14 +194,38 @@ function psExec(): HelperExec {
   };
 }
 
-/** The mode this process can start the helper in: `direct` for a user process, `task` for SYSTEM (its name ends in $), when a user is named. */
-export function helperMode(env: NodeJS.ProcessEnv = process.env): { mode: "direct" | "task"; user?: string } | undefined {
+export const NOBODY_SIGNED_IN = "nobody is signed in on this machine";
+
+export type HelperModeResult =
+  | { mode: "direct" | "task"; user?: string; reason?: undefined }
+  | { mode?: undefined; user?: undefined; reason: string };
+
+/** Finds the user signed in at the active console session via quser using the existing PowerShell exec. */
+async function queryConsoleUser(exec: HelperExec): Promise<string | undefined> {
+  const r = await exec.powershell(
+    "$l = quser 2>$null | Select-String '\\s+console\\s+\\d+\\s+Active' | Select-Object -First 1; if ($l) { ($l.ToString().Trim() -replace '^>', '' -split '\\s+')[0] }",
+  );
+  if (r.code !== 0) return undefined;
+  const user = r.stdout.trim();
+  return user || undefined;
+}
+
+/** The mode this process can start the helper in: `direct` for a user process, `task` for SYSTEM (its name ends in $), when a user is found at the console or named by TRELLIS_UIA_USER. */
+export function helperMode(
+  env: NodeJS.ProcessEnv = process.env,
+  lookup?: () => string | undefined,
+): HelperModeResult {
   const forced = env.TRELLIS_UIA_MODE === "direct" || env.TRELLIS_UIA_MODE === "task" ? env.TRELLIS_UIA_MODE : undefined;
-  const user = env.TRELLIS_UIA_USER?.trim() || undefined;
   const isSystem = (env.USERNAME ?? "").endsWith("$");
   const mode = forced ?? (isSystem ? "task" : "direct");
-  if (mode === "task" && !user) return undefined; // session 0 and no user to start the helper for
-  return { mode, ...(user ? { user } : {}) };
+  const envUser = env.TRELLIS_UIA_USER?.trim() || undefined;
+  if (mode === "direct") {
+    return { mode, ...(envUser ? { user: envUser } : {}) };
+  }
+  const consoleUser = lookup?.()?.trim() || undefined;
+  const user = consoleUser ?? envUser;
+  if (!user) return { reason: NOBODY_SIGNED_IN }; // session 0 and nobody signed in
+  return { mode, user };
 }
 
 /**
@@ -226,8 +252,25 @@ export function helperLayer(o: HelperLayerOptions = {}): { layer(): Promise<UiaL
   return {
     async layer() {
       if (helper?.client.alive) return helper.client;
-      const how = o.mode ? { mode: o.mode, ...(o.user ? { user: o.user } : {}) } : helperMode(o.env);
-      if (!how || (how.mode === "task" && !(o.user ?? how.user))) return undefined;
+      let how: HelperModeResult;
+      if (o.mode) {
+        how = { mode: o.mode, ...(o.user ? { user: o.user } : {}) };
+      } else {
+        const env = o.env ?? process.env;
+        const forced = env.TRELLIS_UIA_MODE === "direct" || env.TRELLIS_UIA_MODE === "task" ? env.TRELLIS_UIA_MODE : undefined;
+        const isSystem = (env.USERNAME ?? "").endsWith("$");
+        const needsLookup = (forced ?? (isSystem ? "task" : "direct")) === "task" && !o.user;
+        const found = needsLookup
+          ? o.consoleUser
+            ? await o.consoleUser()
+            : await queryConsoleUser(exec)
+          : undefined;
+        how = helperMode(env, () => found);
+      }
+      if (!how.mode || (how.mode === "task" && !(o.user ?? how.user))) {
+        if (how.reason) tellOnce(new Error(how.reason));
+        return undefined;
+      }
       if (!started) {
         hub = new UiaHelperHub();
         const h = hub;

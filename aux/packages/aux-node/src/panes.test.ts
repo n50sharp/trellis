@@ -997,11 +997,37 @@ describe("desktop ops and tools through the production wiring (R75-8b)", () => {
     assert.equal(desktopSupported("darwin"), false);
     assert.equal(desktopSupported("win32"), true);
     assert.deepEqual(helperMode({ USERNAME: "ngomc" }), { mode: "direct" });
-    assert.equal(helperMode({ USERNAME: "HOST$" }), undefined);
+    // A SYSTEM node with nobody signed in and no named user has no desktop: a plain reason, no mode.
+    assert.deepEqual(helperMode({ USERNAME: "HOST$" }), { reason: "nobody is signed in on this machine" });
+    // A SYSTEM node finds the signed-in console user at run time (cu13): that user wins...
+    assert.deepEqual(helperMode({ USERNAME: "HOST$" }, () => "ngomc"), { mode: "task", user: "ngomc" });
+    assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\other" }, () => "ngomc"), { mode: "task", user: "ngomc" });
+    // ...and TRELLIS_UIA_USER is only the fallback when the console lookup finds nobody.
     assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\ngomc" }), { mode: "task", user: "HOST\\ngomc" });
+    assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\ngomc" }, () => undefined), { mode: "task", user: "HOST\\ngomc" });
     const never = helperLayer({ mode: "direct", start: async () => { throw new Error("no console user"); } });
     assert.equal(await never.layer(), undefined);
     await never.close();
+  });
+
+  it("a SYSTEM node with no named user: a console user found at run time gives a desktop; nobody found and no env leaves the layer undefined (cu13)", async () => {
+    const sys = { USERNAME: "HOST$" } as NodeJS.ProcessEnv;
+    // Found at run time: the helper starts, in task mode, for that user.
+    const seen: Array<{ mode?: string; user?: string }> = [];
+    const fakeStarted = { client: { alive: true }, stop: async () => {} } as never;
+    const found = helperLayer({ env: sys, consoleUser: async () => "ngomc", start: async (o) => { seen.push({ mode: o.mode, user: o.user }); return fakeStarted; } });
+    assert.ok(await found.layer());
+    assert.deepEqual(seen, [{ mode: "task", user: "ngomc" }]);
+    await found.close();
+    // Nobody signed in and no TRELLIS_UIA_USER: nothing starts, the layer stays undefined, the reason is told once.
+    let started = 0;
+    const told: string[] = [];
+    const none = helperLayer({ env: sys, consoleUser: async () => undefined, start: async () => { started++; return fakeStarted; }, onError: (m: string) => { told.push(m); } });
+    assert.equal(await none.layer(), undefined);
+    assert.equal(await none.layer(), undefined);
+    assert.equal(started, 0);
+    assert.deepEqual(told, ["desktop helper did not start: nobody is signed in on this machine"]);
+    await none.close();
   });
 
   it("desktopOpsFromSkills reads the uia read_ops of the app-driver skill by app name, uia ops only", async () => {

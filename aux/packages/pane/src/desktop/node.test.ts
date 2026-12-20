@@ -50,7 +50,7 @@ test("helperLayer starts the helper once, on first use, and again after a failed
   await h.close();
   assert.equal(stops, 1);
   assert.equal(desktopSupported("linux"), false);
-  assert.equal(helperMode({ USERNAME: "SERVER$" }), undefined);
+  assert.deepEqual(helperMode({ USERNAME: "SERVER$" }), { reason: "nobody is signed in on this machine" });
 });
 
 // A SYSTEM aux must not leave the one-use token in C:\Windows\Temp, where the signed-in user cannot read it.
@@ -260,4 +260,37 @@ test("D67: NodeDesktop.launch hands extra arguments (the address a browser start
   uia.launchable["c:\\apps\\edge\\msedge.exe"] = () => fakeNotepad();
   await d.launch!('"C:\\Apps\\Edge\\msedge.exe"', { args: ["https://example.com/"] });
   assert.deepEqual(uia.launches, [{ exe: "C:\\Apps\\Edge\\msedge.exe", args: ["https://example.com/"] }]);
+});
+
+test("helperMode uses runtime console-user lookup when USERNAME is a machine account", () => {
+  let called = 0;
+  const lookup = () => {
+    called++;
+    return "EFFIBIT\\alice";
+  };
+  assert.deepEqual(helperMode({ USERNAME: "SERVER$" }, lookup), { mode: "task", user: "EFFIBIT\\alice" });
+  assert.equal(called, 1);
+});
+
+test("helperMode prefers runtime console user over TRELLIS_UIA_USER and falls back when lookup is undefined", () => {
+  const env = { USERNAME: "SERVER$", TRELLIS_UIA_USER: "EFFIBIT\\fallback" };
+  assert.deepEqual(helperMode(env, () => "EFFIBIT\\console"), { mode: "task", user: "EFFIBIT\\console" });
+  assert.deepEqual(helperMode(env, () => undefined), { mode: "task", user: "EFFIBIT\\fallback" });
+});
+
+test("helperMode returns a plain reason when nobody is signed in and TRELLIS_UIA_USER is unset", () => {
+  assert.deepEqual(helperMode({ USERNAME: "SERVER$" }, () => undefined), { reason: "nobody is signed in on this machine" });
+});
+
+test("helperLayer logs nobody is signed in on this machine once when consoleUser returns undefined", async () => {
+  const logged: string[] = [];
+  const h = helperLayer({
+    env: { USERNAME: "SERVER$" },
+    consoleUser: () => undefined,
+    onError: (m) => void logged.push(m),
+  });
+  assert.equal(await h.layer(), undefined);
+  assert.equal(await h.layer(), undefined);
+  assert.equal(logged.length, 1);
+  assert.match(logged[0]!, /nobody is signed in on this machine/);
 });
