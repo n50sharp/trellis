@@ -43,9 +43,9 @@ def ACC(*pkgs, py=None):
     return " && ".join(parts) + " && echo accept-ok"
 
 
-def DOCACC(path):
+def DOCACC(path, last="Cards"):
     """Diagnosis/design cards change no product file: the accept checks the findings file has its fixed sections."""
-    return (f"test -s {path} && grep -q '^## Evidence' {path} && grep -q '^## Verdict' {path} && grep -q '^## Cards' {path} "
+    return (f"test -s {path} && grep -q '^## Evidence' {path} && grep -q '^## Verdict' {path} && grep -q '^## {last}' {path} "
             "&& echo accept-ok")
 
 
@@ -82,6 +82,11 @@ GO160 = (OWNER_GO.replace("his answers to the eight design questions, design sec
          "'Set all the current models and future models are picture enable,  so no need to have the gate to stop it'. Also Cheng 20 Dec: "
          "'Opus 5.5 is picture capable'. Applied here: no model is refused a picture for lacking 'image'; approvals and the owner's model setting stay.")
 
+# cu17 (Cheng 20 Dec 2026, after the v1.4.0 full test on Ryzen: Kheira, plain Claude Opus 5.5, still could not read a picture link)
+GO170 = (OWNER_GO.replace("his answers to the eight design questions, design section 11b", "verbatim, on the Claude picture read") +
+         "'As for the claude pic read, create a card to troubleshoot without building.' Applied here: diagnose only, NO product change; the "
+         "fix, if any, is a separate card the owner approves. Also Cheng 20 Dec: 'Opus 5.5 is picture capable' (the model stays plain "
+         "claude-opus-5-5; no model setting is changed).")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -94,6 +99,8 @@ DIAG = ("\n\nDIAGNOSIS CARD: change NO product file. Reproduce or measure first,
         "'## 1. Question', '## Evidence' (each run: time, stamp dir, the exact lines quoted), '## Verdict' (per question: PROVEN with the "
         "evidence line, or NOT PROVEN and what would prove it), '## Cards' (what the evidence says to change in the v1.4.0 cards, with their "
         "keys, or 'no change'). Raw logs go under the card's folder in docs/v1.4.0/, with no secret, token or owner personal data.")
+DIAG17 = DIAG.replace("'## Cards' (what the evidence says to change in the v1.4.0 cards, with their keys, or 'no change')",
+                      "'## Fix card proposal' (ONE fix card in the form of scripts/v140_cards.py, with exact owns from git ls-files, or 'no fix needed')")
 DESIGNRULE = ("\n\nDESIGN CARD (chiefengineer writes, Reach reviews): read the code first and design to fit it. The file has '## 1. Question', "
               "'## Evidence' (what exists today, file:line), '## Options' (each with cost, risk, rollback), '## Verdict' (the recommendation "
               "and why the others lost; 'OWNER DECIDES' on open points), '## Cards' (the build card(s) in the form of scripts/v140_cards.py, "
@@ -571,6 +578,37 @@ CARDS = [
           "Verdict and '## Cards': does a Cua Driver backend deserve a v1.4.x card, and what the per-act gate would need. No product change."],
    test="none (spike); the rows that failed with ours, each re-run with Cua Driver, with evidence and the version",
    out="installing, updating or removing it (orchestrator); product code; effibit01; anything on a machine other than Ryzen."),
+
+ C(key="cu17", kind="diagnosis", who="t3-claude", pts=3, wave=9, tier="normal", after=["cu12b", "cu16"], go=GO170, diag=DIAG17,
+   title="v1.4.0 cu17: diagnose why Claude Opus 5.5 still cannot read a picture link on Ryzen (diagnose only, no build)",
+   owns=[D + "cu17-claude-picture-read.md", D + "cu17/**", LEARN],
+   accept=DOCACC(D + "cu17-claude-picture-read.md", "Fix card proposal"),
+   steps=["Why. v1.4.0 full test on Ryzen (Kheira 1.4.0, plain claude-opus-5-5 via the Claude account). 'picture link ask' (Overlord told to look at "
+          "https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png) answered: the image tool 'its vision model cannot "
+          "process images', and a screenshot of the open image tab returned nothing ('the pane controller here doesn't return screenshot bytes "
+          "yet'). cu16 (merged) should have removed the picture gate and its side-model detour, so some path still refuses. NOT a fault: the "
+          "'image file ask' was refused pending approval. DO NOT BUILD: no product file, no model setting, no fix, not even a one-line one. " +
+          TR("trail ask 'vision_analyze cannot process images'", "trail callers pickVisionModel", "trail skeleton aux/packages/tools/src/vision.ts"),
+          "Step 1, reproduce on Ryzen through Kheira itself (Ryzen only, never effibit01; install and restart nothing; tell the orchestrator on "
+          "topic 27249 before and after; not while a live desktop card runs): send the SAME ask to Overlord with ~/.hermes/scripts/trellis/"
+          "driver_ryzen.py, in the style of ~/trellis-demo/ryzen-test.sh; 3 runs; keep replies and step lines under " + D + "cu17/ (no token, "
+          "no personal data). Quote the model id the run's own log shows. If a step needs a code change to prove it, STOP and report which "
+          "line and why.",
+          "Step 2, find the code and the literal strings. Known on main: loop.ts L340 throws 'this node's pane controller does not return "
+          "screenshot bytes yet; give a file path or an https URL'; 'vision model cannot process images' is NOT a literal in any non-test .ts or "
+          ".go, so find who says it (tool result, provider or Claude bridge error, or the model's own words). Check, file:line: tools/src/"
+          "vision.ts, vision_model.ts, agent-runtime/src/turn_stop.ts, types.ts (toPiModel, supportsImage), model_table.ts, model_call.ts, "
+          "core/internal/claudebridge/claudebridge.go (does it drop image parts?), cu4's text-only fallback (PICTURE_TEXT_ONLY_LINE is a "
+          "recollection: confirm the constant), registry.ts, context/prune.ts. Also how the link reaches the model (fetched by vision_analyze, "
+          "or an image block).",
+          "Step 3, the chain, link by link (ask, tool call, fetch, image block, model call, bridge, reply), each VERIFIED (run line, log, test, "
+          "quoted code) or GUESS. Name ONE cause: (a) cu16 left a gate or side-model path in vision.ts, vision_model.ts, turn_stop.ts, types.ts "
+          "or model_table.ts; (b) the Claude bridge drops image parts; (c) a tool-result picture dropped by cu4's text-only fallback; (d) the tab "
+          "screenshot source answers no bytes (a second fault: which pane source, why); (e) other, named. Say what would prove it if you could not.",
+          "Step 4, write " + D + "cu17-claude-picture-read.md: '## Evidence', '## Verdict' (per fault, PROVEN or NOT PROVEN), '## Fix card "
+          "proposal': ONE card (title, kind fix, pts, owns from git ls-files, red-on-main test, out of scope). Do not create it."],
+   test="none (diagnosis); three reproductions with the exact reply lines, the code path with file:line, every chain link VERIFIED or GUESS",
+   out="any product code, test or setting change; the image-FILE approval (correct as is); effibit01; the owner's model setting; installing anything; creating the fix card."),
 ]
 
 
@@ -603,7 +641,7 @@ def body_of(c):
     head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"], "tier: " + tier(c)]
     steps = "\n".join(f"{i}. {s}" for i, s in enumerate(c["steps"], 1))
     after = (("This card starts after: " + ", ".join(c["after"]) + " (merged/done first; build on main as it is then).\n\n") if c["after"] else "")
-    extra = (DIAG if c["kind"] == "diagnosis" else DESIGNRULE if c["kind"] == "design" else "") + (LIVE if c["live"] else "")
+    extra = (c.get("diag", DIAG) if c["kind"] == "diagnosis" else DESIGNRULE if c["kind"] == "design" else "") + (LIVE if c["live"] else "")
     review = ("Reviewers: chiefengineer and reach (never the author)." if c["who"] != "chiefengineer" else "Reviewer: reach (the author is chiefengineer).")
     g = c["go"] + "\n\n" if c["go"] else ""
     held = ("HELD CARD, created only on the orchestrator's release: " + c["hold"] + "\n\n") if c["hold"] else ""
