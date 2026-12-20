@@ -1,0 +1,12 @@
+cu12b step 1: are Google Earth Pro and Microsoft Excel installed on Ryzen? Read-only (Test-Path and the file version), 20 Dec 2026,
+over `ssh ryzen`. Nothing was installed, started or changed. Output as printed:
+
+== C:\Program Files\Google\Google Earth Pro\client\googleearth.exe
+
+INSTALLED
+== C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE
+16.0.20625.20232
+INSTALLED
+
+(The Google Earth line has an empty version line: the file exists, its ProductVersion field is empty. Excel 16.0.20625.20232 is the
+same build cu1-diagnose.md line 172 lists.)
