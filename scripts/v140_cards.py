@@ -484,6 +484,35 @@ CARDS = [
    test="desktop_program.test.ts: runs several acts in one call; stops before a sensitive act without sending it; the single act after it asks; limits and mission stop (red on main)",
    out="the helper and driver (cu3/cu6); consent (cu8); a code mode for web panes or other tools; model switching."),
  # ------------------------------------------------------------------ wave 7-9
+ C(key="cu8e", kind="build", who="t3-claude", pts=3, wave=7, tier="normal", after=["cu8", "cu9", "cu16"], go=go(4, 8),
+   title="v1.4.0 cu8e: Owner and AI page lists the apps Kheira may always use on this machine, each with Ask again",
+   owns=[AN + "desktop_apps_http.ts", AN + "desktop_apps_http.test.ts",          # new
+         AN + "panes.ts", AN + "missions.ts", AN + "minion_pages.ts", AN + "minion_pages.test.ts",
+         MS + "welcome.html", MS + "welcome.mjs", MS + "welcome.css", MS + "welcome.test.mjs", LEARN],
+   accept=ACC("aux-node", "mission"),
+   steps=["Why (design 6.2: 'Always' decisions are listed in Setup with 'Ask again'; Cheng Q4: no fixed ban list, so the list is only what the "
+          "owner allowed; Q8: a foreground yes is per mission and never listed). Read " + D + "cu8d-allowed-apps-list.md (merged): sections "
+          "Evidence E1-E5 and Verdict. " + TR("trail skeleton aux/packages/mission/src/memory/memory_http.ts",
+             "trail callers nodeMemoryHttp", "trail skeleton aux/packages/pane/src/desktop/consent.ts"),
+          "Tests first (red on main). desktop_apps_http.test.ts: GET /mission/api/desktop/apps lists only Always apps {app_id, name, kind, since} "
+          "from a real consent store (cu8) in a temp dir; POST /mission/api/desktop/apps/forget {app_id} removes one and returns the new list; "
+          "unknown app_id = 404; no store registered = 404 E_NOT_FOUND; there is NO route that adds an app. minion_pages.test.ts: the route "
+          "answers on the minion and a cross-origin POST is refused (403). welcome.test.mjs: in settings mode the section 'Apps Kheira may use "
+          "on this machine' shows each app with an 'Ask again' button that POSTs forget and redraws; empty list shows 'No app is always allowed. "
+          "Kheira asks in the mission chat the first time it uses an app.'; a 404 hides the section; during first setup it is hidden.",
+          "Build: desktop_apps_http.ts with setNodeDesktopApps(store|null) and nodeDesktopAppsHttp() (the memory_http.ts L115-127 pattern); "
+          "panes.ts calls setNodeDesktopApps where cu8 builds the store (null on close); mount beside nodeMemoryHttp in missions.ts http() "
+          "(L922) and minion_pages.ts (L569-573, after the Host/Origin checks); the section in welcome.html/.mjs/.css under the isolation box. "
+          "Plain words; the line under the list: 'Ask again means Kheira asks you in the chat next time. Using the real mouse and keyboard is "
+          "asked once per mission and is not listed here.'",
+          "Use cu8's store as it is (list / forget). If it has no such methods, STOP and say so; never edit consent.ts (cu8's file). State in the "
+          "handoff what guards the overlord POST (VERIFIED by a test, or say it is a guess).",
+          "OWNER DECISIONS on the two open points of the design (Cheng, 20 Dec 2026, via the orchestrator default): (1) NO chat word to forget "
+          "an app in v1.4.0; the only way to forget is the Ask again button. (2) NO confirm step on Ask again; one press forgets."],
+   test="desktop_apps_http / minion_pages / welcome tests: list only Always apps, Ask again forgets, no add route, cross-origin refused, "
+        "section hidden on 404 and during setup (red on main)",
+   out="the consent store and the chat ask (cu8); a chat word to forget an app (owner decides, not v1.4.0); any list of refused apps (Cheng Q4); "
+       "foreground yeses (per mission, Q8); the team page."),
  C(key="cu12a", kind="build", who="t3-claude", pts=5, wave=7, live=True, after=["cu9", "cu10", "cu11", "cu6b", "cu14b"], go=go(3, 6, 1),
    title="v1.4.0 cu12a: Ryzen native regression script: Notepad x3, Calculator x3, known-picture test, report and checker",
    owns=["scripts/regress-desktop/**", D + "cu12a-regression.md", D + "cu12a/**", LEARN],
