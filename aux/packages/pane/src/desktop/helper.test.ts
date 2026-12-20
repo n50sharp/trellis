@@ -265,3 +265,240 @@ test("the helper script parses clean in PowerShell (skipped where pwsh is not in
   );
   assert.equal(r.status, 0, `PowerShell parse errors: ${r.stdout}${r.stderr}`);
 });
+
+// v1.4.0 cu6a: pointer and keyboard input in the background (design docs/v1.4.0/cu0-computer-use-design.md section 4, levels 4
+// and 3 only; cu2 docs/v1.4.0/cu2-input-spike.md). Every verb answers delivered with its route, or a code; anything the helper
+// pressed is released on error, cancel and helper stop.
+import { parseKeyCombo } from "./helper.ts";
+import { FakeUia, fakeCalculator, fakeNotepad } from "./fake.ts";
+
+const W5 = { handle: "5", title: "Book1 - Excel", className: "XLMAIN", pid: 14344, process: "EXCEL" };
+const answerInput = (p: Record<string, unknown>) => {
+  const at = p["at"] as { runtimeId?: string } | undefined;
+  return at?.runtimeId ? { delivered: true, route: "uia_pattern", via: "Invoke", focusChanged: false } : { delivered: true, route: "window_message", via: "WM_LBUTTONDOWN/UP", child: "EXCEL7", focusChanged: false };
+};
+
+test("input verbs: each sends one `input` request with its shape and reads back delivered, route and focus change", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: { m: string; p: Record<string, unknown> }[] = [];
+  const s = standIn(port, "t", (m, p) => {
+    seen.push({ m, p });
+    return m === "input" ? answerInput(p) : null;
+  });
+  const c = await hub.helper(2000);
+  const r = await c.click(W5, { x: 186, y: 110 });
+  assert.deepEqual(r, { delivered: true, route: "window_message", via: "WM_LBUTTONDOWN/UP", child: "EXCEL7", focusChanged: false });
+  const r2 = await c.click(W5, { runtimeId: "42.7" });
+  assert.deepEqual([r2.delivered, r2.route, r2.via], [true, "uia_pattern", "Invoke"], "UIA pattern first for an element that has one");
+  await c.doubleClick(W5, { x: 1, y: 2 });
+  await c.rightClick(W5, { x: 3, y: 4 });
+  await c.typeText(W5, "cu6 line\n");
+  await c.typeText(W5, "x", { at: { x: 5, y: 6 } });
+  await c.key(W5, "ctrl+shift+Left");
+  await c.scroll(W5, { x: 7, y: 8 }, { dy: 3 });
+  await c.drag(W5, { x: 9, y: 10 }, { x: 400, y: 120 });
+  assert.deepEqual(seen.map((x) => x.p), [
+    { handle: "5", verb: "click", at: { x: 186, y: 110 }, button: "left", count: 1 },
+    { handle: "5", verb: "click", at: { runtimeId: "42.7" }, button: "left", count: 1 },
+    { handle: "5", verb: "click", at: { x: 1, y: 2 }, button: "left", count: 2 },
+    { handle: "5", verb: "click", at: { x: 3, y: 4 }, button: "right", count: 1 },
+    { handle: "5", verb: "type", text: "cu6 line\n" },
+    { handle: "5", verb: "type", text: "x", at: { x: 5, y: 6 } },
+    { handle: "5", verb: "key", key: { mods: [0x11, 0x10], vk: 0x25 } },
+    { handle: "5", verb: "scroll", at: { x: 7, y: 8 }, dy: 3, dx: 0 },
+    { handle: "5", verb: "drag", at: { x: 9, y: 10 }, to: { x: 400, y: 120 } },
+  ]);
+  assert.ok(seen.every((x) => x.m === "input"));
+  s.destroy();
+  await hub.close();
+});
+
+test("input refusals keep their code: background_unavailable, uia_elevated, uia_no_window, uia_outside_window; an old helper says it needs the newer one", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const s = standIn(port, "t", (m, p) => {
+    if (m !== "input") return null;
+    const h = String(p["handle"]);
+    if (h === "100") throw new UiaError("background_unavailable" as never, "Calculator is a suspended UWP app in the background; window messages do not reach it");
+    if (h === "101") throw new UiaError("uia_elevated", "app runs as administrator; Kheira cannot drive it");
+    if (h === "102") throw new UiaError("uia_no_window", "window 102 is gone");
+    if (h === "103") throw new UiaError("uia_outside_window" as never, "the point 900,10 is outside the window (800 x 600)");
+    if (h === "104") throw new UiaError("uia_failed", "unknown method input");
+    return answerInput(p);
+  });
+  const c = await hub.helper(2000);
+  const w = (handle: string) => ({ ...W5, handle });
+  await assert.rejects(c.click(w("100"), { x: 1, y: 1 }), (e: UiaError) => (e.code as string) === "background_unavailable" && /suspended/.test(e.message));
+  await assert.rejects(c.typeText(w("101"), "a"), (e: UiaError) => e.code === "uia_elevated");
+  await assert.rejects(c.key(w("102"), "Enter"), (e: UiaError) => e.code === "uia_no_window");
+  await assert.rejects(c.click(w("103"), { x: 900, y: 10 }), (e: UiaError) => (e.code as string) === "uia_outside_window");
+  await assert.rejects(c.click(w("104"), { x: 1, y: 1 }), (e: UiaError) => e.code === "uia_not_supported" && /newer helper/.test(e.message));
+  s.destroy();
+  await hub.close();
+});
+
+test("input is checked before it is sent: a point must be whole window pixels inside the window, keys must be known, text bounded", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: string[] = [];
+  const s = standIn(port, "t", (m, p) => (seen.push(m), m === "input" ? answerInput(p) : null));
+  const c = await hub.helper(2000);
+  await assert.rejects(c.click(W5, { x: -1, y: 5 }), (e: UiaError) => (e.code as string) === "uia_outside_window");
+  await assert.rejects(c.click(W5, { x: Number.NaN, y: 5 }), (e: UiaError) => (e.code as string) === "uia_outside_window");
+  await assert.rejects(c.drag(W5, { x: 1, y: 1 }, { x: 2.5, y: 1 }), (e: UiaError) => (e.code as string) === "uia_outside_window");
+  await assert.rejects(c.key(W5, "win+r"), (e: UiaError) => e.code === "uia_not_supported");
+  await assert.rejects(c.key(W5, "ctrl+nosuchkey"), (e: UiaError) => e.code === "uia_not_supported");
+  await assert.rejects(c.typeText(W5, ""), (e: UiaError) => e.code === "uia_not_supported");
+  await assert.rejects(c.typeText(W5, "x".repeat(4001)), (e: UiaError) => e.code === "uia_not_supported");
+  await assert.rejects(c.scroll(W5, { x: 1, y: 1 }, { dy: 0 }), (e: UiaError) => e.code === "uia_not_supported");
+  await assert.rejects(c.scroll(W5, { x: 1, y: 1 }, { dy: 99 }), (e: UiaError) => e.code === "uia_not_supported");
+  assert.deepEqual(seen, [], "nothing reached the helper");
+  s.destroy();
+  await hub.close();
+});
+
+test("parseKeyCombo: names, letters, digits, F keys and modifiers to virtual-key codes; the Windows key is refused", () => {
+  assert.deepEqual(parseKeyCombo("Enter"), { mods: [], vk: 0x0d });
+  assert.deepEqual(parseKeyCombo("a"), { mods: [], vk: 0x41 });
+  assert.deepEqual(parseKeyCombo("ctrl+A"), { mods: [0x11], vk: 0x41 });
+  assert.deepEqual(parseKeyCombo("Shift+Tab"), { mods: [0x10], vk: 0x09 });
+  assert.deepEqual(parseKeyCombo("alt+F4"), { mods: [0x12], vk: 0x73 });
+  assert.deepEqual(parseKeyCombo("ctrl+shift+Left"), { mods: [0x11, 0x10], vk: 0x25 });
+  assert.deepEqual(parseKeyCombo("7"), { mods: [], vk: 0x37 });
+  assert.deepEqual(parseKeyCombo("PageDown"), { mods: [], vk: 0x22 });
+  assert.deepEqual(parseKeyCombo("esc"), { mods: [], vk: 0x1b });
+  for (const bad of ["", "ctrl+", "win+r", "meta+a", "ctrl+ctrl+a", "F25", "ab"]) assert.throws(() => parseKeyCombo(bad), (e: UiaError) => e.code === "uia_not_supported", bad);
+});
+
+test("held input: a failed input, a cancelled one and a helper stop each send `release`", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: string[] = [];
+  const s = standIn(port, "t", (m, p) => {
+    seen.push(m === "input" ? `input ${String(p["verb"])}` : m);
+    if (m === "input" && p["verb"] === "drag") throw new UiaError("uia_failed", "post-failed mid-drag");
+    if (m === "release") return 1;
+    return m === "input" ? answerInput(p) : null;
+  });
+  const c = await hub.helper(2000);
+  // error: the helper failed mid-drag; the client asks it to release whatever is still held
+  await assert.rejects(c.drag(W5, { x: 1, y: 1 }, { x: 5, y: 5 }), /mid-drag/);
+  assert.deepEqual(seen.splice(0), ["input drag", "release"]);
+  // success: nothing to release
+  await c.click(W5, { x: 1, y: 1 });
+  assert.deepEqual(seen.splice(0), ["input click"]);
+  // an already-cancelled input never reaches the helper
+  const ac0 = new AbortController();
+  ac0.abort();
+  await assert.rejects(c.click(W5, { x: 1, y: 1 }, { signal: ac0.signal }), (e: UiaError) => /cancelled/.test(e.message));
+  assert.deepEqual(seen.splice(0), []);
+  // releaseInput answers how many keys or buttons the helper let go
+  assert.equal(await c.releaseInput(), 1);
+  seen.splice(0);
+  s.destroy();
+  await hub.close();
+});
+
+test("held input: cancel while the helper is still busy rejects at once and sends `release`", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: string[] = [];
+  const s = standIn(port, "t", (m) => (seen.push(m), m === "release" ? 0 : null), { silent: ["input"] });
+  const c = await hub.helper(2000);
+  const ac = new AbortController();
+  const p = c.drag(W5, { x: 1, y: 1 }, { x: 5, y: 5 }, { signal: ac.signal });
+  await new Promise((r) => setTimeout(r, 30));
+  ac.abort();
+  await assert.rejects(p, (e: UiaError) => e.code === "uia_failed" && /cancelled/.test(e.message) && /released/.test(e.message));
+  assert.deepEqual(seen, ["release"], "the stand-in never answered input; the client still asked for a release");
+  s.destroy();
+  await hub.close();
+});
+
+test("held input: stopping the helper (startHelper().stop and hub.close) sends `release` before `quit`", async () => {
+  const hub = new UiaHelperHub("tk");
+  const seen: string[] = [];
+  const exec: HelperExec = {
+    powershell: async (sc) => {
+      if (sc.includes("Register-ScheduledTask")) setTimeout(() => standIn(hub.port, "tk", (m) => (seen.push(m), m === "release" ? 0 : null)), 20);
+      return { code: 0, stdout: "trellis-uia-xx\n", stderr: "" };
+    },
+    spawnHelper: () => ({ kill() {} }),
+  };
+  const h = await startHelper({ hub, exec, mode: "task", scriptPath: "x.ps1", user: "ngomc", writeTokenFile: async () => "tokfile", timeoutMs: 2000 });
+  await h.stop();
+  assert.deepEqual(seen, ["release", "quit"]);
+  await hub.close();
+});
+
+test("the fixed helper script: input by window messages to the child under the point, never foreground or system input, and release on every way out", () => {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  const cs = ps.slice(ps.indexOf("public class TrellisUiaInput"), ps.indexOf("'@", ps.indexOf("public class TrellisUiaInput")));
+  assert.ok(cs.length > 200, "a TrellisUiaInput C# class added with Add-Type");
+  assert.match(cs, /PostMessage/);
+  assert.match(cs, /ChildWindowFromPointEx/, "the child window under the point");
+  for (const m of ["0x201", "0x202", "0x204", "0x205", "0x100", "0x101", "0x102", "0x20A"]) assert.ok(cs.includes(m), `posts ${m}`);
+  assert.match(cs, /outside the window/, "the point is checked inside the window's rect");
+  assert.match(cs, /ReleaseAll/);
+  assert.match(cs, /SendMessageTimeout/, "a window that does not answer (suspended) is refused, not posted into the void");
+  for (const cls of ["ApplicationFrameWindow", "Microsoft.UI.Content.DesktopChildSiteBridge", "Windows.UI.Core.CoreWindow", "RenderWidgetWindow"]) assert.ok(cs.includes(cls), `refuses ${cls} (cu2)`);
+  // C# 5 (Windows PowerShell 5.1 compiles Add-Type with the old compiler): no string interpolation, no expression bodies
+  assert.doesNotMatch(cs, /\$"|\)\s*=>|\bout var\b|\?\./, "C# 5 only");
+  // never foreground or system input in the helper (cu6b)
+  assert.doesNotMatch(ps, /SetForegroundWindow|SendInput|keybd_event|mouse_event|SetCursorPos|BringWindowToTop|SetActiveWindow/);
+  const fn = ps.slice(ps.indexOf("function InputAct"), ps.indexOf("\nfunction ", ps.indexOf("function InputAct") + 10));
+  assert.match(fn, /finally \{ \[void\]\[TrellisUiaInput\]::ReleaseAll\(\) \}/, "released on every way out of an input");
+  assert.match(fn, /background_unavailable/);
+  assert.match(fn, /uia_elevated/);
+  assert.match(fn, /GetForeground|Foreground\(\)/, "the foreground window is read before and after, never set");
+  assert.match(ps, /'input'\s*\{[^}]*InputAct/);
+  assert.match(ps, /'release'\s*\{[^}]*ReleaseAll/);
+  const tail = ps.slice(ps.lastIndexOf("while (-not $script:quit)"));
+  assert.match(tail, /\[TrellisUiaInput\]::ReleaseAll\(\)/, "released when the helper stops or the socket closes");
+  assert.match(ps, /InnerException/, "a code thrown inside the C# class keeps its code");
+});
+
+test("fake layer: input verbs delivered or refused with the helper's codes, the point checked inside the window", async () => {
+  const f = new FakeUia();
+  const np = f.addWindow(fakeNotepad());
+  const calc = f.addWindow(fakeCalculator());
+  const r = await f.click(np.win, { x: 120, y: 61 });
+  assert.deepEqual([r.delivered, r.route], [true, "window_message"]);
+  const add = np.byId("AddButton")!;
+  const tabsBefore = np.nodes.filter((n) => n.controlType === "TabItem").length;
+  const r2 = await f.click(np.win, { runtimeId: add.runtimeId });
+  assert.deepEqual([r2.route, r2.via], ["uia_pattern", "Invoke"], "UIA pattern first");
+  assert.equal(np.nodes.filter((n) => n.controlType === "TabItem").length, tabsBefore + 1, "the Invoke really acted");
+  assert.equal((await f.rightClick(np.win, { x: 120, y: 61 })).route, "window_message", "no UIA pattern opens a context menu (cu2)");
+  await f.typeText(np.win, "hi");
+  await f.key(np.win, "Enter");
+  await f.scroll(np.win, { x: 10, y: 10 }, { dy: -2 });
+  await f.drag(np.win, { x: 10, y: 10 }, { x: 50, y: 40 });
+  await f.doubleClick(np.win, { x: 10, y: 10 });
+  assert.deepEqual(f.calls.filter((c) => c.startsWith("input")), ["input click 120,61 left x1", `input click ${add.runtimeId} left x1`, "input click 120,61 right x1", "input type 2", "input key 0d", "input scroll 10,10 dy=-2", "input drag 10,10 -> 50,40", "input click 10,10 left x2"]);
+  await assert.rejects(f.click(calc.win, { x: 5, y: 5 }), (e: UiaError) => (e.code as string) === "background_unavailable", "a suspended UWP app (cu2)");
+  await assert.rejects(f.click(np.win, { x: np.rect.w, y: 5 }), (e: UiaError) => (e.code as string) === "uia_outside_window");
+  np.elevated = true;
+  await assert.rejects(f.typeText(np.win, "a"), (e: UiaError) => e.code === "uia_elevated");
+  np.elevated = false;
+  await assert.rejects(f.key({ ...np.win, handle: "999" }, "Enter"), (e: UiaError) => e.code === "uia_no_window");
+  await assert.rejects(f.key(np.win, "win+r"), (e: UiaError) => e.code === "uia_not_supported");
+});
+
+test("fake layer: a button or key pressed when an input fails is released, and releaseInput lets go of anything left", async () => {
+  const f = new FakeUia();
+  const np = f.addWindow(fakeNotepad());
+  f.failInputAfterPress = 1;
+  await assert.rejects(f.drag(np.win, { x: 10, y: 10 }, { x: 50, y: 40 }), (e: UiaError) => e.code === "uia_failed");
+  assert.equal(f.held.size, 0, "nothing stays pressed after the error");
+  assert.ok(f.inputLog.includes("down left") && f.inputLog.includes("release left"), f.inputLog.join(" | "));
+  f.failInputAfterPress = 1;
+  await assert.rejects(f.key(np.win, "ctrl+a"), (e: UiaError) => e.code === "uia_failed");
+  assert.equal(f.held.size, 0);
+  assert.ok(f.inputLog.includes("release ctrl"), f.inputLog.join(" | "));
+  f.held.add("shift");
+  assert.equal(await f.releaseInput(), 1, "stop: anything still held is released");
+  assert.equal(f.held.size, 0);
+  assert.equal(await f.releaseInput(), 0);
+});

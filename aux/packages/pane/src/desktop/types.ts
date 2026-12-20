@@ -92,7 +92,11 @@ export type UiaErrorCode =
   | "uia_stale"
   | "uia_not_supported"
   | "uia_failed"
-  | "uia_timeout";
+  | "uia_timeout"
+  /** cu6a: the background routes (UIA pattern, window message) cannot reach this window or this part of it; level 2/1 (cu6b) may. */
+  | "background_unavailable"
+  /** cu6a: an input point is not inside the window. */
+  | "uia_outside_window";
 
 export class UiaError extends Error {
   readonly code: UiaErrorCode;
@@ -125,6 +129,42 @@ export interface UiaShot {
   h: number;
 }
 
+/**
+ * v1.4.0 cu6a: where a pointer verb lands. A point in window pixels (0,0 is the top-left corner of the window's frame, the
+ * same box the window's picture shows at full size: a point on a scaled picture is multiplied by window width / picture
+ * width first), or the centre of an element of the window's last snapshot, by its runtimeId (a ref's runtimeId).
+ */
+export type UiaInputTarget = { x: number; y: number } | { runtimeId: string };
+
+/** Level 4 (a UIA pattern) or level 3 (window messages posted to the child window under the point). Never foreground input. */
+export type UiaInputRoute = "uia_pattern" | "window_message";
+
+/**
+ * The answer of a background input verb. `delivered` means Windows took it: the pattern call returned, or every message was
+ * posted. It does not prove the app reacted (cu2: read back with a snapshot or a picture before trusting it).
+ */
+export interface UiaInputResult {
+  delivered: true;
+  route: UiaInputRoute;
+  /** What carried it: Invoke, Toggle, ExpandCollapse, SelectionItem, WM_LBUTTONDOWN/UP, WM_CHAR, WM_KEYDOWN/UP, WM_MOUSEWHEEL... */
+  via: string;
+  /** Window class of the child the messages went to (route window_message). */
+  child?: string;
+  /** The foreground window was not the same after the act (a UIA pattern can bring the app to the front, cu2). */
+  focusChanged: boolean;
+}
+
+/** A key with its modifiers, as virtual-key codes (parseKeyCombo in helper.ts makes it from text such as "ctrl+shift+Left"). */
+export interface UiaKeyCombo {
+  mods: number[];
+  vk: number;
+}
+
+export interface UiaInputOpts {
+  /** Cancels the input: the call rejects and anything the helper still holds is released. */
+  signal?: AbortSignal;
+}
+
 /** What the desktop source needs of Windows UI Automation. Every call can throw a UiaError. */
 export interface UiaLayer {
   windows(): Promise<UiaWindow[]>;
@@ -142,6 +182,23 @@ export interface UiaLayer {
   launch?(req: UiaLaunchRequest): Promise<UiaWindow>;
   /** One JPEG of the window (read only: it never moves, restores or clicks it). Absent on a layer that cannot take pictures. */
   capture?(win: UiaWindow, opts?: { maxW?: number; quality?: number }): Promise<UiaShot>;
+  // --- v1.4.0 cu6a: background input (levels 4 and 3 only). Absent on a layer that cannot send input. Each answers delivered or
+  // throws a UiaError: background_unavailable, uia_elevated, uia_no_window, uia_outside_window, uia_not_supported, uia_stale.
+  /** Left click: a UIA pattern (Invoke, Toggle, ExpandCollapse, SelectionItem) for an element that has one, else window messages. */
+  click?(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult>;
+  doubleClick?(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult>;
+  /** Window messages only: no UIA pattern opens a context menu (cu2). */
+  rightClick?(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult>;
+  /** WM_CHAR per character to the child under `at`, or to the window's focused child. */
+  typeText?(win: UiaWindow, text: string, opts?: UiaInputOpts & { at?: UiaInputTarget }): Promise<UiaInputResult>;
+  /** One key with modifiers, "Enter", "ctrl+a", "shift+Tab" (see parseKeyCombo). */
+  key?(win: UiaWindow, key: string, opts?: UiaInputOpts & { at?: UiaInputTarget }): Promise<UiaInputResult>;
+  /** Wheel notches at the point: dy > 0 scrolls down, dx > 0 right. */
+  scroll?(win: UiaWindow, at: UiaInputTarget, by: { dy?: number; dx?: number }, opts?: UiaInputOpts): Promise<UiaInputResult>;
+  /** Left button down at `from`, moved in steps, up at `to`. */
+  drag?(win: UiaWindow, from: UiaInputTarget, to: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult>;
+  /** Lets go of every key and button the helper still holds (error, cancel, helper stop, mission stop); answers how many. */
+  releaseInput?(): Promise<number>;
   /** Starts the event recording (Invoke, Value, Selection, Toggle, ExpandCollapse, TextChanged, Focus, Name). */
   record(win: UiaWindow, onEvent: (e: UiaEvent) => void): Promise<{ stop(): Promise<void> }>;
 }

@@ -19,6 +19,10 @@ import {
   type UiaActVerb,
   type UiaErrorCode,
   type UiaEvent,
+  type UiaInputOpts,
+  type UiaInputResult,
+  type UiaInputTarget,
+  type UiaKeyCombo,
   type UiaLaunchRequest,
   type UiaLayer,
   type UiaReadWhat,
@@ -41,7 +45,50 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
-const CODES = new Set<string>(["uia_unavailable", "uia_no_window", "uia_elevated", "uia_stale", "uia_not_supported", "uia_failed", "uia_timeout"]);
+const CODES = new Set<string>(["uia_unavailable", "uia_no_window", "uia_elevated", "uia_stale", "uia_not_supported", "uia_failed", "uia_timeout", "background_unavailable", "uia_outside_window"]);
+
+// --- v1.4.0 cu6a: background input (design docs/v1.4.0/cu0-computer-use-design.md section 4; cu2-input-spike.md) -------------
+
+const MOD_VK: Record<string, number> = { ctrl: 0x11, control: 0x11, shift: 0x10, alt: 0x12 };
+const NAMED_VK: Record<string, number> = {
+  enter: 0x0d, return: 0x0d, tab: 0x09, esc: 0x1b, escape: 0x1b, backspace: 0x08, space: 0x20, delete: 0x2e, del: 0x2e, insert: 0x2d,
+  home: 0x24, end: 0x23, pageup: 0x21, pagedown: 0x22, left: 0x25, up: 0x26, right: 0x27, down: 0x28,
+  ctrl: 0x11, control: 0x11, shift: 0x10, alt: 0x12,
+};
+const keyRefused = (k: string): UiaError => new UiaError("uia_not_supported", `the key "${k}" is not one Kheira sends (a letter, a digit, F1-F24, Enter, Tab, Esc, Backspace, Delete, Insert, Home, End, PageUp, PageDown, arrows, Space, with ctrl/shift/alt)`);
+
+/** "ctrl+shift+Left" to virtual-key codes. The Windows key is refused: posted to one window it means nothing, and it is system input. */
+export function parseKeyCombo(text: string): UiaKeyCombo {
+  const parts = text.split("+").map((x) => x.trim().toLowerCase());
+  const last = parts.pop() ?? "";
+  const mods: number[] = [];
+  for (const m of parts) {
+    const vk = MOD_VK[m];
+    if (vk === undefined || mods.includes(vk)) throw keyRefused(text);
+    mods.push(vk);
+  }
+  let vk: number | undefined = NAMED_VK[last];
+  if (vk === undefined && /^[a-z0-9]$/.test(last)) vk = last.toUpperCase().charCodeAt(0);
+  const f = /^f([1-9]|1[0-9]|2[0-4])$/.exec(last);
+  if (vk === undefined && f) vk = 0x6f + Number(f[1]);
+  if (vk === undefined) throw keyRefused(text);
+  return { mods, vk };
+}
+
+const MAX_TEXT = 4000;
+const MAX_NOTCHES = 20;
+const outside = (why: string): UiaError => new UiaError("uia_outside_window", why);
+/** A point is whole, non-negative window pixels (the helper checks the far edges against the window's rect). */
+function checkTarget(t: UiaInputTarget): UiaInputTarget {
+  if ("runtimeId" in t) {
+    if (typeof t.runtimeId !== "string" || !t.runtimeId) throw new UiaError("uia_stale", "no element given");
+    return { runtimeId: t.runtimeId };
+  }
+  if (!Number.isInteger(t.x) || !Number.isInteger(t.y)) throw outside(`the point ${t.x},${t.y} is not whole window pixels`);
+  if (t.x < 0 || t.y < 0) throw outside(`the point ${t.x},${t.y} is outside the window`);
+  return { x: t.x, y: t.y };
+}
+const cancelled = (): UiaError => new UiaError("uia_failed", "the input was cancelled; every key and button the helper held was released");
 
 /** Speaks to one connected helper. Every method can throw a UiaError. */
 export class UiaHelperClient implements UiaLayer {
@@ -175,6 +222,69 @@ export class UiaHelperClient implements UiaLayer {
     if (!r || typeof r.jpeg !== "string" || !r.jpeg) throw new UiaError("uia_failed", "the helper gave no picture of the window");
     return { jpeg: r.jpeg, w: Number(r.w) || 0, h: Number(r.h) || 0 };
   }
+  /**
+   * One background input. On an error, a timeout or a cancel the helper is asked to release whatever it still holds (it also
+   * releases in its own finally; this covers a request it never finished). A cancel rejects at once.
+   */
+  private async input(win: UiaWindow, p: Record<string, unknown>, opts: UiaInputOpts = {}): Promise<UiaInputResult> {
+    const signal = opts.signal;
+    if (signal?.aborted) throw cancelled();
+    const req = this.request<UiaInputResult | null>("input", { handle: win.handle, ...p }, 30_000);
+    req.catch(() => undefined); // a cancelled call stops listening; its late answer must not become an unhandled rejection
+    let onAbort: (() => void) | undefined;
+    try {
+      const r = signal
+        ? await Promise.race([req, new Promise<never>((_, rej) => signal.addEventListener("abort", (onAbort = () => rej(cancelled())), { once: true }))])
+        : await req;
+      if (!r || r.delivered !== true) throw new UiaError("uia_failed", "the helper did not confirm the input");
+      return { delivered: true, route: r.route, via: String(r.via ?? ""), ...(r.child ? { child: String(r.child) } : {}), focusChanged: r.focusChanged === true };
+    } catch (e) {
+      await this.releaseInput().catch(() => 0);
+      if (e instanceof UiaError && /unknown method input/.test(e.message)) throw new UiaError("uia_not_supported", "this machine's desktop helper cannot send input (it needs the newer helper)");
+      throw e;
+    } finally {
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+    }
+  }
+  click(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult> {
+    return this.pointer(win, at, "left", 1, opts);
+  }
+  doubleClick(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult> {
+    return this.pointer(win, at, "left", 2, opts);
+  }
+  rightClick(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult> {
+    return this.pointer(win, at, "right", 1, opts);
+  }
+  private async pointer(win: UiaWindow, at: UiaInputTarget, button: "left" | "right", count: 1 | 2, opts?: UiaInputOpts): Promise<UiaInputResult> {
+    return this.input(win, { verb: "click", at: checkTarget(at), button, count }, opts);
+  }
+  async typeText(win: UiaWindow, text: string, opts: UiaInputOpts & { at?: UiaInputTarget } = {}): Promise<UiaInputResult> {
+    if (typeof text !== "string" || !text) throw new UiaError("uia_not_supported", "there is no text to type");
+    if (text.length > MAX_TEXT) throw new UiaError("uia_not_supported", `at most ${MAX_TEXT} characters are typed in one go`);
+    return this.input(win, { verb: "type", text, ...(opts.at ? { at: checkTarget(opts.at) } : {}) }, opts);
+  }
+  async key(win: UiaWindow, key: string, opts: UiaInputOpts & { at?: UiaInputTarget } = {}): Promise<UiaInputResult> {
+    const combo = parseKeyCombo(key);
+    return this.input(win, { verb: "key", key: combo, ...(opts.at ? { at: checkTarget(opts.at) } : {}) }, opts);
+  }
+  async scroll(win: UiaWindow, at: UiaInputTarget, by: { dy?: number; dx?: number }, opts?: UiaInputOpts): Promise<UiaInputResult> {
+    const dy = by.dy ?? 0;
+    const dx = by.dx ?? 0;
+    if (!Number.isInteger(dy) || !Number.isInteger(dx) || (dy === 0 && dx === 0) || Math.abs(dy) > MAX_NOTCHES || Math.abs(dx) > MAX_NOTCHES) throw new UiaError("uia_not_supported", `scroll by whole wheel notches, 1 to ${MAX_NOTCHES} each way`);
+    return this.input(win, { verb: "scroll", at: checkTarget(at), dy, dx }, opts);
+  }
+  async drag(win: UiaWindow, from: UiaInputTarget, to: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult> {
+    return this.input(win, { verb: "drag", at: checkTarget(from), to: checkTarget(to) }, opts);
+  }
+  /** Lets go of every key and button the helper holds; a helper without the op holds nothing (it never sent input). */
+  async releaseInput(): Promise<number> {
+    try {
+      return Number(await this.request("release", {}, 5_000)) || 0;
+    } catch (e) {
+      if (e instanceof UiaError && /unknown method release/.test(e.message)) return 0;
+      throw e;
+    }
+  }
   async isElevated(win: UiaWindow): Promise<boolean | undefined> {
     const r = await this.request<boolean | null>("isElevated", { handle: win.handle });
     return r === null ? undefined : r;
@@ -195,7 +305,9 @@ export class UiaHelperClient implements UiaLayer {
       },
     };
   }
+  /** Held-input release first (helper stop), then the helper ends (it also releases on its way out). */
   async quit(): Promise<void> {
+    await this.releaseInput().catch(() => 0);
     await this.request("quit", {}, 3_000).catch(() => undefined);
     this.socket.destroy();
   }

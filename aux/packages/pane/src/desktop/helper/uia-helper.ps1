@@ -2,8 +2,10 @@
 # the desktop source. It connects OUT to the Trellis aux on 127.0.0.1:<Port>, proves itself with a one-use token, then answers
 # one JSON request per line. Fixed file, no script text is generated at run time (spike section 6: a fixed, signed file looks
 # less like macro or keylogger behaviour to an active AV than inline generated code). PowerShell 5.1, in-box assemblies only.
-# Spike basis: docs/spikes/r75-uia-spike.md. Acts only through UIA patterns; the one use of SendKeys is closing the scratch tab
-# the op opened itself (the Close Tab button exists in the UIA tree only while the pointer hovers it).
+# Spike basis: docs/spikes/r75-uia-spike.md. Ops act through UIA patterns; the one use of SendKeys is closing the scratch tab
+# the op opened itself (the Close Tab button exists in the UIA tree only while the pointer hovers it). v1.4.0 cu6a adds
+# background input (the 'input' request): a UIA pattern first, else window messages posted to one child window; it never
+# moves the real pointer, never types on the system keyboard and never brings a window to the front.
 param([Parameter(Mandatory)][int]$Port, [string]$TokenFile = '', [string]$Token = '')
 $ErrorActionPreference = 'Stop'
 if (-not $Token -and $TokenFile) { $Token = (Get-Content -Raw -Path $TokenFile).Trim(); Remove-Item -Path $TokenFile -ErrorAction SilentlyContinue }
@@ -75,7 +77,193 @@ public class TrellisUiaShotNative {
 '@
 }
 
+# v1.4.0 cu6a: background input, level 3 of the design's ladder (docs/v1.4.0/cu0-computer-use-design.md section 4, proven in
+# docs/v1.4.0/cu2-input-spike.md: Excel grid click, Notepad right-click, Earth toolbar click). Messages are POSTED to the child
+# window under the point, in that child's client coordinates; the real pointer and the focus are never touched (no foreground
+# or system input here, that is cu6b). Every key or button posted down is in `held` until its up is posted: ReleaseAll posts
+# the ups left (on error, cancel, helper stop, mission stop).
+if (-not ('TrellisUiaInput' -as [type])) {
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+public class TrellisUiaInput {
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize; public int flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
+  [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr parent, POINT pt, uint flags);
+  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref POINT pt);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
+
+  // cu2: a UWP frame (Calculator: suspended in the background, post-failed err=183) and a WinUI island (Notepad's File menu:
+  // state stayed Collapsed) do not take window messages.
+  static readonly string[] Refused = { "ApplicationFrameWindow", "ApplicationFrameInputSinkWindow", "Windows.UI.Core.CoreWindow", "Microsoft.UI.Content.DesktopChildSiteBridge", "Windows.UI.Composition.DesktopWindowContentBridge" };
+
+  class Held { public IntPtr H; public uint Up; public IntPtr W; public IntPtr L; public string Name; }
+  static readonly List<Held> held = new List<Held>();
+  static readonly object gate = new object();
+
+  static Exception Err(string code, string msg) { Exception e = new Exception(msg); e.Data["code"] = code; return e; }
+  static string ClassOf(IntPtr h) { StringBuilder b = new StringBuilder(256); GetClassName(h, b, 256); return b.ToString(); }
+  static string TextOf(IntPtr h) { StringBuilder b = new StringBuilder(256); GetWindowText(h, b, 256); return b.ToString(); }
+  static IntPtr L(int x, int y) { return new IntPtr(unchecked((int)(((uint)(y & 0xFFFF) << 16) | (uint)(x & 0xFFFF)))); }
+  static POINT Client(TrellisUiaHit t) { POINT c; c.X = t.ScreenX; c.Y = t.ScreenY; ScreenToClient(t.Child, ref c); return c; }
+
+  public static IntPtr Foreground() { return GetForegroundWindow(); }
+
+  /// <summary>A point in window pixels (0,0 = the frame's top-left) to the deepest visible child window under it. Walks the
+  /// window's own children, so a window of another app lying on top of that spot is never the target.</summary>
+  public static TrellisUiaHit At(IntPtr top, int wx, int wy) {
+    if (!IsWindow(top)) throw Err("uia_no_window", "the window is gone");
+    if (IsIconic(top)) throw Err("background_unavailable", "the window is minimised; window messages need it restored (bring it to the front, cu6b)");
+    RECT r; if (!GetWindowRect(top, out r)) throw Err("uia_no_window", "could not read the window size");
+    int w = r.Right - r.Left; int h = r.Bottom - r.Top;
+    if (wx < 0 || wy < 0 || wx >= w || wy >= h) throw Err("uia_outside_window", "the point " + wx + "," + wy + " is outside the window (" + w + " x " + h + ")");
+    POINT s; s.X = r.Left + wx; s.Y = r.Top + wy;
+    IntPtr cur = top;
+    for (int i = 0; i < 32; i++) {
+      POINT c = s; ScreenToClient(cur, ref c);
+      IntPtr k = ChildWindowFromPointEx(cur, c, 0x1 | 0x2 | 0x4);   // skip invisible, disabled, transparent
+      if (k == IntPtr.Zero || k == cur) break;
+      cur = k;
+    }
+    TrellisUiaHit hit = new TrellisUiaHit(); hit.Top = top; hit.Child = cur; hit.Cls = ClassOf(cur); hit.ScreenX = s.X; hit.ScreenY = s.Y;
+    return hit;
+  }
+  /// <summary>A screen point (an element's centre), checked inside the window like a window-pixel point.</summary>
+  public static TrellisUiaHit AtScreen(IntPtr top, int sx, int sy) {
+    RECT r; if (!IsWindow(top) || !GetWindowRect(top, out r)) throw Err("uia_no_window", "the window is gone");
+    return At(top, sx - r.Left, sy - r.Top);
+  }
+  /// <summary>Where keys go when no point is given: the window thread's focused child when it is inside this window, else the window.</summary>
+  public static TrellisUiaHit Focus(IntPtr top) {
+    if (!IsWindow(top)) throw Err("uia_no_window", "the window is gone");
+    uint pid; uint tid = GetWindowThreadProcessId(top, out pid);
+    GUITHREADINFO gi = new GUITHREADINFO(); gi.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+    IntPtr f = top;
+    if (GetGUIThreadInfo(tid, ref gi) && gi.hwndFocus != IntPtr.Zero && (gi.hwndFocus == top || IsChild(top, gi.hwndFocus))) f = gi.hwndFocus;
+    RECT r; GetWindowRect(f, out r);
+    TrellisUiaHit hit = new TrellisUiaHit(); hit.Top = top; hit.Child = f; hit.Cls = ClassOf(f); hit.ScreenX = r.Left; hit.ScreenY = r.Top;
+    return hit;
+  }
+  /// <summary>Refuses what cu2 measured as not delivered, and a window that does not answer, instead of posting into the void.</summary>
+  public static void Check(TrellisUiaHit t) {
+    string topCls = ClassOf(t.Top);
+    foreach (string c in Refused) {
+      if (topCls == c || t.Cls == c) throw Err("background_unavailable", "this part of the window is a " + c + " (a UWP or WinUI surface): background window messages do not reach it. Click an element that has a UIA pattern, or bring the app to the front (cu6b)");
+    }
+    // cu2 14:57:42..14:58:03: Google Earth's 3D view (OpenGL) showed no change for double-click, right-click, wheel, drag or keys
+    if (t.Cls.StartsWith("Qt") && TextOf(t.Child) == "RenderWidgetWindow") throw Err("background_unavailable", "Google Earth's 3D view does not take background input; bring it to the front (cu6b)");
+    IntPtr res;
+    if (SendMessageTimeout(t.Child, 0, IntPtr.Zero, IntPtr.Zero, 0x2, 1000, out res) == IntPtr.Zero) throw Err("background_unavailable", "the window does not answer (suspended or busy), so window messages would not be handled");
+  }
+
+  static void Post(IntPtr h, uint msg, IntPtr w, IntPtr l) {
+    if (PostMessage(h, msg, w, l)) return;
+    int e = Marshal.GetLastWin32Error();
+    if (e == 5) throw Err("uia_elevated", "Windows refused the message: the app runs with higher rights than Kheira");
+    throw Err("background_unavailable", "Windows did not take the message (error " + e + ")");
+  }
+  /// <summary>Posts a down and keeps its up in `held` (kept first, so even a half-done post is let go).</summary>
+  static void Press(IntPtr h, uint down, uint up, IntPtr w, IntPtr l, IntPtr upW, IntPtr upL, string name) {
+    Held x = new Held(); x.H = h; x.Up = up; x.W = upW; x.L = upL; x.Name = name;
+    lock (gate) { held.Add(x); }
+    Post(h, down, w, l);
+  }
+  static void Lift(IntPtr h, uint up, IntPtr w, IntPtr l, string name) {
+    Post(h, up, w, l);
+    lock (gate) {
+      for (int i = held.Count - 1; i >= 0; i--) { if (held[i].H == h && held[i].Up == up && held[i].Name == name) { held.RemoveAt(i); break; } }
+    }
+  }
+  /// <summary>Posts the up of every key and button still held, last pressed first. Answers how many there were.</summary>
+  public static int ReleaseAll() {
+    List<Held> all;
+    lock (gate) { all = new List<Held>(held); held.Clear(); }
+    for (int i = all.Count - 1; i >= 0; i--) { PostMessage(all[i].H, all[i].Up, all[i].W, all[i].L); }
+    return all.Count;
+  }
+
+  /// <summary>WM_MOUSEMOVE (hover), then down/up; a double click adds WM_xBUTTONDBLCLK/up like Windows does.</summary>
+  public static string Click(TrellisUiaHit t, string button, int count) {
+    bool right = button == "right";
+    uint down = right ? 0x204u : 0x201u; uint up = right ? 0x205u : 0x202u; uint dbl = right ? 0x206u : 0x203u;
+    IntPtr mk = new IntPtr(right ? 0x2 : 0x1);
+    POINT c = Client(t); IntPtr l = L(c.X, c.Y);
+    Post(t.Child, 0x200, IntPtr.Zero, l);
+    Press(t.Child, down, up, mk, l, IntPtr.Zero, l, button);
+    Lift(t.Child, up, IntPtr.Zero, l, button);
+    if (count == 2) { Press(t.Child, dbl, up, mk, l, IntPtr.Zero, l, button); Lift(t.Child, up, IntPtr.Zero, l, button); }
+    return right ? "WM_RBUTTONDOWN/UP" : (count == 2 ? "WM_LBUTTONDOWN/UP/DBLCLK" : "WM_LBUTTONDOWN/UP");
+  }
+  /// <summary>Left down at a, moves in steps (to a's child, in its coordinates, like a captured pointer), up at b.</summary>
+  public static string Drag(TrellisUiaHit a, TrellisUiaHit b, int steps, int stepMs) {
+    if (steps < 1) steps = 1; if (steps > 50) steps = 50; if (stepMs < 0) stepMs = 0; if (stepMs > 100) stepMs = 100;
+    POINT ca = Client(a); IntPtr la = L(ca.X, ca.Y);
+    Post(a.Child, 0x200, IntPtr.Zero, la);
+    Press(a.Child, 0x201, 0x202, new IntPtr(0x1), la, IntPtr.Zero, la, "left");
+    POINT last = ca;
+    for (int i = 1; i <= steps; i++) {
+      Thread.Sleep(stepMs);
+      POINT p; p.X = a.ScreenX + (b.ScreenX - a.ScreenX) * i / steps; p.Y = a.ScreenY + (b.ScreenY - a.ScreenY) * i / steps;
+      ScreenToClient(a.Child, ref p);
+      Post(a.Child, 0x200, new IntPtr(0x1), L(p.X, p.Y)); last = p;
+    }
+    Lift(a.Child, 0x202, IntPtr.Zero, L(last.X, last.Y), "left");
+    return "WM_LBUTTONDOWN/MOUSEMOVE/UP";
+  }
+  /// <summary>One wheel message per notch (120). Wheel messages carry SCREEN coordinates. dy > 0 scrolls down, dx > 0 right.</summary>
+  public static string Scroll(TrellisUiaHit t, int dy, int dx) {
+    IntPtr l = L(t.ScreenX, t.ScreenY);
+    int vd = dy > 0 ? -120 : 120; int hd = dx > 0 ? 120 : -120;
+    for (int i = 0; i < Math.Abs(dy); i++) Post(t.Child, 0x20A, new IntPtr(unchecked((int)((uint)(vd & 0xFFFF) << 16))), l);
+    for (int i = 0; i < Math.Abs(dx); i++) Post(t.Child, 0x20E, new IntPtr(unchecked((int)((uint)(hd & 0xFFFF) << 16))), l);
+    return dx != 0 && dy == 0 ? "WM_MOUSEHWHEEL" : "WM_MOUSEWHEEL";
+  }
+  /// <summary>WM_CHAR per UTF-16 unit; a line break is sent as Enter's character (CR).</summary>
+  public static string Type(TrellisUiaHit t, string text) {
+    for (int i = 0; i < text.Length; i++) {
+      char ch = text[i];
+      if (ch == '\r') continue;
+      if (ch == '\n') ch = '\r';
+      Post(t.Child, 0x102, new IntPtr(ch), new IntPtr(1));
+    }
+    return "WM_CHAR";
+  }
+  static bool Extended(int vk) { return (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E; }
+  static IntPtr KeyL(int vk, bool up, bool alt) {
+    uint l = 1u | (MapVirtualKey((uint)vk, 0) << 16);
+    if (Extended(vk)) l |= 1u << 24;
+    if (alt) l |= 1u << 29;
+    if (up) l |= (1u << 30) | (1u << 31);
+    return new IntPtr(unchecked((int)l));
+  }
+  /// <summary>Modifiers down, the key down/up, modifiers up (last first). With alt the SYS key messages, as Windows sends them.</summary>
+  public static string Key(TrellisUiaHit t, int[] mods, int vk) {
+    bool alt = Array.IndexOf(mods, 0x12) >= 0;
+    uint down = alt ? 0x104u : 0x100u; uint up = alt ? 0x105u : 0x101u;
+    foreach (int m in mods) Press(t.Child, down, up, new IntPtr(m), KeyL(m, false, alt), new IntPtr(m), KeyL(m, true, alt), "vk" + m);
+    Press(t.Child, down, up, new IntPtr(vk), KeyL(vk, false, alt), new IntPtr(vk), KeyL(vk, true, alt), "vk" + vk);
+    Lift(t.Child, up, new IntPtr(vk), KeyL(vk, true, alt), "vk" + vk);
+    for (int i = mods.Length - 1; i >= 0; i--) Lift(t.Child, up, new IntPtr(mods[i]), KeyL(mods[i], true, alt), "vk" + mods[i]);
+    return alt ? "WM_SYSKEYDOWN/UP" : "WM_KEYDOWN/UP";
+  }
+}
+public class TrellisUiaHit { public IntPtr Top; public IntPtr Child; public string Cls; public int ScreenX; public int ScreenY; }
+'@
+}
+
 $script:cache = @{}      # handle -> @{ runtimeId -> element } from the last snapshot of that window
+$script:selfElevated = ([TrellisUiaNative]::Elevated($PID) -eq 1)
 $script:rec = $null
 $script:recId = $null
 
@@ -254,6 +442,70 @@ function Shot([string]$handle, [int]$maxW, [int]$quality) {
   } finally { $full.Dispose() }
 }
 
+# v1.4.0 cu6a: one background input. A left click on an element uses its UIA pattern first (level 4: Invoke, Toggle,
+# ExpandCollapse, SelectionItem; cu2 proved ExpandCollapse on Notepad's File menu); everything else is window messages posted
+# to the child window under the point (level 3, TrellisUiaInput). Points are window pixels; an element is aimed at by the
+# centre of its box. Codes: background_unavailable, uia_elevated, uia_no_window, uia_outside_window, uia_stale.
+function ElemCentre([string]$handle, [string]$rid) {
+  $r = (Elem $handle $rid).Current.BoundingRectangle
+  if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { UiaErr 'uia_outside_window' 'the element has no place on the screen (hidden or scrolled away)' }
+  @{ x = [int][Math]::Floor($r.X + $r.Width / 2); y = [int][Math]::Floor($r.Y + $r.Height / 2) }
+}
+function HitOf($top, [string]$handle, $at) {
+  if (-not $at) { UiaErr 'uia_outside_window' 'no point given' }
+  if ($at.runtimeId) { $c = ElemCentre $handle ([string]$at.runtimeId); return [TrellisUiaInput]::AtScreen($top, $c.x, $c.y) }
+  [TrellisUiaInput]::At($top, [int]$at.x, [int]$at.y)
+}
+function PatternClick($el) {
+  $pats = Patterns $el
+  if ($pats -contains 'Invoke') { Act $el 'invoke' $null; return 'Invoke' }
+  if ($pats -contains 'Toggle') { Act $el 'toggle' $null; return 'Toggle' }
+  if ($pats -contains 'ExpandCollapse') {
+    $ec = Pat $el ([System.Windows.Automation.ExpandCollapsePattern]::Pattern) 'ExpandCollapse'
+    if ($ec.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $ec.Collapse() } else { $ec.Expand() }
+    return 'ExpandCollapse'
+  }
+  if ($pats -contains 'SelectionItem') { Act $el 'select' $null; return 'SelectionItem' }
+  $null
+}
+function InputAct($p) {
+  $handle = [string]$p.handle; $win = FindWin $handle; $top = [IntPtr][int64]$handle
+  # UIPI: a non-elevated helper cannot post to an elevated app (Windows drops it silently or refuses with error 5)
+  if ((-not $script:selfElevated) -and ([TrellisUiaNative]::Elevated([int]$win.Current.ProcessId) -eq 1)) { UiaErr 'uia_elevated' 'app runs as administrator; Kheira cannot drive it' }
+  $fg = [TrellisUiaInput]::Foreground(); $verb = [string]$p.verb; $route = 'window_message'; $via = $null; $hit = $null
+  try {
+    if ($verb -eq 'click' -and $p.at -and $p.at.runtimeId -and [string]$p.button -eq 'left' -and [int]$p.count -eq 1) {
+      $via = PatternClick (Elem $handle ([string]$p.at.runtimeId)); if ($via) { $route = 'uia_pattern' }
+    }
+    if (-not $via) {
+      # TrellisUiaInput.Check answers background_unavailable for a UWP frame, a WinUI island, Earth's 3D view and a window that does not answer
+      if ($verb -eq 'click') {
+        $b = [string]$p.button; if ($b -ne 'right') { $b = 'left' }; $n = [int]$p.count; if ($n -ne 2) { $n = 1 }
+        $hit = HitOf $top $handle $p.at; [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Click($hit, $b, $n)
+      } elseif ($verb -eq 'drag') {
+        $hit = HitOf $top $handle $p.at; $to = HitOf $top $handle $p.to; [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Drag($hit, $to, 12, 15)
+      } elseif ($verb -eq 'scroll') {
+        $dy = [int]$p.dy; $dx = [int]$p.dx
+        if (($dy -eq 0 -and $dx -eq 0) -or [Math]::Abs($dy) -gt 20 -or [Math]::Abs($dx) -gt 20) { UiaErr 'uia_not_supported' 'scroll by whole wheel notches, 1 to 20 each way' }
+        $hit = HitOf $top $handle $p.at; [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Scroll($hit, $dy, $dx)
+      } elseif ($verb -eq 'type') {
+        $t = [string]$p.text; if (-not $t -or $t.Length -gt 4000) { UiaErr 'uia_not_supported' 'there is no text to type, or more than 4000 characters' }
+        $hit = if ($p.at) { HitOf $top $handle $p.at } else { [TrellisUiaInput]::Focus($top) }
+        [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Type($hit, $t)
+      } elseif ($verb -eq 'key') {
+        $vk = [int]$p.key.vk; $mods = [int[]]@(@($p.key.mods) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
+        if ($vk -lt 1 -or $vk -gt 254 -or @($mods | Where-Object { @(0x10, 0x11, 0x12) -notcontains $_ }).Count) { UiaErr 'uia_not_supported' 'that key is not one Kheira sends' }
+        $hit = if ($p.at) { HitOf $top $handle $p.at } else { [TrellisUiaInput]::Focus($top) }
+        [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Key($hit, $mods, $vk)
+      } else { UiaErr 'uia_not_supported' "unknown input $verb" }
+    }
+    $r = [ordered]@{ delivered = $true; route = $route; via = $via }
+    if ($hit) { $r['child'] = $hit.Cls }
+    $r['focusChanged'] = ([TrellisUiaInput]::Foreground() -ne $fg)
+    return $r
+  } finally { [void][TrellisUiaInput]::ReleaseAll() }
+}
+
 function Handle($req) {
   $p = $req.p
   switch ($req.m) {
@@ -272,6 +524,8 @@ function Handle($req) {
       $w = FindWin ([string]$p.handle); $script:rec = New-Object TrellisUiaRec; $script:recId = [string]$p.rec; $script:rec.Start($w); return $null
     }
     'recordStop' { if ($script:rec) { $script:rec.Stop(); $script:rec = $null; $script:recId = $null }; return $null }
+    'input' { return (InputAct $p) }
+    'release' { return [TrellisUiaInput]::ReleaseAll() }
     'quit' { $script:quit = $true; return $null }
     default { UiaErr 'uia_failed' "unknown method $($req.m)" }
   }
@@ -285,6 +539,7 @@ function Send($obj) { $writer.WriteLine((ConvertTo-Json -InputObject $obj -Compr
 Send ([ordered]@{ hello = $true; token = $Token; pid = $PID; session = (Get-Process -Id $PID).SessionId; user = $env:USERNAME; elevated = ([TrellisUiaNative]::Elevated($PID) -eq 1) })
 $script:quit = $false
 $pending = $reader.ReadLineAsync()
+try {
 while (-not $script:quit) {
   if ($pending.Wait(100)) {
     $line = $pending.Result
@@ -297,6 +552,8 @@ while (-not $script:quit) {
       Send ([ordered]@{ id = $id; ok = $true; r = $res })
     } catch {
       $code = 'uia_failed'; $ex = $_.Exception
+      # a code thrown inside an Add-Type class (TrellisUiaInput) arrives wrapped in a MethodInvocationException: take the InnerException
+      while (-not ($ex.Data -and $ex.Data['code']) -and $ex.InnerException -and ($ex -is [System.Management.Automation.MethodInvocationException] -or $ex -is [System.Reflection.TargetInvocationException])) { $ex = $ex.InnerException }
       if ($ex.Data -and $ex.Data['code']) { $code = [string]$ex.Data['code'] }
       elseif ($ex -is [System.Windows.Automation.ElementNotAvailableException] -or $ex.GetType().Name -eq 'ElementNotAvailableException') { $code = 'uia_stale' }
       elseif ($ex -is [System.InvalidOperationException]) { $code = 'uia_not_supported' }
@@ -305,5 +562,9 @@ while (-not $script:quit) {
   }
   if ($script:rec) { $s = $null; while ($script:rec.Q.TryDequeue([ref]$s)) { $writer.WriteLine('{"ev":' + $s + ',"rec":' + (ConvertTo-Json -InputObject $script:recId -Compress) + '}') } }
 }
-if ($script:rec) { $script:rec.Stop() }
+} finally {
+  # held-input release when the helper stops: quit, Trellis closed the socket, or the loop died on an error
+  [void][TrellisUiaInput]::ReleaseAll()
+  if ($script:rec) { $script:rec.Stop() }
+}
 try { $client.Close() } catch { }

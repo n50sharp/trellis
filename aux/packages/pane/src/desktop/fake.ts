@@ -3,9 +3,12 @@
 // closed with a "Don't save" prompt). Nothing here touches Windows.
 
 import {
+  ELEVATED_REASON,
   UiaError,
   type UiaActVerb,
   type UiaEvent,
+  type UiaInputResult,
+  type UiaInputTarget,
   type UiaLaunchRequest,
   type UiaLayer,
   type UiaNode,
@@ -15,6 +18,7 @@ import {
   type UiaStartApp,
   type UiaWindow,
 } from "./types.ts";
+import { parseKeyCombo } from "./helper.ts";
 
 export interface FakeNodeInit {
   controlType: string;
@@ -44,6 +48,10 @@ export class FakeWindowState {
   minimised = false;
   nodes: FakeNode[] = [];
   elevated = false;
+  /** The window's size in pixels: an input point must be inside it. */
+  rect = { w: 800, h: 600 };
+  /** cu6a: set when window messages do not reach this app in the background (the helper answers background_unavailable). */
+  backgroundRefused?: string;
   /** Called on every act; may change the tree (that is how the fake apps behave). */
   onAct?: (self: FakeWindowState, n: FakeNode, verb: UiaActVerb, value?: string) => void;
   /** Called after the element `rt` was closed. */
@@ -180,6 +188,111 @@ export class FakeUia implements UiaLayer {
     return { ...w.win };
   }
 
+  // --- cu6a: background input, like the helper: a UIA pattern first for a click on an element, else window messages -----------
+  /** Keys and buttons pressed and not yet let go ("left", "ctrl", "vk41"...). */
+  readonly held = new Set<string>();
+  /** down / up / release, in order. */
+  readonly inputLog: string[] = [];
+  /** The next N inputs fail right after their first press (a window that stops taking input mid-drag). */
+  failInputAfterPress = 0;
+
+  private inputWin(win: UiaWindow): FakeWindowState {
+    const w = this.state(win);
+    if (w.elevated) throw new UiaError("uia_elevated", ELEVATED_REASON);
+    return w;
+  }
+  private spot(w: FakeWindowState, at: UiaInputTarget): string {
+    if ("runtimeId" in at) {
+      if (!w.nodes.some((n) => n.runtimeId === at.runtimeId)) throw new UiaError("uia_stale", "the element is not in the last snapshot of this window");
+      return at.runtimeId;
+    }
+    if (!Number.isInteger(at.x) || !Number.isInteger(at.y) || at.x < 0 || at.y < 0 || at.x >= w.rect.w || at.y >= w.rect.h) throw new UiaError("uia_outside_window", `the point ${at.x},${at.y} is outside the window (${w.rect.w} x ${w.rect.h})`);
+    return `${at.x},${at.y}`;
+  }
+  /** Window messages: presses the keys or buttons in order, lets them go in reverse; anything still held on the way out is released. */
+  private post(w: FakeWindowState, call: string, press: string[], via: string): UiaInputResult {
+    if (w.backgroundRefused) throw new UiaError("background_unavailable", w.backgroundRefused);
+    this.calls.push(call);
+    const mine: string[] = [];
+    try {
+      for (const k of press) {
+        this.held.add(k);
+        mine.push(k);
+        this.inputLog.push(`down ${k}`);
+        if (this.failInputAfterPress > 0) {
+          this.failInputAfterPress--;
+          throw new UiaError("uia_failed", "the window stopped taking input");
+        }
+      }
+      for (const k of [...mine].reverse()) {
+        this.held.delete(k);
+        this.inputLog.push(`up ${k}`);
+      }
+      return { delivered: true, route: "window_message", via, child: w.win.className, focusChanged: false };
+    } finally {
+      for (const k of mine) {
+        if (!this.held.delete(k)) continue;
+        this.inputLog.push(`release ${k}`);
+      }
+    }
+  }
+  private async pointer(win: UiaWindow, at: UiaInputTarget, button: "left" | "right", count: 1 | 2): Promise<UiaInputResult> {
+    const w = this.inputWin(win);
+    const where = this.spot(w, at);
+    const call = `input click ${where} ${button} x${count}`;
+    if ("runtimeId" in at && button === "left" && count === 1) {
+      const n = w.nodes.find((x) => x.runtimeId === at.runtimeId)!;
+      const verb = ([["Invoke", "invoke"], ["Toggle", "toggle"], ["ExpandCollapse", "expand"], ["SelectionItem", "select"]] as const).find(([pat]) => (n.patterns ?? []).includes(pat));
+      if (verb) {
+        this.calls.push(call);
+        await this.act(win, n.runtimeId, verb[1]);
+        return { delivered: true, route: "uia_pattern", via: verb[0], focusChanged: false };
+      }
+    }
+    return this.post(w, call, [button], button === "right" ? "WM_RBUTTONDOWN/UP" : count === 2 ? "WM_LBUTTONDBLCLK" : "WM_LBUTTONDOWN/UP");
+  }
+  click(win: UiaWindow, at: UiaInputTarget): Promise<UiaInputResult> {
+    return this.pointer(win, at, "left", 1);
+  }
+  doubleClick(win: UiaWindow, at: UiaInputTarget): Promise<UiaInputResult> {
+    return this.pointer(win, at, "left", 2);
+  }
+  rightClick(win: UiaWindow, at: UiaInputTarget): Promise<UiaInputResult> {
+    return this.pointer(win, at, "right", 1);
+  }
+  async typeText(win: UiaWindow, text: string, opts: { at?: UiaInputTarget } = {}): Promise<UiaInputResult> {
+    const w = this.inputWin(win);
+    if (opts.at) this.spot(w, opts.at);
+    if (!text) throw new UiaError("uia_not_supported", "there is no text to type");
+    return this.post(w, `input type ${text.length}`, [], "WM_CHAR");
+  }
+  async key(win: UiaWindow, key: string, opts: { at?: UiaInputTarget } = {}): Promise<UiaInputResult> {
+    const combo = parseKeyCombo(key);
+    const w = this.inputWin(win);
+    if (opts.at) this.spot(w, opts.at);
+    const hex = (v: number) => v.toString(16).padStart(2, "0");
+    const mods: Record<number, string> = { 0x11: "ctrl", 0x10: "shift", 0x12: "alt" };
+    const name = (v: number) => mods[v] ?? `vk${hex(v)}`;
+    return this.post(w, `input key ${[...combo.mods, combo.vk].map(hex).join("+")}`, [...combo.mods, combo.vk].map(name), "WM_KEYDOWN/UP");
+  }
+  async scroll(win: UiaWindow, at: UiaInputTarget, by: { dy?: number; dx?: number }): Promise<UiaInputResult> {
+    const w = this.inputWin(win);
+    const where = this.spot(w, at);
+    return this.post(w, `input scroll ${where} ${by.dx ? `dx=${by.dx}` : `dy=${by.dy ?? 0}`}`, [], "WM_MOUSEWHEEL");
+  }
+  async drag(win: UiaWindow, from: UiaInputTarget, to: UiaInputTarget): Promise<UiaInputResult> {
+    const w = this.inputWin(win);
+    const a = this.spot(w, from);
+    const b = this.spot(w, to);
+    return this.post(w, `input drag ${a} -> ${b}`, ["left"], "WM_LBUTTONDOWN/MOUSEMOVE/UP");
+  }
+  async releaseInput(): Promise<number> {
+    const n = this.held.size;
+    for (const k of this.held) this.inputLog.push(`release ${k}`);
+    this.held.clear();
+    return n;
+  }
+
   /** The picture the helper takes; `shotSize` is the window's size, scaled down to `maxW` like the real helper does. */
   shotSize = { w: 1600, h: 900 };
   async capture(win: UiaWindow, opts: { maxW?: number; quality?: number } = {}): Promise<UiaShot> {
@@ -213,6 +326,8 @@ export class FakeUia implements UiaLayer {
 /** Calculator (UWP): buttons that take an Invoke; the display shows what was typed, and `plus`/`equal` work on it. */
 export function fakeCalculator(): FakeWindowState {
   const w = new FakeWindowState({ handle: "100", title: "Calculator", className: "ApplicationFrameWindow", pid: 4776, process: "ApplicationFrameHost" });
+  // cu2 (14:17:14): in the background Windows suspends Calculator's process; a message posted to its CoreWindow fails
+  w.backgroundRefused = "Calculator is a UWP app that Windows suspends in the background; window messages do not reach it (bring it to the front, cu6b)";
   const display = w.add({ controlType: "Text", name: "Display is 0", automationId: "CalculatorResults", patterns: [] });
   for (let d = 0; d <= 9; d++) w.add({ controlType: "Button", name: ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"][d]!, automationId: `num${d}Button`, patterns: ["Invoke"] });
   for (const [id, name] of [["plusButton", "Plus"], ["equalButton", "Equals"], ["clearButton", "Clear"]] as const) w.add({ controlType: "Button", name, automationId: id, patterns: ["Invoke"] });
