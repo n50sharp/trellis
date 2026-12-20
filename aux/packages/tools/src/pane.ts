@@ -5,12 +5,14 @@
 // pane_lease is yield-only (agent to paused); after a hand back the next pane_snapshot carries the owner's note.
 // With ctx.pageViews a read answers with what changed since the agent's last read (page_view.ts), and after each
 // pane_act the code waits for the page to settle and puts that change in the act result itself.
+// v1.4.0 cu14b: desktop_program (desktop_program.ts), code mode for computer use, is registered next to the desktop tools.
 
 import { obj, str, int, num, bool, opt, oneOf, arr } from "@earendil-works/pi-schema";
 import { ToolError, type ToolContext, type ToolSpec } from "./registry.ts";
 import { runSkillTool } from "./run_skill.ts";
 import { sameLook, type PageRead, type PageViews } from "./page_view.ts";
 import { appOpTool, desktopTools, formatOpAnswer, formatOpFailure, type AppOpHost, type DesktopToolHost } from "./app_op.ts";
+import { desktopProgramTool, type DesktopProgramOptions } from "./desktop_program.ts";
 
 export type { AppOpHost, AppOpInfoView, AppOpCallView, AppOpTagged, DesktopToolHost } from "./app_op.ts";
 
@@ -260,7 +262,7 @@ async function settle(h: PaneToolHost, views: PageViews, agentId: string, paneId
 }
 
 /** The pane tools (run_skill shows only where the owner taught a skill) bound to a host resolver (aux-node passes its PaneController). */
-export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined, opts: { settleMs?: readonly number[] } = {}): ToolSpec[] {
+export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined, opts: { settleMs?: readonly number[]; program?: DesktopProgramOptions } = {}): ToolSpec[] {
   const settleMs = opts.settleMs ?? SETTLE_MS;
   const available = (ctx: ToolContext) => (host(ctx) ? true : "no pane controller on this node");
   const need = (ctx: ToolContext): PaneToolHost => {
@@ -455,5 +457,6 @@ export function paneTools(host: (ctx: ToolContext) => PaneToolHost | undefined, 
   };
 
   const appOps = (ctx: ToolContext) => host(ctx)?.appOps;
-  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList, canvasShow, runSkillTool(need, err, base), appOpTool(appOps, base), ...desktopTools((ctx) => host(ctx)?.desktop, base)];
+  const desktop = (ctx: ToolContext) => host(ctx)?.desktop;
+  return [paneOpen, paneSnapshot, paneAct, paneLease, paneList, canvasShow, runSkillTool(need, err, base), appOpTool(appOps, base), ...desktopTools(desktop, base), desktopProgramTool(desktop, base, opts.program)];
 }

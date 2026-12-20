@@ -8,7 +8,7 @@
 //
 // Per turn (a new turnId resets every streak) and result-aware:
 //   - identical calls whose results change are never a loop;
-//   - screen drivers (pane_*, desktop_*, browser_*) and runners (shell, execute_code) always run; the 3rd identical
+//   - screen drivers (pane_*, desktop_*, browser_*; desktop_program too, cu14b) and runners (shell, execute_code) always run; the 3rd identical
 //     call in a row with the same result gets a steer note appended to its result (count included);
 //   - pollers (*_status, *_wait, *_poll, *_get_result, action poll/wait) are never refused or steered;
 //   - read tools (replay "safe" or a read-only `action`): after 2 identical calls with the same result the 3rd is

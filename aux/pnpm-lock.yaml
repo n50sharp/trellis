@@ -138,6 +138,9 @@ importers:
 
   packages/tools:
     dependencies:
+      '@earendil-works/pi-codemode':
+        specifier: file:../../vendor/pi/earendil-works-pi-codemode-1.5.2.tgz
+        version: file:vendor/pi/earendil-works-pi-codemode-1.5.2.tgz
       '@earendil-works/pi-schema':
         specifier: file:../../vendor/pi/earendil-works-pi-schema-1.5.2.tgz
         version: file:vendor/pi/earendil-works-pi-schema-1.5.2.tgz
@@ -250,6 +253,11 @@ packages:
     version: 1.5.2
     engines: {node: '>=22.19.0'}
     hasBin: true
+
+  '@earendil-works/pi-codemode@file:vendor/pi/earendil-works-pi-codemode-1.5.2.tgz':
+    resolution: {integrity: sha512-yi07CJ2SIEviBA9Aoz7scwRh7JciB9w1IV2EuJLHIAzkiy4A05Rt9sc/C6VRBhyWhSRqmoU1Hzg3JlX2XsT3tw==, tarball: file:vendor/pi/earendil-works-pi-codemode-1.5.2.tgz}
+    version: 1.5.2
+    engines: {node: '>=22.19.0'}
 
   '@earendil-works/pi-schema@file:vendor/pi/earendil-works-pi-schema-1.5.2.tgz':
     resolution: {integrity: sha512-hJoyCXWUhsSrXY5wJo2Q4kHXUsR51pNhkJHAMkWRwVMLDRtMDPkKNaa+JlVRVqTw1hjdSxcVVaFLSDbKlaTXEQ==, tarball: file:vendor/pi/earendil-works-pi-schema-1.5.2.tgz}
@@ -493,6 +501,9 @@ packages:
     peerDependenciesMeta:
       kerberos:
         optional: true
+
+  quickjs-wasi@3.6.2:
+    resolution: {integrity: sha512-FCqGtGOrMgzUiIrMNMA2YnsOxCNwo31dzqXvclXUC6xeT35NJLKXQJsvbeCTjvoFAwZgEAPg8U6+KAPDGXn8Mg==}
 
   retry@0.13.1:
     resolution: {integrity: sha512-XQBQ3I8W1Cge0Seh+6gjj03LbmRFWuoszgK9ooCpwYIrhhoO80pfq4cUkU5DkknwfOfFteRwlZ56PYOGYyFWdg==}
@@ -784,6 +795,10 @@ snapshots:
       - ws
       - zod
 
+  '@earendil-works/pi-codemode@file:vendor/pi/earendil-works-pi-codemode-1.5.2.tgz':
+    dependencies:
+      quickjs-wasi: 3.6.2
+
   '@earendil-works/pi-schema@file:vendor/pi/earendil-works-pi-schema-1.5.2.tgz': {}
 
   '@earendil-works/pi-telemetry@file:vendor/pi/earendil-works-pi-telemetry-1.5.2.tgz': {}
@@ -1021,6 +1036,8 @@ snapshots:
       long: 5.3.2
 
   proxy-agent-negotiate@1.1.0: {}
+
+  quickjs-wasi@3.6.2: {}
 
   retry@0.13.1: {}
 

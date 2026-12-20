@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@trellis/aux-sdk": "workspace:*",
+    "@earendil-works/pi-codemode": "file:../../vendor/pi/earendil-works-pi-codemode-1.5.2.tgz",
     "@earendil-works/pi-schema": "file:../../vendor/pi/earendil-works-pi-schema-1.5.2.tgz"
   }
 }

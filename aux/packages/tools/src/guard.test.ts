@@ -275,3 +275,8 @@ test("K26: a pane_act failing the same way with new step numbers and clocks is s
   const r3 = await s.call("pane_act", { kind: "click", ref: "e1" });
   assert.deepEqual(r3.details.steer, { count: 3 });
 });
+
+test("cu14b: desktop_program is live UI like desktop_act: it always runs, the 3rd identical call is steered, never refused", () => {
+  assert.equal(classifyTool("desktop_program", { code: "return 1" }, "unsafe"), "live_ui");
+  assert.equal(classifyTool("desktop_act", { verb: "click" }, "unsafe"), "live_ui");
+});
