@@ -19,10 +19,10 @@ There are two parts:
 |---|---|
 | Guard | `REGRESS_BASE` must be set and neither it nor `REGRESS_SSH_HOST` may name effibit01 (checked before any network). |
 | Preflight | `GET /mission/api/version`, `GET /mission/api/missions` (STOP if any mission is running), `GET /mission/api/machines` (saved). |
-| Apps | `remote.sh apps`: Notepad, Calculator, Paint. One missing = `STOP: ... NOT INSTALLED`, nothing sent, nothing installed. |
+| Apps | `remote.sh apps` reports Notepad, Calculator, Paint, Google Earth and Excel (read only). The set decides which must be there: `desktop` needs Notepad, Calculator, Paint; `apps` needs Google Earth, Excel, Notepad. A missing one = `STOP: ... NOT INSTALLED: <the missing apps>`, nothing sent, nothing installed. |
 | Scratch | One folder `C:\Users\Public\regress-desktop-<stamp>` on Ryzen; the pictures go there; it is removed at the end (also after a STOP or Ctrl-C). |
-| Pictures | `picture.py`: `pic-1..5.bmp` = a 3-colour bar (red/green/blue in a random order per picture, never in the prompt) and the word `KHEIRA-1214`; `pic-6.bmp` = the same size, blank (the control: picture withheld). Same prompt for all six. |
-| Requests | `requests.tsv`, one mission each, pinned to `REGRESS_MACHINE` (host name such as `NGOM-RYZEN5800X`, not `overlord`), with planner fields (`objective`, `apps`, `systems`, `machines`, `plan_style`, `sub_objectives`, `roles`): create, wait for `planned` (up to `REGRESS_PLAN_TIMEOUT`, default 120 s), approve a pending plan approval for this mission once via `POST /mission/api/assist/approval`, start if still `planned` with no plan approval pending, poll every 2 s. A mission that never leaves `draft`/`planning` (or gets `plan_error`) is scored `FAIL` naming its state, not a stop. |
+| Pictures | `desktop` set only (the `apps` set has no picture and no control row, so no plan and no copy). `picture.py`: `pic-1..5.bmp` = a 3-colour bar (red/green/blue in a random order per picture, never in the prompt) and the word `KHEIRA-1214`; `pic-6.bmp` = the same size, blank (the control: picture withheld). Same prompt for all six. |
+| Requests | The set's file (`requests.tsv` or `requests_apps.tsv`), one mission each, pinned to `REGRESS_MACHINE` (host name such as `NGOM-RYZEN5800X`, not `overlord`), with planner fields (`objective`, `apps`, `systems`, `machines`, `plan_style`, `sub_objectives`, `roles`): create, wait for `planned` (up to `REGRESS_PLAN_TIMEOUT`, default 120 s), approve a pending plan approval for this mission once via `POST /mission/api/assist/approval`, start if still `planned` with no plan approval pending, poll every 2 s. A mission that never leaves `draft`/`planning` (or gets `plan_error`) is scored `FAIL` naming its state, not a stop. |
 | Asks | The harness answers in the mission chat: the per-app "Let Kheira use <app>?" is approved for this mission; a real mouse/keyboard ask and every sensitive-act ask (Save ...) are **denied**. So Save is never done and the owner's mouse is not moved. |
 | Stop | After `REGRESS_TIMEOUT` (420 s) the harness presses **that mission's** Stop, `POST /mission/api/<id>/stop`, and counts it as a FAIL. It never calls anything fleet-wide. |
 | Files | For `file-absent:` terms, `remote.sh exists` checks the scratch folder after the mission (Save was denied, so the file must not exist). |
@@ -33,7 +33,24 @@ REGRESS_BASE=http://trellis-overlord-ryzen:4443 REGRESS_MACHINE=NGOM-RYZEN5800X 
   bash scripts/regress-desktop/run.sh --model deepseek/deepseek-v4.1-flash-1214
 REGRESS_BASE=... bash scripts/regress-desktop/run.sh --model <the owner's current model>
 python3 -I scripts/regress-desktop/analyse.py --compare <out-1> <out-2>
+# the second half (Google Earth, Excel, code mode), cu12d; --only works in both sets
+REGRESS_BASE=... REGRESS_MACHINE=... bash scripts/regress-desktop/run.sh --model <id> --set apps [--only g1]
+# what a run would do, sending nothing (guards first, no ssh, no node call):
+REGRESS_BASE=... bash scripts/regress-desktop/run.sh --model <id> --set apps --dry-run
 ```
+
+## The two sets (`--set`)
+
+| `--set` | Request file | Labels | Pictures and control | Apps that must be installed |
+|---|---|---|---|---|
+| `desktop` (default, today's behaviour) | `requests.tsv` | n1 n2 n3 k1 k2 k3 p1-p5 c1 | yes (5 pictures, 1 control) | Notepad, Calculator, Paint |
+| `apps` | `requests_apps.tsv` | g1 g2 g3 x1 x2 x3 m1 m2 | none: no picture plan, no copy, and the checker does not fail the run for "control run not scored" | Google Earth Pro, Excel, Notepad |
+
+Any other `--set` is refused (`STOP:` naming both sets, exit 2). `--only` takes labels of the chosen set; a label from the other set
+is refused before anything is sent. `analyse.py <out> <tsv>` (run.sh passes the set's file) skips the picture and control criteria
+for a file that has no picture or control row. Run each set on its own output folder: a `--only` run scores the other labels `NOT_RUN`.
+Notes on the apps set: g2 and g3 expect the honest "no background input" answer (cu2); x3 and m2 must ask before Save and the harness
+says No, so `regress-book.xlsx` and `regress-prog-save.txt` must not exist; the app ids sent are `desktop:googleearth` and `desktop:excel`.
 
 Exit code: 0 PASS, 1 FAIL, 2 stopped (a `STOP:` line says why). Tell the orchestrator in topic 27249 before and after a run.
 
@@ -79,7 +96,8 @@ Reported, not judged: model calls, seconds, asks shown (sensitive acts), consent
 
 The checker and its scoring are VERIFIED by `selftest.py`. These live-side parts are written from reading the code, not from a run:
 
-- the desktop app ids `desktop:notepad`, `desktop:calculator`, `desktop:paint` in the mission's `apps` field;
+- the desktop app ids `desktop:notepad`, `desktop:calculator`, `desktop:paint`, and (cu12d) `desktop:googleearth` and `desktop:excel` in the
+  mission's `apps` field (the rule in `docs/app-ops.md` is the program's file name without `.exe`; the two files are the ones cu12b found on Ryzen);
 - that a mission's card reports (`card_id`, `status`, `gates`, `stats.model_requests`) appear in `GET /mission/api/missions/<id>` or
   `GET /mission/api/<id>/kanban` (`driver.card_reports` searches both), and that a report names its `model`;
 - that the runner gate's evidence lines are the fresh look (cu10: snapshot names plus a `picture sha256:` line);
@@ -93,10 +111,11 @@ If one of these is wrong the run shows it as `NOT_RUN`, `MISS` or a `STOP:` line
 
 | File | Role |
 |---|---|
-| `run.sh` | Entry point: guard, preflight, apps, scratch, pictures, the requests, analysis |
+| `run.sh` | Entry point: guard, `--set`, preflight, apps, scratch, pictures (desktop set), the requests, analysis; `--dry-run` |
 | `driver.py` | `preflight` and one request as one mission: sends planner fields, waits for `planned`, approves the plan approval once, starts if still `planned`, answers asks, per-mission stop, writes `<label>.json` (+ `.raw.json`, `.jsonl`) |
 | `analyse.py` | The checker: table, totals, criteria, PASS/FAIL; `--compare` for two runs |
 | `picture.py` | The known pictures (24-bit BMP, no libraries) and the blank control |
 | `remote.sh` | ssh to Ryzen: apps present, scratch folder, file exists |
-| `requests.tsv` | The 6 requests, 5 pictures and the control |
-| `selftest.py`, `testdata/` | The self-test (the card's accept) |
+| `requests.tsv` | The 6 requests, 5 pictures and the control (`--set desktop`) |
+| `requests_apps.tsv`, `selftest_apps.py` | cu12b's 8 requests (`--set apps`) and their scoring self-test (also the card's accept) |
+| `selftest.py`, `testdata/` | The self-test (the card's accept; it also covers `--set`, `--dry-run` and the app check with a fake ssh and a local node) |

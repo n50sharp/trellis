@@ -16,6 +16,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -115,8 +117,17 @@ class AppsCheckerTest(unittest.TestCase):
         self.assertEqual(tot["asks_shown"], 2)  # the Save ask of x3 and of m2; the consent and foreground asks are counted apart
         self.assertEqual((tot["consent_asks"], tot["input_asks"]), (8, 2))
         self.assertEqual(tot["model_calls"], 6 * 6 + 4 + 5)
-        # these eight carry no known-picture rows, so the run-level verdict is cu12a's picture criteria only (they are cu12a's, not this file's)
-        self.assertEqual([f for f in res["fails"] if "picture" not in f and "control" not in f], [])
+        # cu12d: these eight carry no picture or control row, so the run is not failed for "control run not scored" or "picture right 0 of 0"
+        self.assertEqual(res["fails"], [])
+        self.assertEqual(res["verdict"], "PASS")
+
+    def test_cli_with_the_apps_file_passes_a_clean_run(self):
+        score = self.score()
+        self.assertEqual(score["verdict"], "PASS")
+        p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "analyse.py"), self.tmp, APPS_TSV], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.splitlines()[-1], "PASS")
+        self.assertNotIn("control run", p.stdout)
 
     # ---- the missed Save ask: a Save that went through without asking is a failure ----
 

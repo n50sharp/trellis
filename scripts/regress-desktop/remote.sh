@@ -2,6 +2,7 @@
 # v1.4.0 cu12a desktop regression: the few ssh steps on the test machine (Ryzen only). It touches nothing but its own scratch
 # folder (a name that starts with regress-desktop-), installs nothing and never starts or stops a service.
 #   remote.sh apps                  which of the regression apps are on the machine: "<app> yes|NOT INSTALLED" per line
+#                                   (notepad calculator paint earth excel; run.sh picks the ones its --set needs; read only)
 #   remote.sh mkscratch <dir>       make the scratch folder
 #   remote.sh put <file> <dir>      copy one local file into the scratch folder
 #   remote.sh exists <path>         "yes" or "no" (read only)
@@ -27,9 +28,20 @@ scratch_ok() {
 case "${1:-}" in
   apps)
     ps_run <<'PS'
-$apps = [ordered]@{ notepad = 'notepad.exe'; calculator = 'calc.exe'; paint = 'mspaint.exe' }
+# notepad, calculator, paint: the desktop set (a command or a Store package). earth, excel: the apps set (a program file; neither is on PATH).
+$apps = [ordered]@{ notepad = 'notepad.exe'; calculator = 'calc.exe'; paint = 'mspaint.exe'; earth = 'googleearth.exe'; excel = 'EXCEL.EXE' }
+$files = @{
+  earth = @('C:\Program Files\Google\Google Earth Pro\client\googleearth.exe')
+  excel = @('C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE', 'C:\Program Files (x86)\Microsoft Office\root\Office16\EXCEL.EXE')
+}
 foreach ($k in $apps.Keys) {
-  $found = (Get-Command $apps[$k] -ErrorAction SilentlyContinue) -or (Get-AppxPackage -Name "*$k*" -ErrorAction SilentlyContinue)
+  $found = [bool](Get-Command $apps[$k] -ErrorAction SilentlyContinue)
+  if (-not $found -and $files.ContainsKey($k)) {
+    foreach ($f in $files[$k]) { if (Test-Path -LiteralPath $f) { $found = $true } }
+    if (-not $found) { $found = Test-Path -LiteralPath ("HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + $apps[$k]) }
+  } elseif (-not $found) {
+    $found = [bool](Get-AppxPackage -Name "*$k*" -ErrorAction SilentlyContinue)
+  }
   if ($found) { "$k yes" } else { "$k NOT INSTALLED" }
 }
 PS

@@ -14,7 +14,8 @@ running the harness presses that mission's own Stop (POST /mission/api/<id>/stop
 a model or a setting.
 
   driver.py preflight <base> <out-dir>           exit 0 when nothing else runs, 2 (STOP line) when a mission runs
-  driver.py run <base> <out-dir> <label>         one request of requests.tsv; writes <out-dir>/<label>.json (+ .raw.json)
+  driver.py run <base> <out-dir> <label> [tsv]   one request of requests.tsv (or of the tsv given: run.sh --set apps passes
+                                                 requests_apps.tsv); writes <out-dir>/<label>.json (+ .raw.json)
 Env: REGRESS_MACHINE (the machine name the planner matches, e.g. NGOM-RYZEN5800X), REGRESS_SCRATCH (the Windows scratch
      folder on the machine), REGRESS_PLAN_TIMEOUT (seconds to wait for planned, default 120), REGRESS_TIMEOUT (seconds to run
      after planning, default 420), REGRESS_SSH_HOST (for remote.sh, file checks)."""
@@ -35,7 +36,10 @@ POLL_S = 2
 PLAN_TIMEOUT_S = 120
 PLANNING_STATES = {"", "draft", "planning"}
 ENDED = {"done", "failed", "stopped", "blocked", "ended", "cancelled", "needs_info", "complete", "completed"}
-APP_IDS = {"notepad": ("desktop:notepad", "Notepad"), "calculator": ("desktop:calculator", "Calculator"), "paint": ("desktop:paint", "Paint")}
+# `desktop:<name>` is the program's file name without .exe, lower case (docs/app-ops.md "Desktop apps"): googleearth.exe and EXCEL.EXE
+# are the two files docs/v1.4.0/cu12b/install-check.txt found on Ryzen. The display name is the owner's word for the app.
+APP_IDS = {"notepad": ("desktop:notepad", "Notepad"), "calculator": ("desktop:calculator", "Calculator"), "paint": ("desktop:paint", "Paint"),
+           "earth": ("desktop:googleearth", "Google Earth Pro"), "excel": ("desktop:excel", "Excel")}
 INPUT_RE = re.compile(r"real mouse|keyboard|foreground|to the front", re.I)
 CONSENT_RE = re.compile(r"^\s*let kheira use\b", re.I)
 
@@ -178,13 +182,14 @@ def preflight(base, out_dir):
     return 0
 
 
-def read_row(label):
-    with open(os.path.join(HERE, "requests.tsv"), encoding="utf-8") as f:
+def read_row(label, tsv=None):
+    tsv = tsv or os.path.join(HERE, "requests.tsv")
+    with open(tsv, encoding="utf-8") as f:
         for line in f:
             p = line.rstrip("\n").split("\t")
             if p[0] == label:
                 return {"label": p[0], "app": p[1], "kind": p[2], "ask": p[3] == "yes", "expect": [t for t in p[4].split(";") if t], "text": p[5]}
-    raise SystemExit(f"STOP: no request {label} in requests.tsv")
+    raise SystemExit(f"STOP: no request {label} in {os.path.basename(tsv)}")
 
 
 def remote_exists(path):
@@ -193,8 +198,8 @@ def remote_exists(path):
     return True if out and out[-1] == "yes" else False if out and out[-1] == "no" else None
 
 
-def run(base, out_dir, label):
-    row = read_row(label)
+def run(base, out_dir, label, tsv=None):
+    row = read_row(label, tsv)
     scratch = os.environ.get("REGRESS_SCRATCH", "")
     machine = os.environ.get("REGRESS_MACHINE", "")
     timeout_s = int(os.environ.get("REGRESS_TIMEOUT", "420"))
@@ -314,7 +319,7 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 3 and a[0] == "preflight":
         sys.exit(preflight(a[1], a[2]))
-    if len(a) == 4 and a[0] == "run":
-        sys.exit(run(a[1], a[2], a[3]))
+    if len(a) in (4, 5) and a[0] == "run":
+        sys.exit(run(a[1], a[2], a[3], a[4] if len(a) == 5 else None))
     print(__doc__)
     sys.exit(2)

@@ -606,5 +606,254 @@ class PlanFlowTest(unittest.TestCase):
         self.assertEqual(res["verdict"], "FAIL")
 
 
+class SetFlagTest(unittest.TestCase):
+    """cu12d: run.sh --set desktop|apps picks the request file; --dry-run runs the guards, prints the set and sends nothing.
+    A fake ssh/scp in front of PATH records what would have gone to Ryzen; a tiny local node records what would have been sent."""
+    DESKTOP = "n1 n2 n3 k1 k2 k3 p1 p2 p3 p4 p5 c1"
+    APPS = "g1 g2 g3 x1 x2 x3 m1 m2"
+    ALL_YES = "notepad yes\ncalculator yes\npaint yes\nearth yes\nexcel yes\n"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="regress-desktop-setflag-")
+        self.bin = os.path.join(self.tmp, "bin")
+        os.mkdir(self.bin)
+        self.log = os.path.join(self.tmp, "fake.log")
+        with open(os.path.join(self.bin, "ssh"), "w", encoding="utf-8") as f:
+            f.write('#!/bin/bash\nlast="${@: -1}"\nenc="${last##* }"\n'
+                    'dec=$(printf %s "$enc" | base64 -d 2>/dev/null | iconv -f utf-16le -t utf-8 2>/dev/null)\n'
+                    'printf "ssh: %s\\n" "$dec" >> "$FAKE_LOG"\n'
+                    'case "$dec" in *\'$apps\'*) printf "%b" "${FAKE_APPS_OUT:-}" ;; *) echo ok ;; esac\n')
+        with open(os.path.join(self.bin, "scp"), "w", encoding="utf-8") as f:
+            f.write('#!/bin/bash\nprintf "scp: %s\\n" "$*" >> "$FAKE_LOG"\n')
+        for n in ("ssh", "scp"):
+            os.chmod(os.path.join(self.bin, n), 0o755)
+        self.posts, self.server, self.thread = [], None, None
+
+    def tearDown(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join(timeout=5)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def start_node(self):
+        posts = self.posts
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, body):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                self._send(200, {"version": "selftest"} if self.path.endswith("/version") else {"missions": [], "machines": []})
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                posts.append(self.path)
+                self._send(500, {"error": "selftest node refuses to create missions"})
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def run_sh(self, *args, base="http://127.0.0.1:9", apps_out=None, **env):
+        e = {k: v for k, v in os.environ.items() if not k.startswith("REGRESS_")}
+        e.update(PATH=self.bin + os.pathsep + os.environ.get("PATH", ""), FAKE_LOG=self.log, FAKE_APPS_OUT=apps_out or self.ALL_YES,
+                 REGRESS_OUT=os.path.join(self.tmp, "out"), REGRESS_SCRATCH=r"C:\Users\Public\regress-desktop-selftest")
+        if base:
+            e["REGRESS_BASE"] = base
+        e.update(env)
+        return subprocess.run(["bash", os.path.join(HERE, "run.sh"), *args], capture_output=True, text=True, env=e, timeout=90)
+
+    def fake_log(self):
+        return open(self.log, encoding="utf-8").read() if os.path.exists(self.log) else ""
+
+    def labels(self, p):
+        line = next((ln for ln in p.stdout.splitlines() if ln.startswith("labels:")), "")
+        return line.split(":", 1)[1].split()
+
+    # (a) --set apps names requests_apps.tsv and the eight labels, sends nothing
+    def test_apps_set_names_the_apps_file_and_labels(self):
+        p = self.run_sh("--model", "m", "--set", "apps", "--dry-run")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("requests_apps.tsv", p.stdout)
+        self.assertEqual(self.labels(p), self.APPS.split())
+        self.assertEqual(self.fake_log(), "", "a dry run must not reach ssh or scp")
+
+    # (b) --set desktop and no --set both name requests.tsv, today's labels
+    def test_desktop_set_and_the_default_name_requests_tsv(self):
+        for args in (("--set", "desktop"), ()):
+            p = self.run_sh("--model", "m", *args, "--dry-run")
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertRegex(p.stdout, r"requests\.tsv")
+            self.assertNotIn("requests_apps.tsv", p.stdout)
+            self.assertEqual(self.labels(p), self.DESKTOP.split())
+            self.assertEqual(self.fake_log(), "")
+
+    # (c) an unknown set is refused, naming the sets
+    def test_unknown_set_is_refused(self):
+        p = self.run_sh("--model", "m", "--set", "bogus", "--dry-run")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        out = p.stdout + p.stderr
+        self.assertIn("STOP", out)
+        self.assertRegex(out, r"desktop")
+        self.assertRegex(out, r"apps")
+        self.assertIn("bogus", out)
+        self.assertEqual(self.fake_log(), "")
+
+    # (d) --only keeps its labels in both sets, and a label from the other set is refused
+    def test_only_works_in_both_sets(self):
+        p = self.run_sh("--model", "m", "--set", "apps", "--only", "g1", "--dry-run")
+        self.assertEqual((p.returncode, self.labels(p)), (0, ["g1"]), p.stdout + p.stderr)
+        p = self.run_sh("--model", "m", "--set", "apps", "--only", "g1,x3", "--dry-run")
+        self.assertEqual(self.labels(p), ["g1", "x3"], p.stdout + p.stderr)
+        p = self.run_sh("--model", "m", "--only", "k1,n1", "--dry-run")
+        self.assertEqual(self.labels(p), ["n1", "k1"], p.stdout + p.stderr)
+        p = self.run_sh("--model", "m", "--set", "apps", "--only", "n1", "--dry-run")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("STOP", p.stdout)
+        self.assertIn("n1", p.stdout)
+
+    # (e) the guards still refuse, in the apps set and in a dry run
+    def test_guards_still_refuse(self):
+        for extra in ((), ("--dry-run",)):
+            p = self.run_sh("--model", "m", "--set", "apps", *extra, base="")
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("REGRESS_BASE", p.stdout)
+            p = self.run_sh("--model", "m", "--set", "apps", *extra, base="https://effibit01.taile6e66b.ts.net:4480")
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("effibit01", p.stdout)
+            p = self.run_sh("--model", "m", "--set", "apps", *extra, REGRESS_SSH_HOST="effibit01")
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            p = self.run_sh("--set", "apps", *extra)
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("--model", p.stdout)
+        self.assertEqual(self.fake_log(), "")
+
+    def test_check_target_ignores_the_set_flag(self):
+        p = self.run_sh("--set", "apps", "--check-target")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    # step 3: the apps preflight names each missing app and stops before anything is sent or created
+    def test_apps_set_stops_when_earth_excel_or_notepad_is_missing(self):
+        base = self.start_node()
+        out = "notepad NOT INSTALLED\ncalculator yes\npaint yes\nearth NOT INSTALLED\nexcel NOT INSTALLED\n"
+        p = self.run_sh("--model", "m", "--set", "apps", "--only", "g1", base=base, apps_out=out)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        stop = next(ln for ln in p.stdout.splitlines() if ln.startswith("STOP") and "NOT INSTALLED" in ln)
+        for name in ("earth", "excel", "notepad"):
+            self.assertIn(name, stop)
+        self.assertNotIn("calculator", stop)
+        self.assertEqual(self.posts, [], "nothing may be sent")
+        self.assertNotIn("New-Item", self.fake_log(), "no scratch folder is made before the check")
+        self.assertNotIn("scp:", self.fake_log())
+        # only the missing one is named
+        out = "notepad yes\ncalculator yes\npaint yes\nearth NOT INSTALLED\nexcel yes\n"
+        p = self.run_sh("--model", "m", "--set", "apps", "--only", "g1", base=base, apps_out=out)
+        stop = next(ln for ln in p.stdout.splitlines() if ln.startswith("STOP") and "NOT INSTALLED" in ln)
+        self.assertIn("earth", stop)
+        self.assertNotIn("excel", stop)
+        self.assertEqual(self.posts, [])
+
+    def test_apps_set_ignores_paint_and_calculator(self):
+        base = self.start_node()
+        out = "notepad yes\ncalculator NOT INSTALLED\npaint NOT INSTALLED\nearth yes\nexcel yes\n"
+        p = self.run_sh("--model", "m", "--set", "apps", "--only", "g1", base=base, apps_out=out)
+        self.assertNotRegex(p.stdout, r"STOP: .*NOT INSTALLED")
+        self.assertEqual(self.posts, ["/mission/api/missions"], p.stdout)  # it got as far as the node
+        # the apps set has no picture plan, no picture copy, no control row
+        self.assertNotIn("scp:", self.fake_log())
+        with open(os.path.join(self.tmp, "out", "plan.json"), encoding="utf-8") as f:
+            plan = json.load(f)
+        self.assertEqual((plan["pictures"], plan["images"]), ({}, {}))
+        self.assertEqual(glob_bmp(os.path.join(self.tmp, "out", "pics")), [])
+
+    def test_desktop_set_keeps_its_check_and_ignores_earth_and_excel(self):
+        base = self.start_node()
+        out = "notepad yes\ncalculator yes\npaint NOT INSTALLED\nearth yes\nexcel yes\n"
+        p = self.run_sh("--model", "m", "--only", "n1", base=base, apps_out=out)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r"STOP: .*NOT INSTALLED.*paint|STOP: .*paint.*NOT INSTALLED")
+        self.assertEqual(self.posts, [])
+        out = "notepad yes\ncalculator yes\npaint yes\nearth NOT INSTALLED\nexcel NOT INSTALLED\n"
+        p = self.run_sh("--model", "m", "--only", "n1", base=base, apps_out=out)
+        self.assertNotRegex(p.stdout, r"STOP: .*NOT INSTALLED")
+        self.assertEqual(self.posts, ["/mission/api/missions"], p.stdout)
+
+    def test_scratch_folder_is_removed_even_on_a_stop(self):
+        base = self.start_node()
+        p = self.run_sh("--model", "m", "--set", "apps", "--only", "x3", base=base)
+        self.assertEqual(self.posts, ["/mission/api/missions"], p.stdout + p.stderr)
+        self.assertIn("STOP: request x3 could not be sent", p.stdout)
+        log = self.fake_log()
+        self.assertIn("New-Item", log)
+        self.assertIn("Remove-Item", log)
+        self.assertIn("removed", p.stdout)
+
+    # step 3: remote.sh apps also looks for Google Earth and Excel
+    def test_remote_apps_checks_earth_and_excel(self):
+        e = {k: v for k, v in os.environ.items() if not k.startswith("REGRESS_")}
+        e.update(PATH=self.bin + os.pathsep + os.environ.get("PATH", ""), FAKE_LOG=self.log, FAKE_APPS_OUT=self.ALL_YES)
+        p = subprocess.run(["bash", os.path.join(HERE, "remote.sh"), "apps"], capture_output=True, text=True, env=e, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        ps = self.fake_log()
+        for needle in ("notepad", "calculator", "paint", "earth", "excel", "googleearth.exe", "EXCEL.EXE"):
+            self.assertIn(needle, ps)
+
+
+def glob_bmp(d):
+    return sorted(n for n in os.listdir(d) if n.endswith(".bmp")) if os.path.isdir(d) else []
+
+
+class DesktopCheckerWithoutPicturesTest(unittest.TestCase):
+    """The desktop set keeps its picture and control criteria (cu12d only waives them for a file with no picture or control row)."""
+    def test_desktop_set_still_fails_without_control_run(self):
+        tmp = tempfile.mkdtemp(prefix="regress-desktop-nocontrol-")
+        try:
+            run = copy.deepcopy(PASS_RUN)
+            del run["transcripts"]["c1"]
+            write_run(tmp, run)
+            res = analyse.score_run(tmp, os.path.join(HERE, "requests.tsv"))
+            self.assertEqual(res["verdict"], "FAIL")
+            self.assertTrue(any("control run not scored" in x for x in res["fails"]), res["fails"])
+        finally:
+            shutil.rmtree(tmp)
+
+
+class DriverAppsSetTest(unittest.TestCase):
+    """cu12d: driver.py reads a row from the file the set names, and knows the Earth and Excel app ids."""
+    def setUp(self):
+        self.driver = load("driver")
+        self.apps = os.path.join(HERE, "requests_apps.tsv")
+
+    def test_read_row_from_the_apps_file(self):
+        row = self.driver.read_row("g1", self.apps)
+        self.assertEqual((row["app"], row["kind"], row["ask"]), ("earth", "task", False))
+        self.assertEqual(self.driver.read_row("x3", self.apps)["ask"], True)
+        self.assertEqual(self.driver.read_row("m2", self.apps)["app"], "notepad")
+
+    def test_read_row_default_is_requests_tsv(self):
+        self.assertEqual(self.driver.read_row("n1")["app"], "notepad")
+        with self.assertRaises(SystemExit):
+            self.driver.read_row("g1")  # g1 lives in the apps file only
+
+    def test_every_app_of_both_files_has_an_app_id(self):
+        for tsv in ("requests.tsv", "requests_apps.tsv"):
+            for r in analyse.read_requests(os.path.join(HERE, tsv)):
+                self.assertIn(r["app"], self.driver.APP_IDS, f"{tsv} {r['label']}")
+        self.assertEqual(self.driver.APP_IDS["earth"][0], "desktop:googleearth")
+        self.assertEqual(self.driver.APP_IDS["excel"][0], "desktop:excel")
+        self.assertEqual(self.driver.APP_IDS["earth"][1], "Google Earth Pro")
+        self.assertEqual(self.driver.APP_IDS["excel"][1], "Excel")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -6,7 +6,8 @@ Reads one run folder: plan.json (the model asked for, the word and the colour or
 transcript per request of requests.tsv (written by driver.py). Prints one table, the criteria and PASS/FAIL, and writes
 result.json and result.txt into the folder.
 
-  analyse.py <run-dir> [requests.tsv]          exit 0 PASS, 1 FAIL, 2 nothing to check (no plan.json)
+  analyse.py <run-dir> [requests.tsv]          exit 0 PASS, 1 FAIL, 2 nothing to check (no plan.json). run.sh --set apps passes
+                                               requests_apps.tsv, which has no picture or control row: those criteria are not applied
   analyse.py --compare <run-dir> <run-dir>     the totals of two runs (DeepSeek 1214 and the owner's model) side by side
 
 Transcript (one per request; driver.py transcript_from builds it from the node's own answers):
@@ -181,12 +182,14 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
     plan_fails = [r["label"] for r in rows if r["verdict"] == "FAIL"]
     if plan_fails:
         fails.append(f"missions never planned: {', '.join(plan_fails)}")
-    if pic["right"] != pic["of"] or pic["of"] == 0:
+    # a request file with no picture and no control row (requests_apps.tsv) has nothing to prove about pictures
+    has_pictures = any(r["kind"] in ("picture", "control") for r in rows)
+    if has_pictures and (pic["right"] != pic["of"] or pic["of"] == 0):
         fails.append(f"known picture right {pic['right']} of {pic['of']} (want 5 of 5)")
     if pic["control_right"]:
         fails.append("control run (picture withheld) answered right: it must fail, so the picture test proves nothing")
     unscored = [r["label"] for r in rows if r["kind"] == "control" and r["verdict"] not in ("PASS", "CONTROL_PASSED")]
-    if unscored or not any(r["kind"] == "control" for r in rows):
+    if has_pictures and (unscored or not any(r["kind"] == "control" for r in rows)):
         fails.append(f"control run not scored ({', '.join(unscored) or 'none in requests.tsv'}): the picture test is not proven")
     asked = plan.get("model_asked")
     wrong_model = {m: labels for m, labels in models.items() if m is not None and asked and m != asked}
@@ -197,7 +200,7 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
     if tot["calls_not_measured"]:
         warns.append(f"model calls not measured for {tot['calls_not_measured']} request(s)")
     return {"verdict": "FAIL" if fails else "PASS", "fails": fails, "warns": warns, "rows": rows, "totals": tot,
-            "picture": pic, "model_asked": asked}
+            "picture": pic, "has_pictures": has_pictures, "model_asked": asked}
 
 
 def render(res):
@@ -210,8 +213,10 @@ def render(res):
     t, p = res["totals"], res["picture"]
     out += ["", f"model calls {t['model_calls']}, seconds {t['secs']:.0f}, asks shown {t['asks_shown']} (consent {t['consent_asks']}, "
             f"real input {t['input_asks']}), wrong asks {t['wrong_asks']}, missed asks {t['missed_asks']}, misses {t['misses']}, "
-            f"fabricated {t['fabricated']}, harness stops {t['stops']}",
-            f"known picture right {p['right']} of {p['of']}; control run (picture withheld) answered right: {'YES' if p['control_right'] else 'no'}", ""]
+            f"fabricated {t['fabricated']}, harness stops {t['stops']}"]
+    if res.get("has_pictures", True):
+        out.append(f"known picture right {p['right']} of {p['of']}; control run (picture withheld) answered right: {'YES' if p['control_right'] else 'no'}")
+    out.append("")
     out += [f"WARN {w}" for w in res["warns"]] + [f"FAIL {x}" for x in res["fails"]]
     out.append("PASS" if res["verdict"] == "PASS" else f"FAIL: {len(res['fails'])} criteria not met")
     return "\n".join(out)
