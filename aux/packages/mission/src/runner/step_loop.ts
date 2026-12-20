@@ -9,6 +9,8 @@
 // k62m (v1.3.5, card t_9db30eaf, Cheng 19 Dec): a step the page cannot show is no stop: when the agent says it is done, nothing proved
 // it not done and its action record (actionRecordOf, filled by watchedTurn) backs every action its answer claims, it goes on marked
 // "not fully checked" (notFullyChecked); a claimed action with no OK record is a fabrication and fails the try.
+// v1.4.0 cu10 (docs/v1.4.0/cu0-computer-use-design.md section 7): a desktop step's desktop_act results are receipts in that record too
+// (progress.ts desktopActWords); a desktop look's picture hash line never reaches the step check (splitPicture).
 import type { minion } from "@trellis/fleet";
 import { learnedShown, pageLinesFor, wayOfStep } from "../learn/plan_journal_words.ts";
 import { ACTION_MAX, clip, inputsWords, plainText, RESULT_TEXT_MAX, resultText } from "./progress.ts";
@@ -31,6 +33,24 @@ export function actionRecordOf(run: object): ActionRecord[] {
   if (!r) records.set(run, (r = []));
   return r;
 }
+
+/**
+ * v1.4.0 cu10 (design 7): a desktop window's look (aux-node wire_learn.ts desktopLook) ends with ONE line naming its picture's hash. The
+ * picture is evidence for the owner only: splitPicture takes that line off, so no words check ever reads it as a line of the window.
+ */
+export const PICTURE_LINE_PREFIX = "picture sha256:";
+export function splitPicture(lines: readonly string[]): { lines: string[]; picture?: string } {
+  const picture = lines.find((l) => l.startsWith(PICTURE_LINE_PREFIX));
+  const rest = lines.filter((l) => !l.startsWith(PICTURE_LINE_PREFIX));
+  return picture ? { lines: rest, picture: picture.slice("picture ".length) } : { lines: rest };
+}
+
+/**
+ * cu10: the words of a step answer its claims are read from: the answer without the runner's own "Step done: yes/no" line. steps.ts
+ * CLAIM_RE runs a named target on across a line break, so "I clicked Format.\n\nStep done: yes" claimed "Format.\n\nStep" and an honest
+ * click was called a fabrication (Ryzen run 3b68607605).
+ */
+const claimWords = (said: string | undefined): string => (said ?? "").split("\n").filter((l) => !/^\W*step done\s*:/i.test(l)).join("\n");
 
 /** How long the runner waits after a plan step ends (confirmed, skipped or answered) before the next step starts (ms; default 3 s). */
 export const DEFAULT_STEP_PAUSE_MS = 3000;
@@ -307,7 +327,7 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
     const r = t.result;
     if (r.confirmed || t.none || careful || t.proven || !r.tried.includes("agent") || !saidDone(t.said) || saidNotDone(t.said)) return undefined;
     const record = actionRecordOf(run);
-    const lies = unbackedClaims(t.said ?? "", record);
+    const lies = unbackedClaims(claimWords(t.said), record);
     if (lies.length > 0) {
       t.proven = clip(`you said you ${lies.join(", ")}, the record of your actions shows no such action`, 160);
       t.lied = true;
@@ -579,7 +599,7 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
     let confirmed = false as boolean;
     const read = async (): Promise<void> => {
       // The lines that carry the names the agent's answer gives (its pick's callsign, airline) are always read
-      const looked = await port.look(run.pane_id, pickWords(said));
+      const looked = splitPicture(await port.look(run.pane_id, pickWords(said))).lines;
       // A button or box that does not name the step's subject, or that repeats what the agent typed, is never evidence; a check that
       // is not confirmed still says what the whole page shows
       const ev = confirmDoneWhen(spec.done_when, evidencePage(spec.done_when, looked, run.typedNow ?? []));

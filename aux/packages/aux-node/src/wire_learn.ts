@@ -1,4 +1,6 @@
-
+// v1.4.0 cu10 (docs/v1.4.0/cu0-computer-use-design.md section 7): nodeStepPort().look on a desktop:<handle> pane is a fresh read of that
+// window (desktopLook), so the runner checks a native window's outcome like a page's.
+import crypto from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -24,7 +26,10 @@ import type { ExplorePaneRow, ExploreSessionPort } from "../../mission/src/assis
 import { type OpFetch } from "../../pane/src/driver/op_call.ts";
 import { type SynthCall, type SynthStep } from "../../mission/src/learn/ops_synth.ts";
 import { type LearnOpsPorts } from "../../mission/src/learn/ops_review.ts";
-import { setNodeCommandOps } from "./panes.ts";
+import { nodeDesktop, setNodeCommandOps } from "./panes.ts";
+import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
+import { PICTURE_LINE_PREFIX } from "../../mission/src/runner/step_loop.ts";
+import type { NodeDesktop } from "../../pane/src/desktop/index.ts";
 import { commandOps } from "../../mission/src/plan/command_ops.ts";
 import type { BrowserExtService } from "../../mission/src/browserext/service.ts";
 import { runApprovals as nodeRunApprovals, type RunApprovals } from "../../mission/src/trust/run_approvals.ts";
@@ -850,6 +855,8 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
       return { status: res.status, message: res.message, ...(res.confirmed ? { confirmed: res.confirmed } : {}), ...(res.page ? { page: res.page } : {}) };
     },
     async look(paneId, keep) {
+      // cu10: a desktop window is read from this node's desktop, not the learning service (that one knows browser panes only)
+      if (isDesktopPaneId(paneId)) return desktopLook(nodeDesktop(), paneId);
       const w = nodeWiring;
       return w ? w.service.look(paneId, keep ?? []) : [];
     },
@@ -874,6 +881,61 @@ export function nodeStepPort(ledger?: AdviceLedger): StepPort {
         .map((k) => ({ name: k.name, goal: k.goal, inputs: k.inputs, ...(k.command ? { command: true } : {}) }));
     },
   };
+}
+
+/** What desktopLook needs of the node's desktop: the windows Open app started, a read of one, and its picture. */
+export type DesktopLookHost = Pick<NodeDesktop, "panes" | "shot"> & { driver: Pick<NodeDesktop["driver"], "snapshot"> };
+
+/** Why a desktop read failed, in the owner's words, by the UIA error code (pane/src/desktop/types.ts UiaErrorCode). */
+const DESKTOP_LOOK_WHY: Record<string, string> = {
+  uia_no_window: "the window is gone: it was closed on the machine",
+  desktop_locked: "the screen is locked, so the window could not be read",
+  secure_desktop: "a Windows administrator prompt is on the screen, so the window could not be read",
+  uia_unavailable: "the desktop helper is not running, so the window could not be read",
+  uia_elevated: "the app runs as administrator, so its window cannot be read",
+  uia_timeout: "the window did not answer in time",
+};
+/** A picture the helper cannot take (an older helper, a minimised window) leaves the hash out; the words are still read. */
+const NO_PICTURE = new Set(["uia_not_supported", "uia_failed"]);
+const codeOf = (err: unknown): string => String((err as { code?: unknown } | null)?.code ?? "");
+
+/** One snapshot line ('  e7 Button "Seven" id=num7Button [Invoke]') as a look line ('button "Seven"'); undefined for a nameless or hidden control. */
+const SNAPSHOT_LINE_RE = /^\s*e\d+\s+(\S+)\s+"(.*)"(?:\s+id=\S*|\s+class=\S*)?(?:\s+\[[^\]]*\])?((?:\s+(?:disabled|offscreen|selected))*)\s*$/;
+const DESKTOP_LOOK_MAX = 120;
+
+/**
+ * v1.4.0 cu10 (design 7): a fresh read of a desktop window Open app started (pane id desktop:<handle>), for the runner's outcome check:
+ * one line per named control as the page look writes them (`text "Display is 7"`, `button "Equals"`, `[on]` when selected), then ONE
+ * line with the window picture's hash (PICTURE_LINE_PREFIX + 16 hex). No picture bytes and no window title leave the node. The text is
+ * the agent's own desktop_snapshot view (owner content redacted; a field's value, a password's above all, is never in a snapshot).
+ * The window gone, a locked screen or the helper down throws an Error whose message says so in plain words (the gate is then unsure).
+ */
+export async function desktopLook(desktop: DesktopLookHost | null | undefined, paneId: string): Promise<string[]> {
+  if (!desktop) throw new Error(DESKTOP_LOOK_WHY["uia_unavailable"]);
+  try {
+    const row = (await desktop.panes()).find((r) => r.pane_id === paneId);
+    if (!row) throw Object.assign(new Error("not an open window"), { code: "uia_no_window" });
+    const snap = await desktop.driver.snapshot(row.window_query);
+    const lines: string[] = [];
+    for (const l of snap.text.split("\n")) {
+      const m = SNAPSHOT_LINE_RE.exec(l);
+      const name = m?.[2]?.replace(/\s+/g, " ").trim();
+      if (!m || !name || name === "[redacted]") continue;
+      lines.push(`${m[1]!.toLowerCase()} "${name.slice(0, 80)}"${/\bselected\b/.test(m[3] ?? "") ? " [on]" : ""}`);
+      if (lines.length >= DESKTOP_LOOK_MAX) break;
+    }
+    let picture: string | undefined;
+    try {
+      const shot = await desktop.shot(paneId);
+      picture = crypto.createHash("sha256").update(Buffer.from(shot.jpeg, "base64")).digest("hex").slice(0, 16);
+    } catch (err) {
+      if (!NO_PICTURE.has(codeOf(err))) throw err;
+    }
+    return picture ? [...lines, `${PICTURE_LINE_PREFIX}${picture}`] : lines;
+  } catch (err) {
+    const why = DESKTOP_LOOK_WHY[codeOf(err)];
+    throw new Error(why ?? `the window could not be read: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 /** The node's ledger, where the mission chat's recommendation lines are kept (own events and, on the main machine, minions'). */

@@ -8,7 +8,8 @@ import { createMissionRunner } from "./run.ts";
 import type { StepPort } from "./steps.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
 import { isOwnerQuestion } from "../findings/consume.ts";
-import type { MissionAgentPort, MissionTurnOutcome, MissionTurnRequest, TurnIO } from "./types.ts";
+import { actionWords, outcomeWords } from "./progress.ts";
+import type { AgentStep, MissionAgentPort, MissionTurnOutcome, MissionTurnRequest, TurnIO } from "./types.ts";
 
 const origin = "http://127.0.0.1:42003";
 type Sent = { kind: string; payload: Record<string, unknown> };
@@ -58,7 +59,16 @@ const DONE = {
   gates: [{ id: "G1", met: "yes", evidence: "I saw it" }],
 };
 
-function rig(o: { agent: Agent; look?: (n: number) => Promise<string[]> | string[]; port?: Partial<StepPort>; allowOrigin?: (origin: string) => boolean; pauseWaitMs?: number }) {
+/** cu10: `app` and `open` give a desktop app's card (its window pane, as Open app answers it) instead of OSIRIS. */
+function rig(o: {
+  agent: Agent;
+  look?: (n: number) => Promise<string[]> | string[];
+  port?: Partial<StepPort>;
+  allowOrigin?: (origin: string) => boolean;
+  pauseWaitMs?: number;
+  app?: Record<string, unknown> & { app_id: string };
+  open?: () => Promise<{ pane_id: string; window_query?: { name: string; process?: string } }>;
+}) {
   const sent: Sent[] = [];
   const turns: MissionTurnRequest[] = [];
   const plain: string[] = [];
@@ -68,7 +78,7 @@ function rig(o: { agent: Agent; look?: (n: number) => Promise<string[]> | string
   const mr = createMissionRunner({
     stepPauseMs: 0,
     node: "effibit01",
-    host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] },
+    host: { open: o.open ?? (async () => ({ pane_id: "pane-1" })), close: async () => undefined, closeMission: async () => [] },
     agent,
     allowOrigin: o.allowOrigin ?? (() => true),
     storeBlob: async () => "sha256:x",
@@ -89,7 +99,8 @@ function rig(o: { agent: Agent; look?: (n: number) => Promise<string[]> | string
   });
   mr.install(runner);
   const assignBody = async (body: Record<string, unknown>): Promise<void> => {
-    await runner.assign({ task_id: "t1", run_id: "run-t1", mission_id: "mis-1", app_id: "app-1", app, body: JSON.stringify({ mission_id: "mis-1", app_origin: origin, instruction: "route it", ...body }) } as never);
+    const a = o.app ?? app;
+    await runner.assign({ task_id: "t1", run_id: "run-t1", mission_id: "mis-1", app_id: a.app_id, app: a, body: JSON.stringify({ mission_id: "mis-1", app_origin: origin, instruction: "route it", ...body }) } as never);
   };
   const run = async (card: Record<string, unknown> = cardOf(), extra: Record<string, unknown> = {}): Promise<void> => {
     await assignBody({ card, ...extra });
@@ -774,4 +785,108 @@ test("gate unmet after the rework (supervisor): gate_unmet, and nobody is asked"
   assert.equal(cardTurns(t.r).length, 2);
   assert.equal(t.r.blocked()?.["block_reason"], "gate_unmet");
   assert.equal(asksOf(t.r, "gate").length, 0);
+});
+
+// ---- v1.4.0 cu10 (design 7; k62m/k62n): a card whose outcome is a native window ----
+// Its desktop_act results are receipts in the run's action record, and its outcome is checked from a fresh desktop read (the node's
+// desktopLook, wire_learn.ts): the window's controls as lines plus ONE picture hash line, which is evidence for the owner, never a line
+// the words check reads. A window that is gone, a locked screen or a helper that is down at check time is "unsure" with that reason.
+const CALC = { app_id: "app-calc", source: "desktop", command: "calc", name: "Calculator" };
+const CALC_OPEN = async () => ({ pane_id: "desktop:100", window_query: { name: "Calculator" } });
+const CALC_PICTURE = "picture sha256:9f86d081884c7d65";
+const CALC_WINDOW = ['text "Display is 7"', 'button "Seven"', 'button "Equals"', CALC_PICTURE];
+function calcCard(): Record<string, unknown> {
+  return cardOf({
+    title: "Add 3 and 4 in Calculator",
+    objective: "Add 3 and 4 in Calculator and report the total.",
+    apps: [{ ...CALC, where: "canvas", owner_tab_rules: false }],
+    constraints: [],
+    information: { inputs: {}, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+    gates: [
+      { id: "G1", says: "The total is given", check: "answer", fields: { total: "number" }, required: true },
+      { id: "G2", says: "The window shows it", check: "page_matches_answer", fields: ["total"], required: true },
+    ],
+    returns: { total: "number" },
+  });
+}
+const CALC_DONE = { card_id: "mis-1/c1", status: "done", summary: "I clicked Equals and the display shows 7.", result: { total: 7 }, evidence: ["Display is 7"], gates: [{ id: "G2", met: "yes", evidence: "I saw it" }] };
+/** One desktop_act as wire_turns.ts hands it to the runner (progress.ts words). */
+function deskAct(args: Record<string, unknown>, ok: boolean, answer: string): AgentStep {
+  return { tools: ["desktop_act"], summary: answer, action: actionWords("desktop_act", args), outcome: outcomeWords("desktop_act", ok, answer), ok };
+}
+const EQUALS = { window: { name: "Calculator" }, verb: "invoke", locator: { name: "Equals" } };
+const EQUALS_OK = deskAct(EQUALS, true, "invoke done on the control. Take a new desktop_snapshot before the next act: the refs moved on.");
+const EQUALS_REFUSED = deskAct(EQUALS, false, "verdict: failed. uia_stale control not found: Equals");
+const gateOf = (p: Record<string, unknown> | undefined, id: string): ReportGate => reportOf(p).gates.find((g) => g.id === id)!;
+
+test("cu10: a desktop card: an OK desktop_act on Equals backs 'I clicked Equals'; the window's fresh read meets the gate, its picture hash beside it", async () => {
+  const r = rig({ app: CALC, open: CALC_OPEN, look: () => CALC_WINDOW, agent: async (_req, io) => (await io.step(EQUALS_OK), said(CALC_DONE)) });
+  await r.run(calcCard());
+  assert.equal(r.turns.length, 1, `no rework: the claim has its receipt\n${r.progress().join("\n")}`);
+  assert.equal(r.turns[0]!.pane_id, "desktop:100");
+  const res = r.result();
+  assert.equal(res?.["outcome"], "review", r.progress().join("\n"));
+  assert.deepEqual(mets(res), ["G1:yes", "G2:yes"]);
+  const g2 = gateOf(res, "G2");
+  assert.match(g2.evidence, /total=7 in "Display is 7"/);
+  assert.match(g2.evidence, /picture of the window: sha256:9f86d081884c7d65/, "the picture is the owner's evidence beside the words");
+  assert.ok(r.progress().some((l) => l.includes('clicked "Equals" -> ok')), r.progress().join("\n"));
+});
+
+test("cu10: a failed desktop_act is no receipt: 'I clicked Equals' over a refused act is reworked once, then the card is not done", async () => {
+  const r = rig({ app: CALC, open: CALC_OPEN, look: () => CALC_WINDOW, agent: async (_req, io) => (await io.step(EQUALS_REFUSED), said(CALC_DONE)) });
+  await r.run(calcCard());
+  assert.equal(r.turns.length, 2, "ONE rework turn");
+  assert.match(r.turns[1]!.text, /You said you clicked Equals, but the record of your actions shows no such action/);
+  assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
+  assert.match(String(r.blocked()?.["detail"]), /you said you clicked Equals/);
+});
+
+test("cu10: a window showing the wrong value is 'no' (same quote rules as a page): the card is reworked, then not done", async () => {
+  const r = rig({ app: CALC, open: CALC_OPEN, look: () => ['text "Display is 8"', 'button "Equals"', CALC_PICTURE], agent: async (_req, io) => (await io.step(EQUALS_OK), said(CALC_DONE)) });
+  await r.run(calcCard());
+  assert.equal(r.turns.length, 2);
+  assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
+  assert.match(String(r.blocked()?.["detail"]), /G2 ✗ The window shows it \(not on the page as you quoted it: "Display is 7"/);
+});
+
+test("cu10: the window gone, the screen locked or the helper down at check time is 'unsure' with that reason: the card ends done, not fully checked", async () => {
+  for (const why of ["the window is gone: it was closed on the machine", "the screen is locked, so the window could not be read", "the desktop helper is not running, so the window could not be read"]) {
+    const r = rig({
+      app: CALC,
+      open: CALC_OPEN,
+      look: () => {
+        throw new Error(why);
+      },
+      agent: async (_req, io) => (await io.step(EQUALS_OK), said(CALC_DONE)),
+    });
+    await r.run(calcCard());
+    const res = r.result();
+    assert.equal(res?.["outcome"], "review", `${why}\n${r.progress().join("\n")}`);
+    assert.deepEqual(mets(res), ["G1:yes", "G2:unsure"], why);
+    assert.equal(gateOf(res, "G2").evidence, why);
+    assert.equal(r.turns.length, 1, "unsure is never reworked");
+    assert.ok(r.progress().some((l) => l.startsWith("Card 1 done, not fully checked") && l.includes(why)), r.progress().join("\n"));
+  }
+});
+
+test("cu10: the picture is never a line the words check reads: a read of only its hash is unsure, and quoting the hash proves nothing", async () => {
+  const only = rig({ app: CALC, open: CALC_OPEN, look: () => [CALC_PICTURE], agent: async (_req, io) => (await io.step(EQUALS_OK), said(CALC_DONE)) });
+  await only.run(calcCard());
+  assert.deepEqual(mets(only.result()), ["G1:yes", "G2:unsure"], only.progress().join("\n"));
+  const quoted = rig({ app: CALC, open: CALC_OPEN, look: () => CALC_WINDOW, agent: async (_req, io) => (await io.step(EQUALS_OK), said({ ...CALC_DONE, evidence: [CALC_PICTURE] })) });
+  await quoted.run(calcCard());
+  assert.equal(quoted.blocked()?.["block_reason"], "gate_unmet", quoted.progress().join("\n"));
+  assert.match(String(quoted.blocked()?.["detail"]), /not on the page as you quoted it: "picture sha256/);
+});
+
+test("cu10: a web card's look that fails is still 'the page could not be read' (the reason words are the desktop read's only)", async () => {
+  const r = rig({
+    look: () => {
+      throw new Error("E_NOT_FOUND pane pane-1 detached");
+    },
+    agent: async () => said(DONE),
+  });
+  await r.run();
+  assert.equal(gateOf(r.result(), "G1").evidence, "the page could not be read");
 });

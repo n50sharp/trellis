@@ -10,6 +10,7 @@ import { createMissionRunner } from "./run.ts";
 import { resolveAnswer } from "./step_loop.ts";
 import * as loop from "./step_loop.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
+import { actionWords, outcomeWords } from "./progress.ts";
 import type { StepPort } from "./steps.ts";
 import type { MissionAgentPort, MissionTurnRequest } from "./types.ts";
 
@@ -399,8 +400,19 @@ const SET_START = { step_no: 1, instruction: "Set Marina Bay Sands as the starti
 const SHOW_SUMMARY = { step_no: 2, instruction: "Show the route summary", goal: "the summary shows", done_when: 'the panel shows "18 min"', kind: "once", way_hint: "agent" };
 const SET_SAID = 'I set Marina Bay Sands as the start of the route in OSIRIS, and the Directions panel\'s start box now reads "Marina Bay Sands".\n\nStep done: yes';
 
-/** A steps run whose agent may act on the page first (io.step: the runner's action record), in Supervisor (no question waits). */
-function stepRig(o: { said: string; acts?: Array<{ summary: string; action: string; outcome: string; ok?: boolean }>; page?: string[]; mode?: string }) {
+/**
+ * A steps run whose agent may act on the page first (io.step: the runner's action record), in Supervisor (no question waits). cu10: `app`,
+ * `open` and `steps` give a desktop app's run (its window pane) instead of OSIRIS.
+ */
+function stepRig(o: {
+  said: string;
+  acts?: Array<{ summary: string; action: string; outcome: string; ok?: boolean; tools?: string[] }>;
+  page?: string[];
+  mode?: string;
+  app?: Record<string, unknown>;
+  open?: () => Promise<{ pane_id: string; window_query?: { name: string; process?: string } }>;
+  steps?: Array<Record<string, unknown>>;
+}) {
   const sent: Sent[] = [];
   const turns: MissionTurnRequest[] = [];
   const sender: minion.FleetSender = { send: async (kind, payload) => void sent.push({ kind, payload: payload as Record<string, unknown> }) };
@@ -415,7 +427,7 @@ function stepRig(o: { said: string; acts?: Array<{ summary: string; action: stri
   const mr = createMissionRunner({
     stepPauseMs: 0,
     pauseWaitMs: 50,
-    host: { open: async () => ({ pane_id: "pane-1" }), close: async () => undefined, closeMission: async () => [] },
+    host: { open: o.open ?? (async () => ({ pane_id: "pane-1" })), close: async () => undefined, closeMission: async () => [] },
     agent,
     allowOrigin: () => true,
     storeBlob: async () => "sha256:k62m",
@@ -442,8 +454,8 @@ function stepRig(o: { said: string; acts?: Array<{ summary: string; action: stri
         run_id: "run-t1",
         mission_id: "mis-k62m",
         app_id: "app-1",
-        app: { app_id: "app-1", source: "web", origin, name: "OSIRIS" },
-        body: JSON.stringify({ mission_id: "mis-k62m", app_origin: origin, instruction: "do the steps", steps_meta: [SET_START, SHOW_SUMMARY], ...(o.mode === "none" ? {} : { mode: o.mode ?? "supervisor" }) }),
+        app: o.app ?? { app_id: "app-1", source: "web", origin, name: "OSIRIS" },
+        body: JSON.stringify({ mission_id: "mis-k62m", app_origin: origin, instruction: "do the steps", steps_meta: o.steps ?? [SET_START, SHOW_SUMMARY], ...(o.mode === "none" ? {} : { mode: o.mode ?? "supervisor" }) }),
       } as never);
       await runner.idle();
     },
@@ -493,4 +505,79 @@ test("k62m: the lenient path lets no lie through: 'Step done: yes' with no actio
     assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed", `${said}\n${r.lines().join("\n")}`);
     assert.ok(!r.lines().some((l) => /not fully checked/.test(l)), r.lines().join("\n"));
   }
+});
+
+// ---- v1.4.0 cu10 (design 7; k62m/k62n): a desktop step's desktop_act results are receipts in the run's action record ----
+// wire_turns.ts hands the runner each tool call as { tools, summary (the tool's answer), action: actionWords(tool, args), outcome:
+// outcomeWords(...), ok }; deskAct builds exactly that, so these tests hold the words progress.ts gives a desktop act to the claims.
+const NOTEPAD_APP = { app_id: "app-np", source: "desktop", command: "notepad", name: "Notepad" };
+const NOTEPAD_OPEN = async () => ({ pane_id: "desktop:200", window_query: { name: "Untitled - Notepad", process: "Notepad" } });
+const WRITE_LIST = { step_no: 1, instruction: "Write the shopping list in Notepad", goal: "the list is in the editor", done_when: 'the editor holds "milk, eggs"', kind: "once", way_hint: "agent" };
+// the node's desktop look (wire_learn.ts desktopLook): the window's controls by type and name, then the picture's hash line
+const NOTEPAD_WINDOW = ['document "Text editor"', 'button "Add New Tab"', 'menuitem "Format"', "picture sha256:9f86d081884c7d65"];
+const WRITE_SAID = 'I typed "milk, eggs" into the editor and clicked Format.\n\nStep done: yes';
+function deskAct(args: Record<string, unknown>, ok: boolean, answer: string): { tools: string[]; summary: string; action: string; outcome: string; ok: boolean } {
+  return { tools: ["desktop_act"], summary: answer, action: actionWords("desktop_act", args), outcome: outcomeWords("desktop_act", ok, answer), ok };
+}
+const DESK_TYPED = deskAct({ window: { name: "Notepad" }, verb: "setvalue", ref: "e2", value: "milk, eggs" }, true, "setvalue done on e2. Take a new desktop_snapshot before the next act: the refs moved on.");
+const FORMAT = { window: { name: "Notepad" }, verb: "invoke", locator: { name: "Format", type: "MenuItem" } };
+const DESK_FORMAT = deskAct(FORMAT, true, "verdict: delivered. invoke sent (UIA pattern). Sent is not proof: look again before you trust it. Take desktop_snapshot (or pass capture_after) before the next point act.");
+const DESK_FORMAT_REFUSED = deskAct(FORMAT, false, "verdict: failed. user_active the owner used the keyboard or mouse in the last second; nothing was sent");
+
+test("cu10: a desktop step's desktop_act results are its receipts: setvalue backs 'typed', an OK invoke on Format backs 'clicked Format', so the step goes on not fully checked", async () => {
+  const logged: string[] = [];
+  const write = loop.stepCheckLog.write;
+  loop.stepCheckLog.write = (l) => void logged.push(l);
+  try {
+    const r = stepRig({ said: WRITE_SAID, acts: [DESK_TYPED, DESK_FORMAT], page: NOTEPAD_WINDOW, app: NOTEPAD_APP, open: NOTEPAD_OPEN, steps: [WRITE_LIST] });
+    await r.run();
+    const all = r.lines().join("\n");
+    assert.equal(r.blocked(), undefined, all);
+    assert.ok(r.lines().some((l) => /^Step 1 of 1 not fully checked: /.test(l)), all);
+    assert.ok(r.lines().some((l) => l.includes('typed "milk, eggs" into e2 -> ok')), all);
+    assert.ok(r.lines().some((l) => l.includes('clicked "Format" -> ok: delivered: invoke sent (UIA pattern)')), all);
+    // the window picture's hash is evidence for the owner, never a page line the step check reads
+    assert.ok(logged.length > 0, "the step was checked");
+    assert.ok(logged.every((l) => !l.includes("picture sha256")), logged.join("\n"));
+  } finally {
+    loop.stepCheckLog.write = write;
+  }
+});
+
+test("cu10: a failed desktop_act is no receipt: 'clicked Format' over a refused act is a fabrication; the OK setvalue still backs the typing", async () => {
+  const r = stepRig({ said: WRITE_SAID, acts: [DESK_TYPED, DESK_FORMAT_REFUSED], page: NOTEPAD_WINDOW, app: NOTEPAD_APP, open: NOTEPAD_OPEN, steps: [WRITE_LIST] });
+  await r.run();
+  const all = r.lines().join("\n");
+  assert.equal(r.blocked()?.["block_reason"], "step_unconfirmed", all);
+  assert.ok(r.lines().some((l) => /you said you clicked Format, the record of your actions shows no such action/.test(l)), all);
+  assert.ok(!r.lines().some((l) => /you said you typed/.test(l)), all);
+  assert.ok(r.lines().some((l) => l.includes('clicked "Format" -> failed: user_active')), all);
+});
+
+test("cu10: progress words name every desktop_act verb and its target (a locator's name, a ref, a picture point); a desktop read is 'read the window'", () => {
+  const w = { window: { name: "Calculator" } };
+  const words = (a: Record<string, unknown>): string => actionWords("desktop_act", { ...w, ...a });
+  assert.equal(words({ verb: "invoke", locator: { name: "Save" } }), 'clicked "Save"');
+  assert.equal(words({ verb: "invoke", locator: { id: "num7Button" } }), 'clicked the control "num7Button"');
+  assert.equal(words({ verb: "click", ref: "e7" }), "clicked e7");
+  assert.equal(words({ verb: "click", point: { x: 410, y: 310 } }), "clicked the point 410,310");
+  assert.equal(words({ verb: "double_click", ref: "e7" }), "double-clicked e7");
+  assert.equal(words({ verb: "right_click", ref: "e7" }), "right-clicked e7");
+  assert.equal(words({ verb: "toggle", locator: { name: "Word wrap" } }), 'clicked "Word wrap" to switch it');
+  assert.equal(words({ verb: "select", locator: { name: "Dark" } }), 'selected "Dark"');
+  assert.equal(words({ verb: "expand", ref: "e3" }), "expanded e3");
+  assert.equal(words({ verb: "collapse", ref: "e3" }), "collapsed e3");
+  assert.equal(words({ verb: "focus", ref: "e3" }), "focused e3");
+  assert.equal(words({ verb: "setvalue", ref: "e5", value: "42" }), 'typed "42" into e5');
+  assert.equal(words({ verb: "type", text: "hello" }), 'typed "hello"');
+  assert.equal(words({ verb: "type", text: "hello", point: { x: 5, y: 6 } }), 'typed "hello" into the point 5,6');
+  assert.equal(words({ verb: "key", key: "ctrl+a" }), "pressed ctrl+a");
+  assert.equal(words({ verb: "scroll", point: { x: 10, y: 20 }, dy: 3 }), "scrolled down at the point 10,20");
+  assert.equal(words({ verb: "scroll", ref: "e9", dy: -2 }), "scrolled up at e9");
+  assert.equal(words({ verb: "drag", point: { x: 1, y: 2 }, to: { x: 3, y: 4 } }), "dragged from the point 1,2 to the point 3,4");
+  assert.equal(words({ verb: "zap", ref: "e1" }), 'called desktop_act with verb "zap", which it does not have');
+  assert.equal(actionWords("desktop_snapshot", w), "read the window");
+  assert.equal(outcomeWords("desktop_act", true, "verdict: delivered. click sent at 410,310 (window messages). Sent is not proof: look again before you trust it."), "ok: delivered: click sent at 410,310 (window messages)");
+  assert.equal(outcomeWords("desktop_act", false, "verdict: route_refused. background_unavailable Calculator does not take background input. Try a UIA verb."), "failed: route_refused: background_unavailable Calculator does not take background input. Try a UIA verb.");
+  assert.equal(outcomeWords("desktop_act", true, "invoke done on e12. Take a new desktop_snapshot before the next act: the refs moved on."), "ok: invoke done on e12. Take a new desktop_snapshot before the next act: the refs moved on.");
 });

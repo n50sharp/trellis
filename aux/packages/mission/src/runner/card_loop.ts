@@ -15,6 +15,11 @@
 // k62o (v1.3.6, card t_06aa5c55): finishes k62n on the runner side. A required gate marked met="unsure" is no longer reworked or
 // blocked as gate_unmet; it ends in review marked "done, not fully checked" with the gate id and reason (for accept.ts to accept as
 // "not fully checked"). Only proven met="no" required gates and unbacked action claims (k62m) rework and block.
+// v1.4.0 cu10 (docs/v1.4.0/cu0-computer-use-design.md section 7): a card whose app is a desktop window is checked from a fresh read of
+// that window (port.look on its desktop:<handle> pane: the node's wire_learn.ts desktopLook). Its lines go through the same quote rules
+// as page lines; its ONE picture hash line is split off (step_loop.ts splitPicture) and only rides the gate evidence for the owner. A read
+// that fails (the window gone, a locked screen, the helper down) is "unsure" with the read's own reason. desktop_act results are receipts
+// in the action record like pane acts (progress.ts desktopActWords).
 import type { minion } from "@trellis/fleet";
 import { renderCard, CARD_REPORT_FENCE } from "../card/render.ts";
 import { parseCardReport } from "../card/report.ts";
@@ -29,7 +34,7 @@ import { actionLine, clip, plainText } from "./progress.ts";
 import { askPaused, BLOCK_AGENT_CRASH, BLOCK_CAPABILITY_GAP, BLOCK_ORIGIN_NOT_ALLOWED, BLOCK_OWNER_DENIED, BLOCK_OWNER_STOPPED, modeOf, nodeName, nowOf, reporterOf, turnOf, type RunnerState } from "./run_lifecycle.ts";
 import { CHECK_CAP_MS, LATE, evidencePage, withinCap } from "./step_check.ts";
 import { confirmDoneWhen, learnedShowsOf, replyOf, unbackedClaims, type StepSpec } from "./steps.ts";
-import { actionRecordOf, STEP_IDLE, watchedTurn } from "./step_loop.ts";
+import { actionRecordOf, splitPicture, STEP_IDLE, watchedTurn } from "./step_loop.ts";
 import { appRuleLines, paneLine, turnTextFor, type Body, type Run } from "./turn_text.ts";
 import type { AgentStep, MissionTurnOutcome, Steer, TurnIO } from "./types.ts";
 
@@ -75,7 +80,11 @@ function firstText(run: Run, req: minion.TurnRequest, card: MissionCard, preface
   ].join("\n");
 }
 
-type Page = { readable: true; lines: string[] } | { readable: false };
+/** A look's lines (a desktop window's picture hash apart, cu10), or why it could not be read (`why`: a desktop read's own reason). */
+type Page = { readable: true; lines: string[]; picture?: string } | { readable: false; why?: string };
+
+/** The evidence of a look that could not be read. */
+const unreadable = (page: { why?: string }): string => page.why ?? "the page could not be read";
 
 function needsPage(gate: CardGate): boolean {
   return gate.check === "page" || gate.check === "page_matches_answer";
@@ -91,12 +100,15 @@ async function lookOnce(s: RunnerState, run: Run, card: MissionCard, report: Car
     ...[...Object.values(report?.result ?? {}), ...Object.values(card.information.inputs)].filter((v) => typeof v === "string" || typeof v === "number").map(String),
     ...(report?.evidence ?? []),
   ];
+  // cu10: a desktop read says why it failed in plain words (wire_learn.ts desktopLook); a web look's error is not for the owner
+  const desktop = run.app.source === "desktop";
   try {
     const lines = await withinCap(port.look(run.pane_id, keep), s.o.checkCapMs ?? CHECK_CAP_MS, s.o.checkSleep);
-    return lines === LATE ? { readable: false } : { readable: true, lines };
+    if (lines === LATE) return { readable: false, ...(desktop ? { why: "the window could not be read in time" } : {}) };
+    return { readable: true, ...splitPicture(lines) };
   } catch (err) {
     s.onError(err);
-    return { readable: false };
+    return { readable: false, ...(desktop ? { why: clip(err instanceof Error ? err.message : String(err), 160) } : {}) };
   }
 }
 
@@ -108,7 +120,7 @@ function hasContent(lines: string[]): boolean {
 }
 
 function checkPage(run: Run, body: Body, gate: CardGate, page: Page): Verdict {
-  if (!page.readable) return { met: "unsure", evidence: "the page could not be read" };
+  if (!page.readable) return { met: "unsure", evidence: unreadable(page) };
   // each expected item as a quoted phrase: confirmDoneWhen then wants it on the page as written
   const want = (gate.expect ?? []).map((e) => `"${clip(e.replace(/["“”]/g, ""), 60)}"`).join(" ");
   const seen = confirmDoneWhen(want, evidencePage(want, page.lines, run.typedNow ?? []));
@@ -255,7 +267,7 @@ function changesByItself(quote: string, lines: string[], before: string[] | unde
  * shows nowhere else (quotedBox).
  */
 function checkMatch(card: MissionCard, gate: CardGate, report: CardReport | undefined, page: Page, before?: string[]): Verdict {
-  if (!page.readable) return { met: "unsure", evidence: "the page could not be read" };
+  if (!page.readable) return { met: "unsure", evidence: unreadable(page) };
   // what stands in a box is what somebody typed, not what the app answered
   const lines = outsideBoxes(page.lines);
   const result = report?.result ?? {};
@@ -339,7 +351,10 @@ async function checkGates(s: RunnerState, run: Run, body: Body, card: MissionCar
   if (page.readable && page.lines.length > 0) run.lastSeen = page.lines;
   return card.gates.map((gate) => {
     const claimed = report?.gates.find((g) => g.id === gate.id)?.claimed;
-    return { id: gate.id, ...checkGate(run, body, card, gate, report, page, before), by: "runner", ...(claimed ? { claimed } : {}) };
+    const v = checkGate(run, body, card, gate, report, page, before);
+    // cu10: the window's picture is the owner's evidence beside the words, never part of the check
+    const evidence = page.readable && page.picture && needsPage(gate) ? `${v.evidence}; picture of the window: ${page.picture}` : v.evidence;
+    return { id: gate.id, ...v, evidence, by: "runner", ...(claimed ? { claimed } : {}) };
   });
 }
 

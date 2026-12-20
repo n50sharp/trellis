@@ -1,5 +1,7 @@
 // Progress and result text for mission tasks (specs/009-missions/spec.md scenario 3, decision 3:
 // minion progress is the existing task.progress, the end is task.result with a result_ref blob).
+// v1.4.0 cu10 (docs/v1.4.0/cu0-computer-use-design.md section 7): desktop_act is told by its verb (desktopActWords), so its words are
+// receipts in the run's action record (step_loop.ts actionRecordOf) like a pane act's.
 
 import type { AgentStep } from "./types.ts";
 import { clip as clipText } from "../util/text.ts";
@@ -125,6 +127,65 @@ function paneActWords(a: Record<string, unknown>, tool?: string): string {
   }
 }
 
+const pointOf = (v: unknown): string | undefined => {
+  const p = v && typeof v === "object" ? (v as Record<string, unknown>) : undefined;
+  return p && typeof p["x"] === "number" && typeof p["y"] === "number" ? `the point ${p["x"]},${p["y"]}` : undefined;
+};
+
+/** v1.4.0 cu10: the control a desktop act aimed at, in words: its locator's name (quoted), its ref, its locator's id, or the picture point. */
+function desktopTarget(a: Record<string, unknown>): string | undefined {
+  const loc = a["locator"] && typeof a["locator"] === "object" ? (a["locator"] as Record<string, unknown>) : {};
+  const name = strOf(loc["name"]);
+  if (name) return q(name);
+  const id = strOf(loc["id"]);
+  return strOf(a["ref"]) ?? (id ? `the control ${q(id)}` : undefined) ?? pointOf(a["point"]);
+}
+
+/**
+ * v1.4.0 cu10 (design 7): one desktop_act in plain words, by its verb ("clicked \"Save\"", "typed \"42\" into e5"). These words are what
+ * the run's action record holds the agent's claims to (steps.ts unbackedClaims): invoke and the clicks say "clicked", toggle says
+ * "clicked ... to switch it", setvalue and type say "typed", so "I clicked Save" needs an OK act whose words name Save.
+ */
+function desktopActWords(a: Record<string, unknown>): string {
+  const target = desktopTarget(a);
+  const on = target ?? "the focused control";
+  const into = target ? ` into ${target}` : "";
+  switch (a["verb"]) {
+    case "invoke":
+    case "click":
+      return `clicked ${on}`;
+    case "double_click":
+      return `double-clicked ${on}`;
+    case "right_click":
+      return `right-clicked ${on}`;
+    case "toggle":
+      return `clicked ${on} to switch it`;
+    case "select":
+      return `selected ${on}`;
+    case "expand":
+      return `expanded ${on}`;
+    case "collapse":
+      return `collapsed ${on}`;
+    case "focus":
+      return `focused ${on}`;
+    case "setvalue":
+      return `typed ${strOf(a["value"]) ? q(a["value"]) : "text"}${into}`;
+    case "type":
+      return `typed ${strOf(a["text"]) ? q(a["text"]) : "text"}${into}`;
+    case "key":
+      return `pressed ${strOf(a["key"]) ?? "a key"}${target ? ` in ${target}` : ""}`;
+    case "scroll": {
+      const dy = typeof a["dy"] === "number" ? a["dy"] : 0;
+      const dx = typeof a["dx"] === "number" ? a["dx"] : 0;
+      return `scrolled ${dy > 0 ? "down" : dy < 0 ? "up" : dx > 0 ? "right" : "left"}${target ? ` at ${target}` : ""}`;
+    }
+    case "drag":
+      return `dragged from ${on} to ${pointOf(a["to"]) ?? "another point"}`;
+    default:
+      return strOf(a["verb"]) ? `called desktop_act with verb ${q(a["verb"], 30)}, which it does not have` : "acted on the window";
+  }
+}
+
 /** What one tool call of a mission step did, in plain words, from its name and arguments (what it clicked, typed, ran). */
 export function actionWords(tool: string, args?: Record<string, unknown>): string {
   const a = args ?? {};
@@ -134,8 +195,10 @@ export function actionWords(tool: string, args?: Record<string, unknown>): strin
       words = paneActWords(a, "pane_act");
       break;
     case "pane_snapshot":
-    case "desktop_snapshot":
       words = "read the page";
+      break;
+    case "desktop_snapshot":
+      words = "read the window";
       break;
     case "pane_open":
       words = `opened ${strOf(a["url"]) ?? strOf(a["app"]) ?? "the app"}`;
@@ -146,7 +209,7 @@ export function actionWords(tool: string, args?: Record<string, unknown>): strin
       break;
     }
     case "desktop_act":
-      words = paneActWords(a);
+      words = desktopActWords(a);
       break;
     case "terminal":
       words = `ran the command ${q(a["command"] ?? a["cmd"] ?? "", 80)}`;
@@ -172,6 +235,14 @@ export function outcomeWords(tool: string, ok: boolean | undefined, summary: str
   // A call the tool's schema refused ("Validation failed for tool ...:" then "- kind: expected one of [...]"): the reason is the next line
   const why = /^validation failed for tool\b/i.test(head) ? lines.find((l) => /^-\s*\S/.test(l))?.replace(/^-\s*/, "") : undefined;
   if (ok === false && why) return `failed: the call was not valid: ${plainText(why, 160)}`;
+  // cu10: a desktop act's answer starts "verdict: <word>." (tools app_op.ts): the verdict, then the first sentence of what it did or why not
+  const verdict = tool === "desktop_act" ? /^verdict:\s*([\w-]+)\.\s*/i.exec(head) : null;
+  if (verdict) {
+    const rest = head.slice(verdict[0].length);
+    const said = plainText(ok === false ? rest : rest.split(/\.\s/)[0]!.replace(/\.$/, ""), 120);
+    const word = verdict[1]!.toLowerCase() === "failed" ? [] : [verdict[1]]; // "failed: failed" says nothing twice
+    return [ok === false ? "failed" : "ok", ...word, ...(said ? [said] : [])].join(": ");
+  }
   if (ok === false) return `failed: ${plainText(err ?? head, 120) || "no reason given"}`;
   if (tool === "pane_snapshot" || tool === "desktop_snapshot") return "ok";
   const nothing = lines.find((l) => /^nothing happened/i.test(l));
