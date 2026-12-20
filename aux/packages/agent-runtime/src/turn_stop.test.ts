@@ -342,7 +342,7 @@ function failingPaneHost(): PaneToolHost {
 }
 
 describe("K16: stuck-turn guards (duplicate looks, identical tool failures, and model stall limit)", () => {
-  test("1. three duplicate-refused look-only calls in one turn end the turn with the plain closing line", async () => {
+  test("1. (k62q) four identical look-only calls in one reply no longer end the turn: the model gets the first call's answer and goes on", async () => {
     const pane = {
       pane_id: "p-1",
       app: "Test",
@@ -370,13 +370,12 @@ describe("K16: stuck-turn guards (duplicate looks, identical tool failures, and 
           { id: "tc-4", name: "pane_list", input: {} },
         ],
       });
-      h.fake.enqueueStep({ type: "anthropic_text", chunks: ["must not reach"] });
+      h.fake.enqueueStep({ type: "anthropic_text", chunks: ["saw the open apps"] });
       const res = (await h.auxBus.call("turn.run", { session_id: "s-k16-1", turn_id: "t-k16-1", text: "hi" })) as TurnRunResult;
       assert.equal(res.stop_reason, "end");
-      assert.equal(h.fake.upstreamRequests.length, 1);
-      const expected = "I could not read the open apps three times; nothing changed on the page. Tell me what to do next.";
-      assert.ok(lastAssistantLedgerText(h.fake, "t-k16-1").includes(expected));
-      assert.ok(lastMessageEndBusText(h.auxBus.notifications, "t-k16-1").includes(expected));
+      assert.equal(h.fake.upstreamRequests.length, 2);
+      assert.ok(lastAssistantLedgerText(h.fake, "t-k16-1").includes("saw the open apps"));
+      assert.ok(!lastAssistantLedgerText(h.fake, "t-k16-1").includes("I could not read"));
     } finally {
       await h.cleanup();
     }
@@ -1012,6 +1011,85 @@ describe("K16: stuck-turn guards (duplicate looks, identical tool failures, and 
       await h.auxBus.call("turn.cancel", { session_id: "s-k16-7" }).catch(() => undefined);
       if (turn1) await Promise.race([turn1.catch(() => undefined), new Promise<void>((r) => setTimeout(r, 1000))]);
       if (turn2) await Promise.race([turn2.catch(() => undefined), new Promise<void>((r) => setTimeout(r, 1000))]);
+      await h.cleanup();
+    }
+  });
+});
+
+// v1.3.6 k62q: Claude Opus 5.5 sent many identical pane_snapshot calls in ONE reply (Ryzen run, 20 Dec, m2.jsonl). The guard answered
+// each repeat "Not run" and the 3rd repeat ended the turn with "I could not read the page three times" (the guard's words, not the
+// model's), after the first read had worked. A repeat of a harmless read in one reply now gets the first read's text and never
+// counts toward a stop; the stop for the same read over and over across replies (K26-3) stays.
+describe("k62q: identical reads in one reply give the first read's text and do not end the turn", () => {
+  const PAGE = "Route planner\n- textbox From\n- textbox To\n- button Search\n- link Keppel Road 8.1 km";
+  const pane = {
+    pane_id: "p-1",
+    app: "Test",
+    url: "http://example.test",
+    title: "Test",
+    kind: "browser",
+    lease: { state: "agent" as const, holder: "test-agent" },
+  } as unknown as PaneView;
+  const hostWith = (counts: { acts: number; snaps: number }): PaneToolHost => ({
+    open: async () => ({ pane }),
+    snapshot: async () => {
+      counts.snaps++;
+      return { text: PAGE, url: "http://example.test", title: "Test" };
+    },
+    act: async () => ({ ok: true, step: ++counts.acts, kind: "click", summary: "clicked" }),
+    yieldLease: async () => ({ state: "paused", holder: "test-agent" }),
+    canvasShow: async (pane_id, _agentId, canvas) => ({ pane_id, canvas }),
+    list: async () => [pane],
+  });
+  const resultsOf = (h: Awaited<ReturnType<typeof createK16Harness>>, turnId: string) =>
+    h.fake.ledgerEvents
+      .filter((e) => e.kind === "tool_result" && e.turn_id === turnId)
+      .map((e) => e.payload as { tool_call_id: string; ok: boolean; content: unknown });
+  const textOf = (r: { content: unknown } | undefined): string => JSON.stringify(r?.content ?? null);
+  const snap = (id: string) => ({ id, name: "pane_snapshot", input: { pane_id: "p-1" } });
+
+  test("k62q-1. seven pane_snapshot calls in one reply (as Opus sent, with a pane_list between): each gets the first call's text; the turn is not cut", async () => {
+    const counts = { acts: 0, snaps: 0 };
+    const h = await createK16Harness({ toolsets: ["files", "pane"], paneHost: hostWith(counts) });
+    try {
+      h.fake.enqueueStep({
+        type: "anthropic_tool_calls",
+        calls: [snap("tc-1"), snap("tc-2"), snap("tc-3"), snap("tc-4"), snap("tc-5"), snap("tc-6"), { id: "tc-7", name: "pane_list", input: {} }, snap("tc-8")],
+      });
+      h.fake.enqueueStep({ type: "anthropic_text", chunks: ["the route is via Keppel Road"] });
+      const res = (await h.auxBus.call("turn.run", { session_id: "s-k62q-1", turn_id: "t-k62q-1", text: "route please" })) as TurnRunResult;
+      assert.equal(res.stop_reason, "end");
+      assert.equal(h.fake.upstreamRequests.length, 2, "the model was asked again with the results, not cut after the first reply");
+      const said = lastAssistantLedgerText(h.fake, "t-k62q-1");
+      assert.ok(said.includes("the route is via Keppel Road"), said);
+      assert.ok(!/I could not read/.test(said), said);
+      const results = resultsOf(h, "t-k62q-1");
+      const first = results.find((r) => r.tool_call_id === "tc-1")!;
+      assert.equal(first.ok, true);
+      assert.match(textOf(first), /Keppel Road/);
+      for (const id of ["tc-2", "tc-3", "tc-4", "tc-5", "tc-6", "tc-8"]) {
+        const r = results.find((x) => x.tool_call_id === id)!;
+        assert.equal(textOf(r), textOf(first), `${id} has the same text as the first read`);
+        assert.doesNotMatch(textOf(r), /Not run/);
+      }
+      assert.equal(counts.snaps, 1, "the page was read once; the repeats did not run");
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  test("k62q-2. identical pane_act clicks in one reply all run: an act is never answered with an earlier result", async () => {
+    const counts = { acts: 0, snaps: 0 };
+    const h = await createK16Harness({ toolsets: ["files", "pane"], paneHost: hostWith(counts) });
+    try {
+      const click = (id: string) => ({ id, name: "pane_act", input: { pane_id: "p-1", kind: "click", ref: "e1" } });
+      h.fake.enqueueStep({ type: "anthropic_tool_calls", calls: [click("tc-1"), click("tc-2"), click("tc-3"), click("tc-4")] });
+      h.fake.enqueueStep({ type: "anthropic_text", chunks: ["clicked four times"] });
+      const res = (await h.auxBus.call("turn.run", { session_id: "s-k62q-2", turn_id: "t-k62q-2", text: "click" })) as TurnRunResult;
+      assert.equal(res.stop_reason, "end");
+      assert.equal(counts.acts, 4, "every click ran");
+      for (const r of resultsOf(h, "t-k62q-2")) assert.doesNotMatch(textOf(r), /Not run/);
+    } finally {
       await h.cleanup();
     }
   });

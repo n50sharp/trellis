@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 
 import { CoreClient } from "@trellis/aux-sdk";
+import type { PaneToolHost, PaneView } from "@trellis/tools";
 import { connectBus } from "./bus.ts";
 import { AgentRuntime, duplicateCallReason, sameCallEarlier } from "./loop.ts";
 import { startFakeCoreAndUpstream } from "./test-harness.ts";
@@ -35,7 +36,7 @@ const PROFILE: AgentProfile = {
   caps: { turns: 10, tool_calls: 20, input_tokens: 1_000_000, wall_s: 600 },
 };
 
-async function createHarness(wallGraceMs: number) {
+async function createHarness(wallGraceMs: number, paneHost?: PaneToolHost) {
   const workspace = mkdtempSync(join(tmpdir(), "trellis-r181-ws-"));
   const stateDir = mkdtempSync(join(tmpdir(), "trellis-r181-state-"));
   writeFileSync(join(workspace, "f.txt"), "hello", "utf8");
@@ -43,7 +44,8 @@ async function createHarness(wallGraceMs: number) {
   const core = new CoreClient({ endpoint: fake.coreEndpoint });
   await core.hello();
   const [auxBus, bus] = await Promise.all([fake.attachBus("test-agent", "launch-1"), connectBus(fake.coreEndpoint)]);
-  auxBus.onHello(() => ({ profile: PROFILE, catalog: CATALOG }));
+  const profile: AgentProfile = paneHost ? { ...PROFILE, toolsets: ["files", "pane"] } : PROFILE;
+  auxBus.onHello(() => ({ profile, catalog: CATALOG }));
   const hello = await bus.request<{ profile: AgentProfile; catalog: CatalogModel[] }>("bus.hello", { agent: "test-agent", launch_id: "launch-1", version: "0.0.0" });
   const runtime = new AgentRuntime({
     agentId: "test-agent",
@@ -56,6 +58,7 @@ async function createHarness(wallGraceMs: number) {
     profile: hello.profile,
     catalog: hello.catalog,
     wallGraceMs,
+    ...(paneHost ? { paneHost } : {}),
   });
   return {
     fake,
@@ -166,5 +169,48 @@ describe("R181: identical look-only calls in one reply run once", () => {
     assert.equal(sameCallEarlier(reply, { id: "4", name: "pane_act", arguments: { pane_id: "x-1", kind: "click", ref: "e1" } }), undefined);
     assert.equal(sameCallEarlier(reply, { id: "5", name: "pane_snapshot", arguments: { pane_id: "x-2" } }), undefined);
     assert.match(duplicateCallReason({ id: "1", name: "pane_snapshot" }), /^Not run: /);
+  });
+
+  // v1.3.6 k62q: the real Opus fault. Pane tools run one after another, so the first read has its result before the copy is asked.
+  const pane = { pane_id: "p-1", app: "Test", url: "http://example.test", title: "Test", kind: "browser", lease: { state: "agent" as const, holder: "test-agent" } } as unknown as PaneView;
+  const PAGE = "Colour\n- option Blue\n- option Red";
+  const paneHost = (): PaneToolHost => ({
+    open: async () => ({ pane }),
+    snapshot: async () => ({ text: PAGE, url: "http://example.test", title: "Test" }),
+    act: async () => ({ ok: true, step: 1, kind: "click", summary: "ok" }),
+    yieldLease: async () => ({ state: "paused", holder: "test-agent" }),
+    canvasShow: async (pane_id, _agentId, canvas) => ({ pane_id, canvas }),
+    list: async () => [pane],
+  });
+  const lookCall = (id: string) => ({ id, name: "pane_snapshot", input: { pane_id: "p-1" } });
+  const finalText = (h: Awaited<ReturnType<typeof createHarness>>, turnId: string): string => {
+    const ev = h.fake.ledgerEvents.filter((e) => e.kind === "assistant_msg" && e.turn_id === turnId).at(-1);
+    return ((ev?.payload as { content?: Array<{ text?: string }> } | undefined)?.content ?? []).map((b) => b.text ?? "").join("");
+  };
+
+  test("k62q: three identical pane_snapshot calls in one reply all return the first call's result text, and the turn goes on", async () => {
+    const h = await createHarness(150, paneHost());
+    cleanups.push(() => h.cleanup());
+    h.fake.enqueueStep({ type: "anthropic_tool_calls", calls: [lookCall("tc-a"), lookCall("tc-b"), lookCall("tc-c")] });
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["page read"] });
+    const res = (await h.auxBus.call("turn.run", { session_id: "s-k62q", turn_id: "t-1", text: "read the page" })) as TurnRunResult;
+    assert.equal(res.stop_reason, "end");
+    assert.ok(finalText(h, "t-1").includes("page read"), finalText(h, "t-1"));
+    const results = h.fake.ledgerEvents.filter((e) => e.kind === "tool_result" && e.turn_id === "t-1").map((e) => e.payload as { tool_call_id: string; content: unknown });
+    const text = (id: string) => JSON.stringify(results.find((r) => r.tool_call_id === id)?.content);
+    assert.match(text("tc-a"), /Blue/);
+    assert.equal(text("tc-b"), text("tc-a"));
+    assert.equal(text("tc-c"), text("tc-a"));
+  });
+
+  test("k62q: the same pane_snapshot over and over across replies still ends the turn with the repeat message", async () => {
+    const h = await createHarness(150, paneHost());
+    cleanups.push(() => h.cleanup());
+    for (let i = 1; i <= 7; i++) h.fake.enqueueStep({ type: "anthropic_tool_calls", calls: [lookCall(`tc-${i}`)] });
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["must not reach"] });
+    const res = (await h.auxBus.call("turn.run", { session_id: "s-k62q-loop", turn_id: "t-1", text: "read the page" })) as TurnRunResult;
+    assert.equal(res.stop_reason, "end");
+    assert.equal(h.fake.upstreamRequests.length, 7);
+    assert.ok(finalText(h, "t-1").includes("I could not read the page six times"), finalText(h, "t-1"));
   });
 });

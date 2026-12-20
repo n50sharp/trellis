@@ -214,7 +214,7 @@ const TOOL_LABELS: Record<string, string> = {
 const PAGE_TOOLS = new Set(["pane_list", "pane_snapshot", "pane_open", "pane_act", "desktop_snapshot", "read_display", "vision_analyze", "app_op"]);
 const toolLabel = (name: string): string => TOOL_LABELS[name] ?? name.replace(/_/g, " ");
 
-function repeatDuplicateMessage(toolName: string, times = "three"): string {
+function repeatDuplicateMessage(toolName: string, times: string): string {
   return `I could not ${toolLabel(toolName)} ${times} times; nothing changed${PAGE_TOOLS.has(toolName) ? " on the page" : ""}. Tell me what to do next.`;
 }
 
@@ -230,14 +230,28 @@ function repeatFailureMessage(toolName: string, rawError: string): string {
   return `I could not ${toolLabel(toolName)} three times${why ? ` (${why})` : "; the same error happened each time"}. Tell me what to do next.`;
 }
 
+/**
+ * k62q: what the look-only calls of the reply now running have answered, by call id. Pane tools run one after another, so a
+ * repeat finds the first call's finished result here; a reply that runs its calls together (read_file only) has none yet.
+ */
+interface ReplyReads {
+  /** The call between beforeTool and afterTool (set when it passes the gate, cleared when its result is back). */
+  running?: string;
+  /** Two calls were in flight at once: a result cannot be tied to its call id, so none is kept for this reply. */
+  overlap: boolean;
+  answers: Map<string, string>;
+}
+
+const repliesRead = new WeakMap<object, ReplyReads>();
+
 interface TurnWatchState {
-  dupKey?: string;
-  dupCount: number;
   failKey?: string;
   failCount: number;
   /** K26: the result of a page tool the guard steered, and how many times it came again after that. */
   steerKey?: string;
   steerCount: number;
+  /** The reply whose calls are being run (set by beforeTool). */
+  reads?: ReplyReads;
   waitCalls: Set<string>;
   approvalDepth: number;
   stallTimer?: NodeJS.Timeout;
@@ -249,7 +263,7 @@ const turnWatches = new WeakMap<ActiveTurnState, TurnWatchState>();
 function watchOf(turn: ActiveTurnState): TurnWatchState {
   let s = turnWatches.get(turn);
   if (!s) {
-    s = { dupCount: 0, failCount: 0, steerCount: 0, waitCalls: new Set(), approvalDepth: 0 };
+    s = { failCount: 0, steerCount: 0, waitCalls: new Set(), approvalDepth: 0 };
     turnWatches.set(turn, s);
   }
   return s;
@@ -377,6 +391,15 @@ export async function countStep(rt: AgentRuntime, turn: ActiveTurnState): Promis
 
 const wallPassed = (turn: ActiveTurnState): boolean => turn.wallS !== undefined && (Date.now() - turn.startedAt) / 1000 >= turn.wallS;
 
+function replyReadsOf(reply: object): ReplyReads {
+  let r = repliesRead.get(reply);
+  if (!r) {
+    r = { overlap: false, answers: new Map() };
+    repliesRead.set(reply, r);
+  }
+  return r;
+}
+
 /** Before each tool call: the wall cap, a duplicate look, the exploring time, the step limit, the vision block, cron clarify. */
 export async function beforeTool(
   rt: AgentRuntime,
@@ -389,24 +412,14 @@ export async function beforeTool(
     stopTurn(turn, wallCap(turn.wallS));
     return { block: true, reason: `E_CAP_REACHED wall time cap (${turn.wallS}s) reached`, terminate: true };
   }
-  // R181: the same call twice in one reply (seen: pane_snapshot of one pane, twice) runs once; the copy is answered without running
-  // and is not counted as a step. K16: three identical duplicate refusals in a row end the turn (except exploring / approval waits).
+  // R181: the same look-only call twice in one reply (seen: pane_snapshot of one pane, twice) runs once; the copy is answered without
+  // running and is not counted as a step. k62q: the copy gets the first call's own result text when it is known (pane tools run one
+  // after another, so it is), else the "not run" line; a copy never counts toward a stop (Opus sent 7 reads in one reply and the
+  // 3rd copy ended the turn with "I could not read the page three times" after the first read had worked). The same read over and
+  // over across replies still ends the turn: K26 (afterTool) counts it by its result.
+  const reads = reply ? replyReadsOf(reply) : undefined;
   const twin = sameCallEarlier(reply, call);
-  if (twin) {
-    const s = watchOf(turn);
-    if (!turn.explore && s.approvalDepth === 0 && call.name !== "escalation_status") {
-      const key = `${call.name}\0${stableArgs(call.arguments ?? {})}`;
-      s.failKey = undefined;
-      s.failCount = 0;
-      s.dupCount = s.dupKey === key ? s.dupCount + 1 : 1;
-      s.dupKey = key;
-      if (s.dupCount >= REPEAT_FAIL_LIMIT) {
-        stopTurn(turn, { kind: "repeat", text: repeatDuplicateMessage(twin.name) });
-        return { block: true, reason: duplicateCallReason(twin), terminate: true };
-      }
-    }
-    return { block: true, reason: duplicateCallReason(twin) };
-  }
+  if (twin) return { block: true, reason: reads?.answers.get(twin.id) ?? duplicateCallReason(twin) };
   // D73: inside an exploring session the turn runs by time, not by steps: no tool_calls cap, a hard stop at the session's limit,
   // and the agent's own skill tool is refused (what it finds is saved with app_learn save, into Learned skills)
   if (turn.explore) {
@@ -431,9 +444,11 @@ export async function beforeTool(
   }
   if (!wait) await countStep(rt, turn);
   if (turn.unattended && call.name === "clarify") return { block: true, reason: CRON_CLARIFY_REFUSAL };
-  const s = watchOf(turn);
-  s.dupKey = undefined;
-  s.dupCount = 0;
+  if (reads) {
+    if (reads.running !== undefined) reads.overlap = true;
+    reads.running = call.id;
+    watchOf(turn).reads = reads;
+  }
   return undefined;
 }
 
@@ -483,6 +498,12 @@ export function afterTool<R extends { content: Array<{ type: string; text?: stri
   const s = watchOf(turn);
   const watching = !turn.explore && s.approvalDepth === 0;
   const raw = r.content.map((b) => (typeof b.text === "string" ? b.text : "")).join("\n");
+  // k62q: keep the answer of a look-only call for a repeat of it in this reply (see ReplyReads)
+  const reads = s.reads;
+  if (reads?.running !== undefined) {
+    if (!reads.overlap && raw !== "" && LOOK_ONLY_TOOLS.has(toolName)) reads.answers.set(reads.running, raw);
+    reads.running = undefined;
+  }
   const key = `${toolName}\0${resultKey(raw)}`;
   // K26: the guard steered this page tool (a note is on its result) and the same result came 3 more times: end the turn.
   if (watching) {
@@ -499,13 +520,9 @@ export function afterTool<R extends { content: Array<{ type: string; text?: stri
   if (!isErr || denied) {
     s.failKey = undefined;
     s.failCount = 0;
-    s.dupKey = undefined;
-    s.dupCount = 0;
     return r;
   }
   if (watching) {
-    s.dupKey = undefined;
-    s.dupCount = 0;
     s.failCount = s.failKey === key ? s.failCount + 1 : 1;
     s.failKey = key;
     if (s.failCount >= REPEAT_FAIL_LIMIT) {
