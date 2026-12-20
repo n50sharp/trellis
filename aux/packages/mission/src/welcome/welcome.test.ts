@@ -343,3 +343,112 @@ test("mr1 with no agent file holding a model, get shows the saved model (fallbac
   const g = await w.get();
   assert.deepEqual([g.provider, g.model], ["openrouter", "free/model-x"]);
 });
+
+// cu5: image + computer_use capability flags written on save, preserved safely, and reported as computer_use_models.
+const CU5_CAPS = 'capabilities = ["text", "tools", "reasoning", "image", "computer_use"]';
+const cu5Models = (s: unknown) => (s as { computer_use_models?: string[] }).computer_use_models;
+
+for (const id of ["deepseek/deepseek-v4.1-flash-1214", "deepseek-flash"]) {
+  test(`cu5: saving ${id} on openrouter writes image and computer_use capabilities`, async () => {
+    const { w, cfg } = setup();
+    const saved = await w.save({ name: "Ada", provider: "openrouter", model: id, by: "human:ada" });
+    const sec = v13jSection(cfg, id);
+    assert.ok(sec.split("\n").includes(CU5_CAPS), sec);
+    assert.ok(cu5Models(saved)?.includes(id), `save() computer_use_models should include ${id}: ${JSON.stringify(cu5Models(saved))}`);
+    assert.ok(cu5Models(await w.get())?.includes(id), `get() computer_use_models should include ${id}`);
+  });
+}
+
+for (const [label, info] of [
+  ["input", { input: ["text", "image"] }],
+  ["input_modalities", { input_modalities: ["text", "image"] }],
+] as const) {
+  test(`cu5: live modelInfo reporting ${label}: [text, image] writes image and computer_use capabilities`, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-cu5-"));
+    const cfg = path.join(dir, "cfg");
+    const state = path.join(dir, "state");
+    fs.mkdirSync(path.join(cfg, "agents"), { recursive: true });
+    const id = "vendor/unknown-vision-model";
+    const w = createWelcome({
+      configDir: cfg,
+      stateDir: state,
+      now: () => new Date("2026-11-25T00:00:00Z"),
+      modelInfo: (() => info) as unknown as Parameters<typeof createWelcome>[0]["modelInfo"],
+    });
+    const saved = await w.save({ name: "Ada", provider: "openrouter", model: id, by: "human:ada" });
+    const sec = v13jSection(cfg, id);
+    assert.ok(sec.split("\n").includes(CU5_CAPS), sec);
+    assert.ok(cu5Models(saved)?.includes(id), `computer_use_models should include ${id}: ${JSON.stringify(cu5Models(saved))}`);
+  });
+}
+
+test("cu5: saving non-computer-use models writes plain [text, tools] capabilities", async () => {
+  for (const [provider, id] of [
+    ["nous", "deepseek/deepseek-v4-flash-0731"],
+    ["openrouter", "deepseek/deepseek-v4-pro"],
+    ["openai", "gpt-4.1"],
+  ] as const) {
+    const { w, cfg } = setup();
+    const saved = await w.save({ name: "Ada", provider, model: id, by: "human:ada" });
+    const sec = v13jSection(cfg, id);
+    assert.ok(sec.split("\n").includes('capabilities = ["text", "tools"]'), `${provider}/${id}: ${sec}`);
+    assert.doesNotMatch(sec, /image|computer_use/);
+    assert.equal(cu5Models(saved)?.includes(id) ?? false, false, `${id} must not be in computer_use_models`);
+  }
+});
+
+test("cu5: existing 1214 section without computer_use is not rewritten by saving another model or reconcileLiveModels", async () => {
+  const { w, cfg } = setup();
+  const id = "deepseek/deepseek-v4.1-flash-1214";
+  fs.appendFileSync(
+    path.join(cfg, "models.toml"),
+    `\n[model.${JSON.stringify(id)}]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 1000000\nmax_output = 64000\ncapabilities = ["text", "tools"]\n`,
+  );
+  const before = v13jSection(cfg, id);
+  await w.save({ name: "Ada", provider: "openai", model: "gpt-4.1", by: "human:ada" });
+  assert.equal(v13jSection(cfg, id), before);
+  await w.reconcileLiveModels!("openrouter", {
+    source: "live",
+    models: [{ id, label: "DeepSeek V4.1 Flash 1214", context_window: 1_000_000, max_output: 64_000 }],
+  });
+  assert.equal(v13jSection(cfg, id), before);
+});
+
+test("cu5: non-1214 custom model hand-flagged with image keeps image on re-save without adding computer_use", async () => {
+  const { w, cfg } = setup();
+  const id = "custom/hand-vision";
+  fs.appendFileSync(
+    path.join(cfg, "models.toml"),
+    `\n[model.${JSON.stringify(id)}]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 128000\nmax_output = 8192\ncapabilities = ["text", "tools", "image"]\n`,
+  );
+  await w.save({ name: "Ada", provider: "openrouter", model: id, by: "human:ada" });
+  const sec = v13jSection(cfg, id);
+  const capLine = sec.split("\n").find((l) => l.startsWith("capabilities = ")) ?? "";
+  assert.match(capLine, /"image"/, sec);
+  assert.doesNotMatch(capLine, /"computer_use"/, sec);
+  assert.equal(cu5Models(await w.get())?.includes(id) ?? false, false);
+});
+
+test("cu5: get() and save() report computer_use_models only for sections with computer_use", async () => {
+  const { w, cfg } = setup();
+  fs.appendFileSync(
+    path.join(cfg, "models.toml"),
+    `\n[model."hand/cu-model"]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 128000\nmax_output = 8192\ncapabilities = ["text", "tools", "image", "computer_use"]\n\n[model."hand/plain-model"]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 128000\nmax_output = 8192\ncapabilities = ["text", "tools", "image"]\n`,
+  );
+  const g = await w.get();
+  assert.ok(Array.isArray(cu5Models(g)), "get() must include computer_use_models array");
+  assert.ok(cu5Models(g)!.includes("hand/cu-model"));
+  assert.equal(cu5Models(g)!.includes("hand/plain-model"), false);
+  const s = await w.save({ name: "Ada", provider: "openai", model: "gpt-4.1", by: "human:ada" });
+  assert.ok(Array.isArray(cu5Models(s)), "save() must include computer_use_models array");
+  assert.ok(cu5Models(s)!.includes("hand/cu-model"));
+  assert.equal(cu5Models(s)!.includes("hand/plain-model"), false);
+  assert.equal(cu5Models(s)!.includes("gpt-4.1"), false);
+});
+
+test("cu5 (Cheng Q7): PROVIDER_PRESETS has no deepseek provider and nous preset stays unchanged", () => {
+  assert.equal(PROVIDER_PRESETS.some((p) => p.id === "deepseek"), false);
+  const nous = PROVIDER_PRESETS.find((p) => p.id === "nous");
+  assert.ok(nous);
+  assert.equal(nous.models[0].id, "deepseek/deepseek-v4-flash-0731");
+});

@@ -8,6 +8,38 @@ import { navigate as pageNavigate } from "./page-kit.mjs";
 
 export const OTHER_MODEL_VALUE = "__other__";
 export const STORED_KEY_HINT = "A key is stored. Leave empty to keep it.";
+export const COMPUTER_USE_HINT = "This model is not trained for computer use (DeepSeek V4.1 Flash 1214 is)";
+
+const CU_MIN_MMDD = 1214;
+const CU_MIN_YYYYMMDD = 20261214;
+
+/**
+ * Mirrors lookupModelCapabilities(id).computer_use from agent-runtime/src/model_table.ts
+ * (welcome.mjs is a plain browser ES module with no build step).
+ */
+export function isComputerUseModel(id) {
+  const trimmed = String(id ?? "").trim().toLowerCase();
+  const slash = trimmed.lastIndexOf("/");
+  const bare = (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).replace(/:.*$/, "");
+  if (bare === "deepseek-flash") return true;
+  const m = /^(?:deepseek-v4\.1-flash|deepseek-flash)-(\d{4}|\d{8})$/.exec(bare);
+  if (!m) return false;
+  const digits = m[1];
+  if (digits.length === 4) {
+    const mm = Number(digits.slice(0, 2));
+    const dd = Number(digits.slice(2, 4));
+    return mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && Number(digits) >= CU_MIN_MMDD;
+  }
+  const mm = Number(digits.slice(4, 6));
+  const dd = Number(digits.slice(6, 8));
+  return mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && Number(digits) >= CU_MIN_YYYYMMDD;
+}
+
+function modelListHasImage(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  return (Array.isArray(entry.input) && entry.input.includes("image")) ||
+    (Array.isArray(entry.input_modalities) && entry.input_modalities.includes("image"));
+}
 
 export const NOUS_STATUS_COPY = {
   not_configured: "Nous sign-in is not set up yet; use an API key",
@@ -324,6 +356,7 @@ export function mountWelcome(root, opts = {}) {
     modelSelect: byId("model"),
     modelOther: byId("model-other"),
     modelNote: byId("model-note"),
+    computerUseNote: byId("model-computer-use-note"),
     effortField: byId("effort-field"),
     effortSelect: byId("reasoning-effort"),
     effortNote: byId("effort-unknown-note"),
@@ -373,6 +406,8 @@ export function mountWelcome(root, opts = {}) {
     efforts: {},
     // models in use that the server cannot tell can reason: the choice shows with a note and is not sent
     unknownModels: new Set(),
+    // models whose models.toml section already carries the "computer_use" capability
+    computerUseModels: new Set(),
     keySet: false,
     flow: null,
     setupComplete: false,
@@ -497,6 +532,42 @@ export function mountWelcome(root, opts = {}) {
       else if (!showOther) dom.modelOther.value = "";
     }
     renderEffort();
+    renderComputerUseNote();
+  }
+
+  function ensureComputerUseNote() {
+    if (!doc || !dom.form) return null;
+    if (dom.computerUseNote) return dom.computerUseNote;
+    let note = byId("model-computer-use-note");
+    if (!note) {
+      note = doc.createElement("p");
+      note.id = "model-computer-use-note";
+      note.className = "field-hint";
+      note.setAttribute("aria-live", "polite");
+      note.hidden = true;
+      note.textContent = COMPUTER_USE_HINT;
+      const parent = dom.modelNote?.parentNode;
+      if (parent && typeof parent.insertBefore === "function" && dom.modelNote.nextSibling) {
+        parent.insertBefore(note, dom.modelNote.nextSibling);
+      } else if (parent && typeof parent.appendChild === "function") {
+        parent.appendChild(note);
+      } else {
+        dom.form.appendChild(note);
+      }
+    }
+    dom.computerUseNote = note;
+    return note;
+  }
+
+  function renderComputerUseNote() {
+    const note = ensureComputerUseNote();
+    if (!note) return;
+    const id = currentModelChoice();
+    const active = currentProvider();
+    const listed = Array.isArray(active?.models) ? active.models.find((m) => m && m.id === id) : null;
+    const hasCu = Boolean(id) && (isComputerUseModel(id) || state.computerUseModels.has(id) || modelListHasImage(listed));
+    note.hidden = !id || hasCu;
+    note.textContent = note.hidden ? "" : COMPUTER_USE_HINT;
   }
 
   function renderEffort() {
@@ -1325,6 +1396,7 @@ export function mountWelcome(root, opts = {}) {
       if (!showOther) dom.modelOther.value = "";
     }
     renderEffort();
+    renderComputerUseNote();
     setFeedback(dom.errorLine, "");
   }
 
@@ -1392,6 +1464,7 @@ export function mountWelcome(root, opts = {}) {
 
     state.providers = orderProviders(welcomeData?.providers);
     state.efforts = { ...welcomeData?.reasoning_efforts };
+    state.computerUseModels = new Set(Array.isArray(welcomeData?.computer_use_models) ? welcomeData.computer_use_models : []);
     markUnknownModel(welcomeData);
     const savedProvider = welcomeData?.provider || "";
     const hasSaved = Boolean(savedProvider) && state.providers.some((p) => p.id === savedProvider);
@@ -1574,8 +1647,12 @@ export function mountWelcome(root, opts = {}) {
       }
 
       if (state.setupComplete) {
+        if (Array.isArray(welcomeData?.computer_use_models)) {
+          state.computerUseModels = new Set(welcomeData.computer_use_models);
+        }
         markUnknownModel(welcomeData);
         renderEffort();
+        renderComputerUseNote();
         if (rawKey) {
           state.keySet = true;
           renderKeyHint();
@@ -1618,7 +1695,10 @@ export function mountWelcome(root, opts = {}) {
       onModelChange(dom.modelSelect.value);
     });
   }
-  dom.modelOther?.addEventListener("input", renderEffort);
+  dom.modelOther?.addEventListener("input", () => {
+    renderEffort();
+    renderComputerUseNote();
+  });
   dom.effortSelect?.addEventListener("change", () => {
     state.efforts[currentModelChoice()] = dom.effortSelect.value;
   });

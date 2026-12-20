@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs, { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { FakeDocument } from "../src/kanban/fakedom.ts";
+import * as welcomeMod from "./welcome.mjs";
 import { ISOLATION_COPY, ISOLATION_LOSS_LIST, OTHER_MODEL_VALUE, STORED_KEY_HINT, mountWelcome } from "./welcome.mjs";
 import http from "node:http";
 import os from "node:os";
@@ -1799,4 +1800,137 @@ test("cs1b: a signed-in machine shows no sign-in button; a minion page has none 
   const minion = await cs1bMount({ role: "minion" });
   assert.equal(minion.el("claude-signin-btn")?.hidden ?? true, true);
   assert.notEqual(minion.el("claude-status").textContent, CS1B_NOT_SIGNED);
+});
+
+// cu5: computer-use hint text and visibility rules on Welcome.
+const CU5_HINT = "This model is not trained for computer use (DeepSeek V4.1 Flash 1214 is)";
+
+async function cu5Mount({
+  model = "deepseek/deepseek-v4-flash-0731",
+  computerUseModels = [],
+  liveModels = undefined,
+} = {}) {
+  const { doc, root } = makeModelDom();
+  const cuNote = doc.createElement("p");
+  cuNote.id = "model-computer-use-note";
+  cuNote.className = "field-hint";
+  cuNote.hidden = true;
+  doc.getElementById("welcome-form").append(cuNote);
+  const { fetch } = makeFakeFetch({
+    "GET /mission/api/welcome": () => ({
+      status: 200,
+      body: {
+        name: "Ada",
+        provider: "nous",
+        model,
+        done: true,
+        providers: SAMPLE_PROVIDERS,
+        computer_use_models: computerUseModels,
+      },
+    }),
+    "GET /ops/setup/provider": () => ({ status: 200, body: { key_set: true } }),
+    "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", setup_complete: false } }),
+    "GET /mission/api/welcome/models?provider=nous": () => ({
+      status: 200,
+      body: {
+        provider: "nous",
+        source: liveModels ? "live" : "builtin",
+        models: liveModels ?? SAMPLE_PROVIDERS[1].models,
+      },
+    }),
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {}, nousPollMs: 0 });
+  await ctrl.ready;
+  await ctrl.modelsReady();
+  const pick = (id) => {
+    const el = doc.getElementById("model");
+    el.value = id;
+    el.dispatch("change");
+  };
+  const other = (id) => {
+    pick(OTHER_MODEL_VALUE);
+    const el = doc.getElementById("model-other");
+    el.value = id;
+    el.dispatch("input");
+    el.dispatch("change");
+  };
+  return { doc, ctrl, cuNote, pick, other };
+}
+
+test("cu5: COMPUTER_USE_HINT matches exact copy", () => {
+  assert.equal(welcomeMod.COMPUTER_USE_HINT, CU5_HINT);
+});
+
+test("cu5: isComputerUseModel matches DeepSeek V4.1 Flash 1214+ and deepseek-flash only", () => {
+  for (const id of [
+    "deepseek/deepseek-v4.1-flash-1214",
+    "deepseek-flash",
+    "deepseek/deepseek-v4.1-flash-1215",
+    "deepseek/deepseek-v4.1-flash-20270115",
+  ]) {
+    assert.equal(welcomeMod.isComputerUseModel(id), true, id);
+  }
+  for (const id of [
+    "deepseek/deepseek-v4-flash-0731",
+    "deepseek/deepseek-v4-pro",
+    "deepseek/deepseek-v4.1-flash-1017",
+    "gpt-5",
+  ]) {
+    assert.equal(welcomeMod.isComputerUseModel(id), false, id);
+  }
+});
+
+test("cu5: non-computer-use model shows #model-computer-use-note without switching the selected model", async () => {
+  const { doc, cuNote } = await cu5Mount({ model: "deepseek/deepseek-v4-flash-0731" });
+  assert.equal(doc.getElementById("model").value, "deepseek/deepseek-v4-flash-0731");
+  assert.equal(cuNote.hidden, false);
+  assert.equal(cuNote.textContent, CU5_HINT);
+});
+
+test("cu5: picking 1214 hides the note (via #model-other input or #model change) and switching back shows it again", async () => {
+  const { cuNote, pick, other } = await cu5Mount({
+    model: "deepseek/deepseek-v4-flash-0731",
+    liveModels: [
+      { id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash" },
+      { id: "deepseek/deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash 1214" },
+    ],
+  });
+  assert.equal(cuNote.hidden, false);
+  pick("deepseek/deepseek-v4.1-flash-1214");
+  assert.equal(cuNote.hidden, true);
+  pick("deepseek/deepseek-v4-flash-0731");
+  assert.equal(cuNote.hidden, false);
+  assert.equal(cuNote.textContent, CU5_HINT);
+  other("deepseek/deepseek-v4.1-flash-1214");
+  assert.equal(cuNote.hidden, true);
+  other("deepseek/deepseek-v4-flash-0731");
+  assert.equal(cuNote.hidden, false);
+});
+
+test("cu5: a model listed in computer_use_models hides #model-computer-use-note", async () => {
+  const { cuNote } = await cu5Mount({
+    model: "custom/listed-cu",
+    computerUseModels: ["custom/listed-cu"],
+  });
+  assert.equal(cuNote.hidden, true);
+});
+
+test("cu5: a live model entry with input or input_modalities containing image hides #model-computer-use-note", async () => {
+  const { cuNote, pick } = await cu5Mount({
+    model: "custom/vision-input",
+    liveModels: [
+      { id: "custom/vision-input", label: "Vision Input", input: ["text", "image"] },
+      { id: "custom/vision-modalities", label: "Vision Modalities", input_modalities: ["text", "image"] },
+      { id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash" },
+    ],
+  });
+  assert.equal(cuNote.hidden, true);
+  pick("custom/vision-modalities");
+  assert.equal(cuNote.hidden, true);
+  pick("deepseek/deepseek-v4-flash-0731");
+  assert.equal(cuNote.hidden, false);
+});
+
+test("cu5 (Cheng Q7): SAMPLE_WELCOME.providers has no deepseek provider", () => {
+  assert.equal(welcomeMod.SAMPLE_WELCOME.providers.some((p) => p.id === "deepseek"), false);
 });

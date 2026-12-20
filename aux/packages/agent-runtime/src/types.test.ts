@@ -70,3 +70,32 @@ test("V13J toPiModel without an effective effort is exactly as before (no compat
     });
   }
 });
+
+// cu5: computer_use and image capabilities on CatalogModel, toPiModel, supportsComputerUse, and resolveCatalogModel.
+const supportsComputerUse = (entry: CatalogModel): boolean =>
+  (types as unknown as { supportsComputerUse: (e: CatalogModel) => boolean }).supportsComputerUse(entry);
+
+test("cu5: toPiModel sets input to [text, image] iff image is in capabilities", () => {
+  assert.deepEqual(types.toPiModel(model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "image"])).input, ["text", "image"]);
+  assert.deepEqual(types.toPiModel(model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "reasoning", "image", "computer_use"])).input, ["text", "image"]);
+  assert.deepEqual(types.toPiModel(model("deepseek/deepseek-v4-flash-0731", "openai-completions", undefined, ["text", "tools"])).input, ["text"]);
+  assert.deepEqual(types.toPiModel(model("deepseek/deepseek-v4-flash-0731", "openai-completions", undefined, ["text", "tools", "reasoning"])).input, ["text"]);
+});
+
+test("cu5: supportsComputerUse checks computer_use in capabilities", () => {
+  assert.equal(supportsComputerUse(model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "reasoning", "image", "computer_use"])), true);
+  assert.equal(supportsComputerUse(model("m", "openai-completions", undefined, ["computer_use"])), true);
+  assert.equal(supportsComputerUse(model("deepseek/deepseek-v4-flash-0731", "openai-completions", undefined, ["text", "tools", "reasoning", "image"])), false);
+  const bare = model("m", "openai-completions");
+  delete bare.capabilities;
+  assert.equal(supportsComputerUse(bare), false);
+});
+
+test("cu5: catalog entry retains computer_use and image through resolveCatalogModel", () => {
+  const entry = model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "reasoning", "image", "computer_use"]);
+  assert.deepEqual(entry.capabilities, ["text", "tools", "reasoning", "image", "computer_use"]);
+  const resolved = types.resolveCatalogModel([entry], "deepseek/deepseek-v4.1-flash-1214");
+  assert.equal(resolved, entry);
+  assert.deepEqual(resolved?.capabilities, ["text", "tools", "reasoning", "image", "computer_use"]);
+  assert.equal(types.resolveCatalogModel([entry], `${entry.provider}/${entry.id}`), entry);
+});

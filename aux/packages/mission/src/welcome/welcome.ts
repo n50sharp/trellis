@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync, CoreError } from "@trellis/aux-sdk";
-import { matchStaleModel } from "../../../agent-runtime/src/model_table.ts";
+import { lookupModelCapabilities, matchStaleModel } from "../../../agent-runtime/src/model_table.ts";
 import { ensureOverlordAgentProfiles } from "../../../aux-node/src/agent_profiles.ts";
 import { loadAgentProfile, parseTomlSubset, rewriteAgentModel } from "../../../aux-node/src/config.ts";
 import { PROVIDER_PRESETS, type ProviderPreset } from "./providers.ts";
@@ -29,6 +29,8 @@ export interface WelcomeState {
   reasoning_efforts: Record<string, string>;
   /** The model in use when it is neither in the catalogue nor flagged as reasoning (we cannot tell if it reasons); else "". */
   reasoning_unknown: string;
+  /** Models whose models.toml section carries the "computer_use" capability (v1.4.0 cu5). */
+  computer_use_models: string[];
 }
 
 export interface WelcomeDeps {
@@ -39,8 +41,8 @@ export interface WelcomeDeps {
   /** overlord agent profiles whose model is set on save (missing files are skipped) */
   agents?: string[];
   presets?: ProviderPreset[];
-  /** Limits the live model list reported for a model (context_window / max_output), when known; never guessed. */
-  modelInfo?: (provider: string, model: string) => { context_window?: number; max_output?: number } | undefined;
+  /** Limits (and optional input modalities) the live model list reported for a model, when known; never guessed. */
+  modelInfo?: (provider: string, model: string) => { context_window?: number; max_output?: number; input?: string[]; input_modalities?: string[] } | undefined;
   /** which node this record belongs to (default overlord) */
   role?: "overlord" | "minion";
 }
@@ -85,9 +87,13 @@ interface Saved {
 
 const EFFORTS: readonly unknown[] = ["low", "medium", "high"];
 
-function flaggedReasoning(section: Record<string, unknown> | undefined): boolean {
+function modelHasCap(section: Record<string, unknown> | undefined, cap: string): boolean {
   const caps = section?.capabilities;
-  return Array.isArray(caps) && (caps.includes("reasoning") || caps.includes("thinking"));
+  return Array.isArray(caps) && caps.includes(cap);
+}
+
+function flaggedReasoning(section: Record<string, unknown> | undefined): boolean {
+  return modelHasCap(section, "reasoning") || modelHasCap(section, "thinking");
 }
 
 function bad(message: string): CoreError {
@@ -182,6 +188,11 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     return { provider: def?.id ?? "", model: def?.models[0]?.id ?? "" };
   };
 
+  const computerUseModels = (): string[] =>
+    Object.entries(modelSections())
+      .filter(([, section]) => modelHasCap(section, "computer_use"))
+      .map(([id]) => id);
+
   const view = (s: Saved | null): WelcomeState => {
     const { provider, model } = current(s);
     const preset = presets.find((p) => p.id === provider);
@@ -196,6 +207,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       role,
       providers: presets,
       ...reasoningEfforts(model),
+      computer_use_models: computerUseModels(),
     };
   };
 
@@ -224,6 +236,15 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       const effort = (known?.reasoning || flagged) && EFFORTS.includes(chosen) ? (chosen as string) : "";
       // a preset is flagged only while it has an effort, so Default sends what it always sent
       const reasons = effort !== "" || (flagged && !known?.reasoning);
+      const tableCaps = lookupModelCapabilities(model);
+      const liveImage =
+        (Array.isArray(live?.input) && live.input.includes("image")) ||
+        (Array.isArray(live?.input_modalities) && live.input_modalities.includes("image"));
+      const enableCu = tableCaps.computer_use || liveImage;
+      const caps = ["text", "tools"];
+      if (reasons || enableCu) caps.push("reasoning");
+      if (enableCu || tableCaps.image || modelHasCap(before, "image")) caps.push("image");
+      if (enableCu || modelHasCap(before, "computer_use")) caps.push("computer_use");
       const section =
         `[model.${JSON.stringify(model)}]\n` +
         `provider = ${JSON.stringify(preset.id)}\n` +
@@ -235,7 +256,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
         `cost_output = ${cost.output}\n` +
         `cost_cache_read = ${cost.cache_read}\n` +
         `cost_cache_write = ${cost.cache_write}\n` +
-        `capabilities = ["text", "tools"${reasons ? `, "reasoning"` : ""}]\n` +
+        `capabilities = [${caps.map((c) => JSON.stringify(c)).join(", ")}]\n` +
         (effort ? `reasoning_effort = ${JSON.stringify(effort)}\n` : "");
       atomicWriteFileSync(modelsFile, upsertModelSection(raw, model, section));
       for (const a of agents) {
