@@ -4,10 +4,14 @@
 // read), refuse an elevated app with a plain reason, and record one timeline step with hashes and counts only.
 // Prototype rules (Cheng): open by default, no new allow-list of apps; the only refusals are the ones physics gives
 // (an elevated app) and the ones the op format gives (no writing into the owner's own documents).
+// v1.4.0 cu3 (design 6.1, 13): an act on a control named Delete, Buy, Send, Save, Upload ... (or a control that cannot be named)
+// always asks the owner, in every trust mode, one ask per act, and never inside a batch (`batched:true` stops with
+// `sensitive_batched`). The words are the web panes' own (driver/safety.ts classifyAction + isSensitiveAct), imported, not copied.
 
 import { createHash } from "node:crypto";
 import type { ActInfo, ModeDecision } from "../driver/actions.ts";
 import type { OpApprovalRequest } from "../driver/op_call.ts";
+import { classifyAction, isSensitiveAct, type AppActClass } from "../driver/safety.ts";
 import { locateIn, describeLocator } from "./locate.ts";
 import { checkArgs, planOf, runUiaOp, type UiaOpLike, type UiaRunCode } from "./replay.ts";
 import { formatSnapshot, looksElevated, matchWindow } from "./snapshot.ts";
@@ -17,6 +21,42 @@ export const DESKTOP_APP_PREFIX = "desktop:";
 export const isDesktopApp = (app: string): boolean => app.toLowerCase().startsWith(DESKTOP_APP_PREFIX);
 
 const sha = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
+
+// --- the sensitive-act check (cu3) ---------------------------------------------------------------------------------------
+
+/** The verbs that press, switch or pick a control: the web `click`. Expand, collapse, focus and setvalue do not activate it. */
+const ACTIVATING_VERBS: ReadonlySet<string> = new Set(["invoke", "toggle", "select"]);
+
+export interface SensitiveAct {
+  /** Always asked, whatever the trust mode says. */
+  sensitive: boolean;
+  irreversible_class: AppActClass;
+  /** The control's plain name for the owner: its name, else its AutomationId, else "an unnamed control". */
+  name: string;
+}
+
+const NOT_SENSITIVE: SensitiveAct = { sensitive: false, irreversible_class: "none", name: "" };
+
+/** An AutomationId such as DeleteButton or send_btn read as words, so the classifier's word boundaries see them. */
+const asWords = (id: string): string => id.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_.\-]+/g, " ");
+
+/**
+ * Is acting on this control one the owner is always asked about? The control's type, Name and AutomationId go through the
+ * web panes' classifier (a Delete, Buy, Pay, Send, Accept-terms, Save, Upload or form submit by its words). A control with
+ * neither a Name nor an AutomationId cannot be told from a Delete, so it asks too (fail closed).
+ */
+export function sensitiveAct(verb: string, c: { controlType?: string; name?: string; automationId?: string }): SensitiveAct {
+  const name = (c.name ?? "").trim();
+  const id = (c.automationId ?? "").trim();
+  const plain = name || id || "an unnamed control";
+  if (!name && !id) return { sensitive: true, irreversible_class: "submit_unknown_form", name: plain };
+  if (!ACTIVATING_VERBS.has(verb)) return { ...NOT_SENSITIVE, name: plain };
+  const cls = classifyAction({ kind: "click", target: { role: c.controlType ?? "", name, label: asWords(id) } });
+  return isSensitiveAct(cls) ? { sensitive: true, irreversible_class: cls.irreversibleClass, name: plain } : { ...NOT_SENSITIVE, name: plain };
+}
+
+/** The answer of a batched sensitive act: plain words for the owner and for the program that stops here. */
+const batchedStop = (name: string): string => `${name === "an unnamed control" ? name : `"${name}"`} needs the owner's yes every time, so it cannot run inside a batch. The program stops here; ask for this one act on its own.`;
 
 export interface DesktopStep {
   kind: "op" | "desktop";
@@ -58,15 +98,17 @@ async function emit(d: DesktopDeps, s: DesktopStep): Promise<void> {
 }
 
 /** The gate and the approval. Returns the refusal, or the rule that allowed it. */
-async function allow(d: DesktopDeps, info: ActInfo, who: Omit<OpApprovalRequest, "rule" | "mode" | "summary"> & { summary: string }): Promise<{ ok: true; rule?: string } | { ok: false; code: "mode_drafted" | "approval_denied"; message: string; rule: string }> {
+async function allow(d: DesktopDeps, info: ActInfo, who: Omit<OpApprovalRequest, "rule" | "mode" | "summary"> & { summary: string }, sensitive = false): Promise<{ ok: true; rule?: string } | { ok: false; code: "mode_drafted" | "approval_denied"; message: string; rule: string }> {
   const verdict = d.gate?.(info) ?? null;
   if (verdict?.decision === "draft") return { ok: false, code: "mode_drafted", message: `Drafted, not run (${verdict.rule}).`, rule: verdict.rule };
-  if (verdict?.decision === "confirm") {
-    const q: OpApprovalRequest = { ...who, rule: verdict.rule, ...(verdict.mode ? { mode: verdict.mode } : {}), summary: who.summary };
+  // The gate adds asks, but never drops a sensitive act's ask (the web panes' rule, actions.ts needsApproval): one ask per act.
+  if (sensitive || verdict?.decision === "confirm") {
+    const rule = verdict?.rule ?? "sensitive-act";
+    const q: OpApprovalRequest = { ...who, rule, ...(verdict?.mode ? { mode: verdict.mode } : {}), summary: who.summary };
     const a = d.approve ? await d.approve(q).catch((e: unknown) => ({ approved: false, message: (e as Error)?.message })) : { approved: false, message: "no approval handler" };
-    if (!a.approved) return { ok: false, code: "approval_denied", message: `The owner did not approve ${who.summary}${a.message ? `: ${a.message}` : ""}`, rule: verdict.rule };
+    if (!a.approved) return { ok: false, code: "approval_denied", message: `The owner did not approve ${who.summary}${a.message ? `: ${a.message}` : ""}`, rule };
   }
-  return { ok: true, ...(verdict ? { rule: verdict.rule } : {}) };
+  return { ok: true, ...(verdict ? { rule: verdict.rule } : sensitive ? { rule: "sensitive-act" } : {}) };
 }
 
 // --- learned ops ---------------------------------------------------------------------------------------------------------
@@ -82,7 +124,7 @@ export interface DesktopOpInfo {
   auth: "pane-profile";
   params: Record<string, { type?: string; description?: string; required?: boolean; default?: string | number | boolean; enum?: (string | number)[] }>;
 }
-export type DesktopOpCode = UiaRunCode | "op_not_found" | "op_unavailable" | "mode_drafted" | "approval_denied";
+export type DesktopOpCode = UiaRunCode | "op_not_found" | "op_unavailable" | "mode_drafted" | "approval_denied" | "sensitive_batched";
 export type DesktopOpResult =
   | { ok: true; tagged: { trust: "untrusted"; source: "app-op"; op: string; kind: "uia"; data: unknown }; step: DesktopStep }
   | { ok: false; code: DesktopOpCode; message: string; step?: DesktopStep };
@@ -90,6 +132,16 @@ export type DesktopOpResult =
 /** Does the op change anything on screen (a scratch tab, a value)? Then the trust gate sees it as a change. */
 function opChanges(op: UiaOpLike): boolean {
   return planOf(op).steps.some((s) => s.verb === "setvalue" || s.verb === "toggle" || s.creates);
+}
+
+/** The first step of the op that presses a sensitive (or unnameable) control, if any. */
+function opSensitivity(op: UiaOpLike): SensitiveAct {
+  for (const st of planOf(op).steps) {
+    if (!ACTIVATING_VERBS.has(st.verb)) continue; // only the verbs that press a control; a read or a setvalue does not
+    const sa = sensitiveAct(st.verb, { ...(st.type ? { controlType: st.type } : {}), ...(st.name ? { name: st.name } : {}), ...(st.id ? { automationId: st.id } : {}) });
+    if (sa.sensitive) return sa;
+  }
+  return NOT_SENSITIVE;
 }
 
 export class DesktopOpRunner {
@@ -110,7 +162,7 @@ export class DesktopOpRunner {
   asAppOpHost(): {
     handles(app: string): boolean;
     list(app: string, agentId: string): DesktopOpInfo[];
-    call(req: { agentId: string; app: string; op: string; args: Record<string, unknown>; signal?: AbortSignal }): Promise<
+    call(req: { agentId: string; app: string; op: string; args: Record<string, unknown>; batched?: boolean; signal?: AbortSignal }): Promise<
       { ok: true; tagged: { trust: "untrusted"; source: "app-op"; op: string; kind: "uia"; data: unknown }; step: { tier: string; ms: number } } | { ok: false; code: string; message: string; step: { tier: string } }
     >;
   } {
@@ -118,13 +170,13 @@ export class DesktopOpRunner {
       handles: (app) => this.handles(app),
       list: (app) => this.list(app),
       call: async (req) => {
-        const r = await this.call({ agentId: req.agentId, app: req.app, op: req.op, args: req.args, ...(req.signal ? { signal: req.signal } : {}) });
+        const r = await this.call({ agentId: req.agentId, app: req.app, op: req.op, args: req.args, ...(req.batched ? { batched: true } : {}), ...(req.signal ? { signal: req.signal } : {}) });
         return r.ok ? { ok: true, tagged: r.tagged, step: { tier: "UIA", ms: r.step.ms } } : { ok: false, code: r.code, message: r.message, step: { tier: "UIA" } };
       },
     };
   }
 
-  async call(r: { agentId: string; app: string; op: string; args?: Record<string, unknown>; signal?: AbortSignal }): Promise<DesktopOpResult> {
+  async call(r: { agentId: string; app: string; op: string; args?: Record<string, unknown>; batched?: boolean; signal?: AbortSignal }): Promise<DesktopOpResult> {
     const now = this.d.now ?? Date.now;
     const t0 = now();
     const ops = this.d.ops(r.app);
@@ -150,7 +202,9 @@ export class DesktopOpRunner {
     const layer = await this.d.layer();
     if (!layer) return fail("op_unavailable", NO_DESKTOP);
 
-    const info: ActInfo = { kind: "page_tool", label: `op:${op.name}`, origin: `${DESKTOP_APP_PREFIX}${r.app.slice(DESKTOP_APP_PREFIX.length)}`, irreversible: false, irreversible_class: "none", state_changing: opChanges(op) };
+    const sens = opSensitivity(op);
+    if (sens.sensitive && r.batched) return fail("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
+    const info: ActInfo = { kind: "page_tool", label: `op:${op.name}`, origin: `${DESKTOP_APP_PREFIX}${r.app.slice(DESKTOP_APP_PREFIX.length)}`, irreversible: sens.sensitive, irreversible_class: sens.irreversible_class, state_changing: opChanges(op) };
     const g = await allow(this.d, info, {
       agent_id: r.agentId,
       app: r.app,
@@ -160,7 +214,7 @@ export class DesktopOpRunner {
       origin: info.origin,
       arg_names: Object.keys(args),
       summary: `Run learned op ${op.name} on ${r.app} (Windows desktop): ${op.description}`,
-    });
+    }, sens.sensitive);
     if (!g.ok) return fail(g.code, g.message, { rule: g.rule });
 
     const res = await runUiaOp({ layer, ...(this.d.sleep ? { sleep: this.d.sleep } : {}), ...(this.d.now ? { now: this.d.now } : {}), ...(r.signal ? { signal: r.signal } : {}) }, op, args);
@@ -222,7 +276,7 @@ export class DesktopDriver {
    * is a ref from the last snapshot of that window or a locator. This is the screen path: the owner's trust mode decides
    * (Apprentice asks for every act); there is no mouse or keyboard input.
    */
-  async act(req: { agentId: string; window: UiaWindowQuery; verb: UiaActVerb; ref?: string; locator?: UiaLocator; value?: string }): Promise<{ ok: true; step: DesktopStep } | { ok: false; code: string; message: string; step?: DesktopStep }> {
+  async act(req: { agentId: string; window: UiaWindowQuery; verb: UiaActVerb; ref?: string; locator?: UiaLocator; value?: string; batched?: boolean }): Promise<{ ok: true; step: DesktopStep } | { ok: false; code: string; message: string; step?: DesktopStep }> {
     const now = this.d.now ?? Date.now;
     const t0 = now();
     const base = { kind: "desktop" as const, tier: "UIA" as const, agent_id: req.agentId, app: `${DESKTOP_APP_PREFIX}${req.window.process ?? req.window.cls ?? req.window.name ?? "window"}`, action: req.verb };
@@ -243,7 +297,9 @@ export class DesktopDriver {
       }
       if (!node) return await stop("uia_stale", req.ref ? `ref ${req.ref} is not in the last snapshot of this window; take a new desktop_snapshot` : `control not found: ${describeLocator(req.locator ?? {})}`);
       if (node.password && req.verb === "setvalue") return await stop("uia_not_supported", "a password field is never written by an agent; the owner types it");
-      const info: ActInfo = { kind: "page_tool", label: `uia:${req.verb} ${node.controlType} ${node.name || node.automationId}`.slice(0, 120), origin: base.app, irreversible: false, irreversible_class: "none", state_changing: true };
+      const sens = sensitiveAct(req.verb, node);
+      if (sens.sensitive && req.batched) return await stop("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
+      const info: ActInfo = { kind: "page_tool", label: `uia:${req.verb} ${node.controlType} ${node.name || node.automationId}`.slice(0, 120), origin: base.app, irreversible: sens.sensitive, irreversible_class: sens.irreversible_class, state_changing: true };
       const g = await allow(this.d, info, {
         agent_id: req.agentId,
         app: base.app,
@@ -253,7 +309,7 @@ export class DesktopDriver {
         origin: base.app,
         arg_names: req.value !== undefined ? ["value"] : [],
         summary: `${req.verb} ${node.controlType} ${node.name ? `"${node.name}" ` : ""}on ${win.process || win.className} (Windows desktop)`,
-      });
+      }, sens.sensitive);
       if (!g.ok) return await stop(g.code, g.message, g.rule);
       await layer.act(win, node.runtimeId, req.verb, req.value);
       await (this.d.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(350);
