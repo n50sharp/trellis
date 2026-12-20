@@ -10,7 +10,7 @@ import * as openaiApi from "@earendil-works/pi-ai/api/openai-completions";
 import { redactSecrets } from "@trellis/aux-sdk";
 import type { RecallHit } from "@trellis/context";
 import { busCall, type RecallHitWire } from "./bus-tools.ts";
-import { budgetStopLine, budgetWarningOf, classifyProviderError, CLAUDE_PLAN_PROFILE, MAX_PROVIDER_RETRIES } from "./errors.ts";
+import { budgetStopLine, budgetWarningOf, classifyProviderError, CLAUDE_PLAN_PROFILE, claudeUpstreamLog, MAX_PROVIDER_RETRIES } from "./errors.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
 import { runCompaction } from "./idle_capsule.ts";
 import type { AgentRuntime } from "./loop.ts";
@@ -373,9 +373,13 @@ export async function executeWithRetryAndFallback(rt: AgentRuntime, session: Ses
       status: turn.lastResponseMeta?.status,
       headers: turn.lastResponseMeta?.headers,
       secretName: turn.effectiveModel.egress_profile || turn.effectiveModel.provider,
+      modelId: turn.effectiveModel.id,
       fallbackChain: chain,
       triedModels,
     });
+    if (turn.effectiveModel.egress_profile === CLAUDE_PLAN_PROFILE) {
+      console.error(claudeUpstreamLog(rt.agentId, turn.effectiveModel.id, turn.lastResponseMeta?.status, lastMsg.errorMessage || ""));
+    }
     const warning = budgetWarningOf(lastMsg);
     if (warning) await noteBudgetWarning(rt, turn, warning);
 

@@ -1424,6 +1424,31 @@ for (const [name, status, type, message, headers, want] of k54Aborts) {
   });
 }
 
+// v1.3.6 k62p: a [1m] Claude model refused for extra usage names the 1M-context variant, and the raw answer reaches the log.
+test("k62p turn: claude [1m] model refused for extra usage shows the 1M-context sentence and logs the raw status and message", async () => {
+  const model: CatalogModel = { ...CLAUDE_SUB, id: "claude-opus-5-5[1m]" };
+  const h = await createRuntimeHarness({ model: model.id }, [model]);
+  h.fake.enqueueStep({ type: "http_error", status: 429, headers: {}, body: { type: "error", error: { type: "billing_error", message: "Extra usage is required for long context requests." } } });
+  const logged: string[] = [];
+  const realError = console.error;
+  console.error = (...a: unknown[]) => { logged.push(a.join(" ")); };
+  let res;
+  try {
+    res = await h.runTurn({ session_id: "s-k62p", turn_id: "t-k62p", text: "Hello there, please answer" });
+    await sleep(10);
+  } finally {
+    console.error = realError;
+  }
+  assert.equal(res.stop_reason, "error");
+  const error = h.auxBus.notifications.find((n) => n.method === "event" && n.params.type === "error")?.params.data as { message: string } | undefined;
+  assert.equal(error?.message, "Claude says the 1M-context variant (claude-opus-5-5[1m]) needs extra usage on this plan. Kheira stopped and did not switch to a paid provider.");
+  const line = logged.map((l) => { try { return JSON.parse(l); } catch { return undefined; } }).find((l) => l?.msg === "claude upstream answer");
+  assert.ok(line, `no 'claude upstream answer' log line in: ${logged.join(" | ")}`);
+  assert.equal(line.status, 429);
+  assert.equal(line.model, "claude-opus-5-5[1m]");
+  assert.match(line.raw, /Extra usage is required for long context requests\./);
+});
+
 const k54NoPaid: Array<[string, number, string, string, number | undefined]> = [
   ["404 not_found_error", 404, "not_found_error", "model not found", 1],
   ["529 overloaded", 529, "overloaded_error", "Overloaded", undefined],

@@ -103,6 +103,8 @@ export interface ClassifyOptions {
   headers?: Headers;
   provider?: string;
   secretName: string;
+  /** The catalog model id the call used (the name Claude sees, with any [1m] suffix). */
+  modelId?: string;
   fallbackChain: readonly string[];
   triedModels: ReadonlySet<string>;
 }
@@ -363,7 +365,7 @@ export const CLAUDE_PLAN_PROFILE = "claude";
  * The stops of the owner's Claude plan (K54 card 5, harness docs/v1.3.0/k54-claude-subscription-provider.md section 4).
  * `message` is the sentence the owner reads: the page shows a turn error's message and drops its hint.
  */
-function claudePlanStop(rawMsg: string, status: number | undefined, headers?: Headers): { message: string; hint: string } | undefined {
+function claudePlanStop(rawMsg: string, status: number | undefined, headers?: Headers, modelId?: string): { message: string; hint: string } | undefined {
   const reset = new Date(Number(headers?.get("anthropic-ratelimit-unified-reset")) * 1000);
   if (status === 429 && reset.getTime() > 0) {
     const utc = reset.toUTCString(); // "Wed, 16 Dec 2026 15:00:00 GMT"
@@ -381,6 +383,13 @@ function claudePlanStop(rawMsg: string, status: number | undefined, headers?: He
     };
   }
   if (status === 402 || /extra usage/i.test(rawMsg)) {
+    // v1.3.6 k62p: Claude refused the [1m] model of the same account whose plain model answers (verified on Ryzen)
+    if (modelId?.endsWith("[1m]")) {
+      return {
+        message: `Claude says the 1M-context variant (${modelId}) needs extra usage on this plan. Kheira stopped and did not switch to a paid provider.`,
+        hint: "Pick the same model without [1m], or check your plan at claude.ai/settings/usage.",
+      };
+    }
     return {
       message: "Claude says this needs extra usage or a billing change on your plan. Kheira stopped and did not switch to a paid provider.",
       hint: "Check your plan at claude.ai/settings/usage, or pick another model yourself.",
@@ -393,6 +402,20 @@ function claudePlanStop(rawMsg: string, status: number | undefined, headers?: He
     };
   }
   return undefined;
+}
+
+const CLAUDE_LOG_RAW_MAX = 500;
+
+/**
+ * The aux log line for a failed call on the owner's Claude plan (v1.3.6 k62p): the raw upstream status and text that
+ * the owner sentence hides, cut to 500 characters, with tokens removed. One JSON line like the other aux warnings.
+ */
+export function claudeUpstreamLog(agent: string, modelId: string, status: number | undefined, rawMsg: string): string {
+  const raw = rawMsg
+    .replace(/sk-ant-[A-Za-z0-9_-]+/g, "[token]")
+    .replace(/\b(bearer|x-api-key:?|authorization:?)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [token]")
+    .slice(0, CLAUDE_LOG_RAW_MAX);
+  return JSON.stringify({ level: "warn", msg: "claude upstream answer", agent, model: modelId, status: status ?? null, raw });
 }
 
 /** Classifies a failed pi-ai AssistantMessage per E20-S01. */
@@ -483,7 +506,7 @@ export function classifyProviderError(msg: AssistantMessage, opts: ClassifyOptio
   }
 
   // 2d. The owner's Claude plan: window used up, signed out, billing, no Claude Code -> abort, never retried or moved
-  const planStop = opts.secretName === CLAUDE_PLAN_PROFILE ? claudePlanStop(rawMsg, status, opts.headers) : undefined;
+  const planStop = opts.secretName === CLAUDE_PLAN_PROFILE ? claudePlanStop(rawMsg, status, opts.headers, opts.modelId) : undefined;
   if (planStop) return { kind: "provider", code: "E_PROVIDER", class: "abort", status, ...planStop };
 
   // 3. Core credential cooldown (E_RATE_LIMITED), 403 reset-window rate limit, Nous 401, or upstream 401/403

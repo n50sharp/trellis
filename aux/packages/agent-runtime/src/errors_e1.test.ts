@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import { describe, test } from "node:test";
 
-import { classifyProviderError, type ClassifyOptions } from "./errors.ts";
+import { classifyProviderError, claudeUpstreamLog, type ClassifyOptions } from "./errors.ts";
 
 function makeMsg(errorMessage: string, extra?: Record<string, unknown>) {
   return {
@@ -241,4 +241,44 @@ describe("@trellis/agent-runtime E1 error classifier", () => {
       assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, res[k]])), want);
     });
   }
+});
+
+// v1.3.6 k62p: Claude Opus 5.5 [1m] was refused on Ryzen with the generic billing sentence and the raw upstream
+// status and text were logged nowhere. The sentence now names the 1M-context variant, and the raw answer is logged.
+describe("k62p Claude [1m] extra usage", () => {
+  const body = JSON.stringify({ type: "error", error: { type: "billing_error", message: "Extra usage is required for long context requests." } });
+  const classify = (modelId: string | undefined, status = 429) =>
+    classifyProviderError(makeMsg(`${status} ${body}`), makeOpts({ status, secretName: "claude", modelId, headers: new Headers() }));
+
+  for (const status of [402, 429]) {
+    test(`${status} 'extra usage' on a [1m] model names the 1M-context variant`, () => {
+      assert.deepEqual(classify("claude-opus-5-5[1m]", status), {
+        kind: "provider", code: "E_PROVIDER", class: "abort", status,
+        message: "Claude says the 1M-context variant (claude-opus-5-5[1m]) needs extra usage on this plan. Kheira stopped and did not switch to a paid provider.",
+        hint: "Pick the same model without [1m], or check your plan at claude.ai/settings/usage.",
+      });
+    });
+  }
+
+  test("'extra usage' on a model without [1m] keeps the generic sentence", () => {
+    for (const modelId of ["claude-opus-5-5", undefined]) {
+      const res = classify(modelId);
+      assert.equal(res.kind === "provider" && res.message, "Claude says this needs extra usage or a billing change on your plan. Kheira stopped and did not switch to a paid provider.");
+    }
+  });
+
+  test("claudeUpstreamLog holds the raw status, the model and the message, cut to 500 characters", () => {
+    const line = JSON.parse(claudeUpstreamLog("ops", "claude-opus-5-5[1m]", 429, `429 ${body}`));
+    assert.deepEqual(line, { level: "warn", msg: "claude upstream answer", agent: "ops", model: "claude-opus-5-5[1m]", status: 429, raw: `429 ${body}` });
+    const long = JSON.parse(claudeUpstreamLog("ops", "m", undefined, "x".repeat(900)));
+    assert.equal(long.raw.length, 500);
+    assert.equal(long.status, null);
+  });
+
+  test("claudeUpstreamLog hides tokens", () => {
+    const raw = "401 bad sk-ant-oat01-AbCdEf_123-xyz and Bearer eyJhbGciOi.payload.sig and x-api-key: secretvalue1234567890";
+    const text = claudeUpstreamLog("ops", "m", 401, raw);
+    assert.doesNotMatch(text, /AbCdEf|eyJhbGciOi|secretvalue/);
+    assert.match(text, /bad /);
+  });
 });
