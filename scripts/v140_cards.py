@@ -77,6 +77,11 @@ def go(*qs):
     return OWNER_GO + " ".join(Q[i] for i in qs)
 
 
+# cu16 (Cheng 20 Dec 2026, after the v1.3.6 Ryzen test: Kheira could not read a picture link, 'the vision service says the model it needs is not available (404)')
+GO160 = (OWNER_GO.replace("his answers to the eight design questions, design section 11b", "verbatim, on pictures") +
+         "'Set all the current models and future models are picture enable,  so no need to have the gate to stop it'. Also Cheng 20 Dec: "
+         "'Opus 5.5 is picture capable'. Applied here: no model is refused a picture for lacking 'image'; approvals and the owner's model setting stay.")
+
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -305,6 +310,38 @@ CARDS = [
    test="none (spike); pack size, run times on Ryzen, the stop-between-calls evidence",
    out="vendoring it for real (cu14b); product code; installing anything on Ryzen."),
  # ------------------------------------------------------------------ wave 4
+ C(key="cu16", kind="fix", who="t3-claude", pts=3, wave=3, tier="normal", after=["cu4", "cu5"], go=GO160,
+   title="v1.4.0 cu16: every model takes pictures: remove the image-capability gate and its side-model detour",
+   owns=[AT + "vision_model.ts", AT + "vision.ts", AT + "vision.test.ts", AT + "vision_r87.test.ts", AT + "registry.ts", AT + "registry.test.ts",
+         CTX + "prune.ts", CTX + "prune.test.ts", AR + "types.ts", AR + "types.test.ts", AR + "model_table.ts", AR + "model_table.test.ts",
+         AR + "turn_stop.ts", AR + "turn_stop.test.ts", AR + "vision_mcp_wiring.test.ts", AR + "vision_pane.test.ts",
+         MI + "welcome/welcome.ts", MI + "welcome/welcome.test.ts", MS + "welcome.mjs", MS + "welcome.test.mjs", LEARN],
+   accept=ACC("agent-runtime", "tools", "context", "mission"),
+   steps=["Why. v1.3.6 on Ryzen: asking Kheira to read a picture link failed ('the vision service says the model it needs is not available (404)'). "
+          "VERIFIED: welcome/providers.ts claude presets (~L104-118) carry no 'image' capability, only [1m] ids; Ryzen models.toml entries list "
+          "text, tools, reasoning without image; cu1 found the 404s came from Nous name 'Deepseek v4.1 flash' not found. "
+          "UNPROVEN GUESS, verify first: a picture ask is rerouted to a side vision model since the agent's model lacks 'image'. " +
+          TR("trail ask 'model capability image gate vision side model'", "trail callers pickVisionModel", "trail callers acceptsImages"),
+          "Step 1, diagnose, change nothing yet: list EVERY place that gates or reroutes on 'image', each as file:line, VERIFIED (read plus a "
+          "test or log) or GUESS. Read on main: tools/src/vision_model.ts L25 acceptsImages, L31-36 pickVisionModel (own model only if it has image, "
+          "else the first catalog model that has it: the detour), L98 hasModel, L100-101; vision.ts ~L101 noModelAnswer; turn_stop.ts ~L124, L438, "
+          "L478 (R87 block); types.ts L194, L211 toPiModel; model_table.ts L57-67; welcome.ts L241-246; welcome.mjs L11, L38-42, L548, L568-570 "
+          "(cu5 hint); cu4's registry.ts / prune.ts (they drop a picture for a model without image). Say which code produces 'the model it needs "
+          "is not available' (not a literal in the source). List goes in the handoff and learning.",
+          "Step 2, tests first, red on main (quote the run, ryzen-test.sh agent-runtime tools context mission): (a) a model whose capabilities lack "
+          "'image' still reads the picture: vision_analyze uses the agent's own model, no 'no image model' stop, no refusal, no side-model request; toPiModel input has image for any entry; cu4's registry keeps the image, the pruner keeps the newest; (b) a model that really "
+          "rejects pictures at run time: the provider's own error is shown plainly ONCE, no silent retry loop (turn_stop.ts is yours if a limit is "
+          "needed); (c) Welcome writes models with or without the flag, an 'image' entry is still read; (d) one table over claude presets, "
+          "the Ryzen-like entry, a Nous entry and an unknown future id.",
+          "Step 3, fix: every model is image-capable at the gate (acceptsImages true for every entry, existing and future; toPiModel always lists "
+          "image; registry and pruner ignore the flag). Keep the value 'image' accepted in files; never rewrite the owner's models.toml. Remove cu5's "
+          "hint (welcome.mjs COMPUTER_USE_HINT) or make it a no-op, update its test; the computer_use flag stays.",
+          "Step 4, existing installs: the gate is removed in code, so no models.toml migration; say so. If the cause lies outside owns (loop.ts, "
+          "providers.ts, the aux-node catalog), STOP and report file:line and evidence in the handoff.",
+          "Step 5: a picture FILE ask on Ryzen is refused for approval and that is correct; change no approval code. Never change the owner's "
+          "Ryzen model setting."],
+   test="a model without 'image' still gets and reads the picture, no side-model detour; a provider rejection shows its own error once (red on main)",
+   out="approvals, trust and policy; the owner's model setting or models.toml; the DeepSeek preset (Cheng Q7); the computer_use flag; vision of web panes."),
  C(key="cu7", kind="build", who="t3-claude", pts=5, wave=4, after=["cu3", "cu4", "cu5", "cu6a"], go=go(1, 8),
    title="v1.4.0 cu7: desktop tools: snapshot adds the picture and rects; act adds pointer/key verbs, point, route",
    owns=[AT + "app_op.ts", AT + "app_op.test.ts", AT + "pane.test.ts", AR + "pane-host.ts", AR + "pane-host.test.ts", PD + "driver.ts",
