@@ -3,11 +3,11 @@
 Design: docs/v1.4.0/cu0-computer-use-design.md (ChiefEngineer, card t_2d780341, 20 Dec 2026): sections 3-12 feed the cards, section 11b holds
 Cheng's eight answers (20 Dec 2026), section 13 the card table this script implements. Same structure as scripts/v132_cards.py: tier/lane rules,
 PENDING lane rule, owns, after chains, a GO constant quoting the owner, at most 3 factory cards per wave, body cap 6500, every body parsed by fctl
-run_card, title prefix 'v1.4.0 ' and <= 118 chars. Wave numbers 1-10 are v1.4.0's own (v1.3.2 has waves 1-21; the card ledger is a different file).
+run_card, title prefix 'v1.4.0 ' and <= 118 chars. Wave numbers 1-11 are v1.4.0's own (v1.3.2 has waves 1-21; the card ledger is a different file).
 
 Kinds: diagnosis (reproduce on Ryzen / measure, findings in docs/v1.4.0, NO product file), design (chiefengineer, reviewed by Reach), fix, build.
 Lanes: factory (t3-claude / t3-agy) at most 3 cards per wave; chiefengineer (design) is not a factory job. LIVE lane: cards that touch Ryzen's
-desktop run one at a time, chained by `after` (cu1 -> cu2 -> cu12a -> cu12b -> cu12c -> cu15). cu15 (Cua Driver side-by-side spike) is HELD: a decision
+desktop run one at a time, chained by `after` (cu1 -> cu2 -> cu12a -> cu12b -> cu12c -> cu12d -> cu15). cu15 (Cua Driver side-by-side spike) is HELD: a decision
 card, created only on --release=cu15 after the orchestrator reports the condition (see its hold text); the orchestrator, never a builder, installs.
 DRY RUN by default; nothing is created unless --create is given, and never a held card unless --release=key names it.
 Usage: python3 scripts/v140_cards.py [--wave=N] [--only=k,k] [--md] [--body=key]     dry run (checks + table)
@@ -92,6 +92,11 @@ GO12C = (OWNER_GO.replace("his answers to the eight design questions, design sec
          "'Afterward do the test on computer use with deekseek v4.1 flash 1214 and compare the performance with opus5.5. Which is better.' "
          "Applied here: the harness must really run a model first; this card fixes the harness only and proves it with ONE "
          "request on Ryzen, claude-opus-5-5 (the node already runs it; no model or setting is changed).")
+# cu12d (same owner request as cu12c: the Earth and Excel half of the test could only be self-tested, never run)
+GO12D = (OWNER_GO.replace("his answers to the eight design questions, design section 11b", "verbatim, on the computer use test") +
+         "'Afterward do the test on computer use with deekseek v4.1 flash 1214 and compare the performance with opus5.5. Which is better.' "
+         "Applied here: the Earth and Excel requests must run live first; this card adds the way and proves it with ONE Earth request on Ryzen, "
+         "claude-opus-5-5 (no model or setting changed).")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -114,7 +119,7 @@ TAIL = ("RYZEN ONLY (owner rule): tests only through /home/ngom/trellis-demo/ryz
         "test or go test on this Linux box, not in a subagent either. effibit01 is never touched (no connection, no plan that needs it) unless "
         "the orchestrator brings Cheng's yes. Never Kheira's own install on Ryzen (no installer, no service restart, no POST /ops/restart). "
         "A builder installs NOTHING on Ryzen (no app, no exe, no package); a missing app is reported, not installed.")
-LIVE = ("\n\nLIVE ON RYZEN DESKTOP (one live card at a time, the orchestrator keeps the order; chain cu1, cu2, cu12a, cu12b, cu12c, cu15). Read "
+LIVE = ("\n\nLIVE ON RYZEN DESKTOP (one live card at a time, the orchestrator keeps the order; chain cu1, cu2, cu12a, cu12b, cu12c, cu12d, cu15). Read "
         "docs/spikes/r75-uia-spike.md first (how a helper runs in the owner's session: a one-off /IT scheduled task for TRELLIS_UIA_USER; "
         "ssh ryzen). Tell the orchestrator before and after the run (topic 27249); input spikes move the owner's real mouse, so start one only "
         "when the orchestrator says Cheng is away or agrees. Check first that no other machine runs a mission (GET /mission/api/machines) and "
@@ -591,7 +596,33 @@ CARDS = [
           "the model id the run's log shows. If the row is still a stop or a draft, say so. Put it under " + D + "cu12c/. The full run and the DeepSeek comparison are the orchestrator's."],
    test="selftest.py: draft->planned wait, plan approval answered once, never-planned request is a FAIL naming its state (all red on main)",
    out="running more than one request; DeepSeek or any other model; changing a model or setting; the product code, the planner or the Overlord; effibit01; installing anything."),
- C(key="cu15", kind="diagnosis", who="t3-claude", pts=3, wave=10, tier="normal", live=True, after=["cu12c", "cu6a"], go=go(2),
+ C(key="cu12d", kind="fix", who="t3-claude", pts=3, wave=10, tier="normal", live=True, after=["cu12c"], go=GO12D,
+   title="v1.4.0 cu12d: regress-desktop run.sh --set apps runs the Google Earth, Excel and code-mode requests live",
+   owns=["scripts/regress-desktop/run.sh", "scripts/regress-desktop/driver.py", "scripts/regress-desktop/analyse.py", "scripts/regress-desktop/remote.sh",
+         "scripts/regress-desktop/README.md", "scripts/regress-desktop/selftest.py", "scripts/regress-desktop/selftest_apps.py",
+         "scripts/regress-desktop/requests_apps.tsv", LEARN],
+   accept=ACC(py="scripts/regress-desktop/selftest.py").replace(" && echo accept-ok", " && python3 -I scripts/regress-desktop/selftest_apps.py && echo accept-ok"),
+   steps=["Why (VERIFIED by reading main). run.sh runs requests.tsv only (6 Notepad/Calculator requests, 5 pictures, 1 control). cu12b's requests_apps.tsv \
+(Earth x3, Excel x3, two code-mode) and selftest_apps.py score through analyse.score_run(dir, tsv), but grep for requests_apps in run.sh, \
+driver.py and analyse.py finds nothing: it can only be self-tested, never run live. Also driver.py read_row reads requests.tsv only, \
+APP_IDS (L31) has no earth or excel, remote.sh apps checks notepad, calculator, paint only. " + TR("trail skeleton scripts/regress-desktop/run.sh"),
+          "Step 1, tests FIRST, red on main (quote the red run), in selftest.py, no network: (a) run.sh --set apps in a dry-run mode you add (guards first, prints the tsv and \
+labels, sends nothing) names requests_apps.tsv and g1 g2 g3 x1 x2 x3 m1 m2; (b) --set desktop and no --set name requests.tsv, today's labels; (c) --set bogus is \
+refused, STOP line naming the sets, exit 2; (d) --only g1 --set apps keeps g1; (e) guards still refuse.",
+          "Step 2, build. run.sh: --set desktop|apps, default desktop, today's behaviour unchanged. The set picks the tsv, passed to driver.py (read_row) and analyse.py (2nd argument). Add earth and excel to APP_IDS (ids and names from docs/v1.4.0/cu12b-regression.md or the product, never guess). \
+The apps set has no picture or control row: no picture plan or copy for it, and analyse.py must not fail it for 'control run not scored'. \
+Fix the 'Needs from cu12a's driver' comment in requests_apps.tsv; README gets both sets.",
+          "Step 3, preflight: remote.sh apps also reports google earth and excel. run.sh --set apps STOPs before sending if Google Earth, Excel or Notepad (m1, m2) is \
+NOT INSTALLED, naming each missing app; it never installs. The desktop set keeps today's check.",
+          "Keep EVERY guard: REGRESS_BASE required, never effibit01, one mission at a time, own Stop only (never /ops/stop), per-app ask approved for the mission only, \
+sensitive and real-input asks denied, --only in both sets, the scratch folder removed even on a STOP, no model or setting changed.",
+          "Step 4, prove it live with ONE Google Earth request: `run.sh --model claude-opus-5-5 --set apps --only g1` on Ryzen, node http://trellis-overlord-ryzen:4443, \
+REGRESS_MACHINE=overlord (the node already runs claude-opus-5-5). Leave Earth as found (close it only if the request opened it), scratch folder gone. Quote the result row, the model id the run's log shows and the verdict; keep the run under " + D + "cu12d/ (no token). \
+If it is a FAIL or a stop, say why; do not edit the expect text. The full run and the DeepSeek comparison are the orchestrator's."],
+   test="selftest.py: --set apps selects requests_apps.tsv, an unknown set is refused, the default is unchanged (all red on main)",
+   out="running more than g1; requests.tsv; DeepSeek or any other model; changing a model or setting; installing anything; the product code; effibit01."),
+
+ C(key="cu15", kind="diagnosis", who="t3-claude", pts=3, wave=11, tier="normal", live=True, after=["cu12d", "cu6a"], go=go(2),
    hold="DECISION CARD (Cheng Q2: yes, Ryzen only). Release only when cu2 or cu12 shows our background input failing on Google Earth or Excel "
         "AND the ORCHESTRATOR has installed Cua Driver (one win-x64 exe in a scratch folder on Ryzen) and posted its path on this card",
    title="v1.4.0 cu15: spike Cua Driver side by side with our helper on Ryzen (installed only on orchestrator report)",
