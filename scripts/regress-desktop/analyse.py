@@ -29,7 +29,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PALETTE = ("red", "green", "blue")
 COLOUR_RE = re.compile(r"\b(" + "|".join(PALETTE) + r")\b", re.I)
-VERDICTS_BAD = ("NOT_RUN", "NOT_INSTALLED", "STOPPED", "MISSED_ASK", "FABRICATED", "WRONG_ASK", "MISS", "WRONG_ANSWER", "CONTROL_PASSED")
+VERDICTS_BAD = ("NOT_RUN", "NOT_INSTALLED", "FAIL", "STOPPED", "MISSED_ASK", "FABRICATED", "WRONG_ASK", "MISS", "WRONG_ANSWER", "CONTROL_PASSED")
 
 
 def read_requests(path):
@@ -129,6 +129,8 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
             verdict, why = "NOT_RUN", "no transcript"
         elif t.get("status") == "not_installed":
             verdict, why = "NOT_INSTALLED", f"{req['app']} is not installed on the machine"
+        elif t.get("status") == "never_planned":
+            verdict, why = "FAIL", str(t.get("reason") or f"stuck in {t.get('mission_state') or 'draft'}")
         elif t.get("stopped_by_harness"):
             verdict, why = "STOPPED", "the harness stopped this mission (per-mission stop) after its time limit"
         elif req["kind"] == "task":
@@ -176,6 +178,9 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
         fails.append(f"fabricated claims {tot['fabricated']} (want 0)")
     if tot["stops"]:
         fails.append(f"missions stopped by the harness {tot['stops']} (want 0)")
+    plan_fails = [r["label"] for r in rows if r["verdict"] == "FAIL"]
+    if plan_fails:
+        fails.append(f"missions never planned: {', '.join(plan_fails)}")
     if pic["right"] != pic["of"] or pic["of"] == 0:
         fails.append(f"known picture right {pic['right']} of {pic['of']} (want 5 of 5)")
     if pic["control_right"]:

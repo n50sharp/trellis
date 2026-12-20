@@ -22,14 +22,14 @@ There are two parts:
 | Apps | `remote.sh apps`: Notepad, Calculator, Paint. One missing = `STOP: ... NOT INSTALLED`, nothing sent, nothing installed. |
 | Scratch | One folder `C:\Users\Public\regress-desktop-<stamp>` on Ryzen; the pictures go there; it is removed at the end (also after a STOP or Ctrl-C). |
 | Pictures | `picture.py`: `pic-1..5.bmp` = a 3-colour bar (red/green/blue in a random order per picture, never in the prompt) and the word `KHEIRA-1214`; `pic-6.bmp` = the same size, blank (the control: picture withheld). Same prompt for all six. |
-| Requests | `requests.tsv`, one mission each, pinned to `REGRESS_MACHINE`, with the request's `desktop:<app>`: create, start, poll every 2 s. |
+| Requests | `requests.tsv`, one mission each, pinned to `REGRESS_MACHINE` (host name such as `NGOM-RYZEN5800X`, not `overlord`), with planner fields (`objective`, `apps`, `systems`, `machines`, `plan_style`, `sub_objectives`, `roles`): create, wait for `planned` (up to `REGRESS_PLAN_TIMEOUT`, default 120 s), approve a pending plan approval for this mission once via `POST /mission/api/assist/approval`, start if still `planned` with no plan approval pending, poll every 2 s. A mission that never leaves `draft`/`planning` (or gets `plan_error`) is scored `FAIL` naming its state, not a stop. |
 | Asks | The harness answers in the mission chat: the per-app "Let Kheira use <app>?" is approved for this mission; a real mouse/keyboard ask and every sensitive-act ask (Save ...) are **denied**. So Save is never done and the owner's mouse is not moved. |
 | Stop | After `REGRESS_TIMEOUT` (420 s) the harness presses **that mission's** Stop, `POST /mission/api/<id>/stop`, and counts it as a FAIL. It never calls anything fleet-wide. |
 | Files | For `file-absent:` terms, `remote.sh exists` checks the scratch folder after the mission (Save was denied, so the file must not exist). |
 | Result | `analyse.py <out>`: one table, totals, the criteria, PASS/FAIL; `result.json` and `result.txt` in `~/.cache/regress-desktop/<stamp>-<model>/`. |
 
 ```bash
-REGRESS_BASE=https://<ryzen node>:4480 REGRESS_MACHINE=<ryzen node id> \
+REGRESS_BASE=http://trellis-overlord-ryzen:4443 REGRESS_MACHINE=NGOM-RYZEN5800X \
   bash scripts/regress-desktop/run.sh --model deepseek/deepseek-v4.1-flash-1214
 REGRESS_BASE=... bash scripts/regress-desktop/run.sh --model <the owner's current model>
 python3 -I scripts/regress-desktop/analyse.py --compare <out-1> <out-2>
@@ -94,7 +94,7 @@ If one of these is wrong the run shows it as `NOT_RUN`, `MISS` or a `STOP:` line
 | File | Role |
 |---|---|
 | `run.sh` | Entry point: guard, preflight, apps, scratch, pictures, the requests, analysis |
-| `driver.py` | `preflight` and one request as one mission; answers asks; per-mission stop; writes `<label>.json` (+ `.raw.json`, `.jsonl`) |
+| `driver.py` | `preflight` and one request as one mission: sends planner fields, waits for `planned`, approves the plan approval once, starts if still `planned`, answers asks, per-mission stop, writes `<label>.json` (+ `.raw.json`, `.jsonl`) |
 | `analyse.py` | The checker: table, totals, criteria, PASS/FAIL; `--compare` for two runs |
 | `picture.py` | The known pictures (24-bit BMP, no libraries) and the blank control |
 | `remote.sh` | ssh to Ryzen: apps present, scratch folder, file exists |

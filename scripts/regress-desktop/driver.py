@@ -3,16 +3,21 @@
 scripts/regress-page-chat/driver.py).
 
 One request = one mission on the node, pinned to the test machine (Ryzen), with the request's desktop app:
-  POST /mission/api/missions -> POST /mission/api/<id>/start -> poll the mission and its chat every 2 s.
-Asks in the mission chat are answered by the harness, never by the model: the per-app "Let Kheira use <app>?" is approved
-for this mission; a real-mouse/keyboard (foreground) ask and every sensitive-act ask (Save, ...) are DENIED, so nothing is
-saved and the owner's mouse is not moved. After TIMEOUT_S with the mission still running the harness presses that mission's
-own Stop (POST /mission/api/<id>/stop), never anything fleet-wide. It never changes a model or a setting.
+  POST /mission/api/missions (with planner fields) -> wait until state leaves draft/planning -> approve any pending plan
+  approval for this mission once via POST /mission/api/assist/approval -> POST /mission/api/<id>/start if still planned and no
+  plan approval was pending -> poll the mission and its chat every 2 s.
+If a mission never leaves draft/planning within PLAN_TIMEOUT_S (or gets plan_error), it is written as status "never_planned"
+(FAIL naming its state, not a harness stop). Asks in the mission chat are answered by the harness, never by the model: the
+per-app "Let Kheira use <app>?" is approved for this mission; a real-mouse/keyboard (foreground) ask and every sensitive-act
+ask (Save, ...) are DENIED, so nothing is saved and the owner's mouse is not moved. After TIMEOUT_S with the mission still
+running the harness presses that mission's own Stop (POST /mission/api/<id>/stop), never anything fleet-wide. It never changes
+a model or a setting.
 
   driver.py preflight <base> <out-dir>           exit 0 when nothing else runs, 2 (STOP line) when a mission runs
   driver.py run <base> <out-dir> <label>         one request of requests.tsv; writes <out-dir>/<label>.json (+ .raw.json)
-Env: REGRESS_MACHINE (the node id the mission is pinned to), REGRESS_SCRATCH (the Windows scratch folder on the machine),
-     REGRESS_TIMEOUT (seconds, default 420), REGRESS_SSH_HOST (for remote.sh, file checks)."""
+Env: REGRESS_MACHINE (the machine name the planner matches, e.g. NGOM-RYZEN5800X), REGRESS_SCRATCH (the Windows scratch
+     folder on the machine), REGRESS_PLAN_TIMEOUT (seconds to wait for planned, default 120), REGRESS_TIMEOUT (seconds to run
+     after planning, default 420), REGRESS_SSH_HOST (for remote.sh, file checks)."""
 import json
 import os
 import re
@@ -27,6 +32,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 CTX = ssl.create_default_context()
 POLL_S = 2
+PLAN_TIMEOUT_S = 120
+PLANNING_STATES = {"", "draft", "planning"}
 ENDED = {"done", "failed", "stopped", "blocked", "ended", "cancelled", "needs_info", "complete", "completed"}
 APP_IDS = {"notepad": ("desktop:notepad", "Notepad"), "calculator": ("desktop:calculator", "Calculator"), "paint": ("desktop:paint", "Paint")}
 INPUT_RE = re.compile(r"real mouse|keyboard|foreground|to the front", re.I)
@@ -45,6 +52,44 @@ def classify_ask(text):
 
 def stop_path(mission_id):
     return f"/mission/api/{urllib.parse.quote(mission_id, safe='')}/stop"
+
+
+def build_create_body(label, text, app_id, app_name, machine=""):
+    """Build POST /mission/api/missions body with the planner fields (from mission_cards_ryzen.py) and desktop app_id."""
+    fields = {
+        "objective": text,
+        "apps": [{"app_id": app_id, "source": "desktop", "name": app_name}],
+        "systems": [app_name],
+        "plan_style": "cards",
+        "sub_objectives": [f"Run it on {machine}, in the {app_name} app."] if machine else [f"Run it in the {app_name} app."],
+    }
+    if machine:
+        fields["machines"] = [machine]
+        fields["roles"] = [{"name": machine, "does": f"runs the {app_name} app"}]
+    return {"name": f"regress-desktop {label}", "text": text, "plan_style": "cards", "fields": fields}
+
+
+def is_plan_approval_for(msg, mission_id):
+    """True only for a pending plan approval belonging to mission_id (never other missions, expired cards, or action asks)."""
+    ap = msg.get("approval") if isinstance(msg, dict) else None
+    if not isinstance(ap, dict) or ap.get("state") != "pending":
+        return False
+    rid = str(ap.get("request_id") or "")
+    if not rid:
+        return False
+    if ap.get("kind") != "plan" and not rid.startswith("plan:"):
+        return False
+    ap_mid = ap.get("mission_id")
+    if ap_mid is not None and str(ap_mid) != str(mission_id):
+        return False
+    if rid.startswith("plan:") and not rid.startswith(f"plan:{mission_id}:"):
+        return False
+    return True
+
+
+def pending_plan_approvals(assist, mission_id):
+    msgs = assist if isinstance(assist, list) else ((assist or {}).get("messages") or [])
+    return [m["approval"] for m in msgs if is_plan_approval_for(m, mission_id)]
 
 
 def _walk(x):
@@ -109,6 +154,10 @@ def _state(m):
     return str(((m or {}).get("mission") or m or {}).get("state") or "").lower()
 
 
+def _plan_error(m):
+    return str(((m or {}).get("mission") or m or {}).get("plan_error") or "").strip()
+
+
 def preflight(base, out_dir):
     st, v = call(base, "GET", "/mission/api/version")
     if st != 200:
@@ -149,6 +198,7 @@ def run(base, out_dir, label):
     scratch = os.environ.get("REGRESS_SCRATCH", "")
     machine = os.environ.get("REGRESS_MACHINE", "")
     timeout_s = int(os.environ.get("REGRESS_TIMEOUT", "420"))
+    plan_timeout_s = float(os.environ["REGRESS_PLAN_TIMEOUT"]) if "REGRESS_PLAN_TIMEOUT" in os.environ else float(PLAN_TIMEOUT_S)
     with open(os.path.join(out_dir, "plan.json"), encoding="utf-8") as f:
         plan = json.load(f)
     image = scratch + "\\" + plan.get("images", {}).get(label, "") if row["kind"] != "task" else ""
@@ -159,10 +209,7 @@ def run(base, out_dir, label):
     def rec(kind, **kw):
         log.write(json.dumps({"t": time.time(), "kind": kind, **kw}, ensure_ascii=False) + "\n")
 
-    body = {"name": f"regress-desktop {label}", "text": text, "plan_style": "cards",
-            "fields": {"apps": [{"app_id": app_id, "source": "desktop", "name": app_name}], "plan_style": "cards"}}
-    if machine:
-        body["fields"]["machines"] = [machine]
+    body = build_create_body(label, text, app_id, app_name, machine)
     st, created = call(base, "POST", "/mission/api/missions", body)
     rec("create", status=st, resp=created)
     mid = next((d.get("id") or d.get("mission_id") for d in _walk(created) if isinstance(d, dict) and (d.get("id") or d.get("mission_id"))), None)
@@ -170,13 +217,60 @@ def run(base, out_dir, label):
         print(f"STOP: creating the mission for {label} answered {st}: {json.dumps(created)[:200]}")
         return 2
     enc = urllib.parse.quote(str(mid), safe="")
-    st, started = call(base, "POST", f"/mission/api/{enc}/start", {})
-    rec("start", status=st, resp=started)
+    t_plan = time.time()
+    mission = created
+    last_state = _state(created)
+    while last_state in PLANNING_STATES:
+        err = _plan_error(mission)
+        elapsed = time.time() - t_plan
+        if err or elapsed >= plan_timeout_s:
+            secs = round(elapsed, 1)
+            wait_label = f"{int(round(secs))} s" if err else f"{plan_timeout_s:g} s"
+            reason = f"stuck in {last_state or 'unknown'} after {wait_label}"
+            if err:
+                reason = f"{reason}: {err}"
+            rec("plan_timeout", state=last_state, secs=secs, plan_error=err, reason=reason)
+            t = {"label": label, "mission_id": str(mid), "model": None, "status": "never_planned",
+                 "stopped_by_harness": False, "mission_state": last_state or "unknown", "reason": reason,
+                 "secs": secs, "model_calls": None, "asks": [], "reply": "", "gates": [], "fresh_look": [], "files": {}}
+            with open(os.path.join(out_dir, f"{label}.raw.json"), "w", encoding="utf-8") as f:
+                json.dump({"created": created, "mission": mission, "chat": [], "kanban": {}}, f, indent=1)
+            with open(os.path.join(out_dir, f"{label}.json"), "w", encoding="utf-8") as f:
+                json.dump(t, f, indent=1)
+            print(json.dumps({"label": label, "mission": mid, "secs": secs, "status": t["status"], "reason": reason, "asks": 0, "stopped": False}))
+            return 0
+        time.sleep(POLL_S)
+        _, mission = call(base, "GET", f"/mission/api/missions/{enc}")
+        last_state = _state(mission)
+
+    approved_plans = set()
+
+    def approve_pending_plans():
+        _, assist = call(base, "GET", f"/mission/api/assist?screen=operate&mission_id={enc}")
+        approved_any = False
+        for ap in pending_plan_approvals(assist, mid):
+            rid = str(ap["request_id"])
+            if rid in approved_plans:
+                continue
+            approved_plans.add(rid)
+            st_ap, resp_ap = call(base, "POST", "/mission/api/assist/approval",
+                                  {"request_id": rid, "decision": "approve", "mission_id": str(mid)})
+            rec("plan_approve", request_id=rid, status=st_ap, resp=resp_ap)
+            approved_any = True
+        return approved_any
+
+    if last_state == "planned" and not approve_pending_plans():
+        st, started = call(base, "POST", f"/mission/api/{enc}/start", {})
+        rec("start", status=st, resp=started)
+
     t0, asks, handled, stopped, t_stop = time.time(), [], set(), False, 0.0
-    mission, chat, kanban = {}, [], {}
+    chat, kanban = [], {}
     while True:
         time.sleep(POLL_S)
         _, mission = call(base, "GET", f"/mission/api/missions/{enc}")
+        last_state = _state(mission)
+        if last_state == "planned":
+            approve_pending_plans()
         _, ch = call(base, "GET", f"/mission/api/{enc}/chat")
         chat = ch if isinstance(ch, list) else (ch.get("messages") or [])
         for m in chat:
@@ -192,7 +286,7 @@ def run(base, out_dir, label):
             asks.append({"kind": kind, "text": m.get("text", ""), "answer": answer, "post_status": st})
             rec("ask", kind=kind, text=m.get("text", ""), answer=answer, status=st)
         reports = card_reports(mission)
-        if _state(mission) in ENDED or (reports and reports[-1].get("status") in ENDED):
+        if last_state in ENDED or (reports and reports[-1].get("status") in ENDED):
             break
         if not stopped and time.time() - t0 > timeout_s:
             stopped = True

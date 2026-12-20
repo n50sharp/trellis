@@ -4,8 +4,9 @@
 #   run.sh --model <model id> [--only n1,k2,...] [--seed <n>]   the 6 Notepad/Calculator requests, 5 pictures, 1 control
 #   run.sh --check-target                                       the Ryzen-only guard, no network (selftest.py uses it)
 # Exit: 0 PASS, 1 FAIL, 2 stopped before or while sending (a STOP: line says why).
-# Env: REGRESS_BASE (Ryzen's node URL, required), REGRESS_SSH_HOST (default ryzen), REGRESS_MACHINE (the node id missions are
-#      pinned to), REGRESS_OUT, REGRESS_SCRATCH, REGRESS_TIMEOUT (per mission, default 420 s).
+# Env: REGRESS_BASE (Ryzen's node URL, required), REGRESS_SSH_HOST (default ryzen), REGRESS_MACHINE (the machine name the
+#      planner matches, e.g. NGOM-RYZEN5800X, not "overlord"), REGRESS_OUT, REGRESS_SCRATCH,
+#      REGRESS_PLAN_TIMEOUT (seconds to wait for planned, default 120 s), REGRESS_TIMEOUT (per mission after planning, default 420 s).
 set -u
 D=$(dirname "$(readlink -f "$0")")
 MODEL="" ONLY="" SEED="" CHECK=0

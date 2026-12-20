@@ -7,6 +7,7 @@ fabricated claim, a control run that wrongly passes, ...), the known-picture wri
 
 Run: python3 -I scripts/regress-desktop/selftest.py   (-I drops the script folder from sys.path, so modules load by path)."""
 import copy
+import http.server
 import importlib.util
 import json
 import os
@@ -16,7 +17,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -347,6 +350,260 @@ class TargetGuardTest(unittest.TestCase):
     def test_accepts_ryzen(self):
         p = self.guard(REGRESS_BASE="https://ryzen.example.ts.net:4480", REGRESS_SSH_HOST="ryzen")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+def _done_mission(mission_id):
+    return {
+        "mission": {
+            "mission_id": mission_id,
+            "state": "done",
+            "cards": [{
+                "card_id": "c-1",
+                "report": {
+                    "card_id": "c-1",
+                    "status": "done",
+                    "summary": "regress-desktop line one",
+                    "result": {},
+                    "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "regress-desktop line one"}],
+                    "stats": {"model_requests": 1, "secs": 0.1},
+                    "model": "deepseek/deepseek-v4.1-flash-1214",
+                },
+            }],
+        }
+    }
+
+
+class PlanFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.driver = load("driver")
+        self.tmp = tempfile.mkdtemp(prefix="regress-desktop-planflow-")
+        with open(os.path.join(self.tmp, "plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"model_asked": "deepseek/deepseek-v4.1-flash-1214", "word": "KHEIRA-1214", "pictures": {}}, f)
+
+        self._orig_poll_s = self.driver.POLL_S
+        self._has_plan_timeout = hasattr(self.driver, "PLAN_TIMEOUT_S")
+        self._orig_plan_timeout = getattr(self.driver, "PLAN_TIMEOUT_S", None)
+        self.driver.POLL_S = 0.01
+        setattr(self.driver, "PLAN_TIMEOUT_S", 0.5)
+
+        self._orig_env = {k: os.environ.get(k) for k in ("REGRESS_PLAN_TIMEOUT", "REGRESS_TIMEOUT", "REGRESS_MACHINE", "REGRESS_SCRATCH")}
+        os.environ.pop("REGRESS_PLAN_TIMEOUT", None)
+        os.environ["REGRESS_TIMEOUT"] = "2"
+        os.environ["REGRESS_MACHINE"] = "NGOM-RYZEN5800X"
+        os.environ["REGRESS_SCRATCH"] = r"C:\Users\Public\regress-test"
+
+        self.server = None
+        self.thread = None
+
+    def tearDown(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+        if self.thread is not None:
+            self.thread.join(timeout=5)
+        self.driver.POLL_S = self._orig_poll_s
+        if self._has_plan_timeout:
+            setattr(self.driver, "PLAN_TIMEOUT_S", self._orig_plan_timeout)
+        elif hasattr(self.driver, "PLAN_TIMEOUT_S"):
+            delattr(self.driver, "PLAN_TIMEOUT_S")
+        for k, v in self._orig_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _start_server(self, mission_id, on_get_mission, assist_messages=None):
+        lock = threading.Lock()
+        req_log = []
+        state = {"stopped": False, "approved": False, "get_calls": 0}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def _send(self, code, payload):
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def _read_json(self):
+                n = int(self.headers.get("Content-Length") or "0")
+                if not n:
+                    return None
+                return json.loads(self.rfile.read(n).decode("utf-8"))
+
+            def _record(self, body=None):
+                with lock:
+                    idx = len(req_log)
+                    req_log.append((self.command, self.path, body))
+                return idx
+
+            def do_POST(self):
+                body = self._read_json()
+                self._record(body)
+                if self.path == "/mission/api/missions":
+                    return self._send(201, {"mission": {"mission_id": mission_id, "state": "draft"}})
+                if self.path == f"/mission/api/{mission_id}/start":
+                    with lock:
+                        cur = state["last_state"] if "last_state" in state else "draft"
+                    if cur == "draft":
+                        return self._send(400, {"error": {"code": "E_BAD_REQUEST",
+                                                          "message": f"mission {mission_id} is draft; only a planned mission can start"}})
+                    with lock:
+                        state["started"] = True
+                    return self._send(200, {})
+                if self.path == f"/mission/api/{mission_id}/stop":
+                    with lock:
+                        state["stopped"] = True
+                    return self._send(409, {"error": {"code": "E_CONFLICT", "message": "cannot stop"}})
+                if self.path == "/mission/api/assist/approval":
+                    with lock:
+                        state["approved"] = True
+                    return self._send(200, {})
+                return self._send(404, {"error": "not found"})
+
+            def do_GET(self):
+                idx = self._record(None)
+                if self.path == f"/mission/api/missions/{mission_id}":
+                    with lock:
+                        if state["stopped"]:
+                            state["last_state"] = "stopped"
+                            return self._send(200, {"mission": {"mission_id": mission_id, "state": "stopped"}})
+                        state["get_calls"] += 1
+                        call_no = state["get_calls"]
+                        approved = state["approved"]
+                        payload = on_get_mission(call_no, approved, idx)
+                        state["last_state"] = str((payload.get("mission") or {}).get("state") or "").lower()
+                    return self._send(200, payload)
+                if self.path == f"/mission/api/{mission_id}/chat":
+                    return self._send(200, {"messages": []})
+                if self.path == f"/mission/api/{mission_id}/kanban":
+                    return self._send(200, {})
+                if urllib.parse.urlparse(self.path).path == "/mission/api/assist":
+                    return self._send(200, {"messages": list(assist_messages or [])})
+                return self._send(404, {"error": "not found"})
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        host, port = self.server.server_address
+        return f"http://{host}:{port}", req_log
+
+    def test_waits_for_draft_then_planned_before_start(self):
+        planned_at = []
+
+        def on_get(call_no, _approved, idx):
+            if call_no in (1, 2):
+                return {"mission": {"mission_id": "m-wait", "state": "draft"}}
+            if call_no == 3:
+                planned_at.append(idx)
+                return {"mission": {"mission_id": "m-wait", "state": "planned"}}
+            return _done_mission("m-wait")
+
+        base, log = self._start_server("m-wait", on_get, assist_messages=[])
+        rc = self.driver.run(base, self.tmp, "n1")
+        self.assertEqual(rc, 0)
+
+        creates = [b for m, p, b in log if m == "POST" and p == "/mission/api/missions"]
+        self.assertEqual(len(creates), 1)
+        fields = creates[0].get("fields") or {}
+        self.assertTrue(fields.get("objective"))
+        self.assertIsInstance(fields.get("systems"), list)
+        self.assertIn("Notepad", fields["systems"])
+        self.assertEqual(fields.get("machines"), ["NGOM-RYZEN5800X"])
+        self.assertEqual(fields.get("plan_style"), "cards")
+        self.assertIsInstance(fields.get("sub_objectives"), list)
+        self.assertTrue(fields["sub_objectives"])
+        self.assertIsInstance(fields.get("roles"), list)
+        self.assertTrue(fields["roles"])
+        apps = fields.get("apps") or []
+        self.assertTrue(any(isinstance(a, dict) and a.get("app_id") == "desktop:notepad" for a in apps), apps)
+
+        self.assertTrue(planned_at, f"never reached 3rd GET (planned); log={[(m, p) for m, p, _ in log]}")
+        start_idxs = [i for i, (m, p, _) in enumerate(log) if m == "POST" and p == "/mission/api/m-wait/start"]
+        stops = [(m, p) for m, p, _ in log if m == "POST" and p == "/mission/api/m-wait/stop"]
+        self.assertEqual(stops, [])
+        self.assertEqual(len(start_idxs), 1, log)
+        self.assertGreater(start_idxs[0], planned_at[0])
+
+        with open(os.path.join(self.tmp, "n1.json"), encoding="utf-8") as f:
+            t = json.load(f)
+        self.assertEqual(t["status"], "done")
+        self.assertFalse(t["stopped_by_harness"])
+
+    def test_plan_approval_answered_once(self):
+        assist_msgs = [
+            {"msg_id": "ap-old", "role": "agent", "text": "expired",
+             "approval": {"kind": "plan", "request_id": "plan:m-old:r1", "state": "expired", "mission_id": "m-old"}},
+            {"msg_id": "ap-act", "role": "agent", "text": "type act",
+             "approval": {"kind": "type", "request_id": "act-1", "state": "pending", "mission_id": "m-plan"}},
+            {"msg_id": "ap-other", "role": "agent", "text": "other mission",
+             "approval": {"kind": "plan", "request_id": "plan:m-other:r1", "state": "pending", "mission_id": "m-other"}},
+            {"msg_id": "ap-plan", "role": "agent", "text": "Plan for n1",
+             "approval": {"kind": "plan", "request_id": "plan:m-plan:r1", "state": "pending", "mission_id": "m-plan", "revision": 1}},
+        ]
+        after_approve = {"seen": 0}
+
+        def on_get(call_no, approved, _idx):
+            if approved:
+                after_approve["seen"] += 1
+                # Stay planned for one extra poll while assist still lists the approval pending,
+                # proving the driver posts assist/approval at most once per request_id.
+                if after_approve["seen"] == 1:
+                    return {"mission": {"mission_id": "m-plan", "state": "planned"}}
+                return _done_mission("m-plan")
+            if call_no == 1:
+                return {"mission": {"mission_id": "m-plan", "state": "draft"}}
+            return {"mission": {"mission_id": "m-plan", "state": "planned"}}
+
+        base, log = self._start_server("m-plan", on_get, assist_messages=assist_msgs)
+        rc = self.driver.run(base, self.tmp, "n1")
+        self.assertEqual(rc, 0)
+
+        approvals = [b for m, p, b in log if m == "POST" and p == "/mission/api/assist/approval"]
+        self.assertEqual(approvals, [{"request_id": "plan:m-plan:r1", "decision": "approve", "mission_id": "m-plan"}])
+        starts = [p for m, p, _ in log if m == "POST" and p == "/mission/api/m-plan/start"]
+        stops = [p for m, p, _ in log if m == "POST" and p == "/mission/api/m-plan/stop"]
+        self.assertEqual(starts, [])
+        self.assertEqual(stops, [])
+
+        with open(os.path.join(self.tmp, "n1.json"), encoding="utf-8") as f:
+            t = json.load(f)
+        self.assertEqual(t["status"], "done")
+        self.assertFalse(t["stopped_by_harness"])
+
+    def test_never_planned_is_fail_naming_state_not_stop(self):
+        setattr(self.driver, "PLAN_TIMEOUT_S", 0.08)
+
+        def on_get(_call_no, _approved, _idx):
+            return {"mission": {"mission_id": "m-stuck", "state": "draft"}}
+
+        base, log = self._start_server("m-stuck", on_get, assist_messages=[])
+        self.driver.run(base, self.tmp, "n1")
+
+        starts = [p for m, p, _ in log if m == "POST" and p == "/mission/api/m-stuck/start"]
+        stops = [p for m, p, _ in log if m == "POST" and p == "/mission/api/m-stuck/stop"]
+        self.assertEqual(starts, [])
+        self.assertEqual(stops, [])
+
+        with open(os.path.join(self.tmp, "n1.json"), encoding="utf-8") as f:
+            t = json.load(f)
+        self.assertEqual(t["status"], "never_planned")
+        self.assertFalse(t["stopped_by_harness"])
+        reason = str(t.get("reason") or "")
+        self.assertIn("stuck in draft", reason.lower())
+        self.assertIn("after", reason.lower())
+
+        res = analyse.score_run(self.tmp, os.path.join(HERE, "requests.tsv"))
+        row = next(r for r in res["rows"] if r["label"] == "n1")
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertIn("draft", row["why"].lower())
+        self.assertEqual(res["totals"]["stops"], 0)
+        self.assertEqual(res["verdict"], "FAIL")
 
 
 if __name__ == "__main__":
