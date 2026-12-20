@@ -99,6 +99,8 @@ GO62M = ("Cheng 19 Dec: 'There is no need to verify each step rather verify the 
          "Basically is to verify the part of what he see.' and approved one design card for v1.3.5")
 GO62N = ("Cheng 19 Dec: 'There is no need to verify each step rather verify the outcomes ... verify the part of what he see.' "
          "(design point D of k62m: a doubt never stops a mission alone)")
+GO62O = ("Cheng 20 Dec: 'There is no need to verify each step rather verify the outcomes ... verify the part of what he see.' "
+         "and 'Install after build and do full test again'")
 GO62 = "Cheng 19 Dec: 'Approved the remaining build and then install' (the K62 gaps from k62a that were never carded)"
 
 
@@ -1060,6 +1062,26 @@ CARDS = [
            "OPEN (build the default, say so): the mark text = 'not fully checked' plus the gate id and the reason, shown in the owner message; an unsure gate with no evidence still counts as not checked and is returned once."],
     test="accept.test.ts and card_loop.test.ts: an unsure runner gate passes marked 'not fully checked' (red on main); a met=no gate still blocks; a claimed action missing from the record still fails",
     out="card/types.ts, card/report.ts, cards_prompt.ts, step_check.ts, steps.ts, step_loop.ts; pane and skill code; install, restart or live Ryzen run; effibit01"),
+  # ------------------------------------------------------------------ wave 20 (k62n shipped in v1.3.5 but a text-box-only gate still blocks on Ryzen)
+  C(key="k62o", kind="fix", who="t3-claude", pts=3, wave=20, after=["k62n"], item="5", owner=True, go=GO62O,
+    title="v1.3.6 k62o: a card whose only unsure gate is a text-box value still blocks on v1.3.5 (diagnose first)",
+    owns=[MI + "card/accept.ts", MI + "card/accept.test.ts", MI + "runner/card_loop.ts", MI + "runner/card_loop.test.ts", MI + "runner/card_evidence.test.ts", LEARN],
+    accept=ACC("mission"),
+    steps=["Why (real Ryzen runs on v1.3.5, installed 20 Dec 00:22, k62m merged 2d196f99, k62n merged f7aeb5a2). ~/.cache/mission-cards-ryzen/20261220T011409-cards (DeepSeek v4.1 flash, 01:14-01:17) and "
+           "20261220T091202-cards (DeepSeek, 09:12-09:15) both stop with 'Card 1 not done: G1 ok (report gives minutes, kilometres, route_summary), G2 ? The page shows the reported result "
+           "(the page does not show origin=Marina Bay Sands, mode=driving outside a text box, so this result cannot ...)' then 'blocked: gate_unmet'. The route itself was read correctly (18 min, 8.1 km via Keppel Road). "
+           "k62n was built so that an unsure gate passes as 'not fully checked' and only a proven mismatch blocks, yet the run still blocked. The orchestrator did NOT read the full G2 text. "
+           "Code: find the exact files with trail. " + TR("trail ask 'accept a card report required gate met'", "trail callers gateMiss", "trail skeleton aux/packages/mission/src/card/accept.ts", "trail skeleton aux/packages/mission/src/runner/card_loop.ts"),
+           "REPRODUCE (step 1, diagnose first): from those two run directories (mission.json, chat.txt) read the FULL G2 text and the gate's met value and evidence, then follow the card_loop.ts and accept.ts path that produced 'blocked: gate_unmet'. Quote each verdict and the line of code that returned it.",
+           "VERIFIED vs GUESS (step 2), line by line in the handoff. One possibility, UNPROVEN: this gate is a required judge or owner-type gate, or has met=no with the evidence 'cannot confirm', or the runner marks it met=unsure but an accept.ts or card_loop.ts rework path still treats a 'cannot confirm' text-box-only claim as a block. "
+           "Another, equally unproven: k62n's unsure path exists but this message goes through a different branch. Say which is true, with the quoted code; do not build until it is shown.",
+           "RED TEST (step 3) first, failing on main (quote the run; mission tests only through ryzen-test.sh mission): reproduce the exact block with the real G2 text from the run directory.",
+           "FIX (step 4), smallest change in owns. When the ONLY reason a gate is not met is that the value is shown in a text box (or is not visible) and the agent's action record shows the matching action OK, the card passes marked 'not fully checked' with the reason shown to the owner. "
+           "Tests that must also pass: (a) a claimed action missing from the record STILL fails (k62m's receipt check is not weakened); (b) a proven mismatch (the page shows a different value) STILL blocks. The lenient path lets no lie through. "
+           "If the cause or the change is outside owns (card/types.ts, card/report.ts, cards_prompt.ts, step_check.ts, steps.ts, step_loop.ts, pane or skill code), STOP, build nothing, say in result.json which file and why, and do not widen owns. "
+           "OPEN (build the default, say so): the mark text is 'not fully checked' plus the gate id and the reason, as k62n."],
+    test="accept.test.ts, card_loop.test.ts and card_evidence.test.ts: the real G2 text from 20261220T011409-cards no longer blocks (red on main); a claimed action missing from the record still fails; a proven mismatch still blocks",
+    out="card/types.ts, card/report.ts, cards_prompt.ts, step_check.ts, steps.ts, step_loop.ts; pane and skill code; install, restart or live Ryzen run; effibit01"),
 ]
 
 
@@ -1071,7 +1093,7 @@ def tier(c):
 
 
 # Cards not yet created get their lane from the owner's rule; cards already built keep the lane they ran in.
-PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l", "k62m", "k62n"}
+PENDING = {"bk1b", "bk1c", "bk1d", "k62e", "k62f", "k62g", "k62h", "k62i", "k62j", "k62k", "k62l", "k62m", "k62n", "k62o"}
 
 
 def lanes():
@@ -1145,7 +1167,7 @@ def check():
         assert c["pts"] <= 5, (k, "split anything over 5 pts")
         assert all(a in by for a in c["after"]), k
         assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "after must be an earlier wave")
-        assert len(c["title"]) <= 118 and c["title"].startswith(("v1.3.2 ", "v1.3.3 ", "v1.3.5 ")), (k, len(c["title"]))
+        assert len(c["title"]) <= 118 and c["title"].startswith(("v1.3.2 ", "v1.3.3 ", "v1.3.5 ", "v1.3.6 ")), (k, len(c["title"]))
         assert c["accept"].endswith("&& echo accept-ok") and "effibit" not in c["accept"], k
         assert LEARN in c["owns"], k
         assert c["kind"] != "build" or c["hold"] or c["go"], (k, "a build card is held or carries the owner's go")
