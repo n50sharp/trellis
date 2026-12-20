@@ -21,7 +21,8 @@ const SNAP_MAX = 6000;
 /** The part of the node's desktop (pane NodeDesktop) the list and screenshot ops use. */
 export interface PaneOpDesktop {
   panes(): Promise<Array<{ pane_id: string; title: string; app: string; source: string; opened_at: string }>>;
-  shot(paneId: string, opts?: { maxW?: number; quality?: number }): Promise<{ jpeg: string; w?: number; h?: number }>;
+  /** act: Kheira's last act on the window while recent (v1.4.0 cu9, pane desktop/node.ts NodeDesktop.shot). */
+  shot(paneId: string, opts?: { maxW?: number; quality?: number }): Promise<{ jpeg: string; w?: number; h?: number; act?: unknown }>;
 }
 
 /** A desktop window's picture goes over the fleet like a page's (SHOT_MAX_CHARS): bigger windows step down in size and quality. */
@@ -50,12 +51,15 @@ async function listWithDesktop(panes: FleetPanes, desktop: PaneOpDesktop | null 
   return JSON.stringify(rows);
 }
 
-/** One JPEG of an Open app window as a data URL, small enough for the fleet. */
+/** One JPEG of an Open app window as a data URL, small enough for the fleet. While Kheira acts on the window (v1.4.0 cu9)
+ * the answer is JSON {image, act}, which the canvas frame route (mission canvasstate/minion_panes.ts frameOf) reads. */
 async function captureDesktop(desktop: PaneOpDesktop, paneId: string): Promise<string> {
   try {
     for (const step of DESKTOP_SHOT_STEPS) {
       const r = await desktop.shot(paneId, step);
-      if (r.jpeg.length <= SHOT_MAX_CHARS) return `data:image/jpeg;base64,${r.jpeg}`;
+      if (r.jpeg.length > SHOT_MAX_CHARS) continue;
+      const image = `data:image/jpeg;base64,${r.jpeg}`;
+      return r.act ? JSON.stringify({ image, act: r.act }) : image;
     }
   } catch (e) {
     throw desktopFail(e);

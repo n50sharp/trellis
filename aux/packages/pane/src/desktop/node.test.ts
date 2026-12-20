@@ -294,3 +294,67 @@ test("helperLayer logs nobody is signed in on this machine once when consoleUser
   assert.equal(logged.length, 1);
   assert.match(logged[0]!, /nobody is signed in on this machine/);
 });
+
+// v1.4.0 cu9: the canvas overlay. A picture of a window Open app started carries the window's last act (cu7's driver keeps it)
+// while the act is recent: what, where as a share of the window, how long ago, the window's size (for the poll rate). Design 3.
+import type { UiaRect, UiaSnapshot, UiaWindow } from "./types.ts";
+import { ACT_RECENT_MS } from "./node.ts";
+
+class BoxUia extends FakeUia {
+  readonly boxes = new Map<string, UiaRect>();
+  override async snapshot(win: UiaWindow, opts: { maxNodes?: number } = {}): Promise<UiaSnapshot> {
+    const s = await super.snapshot(win, opts);
+    for (const n of s.nodes) {
+      const b = this.boxes.get(n.runtimeId);
+      if (b) n.rect = { ...b };
+    }
+    return s;
+  }
+}
+
+test("cu9: a shot carries the window's last act while it is recent, once looked up per act; an old act or none gives a plain picture", async () => {
+  const uia = new BoxUia();
+  const np = fakeNotepad();
+  uia.launchable["notepad.exe"] = () => np;
+  let skew = 0;
+  const d = createNodeDesktop({ layer: () => uia, platform: "win32", sleep: async () => undefined, now: () => Date.now() + skew });
+  const r = await d.launch!("notepad");
+  const id = `desktop:${r.window.handle}`;
+  uia.boxes.set("42.0", { x: 100, y: 50, w: 1600, h: 900 });
+  const add = np.nodes.find((n) => n.automationId === "AddButton")!;
+  uia.boxes.set(add.runtimeId, { x: 900, y: 140, w: 40, h: 40 }); // window 800,90 40x40
+  assert.equal((await d.shot(id)).act, undefined, "no act yet: a plain picture");
+
+  const a = await d.driver.act({ agentId: "a1", window: { name: r.window.title }, verb: "invoke", locator: { id: "AddButton" } });
+  assert.equal(a.ok, true, a.ok ? "" : `${a.code} ${a.message}`);
+  const looks = uia.calls.filter((c) => c === "snapshot").length;
+  const s = await d.shot(id, { maxW: 960, quality: 45 });
+  assert.ok(s.act, "a recent act rides on the picture");
+  const { age_ms, at, ...rest } = s.act!;
+  assert.ok(age_ms >= 0 && age_ms < ACT_RECENT_MS, String(age_ms));
+  assert.equal(at, d.driver.lastAct(r.window.handle)!.at);
+  assert.deepEqual(rest, { verb: "invoke", label: 'invoke on Button "Add New Tab"', box: { x: 0.5, y: 0.1, w: 0.025, h: 0.0444 }, win_w: 1600, win_h: 900, app: "Notepad" });
+  await d.shot(id);
+  assert.equal(uia.calls.filter((c) => c === "snapshot").length, looks + 1, "the window's size is looked up once per act, not per picture");
+
+  skew = ACT_RECENT_MS + 1000;
+  assert.equal((await d.shot(id)).act, undefined, "an act older than a few seconds is not carried");
+});
+
+test("cu9: with no size for the window an act carries its words but no place; the act of another window never rides along", async () => {
+  const uia = new BoxUia();
+  const np = fakeNotepad();
+  uia.launchable["notepad.exe"] = () => np;
+  uia.launchable["calc.exe"] = () => fakeCalculator();
+  const d = createNodeDesktop({ layer: () => uia, platform: "win32", sleep: async () => undefined });
+  const r = await d.launch!("notepad");
+  const c = await d.launch!("calc");
+  const a = await d.driver.act({ agentId: "a1", window: { name: r.window.title }, verb: "invoke", locator: { id: "AddButton" } });
+  assert.equal(a.ok, true, a.ok ? "" : `${a.code} ${a.message}`);
+  const s = await d.shot(`desktop:${r.window.handle}`); // 1280 wide: scaled, and the window gave no box
+  assert.equal(s.act?.label, 'invoke on Button "Add New Tab"');
+  assert.equal(s.act?.box, undefined);
+  assert.equal(s.act?.x, undefined);
+  assert.equal(s.act?.win_w, undefined);
+  assert.equal((await d.shot(`desktop:${c.window.handle}`)).act, undefined, "Calculator was not acted on");
+});

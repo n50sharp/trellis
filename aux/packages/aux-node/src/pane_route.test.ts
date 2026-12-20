@@ -123,6 +123,25 @@ test("R100a: the picture steps down until it fits what the fleet carries; a wind
   assert.equal(((await lin.op("screenshot", "desktop:5")) as { error: { code: string } }).error.code, "E_NOT_FOUND");
 });
 
+// v1.4.0 cu9: the desktop window's picture carries Kheira's last act (NodeDesktop.shot act) to the canvas, so the
+// minion-panes frame route can poll fast and draw the ring, label and badge; no act -> the plain data URL as before.
+test("cu9: a desktop screenshot with a recent act answers JSON {image, act}; without one the plain data URL; the size rule still holds", async () => {
+  const act = { verb: "click", label: "Save", at: "2026-12-20T12:00:00.000Z", age_ms: 300, x: 0.5, y: 0.25, win_w: 800, win_h: 600, app: "Notepad" };
+  const acting = { panes: async () => [], shot: async () => ({ jpeg: FAKE_JPEG_B64, w: 1, h: 1, act }) };
+  const text = ((await minionOn(acting).op("screenshot", "desktop:5")) as { text: string }).text;
+  assert.deepEqual(JSON.parse(text), { image: `data:image/jpeg;base64,${FAKE_JPEG_B64}`, act });
+  const idle = { panes: async () => [], shot: async () => ({ jpeg: FAKE_JPEG_B64, w: 1, h: 1 }) };
+  assert.equal(((await minionOn(idle).op("screenshot", "desktop:5")) as { text: string }).text, `data:image/jpeg;base64,${FAKE_JPEG_B64}`);
+  // the main machine's own router answers the same way (the overlord's minion-panes route)
+  const paneAct = createPaneRouter({ local: () => null, isSelf: () => true, remote: async () => ({ text: "" }), desktop: () => acting });
+  assert.equal(JSON.parse(await paneAct({ node: "overlord", pane_id: "desktop:5", kind: "screenshot" })).act.label, "Save");
+  // a picture too large for the fleet still steps down, act or not
+  const sizes: Array<number | undefined> = [];
+  const big = { panes: async () => [], shot: async (_id: string, o?: { maxW?: number }) => (sizes.push(o?.maxW), { jpeg: sizes.length < 2 ? "A".repeat(100_001) : FAKE_JPEG_B64, w: 1, h: 1, act }) };
+  assert.equal(JSON.parse(((await minionOn(big).op("screenshot", "desktop:5")) as { text: string }).text).act.verb, "click");
+  assert.deepEqual(sizes, [960, 720]);
+});
+
 test("R100a: the desktop windows are listed and pictured even when the node has no browser pane controller; other ops still say so", async () => {
   const { desktop } = winDesktop();
   await startDesktopApp(desktop, "notepad");

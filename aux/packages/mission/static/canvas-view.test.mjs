@@ -265,3 +265,179 @@ test("R198-D: formatCanvasNowLine formats stopped, waiting, running, and idle st
   assert.match(idle, /idle|ready|online|no active/i);
   assert.doesNotMatch(idle, /n-ryzen|n-eff/);
 });
+
+// ---- v1.4.0 cu9: a native window's view runs faster while Kheira acts on it and shows what it did ----
+// (design docs/v1.4.0/cu0-computer-use-design.md section 3 "Agent overlay"; rate cap from cu1-diagnose.md E7)
+import { ACT_SHOWN_MS, ACTING_MS, FAST_LARGE_MS, FAST_SMALL_MS, actLine, makeShotOverlay, ringPlace } from "./canvas-view.mjs";
+
+const fakeEl = () => ({ hidden: true, textContent: "", style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } });
+
+function actRig(frame) {
+  let t = 5_000_000;
+  let seen = true;
+  const timers = [];
+  const calls = [];
+  const img = { hidden: true, src: "", clientWidth: 800, clientHeight: 450, naturalWidth: 960, naturalHeight: 720, offsetLeft: 0, offsetTop: 0, removeAttribute(n) { if (n === "src") this.src = ""; } };
+  const note = { hidden: true, textContent: "" };
+  const overlay = { ring: fakeEl(), label: fakeEl(), badge: fakeEl() };
+  const view = createShotView({
+    img, note, overlay, now: () => t, visible: () => seen,
+    every: (fn, ms) => (timers.push({ fn, ms, live: true }), timers.length),
+    stopEvery: (id) => { timers[id - 1].live = false; },
+    fetchFrame: async () => { calls.push(t); return frame(t); },
+  });
+  const live = () => timers.filter((x) => x.live).map((x) => x.ms);
+  const fire = async () => { const x = timers.filter((y) => y.live).at(-1); await x.fn(); await tick(); };
+  return { view, img, note, overlay, timers, calls, live, fire, advance: (ms) => { t += ms; }, setVisible: (v) => { seen = v; } };
+}
+const PIC = "data:image/jpeg;base64,AAAA";
+const actAt = (iso, age, extra = {}) => ({ image: PIC, act: { verb: "click", label: 'click on Button "Save" at 410,310', at: iso, age_ms: age, x: 0.5, y: 0.25, win_w: 800, win_h: 600, app: "Notepad", ...extra } });
+
+test("cu9: 2 s while idle; 4 a second while Kheira acts on a small window, 2 a second on a large or unknown one; back to 2 s when the act is old", async () => {
+  let answer = { image: PIC };
+  const r = actRig(() => answer);
+  r.view.start("n1", "desktop:200");
+  await tick();
+  assert.deepEqual(r.live(), [2000], "no act: the idle 2 s poll");
+  assert.equal(ACTING_MS, 5000);
+  assert.equal(FAST_SMALL_MS, 250);
+  assert.equal(FAST_LARGE_MS, 500);
+
+  answer = actAt("2026-12-20T10:00:00.000Z", 100); // 800 x 600 = 0.48 M pixels
+  await r.fire();
+  assert.deepEqual(r.live(), [250], "acting on a small window: 4 a second");
+
+  answer = actAt("2026-12-20T10:00:00.000Z", 300, { win_w: 2560, win_h: 1440 }); // 3.7 M pixels (cu1: Excel, Earth)
+  await r.fire();
+  assert.deepEqual(r.live(), [500], "a large window: 2 a second");
+
+  const { win_w, win_h, ...noSize } = actAt("2026-12-20T10:00:00.000Z", 400).act;
+  answer = { image: PIC, act: noSize };
+  await r.fire();
+  assert.deepEqual(r.live(), [500], "window size unknown: the safe 2 a second");
+
+  r.advance(5000);
+  answer = actAt("2026-12-20T10:00:00.000Z", 5400);
+  await r.fire();
+  assert.deepEqual(r.live(), [2000], "the act is older than a few seconds: back to 2 s");
+});
+
+test("cu9: the fast rate needs the slot on screen; hidden asks nothing; never two requests in flight while fast", async () => {
+  let release;
+  let slow = false;
+  const r = actRig(() => (slow ? new Promise((res) => { release = () => res(actAt("2026-12-20T10:00:01.000Z", 50)); }) : actAt("2026-12-20T10:00:00.000Z", 50)));
+  r.view.start("n1", "desktop:200");
+  await tick();
+  assert.deepEqual(r.live(), [250]);
+  slow = true;
+  await r.fire();
+  await r.fire();
+  await r.fire();
+  assert.equal(r.calls.length, 2, "a slow picture is not asked again: the next tick is dropped, not queued");
+  release();
+  await tick();
+  r.setVisible(false);
+  r.view.visibilityChanged();
+  assert.deepEqual(r.live(), [], "not on screen: no timer at all, even while acting");
+  r.setVisible(true);
+  r.view.visibilityChanged();
+  await tick();
+  assert.deepEqual(r.live(), [250]);
+});
+
+test("cu9: a ring at the act's point and a one-line label for 2 s, a badge while acting; drawn in our canvas, nothing on the owner's screen", async () => {
+  let answer = actAt("2026-12-20T10:00:00.000Z", 100);
+  const r = actRig(() => answer);
+  r.view.start("n1", "desktop:200");
+  await tick();
+  const { ring, label, badge } = r.overlay;
+  assert.equal(ring.hidden, false);
+  // 960 x 720 picture letterboxed in an 800 x 450 box: shown 600 x 450 from x=100; the point (0.5, 0.25) is at 400, 112.5
+  assert.equal(ring.style.left, "386px");
+  assert.equal(ring.style.top, "98.5px");
+  assert.equal(label.hidden, false);
+  assert.equal(label.textContent, "Kheira clicked Save");
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, "Kheira is using Notepad");
+  assert.equal(ACT_SHOWN_MS, 2000);
+
+  r.advance(2100);
+  answer = actAt("2026-12-20T10:00:00.000Z", 2200);
+  await r.fire();
+  assert.equal(ring.hidden, true, "the ring goes after 2 s");
+  assert.equal(label.hidden, true, "and so does the label");
+  assert.equal(badge.hidden, false, "the badge stays while Kheira is still acting");
+
+  answer = actAt("2026-12-20T10:00:02.300Z", 80, { label: 'invoke on Button "Add New Tab"', verb: "invoke", x: undefined, y: undefined, box: { x: 0.5, y: 0.1, w: 0.1, h: 0.1 } });
+  await r.fire();
+  assert.equal(ring.hidden, false, "a new act shows again");
+  assert.equal(label.textContent, "Kheira clicked Add New Tab");
+  assert.equal(ring.style.left, "416px", "an element act: the ring sits on the centre of its box (100 + 0.55 x 600 - 14)");
+
+  r.advance(6000);
+  answer = { image: PIC };
+  await r.fire();
+  assert.equal(badge.hidden, true, "no recent act: no badge");
+  assert.equal(ring.hidden, true);
+
+  answer = actAt("2026-12-20T10:00:09.000Z", 10);
+  await r.fire();
+  r.view.stop();
+  assert.equal(ring.hidden, true, "stop hides the overlay");
+  assert.equal(label.hidden, true);
+  assert.equal(badge.hidden, true);
+});
+
+test("cu9: a web pane's plain picture (a data URL) shows no overlay; the old offline and closed words stay", async () => {
+  let fail = null;
+  const r = actRig(() => { if (fail) throw Object.assign(new Error("x"), { code: fail }); return PIC; });
+  r.view.start("n1", "x-1");
+  await tick();
+  assert.equal(r.img.src, PIC);
+  assert.equal(r.overlay.badge.hidden, true);
+  assert.equal(r.overlay.ring.hidden, true);
+  assert.deepEqual(r.live(), [2000]);
+  fail = "E_NOT_FOUND";
+  await r.fire();
+  assert.equal(r.note.textContent, "That app has been closed on the machine.");
+});
+
+test("cu9: actLine says the driver's act in one plain line, never a code or a point", () => {
+  assert.equal(actLine({ label: 'click on Button "Save" at 410,310' }), "Kheira clicked Save");
+  assert.equal(actLine({ label: 'invoke on Button "Add New Tab"' }), "Kheira clicked Add New Tab");
+  assert.equal(actLine({ label: 'double click on ListItem "report.xlsx" at 5,6' }), "Kheira double-clicked report.xlsx");
+  assert.equal(actLine({ label: 'right click on an unnamed spot at 1,2' }), "Kheira right-clicked an unnamed spot");
+  assert.equal(actLine({ label: 'type 5 characters into Edit "Text editor" at 10,20' }), "Kheira typed 5 characters into Text editor");
+  assert.equal(actLine({ label: "press the key ctrl+s" }), "Kheira pressed the key ctrl+s");
+  assert.equal(actLine({ label: 'scroll on Pane "Sheet" at 3,4' }), "Kheira scrolled in Sheet");
+  assert.equal(actLine({ label: 'setvalue on Edit "Search"' }), "Kheira filled in Search");
+  assert.equal(actLine({ label: "frobnicate" }), "Kheira: frobnicate");
+  assert.ok(actLine({ label: `click on Button "${"x".repeat(200)}"` }).length <= 80);
+  assert.equal(actLine({}), "");
+});
+
+test("cu9: ringPlace maps a share of the window onto the letterboxed picture", () => {
+  // a wide picture in the 16:9 box: bars above and below
+  assert.deepEqual(ringPlace({ boxW: 800, boxH: 450, picW: 1000, picH: 400, x: 0, y: 0 }), { left: -14, top: (450 - 320) / 2 - 14, size: 28 });
+  assert.deepEqual(ringPlace({ boxW: 800, boxH: 450, picW: 1000, picH: 400, box: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } }), { left: 600 - 14, top: 65 + 240 - 14, size: 28 });
+  assert.equal(ringPlace({ boxW: 0, boxH: 450, picW: 1000, picH: 400, x: 0.5, y: 0.5 }), null, "not laid out yet: no ring");
+  assert.equal(ringPlace({ boxW: 800, boxH: 450, picW: 1000, picH: 400 }), null, "no point and no box: no ring");
+});
+
+test("cu9: makeShotOverlay adds a ring, a label and a badge beside the picture that never take a click", () => {
+  const made = [];
+  const parent = { kids: [], appendChild(n) { this.kids.push(n); } };
+  const doc = { createElement: (tag) => { const e = { tag, ...fakeEl(), className: "" }; made.push(e); return e; } };
+  const img = { parentNode: parent };
+  const o = makeShotOverlay(doc, img);
+  assert.deepEqual(Object.keys(o).sort(), ["badge", "label", "ring"]);
+  assert.equal(parent.kids.length, 3);
+  for (const e of made) {
+    assert.equal(e.style.pointerEvents, "none", "read-only: the canvas forwards no input to a native window");
+    assert.equal(e.hidden, true);
+  }
+  assert.equal(makeShotOverlay(doc, {}), null, "no place to put it: no overlay");
+  // the page tests' small DOM has no style on its elements: the overlay is still made, never a throw that stops the page
+  const bare = makeShotOverlay({ createElement: () => ({ hidden: false, setAttribute() {} }) }, { parentNode: parent });
+  assert.equal(bare.ring.hidden, true);
+});

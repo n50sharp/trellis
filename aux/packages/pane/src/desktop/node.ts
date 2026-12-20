@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { DesktopDriver, DesktopOpRunner, type DesktopOpRunnerDeps } from "./driver.ts";
 import { UiaHelperHub, startHelper, type HelperExec, type StartedHelper } from "./helper.ts";
 import { launchDesktopApp } from "./launch.ts";
-import { UiaError, type UiaLayer, type UiaShot, type UiaWindow } from "./types.ts";
+import { UIA_SHOT_MAX_W, UiaError, type UiaLayer, type UiaShot, type UiaWindow } from "./types.ts";
 
 /** Only a Windows node has a desktop to drive (UI Automation); a Linux or macOS node refuses cleanly. */
 export function desktopSupported(platform: string = process.platform): boolean {
@@ -49,8 +49,11 @@ export interface NodeDesktop {
   panes(): Promise<DesktopPaneRow[]>;
   /** The same rows as of the last look, at once (a sync pane list needs this); a stale list starts a new look in the background. */
   known(): DesktopPaneRow[];
-  /** One JPEG of a window Open app started, as base64. Only those windows: never an arbitrary window of the owner. */
-  shot(paneId: string, opts?: { maxW?: number; quality?: number }): Promise<UiaShot>;
+  /**
+   * One JPEG of a window Open app started, as base64. Only those windows: never an arbitrary window of the owner. v1.4.0 cu9: while
+   * the window's last act (the driver's) is recent it rides along, for the canvas overlay.
+   */
+  shot(paneId: string, opts?: { maxW?: number; quality?: number }): Promise<UiaShot & { act?: DesktopShotAct }>;
   /** Refreshes the node's learned ops (its skills folder), called before an op list or call. */
   refresh?(): Promise<void>;
   close(): Promise<void>;
@@ -64,6 +67,38 @@ export interface NodeDesktopOptions extends DesktopOpRunnerDeps {
   refresh?: () => Promise<void>;
   close?: () => Promise<void>;
 }
+
+/**
+ * v1.4.0 cu9 (docs/v1.4.0/cu0-computer-use-design.md section 3 "Agent overlay"): Kheira's last act on the window, as the canvas
+ * draws it. Where it is as shares of the window (0..1 from the frame's top-left), so it fits any size of picture; absent when the
+ * window's size could not be had. The window's size also sets the canvas's poll rate (4 a second under about 2 M pixels, cu1 E7).
+ */
+export interface DesktopShotAct {
+  verb: string;
+  /** The driver's plain words (`click on Button "Save" at 410,310`); typed text is never in them, only its length. */
+  label: string;
+  /** When it happened (the driver's time; it names the act). */
+  at: string;
+  /** How long ago, by this machine's clock: the canvas compares it with nothing on its own clock. */
+  age_ms: number;
+  x?: number;
+  y?: number;
+  box?: { x: number; y: number; w: number; h: number };
+  win_w?: number;
+  win_h?: number;
+  /** The app as the owner opened it, for "Kheira is using Notepad". */
+  app: string;
+}
+
+/** An act this recent rides on the window's picture (the canvas's "Kheira is acting" window, canvas-view.mjs ACTING_MS). */
+export const ACT_RECENT_MS = 5_000;
+
+const share = (v: number): number => Math.round(v * 10_000) / 10_000;
+/** "desktop:notepad" -> "Notepad". */
+const appWord = (app: string): string => {
+  const n = app.replace(/^desktop:/, "");
+  return n ? n[0]!.toUpperCase() + n.slice(1) : "this app";
+};
 
 /** One runner and one driver over the same layer, gate, approval and recorder. */
 export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
@@ -120,9 +155,41 @@ export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
         return r;
       }
     : undefined;
+  const driver = new DesktopDriver(deps);
+  // The window's size at its last act (pane id -> act time and size): one small UIA look per act, not one per picture
+  const sizes = new Map<string, { at: string; w: number; h: number } | { at: string; w?: undefined; h?: undefined }>();
+  const windowSize = async (paneId: string, layer: UiaLayer, w: UiaWindow, at: string, shot: UiaShot, maxW: number): Promise<{ w?: number; h?: number }> => {
+    const known = sizes.get(paneId);
+    if (known?.at === at) return known;
+    let size: { w?: number; h?: number } = {};
+    try {
+      const snap = await layer.snapshot(w, { maxNodes: 1, maxDepth: 0 });
+      const rect = (snap.nodes.find((n) => n.depth === 0) ?? snap.nodes[0])?.rect;
+      if (rect && rect.w > 0 && rect.h > 0) size = { w: rect.w, h: rect.h };
+    } catch {
+      /* no size: the act still has its words */
+    }
+    // a picture that was not scaled down is the window at full size
+    if (size.w === undefined && shot.w > 0 && shot.h > 0 && shot.w < maxW) size = { w: shot.w, h: shot.h };
+    sizes.set(paneId, { at, ...size });
+    return size;
+  };
+  const lastAct = async (paneId: string, layer: UiaLayer, w: UiaWindow, app: string, shot: UiaShot, maxW: number): Promise<DesktopShotAct | undefined> => {
+    const a = driver.lastAct(w.handle);
+    const age = a ? now() - Date.parse(a.at) : NaN;
+    if (!a || !(age >= 0 && age < ACT_RECENT_MS)) return undefined;
+    const { w: ww, h: wh } = await windowSize(paneId, layer, w, a.at, shot, maxW);
+    const out: DesktopShotAct = { verb: a.verb, label: a.label, at: a.at, age_ms: age, app: appWord(app) };
+    if (ww && wh) {
+      Object.assign(out, { win_w: ww, win_h: wh });
+      if (a.point) Object.assign(out, { x: share(a.point.x / ww), y: share(a.point.y / wh) });
+      if (a.rect) out.box = { x: share(a.rect.x / ww), y: share(a.rect.y / wh), w: share(a.rect.w / ww), h: share(a.rect.h / wh) };
+    }
+    return out;
+  };
   return {
     runner: new DesktopOpRunner(deps),
-    driver: new DesktopDriver(deps),
+    driver,
     ...(launch ? { launch } : {}),
     async panes() {
       if (opened.size) await look();
@@ -141,9 +208,12 @@ export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
       const w = (await layer.windows()).find((x) => x.handle === e.window.handle && x.pid === e.window.pid);
       if (!w) {
         opened.delete(paneId);
+        sizes.delete(paneId);
         throw new UiaError("uia_no_window", "that window was closed on the machine");
       }
-      return layer.capture(w, opts);
+      const shot = await layer.capture(w, opts);
+      const act = await lastAct(paneId, layer, w, e.row.app, shot, opts.maxW ?? UIA_SHOT_MAX_W);
+      return act ? { ...shot, act } : shot;
     },
     ...(refresh ? { refresh } : {}),
     async close() {

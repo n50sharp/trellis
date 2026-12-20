@@ -6,7 +6,7 @@
 
 import { renderExtOlderNotice } from "./ext-update.mjs";
 import { mountOpenApp, postCloseApp } from "./open-app.mjs";
-import { createShotView } from "./canvas-view.mjs";
+import { createShotView, makeShotOverlay } from "./canvas-view.mjs";
 import { filterPanelPanes } from "./tabs-live.mjs";
 import { paneLabel } from "./pane-label.mjs";
 import { missionLabel } from "./mission-label.mjs";
@@ -352,15 +352,17 @@ export function createPanesController({ doc, api, state, store, opts, source, se
     }
   }
 
-  // ---- watch what a minion's agents see (read-only picture of a pane, about every 1.5 s while on screen) ----
+  // ---- watch what a minion's agents see (read-only picture of a pane, every 2 s while on screen; a native window 2-4 times a
+  // second while Kheira acts on it, with a ring, a label and a badge drawn over the picture: canvas-view.mjs, v1.4.0 cu9) ----
   const shot = el.shot && api.fetch
     ? createShotView({
         img: el.shot,
         note: el.shotNote,
+        overlay: makeShotOverlay(doc, el.shot),
         fetchFrame: async (node, pane) => {
           const v = await api.get(`${api.base}/minion-panes/frame?node=${encodeURIComponent(node)}&pane_id=${encodeURIComponent(pane)}`);
           if (typeof v?.image !== "string") throw Object.assign(new Error("no picture"), { code: "E_INTERNAL" });
-          return v.image;
+          return v.act ? { image: v.image, act: v.act } : v.image;
         },
         every: opts.shotSetInterval ?? setInterval,
         stopEvery: opts.shotClearInterval ?? clearInterval,
