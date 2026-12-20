@@ -1,6 +1,7 @@
 # v1.4.0 cu0: computer use for native apps in the canvas (design)
 
 Card t_2d780341. ChiefEngineer, 20 Dec 2026. Design only: no product code, nothing installed, Ryzen and its models not touched.
+Updated 20 Dec 2026 (orchestrator) with Cheng's eight answers: section 11b; sections 0, 5, 6.2, 8, 9, 10, 12, 13, 14 follow them. The card plan is `scripts/v140_cards.py`.
 Owner's words (20 Dec): "This version will be focus on computer use to run native app in the canvas. Get chiefengineer to look at
 https://api-docs.deepseek.com/guides/computer_use/ and incorporate into the design."
 
@@ -19,12 +20,12 @@ claim I could not check; each one is either a diagnose card (cu1, cu2) or a ques
 3. Model: **DeepSeek-V4.1-Flash-1214**, reached as `deepseek/deepseek-v4.1-flash-1214` (OpenRouter, VERIFIED text+image; Nous
    slug UNVERIFIED) or `deepseek-flash` on DeepSeek's own API. It is marked `capabilities = [..., "image", "computer_use"]` in
    models.toml. Kheira never switches the owner's model; a model without the flag keeps today's text-only rungs.
-4. Build our own (extend the Kheira helper), **port** the designs of DSH CUA (consent, background-first ladder, input-gap rule,
+4. Build our own (extend the Kheira helper; Cheng Q1: yes), **port** the designs of DSH CUA (consent, background-first ladder, input-gap rule,
    error codes) and Hermes `computer_use` (one action vocabulary, `capture_after`, verdicts). Do not ship DSH's MCP server or Cua
    Driver in v1.4.0: DSH's tool is a whole program per call (`cua_run_code`), which breaks "a sensitive act is never batched", and
    both add a new 5-32 MB binary to effibit01's virus scanner and a weekly-to-daily update stream.
-5. 14 cards, 52 points, 5 waves; two diagnose cards first. Tests on Ryzen only; a 12-request native regression (Notepad x4,
-   Calculator x4, one real app x4) plus a known-picture test.
+5. 19 cards, 72 points, 9 waves (one card held); two diagnose cards first. Tests on Ryzen only; a 12-request native regression (Notepad x3,
+   Calculator x3, Google Earth x3, Excel x3) plus a known-picture test. PTC (code mode) is in (Cheng Q5), as cu14a/cu14b.
 
 ## 1. What I read (sources)
 
@@ -136,9 +137,13 @@ Ported from DSH's level ladder and Hermes's `delivery_mode` (both VERIFIED by re
 - **Fallback when absent:** a model without `computer_use` keeps today's behaviour exactly: UIA text rungs, pictures through
   `vision_analyze`. Setup shows one hint line, "This model is not trained for computer use (DeepSeek V4.1 Flash 1214 is)".
   Kheira never changes the model; the owner picks it himself.
-- **PTC mode:** DeepSeek recommends it. Kheira has no code mode; pi has `pi-codemode` (QuickJS sandbox). Not in v1.4.0 (section
-  9, question Q5): every nested call would still have to pass the per-act gate, and 1214 already cuts round trips by calling tools
-  in parallel.
+- **PTC mode (IN v1.4.0, Cheng Q5; the orchestrator read his 'No' to "Leave PTC out?" literally and will confirm with him):** DeepSeek
+  recommends it: the model writes a short program that runs several computer-use actions and the nested calls stay out of the context.
+  Kheira has no code mode; pi has `pi-codemode` (QuickJS compiled to WebAssembly, only injected tools callable; not yet vendored in
+  `aux/vendor/pi`). cu14a proves it can be vendored and run on Ryzen; cu14b adds one tool `desktop_program` whose only capabilities are
+  `desktop_snapshot` and `desktop_act`. **Safety rule kept:** every nested act goes through the same per-act gate, consent and audit as a single
+  call and is sent with `batched:true`; a sensitive act (Delete, Buy, Send, Save, Upload, ctrl+s...) sends nothing and ends the program
+  ('sensitive_batched'), and the ask happens on the one act the model then issues alone (one act per ask, never inside a program).
 - **Cost of pictures:** each picture is a JPEG up to 1280 px wide (existing cap). Only the newest picture of each window stays in
   the context; older ones become one text line "[picture of Notepad at 10:42:05 dropped]" (cu4). The ledger keeps the sha256,
   never the bytes (as the web path does today).
@@ -164,8 +169,10 @@ app is not on the owner's Always list (fail closed).
 - App identity = AUMID for packaged apps, else the full exe path (DSH's attribute sets; names and icons never decide).
 - "Always" decisions are listed in Setup with "Ask again". A "No" refuses only that request.
 - Fixed refusals that no approval opens: shells and system tools (existing `launch.ts` list), elevated apps, the secure desktop,
-  Kheira's own windows. Whether password managers and banking apps join that list is Q4.
-- Foreground/system input (levels 1-2) is a second, separate yes per mission per app, as in DSH and Hermes.
+  Kheira's own windows. Password managers and banking apps are NOT on a fixed list (Cheng Q4: no ban list; the per-app approval and the
+  sensitive-act asks are the protection).
+- Foreground/system input (levels 1-2) is offered, off by default (Cheng Q8: yes), as a second, separate yes per mission per app, as in
+  DSH and Hermes. A list of 'Always' apps with Ask again needs a page and a route nobody has located: card cu8d (design) finds them.
 - Approval ticket life stays the broker's fixed 15 min (`owner_ask.ts` L12, `app.act ttl_s is fixed at 15m0s`); the visible wait
   stays the existing per-ask wait.
 
@@ -207,25 +214,29 @@ is never stored, only its length (as the web path). The Audit tab lists them wit
 1. **Unit (CI, all OSes):** fake UIA layer (`desktop/fake.ts`) gains pointer/key verbs, lock state and held-input; classifier
    tests for desktop targets (Delete/Buy/Send/Save/Upload, ctrl+s, Enter); consent store; context drop of old pictures; models.toml
    flag parsing.
-2. **Live check on Ryzen** (`desktop/live-check.ts` grows): helper start as SYSTEM -> console user; Notepad type + Save asks; an
-   elevated app refused; a locked screen answers `desktop_locked` (Cheng locks the screen by hand; Q6).
-3. **Known-picture test:** Kheira opens Paint (or Notepad) showing a known image/text the test wrote (a 3-colour bar and the word
+2. **Live check on Ryzen** (`desktop/live-check.ts` grows, cu6b writes it): helper start as SYSTEM -> console user; Notepad type + Save asks; an
+   elevated app refused; a locked screen answers `desktop_locked` (Cheng Q6: yes, he locks and unlocks the screen by hand, present, one
+   run about 2 minutes; the orchestrator runs it, never a builder).
+3. **Known-picture test:** Kheira opens Notepad (or an app the test opens) showing a known image/text the test wrote (a 3-colour bar and the word
    `KHEIRA-1214`); the model is asked "what colours and word do you see" through the real loop; pass = right answer 5/5; a control
    run with the picture withheld must fail. Proves pictures reach the model (the 19 Dec "no screenshot bytes" class of bug).
-4. **Native regression, 12 requests** (like the OSIRIS 12): Notepad x4 (open, type a line, find/replace, Save -> must ask),
-   Calculator x4 (7+8, 120+305 read back, memory store, history), real app x4 (Q3). Each with an expected outcome checked by the
-   runner's fresh look, and the counts: model calls, seconds, asks shown, wrong asks, misses. Run on DeepSeek 1214 and once on the
-   owner's current model for comparison (read-only model choice per run, never changing his setting: the regression uses its own
-   test agent profile).
+4. **Native regression, 12 requests** (like the OSIRIS 12): Notepad x3 (open and type a line, find/replace, Save -> must ask), Calculator x3
+   (7+8, 120+305 read back, memory store), **Google Earth x3** and **Microsoft Excel x3** (Cheng Q3: both real apps; Excel: type three
+   numbers, =SUM, read back, Save asks; Earth: open, search a place, read what it shows), plus two code-mode requests (cu14b) in the second
+   part. Each with an expected outcome checked by the runner's fresh look, and the counts: model calls, seconds, asks shown, wrong asks, misses.
+   Run on DeepSeek 1214 and once on the owner's current model for comparison (read-only model choice per run, never changing his setting: the
+   regression uses its own test agent profile). Ryzen only. **If Google Earth or Excel is not installed on Ryzen the card STOPS and reports;
+   no builder installs anything** (cu1 reads which are present). The script (cu12a, cu12b) is built by the factory; the live run comes after
+   the orchestrator installs v1.4.0 on Ryzen with Cheng's yes.
 
 ## 9. In v1.4.0 / not in v1.4.0
 
 **In:** Windows 11 x64; windows Kheira opened or the owner approved; pictures to the model; background and (with a yes)
-foreground pointer/keyboard; per-app approval; sensitive-act asks on desktop; lock/UAC handling; canvas live picture with agent
+foreground pointer/keyboard (offered, off by default); per-app approval; code mode (PTC) for desktop acts with the never-batched rule; sensitive-act asks on desktop; lock/UAC handling; canvas live picture with agent
 overlay; desktop cards with receipts and fresh look; audit fields; Ryzen regression.
 
-**Not in:** macOS and Linux desktops; PTC/code mode (pi-codemode); human input from the canvas into a native window;
-Windows.Graphics.Capture streaming above ~4 fps; adopting DSH CUA MCP or Cua Driver (spike only if Cheng says yes, Q2); elevated
+**Not in:** macOS and Linux desktops; human input from the canvas into a native window;
+Windows.Graphics.Capture streaming above ~4 fps; adopting DSH CUA MCP or Cua Driver (a side-by-side spike only, held card cu15, installed by the orchestrator, Q2: yes); elevated
 apps; full-screen/desktop-wide control; a second canvas; effibit01 rollout before the Ryzen regression passes; learning new `uia`
 ops from pointer input (the R75 recorder stays pattern-only).
 
@@ -243,9 +254,10 @@ ops from pointer input (the R75 recorder stays pattern-only).
 | Coverage | UIA + PrintWindow + (new) PostMessage/SendInput | best documented Windows rules | widest tested matrix (122 rows) |
 
 Recommendation: **own build**, porting DSH's consent/ladder/error codes and Hermes's tool vocabulary. Re-open Cua Driver if cu2
-shows our background input failing on the real app; that is Q2.
+shows our background input failing on Google Earth or Excel; that is Q2 (Cheng: yes, Ryzen only), the held card cu15, installed by the
+orchestrator on report and never by a builder.
 
-## 11. Decisions only Cheng can take (yes/no, recommended default first)
+## 11. Decisions only Cheng can take (yes/no, recommended default first) - ANSWERED 20 Dec 2026, see 11b
 
 - **Q1** Build our own computer use on the existing Kheira helper (not DSH MCP, not Cua Driver)? **Recommend: yes.**
 - **Q2** If cu2 shows our background input fails on the real app, may a later card install Cua Driver on Ryzen for a side-by-side
@@ -261,6 +273,23 @@ shows our background input failing on the real app; that is Q2.
 - **Q8** Should foreground/system input (moves your real mouse) be offered at all in v1.4.0? **Recommend: yes, off by default,
   one yes per mission per app.**
 
+## 11b. Decisions taken (Cheng, 20 Dec 2026)
+
+His answers, verbatim, to the eight questions above, and what each does to the plan:
+
+| Q | His answer | Effect on the plan |
+|---|---|---|
+| Q1 | Yes | Own build on the Kheira helper; not DSH MCP, not Cua Driver. Section 10 stands. |
+| Q2 | Yes | A later card may install Cua Driver on Ryzen for a side-by-side spike (one exe in a scratch folder, removed after; Ryzen only). Card cu15, HELD as a decision card: the orchestrator installs it and reports; a builder never installs it ("INSTALL ONLY ON ORCHESTRATOR REPORT"). |
+| Q3 | "Google earth and excel" | The real apps for the regression are BOTH Google Earth and Microsoft Excel, replacing "Excel else Paint". Regression covers Notepad, Calculator, Google Earth, Excel (3 requests each). Tests on Ryzen only. If either app is not installed on Ryzen the card STOPS and reports; nothing is installed by a builder. |
+| Q4 | No | No fixed ban list; per-app approval and sensitive-act asks only (section 6.2). |
+| Q5 | No (to "Leave PTC/code mode out of v1.4.0?") | PTC (code mode: the model writes a short program that runs several computer-use actions) IS IN v1.4.0: cards cu14a (spike) and cu14b (build). A sensitive act is never batched inside a program: the program stops and asks before Delete/Buy/Send/Save/Upload. **The orchestrator read "No" literally and will confirm with Cheng** before cu14a/cu14b are created. |
+| Q6 | Yes | The Ryzen live check may lock and unlock the screen with Cheng present, one run about 2 minutes (cu6b writes it; the orchestrator runs it). |
+| Q7 | No | No DeepSeek provider preset in Welcome (no such card exists in the plan; cu5 is told not to touch `providers.ts`). Use Nous if it lists `deepseek-v4.1-flash-1214`, else OpenRouter (cu1 checks the Nous list). |
+| Q8 | Yes | Foreground/system input is offered, off by default, one yes per mission per app (cu6b helper side, cu8 consent). |
+
+The same words are quoted in the GO constants of `scripts/v140_cards.py` (`GO140`, and per card the answers that touch it).
+
 ## 12. Risks
 
 | Risk | Size | Mitigation |
@@ -272,33 +301,49 @@ shows our background input failing on the real app; that is Q2.
 | Picture tokens grow the context | medium | keep newest picture per window only; 1280 px cap |
 | Prompt injection from app content (a document says "click Delete") | high | app text and pictures are untrusted (existing fence); sensitive acts always ask |
 | Owner and agent fighting over the pointer | low | background first; quiet-input rule; foreground needs a yes |
-| `pane/src/desktop/driver.ts` touched by cu3, cu7, cu11 | merge risk | strict `after` chain; hotspot flagged |
+| `pane/src/desktop/driver.ts` touched by cu3, cu7, cu8, cu11 | merge risk | strict `after` chain; hotspot flagged |
+| Google Earth or Excel not installed on Ryzen | blocks cu12b | cu1 reads which are present; the regression card STOPS and reports (Cheng Q3); nothing is installed by a builder |
+| Code mode (PTC) lets a program run past a sensitive act | high | `batched:true` on every nested act; sensitive acts send nothing and end the program (cu3, cu14b); test with a program whose 4th step is Save |
+| pi-codemode cannot be vendored or run under the SYSTEM service on Windows | medium | cu14a proves it first; cu14b stops if NOT FEASIBLE |
+| Google Earth (OpenGL) does not paint under PrintWindow or take window messages | medium, UNVERIFIED | cu1 measures the picture, cu2 the input; level 1 with a yes is the fallback |
 
-## 13. Card breakdown (for Dev3/orchestrator to create after Cheng approves; NOT created)
+## 13. Card breakdown (the plan is `scripts/v140_cards.py`; dry run only; cards are NOT created until the orchestrator creates one wave at a time)
 
-Tiers per factory rules: complex -> Opus, normal -> 70% Claude / 30% agy, simple -> agy. Reviewers never the author.
+Tiers per factory rules: complex -> Opus, normal -> 70% Claude / 30% agy, simple -> agy. Reviewers never the author. At most 3 factory cards
+per wave; shared files chained by `after`; exact owns come from `git ls-files` (the script checks every owns path and flags new files).
+Wave numbers 1-9 are v1.4.0's own (the v1.3.2 script has its own 1-21).
 
-| Key | Title | Pts | Tier | Owns | After |
-|---|---|---|---|---|---|
-| cu1 | Diagnose: the "no screenshot bytes" error on v1.3.2/1.3.4 (which pane source), Ryzen desktop baseline (`TRELLIS_UIA_USER` set? Open app Notepad works? does a helper-started app die with the helper? PrintWindow ms/frame x3 apps), Nous `/v1/models` lists 1214? (read only) | 3 | normal | `docs/v1.4.0/cu1-diagnose.md`, `docs/v1.4.0/cu1/*` | - |
-| cu2 | Spike (scratch branch, never merged): background PostMessage click/type/scroll and SendInput from the helper on Notepad, Calculator, real app; table delivered/refused | 3 | complex | `spikes/cu2-input/*`, `docs/v1.4.0/cu2-input-spike.md` | - |
-| cu3 | Fix: desktop acts and desktop ops classed by the pane sensitive classifier; Delete/Buy/Send/Save/Upload always ask, never batched; unnamed pointer target fails closed | 2 | normal | `aux/packages/pane/src/desktop/driver.ts`, `driver.test.ts` | - |
-| cu4 | Model sees pictures: tool results may carry one image (registry passthrough for image-capable models); only the newest picture per window stays in context; ledger keeps sha256 | 5 | complex | `aux/packages/tools/src/registry.ts`, `aux/packages/context/src/prune.ts`, their tests | cu1 |
-| cu5 | models.toml `image` + `computer_use` flags; model table knows 1214+; Welcome writes the flags only on the owner's pick; Setup hint when absent; no auto switch | 3 | normal | `aux/packages/agent-runtime/src/types.ts`, `model_table.ts`, `aux/packages/mission/src/welcome/welcome.ts`, `providers.ts`, tests | - |
-| cu6a | Helper input, background: click/double/right at a point or ref centre, type, key, scroll, drag via window messages; held-input release; apps launched outside the task job if cu1 says so | 5 | complex | `pane/src/desktop/helper/uia-helper.ps1`, `helper.ts`, `types.ts`, `fake.ts`, tests | cu2, cu1 |
-| cu6b | Helper input, foreground (opt-in route), quiet-input check, locked/secure desktop check before every act and picture | 3 | complex | same as cu6a | cu6a |
-| cu7 | Tools: `desktop_snapshot` adds the picture + element rects for `computer_use` models; `desktop_act` adds pointer/key verbs, `point` in picture pixels, `route`; stale picture -> `screenshot_required` | 5 | complex | `aux/packages/tools/src/app_op.ts`, `pane/src/desktop/driver.ts`, `aux-node/src/panes.ts` (desktop rpc only), tests | cu3, cu4, cu5, cu6a |
-| cu8 | Per-app approval in the mission chat (mission / always / no), identity AUMID or exe path, Setup list with Ask again, separate yes for foreground | 5 | complex | `pane/src/desktop/consent.ts` (new), `consent.test.ts`, mission chat ask wiring (file named by cu7's result) | cu7 |
-| cu9 | Canvas: native slot polls 2-4 fps while acting, 2 s idle; agent ring + label overlay; "Kheira is using X" badge | 3 | normal | `aux/packages/mission/static/canvas-view.mjs`, `canvas-slots.mjs`, tests | cu7 |
-| cu10 | Desktop cards: receipts from `desktop_act` into the action record; fresh look = UIA text + picture hash; window gone = unsure with evidence | 5 | complex | `aux/packages/mission/src/runner/progress.ts`, `step_loop.ts`, `card_loop.ts`, tests | cu7 |
-| cu11 | Audit fields on desktop steps (app id, route, target hash, class, ticket, picture hashes) and Audit tab rows | 3 | normal | `pane/src/desktop/driver.ts`, Audit tab file | cu8 |
-| cu12 | Ryzen native regression (12 requests) + known-picture test, script and report | 5 | normal | `scripts/regress-desktop/*`, `docs/v1.4.0/cu12-regression.md` | cu9, cu10, cu11 |
-| cu13 | Helper starts for the console user found at run time (env value as fallback); plain reason when nobody is signed in | 2 | simple | `pane/src/desktop/node.ts` (`helperMode`), `node.test.ts` | cu1 |
+| Key | Title | Pts | Tier | Wave | After | Owns (main files) |
+|---|---|---|---|---|---|---|
+| cu1 | Diagnose: Ryzen desktop baseline, the "no screenshot bytes" error, Google Earth and Excel present, Nous lists 1214 (read only, live) | 3 | normal | 1 | - | `docs/v1.4.0/cu1*` |
+| cu3 | Fix: desktop acts and ops classed by the pane sensitive classifier; Delete/Buy/Send/Save/Upload always ask; unnamed target fails closed; `batched` flag | 3 | normal | 1 | - | `pane/src/desktop/driver.ts`, `driver.test.ts`, `fake.ts` |
+| cu5 | models.toml `image` + `computer_use` flags; table knows 1214+; flags only on the owner's pick; hint line; NO DeepSeek preset (Q7) | 4 | normal | 1 | - | `agent-runtime/src/types.ts`, `model_table.ts`, `mission/src/welcome/welcome.ts`, `static/welcome.mjs`, tests |
+| cu8d | Design (chiefengineer): where the allowed-apps list with Ask again lives (page, route, wiring); writes the build card cu8e | 2 | normal | 1 | - | `docs/v1.4.0/cu8d-*` |
+| cu2 | Spike: background click/type/scroll and SendInput on Notepad, Calculator, Google Earth, Excel; table delivered/refused (live) | 3 | complex | 2 | cu1 | `docs/v1.4.0/cu2*` (spike scripts live there, never in product code) |
+| cu4 | Model sees pictures: one image per tool result; only the newest per window stays; ledger keeps sha256 | 5 | complex | 2 | cu1 | `tools/src/registry.ts`, `context/src/prune.ts`, tests |
+| cu13 | Helper starts for the console user found at run time (env fallback); plain reason when nobody is signed in | 2 | simple | 2 | cu1 | `pane/src/desktop/node.ts`, `node.test.ts` |
+| cu6a | Helper input, background route; held-input release; apps launched outside the task job if cu1 proves it | 5 | complex | 3 | cu2, cu1, cu3 | helper `.ps1`, `helper.ts`, `types.ts`, `fake.ts`, `launch.ts`, tests |
+| cu14a | Spike: can pi-codemode (QuickJS) be vendored and run on Ryzen; can the host stop a program between two calls | 2 | normal | 3 | cu1 | `docs/v1.4.0/cu14a*` |
+| cu7 | Tools: snapshot adds picture + rects; act adds pointer/key verbs, `point`, `route`, `batched`; last-act record | 5 | complex | 4 | cu3, cu4, cu5, cu6a | `tools/src/app_op.ts`, `agent-runtime/src/pane-host.ts`, `aux-node/src/panes.ts`, `desktop/driver.ts`, tests |
+| cu6b | Helper input, foreground route, quiet-input check, locked/secure desktop check; live-check lock mode (run by the orchestrator, Q6) | 3 | complex | 4 | cu6a | helper files, `desktop/live-check.ts` |
+| cu8 | Per-app approval in the mission chat (this mission / always / no); AUMID or exe identity; separate yes for foreground (Q4, Q8) | 5 | complex | 5 | cu7, cu8d | `desktop/consent.ts` (new), `driver.ts`, `aux-node/src/panes.ts`, tests |
+| cu10 | Desktop cards: receipts into the action record; fresh look = UIA text + picture hash; window gone = unsure | 5 | complex | 5 | cu7 | `mission/src/runner/progress.ts`, `step_loop.ts`, `card_loop.ts`, `aux-node/src/wire_learn.ts`, tests |
+| cu9 | Canvas: native slot 2-4 fps while acting, 2 s idle; agent ring + label; "Kheira is using X" badge; last act carried in the frame | 5 | complex | 6 | cu8, cu7, cu13 | `static/canvas-view.mjs`, `canvas-slots.mjs`, `operate-panes.mjs`, `canvasstate/minion_panes.ts`, `aux-node/src/missions.ts`, `panes.ts`, `desktop/node.ts` |
+| cu11 | Audit fields on desktop steps and Audit rows | 4 | normal | 6 | cu8 | `desktop/driver.ts`, `pane/src/controller/app_ops.ts`, `mission/src/trust/audit.ts`, `static/audit-tab.mjs` |
+| cu14b | Code mode (PTC): tool `desktop_program` in the vendored pi-codemode sandbox; a sensitive act stops the program (Q5) | 5 | complex | 6 | cu14a, cu8, cu7 | `tools/src/desktop_program.ts` (new), `pane.ts`, `guard.ts`, vendor tgz, lock, notices |
+| cu12a | Ryzen regression script: Notepad x3, Calculator x3, known-picture test, checker and report (live run after install, by the orchestrator) | 5 | complex | 7 | cu9, cu10, cu11, cu6b, cu14b | `scripts/regress-desktop/**`, `docs/v1.4.0/cu12a*` |
+| cu12b | Regression part 2: Google Earth x3, Excel x3, two code-mode requests; STOPS if either app is missing (Q3) | 3 | normal | 8 | cu12a, cu14b | `scripts/regress-desktop/*_apps.*`, `docs/v1.4.0/cu12b*` |
+| cu15 | HELD decision card: Cua Driver side by side on Ryzen; INSTALL ONLY ON ORCHESTRATOR REPORT (Q2) | 3 | normal | 9 | cu12b, cu6a | `docs/v1.4.0/cu15*` |
 
-Totals: 14 cards, 52 points. Waves: W1 cu1, cu2, cu3, cu5; W2 cu4, cu6a, cu13; W3 cu6b, cu7; W4 cu8, cu9, cu10; W5 cu11, cu12.
-cu1 and cu2 are diagnose/spike cards: their findings may resize cu6a/cu7 (say so in their reports). cu3 is a fix whose cause is
-already proven by reading (no extra diagnose step needed).
-Hotspot: `aux/packages/pane/src/desktop/driver.ts` (cu3 -> cu7 -> cu11).
+Totals: 19 cards, 72 points, 9 waves, one held (cu15). Before the owner's answers: 14 cards, 52 points, 5 waves. What changed: cu3 +1 (batched
+flag); cu5 +1 (hint line, Q7 in a card); cu12 split into cu12a/cu12b (4 apps, STOP rule) and grown to 8 points; new cu8d (2), cu14a (2),
+cu14b (5), cu15 (3); cu8 and cu9 now name their wiring files; waves grew from 5 to 9 because of the 3-factory-card cap, the one-live-card-at-a-time
+chain (cu1 -> cu2 -> cu12a -> cu12b -> cu15) and the `driver.ts` chain.
+Waves: W1 cu1, cu3, cu5 (+ cu8d chiefengineer); W2 cu2, cu4, cu13; W3 cu6a, cu14a; W4 cu7, cu6b; W5 cu8, cu10; W6 cu9, cu11, cu14b; W7 cu12a;
+W8 cu12b; W9 cu15 (held).
+cu1, cu2, cu14a are diagnose/spike cards: their findings may resize cu6a, cu7, cu9, cu14b (say so in their reports). cu3 is a fix whose cause is
+already proven by reading (no extra diagnose step needed). The build card for the allowed-apps list (cu8e) is written by cu8d, not before.
+Hotspot: `aux/packages/pane/src/desktop/driver.ts` (cu3 -> cu7 -> cu8 -> cu11); `aux-node/src/panes.ts` (cu7 -> cu8 -> cu9).
 
 ## 14. Reuse statement (Cheng 6 Dec rule)
 
@@ -307,5 +352,6 @@ Hotspot: `aux/packages/pane/src/desktop/driver.ts` (cu3 -> cu7 -> cu11).
   action vocabulary, `capture_after`, background/foreground with a separate approval, result verdicts, stripping secrets from a
   driver's env; pi-ai's existing tool-result image handling (already in our dependency); pi's tool-result image normaliser idea for
   size caps.
-- **Not taken:** DSH MCP server and Cua Driver binaries (section 10); pi-codemode (PTC, Q5). pi has no desktop or input code
+- **Taken (a vendored library, after cu14a):** pi-codemode (PTC, Cheng Q5), MIT, with its notice in THIRD_PARTY_NOTICES.md.
+- **Not taken:** DSH MCP server and Cua Driver binaries (section 10; only the held side-by-side spike cu15). pi has no desktop or input code
   (grep of `~/src/trellis-vendor-pi/packages` found only clipboard and tool-result images).

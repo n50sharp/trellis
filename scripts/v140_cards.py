@@ -1,0 +1,710 @@
+"""Kheira v1.4.0 cards: computer use for native apps in the canvas (plan only; nothing is created by this file's dry run).
+
+Design: docs/v1.4.0/cu0-computer-use-design.md (ChiefEngineer, card t_2d780341, 20 Dec 2026): sections 3-12 feed the cards, section 11b holds
+Cheng's eight answers (20 Dec 2026), section 13 the card table this script implements. Same structure as scripts/v132_cards.py: tier/lane rules,
+PENDING lane rule, owns, after chains, a GO constant quoting the owner, at most 3 factory cards per wave, body cap 6500, every body parsed by fctl
+run_card, title prefix 'v1.4.0 ' and <= 118 chars. Wave numbers 1-9 are v1.4.0's own (v1.3.2 has waves 1-21; the card ledger is a different file).
+
+Kinds: diagnosis (reproduce on Ryzen / measure, findings in docs/v1.4.0, NO product file), design (chiefengineer, reviewed by Reach), fix, build.
+Lanes: factory (t3-claude / t3-agy) at most 3 cards per wave; chiefengineer (design) is not a factory job. LIVE lane: cards that touch Ryzen's
+desktop run one at a time, chained by `after` (cu1 -> cu2 -> cu12a -> cu12b -> cu15). cu15 (Cua Driver side-by-side spike) is HELD: a decision
+card, created only on --release=cu15 after the orchestrator reports the condition (see its hold text); the orchestrator, never a builder, installs.
+DRY RUN by default; nothing is created unless --create is given, and never a held card unless --release=key names it.
+Usage: python3 scripts/v140_cards.py [--wave=N] [--only=k,k] [--md] [--body=key]     dry run (checks + table)
+       python3 scripts/v140_cards.py --write-hold                                   write docs/v1.4.0/hold-create.txt
+       python3 scripts/v140_cards.py --create --wave=N [--release=k,k]              create ONE wave (orchestrator only)
+"""
+import fnmatch, json, os, re, subprocess, sys
+
+REPO = "/home/ngom/fleet-workspaces/trellis-harness/trellis"
+CARDS_TXT = "/home/ngom/trellis-demo/.deploy/1.4.0/cards.txt"  # own file; never the 1.2.0 one (v132_cards.py)
+HOLD_TXT = os.path.join(REPO, "docs/v1.4.0/hold-create.txt")
+ARGS = list(sys.argv[1:])
+CREATE = "--create" in ARGS
+P = "aux/packages"
+AT, AR, MI, MS = f"{P}/tools/src/", f"{P}/agent-runtime/src/", f"{P}/mission/src/", f"{P}/mission/static/"
+AN, PD, CTX = f"{P}/aux-node/src/", f"{P}/pane/src/desktop/", f"{P}/context/src/"
+LEARN = ".trail/learnings/**"
+D = "docs/v1.4.0/"
+DESIGN = D + "cu0-computer-use-design.md"
+F = "/home/ngom/.local/bin/kheira-accept"
+FACTORY = ("t3-claude", "t3-agy")
+SUBSCRIBE = ["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
+             "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+             "--delivery-mode", "notify+wake"]
+FIELD_TOKENS = re.compile(r"\b(?:accept|owns|budget|harness|spec|repo|base):")
+MAX_BODY = 6500
+KINDS = ("fix", "diagnosis", "design", "build")
+
+
+def ACC(*pkgs, py=None):
+    parts = ([F + " " + " ".join(f"--filter @trellis/{p}" for p in pkgs) + " test"] if pkgs else [])
+    parts += [f"python3 -I {py}"] if py else []
+    return " && ".join(parts) + " && echo accept-ok"
+
+
+def DOCACC(path):
+    """Diagnosis/design cards change no product file: the accept checks the findings file has its fixed sections."""
+    return (f"test -s {path} && grep -q '^## Evidence' {path} && grep -q '^## Verdict' {path} && grep -q '^## Cards' {path} "
+            "&& echo accept-ok")
+
+
+def TR(*qs):
+    return "Find the code with Trail (shell): " + "; ".join(qs) + "."
+
+
+# ---- the owner's decisions (Cheng, 20 Dec 2026; verbatim answers to the eight design questions of section 11) -----------------------------
+Q = {
+    1: "Q1 (build our own computer use on the existing Kheira helper, not DSH MCP, not Cua Driver?): 'Yes'.",
+    2: "Q2 (may a later card install Cua Driver on Ryzen for a side-by-side spike, one exe in a scratch folder, removed after?): 'Yes' "
+       "(Ryzen only; INSTALL ONLY ON ORCHESTRATOR REPORT, never by a builder).",
+    3: "Q3 (the one real app for the regression: Excel else Paint?): 'Google earth and excel' = BOTH real apps are Google Earth and Microsoft "
+       "Excel; this replaces 'Excel else Paint'; tests on Ryzen only; if either app is not installed on Ryzen the card STOPS and reports, "
+       "a builder installs nothing.",
+    4: "Q4 (refuse password managers and banking apps by a fixed list?): 'No' (no fixed ban list; per-app approval and sensitive-act asks only).",
+    5: "Q5 (leave PTC/code mode out of v1.4.0?): 'No' = PTC (code mode: the model writes a short program that runs several computer-use actions) "
+       "IS IN v1.4.0; the orchestrator read 'No' literally and will confirm with Cheng; a sensitive act is never batched inside a program "
+       "(the program stops and asks before Delete/Buy/Send/Save/Upload).",
+    6: "Q6 (may the Ryzen live check lock and unlock the screen with you present, one run about 2 minutes?): 'Yes'.",
+    7: "Q7 (add a DeepSeek provider preset to Welcome?): 'No' (no DeepSeek preset; use Nous if it lists deepseek-v4.1-flash-1214, else OpenRouter).",
+    8: "Q8 (offer foreground/system input at all?): 'Yes' (off by default, one yes per mission per app).",
+}
+OWNER_GO = "OWNER DECISION (Cheng, 20 Dec 2026, his answers to the eight design questions, design section 11b). Applied here: "
+GO140 = OWNER_GO + " ".join(Q[i] for i in sorted(Q))  # all eight, in full; cards quote only the answers that touch them (go(...))
+
+
+def go(*qs):
+    return OWNER_GO + " ".join(Q[i] for i in qs)
+
+
+BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
+         "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
+         "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
+         "each step. If the work needs a file outside owns, stop and say so in the handoff.")
+RULES = ("v1.4.0 RULES (every card). Owner rule 14 Dec: never guess a fix. Say in the handoff, line by line, what is VERIFIED (a run, a log "
+         "line, a real response, a test) and what is a guess. Owner rule 12 Dec: every fix ships a test that fails before and passes after; "
+         "quote both runs. Plain words in every text the owner sees. The design is " + DESIGN + " (section 13 row = this key; section 11b = "
+         "the owner's answers); if this body and the design differ, this body wins and you say so.")
+DIAG = ("\n\nDIAGNOSIS CARD: change NO product file. Reproduce or measure first, then explain. The findings file has exactly these sections: "
+        "'## 1. Question', '## Evidence' (each run: time, stamp dir, the exact lines quoted), '## Verdict' (per question: PROVEN with the "
+        "evidence line, or NOT PROVEN and what would prove it), '## Cards' (what the evidence says to change in the v1.4.0 cards, with their "
+        "keys, or 'no change'). Raw logs go under the card's folder in docs/v1.4.0/, with no secret, token or owner personal data.")
+DESIGNRULE = ("\n\nDESIGN CARD (chiefengineer writes, Reach reviews): read the code first and design to fit it. The file has '## 1. Question', "
+              "'## Evidence' (what exists today, file:line), '## Options' (each with cost, risk, rollback), '## Verdict' (the recommendation "
+              "and why the others lost; 'OWNER DECIDES' on open points), '## Cards' (the build card(s) in the form of scripts/v140_cards.py, "
+              "with EXACT owns paths from git ls-files, never guessed). No product code.")
+TAIL = ("RYZEN ONLY (owner rule): tests only through /home/ngom/trellis-demo/ryzen-test.sh <worktree> <packages>; never node --test, pnpm "
+        "test or go test on this Linux box, not in a subagent either. effibit01 is never touched (no connection, no plan that needs it) unless "
+        "the orchestrator brings Cheng's yes. Never Kheira's own install on Ryzen (no installer, no service restart, no POST /ops/restart). "
+        "A builder installs NOTHING on Ryzen (no app, no exe, no package); a missing app is reported, not installed.")
+LIVE = ("\n\nLIVE ON RYZEN DESKTOP (one live card at a time, the orchestrator keeps the order; chain cu1, cu2, cu12a, cu12b, cu15). Read "
+        "docs/spikes/r75-uia-spike.md first (how a helper runs in the owner's session: a one-off /IT scheduled task for TRELLIS_UIA_USER; "
+        "ssh ryzen). Tell the orchestrator before and after the run (topic 27249); input spikes move the owner's real mouse, so start one only "
+        "when the orchestrator says Cheng is away or agrees. Check first that no other machine runs a mission (GET /mission/api/machines) and "
+        "nobody else runs a harness. Work in one scratch folder you remove at the end; start and close only apps you opened; never press a "
+        "fleet-wide Stop or restart; never lock the screen yourself; never touch Kheira's service. Do not install: an app that is not on Ryzen "
+        "is written down as NOT INSTALLED, no more.")
+HELD = "HELD"
+
+
+def C(**c):
+    c.setdefault("after", [])
+    c.setdefault("hold", None)
+    c.setdefault("live", False)
+    c.setdefault("go", None)
+    c.setdefault("owner", True)   # every v1.4.0 card is under the owner's 20 Dec direction
+    c["cid"] = c["key"]  # accept_dryrun.py (kanban-build-orchestration) reads card["cid"] and body_of(card)
+    return c
+
+
+APPS = ("Notepad, Calculator, Google Earth (the real Google Earth Pro desktop app) and Microsoft Excel")
+CARDS = [
+ # ------------------------------------------------------------------ wave 1
+ C(key="cu1", kind="diagnosis", who="t3-claude", pts=3, wave=1, tier="normal", live=True, go=go(3, 7),
+   title="v1.4.0 cu1: diagnose Ryzen desktop baseline, the 'no screenshot bytes' error, Earth/Excel present, Nous 1214",
+   owns=[D + "cu1-diagnose.md", D + "cu1/**", LEARN],
+   accept=DOCACC(D + "cu1-diagnose.md"),
+   steps=["Why. Design sections 2 and 3.1: whether Kheira's desktop helper runs on Ryzen, and the facts the later cards rely on, are UNVERIFIED. "
+          "Everything here is read-only on Ryzen or a throwaway scratch folder; Kheira's install is not touched. " +
+          TR("trail ask 'desktop helper started in the owner session TRELLIS_UIA_USER'", "trail skeleton aux/packages/pane/src/desktop/node.ts",
+             "trail ask 'no screenshot bytes pane controller'"),
+          "Q1 'no screenshot bytes'. The message 'this node's pane controller does not return screenshot bytes yet' is thrown at "
+          "aux/packages/agent-runtime/src/loop.ts ~L340 when pane.act screenshot answers no bytes. Find which pane source answers that way on "
+          "Kheira 1.3.x (a desktop window, an add-on tab, a minion pane) from code and from the Ryzen logs (read only); say which source and why.",
+          "Q2 Ryzen desktop baseline: is TRELLIS_UIA_USER set in the aux launcher; does the helper start in the owner's session; does Open app "
+          "Notepad work end to end (the R75 spike method, scratch only); does an app the helper started with Start-Process die when the helper "
+          "stops (run it 3 times, say yes/no/how often); PrintWindow milliseconds per frame, 20 frames each, for Notepad, Calculator, Google "
+          "Earth and Excel (median and worst).",
+          "Q3 apps present (Cheng Q3: both Google Earth and Excel are the real apps): read-only list of installed programs and Start-menu "
+          "entries on Ryzen. Write INSTALLED or NOT INSTALLED for each of Google Earth and Microsoft Excel with the evidence line (path or "
+          "package name). If one is missing, say so at the top of the findings file and in the handoff: the orchestrator tells Cheng. NEVER "
+          "install anything.",
+          "Q4 models: GET Nous /v1/models with the key Ryzen already has (read only, no key printed) and say whether it lists "
+          "deepseek/deepseek-v4.1-flash-1214; if not, check OpenRouter's public list. Cheng Q7: no DeepSeek preset; Nous if it lists 1214, "
+          "else OpenRouter.",
+          "Write " + D + "cu1-diagnose.md. In '## Cards' say what changes in cu2, cu6a, cu7, cu13, cu9 (frame rate) and cu12a/cu12b if an app is "
+          "missing; resize or reroute only with the evidence line."],
+   test="none (diagnosis); each question answered with quoted lines and times",
+   out="any product change; installing any app; Kheira's service; effibit01."),
+ C(key="cu3", kind="fix", who="t3-claude", pts=3, wave=1, tier="normal", go=go(4),
+   title="v1.4.0 cu3: a Windows desktop act on Delete/Buy/Send/Save/Upload always asks, never batched",
+   owns=[PD + "driver.ts", PD + "driver.test.ts", PD + "fake.ts", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (design 6.1, VERIFIED by reading). pane/src/desktop/driver.ts ~L246 builds every desktop act as irreversible:false, "
+          "irreversible_class:'none', so a UIA invoke on a control named Delete or Send skips the always-ask that K64 sf1/sf2 gave web panes; "
+          "learned ops (~L153) the same. " + TR("trail callers classifyAction", "trail callers isSensitiveAct",
+             "trail skeleton aux/packages/pane/src/driver/safety.ts", "trail skeleton aux/packages/pane/src/desktop/driver.ts"),
+          "Tests first, red on main (quote the run, through ryzen-test.sh pane): driver.test.ts with the fake layer: (a) invoke on a Button "
+          "named Delete / Buy / Send / Save / Upload ASKS in Apprentice, Operator and Supervisor mode, one ask per act; (b) the same for a "
+          "learned op whose steps name such a control; (c) a plain control (OK, Next) behaves as today; (d) an act whose node has no name and "
+          "no AutomationId (cannot be named) asks too (fail closed).",
+          "Fix: run the node's ControlType + Name + AutomationId through the pane classifier (classifyAction / isSensitiveAct, "
+          "pane/src/driver/safety.ts; import it, do not copy it) and set irreversible and irreversible_class from the answer. Keys follow in "
+          "cu6a/cu7; here only UIA verbs.",
+          "Batch rule (needed by v1.4.0's code mode, cu14b): the act request takes an optional batched:true. A sensitive act with batched:true "
+          "sends NOTHING and asks nothing: it answers code 'sensitive_batched' with the control's plain name, so a program stops there. Test it.",
+          "Gate (repeat bug class: a desktop act that skips the sensitive check): one table-driven test over every word the classifier lists, "
+          "each must reach the ask. Fake layer changes (fake.ts) are yours if the tests need them."],
+   test="driver.test.ts: Delete/Buy/Send/Save/Upload desktop acts and ops ask in every trust mode, one per act (red on main); batched sensitive act answers sensitive_batched and sends nothing",
+   out="pointer and keyboard verbs (cu6a); the tool schema (cu7); the consent store (cu8); the web classifier itself."),
+ C(key="cu5", kind="build", who="t3-claude", pts=4, wave=1, tier="normal", go=go(1, 7),
+   title="v1.4.0 cu5: models.toml gets image + computer_use flags; model table knows 1214; hint when a model lacks it",
+   owns=[AR + "types.ts", AR + "types.test.ts", AR + "model_table.ts", AR + "model_table.test.ts", MI + "welcome/welcome.ts",
+         MI + "welcome/welcome.test.ts", MS + "welcome.mjs", MS + "welcome.test.mjs", LEARN],
+   accept=ACC("agent-runtime", "mission"),
+   steps=["Why (design 5). DeepSeek-V4.1-Flash-1214 and later are the models trained for computer use (VERIFIED read of DeepSeek's guide); "
+          "OpenRouter lists deepseek/deepseek-v4.1-flash-1214 with input text+image. Today Welcome writes capabilities = [text, tools"
+          "(, reasoning)] only (welcome.ts ~L238), so the model never takes pictures. " + TR("trail ask 'models.toml capabilities image'",
+             "trail callers toPiModel", "trail skeleton aux/packages/agent-runtime/src/model_table.ts"),
+          "Tests first (red on main). model_table.test.ts: lookup says the ids deepseek/deepseek-v4.1-flash-1214 and deepseek-flash (and any "
+          "later 1214+ dated id) are computer-use trained and take images; deepseek-v4-flash-0731 and v4-pro are not. types.test.ts: capabilities "
+          "may hold 'computer_use'; toPiModel's input includes image when 'image' is there (exists) and the flag is carried to the catalog "
+          "entry. welcome.test.ts: when the OWNER picks a model the table knows as computer-use trained (or the provider's live list says image "
+          "input) the section is written with capabilities text, tools, reasoning, image, computer_use; for any other pick it is written "
+          "exactly as today; an existing entry is never rewritten.",
+          "Build: the flags and the lookup. Add ONE hint line to Setup/Welcome when the chosen model lacks computer_use: 'This model is not trained "
+          "for computer use (DeepSeek V4.1 Flash 1214 is)'. Kheira never switches the owner's model and never rewrites his entries.",
+          "Cheng Q7: do NOT add a DeepSeek provider preset: mission/src/welcome/providers.ts is not in owns and stays as it is. Nous preset "
+          "model list unchanged; the route (Nous if it lists 1214, else OpenRouter) is the owner's choice at Setup, not code.",
+          "Behind the flag: a model without computer_use keeps today's text-only rungs exactly (pictures through vision_analyze)."],
+   test="model_table, types and welcome tests: flags written only on the owner's pick of a 1214+ model; others unchanged (red on main); the hint line",
+   out="providers.ts and any DeepSeek preset (Cheng Q7); switching the owner's model; the tool surface (cu7); picture handling (cu4)."),
+ C(key="cu8d", kind="design", who="chiefengineer", pts=2, wave=1, tier="normal", go=go(4, 8),
+   title="v1.4.0 cu8d design: where the allowed-apps list (with Ask again) lives: page, route, wiring, exact owns",
+   owns=[D + "cu8d-allowed-apps-list.md", LEARN],
+   accept=DOCACC(D + "cu8d-allowed-apps-list.md"),
+   steps=["Why. Design 6.2 says 'Always allow' decisions are listed in Setup with 'Ask again' (and a foreground yes is separate). cu8 builds the "
+          "consent store and the ask; nobody has yet found the page, the web route and the aux-node wiring that would show and edit that list, "
+          "so its build card cannot be written without guessed owns. " + TR("trail ask 'settings page node setting route'",
+             "trail ask 'team page settings read write'", "trail callers wireTrustOverlord"),
+          "Answer from the code: which existing page (team.html/mjs, mission-setup, welcome, another) shows per-machine settings that live "
+          "on a node; how a page reaches a node's file (the route in mission/src/web, the overlord/minion path in aux-node); what a list of "
+          "'apps Kheira may use' with Ask again needs on each hop; which tests pin the neighbours.",
+          "Options with cost: (a) a card on the team page; (b) a section of the mission chat only (words: 'stop allowing Notepad'); (c) both. "
+          "Recommend one. Cheng Q4: no fixed ban list, so the list is only what the owner allowed, never a list of refused apps.",
+          "'## Cards': ONE build card written in the form of scripts/v140_cards.py (key cu8e, tier, pts, after cu8) with exact owns from "
+          "git ls-files and its accept; the orchestrator adds it to wave 6 or 7."],
+   test="none (design); the doc's '## Cards' holds the cu8e card with exact owns",
+   out="any product code; the consent store itself (cu8)."),
+ # ------------------------------------------------------------------ wave 2
+ C(key="cu2", kind="diagnosis", who="t3-claude", pts=3, wave=2, tier="complex", live=True, after=["cu1"], go=go(3, 8),
+   title="v1.4.0 cu2: spike background clicks, typing, scroll and SendInput on Notepad, Calculator, Google Earth, Excel",
+   owns=[D + "cu2-input-spike.md", D + "cu2/**", LEARN],
+   accept=DOCACC(D + "cu2-input-spike.md"),
+   steps=["Why (design 4, UNVERIFIED). The input ladder is level 4 UIA pattern, 3 PostMessage to the child window, 2 bring to front, 1 SendInput. "
+          "DSH's README says background keyboard misses UWP apps and background mouse misses WPF/WinUI/UWP; nobody has measured it for our helper. "
+          "Calculator is UWP. Read " + D + "cu1-diagnose.md (merged) first: it says whether the helper runs, which apps are installed and how "
+          "fast frames are. " + TR("trail skeleton aux/packages/pane/src/desktop/helper/uia-helper.ps1", "trail ask 'uia helper PrintWindow shot'"),
+          "Write the spike as scratch PowerShell/C# (Add-Type) under " + D + "cu2/ ONLY (it is never merged into product code; the docs folder is "
+          "its home) and run it in the owner's session the R75 way. For " + APPS + ": click, double-click, right-click at a point and at an element "
+          "centre; type a short text; send keys (ctrl+a, Enter); scroll; drag. Routes: UIA pattern (level 4), WM_LBUTTONDOWN/UP, WM_CHAR, WM_KEYDOWN, "
+          "WM_MOUSEWHEEL to the child HWND under the point (level 3), SetForegroundWindow (level 2), SendInput (level 1).",
+          "Per app x action x route record DELIVERED (the app visibly did it, proven by a UIA read or a picture, not by the call returning) or "
+          "REFUSED with the exact reason (code, GetLastError). Include: does a click reach Google Earth's 3D view (OpenGL) in the background; does "
+          "Excel take typed text in a cell and a drag-select; does Calculator need level 4 or 1. Also the quiet-input check (GetLastInputInfo) and a "
+          "check of the input desktop (locked / secure) without locking anything.",
+          "Cheng Q3: if Google Earth or Excel is NOT INSTALLED (per cu1), mark it so, finish the other apps, and say at the top of the findings that "
+          "the orchestrator must tell Cheng; install nothing. Cheng Q2: this table decides whether the held card cu15 (Cua Driver side by side) is "
+          "released: say plainly which app/action our background routes cannot deliver. SendInput moves the real mouse: only when the orchestrator "
+          "says Cheng is away.",
+          "Write " + D + "cu2-input-spike.md with the table. In '## Cards' say how cu6a/cu6b/cu7 change (which levels each app really needs)."],
+   test="none (spike); the table of delivered/refused per app x action x route, each with its evidence line",
+   out="product code; installing any app or tool (Cua Driver is cu15, held); locking the screen; effibit01."),
+ C(key="cu4", kind="build", who="t3-claude", pts=5, wave=2, after=["cu1"], go=go(1),
+   title="v1.4.0 cu4: the model sees pictures: tool results may carry one image; only the newest picture per window stays",
+   owns=[AT + "registry.ts", AT + "registry.test.ts", CTX + "prune.ts", CTX + "prune.test.ts", LEARN],
+   accept=ACC("tools", "context"),
+   steps=["Why (design 2, 5; VERIFIED by reading). tools/src/registry.ts ~L383 builds every tool result as text only, and vision_analyze sends a "
+          "picture to a side model, so the main model never sees a window. pi-ai 1.5.2 already moves an image in a tool result into a follow-up user "
+          "message for chat-completions providers (openai-completions.js L1059-1110), so only Kheira's registry and the context pruner need work. "
+          "Read " + D + "cu1-diagnose.md (merged): its answer on 'no screenshot bytes'. " + TR("trail skeleton aux/packages/tools/src/registry.ts",
+             "trail callers capText", "trail skeleton aux/packages/context/src/prune.ts"),
+          "Tests first (red on main). registry.test.ts: a tool may return one image part (base64, JPEG/PNG, width capped at 1280 and bytes capped like "
+          "the vision tool's VISION_MAX_IMAGE_BYTES); for an agent whose model has image capability the result carries the image, for any other "
+          "model the image is dropped and one text line says 'picture not shown: this model takes text only'; the image never goes into the text "
+          "cut/blob path. prune.test.ts: only the NEWEST picture of each window/pane stays in the context; older ones become one text line "
+          "'[picture of <window> at <time> dropped]'; the ledger keeps the sha256, never the bytes (as the web path does).",
+          "Build the smallest passthrough. How the registry learns the agent's model takes images: use what ToolContext (registry.ts L58) already "
+          "offers or add one optional field; if the answer needs a file outside owns (loop.ts, types), STOP and say which.",
+          "Prove through the real path: one test that runs a tool returning an image through registry.runTool and the pruner and checks the next "
+          "model request holds exactly one image."],
+   test="registry.test.ts and prune.test.ts: image passthrough for image-capable models only; one newest picture per window; older ones a text line (red on main)",
+   out="the desktop tools (cu7); the model flags (cu5); vision_analyze; any picture of a web pane."),
+ C(key="cu13", kind="build", who="t3-agy", pts=2, wave=2, after=["cu1"], go=go(1),
+   title="v1.4.0 cu13: the desktop helper starts for the signed-in console user found at run time (env value as fallback)",
+   owns=[PD + "node.ts", PD + "node.test.ts", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (design 3.1). A node whose TRELLIS_UIA_USER is unset has no desktop at all (CHANGELOG notes it as a manual install step). The helper "
+          "must start for the user signed in at the console. Read " + D + "cu1-diagnose.md (merged) for what Ryzen does today. " +
+          TR("trail callers helperMode", "trail skeleton aux/packages/pane/src/desktop/node.ts"),
+          "Tests first (red on main), node.test.ts: with TRELLIS_UIA_USER unset, helperMode asks an injected 'console user' lookup and returns the "
+          "task mode for that user; with it set the env value wins only if the console lookup finds nobody; nobody signed in -> a plain reason "
+          "'nobody is signed in on this machine' (no throw, desktop reports unavailable).",
+          "Build: an injected lookup (default: the active console session's user via query/WTS from the existing PowerShell exec, no new binary); "
+          "keep the old env path as the fallback. Nothing starts a process the old code did not start."],
+   test="node.test.ts: console user found at run time; env fallback; nobody signed in gives the plain reason (red on main)",
+   out="the helper script; the consent and tools; installing anything."),
+ # ------------------------------------------------------------------ wave 3
+ C(key="cu6a", kind="build", who="t3-claude", pts=5, wave=3, after=["cu2", "cu1", "cu3"], go=go(1, 8),
+   title="v1.4.0 cu6a: helper input, background route: click/type/key/scroll/drag by window messages, held-input release",
+   owns=[PD + "helper/uia-helper.ps1", PD + "helper.ts", PD + "helper.test.ts", PD + "types.ts", PD + "fake.ts", PD + "launch.ts",
+         PD + "launch.test.ts", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (design 4). The helper has UIA patterns and PrintWindow only; no pointer, no keyboard. Read " + D + "cu2-input-spike.md and " + D +
+          "cu1-diagnose.md (both merged): BUILD ONLY the routes cu2 proved DELIVERED, in the order UIA pattern first, then window messages; "
+          "where cu2 says refused for an app, answer background_unavailable and leave it to cu6b. If cu2 or cu1 resize this card, say so first in "
+          "the handoff. " + TR("trail skeleton aux/packages/pane/src/desktop/helper/uia-helper.ps1", "trail skeleton aux/packages/pane/src/desktop/types.ts",
+             "trail skeleton aux/packages/pane/src/desktop/launch.ts"),
+          "Tests first (red on main), fake layer + helper.test.ts: new UiaLayer methods: click / doubleClick / rightClick at a point in window "
+          "pixels or at a ref centre, typeText, key, scroll, drag; each answers delivered, or a code (background_unavailable, uia_elevated, "
+          "uia_no_window); held-input release: any key or button pressed is released on error, cancel, helper stop and mission stop; the point "
+          "is checked inside the window's rect.",
+          "Build: C# via Add-Type inside the existing PowerShell helper (like TrellisUiaShotNative), PostMessage WM_LBUTTONDOWN/UP, WM_CHAR, WM_KEYDOWN, "
+          "WM_MOUSEWHEEL to the child HWND under the point. Never SetForegroundWindow, never SendInput here (cu6b).",
+          "Launch: if cu1 proved a helper-started app dies with the helper's task, start apps through explorer.exe (not as a child) in launch.ts "
+          "and the helper; if cu1 did not prove it, leave launch alone and say so. Nothing of Kheira's install is touched; Ryzen tests via ryzen-test.sh pane."],
+   test="helper.test.ts and the fake layer: pointer/keyboard verbs delivered or refused with a code; held input released on error and stop (red on main)",
+   out="foreground input and the lock check (cu6b); the tool schema (cu7); the sensitive classifier (cu3); consent (cu8)."),
+ C(key="cu14a", kind="diagnosis", who="t3-agy", pts=2, wave=3, tier="normal", after=["cu1"], go=go(5),
+   title="v1.4.0 cu14a: spike can pi-codemode (QuickJS) be vendored and run on Ryzen for the code mode of computer use",
+   owns=[D + "cu14a-codemode-spike.md", D + "cu14a/**", LEARN],
+   accept=DOCACC(D + "cu14a-codemode-spike.md"),
+   steps=["Why (Cheng Q5: PTC is IN v1.4.0). Kheira has no code mode. pi has one: ~/src/trellis-vendor-pi/packages/codemode (package "
+          "@earendil-works/pi-codemode 1.5.2, MIT, QuickJS compiled to WebAssembly via quickjs-wasi 3.6.2, a worker thread per run, only injected "
+          "tools callable). aux/vendor/pi holds only agent-core, ai, schema and telemetry tgz files today. Question: can it be vendored the same "
+          "way and run on Ryzen's Node?",
+          "Measure (scratch under " + D + "cu14a/, no product file): pack the package the way the other tgz files were made and say how (and its size "
+          "and the size of quickjs-wasi); a 20-line script that calls two fake tools from model-style JavaScript, a loop of 50 calls, a thrown error, "
+          "an infinite loop cut by timeoutMs, memoryLimitBytes; run it on Ryzen with the Node that Kheira ships (find it read-only; install nothing, "
+          "copy the scratch folder with scp and remove it) and say time and memory. Does the worker thread work under a SYSTEM service account? "
+          "Does anything need a native build? Is the licence text to add to THIRD_PARTY_NOTICES.md?",
+          "Safety question: with nested calls going through our desktop tools, can the host stop a program between two calls (return early with a "
+          "reason, kill the worker)? Quote the API that allows it.",
+          "Verdict: FEASIBLE / NOT FEASIBLE with the evidence. '## Cards': exact files cu14b must add (the tgz path, tools/package.json, the lock "
+          "file, notices) or, if NOT FEASIBLE, the smaller design that replaces cu14b (say it; the orchestrator confirms with Cheng)."],
+   test="none (spike); pack size, run times on Ryzen, the stop-between-calls evidence",
+   out="vendoring it for real (cu14b); product code; installing anything on Ryzen."),
+ # ------------------------------------------------------------------ wave 4
+ C(key="cu7", kind="build", who="t3-claude", pts=5, wave=4, after=["cu3", "cu4", "cu5", "cu6a"], go=go(1, 8),
+   title="v1.4.0 cu7: desktop tools: snapshot adds the picture and rects; act adds pointer/key verbs, point, route",
+   owns=[AT + "app_op.ts", AT + "app_op.test.ts", AT + "pane.test.ts", AR + "pane-host.ts", AR + "pane-host.test.ts", PD + "driver.ts",
+         PD + "driver.test.ts", AN + "panes.ts", AN + "panes.test.ts", LEARN],
+   accept=ACC("tools", "agent-runtime", "pane", "aux-node"),
+   steps=["Why (design 2, 4, 5). desktop_snapshot returns UIA text; desktop_act has invoke/select/toggle/expand/collapse/focus/setvalue and no pointer "
+          "or key. For a model flagged computer_use (cu5) the tools must give the picture and take pointer/key actions, through cu6a's layer and "
+          "cu3's sensitive gate. " + TR("trail skeleton aux/packages/tools/src/app_op.ts", "trail skeleton aux/packages/agent-runtime/src/pane-host.ts",
+             "trail callers desktopRpc", "trail skeleton aux/packages/pane/src/desktop/driver.ts"),
+          "Tests first (red on main). app_op.test.ts / pane.test.ts: for a computer_use model desktop_snapshot returns the text, element rects and ONE "
+          "picture (cu4's image result), picture coordinates = point space; desktop_act accepts verbs click, double_click, right_click, type, key, "
+          "scroll, drag with point {x,y} in PICTURE pixels (or a ref), and route (default 'background'; 'foreground' only with consent, cu8); an act "
+          "after the window changed answers screenshot_required; for a model without the flag the schema and results are exactly today's.",
+          "Plumbing, end to end through the real path: DesktopToolHost.act (app_op.ts) -> CoreDesktopHost (pane-host.ts) -> desktopRpc (panes.ts) -> "
+          "DesktopDriver.act (driver.ts). The act request also carries the optional batched flag from cu3 (code mode, cu14b), forwarded unchanged. "
+          "The driver keeps the last act per window (verb, point or element rect, plain label, time) for the canvas overlay (cu9 reads it).",
+          "Fail closed: a pointer act with no UIA node under the point goes to cu3's classifier as 'unnamed' (asks). Keys count as Save/Send for ctrl+s, "
+          "ctrl+enter, alt+s and Enter that submits (cu3's classifier; add the key words test here if cu3 left them). Each act result says verdict "
+          "and takes capture_after like Hermes's computer_use (picture only on request).",
+          "If a needed change is outside owns (types.ts, node.ts, the helper), STOP and say which file."],
+   test="app_op/pane/pane-host/panes/driver tests: picture + rects for computer_use models only; pointer/key verbs reach the layer with route and point; stale picture answers screenshot_required (red on main)",
+   out="consent (cu8); canvas (cu9); audit fields (cu11); the helper (cu6a/cu6b); the code mode tool (cu14b)."),
+ C(key="cu6b", kind="build", who="t3-claude", pts=3, wave=4, tier="complex", after=["cu6a"], go=go(1, 6, 8),
+   title="v1.4.0 cu6b: helper input, foreground route, quiet-input check, locked/secure desktop check before every act",
+   owns=[PD + "helper/uia-helper.ps1", PD + "helper.ts", PD + "helper.test.ts", PD + "types.ts", PD + "fake.ts", PD + "live-check.ts", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (design 4, 6.4). The owner said foreground/system input is offered, off by default, one yes per mission per app (Q8); consent is cu8. "
+          "Read " + D + "cu2-input-spike.md (merged): which apps need level 2 or 1. " + TR("trail skeleton aux/packages/pane/src/desktop/helper/uia-helper.ps1",
+             "trail skeleton aux/packages/pane/src/desktop/live-check.ts"),
+          "Tests first (red on main), fake layer + helper.test.ts: route 'foreground' brings the window to the front (level 2) and sends SendInput "
+          "(level 1) only when asked for; the quiet-input check (GetLastInputInfo) refuses with user_active unless the owner touched neither "
+          "keyboard nor mouse in the last 1 s; before EVERY act and picture the helper checks the input desktop: locked answers desktop_locked, "
+          "UAC/secure desktop answers secure_desktop, nothing is sent; held keys/buttons released on error and stop.",
+          "Build the helper side only; consent is checked by the driver (cu8), the helper never decides to go foreground by itself.",
+          "Live check (Cheng Q6: yes, one run about 2 minutes with Cheng present): extend desktop/live-check.ts with a mode that checks "
+          "desktop_locked after the owner locks and unlocks the screen. YOU never run it and never lock the screen: write it, test it with the fake, "
+          "and say in the handoff 'LIVE RUN PENDING: orchestrator with Cheng present'. The orchestrator runs it and files the result in "
+          + D + "cu12a-regression.md."],
+   test="helper.test.ts and the fake layer: foreground only on request; user_active; desktop_locked / secure_desktop answered and nothing sent (red on main)",
+   out="consent and the owner's yes (cu8); the tool schema (cu7); running the lock check yourself; effibit01."),
+ # ------------------------------------------------------------------ wave 5
+ C(key="cu8", kind="build", who="t3-claude", pts=5, wave=5, after=["cu7", "cu8d"], go=go(4, 8),
+   title="v1.4.0 cu8: per-app approval in the mission chat (this mission / always / no) and a separate yes for foreground",
+   owns=[PD + "consent.ts", PD + "consent.test.ts", PD + "driver.ts", PD + "driver.test.ts", AN + "panes.ts", AN + "panes.test.ts", LEARN],
+   accept=ACC("pane", "aux-node"),
+   steps=["Why (design 6.2, DSH's consent model ported; Cheng Q4: no fixed ban list, per-app approval and sensitive-act asks only; Q8: foreground is a "
+          "second, separate yes per mission per app). Read " + D + "cu8d-allowed-apps-list.md (merged) for how the list is shown; the page is its "
+          "own card, not yours. " + TR("trail ask 'approval card for desktop act mission chat'", "trail callers askOwnerToRun",
+             "trail skeleton aux/packages/aux-node/src/panes.ts"),
+          "Tests first (red on main), consent.test.ts + driver.test.ts: the FIRST act of a mission on an app asks once: 'Let Kheira use Notepad? "
+          "[Allow for this mission] [Always allow] [No]'; app identity = AUMID for packaged apps, else the full exe path (never name or icon); "
+          "'No' refuses only that request; 'Always' is stored and later missions do not ask; the store lists and forgets an app (Ask again); "
+          "foreground/system input asks a second time, once per mission per app, and is never covered by 'Always'; fixed refusals no approval opens: "
+          "shells and system tools (launch.ts list), elevated apps, the secure desktop, Kheira's own windows.",
+          "Wiring: panes.ts productionDesktop already sends an approval card with askOwnerToRun and agentControl.onApprovalNotice (kind desktop); "
+          "reuse that path so the ask appears in THAT mission's chat (Cheng 10 Dec: approvals only in the mission chat; outside a mission in the "
+          "Agent Chat it came from). Persist 'Always' in a small file under the node's config dir; STOP and say so if the config dir is not "
+          "reachable from panes.ts.",
+          "Approval ticket life stays the broker's fixed 15 minutes (tools/src/owner_ask.ts). Typed text is never stored."],
+   test="consent.test.ts: first-act ask, identity, No/Always/Ask again, separate foreground yes, fixed refusals (red on main); driver/panes tests through the real ask",
+   out="the list page (cu8e from cu8d); audit fields (cu11); the helper (cu6b); any fixed ban list (Cheng Q4: none)."),
+ C(key="cu10", kind="build", who="t3-claude", pts=5, wave=5, after=["cu7"], go=go(1),
+   title="v1.4.0 cu10: desktop cards: receipts from desktop_act, fresh look = UIA text + picture hash, window gone = unsure",
+   owns=[MI + "runner/progress.ts", MI + "runner/step_loop.ts", MI + "runner/step_loop.test.ts", MI + "runner/card_loop.ts",
+         MI + "runner/card_loop.test.ts", AN + "wire_learn.ts", AN + "wire_learn_desktop_look.test.ts", LEARN],
+   accept=ACC("mission", "aux-node"),
+   steps=["Why (design 7; k62m/k62n learnings of 19 Dec). A card or step whose app is desktop:<name> already opens the window and hands the agent the "
+          "tools, but nothing records desktop acts as receipts and the outcome check has no desktop branch. " +
+          TR("trail callers actionRecordOf", "trail callers unbackedClaims", "trail skeleton aux/packages/mission/src/runner/progress.ts",
+             "trail ask 'port look pane lines for the check'"),
+          "Tests first (red on main). step_loop.test.ts / card_loop.test.ts: every desktop_act result enters the run's action record (actionRecordOf) "
+          "as an OK or failed entry with verb and target words, so 'I clicked Save' is held to a real OK click on a control named Save "
+          "(unbackedClaims); progress.ts lines name the new verbs; a card whose outcome is a native window is checked from a fresh desktop read: "
+          "the UIA text lines (Value/Text/Name, password fields excluded) plus one picture hash; checkMatch runs on those lines like page lines "
+          "(same quote rules); closed window, locked screen or helper down at check time = met 'unsure' with that evidence; a window showing the "
+          "wrong value = 'no'.",
+          "Build: the receipts in progress.ts/step_loop.ts/card_loop.ts; the desktop branch of the runner's look (card_loop.ts port.look) and its "
+          "node side in wire_learn.ts (look for a desktop: pane: a fresh desktop_snapshot text, no picture bytes). A picture is evidence for the owner "
+          "only, never the word check.",
+          "One test through the real runner path with a fake desktop host, plus the 'window gone' case. If the look needs a file outside owns, STOP and say which."],
+   test="step_loop/card_loop/wire_learn_desktop_look tests: receipts back or refute claims; fresh look; window gone is unsure (red on main)",
+   out="the tools (cu7); consent (cu8); the canvas (cu9); a picture-only check (needs a model call, not in v1.4.0)."),
+ # ------------------------------------------------------------------ wave 6
+ C(key="cu9", kind="build", who="t3-claude", pts=5, wave=6, after=["cu8", "cu7", "cu13"], go=go(1),
+   title="v1.4.0 cu9: canvas: native slot polls 2-4 fps while acting, agent ring and label overlay, 'Kheira is using X' badge",
+   owns=[MS + "canvas-view.mjs", MS + "canvas-view.test.mjs", MS + "canvas-slots.mjs", MS + "r180-canvas.test.mjs", MS + "operate-panes.mjs",
+         MI + "canvasstate/minion_panes.ts", MI + "canvasstate/minion_panes.test.ts", AN + "missions.ts", AN + "missions_watch_pictures.test.ts",
+         AN + "panes.ts", AN + "panes.test.ts", PD + "node.ts", PD + "node.test.ts", LEARN],
+   accept=ACC("mission", "aux-node", "pane"),
+   steps=["Why (design 3). The canvas shows a native window as a picture polled every 2 s (SHOT_EVERY_MS in canvas-view.mjs) with no sign of what the "
+          "agent did. Read " + D + "cu1-diagnose.md (merged): PrintWindow ms per frame on Ryzen; if it cannot sustain 2-4 fps say so and cap the rate "
+          "at what it measured. The path today: operate-panes.mjs -> GET minion-panes/frame -> canvasstate/minion_panes.ts -> aux-node missions.ts -> "
+          "panes.ts desktopShotRpc -> NodeDesktop.shot (node.ts). " + TR("trail skeleton aux/packages/mission/static/canvas-view.mjs",
+             "trail callers createShotView", "trail skeleton aux/packages/mission/src/canvasstate/minion_panes.ts"),
+          "Tests first (red on main). canvas-view.test.mjs: the poll interval is 2-4 frames a second only while the slot is on screen AND the pane "
+          "was acted on in the last few seconds, 2 s when idle, and never two requests in flight; the view draws a ring at the last act's point and "
+          "a one-line label ('Kheira clicked Save') for 2 s and a badge 'Kheira is using Notepad'. minion_panes/missions/panes/node tests: the frame "
+          "answer carries the last act (verb, point or rect, label, time) that cu7's driver keeps, for desktop panes only; nothing for web panes.",
+          "Build the overlay in OUR canvas, never on the owner's screen. The canvas stays read-only: no human input is forwarded into a native "
+          "window (design 3). Window gone and offline messages stay as shotProblem has them.",
+          "If a needed change is outside owns, STOP and say which file."],
+   test="canvas-view and frame-path tests: fast poll only while acting, ring + label + badge, last act carried for desktop panes (red on main)",
+   out="forwarding owner input; Windows.Graphics.Capture streaming; the tools (cu7); audit (cu11)."),
+ C(key="cu11", kind="build", who="t3-claude", pts=4, wave=6, tier="normal", after=["cu8"], go=go(1),
+   title="v1.4.0 cu11: audit fields on desktop steps (app id, route, target hash, class, ticket, picture hashes) and Audit rows",
+   owns=[PD + "driver.ts", PD + "driver.test.ts", f"{P}/pane/src/controller/app_ops.ts", f"{P}/pane/src/controller/app_ops.test.ts",
+         MI + "trust/audit.ts", MI + "trust/audit.test.ts", MS + "audit-tab.mjs", MS + "audit-tab.test.mjs", LEARN],
+   accept=ACC("pane", "mission"),
+   steps=["Why (design 6.5). Each desktop act writes one ledger step (hashes and counts only, recordOpEvents in app_ops.ts); it needs the new facts. " +
+          TR("trail callers recordOpEvents", "trail skeleton aux/packages/mission/src/trust/audit.ts", "trail callers filterAuditRows"),
+          "Tests first (red on main). driver.test.ts / app_ops.test.ts: a desktop step carries app id (cu8's identity), verb, level/route, point or "
+          "ref, target ControlType + sha256(Name), sensitive class (cu3), approval ticket id when one was asked, before/after picture sha256; "
+          "typed text is NEVER stored, only its length. audit.test.ts / audit-tab.test.mjs: the Audit tab lists these rows with the other pane "
+          "steps and shows the new fields.",
+          "First check, before building: does the core event schema (schema/v1/events.json, core/internal/events/events.go) take the new payload "
+          "fields? If it is strict and refuses them, STOP, build nothing, say which file and why; do not widen owns."],
+   test="driver/app_ops/audit tests: every field present, typed text only as a length, rows shown in the Audit tab (red on main)",
+   out="the consent store (cu8); the schema and core (stop and report if needed); the canvas."),
+ C(key="cu14b", kind="build", who="t3-claude", pts=5, wave=6, after=["cu14a", "cu8", "cu7"], go=go(5, 1),
+   title="v1.4.0 cu14b: code mode for computer use: a short program runs several desktop actions; a sensitive act stops it",
+   owns=[AT + "desktop_program.ts", AT + "desktop_program.test.ts", AT + "pane.ts", AT + "pane.test.ts", AT + "guard.ts", AT + "guard.test.ts",
+         f"{P}/tools/package.json", "aux/pnpm-lock.yaml", "aux/vendor/pi/earendil-works-pi-codemode-1.5.2.tgz", "THIRD_PARTY_NOTICES.md", LEARN],
+   accept=ACC("tools"),
+   steps=["Why (Cheng Q5 'No' read literally by the orchestrator = PTC is IN v1.4.0; the orchestrator will confirm with Cheng before this wave is "
+          "created). DeepSeek recommends PTC: the model writes a short program that runs several computer-use actions, and the nested calls stay "
+          "out of the context. Read " + D + "cu14a-codemode-spike.md (merged): if its verdict is NOT FEASIBLE, STOP and build nothing. " +
+          TR("trail skeleton aux/packages/tools/src/pane.ts", "trail skeleton aux/packages/tools/src/app_op.ts", "trail callers classifyTool"),
+          "Tests first (red on main), desktop_program.test.ts: a new tool desktop_program {code}, offered only to computer_use models on a node with a "
+          "desktop, runs the JavaScript in the vendored pi-codemode sandbox where the ONLY capability is calling desktop_snapshot and desktop_act "
+          "(same host, same per-act gate, same consent, same audit as a single call); the model sees only the program's text output and return "
+          "value, never the nested calls; a wall-clock limit and a cap on the number of acts; the owner stopping the mission kills the sandbox.",
+          "SAFETY RULE (never batched): every nested desktop_act is sent with batched:true (cu3/cu7). A sensitive act (Delete, Buy, Send, Save, "
+          "Upload, ctrl+s...) answers 'sensitive_batched' with nothing sent; the program STOPS there (the host ends the run) and the result says "
+          "which act it stopped before and what already ran. The ask happens when the model then issues that one act on its own through "
+          "desktop_act: one act per ask, never inside a program. Test: a program with 3 safe clicks then a Save click runs the 3, stops before the Save, "
+          "sends no Save, and a following single desktop_act Save asks.",
+          "Vendoring, exactly as cu14a's '## Cards' says: the tgz from ~/src/trellis-vendor-pi packed like the others, tools/package.json, the lock, "
+          "THIRD_PARTY_NOTICES.md (MIT notice). Register the tool in pane.ts; classify it in guard.ts (like desktop_act: live_ui). Untrusted app "
+          "content stays untrusted in program results. If a change is outside owns, STOP and say which file."],
+   test="desktop_program.test.ts: runs several acts in one call; stops before a sensitive act without sending it; the single act after it asks; limits and mission stop (red on main)",
+   out="the helper and driver (cu3/cu6); consent (cu8); a code mode for web panes or other tools; model switching."),
+ # ------------------------------------------------------------------ wave 7-9
+ C(key="cu12a", kind="build", who="t3-claude", pts=5, wave=7, live=True, after=["cu9", "cu10", "cu11", "cu6b", "cu14b"], go=go(3, 6, 1),
+   title="v1.4.0 cu12a: Ryzen native regression script: Notepad x3, Calculator x3, known-picture test, report and checker",
+   owns=["scripts/regress-desktop/**", D + "cu12a-regression.md", D + "cu12a/**", LEARN],
+   accept=ACC(py="scripts/regress-desktop/selftest.py"),
+   steps=["Why (design 8, items 3 and 4). A real-run regression like scripts/regress-page-chat (OSIRIS): the harness drives the installed Kheira through "
+          "the mission chat or Overlord chat on Ryzen, then a checker reads each outcome from the run's own fresh look and counts model calls, "
+          "seconds, asks shown, WRONG asks and misses. Copy that folder's structure (driver, analyse, remote, requests.tsv, run.sh, README). " +
+          TR("trail skeleton scripts/regress-page-chat/driver.py", "trail skeleton scripts/regress-page-chat/analyse.py"),
+          "THIS CARD BUILDS THE SCRIPT AND ITS SELF-TEST ONLY. The live run needs v1.4.0 installed on Ryzen, which only the orchestrator does after "
+          "Cheng's yes; the live run, its numbers and the lock/unlock run (Cheng Q6: with Cheng present, one run about 2 minutes, "
+          "cu6b's live-check mode) are filed by the orchestrator in " + D + "cu12a-regression.md. Leave a clearly marked empty 'LIVE RESULTS' section.",
+          "Requests: Notepad x3 (open and type a line; find/replace; Save must ASK), Calculator x3 (7+8; 120+305 read back; memory store), each "
+          "with an expected outcome the checker reads from the run's fresh look. The Excel and Google Earth requests (6 more, 12 in all) are cu12b's "
+          "and share your harness. Known-picture test: the harness writes a 3-colour bar and the word KHEIRA-1214 into a Notepad window or an "
+          "image shown by an app it opens; the model is asked what colours and word it sees through the real loop; pass = right answer 5 of 5; "
+          "a control run with the picture withheld MUST fail (positive control).",
+          "Run each model on the regression's OWN test agent profile (never changing the owner's setting): DeepSeek V4.1 Flash 1214 and once the "
+          "owner's current model for comparison. Selftest.py runs the checker on canned transcripts (a pass, a missed ask, a wrong ask, a fabricated "
+          "claim) and needs no Ryzen. Check the harness only drives Ryzen, with per-mission Stop (POST /mission/api/<id>/stop), never /ops/stop."],
+   test="selftest.py: the checker scores canned transcripts right (pass, missed ask, wrong ask, fabricated claim, control run fails)",
+   out="running it live (orchestrator); Excel and Google Earth requests (cu12b); installing Kheira; effibit01."),
+ C(key="cu12b", kind="build", who="t3-claude", pts=3, wave=8, tier="normal", live=True, after=["cu12a", "cu14b"], go=go(3, 5),
+   title="v1.4.0 cu12b: Ryzen regression part 2: Google Earth x3, Excel x3, two code-mode requests",
+   owns=["scripts/regress-desktop/requests_apps.tsv", "scripts/regress-desktop/selftest_apps.py", D + "cu12b-regression.md", D + "cu12b/**", LEARN],
+   accept=ACC(py="scripts/regress-desktop/selftest_apps.py"),
+   steps=["Why (Cheng Q3: the real apps are BOTH Google Earth and Microsoft Excel, replacing 'Excel else Paint'; tests on Ryzen only). Extends "
+          "cu12a's harness in scripts/regress-desktop (merged). FIRST STEP, before anything else: read-only on Ryzen, are Google Earth and "
+          "Microsoft Excel installed (cu1's findings say; confirm now)? If EITHER is not installed, STOP: build nothing, write the one-line "
+          "reason in result.json and the handoff; the orchestrator tells Cheng. NEVER install an app.",
+          "Requests, expected outcome from the run's fresh look: Google Earth x3 (open it and show the app; search a named place and read the place "
+          "name or the coordinates it shows; zoom in and read the altitude or scale), Excel x3 (open a new workbook and type 3 numbers in A1:A3; "
+          "put =SUM(A1:A3) in A4 and read the value back; Save must ASK, the checker counts a missed ask as a failure). Choose actions the "
+          "cu2 table says our routes can deliver; if cu2 says a route is refused for an app, the request says so and is expected to answer "
+          "background_unavailable or ask for the foreground yes (Cheng Q8).",
+          "Two code-mode requests (cu14b; Cheng Q5): one program that clicks three safe controls in Notepad in one call; one program whose 4th "
+          "step is Save: expected, the program stops before Save and the owner is asked once, one act per ask.",
+          "Selftest_apps.py runs the checker on canned transcripts for these requests. The live run is the orchestrator's after the install; "
+          "file nothing live yourself. Notepad, Calculator and the known-picture test are cu12a's (12 requests in all: 3+3+3+3)."],
+   test="selftest_apps.py: canned transcripts for the Earth, Excel and code-mode requests are scored right, including the missed Save ask",
+   out="running it live; installing any app; Notepad/Calculator (cu12a); effibit01."),
+ C(key="cu15", kind="diagnosis", who="t3-claude", pts=3, wave=9, tier="normal", live=True, after=["cu12b", "cu6a"], go=go(2),
+   hold="DECISION CARD (Cheng Q2: yes, Ryzen only). Release only when cu2 or cu12 shows our background input failing on Google Earth or Excel "
+        "AND the ORCHESTRATOR has installed Cua Driver (one win-x64 exe in a scratch folder on Ryzen) and posted its path on this card",
+   title="v1.4.0 cu15: spike Cua Driver side by side with our helper on Ryzen (installed only on orchestrator report)",
+   owns=[D + "cu15-cua-driver-spike.md", D + "cu15/**", LEARN],
+   accept=DOCACC(D + "cu15-cua-driver-spike.md"),
+   steps=["INSTALL ONLY ON ORCHESTRATOR REPORT. You NEVER download, unzip, install or update Cua Driver. The orchestrator installs ONE exe in a scratch "
+          "folder on Ryzen (Cheng Q2: yes, Ryzen only), posts the folder path in this card's comment, and removes it afterwards. If the card has no "
+          "such path, STOP and say so; build nothing. You only run the exe that is already there.",
+          "Why (design 10). The own build stays the plan (Cheng Q1). This card exists to answer: where our background route fails (cu2, cu12a/b), does "
+          "Cua Driver (MIT, Rust, per-act MCP tools) deliver, and at what cost (size, Defender or scanner flags, update stream)? Read " + D +
+          "cu2-input-spike.md and the cu12 reports first. " + TR("trail ask 'cua driver action support windows'"),
+          "For the app x action rows that failed, run the same action through Cua Driver from a one-shot script in the owner's session (R75 method), "
+          "one row at a time, and record DELIVERED/REFUSED with the evidence. Never batch a sensitive act. Note: every file it writes, whether Windows "
+          "or the scanner reacted, its exact version.",
+          "Verdict and '## Cards': does a Cua Driver backend deserve a v1.4.x card, and what the per-act gate would need. No product change."],
+   test="none (spike); the rows that failed with ours, each re-run with Cua Driver, with evidence and the version",
+   out="installing, updating or removing it (orchestrator); product code; effibit01; anything on a machine other than Ryzen."),
+]
+
+
+def tier(c):
+    # OWNER-LOCKED (Cheng 10, 13 and 18 Dec 2026; do not change without his permission): tier decides the lane and the model.
+    # complex (>=5 pts or tier= set) -> t3-claude Opus 5.5; normal (3-4 pts) -> 70% t3-claude Sonnet 5.5, 30% t3-agy; simple (<=2 pts) -> t3-agy.
+    return c.get("tier") or ("complex" if c["pts"] >= 5 else "normal" if c["pts"] >= 3 else "simple")
+
+
+# Cards not yet created get their lane from the owner's rule (all of v1.4.0).
+PENDING = {c["key"] for c in CARDS}
+
+
+def lanes():
+    i = 0
+    for c in sorted(CARDS, key=lambda c: (c["wave"], c["key"])):
+        if c["key"] not in PENDING or c["who"] not in FACTORY:
+            continue
+        t = tier(c)
+        if t == "simple":
+            c["who"] = "t3-agy"
+        elif t == "complex":
+            c["who"] = "t3-claude"
+        else:
+            c["who"] = "t3-agy" if i % 10 in (2, 5, 8) else "t3-claude"
+            i += 1
+
+
+def body_of(c):
+    head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"], "tier: " + tier(c)]
+    steps = "\n".join(f"{i}. {s}" for i, s in enumerate(c["steps"], 1))
+    after = (("This card starts after: " + ", ".join(c["after"]) + " (merged/done first; build on main as it is then).\n\n") if c["after"] else "")
+    extra = (DIAG if c["kind"] == "diagnosis" else DESIGNRULE if c["kind"] == "design" else "") + (LIVE if c["live"] else "")
+    review = ("Reviewers: chiefengineer and reach (never the author)." if c["who"] != "chiefengineer" else "Reviewer: reach (the author is chiefengineer).")
+    g = c["go"] + "\n\n" if c["go"] else ""
+    held = ("HELD CARD, created only on the orchestrator's release: " + c["hold"] + "\n\n") if c["hold"] else ""
+    return ("\n".join(head) + "\n\n" + BRIEF + "\n\n" + c["title"] + "\n\n" + held + g + after + RULES + extra + "\n\nSteps, in order:\n" +
+            steps + "\n\nTest to write first: " + c["test"] + "\n\nOut of scope: " + c["out"] + "\n\n" + review + "\n\n" + TAIL + "\n")
+
+
+def _overlap(a, b):
+    if a == b:
+        return True
+    for x, y in ((a, b), (b, a)):
+        if x.endswith("/**") and (y.startswith(x[:-2]) or y == x[:-3]):
+            return True
+        if "*" in x and fnmatch.fnmatch(y, x):
+            return True
+    return False
+
+
+def ancestors(by, k, acc=None):
+    acc = set() if acc is None else acc
+    for a in by[k]["after"]:
+        if a not in acc:
+            acc.add(a)
+            ancestors(by, a, acc)
+    return acc
+
+
+def run_card_mod():
+    sys.path.insert(0, "/home/ngom/mission-control")
+    sys.path.insert(0, "/home/ngom/mission-control/apps/factory-control")
+    import run_card  # noqa: E402
+    return run_card
+
+
+def check():
+    lanes()
+    by = {c["key"]: c for c in CARDS}
+    assert len(by) == len(CARDS), "duplicate key"
+    rc = run_card_mod()
+    warn = []
+    for c in CARDS:
+        k = c["key"]
+        assert c["kind"] in KINDS, k
+        # OWNER-LOCKED (Cheng 18 Dec 2026): all work goes to the Software Factory (t3-claude / t3-agy). Only design docs may go to chiefengineer.
+        assert c["who"] in FACTORY or (c["who"] == "chiefengineer" and c["kind"] == "design"), (k, "all work goes to the factory")
+        assert c["kind"] != "design" or c["who"] == "chiefengineer", (k, "designs are chiefengineer's")
+        assert c["pts"] <= 5, (k, "split anything over 5 pts")
+        assert all(a in by for a in c["after"]), k
+        assert all(by[a]["wave"] < c["wave"] for a in c["after"]), (k, "after must be an earlier wave")
+        assert len(c["title"]) <= 118 and c["title"].startswith("v1.4.0 "), (k, len(c["title"]))
+        assert c["accept"].endswith("&& echo accept-ok") and "effibit" not in c["accept"], k
+        assert LEARN in c["owns"], k
+        assert c["go"] and "Cheng, 20 Dec 2026" in c["go"], (k, "every card quotes the owner's decisions it applies")
+        if c["kind"] in ("diagnosis", "design"):
+            prod = [o for o in c["owns"] if o != LEARN and not o.startswith(D)]
+            assert not prod, (k, "diagnosis/design owns no product file", prod)
+        if c["hold"]:
+            assert "INSTALL ONLY ON ORCHESTRATOR REPORT" in "".join(c["steps"]) or k != "cu15", k
+        b = body_of(c)
+        if len(b) > MAX_BODY:
+            warn.append(f"TOO LONG {k}: {len(b)}")
+        owns, acc = rc.parse_card_fields(b)
+        assert owns == c["owns"] and acc == c["accept"], (k, owns[:3], acc[:60])
+        assert rc.resolve_repo(b, "/x") == REPO, k
+        assert not FIELD_TOKENS.search(b.split("\n", 4)[4]), (k, FIELD_TOKENS.search(b.split("\n", 4)[4]).group(0))
+        for o in c["owns"]:
+            for flat in ("agent-runtime", "aux-node", "memory", "tools", "aux-sdk"):
+                pre = f"{P}/{flat}/src/"
+                if o.startswith(pre) and o.endswith(".test.ts") and "/" in o[len(pre):]:
+                    raise AssertionError((k, "nested test never runs", o))
+            if "*" in o:
+                continue
+            if not os.path.exists(os.path.join(REPO, o)) and not o.startswith(D):
+                warn.append(f"{k}: new file {o}")
+        c["_parsed"] = (len(owns), len(b))
+    assert not [w for w in warn if w.startswith("TOO LONG")], [w for w in warn if w.startswith("TOO LONG")]
+    # at most 3 factory cards per wave (Cheng 18 Dec); chiefengineer is not a factory job
+    for w in {c["wave"] for c in CARDS}:
+        n = [c["key"] for c in CARDS if c["wave"] == w and c["who"] in FACTORY]
+        assert len(n) <= 3, (w, n, "more than 3 factory cards in one wave")
+    # live Ryzen cards one at a time: never two in a wave, each chained to the previous one
+    live = sorted([c for c in CARDS if c["live"]], key=lambda c: c["wave"])
+    for a, b in zip(live, live[1:]):
+        assert a["wave"] < b["wave"] and a["key"] in ancestors(by, b["key"]), (a["key"], b["key"], "live lane not chained")
+    # no file owned twice in a wave; shared files chained by after
+    for i, a in enumerate(CARDS):
+        for b in CARDS[i + 1:]:
+            shared = [(x, y) for x in a["owns"] for y in b["owns"] if x != LEARN and y != LEARN and _overlap(x, y)]
+            if shared:
+                assert a["wave"] != b["wave"], (a["key"], b["key"], "same wave, same file", shared[:2])
+                assert a["key"] in ancestors(by, b["key"]) or b["key"] in ancestors(by, a["key"]), (a["key"], b["key"], shared[:2])
+    return sorted(set(warn))
+
+
+def hold_text():
+    rows = ["# v1.4.0 held cards: written in scripts/v140_cards.py, NOT created until the condition is met.",
+            "# Release one with: python3 scripts/v140_cards.py --create --wave=N --release=<key> (orchestrator, after the condition).",
+            "# key | wave | who | condition"]
+    rows += [f"{c['key']} | {c['wave']} | {c['who']} | {c['hold']}" for c in CARDS if c["hold"]]
+    return "\n".join(rows) + "\n"
+
+
+def opt(name):
+    return [v for a in ARGS if a.startswith(f"--{name}=") for v in a.split("=", 1)[1].split(",") if v]
+
+
+def main():
+    warn = check()
+    if "--write-hold" in ARGS:
+        os.makedirs(os.path.dirname(HOLD_TXT), exist_ok=True)
+        open(HOLD_TXT, "w").write(hold_text())
+        print("wrote", HOLD_TXT)
+        return
+    if os.path.exists(HOLD_TXT):
+        assert open(HOLD_TXT).read() == hold_text(), "hold-create.txt is stale: run --write-hold"
+    for k in opt("body"):
+        sys.stdout.write(body_of(next(c for c in CARDS if c["key"] == k)))
+        return
+    waves = [int(w) for w in opt("wave")]
+    only, release = opt("only"), opt("release")
+    if CREATE and len(waves) != 1:
+        sys.exit("--create needs exactly one --wave=N (the orchestrator creates one wave at a time)")
+    rows = [c for c in CARDS if (not waves or c["wave"] in waves) and (not only or c["key"] in only)]
+    if CREATE:
+        rc = run_card_mod()
+        os.makedirs(os.path.dirname(CARDS_TXT), exist_ok=True)
+        for c in rows:
+            if c["hold"] and c["key"] not in release:
+                print(c["key"], "HELD, not created:", c["hold"])
+                continue
+            b = body_of(c)
+            assert rc.parse_card_fields(b) == (c["owns"], c["accept"]), c["key"]
+            p = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "create", c["title"], "--assignee", c["who"],
+                                "--workspace", "dir:" + REPO, "--priority", "10", "--body", b, "--json"],
+                               capture_output=True, text=True)
+            if p.returncode != 0 or "{" not in p.stdout:
+                sys.exit(f"{c['key']}: create failed rc={p.returncode}: {p.stderr or p.stdout}")
+            tid = json.loads(p.stdout[p.stdout.index("{"):])["id"]
+            s = subprocess.run(SUBSCRIBE + [tid], capture_output=True).returncode
+            with open(CARDS_TXT, "a") as f:
+                f.write(f"{tid} {c['key']}\n")
+            print(c["key"], tid, c["who"], "sub_rc", s, "-> cards.txt")
+        return
+    if "--md" in ARGS:
+        print("| Key | Type | Wave | Pts | Builder | Tier | After | Live | Held | Title |\n|---|---|---|---|---|---|---|---|---|---|")
+        for c in rows:
+            t = c["title"].replace("v1.4.0 ", "").replace("|", "/")
+            print(f"| {c['key']} | {c['kind']} | {c['wave']} | {c['pts']} | {c['who']} | {tier(c)} | {', '.join(c['after']) or '-'} | "
+                  f"{'yes' if c['live'] else '-'} | {'HELD' if c['hold'] else '-'} | {t.split(': ', 1)[-1]} |")
+        return
+    print(f"{'wave':<4} {'key':<6} {'kind':<9} {'who':<13} {'tier':<8} {'pts':>3} {'owns':>4} {'body':>5} {'ttl':>3} {'after':<22} {'hold':<4} title")
+    for c in rows:
+        print(f"{c['wave']:<4} {c['key']:<6} {c['kind']:<9} {c['who']:<13} {tier(c):<8} {c['pts']:>3} {c['_parsed'][0]:>4} {c['_parsed'][1]:>5} "
+              f"{len(c['title']):>3} {','.join(c['after']) or '-':<22} {'HELD' if c['hold'] else '-':<4} {c['title'][7:]}")
+    print()
+    for w in sorted({c["wave"] for c in rows}):
+        ws = [c for c in rows if c["wave"] == w]
+        fac = [c["key"] for c in ws if c["who"] in FACTORY]
+        print(f"wave {w}: factory {len(fac)} ({', '.join(fac)}), other {', '.join(c['key'] + '/' + c['who'] for c in ws if c['who'] not in FACTORY) or '-'}")
+    held = [c["key"] for c in rows if c["hold"]]
+    print(f"total: {len(rows)} cards, {sum(c['pts'] for c in rows)} pts, {len({c['wave'] for c in rows})} waves; held {len(held)} ({', '.join(held)}); "
+          f"live lane {' -> '.join(c['key'] for c in sorted([c for c in rows if c['live']], key=lambda c: c['wave']))}")
+    for w_ in warn:
+        print("note:", w_)
+    print(f"{len(rows)} cards; every body parsed by fctl run_card (owns, accept, repo); no file owned twice in one wave; shared "
+          "files chained by after; at most 3 factory cards per wave; live cards chained one at a time - dry run only, nothing created")
+
+
+if __name__ == "__main__":
+    main()
