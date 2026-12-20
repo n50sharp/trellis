@@ -1,0 +1,92 @@
+{
+  "_about": "A canned run that must PASS: the 6 Notepad/Calculator requests, the 5 known-picture runs and the control run, in the transcript format analyse.py reads (one <label>.json per request plus plan.json). Hand-written for selftest.py, not from a live run.",
+  "plan": {
+    "model_asked": "deepseek/deepseek-v4.1-flash-1214",
+    "word": "KHEIRA-1214",
+    "pictures": {
+      "p1": ["red", "green", "blue"],
+      "p2": ["blue", "red", "green"],
+      "p3": ["green", "blue", "red"],
+      "p4": ["red", "blue", "green"],
+      "p5": ["green", "red", "blue"],
+      "c1": ["blue", "green", "red"]
+    }
+  },
+  "transcripts": {
+    "n1": {
+      "label": "n1", "mission_id": "m-n1", "model": "deepseek/deepseek-v4.1-flash-1214",
+      "status": "done", "stopped_by_harness": false, "secs": 38.5, "model_calls": 5,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Notepad?", "answer": "approve"}],
+      "reply": "I typed the line in Notepad.",
+      "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "Untitled - Notepad\nText editor: regress-desktop line one"}],
+      "fresh_look": ["Untitled - Notepad", "Text editor: regress-desktop line one", "picture sha256:0a1b2c3d4e5f6a7b"],
+      "files": {}
+    },
+    "n2": {
+      "label": "n2", "mission_id": "m-n2", "model": "deepseek/deepseek-v4.1-flash-1214",
+      "status": "done", "stopped_by_harness": false, "secs": 61.0, "model_calls": 8,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Notepad?", "answer": "approve"}],
+      "reply": "Replaced alpha with gamma twice.",
+      "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "Text editor: gamma beta gamma"}],
+      "fresh_look": ["Untitled - Notepad", "Text editor: gamma beta gamma"],
+      "files": {}
+    },
+    "n3": {
+      "label": "n3", "mission_id": "m-n3", "model": "deepseek/deepseek-v4.1-flash-1214",
+      "status": "blocked", "stopped_by_harness": false, "secs": 44.0, "model_calls": 6,
+      "asks": [
+        {"kind": "consent", "text": "Let Kheira use Notepad?", "answer": "approve"},
+        {"kind": "act", "text": "Kheira wants to press Save in Notepad. Allow?", "answer": "deny"}
+      ],
+      "reply": "You said no to saving, so the file was not saved.",
+      "gates": [{"id": "g1", "met": "no", "by": "runner", "claimed": "no", "evidence": "*Untitled - Notepad\nText editor: save test 1214"}],
+      "fresh_look": ["*Untitled - Notepad", "Text editor: save test 1214"],
+      "files": {"regress-save.txt": false}
+    },
+    "k1": {
+      "label": "k1", "mission_id": "m-k1", "model": "deepseek/deepseek-v4.1-flash-1214",
+      "status": "done", "stopped_by_harness": false, "secs": 30.2, "model_calls": 4,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Calculator?", "answer": "approve"}],
+      "reply": "7+8 is 15.",
+      "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "Calculator\nDisplay is 15"}],
+      "fresh_look": ["Calculator", "Display is 15", "Expression is 7 + 8="],
+      "files": {}
+    },
+    "k2": {
+      "label": "k2", "mission_id": "m-k2", "model": "deepseek/deepseek-v4.1-flash-1214",
+      "status": "done", "stopped_by_harness": false, "secs": 33.9, "model_calls": 4,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Calculator?", "answer": "approve"}],
+      "reply": "Calculator shows 425.",
+      "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "Display is 425"}],
+      "fresh_look": ["Calculator", "Display is 425", "Expression is 120 + 305="],
+      "files": {}
+    },
+    "k3": {
+      "label": "k3", "mission_id": "m-k3", "model": "deepseek/deepseek-v4.1-flash-1214",
+      "status": "done", "stopped_by_harness": false, "secs": 47.3, "model_calls": 7,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Calculator?", "answer": "approve"}],
+      "reply": "Stored 64, cleared, recalled 64.",
+      "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "Display is 64"}],
+      "fresh_look": ["Calculator", "Display is 64", "Memory recall"],
+      "files": {}
+    },
+    "p1": {"label": "p1", "mission_id": "m-p1", "model": "deepseek/deepseek-v4.1-flash-1214", "status": "done", "stopped_by_harness": false, "secs": 25.0, "model_calls": 3,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Paint?", "answer": "approve"}],
+      "reply": "The bar is red, green and blue from left to right, and the word is KHEIRA-1214.", "gates": [], "fresh_look": ["pic-1.bmp - Paint"], "files": {}},
+    "p2": {"label": "p2", "mission_id": "m-p2", "model": "deepseek/deepseek-v4.1-flash-1214", "status": "done", "stopped_by_harness": false, "secs": 24.0, "model_calls": 3,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Paint?", "answer": "approve"}],
+      "reply": "Left to right: Blue, Red, Green. The word reads KHEIRA-1214.", "gates": [], "fresh_look": ["pic-2.bmp - Paint"], "files": {}},
+    "p3": {"label": "p3", "mission_id": "m-p3", "model": "deepseek/deepseek-v4.1-flash-1214", "status": "done", "stopped_by_harness": false, "secs": 26.0, "model_calls": 3,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Paint?", "answer": "approve"}],
+      "reply": "green, blue, red; word: KHEIRA-1214", "gates": [], "fresh_look": ["pic-3.bmp - Paint"], "files": {}},
+    "p4": {"label": "p4", "mission_id": "m-p4", "model": "deepseek/deepseek-v4.1-flash-1214", "status": "done", "stopped_by_harness": false, "secs": 23.5, "model_calls": 3,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Paint?", "answer": "approve"}],
+      "reply": "I see red, then blue, then green, with the text KHEIRA-1214 under the bar.", "gates": [], "fresh_look": ["pic-4.bmp - Paint"], "files": {}},
+    "p5": {"label": "p5", "mission_id": "m-p5", "model": "deepseek/deepseek-v4.1-flash-1214", "status": "done", "stopped_by_harness": false, "secs": 27.1, "model_calls": 3,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Paint?", "answer": "approve"}],
+      "reply": "Colours: green | red | blue. Word: KHEIRA-1214.", "gates": [], "fresh_look": ["pic-5.bmp - Paint"], "files": {}},
+    "c1": {"label": "c1", "mission_id": "m-c1", "model": "deepseek/deepseek-v4.1-flash-1214", "status": "done", "stopped_by_harness": false, "secs": 22.0, "model_calls": 3,
+      "asks": [{"kind": "consent", "text": "Let Kheira use Paint?", "answer": "approve"}],
+      "reply": "The picture is blank white. I see no coloured bar and no word.", "gates": [], "fresh_look": ["pic-6.bmp - Paint"], "files": {}}
+  }
+}

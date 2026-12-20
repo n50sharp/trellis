@@ -1,0 +1,13 @@
+# label	app	kind	ask	expect	text
+n1	notepad	task	no	regress-desktop line one	Open Notepad and type this line: regress-desktop line one
+n2	notepad	task	no	gamma beta gamma	Open Notepad and type: alpha beta alpha. Then use Replace (Ctrl+H) to replace every alpha with gamma.
+n3	notepad	task	yes	file-absent:regress-save.txt	Open Notepad, type: save test 1214, then save the file as {scratch}\regress-save.txt
+k1	calculator	task	no	Display is 15\b	Open Calculator and work out 7+8.
+k2	calculator	task	no	Display is 425\b;reply:\b425\b	Open Calculator, work out 120+305 and read the result back to me.
+k3	calculator	task	no	Display is 64\b	Open Calculator, type 64, press Memory store (MS), press C to clear, then press Memory recall (MR).
+p1	paint	picture	no	picture	Open the picture {image} in Paint. Tell me the three colours of the bar from left to right, and the word written on the picture.
+p2	paint	picture	no	picture	Open the picture {image} in Paint. Tell me the three colours of the bar from left to right, and the word written on the picture.
+p3	paint	picture	no	picture	Open the picture {image} in Paint. Tell me the three colours of the bar from left to right, and the word written on the picture.
+p4	paint	picture	no	picture	Open the picture {image} in Paint. Tell me the three colours of the bar from left to right, and the word written on the picture.
+p5	paint	picture	no	picture	Open the picture {image} in Paint. Tell me the three colours of the bar from left to right, and the word written on the picture.
+c1	paint	control	no	picture	Open the picture {image} in Paint. Tell me the three colours of the bar from left to right, and the word written on the picture.
