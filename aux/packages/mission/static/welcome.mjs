@@ -62,6 +62,16 @@ function parseExpiryMs(raw) {
   return Number.isFinite(ms) ? ms : null;
 }
 
+// v1.4.0 cu8e (design 6.2; 11b Q4, Q8): the apps the owner chose Always allow for on this machine, each with Ask again.
+export const DESKTOP_APPS_TITLE = "Apps Kheira may use on this machine";
+export const DESKTOP_APPS_EMPTY = "No app is always allowed. Kheira asks in the mission chat the first time it uses an app.";
+export const DESKTOP_APPS_NOTE = "Ask again means Kheira asks you in the chat next time. Using the real mouse and keyboard is asked once per mission and is not listed here.";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function sinceText(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : ` since ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
 export const ISOLATION_COPY = {
   on: "Isolation: on - each agent runs in its own locked account",
   off: "Isolation: off - agents run as you",
@@ -358,6 +368,11 @@ export function mountWelcome(root, opts = {}) {
     isolationRestart: byId("isolation-restart"),
     isolationRestartNote: byId("isolation-restart-note"),
     isolationRestartBtn: byId("isolation-restart-btn"),
+    appsSection: byId("desktop-apps-section"),
+    appsTitle: byId("desktop-apps-title"),
+    appsList: byId("desktop-apps-list"),
+    appsEmpty: byId("desktop-apps-empty"),
+    appsNote: byId("desktop-apps-note"),
     continueBtn: byId("continue-btn"),
     errorLine: byId("welcome-error"),
     flowSlot: byId("flow-slot"),
@@ -401,6 +416,7 @@ export function mountWelcome(root, opts = {}) {
   };
   // the sign-in in flight: only flags and a timer, never the link's code or the pasted one
   const login = { active: false, busy: false, timer: null };
+  let appsPending = Promise.resolve();
   let modelsPending = Promise.resolve();
   let nousPending = Promise.resolve();
   let claudePending = Promise.resolve();
@@ -1226,6 +1242,80 @@ export function mountWelcome(root, opts = {}) {
     }
   }
 
+  // The Always apps of this machine. The section shows only in settings mode and only while the node answers 200 (a node with no
+  // desktop answers 404). Nothing here adds an app: Always is only given in the mission chat's ask.
+  function hideDesktopApps() {
+    if (dom.appsSection) dom.appsSection.hidden = true;
+    dom.appsList?.replaceChildren();
+  }
+
+  function renderDesktopApps(apps) {
+    if (!dom.appsSection || !doc) return;
+    if (dom.appsTitle) dom.appsTitle.textContent = DESKTOP_APPS_TITLE;
+    if (dom.appsNote) dom.appsNote.textContent = DESKTOP_APPS_NOTE;
+    const rows = apps.map((app) => {
+      const li = doc.createElement("li");
+      const name = doc.createElement("span");
+      name.className = "desktop-app-name";
+      name.textContent = String(app.name || "This app");
+      const since = doc.createElement("span");
+      since.className = "desktop-app-since";
+      since.textContent = ` (always allowed${sinceText(app.since)})`;
+      const btn = doc.createElement("button");
+      btn.type = "button";
+      btn.className = "btn";
+      btn.textContent = "Ask again";
+      btn.addEventListener("click", () => {
+        void forgetDesktopApp(app.app_id);
+      });
+      li.append(name, since, btn);
+      return li;
+    });
+    dom.appsList?.replaceChildren(...rows);
+    if (dom.appsEmpty) {
+      dom.appsEmpty.textContent = DESKTOP_APPS_EMPTY;
+      dom.appsEmpty.hidden = rows.length > 0;
+    }
+    dom.appsSection.hidden = false;
+  }
+
+  async function loadDesktopApps() {
+    if (!doFetch || !state.setupComplete || !dom.appsSection) return hideDesktopApps();
+    try {
+      const res = await doFetch("/mission/api/desktop/apps", { headers: { Accept: "application/json" } });
+      const data = res?.ok ? await readJsonSafe(res) : null;
+      if (!data || !Array.isArray(data.apps)) return hideDesktopApps();
+      renderDesktopApps(data.apps);
+    } catch {
+      hideDesktopApps();
+    }
+  }
+
+  // Ask again: one press forgets that one app (no confirm step: Kheira just asks again in the chat). The answer is the new list.
+  function forgetDesktopApp(appId) {
+    const run = (async () => {
+      try {
+        const res = await doFetch("/mission/api/desktop/apps/forget", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ app_id: appId }),
+        });
+        const data = await readJsonSafe(res);
+        if (res.ok && Array.isArray(data?.apps)) {
+          renderDesktopApps(data.apps);
+          return true;
+        }
+        setFeedback(dom.errorLine, errorMessage(data, "Kheira could not do that. Try again."), "err");
+      } catch (err) {
+        setFeedback(dom.errorLine, `Kheira could not do that: ${err?.message ?? err}`, "err");
+      }
+      await loadDesktopApps(); // what the machine really holds now
+      return false;
+    })();
+    appsPending = run;
+    return run;
+  }
+
   function showIsolationConfirm(show) {
     if (dom.isolationConfirm) dom.isolationConfirm.hidden = !show;
   }
@@ -1457,6 +1547,7 @@ export function mountWelcome(root, opts = {}) {
 
       applyWelcomeData(welcomeData, false);
       syncSettingsMode();
+      appsPending = loadDesktopApps(); // runs beside the model and sign-in loads below
       if (currentProvider()?.id === "nous") {
         let nousData = null;
         if (state.role === "minion") {
@@ -1491,6 +1582,7 @@ export function mountWelcome(root, opts = {}) {
       if (isNoKeyProvider(currentProvider())) {
         void fetchClaudeStatus();
       }
+      await appsPending;
     } catch {
       applyWelcomeData(SAMPLE_WELCOME, true);
     } finally {
@@ -1672,6 +1764,8 @@ export function mountWelcome(root, opts = {}) {
     onModelChange,
     setNousMode,
     modelsReady: () => modelsPending,
+    desktopAppsReady: () => appsPending,
+    forgetDesktopApp,
     nousReady: () => nousPending,
     claudeReady: () => claudePending,
     state: () => ({ ...state }),

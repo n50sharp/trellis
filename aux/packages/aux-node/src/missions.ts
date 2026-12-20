@@ -69,6 +69,7 @@ import type { MissionRequestHandler } from "../../canvas/src/server/index.ts";
 import { ledgerFirstSender, overlordCardBook, socketFleetCore, workNoteSender, type FleetCorePort } from "./fleet.ts";
 import { handlePlannerHttp } from "../../mission/src/learn/plan_journal_http.ts";
 import { nodeMemoryHttp } from "../../mission/src/memory/memory_http.ts";
+import { nodeDesktopAppsHttp } from "./desktop_apps_http.ts";
 import { createOverlordGaps, createOverlordPlan, type OverlordBase } from "./overlord_plan.ts";
 import { createOverlordJudge } from "./overlord_judge.ts";
 import { chatTasksOf, createMissionScan, createOverlordChat } from "./overlord_chat.ts";
@@ -920,6 +921,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     async http(req, res) {
       if (await handlePlannerHttp(plan.plannerJournal, req, res)) return true; // R158: the planner's lessons, seen and edited by the owner
       if (await nodeMemoryHttp().handle(req, res)) return true; // v1.1.0 C9: the Memory page's GET rows (read-only; owner edits go through chat)
+      if (await nodeDesktopAppsHttp().handle(req, res)) return true; // v1.4.0 cu8e: this machine's Always apps, with Ask again (no route adds one)
       if (await ops.http(req, res)) return true;
       if (await unwireTail.http(req, res)) return true;
       if (await unwireVoice.http(req, res)) return true;

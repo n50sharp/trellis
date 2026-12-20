@@ -1913,3 +1913,158 @@ test("cu16: a live model entry with image input shows no hint, and neither does 
 test("cu5 (Cheng Q7): SAMPLE_WELCOME.providers has no deepseek provider", () => {
   assert.equal(welcomeMod.SAMPLE_WELCOME.providers.some((p) => p.id === "deepseek"), false);
 });
+
+// ---- v1.4.0 cu8e (design 6.2; 11b Q4, Q8): "Apps Kheira may use on this machine", each with Ask again ----
+
+const APPS_TITLE = "Apps Kheira may use on this machine";
+const APPS_EMPTY = "No app is always allowed. Kheira asks in the mission chat the first time it uses an app.";
+const APPS_NOTE = "Ask again means Kheira asks you in the chat next time. Using the real mouse and keyboard is asked once per mission and is not listed here.";
+const NOTEPAD_ROW = { app_id: "aumid:microsoft.windowsnotepad_8wekyb3d8bbwe!app", name: "Notepad", kind: "aumid", since: "2026-12-20T12:00:00.000Z" };
+const PAINT_ROW = { app_id: "exe:c:\\tools\\paint.exe", name: "Paint", kind: "exe", since: "2026-12-21T12:00:00.000Z" };
+
+function makeAppsDom() {
+  const { doc, root } = makeWelcomeDom();
+  const form = doc.getElementById("welcome-form");
+  const make = (tag, id, cls = "") => {
+    const el = doc.createElement(tag);
+    el.id = id;
+    if (cls) el.className = cls;
+    return el;
+  };
+  const section = make("div", "desktop-apps-section", "field desktop-apps-box");
+  section.hidden = true; // like welcome.html: hidden until the page knows
+  const title = make("label", "desktop-apps-title");
+  const list = make("ul", "desktop-apps-list", "desktop-apps-list");
+  const empty = make("p", "desktop-apps-empty", "field-hint");
+  const note = make("p", "desktop-apps-note", "field-hint");
+  section.append(title, list, empty, note);
+  form.append(section);
+  return { doc, root };
+}
+
+const SETTINGS_FLOW = () => ({ "GET /mission/api/flow": () => ({ status: 200, body: { step: "operate", setup_complete: true, welcome_done: true } }) });
+const rowsOf = (doc) => doc.getElementById("desktop-apps-list").children;
+const askAgainOf = (row) => row.children.find((c) => c.textContent === "Ask again");
+
+test("cu8e: welcome.html carries the Apps section, hidden at first, with the plain words and no add control", () => {
+  const html = readFileSync(new URL("./welcome.html", import.meta.url), "utf8");
+  assert.match(html, /id="desktop-apps-section"[^>]*\bhidden\b/);
+  assert.ok(html.includes(APPS_TITLE));
+  assert.ok(html.includes(APPS_NOTE), "the line under the list");
+  assert.ok(html.indexOf("isolation-section") < html.indexOf("desktop-apps-section"), "under the isolation box");
+  assert.ok(html.indexOf("desktop-apps-section") < html.indexOf('id="continue-btn"'));
+  assert.doesNotMatch(html.slice(html.indexOf("desktop-apps-section"), html.indexOf('<div class="save-row">')), /<button|<input|<select/i, "no control in the markup: an app is only ever allowed in the mission chat; the buttons are Ask again, made per row");
+  const css = readFileSync(new URL("./welcome.css", import.meta.url), "utf8");
+  assert.match(css, /\.desktop-apps-list/);
+});
+
+test("cu8e: in settings mode every Always app is shown with its name, its date and an Ask again button; the title and the note are plain words", async () => {
+  const { doc, root } = makeAppsDom();
+  const { fetch, calls } = makeFakeFetch({ ...BASE_ROUTES(), ...SETTINGS_FLOW(), "GET /mission/api/desktop/apps": () => ({ status: 200, body: { apps: [NOTEPAD_ROW, PAINT_ROW] } }) });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  assert.equal(doc.getElementById("desktop-apps-section").hidden, false);
+  assert.equal(doc.getElementById("desktop-apps-title").textContent, APPS_TITLE);
+  assert.equal(doc.getElementById("desktop-apps-note").textContent, APPS_NOTE);
+  assert.equal(doc.getElementById("desktop-apps-empty").hidden, true);
+  const rows = rowsOf(doc);
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].textContent, /^Notepad \(always allowed since 20 Dec\)Ask again$/);
+  assert.match(rows[1].textContent, /^Paint \(always allowed since 21 Dec\)Ask again$/);
+  assert.ok(askAgainOf(rows[0]) && askAgainOf(rows[1]));
+  assert.equal(calls.filter((c) => c.url === "/mission/api/desktop/apps").length, 1);
+  assert.deepEqual(calls.filter((c) => c.method !== "GET"), [], "reading the list changes nothing");
+});
+
+test("cu8e: Ask again POSTs forget for that app only, then redraws from the answer (one press, no confirm step)", async () => {
+  const { doc, root } = makeAppsDom();
+  const { fetch, calls } = makeFakeFetch({
+    ...BASE_ROUTES(),
+    ...SETTINGS_FLOW(),
+    "GET /mission/api/desktop/apps": () => ({ status: 200, body: { apps: [NOTEPAD_ROW, PAINT_ROW] } }),
+    "POST /mission/api/desktop/apps/forget": () => ({ status: 200, body: { apps: [PAINT_ROW] } }),
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  askAgainOf(rowsOf(doc)[0]).dispatch("click");
+  await ctrl.desktopAppsReady();
+  const posts = calls.filter((c) => c.method === "POST" && c.url.startsWith("/mission/api/desktop/"));
+  assert.deepEqual(posts, [{ method: "POST", url: "/mission/api/desktop/apps/forget", body: { app_id: NOTEPAD_ROW.app_id } }]);
+  const rows = rowsOf(doc);
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].textContent, /^Paint /);
+});
+
+test("cu8e: Ask again of the last app leaves the empty words", async () => {
+  const { doc, root } = makeAppsDom();
+  const { fetch } = makeFakeFetch({
+    ...BASE_ROUTES(),
+    ...SETTINGS_FLOW(),
+    "GET /mission/api/desktop/apps": () => ({ status: 200, body: { apps: [NOTEPAD_ROW] } }),
+    "POST /mission/api/desktop/apps/forget": () => ({ status: 200, body: { apps: [] } }),
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  askAgainOf(rowsOf(doc)[0]).dispatch("click");
+  await ctrl.desktopAppsReady();
+  assert.equal(rowsOf(doc).length, 0);
+  assert.equal(doc.getElementById("desktop-apps-empty").hidden, false);
+  assert.equal(doc.getElementById("desktop-apps-empty").textContent, APPS_EMPTY);
+  assert.equal(doc.getElementById("desktop-apps-section").hidden, false);
+});
+
+test("cu8e: an empty list shows the words, not a blank box", async () => {
+  const { doc, root } = makeAppsDom();
+  const { fetch } = makeFakeFetch({ ...BASE_ROUTES(), ...SETTINGS_FLOW(), "GET /mission/api/desktop/apps": () => ({ status: 200, body: { apps: [] } }) });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  assert.equal(doc.getElementById("desktop-apps-section").hidden, false);
+  assert.equal(doc.getElementById("desktop-apps-empty").hidden, false);
+  assert.equal(doc.getElementById("desktop-apps-empty").textContent, APPS_EMPTY);
+  assert.equal(rowsOf(doc).length, 0);
+});
+
+test("cu8e: a 404 (this machine has no desktop) hides the section", async () => {
+  const { doc, root } = makeAppsDom();
+  const { fetch } = makeFakeFetch({ ...BASE_ROUTES(), ...SETTINGS_FLOW() }); // the fake answers 404 for the unknown GET
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  assert.equal(doc.getElementById("desktop-apps-section").hidden, true);
+  assert.equal(rowsOf(doc).length, 0);
+});
+
+test("cu8e: during first setup the section stays hidden and the list is not even asked for", async () => {
+  const { doc, root } = makeAppsDom();
+  const { fetch, calls } = makeFakeFetch({ ...BASE_ROUTES(), "GET /mission/api/desktop/apps": () => ({ status: 200, body: { apps: [NOTEPAD_ROW] } }) });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  assert.equal(doc.getElementById("desktop-apps-section").hidden, true);
+  assert.equal(calls.some((c) => c.url.startsWith("/mission/api/desktop/")), false);
+});
+
+test("cu8e: if Ask again fails the row stays, the owner is told in plain words, and the list is read again", async () => {
+  const { doc, root } = makeAppsDom();
+  let gets = 0;
+  const { fetch } = makeFakeFetch({
+    ...BASE_ROUTES(),
+    ...SETTINGS_FLOW(),
+    "GET /mission/api/desktop/apps": () => (gets++, { status: 200, body: { apps: [NOTEPAD_ROW] } }),
+    "POST /mission/api/desktop/apps/forget": () => ({ status: 500, body: { error: { code: "E_INTERNAL", message: "disk is full" } } }),
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  askAgainOf(rowsOf(doc)[0]).dispatch("click");
+  await ctrl.desktopAppsReady();
+  assert.equal(rowsOf(doc).length, 1);
+  assert.match(doc.getElementById("welcome-error").textContent, /Kheira could not do that|disk is full/);
+  assert.equal(gets, 2);
+});
+
+test("cu8e: names from the machine are shown as text only (no markup is built from them)", async () => {
+  const { doc, root } = makeAppsDom();
+  const evil = { ...NOTEPAD_ROW, name: "<img src=x onerror=alert(1)>" };
+  const { fetch } = makeFakeFetch({ ...BASE_ROUTES(), ...SETTINGS_FLOW(), "GET /mission/api/desktop/apps": () => ({ status: 200, body: { apps: [evil] } }) });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
+  await ctrl.ready;
+  assert.ok(rowsOf(doc)[0].textContent.startsWith("<img src=x onerror=alert(1)> (always allowed since"));
+});

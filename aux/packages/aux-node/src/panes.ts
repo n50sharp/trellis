@@ -64,7 +64,8 @@ import { composeAppOpHosts, withAppCommands, type AppOpCallView, type AppOpHost,
 import { askOwnerToRun, type OwnerAskDeps, type OwnerAskNotice } from "../../tools/src/owner_ask.ts";
 import type { ModeGate } from "../../pane/src/index.ts";
 import { createNodeDesktop, desktopSupported, helperLayer, isDesktopApp, type NodeDesktop, type UiaOpLike, type DesktopOpRunnerDeps } from "../../pane/src/desktop/index.ts";
-import { DESKTOP_APPS_FILE, DesktopConsent, fileConsentStore } from "../../pane/src/desktop/consent.ts";
+import { DESKTOP_APPS_FILE, DesktopConsent, fileConsentStore, type ConsentStore } from "../../pane/src/desktop/consent.ts";
+import { setNodeDesktopApps } from "./desktop_apps_http.ts";
 import { resolveAuxConfigDir } from "./config.ts";
 
 export interface PanesContext {
@@ -675,10 +676,10 @@ export function desktopOpsFromSkills(o: { skillsDir: string; ttlMs?: number; now
  * Today's chat card answers Approve or Deny only: Approve means "Allow for this mission", so Always cannot be given from the chat
  * until the card offers a third answer (owner_ask.ts, agent_control.ts and the chat's approvals are not cu8's files).
  */
-export function desktopConsent(o: { configDir: string; call: OwnerAskDeps["call"]; agentControl: PanesContext["agentControl"]; missionOfAgent?: (agentId: string) => string | undefined }): DesktopConsent {
+export function desktopConsent(o: { configDir: string; store?: ConsentStore; call: OwnerAskDeps["call"]; agentControl: PanesContext["agentControl"]; missionOfAgent?: (agentId: string) => string | undefined }): DesktopConsent {
   const ac = o.agentControl;
   return new DesktopConsent({
-    store: fileConsentStore(path.join(o.configDir, DESKTOP_APPS_FILE)),
+    store: o.store ?? fileConsentStore(path.join(o.configDir, DESKTOP_APPS_FILE)),
     ...(o.missionOfAgent ? { missionOf: o.missionOfAgent } : {}),
     ask: async (q) => {
       const a = await askOwnerToRun(
@@ -1310,21 +1311,24 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
   setNodeLearnedOps(learnedOps);
   // The Windows desktop (none on a node that is not Windows). The gate follows the pane controller's (wireTrustMinion sets it there).
   let nodeGate: ModeGate | null = null;
+  // cu8e: the Always apps of this node, listed on the Owner and AI page (desktop_apps_http.ts); only a node that builds its own desktop has them
+  const appsStore: ConsentStore | null = ctx.desktop === undefined && desktopSupported() ? fileConsentStore(path.join(resolveAuxConfigDir(ctx.configDir), DESKTOP_APPS_FILE)) : null;
   const desktop: NodeDesktop | null =
     ctx.desktop !== undefined
       ? ctx.desktop
-      : desktopSupported()
+      : appsStore
         ? productionDesktop({
             skillsDir: sharedSkillsDir(resolveAuxStateDir(ctx.stateDir)),
             gate: () => nodeGate,
             coreApi,
             agentControl: ctx.agentControl,
             // cu8: Always in the node's aux config dir (main.ts gives no configDir here: TRELLIS_AUX_CONFIG or the platform default)
-            consent: desktopConsent({ configDir: resolveAuxConfigDir(ctx.configDir), call: (method, params, timeoutMs) => coreApi.call(method, params, { timeoutMs }), agentControl: ctx.agentControl, missionOfAgent: (a) => browserExt.service.missionOfAgent(a) }),
+            consent: desktopConsent({ configDir: resolveAuxConfigDir(ctx.configDir), store: appsStore, call: (method, params, timeoutMs) => coreApi.call(method, params, { timeoutMs }), agentControl: ctx.agentControl, missionOfAgent: (a) => browserExt.service.missionOfAgent(a) }),
             ...(ctx.onError ? { onError: ctx.onError } : {}),
           })
         : null;
   setNodeDesktop(desktop);
+  setNodeDesktopApps(appsStore);
   if (paneEnabled) {
     controller = new LivePaneController({ api: coreApi, learnedOps, ...(ctx.agentControl ? { ownerTurns: ctx.agentControl.ownerTurns, onApprovalNotice: ctx.agentControl.onApprovalNotice, localDecisions: ctx.agentControl.localDecisions } : {}) }, coreApi, publisher, ctx.onError);
     controller.onModeGate = (g) => {
@@ -1393,6 +1397,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     async close(): Promise<void> {
       setNodeLearnedOps(null);
       if (nodeDesktopNow === desktop) setNodeDesktop(null);
+      if (appsStore) setNodeDesktopApps(null);
       await paneSocket?.close();
       await desktop?.close().catch(() => undefined);
       browserExt.service.close();

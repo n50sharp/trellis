@@ -23,6 +23,7 @@ import { sendStaticFile } from "../../mission/src/web/static_send.ts";
 import { tryLoadAuxToml, type AuxToml } from "./config.ts";
 import { nodeLearnHttp } from "./wire_learn.ts";
 import { nodeMemoryHttp } from "../../mission/src/memory/memory_http.ts";
+import { DESKTOP_APPS_API, nodeDesktopAppsHttp } from "./desktop_apps_http.ts";
 import { createTailnetIdentity } from "./tailnet.ts";
 import { createVoiceServer } from "../../mission/src/voice/server.ts";
 import { createLogger, type Logger } from "../../aux-sdk/src/log.ts";
@@ -570,6 +571,11 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
     if (pathname === "/mission/api/memory" || pathname.startsWith("/mission/api/memory/")) {
       const memory = opts.memory === undefined ? nodeMemoryHttp() : opts.memory;
       if (memory && (await memory.handle(req, res))) return;
+    }
+    // v1.4.0 cu8e: the apps Kheira may always use on THIS machine, with Ask again (GET the list, POST forget; no route adds an app).
+    // Host and Origin were checked above, like for every route here: a page of another site cannot forget an app.
+    if (pathname === DESKTOP_APPS_API || pathname.startsWith(`${DESKTOP_APPS_API}/`)) {
+      if (await nodeDesktopAppsHttp().handle(req, res)) return;
     }
     // The owner's Stop on this machine closes every approval request still open in the chat and ends every action that waits
     // on one (AgentControl.stopAll: a pane action ends with approval_stopped, a terminal OK watcher hears a Deny). `stopAll` is

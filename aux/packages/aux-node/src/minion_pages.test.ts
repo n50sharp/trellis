@@ -8,6 +8,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import { DEFAULT_MINION_PAGES_PORT, MINION_STATIC_NAMES, loadMinionPagesConfig, startMinionPages, type MinionPagesHandle } from "./minion_pages.ts";
+import { fileConsentStore, type AllowedApp } from "../../pane/src/desktop/consent.ts";
+import { setNodeDesktopApps } from "./desktop_apps_http.ts";
 import { BrowserExtService, createBrowserExtHttp } from "../../mission/src/browserext/index.ts";
 import { createChatApprovals } from "../../mission/src/assist/index.ts";
 import { MISSION_STATIC_DIR } from "../../mission/src/index.ts";
@@ -1205,4 +1207,40 @@ test("N14: every file minion-operate.html loads, imports or ensureCss-es is in M
   // the check has teeth: with one entry taken out of the list, it names that file
   const without = new Set(MINION_STATIC_NAMES.filter((n) => n !== "chat.css"));
   assert.deepEqual(needed.filter((n) => !without.has(n)), ["chat.css"]);
+});
+
+test("v1.4.0 cu8e: the Always apps of this machine are listed and forgotten on the minion; a cross-origin POST is refused (403)", async () => {
+  const { h, get } = await up();
+  const dir = tmp();
+  const store = fileConsentStore(path.join(dir, "desktop-apps.json"));
+  const notepad: AllowedApp = { app_id: "exe:c:\\windows\\notepad.exe", name: "Notepad", kind: "exe", since: "2026-12-20T09:00:00.000Z", by: "mission:m1" };
+  store.allow(notepad);
+  setNodeDesktopApps(store);
+  try {
+    const list = await get("/mission/api/desktop/apps");
+    assert.equal(list.status, 200);
+    assert.deepEqual(await list.json(), { apps: [{ app_id: notepad.app_id, name: "Notepad", kind: "exe", since: notepad.since }] });
+
+    const post = (headers: Record<string, string>) =>
+      get("/mission/api/desktop/apps/forget", { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ app_id: notepad.app_id }) });
+    // a page of another site, a foreign Host (DNS rebinding) and an add-on origin never reach the store
+    assert.equal((await post({ Origin: "https://evil.example" })).status, 403);
+    assert.equal((await post({ Origin: "chrome-extension://abcdefghijklmnop" })).status, 403);
+    const foreignHost = await new Promise<number>((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port: h.port, path: "/mission/api/desktop/apps/forget", method: "POST", headers: { Host: "evil.example", "Content-Type": "application/json" } }, (res) => (res.resume(), resolve(res.statusCode ?? 0)));
+      req.on("error", reject);
+      req.end(JSON.stringify({ app_id: notepad.app_id }));
+    });
+    assert.equal(foreignHost, 403);
+    assert.equal(store.has(notepad.app_id), true, "refused requests changed nothing");
+
+    const ok = await post({ Origin: `http://127.0.0.1:${h.port}` });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { apps: [] });
+    assert.equal(store.has(notepad.app_id), false);
+    assert.equal((await post({ Origin: `http://127.0.0.1:${h.port}` })).status, 404, "forgotten already");
+  } finally {
+    setNodeDesktopApps(null);
+  }
+  assert.equal((await get("/mission/api/desktop/apps")).status, 404, "no desktop on this node: 404, the page hides the section");
 });
