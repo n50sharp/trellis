@@ -413,7 +413,8 @@ async function onAgentEvent(rt: AgentRuntime, session: SessionEntry, ev: AgentEv
           session_id: turn.sessionId,
           turn_id: turn.turnId,
           ts: new Date().toISOString(),
-          payload: { tool_call_id: tm.toolCallId, tool: rec.toolName, ok: !rec.isError, content: rec.content },
+          // cu4: the in-memory content keeps the tool's picture (the ledger has only its sha256); details.picture names its window
+          payload: { tool_call_id: tm.toolCallId, tool: rec.toolName, ok: !rec.isError, content: rec.content, ...pictureOf(rec.details) },
         }, (rec.details as { byRegistry?: boolean } | undefined)?.byRegistry === true);
         if (!rec.isError && rec.toolName === "skill_manage") {
           await refreshSkillIndex(rt, session);
@@ -477,9 +478,18 @@ async function onAgentEvent(rt: AgentRuntime, session: SessionEntry, ev: AgentEv
       const truncated = Boolean((ev.result as { details?: { cut?: unknown } } | undefined)?.details?.cut);
       const blobRef = extractBlobRef(ev.result);
       const content = (ev.result as { content?: unknown } | undefined)?.content ?? [];
+      const details = (ev.result as { details?: unknown } | undefined)?.details;
       const receipt = await rt.appendLedgerReceipt(
         "tool_result",
-        { tool_call_id: ev.toolCallId, ok: !ev.isError, content, ...(blobRef ? { blob_ref: blobRef } : {}), truncated, duration_ms: durationMs },
+        {
+          tool_call_id: ev.toolCallId,
+          ok: !ev.isError,
+          content: ledgerContent(content, details),
+          ...pictureOf(details),
+          ...(blobRef ? { blob_ref: blobRef } : {}),
+          truncated,
+          duration_ms: durationMs,
+        },
         turn.sessionId,
         turn.turnId,
       );
@@ -494,7 +504,7 @@ async function onAgentEvent(rt: AgentRuntime, session: SessionEntry, ev: AgentEv
         toolName: ev.toolName,
         content,
         isError: ev.isError,
-        details: (ev.result as { details?: unknown } | undefined)?.details,
+        details,
       });
       emit("tool_execution_end", { tool_call_id: ev.toolCallId, ok: !ev.isError, summary: summarizeToolResult(ev.result), duration_ms: durationMs }, receipt.event_id);
       break;
@@ -659,6 +669,23 @@ async function rebuildSessionFromLedger(
 
   await flushInterruptedTools(Date.now());
   return { messages, ctxState, maxSeq: syntheticSeq, sessionModelOverride, lastTurnId };
+}
+
+/** cu4: a tool result's picture record (tools registry.ts details.picture: window, time, sha256; never the bytes). */
+function pictureOf(details: unknown): { picture?: { window?: unknown; at?: unknown; sha256?: unknown } } {
+  const picture = (details as { picture?: { window?: unknown; at?: unknown; sha256?: unknown } } | undefined)?.picture;
+  return picture && typeof picture === "object" ? { picture } : {};
+}
+
+/**
+ * cu4: the content the ledger keeps for a tool result: every picture becomes one text line with its sha256, so no
+ * picture bytes are ever written to the ledger (a rebuild from the ledger has the line, not the picture).
+ */
+function ledgerContent(content: unknown, details: unknown): unknown {
+  if (!Array.isArray(content) || !content.some((b) => (b as { type?: unknown } | null)?.type === "image")) return content;
+  const p = pictureOf(details).picture;
+  const line = `[picture of ${String(p?.window ?? "a window")} at ${String(p?.at ?? "an earlier time")}, sha256 ${String(p?.sha256 ?? "unknown")}, bytes not kept]`;
+  return content.map((b) => ((b as { type?: unknown } | null)?.type === "image" ? { type: "text", text: line } : b));
 }
 
 /** `registryText`: the result text came from the tool registry (a refusal), not the tool, so it is not fenced. */

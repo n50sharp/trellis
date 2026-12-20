@@ -7,9 +7,11 @@
 //   2. Verbatim tail: messages rendered once at ingest, so every later build repeats the same bytes.
 //   3. Current turn: the user message with mid-session additions and the fenced retrieval block.
 // The prefix is rebuilt only when the epoch changes (compaction, see compact.ts).
+// v1.4.0 cu4 (docs/v1.4.0/cu0-computer-use-design.md section 5): a tool result keeps its picture (image part, with
+// details.picture) and dropOlderPictures (prune.ts) then keeps only the newest picture of each window.
 import { capsuleMessageText } from "./capsule.ts";
 import { contextUpdateBlock } from "./prompts.ts";
-import { pruneToolResultText } from "./prune.ts";
+import { dropOlderPictures, pruneToolResultText } from "./prune.ts";
 import { canonicalJson, estimateTokens, headByTokens, messageText, sha256Hex } from "./tokens.ts";
 import type {
   Capsule,
@@ -151,6 +153,16 @@ function contentText(content: unknown): string {
     .join("\n");
 }
 
+type ImagePart = { type: "image"; data: string; mimeType: string };
+
+/** The image parts of a tool result's content (cu4); anything else is ignored. */
+function imageParts(content: unknown): ImagePart[] {
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((b): b is ImagePart => !!b && b.type === "image" && typeof b.data === "string" && typeof b.mimeType === "string")
+    .map((b) => ({ type: "image", data: b.data, mimeType: b.mimeType }));
+}
+
 /** Escapes the fence's closing tag inside untrusted text. */
 function escapeFence(t: string): string {
   return t.replace(/<\/?recalled-context/gi, (m) => m.replace("<", "&lt;"));
@@ -284,16 +296,20 @@ export class ContextCompiler {
           eventId: ev.event_id,
           putBlob: this.config.putBlob,
         });
-        const content: Array<{ type: "text"; text: string }> = [{ type: "text", text: pr.text }];
+        // cu4: the picture (in memory only; the ledger keeps its sha256, so a rebuild has none) rides after the text
+        const pictures = imageParts(m ? m.content : p.content);
+        const content: Array<{ type: "text"; text: string } | ImagePart> = [{ type: "text", text: pr.text }, ...pictures];
         if (state.pending.length) {
           content.push({ type: "text", text: contextUpdateBlock(state.pending) });
           state.pending = [];
         }
+        const picture = (m?.details as { picture?: unknown } | undefined)?.picture ?? p.picture;
         const message = {
           role: "toolResult",
           toolCallId: callId,
           toolName,
           content,
+          ...(pictures.length > 0 && picture ? { details: { picture } } : {}),
           isError: m ? m.isError : p.ok === false,
           timestamp: m ? m.timestamp : timestamp,
         } as unknown as Message;
@@ -309,6 +325,10 @@ export class ContextCompiler {
         return null; // usage, memory_write, compaction, capsule_created ...: not part of the model's view
     }
     state.items.push(item);
+    // cu4: a new picture makes older pictures of its window one line each (only then, so the cached prefix stays otherwise)
+    if (item.kind === "tool_result" && (item.message as { content: Array<{ type: string }> }).content.some((b) => b.type === "image")) {
+      dropOlderPictures(state.items, count);
+    }
     return item;
   }
 

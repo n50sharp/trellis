@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { obj, str, int, opt } from "@earendil-works/pi-schema";
-import { Registry, capText, crossToolsetMentions, ToolError, type ToolSpec } from "./registry.ts";
+import { Registry, capText, crossToolsetMentions, ToolError, TOOL_IMAGE_MAX_BYTES, TOOL_IMAGE_MAX_WIDTH, type ToolSpec } from "./registry.ts";
+import { VISION_MAX_IMAGE_BYTES } from "./vision.ts";
 import { builtinTools } from "./index.ts";
 import { makeCtx, text, tempDir, rmrf } from "./testutil.ts";
 
@@ -198,4 +199,98 @@ test("R75-4: a tool marked untrusted tags every result it returns, errors includ
   assert.equal((await reg.runTool("from_app", { v: "boom" }, ctx)).details.untrusted, true);
   assert.equal((await reg.runTool("plain", { v: "a" }, ctx)).details.untrusted, undefined);
   rmrf(ws);
+});
+
+// ---- v1.4.0 cu4: a tool result may carry one picture (docs/v1.4.0/cu0-computer-use-design.md 5 "Pictures to the model") ----
+
+/** A PNG header (signature + IHDR) with the given size, padded to `total` bytes. */
+function png(width: number, height: number, total = 64): Buffer {
+  const b = Buffer.alloc(Math.max(total, 33));
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).copy(b, 0);
+  b.writeUInt32BE(width, 16);
+  b.writeUInt32BE(height, 20);
+  return b;
+}
+
+/** A JPEG start (SOI, APP0, SOF0) with the given size. */
+function jpeg(width: number, height: number): Buffer {
+  const app0 = [0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 1, 1, 0, 0, 1, 0, 1, 0, 0];
+  const sof0 = [0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+  return Buffer.from([0xff, 0xd8, ...app0, ...sof0, 0xff, 0xd9]);
+}
+
+function pictureTool(image: { base64: string; mediaType: string; window: string; at?: string }, over: Partial<ToolSpec> = {}): ToolSpec {
+  return spec({
+    name: "snap",
+    schema: obj({}),
+    async run() {
+      return { text: `window ${image.window}`, image };
+    },
+    ...over,
+  });
+}
+
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+test("cu4: every agent gets the picture next to the text, no model gate (owner 20 Dec: all models take pictures)", async () => {
+  const bytes = png(800, 600);
+  const b64 = bytes.toString("base64");
+  const r = new Registry().register(pictureTool({ base64: b64, mediaType: "image/png", window: "Notepad", at: "10:42:05" }));
+  const res = await r.runTool("snap", {}, makeCtx("/nowhere"));
+  assert.equal(res.isError, undefined);
+  assert.equal(res.content.length, 2);
+  assert.deepEqual(res.content[0], { type: "text", text: "window Notepad" }, "no 'picture not shown' line");
+  assert.deepEqual(res.content[1], { type: "image", data: b64, mimeType: "image/png" });
+  assert.deepEqual(res.details.picture, { window: "Notepad", at: "10:42:05", sha256: sha(bytes), mediaType: "image/png", bytes: bytes.length, width: 800, height: 600, shown: true });
+});
+
+test("cu4: the picture never goes into the text cut or the blob store", async () => {
+  const bytes = png(1280, 720, 40_000);
+  const b64 = bytes.toString("base64");
+  const puts: Array<string | Uint8Array> = [];
+  const core = { blobPut: async (d: string | Uint8Array) => (puts.push(d), "sha-of-text") };
+  const short = new Registry().register(pictureTool({ base64: b64, mediaType: "image/png", window: "Paint", at: "09:00:00" }, { maxResultBytes: 100 }));
+  const a = await short.runTool("snap", {}, makeCtx("/nowhere", { core }));
+  assert.equal(a.details.cut, undefined, "a big picture does not count against the text cap");
+  assert.equal((a.content[1] as { data: string }).data, b64);
+  assert.equal(puts.length, 0);
+
+  const long = new Registry().register(
+    spec({ name: "snap", schema: obj({}), maxResultBytes: 100, run: async () => ({ text: "x".repeat(500), image: { base64: b64, mediaType: "image/png", window: "Paint", at: "09:00:01" } }) }),
+  );
+  const b = await long.runTool("snap", {}, makeCtx("/nowhere", { core }));
+  assert.ok(b.details.cut, "the text is cut");
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0], "x".repeat(500), "only the text goes to the blob store");
+  assert.equal((b.content[1] as { data: string }).data, b64, "the picture is passed whole");
+});
+
+test("cu4: pictures over the width or byte cap, or not JPEG/PNG, are not shown", async () => {
+  assert.equal(TOOL_IMAGE_MAX_BYTES, VISION_MAX_IMAGE_BYTES);
+  assert.equal(TOOL_IMAGE_MAX_WIDTH, 1280);
+  const gif = Buffer.from("GIF89a\x01\x00\x01\x00\x00\x00\x00", "latin1");
+  const cases: Array<[Buffer, string, string]> = [
+    [png(1920, 1080), "image/png", "picture not shown: 1920 px wide, over the 1280 px cap"],
+    [jpeg(1281, 700), "image/jpeg", "picture not shown: 1281 px wide, over the 1280 px cap"],
+    [png(100, 100, TOOL_IMAGE_MAX_BYTES + 1), "image/png", `picture not shown: ${TOOL_IMAGE_MAX_BYTES + 1} bytes, over the ${TOOL_IMAGE_MAX_BYTES} byte cap`],
+    [gif, "image/gif", "picture not shown: not a JPEG or PNG"],
+    [Buffer.from("not an image at all"), "image/png", "picture not shown: not a JPEG or PNG"],
+  ];
+  for (const [bytes, mediaType, line] of cases) {
+    const b64 = bytes.toString("base64");
+    const r = new Registry().register(pictureTool({ base64: b64, mediaType, window: "W", at: "10:00:00" }));
+    const res = await r.runTool("snap", {}, makeCtx("/nowhere"));
+    assert.equal(res.content.length, 1, line);
+    assert.equal(text(res), `window W\n${line}`);
+    assert.equal(res.details.picture?.shown, false);
+    assert.ok(!JSON.stringify(res).includes(b64));
+  }
+  const bad = new Registry().register(pictureTool({ base64: "@@not base64@@", mediaType: "image/png", window: "W", at: "10:00:00" }));
+  assert.equal(text(await bad.runTool("snap", {}, makeCtx("/nowhere"))), "window W\npicture not shown: not valid base64");
+
+  const ok = jpeg(1280, 800);
+  const r = new Registry().register(pictureTool({ base64: ok.toString("base64"), mediaType: "image/png", window: "W", at: "10:00:00" }));
+  const res = await r.runTool("snap", {}, makeCtx("/nowhere"));
+  assert.deepEqual(res.content[1], { type: "image", data: ok.toString("base64"), mimeType: "image/jpeg" }, "the media type comes from the bytes");
+  assert.equal(res.details.picture?.width, 1280);
 });

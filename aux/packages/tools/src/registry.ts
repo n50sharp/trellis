@@ -7,6 +7,11 @@
 // Every run goes through `runTool`: the loop guard is consulted (before and after the run, guard.ts), arguments
 // are validated, a timeout aborts the tool's signal, exceptions become error results, and oversized text is cut.
 // Nothing is ever thrown into the agent loop.
+//
+// v1.4.0 cu4 (docs/v1.4.0/cu0-computer-use-design.md section 5 "Pictures to the model"): a tool may return one picture
+// (`ToolOutput.image`). It reaches every agent's model (owner 20 Dec 2026: all models take pictures, no gate), within
+// the caps (JPEG/PNG, at most 1280 px wide, at most TOOL_IMAGE_MAX_BYTES); otherwise one text line says why.
+// The picture never goes through the text cut or the blob store; `details.picture` carries its sha256, never the bytes.
 
 import { createHash } from "node:crypto";
 import { compile, type Validator } from "@earendil-works/pi-schema";
@@ -102,10 +107,21 @@ export interface RunContext extends ToolContext {
   state: SessionState;
 }
 
-/** What a tool's `run` returns: plain text, or text with details and flags. */
+/** One picture a tool returns with its text (cu4): a window or pane picture, base64 JPEG or PNG. */
+export interface ToolImage {
+  base64: string;
+  /** What the tool says it is; the bytes decide (only JPEG and PNG are passed). */
+  mediaType: string;
+  /** The window or pane shown; the context keeps only the newest picture per window (context prune.ts). */
+  window: string;
+  /** When it was taken, shown in the line that replaces it later ("10:42:05"); the registry fills the local time when absent. */
+  at?: string;
+}
+
+/** What a tool's `run` returns: plain text, or text with details, flags and at most one picture. */
 export type ToolOutput =
   | string
-  | { text: string; details?: unknown; isError?: boolean; terminate?: boolean };
+  | { text: string; details?: unknown; isError?: boolean; terminate?: boolean; image?: ToolImage };
 
 export interface ToolSpec<A = any> {
   name: string; // [a-z0-9_]{1,64}
@@ -146,12 +162,29 @@ export interface ToolResultDetails {
   data?: unknown;
   /** The loop guard appended a steer note to this result (the same call or cycle repeated `count` times). */
   steer?: { count: number };
+  /** The picture the tool returned (cu4): its sha256 and size, never the bytes; `shown` false when it was dropped. */
+  picture?: PictureDetails;
+}
+
+export interface PictureDetails {
+  window: string;
+  at: string;
+  sha256: string;
+  mediaType?: string;
+  bytes?: number;
+  width?: number;
+  height?: number;
+  shown: boolean;
 }
 
 export const DEFAULT_TIMEOUT_MS = 60_000;
 /** About 8k tokens (E04-S02). */
 export const DEFAULT_MAX_RESULT_BYTES = 32_000;
 const NAME_RE = /^[a-z0-9_]{1,64}$/;
+/** Same cap as vision_analyze's VISION_MAX_IMAGE_BYTES (vision.ts; registry.test.ts checks they match). */
+export const TOOL_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+/** The existing picture width cap (design section 5 "Cost of pictures"). */
+export const TOOL_IMAGE_MAX_WIDTH = 1280;
 
 export class Registry {
   private readonly tools = new Map<string, ToolSpec>();
@@ -324,7 +357,9 @@ export class Registry {
     }
     if (out === ABORT) return errorResult(name, "E_STOPPED aborted");
     if (typeof out === "string") return capResult(spec, name, out, false, undefined, ctx);
-    return capResult(spec, name, out.text, out.isError === true, out.details, ctx, out.terminate);
+    const res = await capResult(spec, name, out.text, out.isError === true, out.details, ctx, out.terminate);
+    if (out.image) addPicture(res, out.image);
+    return res;
   }
 }
 
@@ -384,6 +419,70 @@ async function capResult(
   if (isError) r.isError = true;
   if (terminate) r.terminate = true;
   return r;
+}
+
+/**
+ * Adds a tool's picture to its (already capped) result: as an image part when the picture is within the caps,
+ * otherwise as one "picture not shown: ..." line on the text. details.picture records it either way.
+ */
+function addPicture(r: AgentToolResult<ToolResultDetails>, img: ToolImage): void {
+  const check = checkPicture(img.base64);
+  const sha256 = createHash("sha256").update(check.bytes ?? img.base64).digest("hex");
+  const picture: PictureDetails = { window: img.window, at: img.at || new Date().toTimeString().slice(0, 8), sha256, shown: false };
+  r.details = { ...r.details, picture };
+  if (check.ok) {
+    Object.assign(picture, { mediaType: check.mediaType, bytes: check.bytes.length, width: check.width, height: check.height, shown: true });
+    r.content.push({ type: "image", data: img.base64, mimeType: check.mediaType });
+    return;
+  }
+  const why = check.why;
+  const last = r.content[r.content.length - 1];
+  if (last?.type === "text") r.content[r.content.length - 1] = { ...last, text: last.text ? `${last.text}\n${why}` : why };
+  else r.content.push({ type: "text", text: why });
+}
+
+type PictureCheck =
+  | { ok: true; bytes: Buffer; mediaType: "image/png" | "image/jpeg"; width: number; height: number }
+  | { ok: false; bytes?: Buffer; why: string };
+
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** JPEG or PNG, at most TOOL_IMAGE_MAX_BYTES, at most TOOL_IMAGE_MAX_WIDTH wide; the size is read from the header. */
+function checkPicture(base64: string): PictureCheck {
+  if (!base64 || base64.length % 4 !== 0 || !BASE64_RE.test(base64)) return { ok: false, why: "picture not shown: not valid base64" };
+  const bytes = Buffer.from(base64, "base64");
+  if (bytes.length > TOOL_IMAGE_MAX_BYTES) return { ok: false, bytes, why: `picture not shown: ${bytes.length} bytes, over the ${TOOL_IMAGE_MAX_BYTES} byte cap` };
+  const size = imageSize(bytes);
+  if (!size) return { ok: false, bytes, why: "picture not shown: not a JPEG or PNG" };
+  if (size.width > TOOL_IMAGE_MAX_WIDTH) return { ok: false, bytes, why: `picture not shown: ${size.width} px wide, over the ${TOOL_IMAGE_MAX_WIDTH} px cap` };
+  return { ok: true, bytes, ...size };
+}
+
+/** Media type and size of a PNG (IHDR) or JPEG (first SOF marker); null for anything else or a broken header. */
+function imageSize(b: Buffer): { mediaType: "image/png" | "image/jpeg"; width: number; height: number } | null {
+  if (b.length >= 24 && b[0] === 0x89 && b.toString("latin1", 1, 4) === "PNG" && b.toString("latin1", 12, 16) === "IHDR") {
+    return { mediaType: "image/png", width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  }
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 3 < b.length) {
+    if (b[i] !== 0xff) return null;
+    const marker = b[i + 1]!;
+    if (marker === 0xff) {
+      i++; // fill byte
+      continue;
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      i += 2; // markers without a length
+      continue;
+    }
+    if (marker === 0xd9 || marker === 0xda) return null; // end or scan data before any frame header
+    const len = b.readUInt16BE(i + 2);
+    const sof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (sof) return i + 8 < b.length ? { mediaType: "image/jpeg", height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) } : null;
+    i += 2 + len;
+  }
+  return null;
 }
 
 /**
