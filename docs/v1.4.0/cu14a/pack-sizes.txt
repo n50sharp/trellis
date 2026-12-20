@@ -1,0 +1,20 @@
+# sha256 of the two tarballs packed in the scratch folder (not committed; cu14b makes the real one)
+1456f2f4226183c4b7c9362bc53b933263cb8bf04866e17f1ecc6677d395aee4  earendil-works-pi-codemode-1.5.2.tgz
+f1f4349f19a2d849e33ea0ae9bec2e7062b8839f4eceb17c9051ddbaa2720982  quickjs-wasi-3.6.2.tgz
+106927 
+568844 
+
+# unpacked node_modules (codemode + quickjs-wasi), bytes
+1901959
+# files named *.node or binding.gyp in node_modules:
+0
+# pnpm lock lines for a file: tgz install of pi-codemode (scratch)
+11:      '@earendil-works/pi-codemode':
+12:        specifier: file:../pack/earendil-works-pi-codemode-1.5.2.tgz
+13:        version: file:../pack/earendil-works-pi-codemode-1.5.2.tgz
+17:  '@earendil-works/pi-codemode@file:../pack/earendil-works-pi-codemode-1.5.2.tgz':
+18:    resolution: {integrity: sha512-yi07CJ2SIEviBA9Aoz7scwRh7JciB9w1IV2EuJLHIAzkiy4A05Rt9sc/C6VRBhyWhSRqmoU1Hzg3JlX2XsT3tw==, tarball: file:../pack/earendil-works-pi-codemode-1.5.2.tgz}
+22:  quickjs-wasi@3.6.2:
+27:  '@earendil-works/pi-codemode@file:../pack/earendil-works-pi-codemode-1.5.2.tgz':
+29:      quickjs-wasi: 3.6.2
+31:  quickjs-wasi@3.6.2: {}

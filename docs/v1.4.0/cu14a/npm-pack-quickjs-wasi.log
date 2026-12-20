@@ -1,0 +1,39 @@
+npm notice
+npm notice 📦  quickjs-wasi@3.6.2
+npm notice Tarball Contents
+npm notice 1.1kB LICENSE
+npm notice 33.3kB README.md
+npm notice 5.2kB dist/extensions.d.ts
+npm notice 2.0kB dist/extensions.d.ts.map
+npm notice 15.7kB dist/extensions.js
+npm notice 11.9kB dist/extensions.js.map
+npm notice 52.5kB dist/index.d.ts
+npm notice 17.9kB dist/index.d.ts.map
+npm notice 115.9kB dist/index.js
+npm notice 77.3kB dist/index.js.map
+npm notice 77B dist/version.d.ts
+npm notice 137B dist/version.d.ts.map
+npm notice 131B dist/version.js
+npm notice 158B dist/version.js.map
+npm notice 2.5kB dist/wasi-shim.d.ts
+npm notice 612B dist/wasi-shim.d.ts.map
+npm notice 4.0kB dist/wasi-shim.js
+npm notice 3.3kB dist/wasi-shim.js.map
+npm notice 120.2kB extensions/crypto/crypto.so
+npm notice 7.7kB extensions/encoding/encoding.so
+npm notice 8.9kB extensions/headers/headers.so
+npm notice 6.0kB extensions/structured-clone/structured-clone.so
+npm notice 397.3kB extensions/url/url.so
+npm notice 2.7kB package.json
+npm notice 637.4kB quickjs.wasm
+npm notice Tarball Details
+npm notice name: quickjs-wasi
+npm notice version: 3.6.2
+npm notice filename: quickjs-wasi-3.6.2.tgz
+npm notice package size: 568.8 kB
+npm notice unpacked size: 1.5 MB
+npm notice shasum: 6ab7ed689997a9013b49ea7bbce3e88896bd80d9
+npm notice integrity: sha512-FCqGtGOrMgzUi[...]U6+KAPDGXn8Mg==
+npm notice total files: 25
+npm notice
+quickjs-wasi-3.6.2.tgz

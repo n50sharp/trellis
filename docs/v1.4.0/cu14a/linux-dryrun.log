@@ -1,0 +1,17 @@
+RESULT env {"node":"v26.8.1","platform":"linux","arch":"x64","user":"<linux-user>","cpus":6,"rss_mb_start":53}
+RESULT 1-two-tools {"ms":300.9,"ok":true,"value":{"shot":"Untitled - Notepad","clicked":true},"output":[{"type":"text","text":"screen 1920x1080 title=Untitled - Notepad"}],"calls":["screenshot:ok","click:ok"],"hostSaw":["screenshot","click"]}
+RESULT 2-loop-50 {"ms":653.2,"ok":true,"value":50,"calls":50,"hostSaw":50,"rss_mb":100}
+RESULT 3a-script-throws {"ok":false,"kind":"script","name":"TypeError","message":"model wrote a bug"}
+RESULT 3b-tool-throws-caught {"ok":true,"value":"caught: driver says: window not found","call":["boom:error"]}
+RESULT 3c-tool-throws-uncaught {"ok":false,"kind":"script","message":"driver says: window not found"}
+RESULT 3d-syntax-error {"ok":false,"kind":"script","name":"SyntaxError"}
+RESULT 4a-infinite-loop {"timeoutMs":1500,"result_ms":1508.6,"worker_exited_ms":1523,"ok":false,"kind":"timeout","message":"Execution timed out after 1500 ms"}
+RESULT 4b-microtask-spin {"result_ms":1543.7,"ok":false,"kind":"timeout"}
+RESULT 5-memory-limit-16MiB {"ms":457.5,"ok":false,"kind":"script","name":"InternalError","message":"out of memory"}
+RESULT 5b-next-run-still-works {"ok":true,"value":3}
+RESULT 6a-throw-is-not-a-stop {"ok":true,"value":[1,2,"err:STOP: Delete needs the owner",4,5,6],"hostSaw":["click","click","click","click","click"]}
+RESULT 6b-abort-stops-program {"result_ms":303,"worker_exited_ms":307,"ok":false,"kind":"aborted","message":"STOP before call 3: Delete needs the owner","calls":["click:ok","click:ok","click:cancelled"],"hostSaw":["click","click"]}
+RESULT 6c-abort-after-call-2 {"ok":false,"kind":"aborted","message":"owner pressed stop","calls":["click:ok","click:cancelled"],"hostSaw":["click","click"]}
+RESULT 6d-inflight-call-gets-signal {"kind":"aborted","toolSignalAborted":true,"calls":["slow_click:cancelled"]}
+RESULT 7-cold-run-x10 {"first_ms":209,"median_ms":183.2,"max_ms":370.8,"rss_mb_end":102}
+RESULT done {"rss_mb_end":102,"peak_rss_mb":150,"elapsed_s":9.9}

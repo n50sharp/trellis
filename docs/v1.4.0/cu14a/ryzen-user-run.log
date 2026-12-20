@@ -1,0 +1,58 @@
+2026-12-20 14:27:45
+=== run 1 start 2026-12-20 14:27:47 as <owner>
+RESULT env {"node":"v26.13.0","platform":"win32","arch":"x64","user":"<owner>","cpus":24,"rss_mb_start":48}
+RESULT 1-two-tools {"ms":123.7,"ok":true,"value":{"shot":"Untitled - Notepad","clicked":true},"output":[{"type":"text","text":"screen 1920x1080 title=Untitled - Notepad"}],"calls":["screenshot:ok","click:ok"],"hostSaw":["screenshot","click"]}
+RESULT 2-loop-50 {"ms":165.6,"ok":true,"value":50,"calls":50,"hostSaw":50,"rss_mb":70}
+RESULT 3a-script-throws {"ok":false,"kind":"script","name":"TypeError","message":"model wrote a bug"}
+RESULT 3b-tool-throws-caught {"ok":true,"value":"caught: driver says: window not found","call":["boom:error"]}
+RESULT 3c-tool-throws-uncaught {"ok":false,"kind":"script","message":"driver says: window not found"}
+RESULT 3d-syntax-error {"ok":false,"kind":"script","name":"SyntaxError"}
+RESULT 4a-infinite-loop {"timeoutMs":1500,"result_ms":1502.9,"worker_exited_ms":1505.9,"ok":false,"kind":"timeout","message":"Execution timed out after 1500 ms"}
+RESULT 4b-microtask-spin {"result_ms":1519.3,"ok":false,"kind":"timeout"}
+RESULT 5-memory-limit-16MiB {"ms":129.5,"ok":false,"kind":"script","name":"InternalError","message":"out of memory"}
+RESULT 5b-next-run-still-works {"ok":true,"value":3}
+RESULT 6a-throw-is-not-a-stop {"ok":true,"value":[1,2,"err:STOP: Delete needs the owner",4,5,6],"hostSaw":["click","click","click","click","click"]}
+RESULT 6b-abort-stops-program {"result_ms":49.1,"worker_exited_ms":53,"ok":false,"kind":"aborted","message":"STOP before call 3: Delete needs the owner","calls":["click:ok","click:ok","click:cancelled"],"hostSaw":["click","click"]}
+RESULT 6c-abort-after-call-2 {"ok":false,"kind":"aborted","message":"owner pressed stop","calls":["click:ok","click:cancelled"],"hostSaw":["click","click"]}
+RESULT 6d-inflight-call-gets-signal {"kind":"aborted","toolSignalAborted":true,"calls":["slow_click:cancelled"]}
+RESULT 7-cold-run-x10 {"first_ms":54.2,"median_ms":55.6,"max_ms":69,"rss_mb_end":74}
+RESULT done {"rss_mb_end":74,"peak_rss_mb":176,"elapsed_s":4.6}
+=== run 1 exit code 0
+=== run 2 start 2026-12-20 14:27:51 as <owner>
+RESULT env {"node":"v26.13.0","platform":"win32","arch":"x64","user":"<owner>","cpus":24,"rss_mb_start":48}
+RESULT 1-two-tools {"ms":140.4,"ok":true,"value":{"shot":"Untitled - Notepad","clicked":true},"output":[{"type":"text","text":"screen 1920x1080 title=Untitled - Notepad"}],"calls":["screenshot:ok","click:ok"],"hostSaw":["screenshot","click"]}
+RESULT 2-loop-50 {"ms":146.4,"ok":true,"value":50,"calls":50,"hostSaw":50,"rss_mb":70}
+RESULT 3a-script-throws {"ok":false,"kind":"script","name":"TypeError","message":"model wrote a bug"}
+RESULT 3b-tool-throws-caught {"ok":true,"value":"caught: driver says: window not found","call":["boom:error"]}
+RESULT 3c-tool-throws-uncaught {"ok":false,"kind":"script","message":"driver says: window not found"}
+RESULT 3d-syntax-error {"ok":false,"kind":"script","name":"SyntaxError"}
+RESULT 4a-infinite-loop {"timeoutMs":1500,"result_ms":1500.6,"worker_exited_ms":1503.2,"ok":false,"kind":"timeout","message":"Execution timed out after 1500 ms"}
+RESULT 4b-microtask-spin {"result_ms":1521.7,"ok":false,"kind":"timeout"}
+RESULT 5-memory-limit-16MiB {"ms":169.1,"ok":false,"kind":"script","name":"InternalError","message":"out of memory"}
+RESULT 5b-next-run-still-works {"ok":true,"value":3}
+RESULT 6a-throw-is-not-a-stop {"ok":true,"value":[1,2,"err:STOP: Delete needs the owner",4,5,6],"hostSaw":["click","click","click","click","click"]}
+RESULT 6b-abort-stops-program {"result_ms":52.4,"worker_exited_ms":56.2,"ok":false,"kind":"aborted","message":"STOP before call 3: Delete needs the owner","calls":["click:ok","click:ok","click:cancelled"],"hostSaw":["click","click"]}
+RESULT 6c-abort-after-call-2 {"ok":false,"kind":"aborted","message":"owner pressed stop","calls":["click:ok","click:cancelled"],"hostSaw":["click","click"]}
+RESULT 6d-inflight-call-gets-signal {"kind":"aborted","toolSignalAborted":true,"calls":["slow_click:cancelled"]}
+RESULT 7-cold-run-x10 {"first_ms":52.7,"median_ms":53.9,"max_ms":54.8,"rss_mb_end":73}
+RESULT done {"rss_mb_end":73,"peak_rss_mb":150,"elapsed_s":4.7}
+=== run 2 exit code 0
+=== run 3 start 2026-12-20 14:27:56 as <owner>
+RESULT env {"node":"v26.13.0","platform":"win32","arch":"x64","user":"<owner>","cpus":24,"rss_mb_start":48}
+RESULT 1-two-tools {"ms":132.9,"ok":true,"value":{"shot":"Untitled - Notepad","clicked":true},"output":[{"type":"text","text":"screen 1920x1080 title=Untitled - Notepad"}],"calls":["screenshot:ok","click:ok"],"hostSaw":["screenshot","click"]}
+RESULT 2-loop-50 {"ms":160.3,"ok":true,"value":50,"calls":50,"hostSaw":50,"rss_mb":70}
+RESULT 3a-script-throws {"ok":false,"kind":"script","name":"TypeError","message":"model wrote a bug"}
+RESULT 3b-tool-throws-caught {"ok":true,"value":"caught: driver says: window not found","call":["boom:error"]}
+RESULT 3c-tool-throws-uncaught {"ok":false,"kind":"script","message":"driver says: window not found"}
+RESULT 3d-syntax-error {"ok":false,"kind":"script","name":"SyntaxError"}
+RESULT 4a-infinite-loop {"timeoutMs":1500,"result_ms":1500.8,"worker_exited_ms":1505.6,"ok":false,"kind":"timeout","message":"Execution timed out after 1500 ms"}
+RESULT 4b-microtask-spin {"result_ms":1521.4,"ok":false,"kind":"timeout"}
+RESULT 5-memory-limit-16MiB {"ms":150.4,"ok":false,"kind":"script","name":"InternalError","message":"out of memory"}
+RESULT 5b-next-run-still-works {"ok":true,"value":3}
+RESULT 6a-throw-is-not-a-stop {"ok":true,"value":[1,2,"err:STOP: Delete needs the owner",4,5,6],"hostSaw":["click","click","click","click","click"]}
+RESULT 6b-abort-stops-program {"result_ms":62.8,"worker_exited_ms":64.8,"ok":false,"kind":"aborted","message":"STOP before call 3: Delete needs the owner","calls":["click:ok","click:ok","click:cancelled"],"hostSaw":["click","click"]}
+RESULT 6c-abort-after-call-2 {"ok":false,"kind":"aborted","message":"owner pressed stop","calls":["click:ok","click:cancelled"],"hostSaw":["click","click"]}
+RESULT 6d-inflight-call-gets-signal {"kind":"aborted","toolSignalAborted":true,"calls":["slow_click:cancelled"]}
+RESULT 7-cold-run-x10 {"first_ms":57.7,"median_ms":60.5,"max_ms":64.7,"rss_mb_end":74}
+RESULT done {"rss_mb_end":74,"peak_rss_mb":158,"elapsed_s":4.8}
+=== run 3 exit code 0
