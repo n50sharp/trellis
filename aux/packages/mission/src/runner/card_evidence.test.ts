@@ -149,16 +149,19 @@ test("a line copied from the agent's own page view ([e257] radio ... (checked)) 
   assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
 });
 
-test("PLANTED WRONG PAGE: the page shows 25 min / 14 km for another route, the report says done 25 / 14 -> not accepted, the rework says why", async () => {
+test("PLANTED WRONG PAGE: the page shows 25 min / 14 km for another route with inputs unseen -> review as unsure, marked not fully checked", async () => {
   const stale = { status: "done", summary: "25 min, 14 km.", result: { route_minutes: 25, distance_km: 14 }, evidence: ["25 min", "14 km"] };
   const r = rig({ agent: async () => said(stale), look: () => OTHER_ROUTE });
   await r.run();
-  assert.equal(r.turns.length, 2, "one rework turn");
-  assert.match(r.turns[1]!.text, /The page shows the reported result/);
-  assert.match(r.turns[1]!.text, /start=Marina Bay Sands/, "the rework says which input the page does not show");
-  assert.equal(r.result(), undefined, "not accepted");
-  assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
-  assert.match(String(r.blocked()?.["detail"]), /G2 \? The page shows the reported result \(.*start=Marina Bay Sands/);
+  assert.equal(r.turns.length, 1, "no rework turn for an unsure gate");
+  assert.equal(r.blocked(), undefined);
+  assert.equal(r.result()?.["outcome"], "review");
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:unsure"]);
+  assert.match(reportOf(r.result()).gates[1]!.evidence, /start=Marina Bay Sands/, "the evidence says which input the page does not show");
+  const end = r.progress().find((l) => l.startsWith("Card 1 done"));
+  assert.ok(end, `expected a 'Card 1 done' line, got: ${r.progress().join(" | ")}`);
+  assert.match(end, /not fully checked/i);
+  assert.match(end, /start=Marina Bay Sands/);
 });
 
 test("a reported value that is not inside any quoted line is not accepted, even when the page shows that number elsewhere", async () => {
@@ -225,7 +228,7 @@ test("report status failed with numbers is an honest no, not done: no result num
   assert.ok(!r.progress().some((l) => l.includes("✓")), "no check reads as met");
 });
 
-test("OSIRIS shows the start only in its box (Ryzen 18 Dec): the inputs tie cannot be checked, so the owner is asked (Operator)", async () => {
+test("OSIRIS shows the start only in its box (Ryzen 18 Dec): the inputs tie cannot be checked, so it ends in review as unsure, marked not fully checked (Operator)", async () => {
   runApprovals.cancelTask("t1");
   const quoted = { ...DONE, evidence: ["18 min via Keppel Road/吉宝路 8.1 km Fastest"] };
   const r = rig({ agent: async () => said(quoted), look: () => OSIRIS_ROUTE, pauseWaitMs: 400 });
@@ -240,15 +243,18 @@ test("OSIRIS shows the start only in its box (Ryzen 18 Dec): the inputs tie cann
   await assigned;
   await until("the task's end", () => !!(r.result() || r.blocked()));
   await r.runner.idle();
-  assert.equal(r.turns.length, 2, "the card's turn and its one rework");
-  assert.match(r.turns[1]!.text, /Could not check: The page shows the reported result: .*start=Marina Bay Sands/);
-  assert.doesNotMatch(r.turns[1]!.text, /destination=Sentosa/, "Sentosa is on the page outside a box (Sentosa Gateway)");
+  assert.equal(r.turns.length, 1, "no rework turn for an unsure gate");
+  assert.equal(r.blocked(), undefined);
+  assert.equal(r.result()?.["outcome"], "review");
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:unsure"]);
+  assert.match(reportOf(r.result()).gates[1]!.evidence, /start=Marina Bay Sands/);
+  assert.doesNotMatch(reportOf(r.result()).gates[1]!.evidence, /destination=Sentosa/, "Sentosa is on the page outside a box (Sentosa Gateway)");
   const gateAsks = r.sent.filter((e) => e.kind === "task.progress" && (e.payload["ask"] as { kind?: string } | undefined)?.kind === "gate");
-  assert.equal(gateAsks.length, 1, "the owner is asked");
-  const q = String(gateAsks[0]!.payload["text"]);
-  assert.match(q, /G2 \? The page shows the reported result/);
-  assert.match(q, /start=Marina Bay Sands/);
-  assert.equal(r.blocked()?.["block_reason"], "gate_unmet", "nobody answered in the test");
+  assert.equal(gateAsks.length, 0, "the owner is not asked about an unsure gate");
+  const end = r.progress().find((l) => l.startsWith("Card 1 done"));
+  assert.ok(end, `expected a 'Card 1 done' line, got: ${r.progress().join(" | ")}`);
+  assert.match(end, /not fully checked/i);
+  assert.match(end, /start=Marina Bay Sands/);
 });
 
 test("an old stored card with a page gate still loads and its page gate is checked by its words, as today", async () => {
@@ -288,11 +294,16 @@ test("k62j: a quoted clock that has since moved on is not a failure: the other q
 test("k62j: a report whose only quoted line is a clock is unsure, never no: nothing was shown wrong", async () => {
   const r = rig({ agent: async () => said({ ...DONE, evidence: [CLOCK] }), look: () => ROUTE.map(CLOCK_MOVED_ON) });
   await r.run();
-  assert.equal(r.result(), undefined);
-  assert.match(r.turns[1]!.text, /Could not check: The page shows the reported result: .*change by themselves/);
-  assert.doesNotMatch(r.turns[1]!.text, /Not met/);
-  assert.match(String(r.blocked()?.["detail"]), /G2 \? The page shows the reported result/);
-  assert.doesNotMatch(String(r.blocked()?.["detail"]), /G2 ✗/);
+  assert.equal(r.turns.length, 1, "no rework turn for an unsure gate");
+  assert.equal(r.blocked(), undefined);
+  assert.equal(r.result()?.["outcome"], "review");
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:unsure"]);
+  assert.match(reportOf(r.result()).gates[1]!.evidence, /change by themselves/);
+  const end = r.progress().find((l) => l.startsWith("Card 1 done"));
+  assert.ok(end, `expected a 'Card 1 done' line, got: ${r.progress().join(" | ")}`);
+  assert.match(end, /not fully checked/i);
+  assert.match(end, /G2 \?/);
+  assert.doesNotMatch(end, /G2 ✗/);
 });
 
 test("k62j: a clock line that is still on the page never proves a reported value (the 15 in ZULU 01:15:38Z is not 15 minutes)", async () => {
@@ -438,12 +449,19 @@ test("k62m C (191149-cards replay): a quoted text box counts when the box is on 
   const r = rig({ agent: async () => said(report), look: () => OSIRIS_LIVE });
   await r.run(card);
   // the box lines and the start are no longer "not on the page"; the card's travel_mode=driving input is on no page line (the tab says
-  // DRIVE), which stays "unsure" here: passing an unsure gate needs the overlord's acceptCard (card/accept.ts, outside this card)
-  assert.equal(r.turns.length, 2);
-  assert.doesNotMatch(r.turns[1]!.text, /not on the page as you quoted it/);
-  assert.doesNotMatch(r.turns[1]!.text, /start=Marina Bay Sands/);
-  assert.match(r.turns[1]!.text, /Could not check: The page shows the reported result: the page does not show travel_mode=driving outside a text box/);
-  assert.match(String(r.blocked()?.["detail"]), /G1 ✓ .*G2 \? /);
+  // DRIVE), so G2 is unsure and k62o ends the card in review marked "not fully checked" with no rework or block
+  assert.equal(r.turns.length, 1);
+  assert.equal(r.blocked(), undefined);
+  assert.equal(r.result()?.["outcome"], "review");
+  assert.deepEqual(mets(r.result()), ["G1:yes", "G2:unsure"]);
+  const g2 = reportOf(r.result()).gates[1]!.evidence;
+  assert.doesNotMatch(g2, /not on the page as you quoted it/);
+  assert.doesNotMatch(g2, /start=Marina Bay Sands/);
+  assert.match(g2, /the page does not show travel_mode=driving outside a text box/);
+  const end = r.progress().find((l) => l.startsWith("Card 1 done"));
+  assert.ok(end, `expected a 'Card 1 done' line, got: ${r.progress().join(" | ")}`);
+  assert.match(end, /not fully checked/i);
+  assert.match(end, /travel_mode=driving/);
   // the same report on a card without that input is accepted, the start counted in its box
   const { travel_mode: _t, ...inputs } = (card["information"] as { inputs: Record<string, string> }).inputs;
   const plain = rig({ agent: async () => said(report), look: () => OSIRIS_LIVE });
@@ -505,4 +523,86 @@ test("k62m B: words that are not a claim of an action are not held to the record
   await r.run();
   assert.equal(r.turns.length, 1);
   assert.deepEqual(mets(r.result()), ["G1:yes", "G2:yes"]);
+});
+
+// ---- k62o: text-box-only / unseen input unsure G2 passes as review marked "not fully checked" ----
+
+const k62oRun2Card = () =>
+  newCard({
+    information: { inputs: { mode: "driving" }, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+    gates: [
+      { id: "G1", says: "The report gives minutes, kilometres, route_summary", check: "answer", fields: ["minutes", "kilometres", "route_summary"], required: true },
+      { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["minutes", "kilometres", "route_summary"], required: true },
+    ],
+    returns: { minutes: "number", kilometres: "number", route_summary: "string" },
+  });
+
+const k62oRun2Report = (evidence = ["18 min", "8.1 km", "via Keppel Road/吉宝路"]) => ({
+  status: "done",
+  summary: "18 min, 8.1 km via Keppel Road/吉宝路.",
+  result: { minutes: 18, kilometres: 8.1, route_summary: "via Keppel Road/吉宝路" },
+  evidence,
+});
+
+test("k62o (20261220T011409-cards and 20261220T091202-cards replay): an unsure text-box-only G2 passes as review marked not fully checked", async () => {
+  const cases = [
+    {
+      name: "20261220T011409-cards",
+      card: newCard({
+        information: { inputs: { origin: "Marina Bay Sands", destination: "Sentosa", mode: "driving" }, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+        gates: [
+          { id: "G1", says: "The report gives route_minutes, route_kilometres, route_via", check: "answer", fields: ["route_minutes", "route_kilometres", "route_via"], required: true },
+          { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["route_minutes", "route_kilometres", "route_via"], required: true },
+        ],
+        returns: { route_minutes: "number", route_kilometres: "number", route_via: "string" },
+      }),
+      report: {
+        status: "done",
+        summary: "18 min, 8.1 km via Keppel Road/吉宝路.",
+        result: { route_minutes: 18, route_kilometres: 8.1, route_via: "via Keppel Road/吉宝路" },
+        evidence: ["18 min", "8.1 km", "via Keppel Road/吉宝路"],
+      },
+      expectedEvidence: "the page does not show origin=Marina Bay Sands, mode=driving outside a text box, so this result cannot be tied to the card's inputs; only the owner can confirm it",
+      expectedInput: "origin=Marina Bay Sands",
+    },
+    {
+      name: "20261220T091202-cards",
+      card: k62oRun2Card(),
+      report: k62oRun2Report(),
+      expectedEvidence: "the page does not show mode=driving outside a text box, so this result cannot be tied to the card's inputs; only the owner can confirm it",
+      expectedInput: "mode=driving",
+    },
+  ];
+  for (const tc of cases) {
+    const r = rig({ agent: async () => said(tc.report), look: () => OSIRIS_LIVE });
+    await r.run(tc.card);
+    assert.equal(r.turns.length, 1, tc.name);
+    assert.equal(r.blocked(), undefined, tc.name);
+    assert.equal(r.result()?.["outcome"], "review", tc.name);
+    assert.deepEqual(mets(r.result()), ["G1:yes", "G2:unsure"], tc.name);
+    assert.equal(reportOf(r.result()).gates[1]!.evidence, tc.expectedEvidence, tc.name);
+    const end = r.progress().find((l) => l.startsWith("Card 1 done"));
+    assert.ok(end, `${tc.name}: expected a 'Card 1 done' progress line, got: ${r.progress().join(" | ")}`);
+    assert.match(end, /not fully checked/i, tc.name);
+    assert.match(end, /G2 \?/, tc.name);
+    assert.ok(end.includes(tc.expectedInput), `${tc.name}: expected end line to name ${tc.expectedInput}, got: ${end}`);
+  }
+});
+
+test("k62o: a claimed action missing from the record still blocks when G2 is unsure", async () => {
+  const r = rig({ agent: async () => saidWith('I typed "Sentosa" into the box.', k62oRun2Report()), look: () => OSIRIS_LIVE });
+  await r.run(k62oRun2Card());
+  assert.equal(r.turns.length, 2);
+  assert.equal(r.result(), undefined);
+  assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
+  assert.match(String(r.blocked()?.["detail"]), /typed "Sentosa"/);
+});
+
+test("k62o: a proven mismatch still blocks when inputs are unseen", async () => {
+  const r = rig({ agent: async () => said(k62oRun2Report(["19 min", "8.1 km", "via Keppel Road/吉宝路"])), look: () => OSIRIS_LIVE });
+  await r.run(k62oRun2Card());
+  assert.equal(r.turns.length, 2);
+  assert.equal(r.result(), undefined);
+  assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
+  assert.match(String(r.blocked()?.["detail"]), /G2 ✗/);
 });

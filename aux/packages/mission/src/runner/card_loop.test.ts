@@ -197,27 +197,27 @@ test("a page gate still missing after the rework blocks the task gate_unmet with
 });
 
 test("a page that cannot be read is unsure, never no", async () => {
-  for (const look of [
-    () => Promise.reject(new Error("pane gone")),
-    () => [] as string[],
-    () => ['page "OSIRIS"', 'address "http://127.0.0.1:42003/"'],
-  ]) {
+  for (const [look, why] of [
+    [() => Promise.reject(new Error("pane gone")), /could not be read/],
+    [() => [] as string[], /nothing I can read/],
+    [() => ['page "OSIRIS"', 'address "http://127.0.0.1:42003/"'], /nothing I can read/],
+  ] as const) {
     const r = rig({ agent: async () => said(DONE), look });
     await r.run();
-    assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
-    assert.match(String(r.blocked()?.["detail"]), /G1 \? .*G3 \? /);
-    assert.doesNotMatch(String(r.blocked()?.["detail"]), /✗/);
-    assert.match(r.turns[1]!.text, /Could not check: A route to Sentosa is shown: .*; finish it or say why/);
+    assert.equal(r.turns.length, 1, "no rework turn for an unreadable page");
+    assert.equal(r.blocked(), undefined);
+    assert.equal(r.result()?.["outcome"], "review");
+    assert.deepEqual(mets(r.result()), ["G1:unsure", "G2:yes", "G3:unsure"]);
+    const end = r.progress().find((l) => l.startsWith("Card 1 done"));
+    assert.ok(end, `expected a 'Card 1 done' line, got: ${r.progress().join(" | ")}`);
+    assert.match(end, /not fully checked/i);
+    assert.match(end, /G1 \? .*G3 \? /);
+    assert.match(end, why);
+    assert.doesNotMatch(end, /✗/);
   }
 });
 
-// k62n (d), HELD: the card asks that an unsure gate is never reworked, asked about or blocked by the runner on its own. It is a `todo`
-// test (shown as todo, red today, never fails the run) because the change in card_loop.ts also flips tests in card_evidence.test.ts
-// (the 18 Dec OSIRIS Operator ask, the k62j clock-only report, the k62m 191149 replay), a file this card does not own. When that
-// file may change, drop `todo`, delete the two tests above and below that pin the old behaviour ("a page that cannot be read is
-// unsure, never no" and "the agent's claim never decides a gate only the owner or the main machine can check") and rewrite them
-// to expect: ONE turn, task.result review, the gates unsure with their evidence, no task.blocked, no rework text.
-test("k62n (d): an unsure gate is not reworked or blocked by the runner on its own: the card ends in review with the gate unsure", { todo: "card_loop.ts change held: it flips card_evidence.test.ts tests outside this card's owns" }, async () => {
+test("k62n (d): an unsure gate is not reworked or blocked by the runner on its own: the card ends in review with the gate unsure", async () => {
   for (const look of [() => Promise.reject(new Error("pane gone")), () => [] as string[]]) {
     const r = rig({ agent: async () => said(DONE), look });
     await r.run();
@@ -232,6 +232,31 @@ test("k62n (d): an unsure gate is not reworked or blocked by the runner on its o
   assert.equal(owner.turns.length, 1);
   assert.equal(owner.blocked(), undefined);
   assert.deepEqual(mets(owner.result()), ["G1:unsure"]);
+});
+
+test("k62o: a claimed action missing from the record or a proven mismatch still blocks beside an unsure gate", async () => {
+  const unbacked = rig({
+    agent: async () => ({ stop_reason: "end", text: `I typed "Sentosa" into the box.\n\`\`\`card-report\n${JSON.stringify(DONE)}\n\`\`\`` }),
+  });
+  await unbacked.run(cardOf({ gates: [{ id: "G1", says: "It looks nice", check: "owner", required: true }] }));
+  assert.equal(unbacked.turns.length, 2);
+  assert.equal(unbacked.result(), undefined);
+  assert.equal(unbacked.blocked()?.["block_reason"], "gate_unmet");
+  assert.match(String(unbacked.blocked()?.["detail"]), /typed "Sentosa"/);
+
+  const mismatch = rig({ agent: async () => said(DONE), look: () => NO_ROUTE });
+  await mismatch.run(
+    cardOf({
+      gates: [
+        { id: "G1", says: "It looks nice", check: "owner", required: true },
+        { id: "G2", says: "A route to Sentosa is shown", check: "page", expect: ["Marina Bay Sands", "Sentosa", "18 min"], required: true },
+      ],
+    }),
+  );
+  assert.equal(mismatch.turns.length, 2);
+  assert.equal(mismatch.result(), undefined);
+  assert.equal(mismatch.blocked()?.["block_reason"], "gate_unmet");
+  assert.match(String(mismatch.blocked()?.["detail"]), /G2 ✗/);
 });
 
 test("a broken or missing report gets the rework turn", async () => {
@@ -294,9 +319,15 @@ test("the agent's claim never decides a gate only the owner or the main machine 
     const card = cardOf({ gates: [{ id: "G1", says: "It looks nice", check, required: true }] });
     const r = rig({ agent: async () => said(DONE) });
     await r.run(card);
-    assert.equal(r.result(), undefined);
-    assert.equal(r.blocked()?.["block_reason"], "gate_unmet");
-    assert.match(String(r.blocked()?.["detail"]), /G1 \? It looks nice/);
+    assert.equal(r.turns.length, 1);
+    assert.equal(r.blocked(), undefined);
+    assert.equal(r.result()?.["outcome"], "review");
+    assert.deepEqual(mets(r.result()), ["G1:unsure"]);
+    assert.equal(reportOf(r.result()).gates[0]?.by, "runner");
+    const end = r.progress().find((l) => l.startsWith("Card 1 done"));
+    assert.ok(end, `expected a 'Card 1 done' line, got: ${r.progress().join(" | ")}`);
+    assert.match(end, /not fully checked/i);
+    assert.match(end, /G1 \? It looks nice/);
     assert.equal(r.looks(), 0, "no gate needs the page, so it is not read");
   }
 });

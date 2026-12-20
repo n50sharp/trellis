@@ -130,6 +130,57 @@ test("k62n (c): what is not a runner's unsure with evidence behaves as before: a
   assert.deepEqual(blank.unchecked, []);
 });
 
+test("k62o: real G2 unsure text from 20261220T011409-cards and 20261220T091202-cards is accepted as not fully checked", () => {
+  const cases = [
+    {
+      name: "20261220T011409-cards",
+      c: card(1, {
+        mode: "supervisor",
+        gates: [
+          { id: "G1", says: "The report gives route_minutes, route_kilometres, route_via", check: "answer", fields: ["route_minutes", "route_kilometres", "route_via"], required: true },
+          { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["route_minutes", "route_kilometres", "route_via"], required: true },
+        ],
+        returns: { route_minutes: "number", route_kilometres: "number", route_via: "string" },
+      }),
+      evidence: "the page does not show origin=Marina Bay Sands, mode=driving outside a text box, so this result cannot be tied to the card's inputs; only the owner can confirm it",
+      result: { route_minutes: 18, route_kilometres: 8.1, route_via: "via Keppel Road/吉宝路" },
+      g1Evidence: "route_minutes=18, route_kilometres=8.1, route_via=via Keppel Road/吉宝路",
+    },
+    {
+      name: "20261220T091202-cards",
+      c: card(1, {
+        mode: "supervisor",
+        gates: [
+          { id: "G1", says: "The report gives minutes, kilometres, route_summary", check: "answer", fields: ["minutes", "kilometres", "route_summary"], required: true },
+          { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["minutes", "kilometres", "route_summary"], required: true },
+        ],
+        returns: { minutes: "number", kilometres: "number", route_summary: "string" },
+      }),
+      evidence: "the page does not show mode=driving outside a text box, so this result cannot be tied to the card's inputs; only the owner can confirm it",
+      result: { minutes: 18, kilometres: 8.1, route_summary: "via Keppel Road/吉宝路" },
+      g1Evidence: "minutes=18, kilometres=8.1, route_summary=via Keppel Road/吉宝路",
+    },
+  ];
+  for (const tc of cases) {
+    const rep = report({
+      result: tc.result,
+      gates: [
+        { id: "G1", met: "yes", by: "runner", evidence: tc.g1Evidence },
+        { id: "G2", met: "unsure", by: "runner", evidence: tc.evidence },
+      ],
+    });
+    for (const tries of [1, 2]) {
+      const d = acceptCard(tc.c, rep, tries);
+      assert.equal(d.to, "accept", `${tc.name} tries=${tries}`);
+      assert.deepEqual(d.failed, [], `${tc.name} tries=${tries}`);
+      assert.deepEqual(d.unchecked.map((u) => u.id), ["G2"], `${tc.name} tries=${tries}`);
+      assert.match(d.line, /not fully checked/i, `${tc.name} tries=${tries}`);
+      assert.match(d.line, /G2/, `${tc.name} tries=${tries}`);
+      assert.ok(d.line.includes(tc.evidence), `${tc.name} tries=${tries}: line missing exact reason`);
+    }
+  }
+});
+
 test("acceptCard: status failed is an honest no and is accepted (the mission judge decides)", () => {
   const d = acceptCard(card(1), report({ status: "failed", summary: "No such flight today", gates: [], result: {} }), 1);
   assert.equal(d.to, "accept");

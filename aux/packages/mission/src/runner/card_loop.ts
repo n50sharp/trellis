@@ -12,6 +12,9 @@
 // k62m (v1.3.5, card t_9db30eaf, Cheng 19 Dec): a done report is also held to the run's action record (a claimed typed / clicked /
 // picked / set / selected with no OK action is a fabrication: one rework, then not done); a yes/no field is checked by its kind only;
 // a text value on a fresh page line counts; a quoted text box counts when the fresh read has it (checkMatch, quotedBox).
+// k62o (v1.3.6, card t_06aa5c55): finishes k62n on the runner side. A required gate marked met="unsure" is no longer reworked or
+// blocked as gate_unmet; it ends in review marked "done, not fully checked" with the gate id and reason (for accept.ts to accept as
+// "not fully checked"). Only proven met="no" required gates and unbacked action claims (k62m) rework and block.
 import type { minion } from "@trellis/fleet";
 import { renderCard, CARD_REPORT_FENCE } from "../card/render.ts";
 import { parseCardReport } from "../card/report.ts";
@@ -326,7 +329,7 @@ function gateWords(card: MissionCard, gates: CardReportGate[], why = false): str
 }
 
 function unmet(card: MissionCard, gates: CardReportGate[]): CardReportGate[] {
-  return gates.filter((g) => g.met !== "yes" && card.gates.find((c) => c.id === g.id)?.required);
+  return gates.filter((g) => g.met === "no" && card.gates.find((c) => c.id === g.id)?.required);
 }
 
 /** What one finished turn comes to: an end of the card, or a reason for the rework turn. */
@@ -379,7 +382,7 @@ function reworkText(card: MissionCard, j: Extract<Judged, { to: "rework" }>): st
   for (const g of unmet(card, j.gates)) {
     const gate = card.gates.find((c) => c.id === g.id)!;
     if (j.unreadable && !needsPage(gate)) continue;
-    lines.push(`${g.met === "no" ? "Not met" : "Could not check"}: ${gate.says}: ${g.evidence}; finish it or say why.`);
+    lines.push(`Not met: ${gate.says}: ${g.evidence}; finish it or say why.`);
   }
   lines.push("Do not repeat anything you already did that saves, sends, deletes, buys or uploads.");
   lines.push(`End your reply with the ${CARD_REPORT_FENCE} block again. If it cannot be done, say so there with status "failed" or "blocked" and the reason.`);
@@ -628,6 +631,8 @@ export async function runCard(s: RunnerState, run: Run, req: minion.TurnRequest,
     return { stop_reason: BLOCK_GATE_UNMET, detail: line };
   }
   const said = plainText(judged.report.summary || judged.report.reason, 240);
-  const gates = gateWords(card, judged.gates);
-  return finish({ ...judged.report, gates: judged.gates }, `${head} ${judged.report.status === "failed" ? "ended without the result" : "done"}${said ? `: ${said}` : ""}${/[.!?]$/.test(said) ? "" : "."}${gates ? ` ${gates}` : ""}`);
+  const unchecked = judged.report.status === "done" && judged.gates.some((g) => g.met === "unsure" && card.gates.find((c) => c.id === g.id)?.required);
+  const gates = gateWords(card, judged.gates, unchecked);
+  const state = judged.report.status === "failed" ? "ended without the result" : unchecked ? "done, not fully checked" : "done";
+  return finish({ ...judged.report, gates: judged.gates }, `${head} ${state}${said ? `: ${said}` : ""}${/[.!?]$/.test(said) ? "" : "."}${gates ? ` ${gates}` : ""}`);
 }
