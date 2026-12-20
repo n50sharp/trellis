@@ -61,9 +61,11 @@ import { nodeHolds, scopePanesToMission, setNodeHolds } from "../../mission/src/
 import { overlordVoiceUpgrade } from "./wire_voice.ts";
 import { isDesktopPaneId } from "../../mission/src/openapp/minion.ts";
 import { composeAppOpHosts, withAppCommands, type AppOpCallView, type AppOpHost, type AppOpInfoView } from "../../tools/src/app_op.ts";
-import { askOwnerToRun, type OwnerAskNotice } from "../../tools/src/owner_ask.ts";
+import { askOwnerToRun, type OwnerAskDeps, type OwnerAskNotice } from "../../tools/src/owner_ask.ts";
 import type { ModeGate } from "../../pane/src/index.ts";
 import { createNodeDesktop, desktopSupported, helperLayer, isDesktopApp, type NodeDesktop, type UiaOpLike, type DesktopOpRunnerDeps } from "../../pane/src/desktop/index.ts";
+import { DESKTOP_APPS_FILE, DesktopConsent, fileConsentStore } from "../../pane/src/desktop/consent.ts";
+import { resolveAuxConfigDir } from "./config.ts";
 
 export interface PanesContext {
   core: CoreClient | null;
@@ -666,17 +668,50 @@ export function desktopOpsFromSkills(o: { skillsDir: string; ttlMs?: number; now
 }
 
 /**
+ * v1.4.0 cu8 (design 6.2; 11b Q4, Q8): the owner's per-app yes for this node's Windows desktop. The ask is the desktop's own
+ * owner ask (askOwnerToRun: the broker's fixed 15 minute ticket, owner_ask.ts OWNER_ASK_TICKET_TTL_S), announced with
+ * agentControl.onApprovalNotice for the agent that acts, with its mission (Cheng 10 Dec: approvals in the mission chat; outside a
+ * mission, the Agent Chat it came from). Always is kept in <configDir>/desktop-apps.json (ids and names only, never typed text).
+ * Today's chat card answers Approve or Deny only: Approve means "Allow for this mission", so Always cannot be given from the chat
+ * until the card offers a third answer (owner_ask.ts, agent_control.ts and the chat's approvals are not cu8's files).
+ */
+export function desktopConsent(o: { configDir: string; call: OwnerAskDeps["call"]; agentControl: PanesContext["agentControl"]; missionOfAgent?: (agentId: string) => string | undefined }): DesktopConsent {
+  const ac = o.agentControl;
+  return new DesktopConsent({
+    store: fileConsentStore(path.join(o.configDir, DESKTOP_APPS_FILE)),
+    ...(o.missionOfAgent ? { missionOf: o.missionOfAgent } : {}),
+    ask: async (q) => {
+      const a = await askOwnerToRun(
+        {
+          call: o.call,
+          ...(ac
+            ? {
+                notice: (n: OwnerAskNotice) => ac.onApprovalNotice(q.agentId, { ...n, ...(q.missionId ? { mission_id: q.missionId } : {}) } as never),
+                watch: (id: string) => ac.localDecisions.watch(id),
+              }
+            : {}),
+        },
+        { command: q.question, agentId: q.agentId, workspace: "desktop", pane_id: "desktop", kind: "desktop", origin: q.origin, summary: `${q.question} Approve = for this mission.` },
+      );
+      return a.approved ? { choice: "mission" } : { choice: "no", ...(a.message ? { message: a.message } : {}) };
+    },
+  });
+}
+
+/**
  * This node's desktop, on a Windows node only. The UIA layer is the user-session helper (started on first use), the ops are
  * the skills' `uia` ops, the gate is the node's trust-mode gate (what wireTrustMinion installs on the pane controller), the
- * approval is the owner's card (the same wire as the terminal's and the pane's), and each run is one timeline step (tier UIA).
+ * approval is the owner's card (the same wire as the terminal's and the pane's), the per-app yes is `consent` (cu8), and each
+ * run is one timeline step (tier UIA).
  */
-function productionDesktop(o: { skillsDir: string; gate: () => ModeGate | null; coreApi: SocketCoreApi; agentControl: PanesContext["agentControl"]; onError?: (e: unknown) => void }): NodeDesktop {
+function productionDesktop(o: { skillsDir: string; gate: () => ModeGate | null; coreApi: SocketCoreApi; agentControl: PanesContext["agentControl"]; consent: DesktopConsent; onError?: (e: unknown) => void }): NodeDesktop {
   const skills = desktopOpsFromSkills({ skillsDir: o.skillsDir });
   const helper = helperLayer();
   const deps: DesktopOpRunnerDeps = {
     layer: () => helper.layer(),
     ops: (app) => skills.ops(app),
     gate: (info) => o.gate()?.(info) ?? null,
+    consent: o.consent,
     approve: (req) =>
       askOwnerToRun(
         {
@@ -1279,7 +1314,15 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     ctx.desktop !== undefined
       ? ctx.desktop
       : desktopSupported()
-        ? productionDesktop({ skillsDir: sharedSkillsDir(resolveAuxStateDir(ctx.stateDir)), gate: () => nodeGate, coreApi, agentControl: ctx.agentControl, ...(ctx.onError ? { onError: ctx.onError } : {}) })
+        ? productionDesktop({
+            skillsDir: sharedSkillsDir(resolveAuxStateDir(ctx.stateDir)),
+            gate: () => nodeGate,
+            coreApi,
+            agentControl: ctx.agentControl,
+            // cu8: Always in the node's aux config dir (main.ts gives no configDir here: TRELLIS_AUX_CONFIG or the platform default)
+            consent: desktopConsent({ configDir: resolveAuxConfigDir(ctx.configDir), call: (method, params, timeoutMs) => coreApi.call(method, params, { timeoutMs }), agentControl: ctx.agentControl, missionOfAgent: (a) => browserExt.service.missionOfAgent(a) }),
+            ...(ctx.onError ? { onError: ctx.onError } : {}),
+          })
         : null;
   setNodeDesktop(desktop);
   if (paneEnabled) {

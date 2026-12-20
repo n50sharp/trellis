@@ -2,8 +2,9 @@
 // snapshot with refs plus act through UIA patterns (rungs 2 and 1, DesktopDriver). Both sit on a UiaLayer, run the node's
 // trust-mode gate (the same ActInfo the pane tools use: Apprentice asks for every run, Operator and Supervisor allow a
 // read), refuse an elevated app with a plain reason, and record one timeline step with hashes and counts only.
-// Prototype rules (Cheng): open by default, no new allow-list of apps; the only refusals are the ones physics gives
-// (an elevated app) and the ones the op format gives (no writing into the owner's own documents).
+// Prototype rules (Cheng): no fixed ban list of apps (11b Q4); since cu8 the owner's per-app yes (consent.ts) comes first,
+// and the fixed refusals are the ones physics gives (elevated app, UAC prompt), launch.ts's shells and system tools, and
+// Kheira's own windows, plus the op format's (no writing into the owner's own documents).
 // v1.4.0 cu3 (design 6.1, 13): an act on a control named Delete, Buy, Send, Save, Upload ... (or a control that cannot be named)
 // always asks the owner, in every trust mode, one ask per act, and never inside a batch (`batched:true` stops with
 // `sensitive_batched`). The words are the web panes' own (driver/safety.ts classifyAction + isSensitiveAct), imported, not copied.
@@ -14,11 +15,17 @@
 // taken after the last act on that window (else `screenshot_required`); a point with no named control under it asks (fail
 // closed); ctrl+s, alt+s, ctrl+enter and Enter that submits ask like Save/Send. The last act per window is kept for the canvas.
 
+// v1.4.0 cu8 (design 6.2, 6.3; 11b Q4, Q8; 13 cu8): with a DesktopConsent (consent.ts) every act and learned op first passes
+// the per-app approval: fixed refusals (shell or system tool, elevated, UAC prompt, Kheira's own window) with no ask, then the
+// mission's yes for the app (asked once, or Always), then for route foreground a second, separate yes per mission per app.
+// Only then does a foreground act reach the layer with route foreground. A snapshot is not an act and does not ask.
+
 import { createHash } from "node:crypto";
 import type { ActInfo, ModeDecision } from "../driver/actions.ts";
 import { resolveKeyPress } from "../driver/keys.ts";
 import type { OpApprovalRequest } from "../driver/op_call.ts";
 import { classifyAction, isSensitiveAct, type AppActClass } from "../driver/safety.ts";
+import type { ConsentCode, DesktopConsent } from "./consent.ts";
 import { locateIn, describeLocator } from "./locate.ts";
 import { checkArgs, planOf, runUiaOp, type UiaOpLike, type UiaRunCode } from "./replay.ts";
 import { formatSnapshot, looksElevated, matchWindow } from "./snapshot.ts";
@@ -94,7 +101,7 @@ export type DesktopInputVerb = "click" | "double_click" | "right_click" | "type"
 export type DesktopActVerb = UiaActVerb | DesktopInputVerb;
 const INPUT_VERBS: ReadonlySet<string> = new Set<DesktopInputVerb>(["click", "double_click", "right_click", "type", "key", "scroll", "drag"]);
 export const isInputVerb = (v: string): v is DesktopInputVerb => INPUT_VERBS.has(v);
-/** background: UIA pattern or window messages (cu6a). foreground: bring the window up or the system pointer (cu6b), only with the owner's yes (cu8). */
+/** background: UIA pattern or window messages (cu6a). foreground: the window brought to the front first (cu6b), only with the owner's yes for this app in this mission (cu8). */
 export type DesktopRoute = "background" | "foreground";
 /** A point in PICTURE pixels: the picture the last desktop_snapshot (or capture_after) of that window gave. */
 export interface DesktopPoint {
@@ -114,7 +121,7 @@ export interface DesktopPicture {
  */
 export type DesktopVerdict = "delivered" | "route_refused" | "needs_consent" | "screenshot_required" | "denied" | "drafted" | "stopped" | "failed";
 const verdictOf = (code: string): DesktopVerdict =>
-  code === "background_unavailable" ? "route_refused" : code === "foreground_needs_consent" ? "needs_consent" : code === "screenshot_required" ? "screenshot_required" : code === "approval_denied" ? "denied" : code === "mode_drafted" ? "drafted" : code === "sensitive_batched" ? "stopped" : "failed";
+  code === "background_unavailable" ? "route_refused" : code === "foreground_needs_consent" ? "needs_consent" : code === "screenshot_required" ? "screenshot_required" : code === "approval_denied" || code === "app_refused" ? "denied" : code === "mode_drafted" ? "drafted" : code === "sensitive_batched" ? "stopped" : "failed";
 
 /** The last act on a window, for the canvas overlay (cu9 reads it): where (window pixels from the frame's top-left), what, when. */
 export interface DesktopLastAct {
@@ -190,6 +197,8 @@ export interface DesktopDeps {
   gate?: (info: ActInfo) => ModeDecision | null;
   approve?: (req: OpApprovalRequest) => Promise<{ approved: boolean; message?: string }>;
   record?: (step: DesktopStep) => void | Promise<void>;
+  /** cu8: the owner's per-app yes (the node passes one, panes.ts). Absent: no per-app ask, and route foreground is refused. */
+  consent?: DesktopConsent;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -231,7 +240,7 @@ export interface DesktopOpInfo {
   auth: "pane-profile";
   params: Record<string, { type?: string; description?: string; required?: boolean; default?: string | number | boolean; enum?: (string | number)[] }>;
 }
-export type DesktopOpCode = UiaRunCode | "op_not_found" | "op_unavailable" | "mode_drafted" | "approval_denied" | "sensitive_batched";
+export type DesktopOpCode = UiaRunCode | ConsentCode | "op_not_found" | "op_unavailable" | "mode_drafted" | "sensitive_batched";
 export type DesktopOpResult =
   | { ok: true; tagged: { trust: "untrusted"; source: "app-op"; op: string; kind: "uia"; data: unknown }; step: DesktopStep }
   | { ok: false; code: DesktopOpCode; message: string; step?: DesktopStep };
@@ -311,6 +320,12 @@ export class DesktopOpRunner {
 
     const sens = opSensitivity(op);
     if (sens.sensitive && r.batched) return fail("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
+    if (this.d.consent) {
+      // cu8: an op is an act on its app. No open window: nothing to ask about, the run answers uia_no_window.
+      const win = matchWindow(await layer.windows(), planOf(op).window)[0];
+      const c = win ? await this.d.consent.check({ agentId: r.agentId, layer, win }) : ({ ok: true } as const);
+      if (!c.ok) return fail(c.code, c.message, { rule: c.rule });
+    }
     const info: ActInfo = { kind: "page_tool", label: `op:${op.name}`, origin: `${DESKTOP_APP_PREFIX}${r.app.slice(DESKTOP_APP_PREFIX.length)}`, irreversible: sens.sensitive, irreversible_class: sens.irreversible_class, state_changing: opChanges(op) };
     const g = await allow(this.d, info, {
       agent_id: r.agentId,
@@ -474,9 +489,15 @@ export class DesktopDriver {
       return { ok: false, verdict: verdictOf(code), code, message, step: s };
     };
     try {
-      if (req.route === "foreground") return await stop("foreground_needs_consent", "foreground input (bringing the window to the front or moving the real pointer) needs the owner's yes for this app in this mission, and that ask is not offered yet; use route background");
+      const foreground = req.route === "foreground";
+      if (foreground && !isInputVerb(req.verb)) return await stop("uia_not_supported", `route foreground is for the pointer and key verbs (click, type, key ...); ${req.verb} goes through its UIA pattern, use route background`);
+      if (foreground && !this.d.consent) return await stop("foreground_needs_consent", "foreground input (bringing the window to the front or moving the real pointer) needs the owner's yes for this app in this mission, and this node cannot ask for it; use route background");
       const layer = await this.layer();
       const win = await this.pick(layer, req.window);
+      if (this.d.consent) {
+        const c = await this.d.consent.check({ agentId: req.agentId, layer, win, foreground });
+        if (!c.ok) return await stop(c.code, c.message, c.rule);
+      }
       if (isInputVerb(req.verb)) return await this.input(layer, win, req, base, stop);
       let snap = this.last.get(win.handle);
       let node = req.ref ? snap?.nodes.find((n) => n.ref === req.ref) : snap && req.locator ? locateIn(snap.nodes, req.locator, false)?.node : undefined;
@@ -624,7 +645,8 @@ export class DesktopDriver {
     }, sens.sensitive);
     if (!g.ok) return stop(g.code, g.message, g.rule);
 
-    const o = req.signal ? { signal: req.signal } : {};
+    // route foreground only here: consent.check gave the owner's foreground yes for this app in this mission (act())
+    const o = { ...(req.signal ? { signal: req.signal } : {}), ...(req.route === "foreground" ? { route: "foreground" as const } : {}) };
     let r: UiaInputResult;
     if (verb === "click") r = await layer.click!(win, from!.at, o);
     else if (verb === "double_click") r = await layer.doubleClick!(win, from!.at, o);

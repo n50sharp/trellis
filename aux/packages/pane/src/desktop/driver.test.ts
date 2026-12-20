@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { FakeUia, FakeWindowState, fakeCalculator, fakeNotepad } from "./fake.ts";
 import type { UiaRect, UiaSnapshot, UiaWindow } from "./types.ts";
-import { DesktopDriver, DesktopOpRunner, isDesktopApp, type DesktopStep } from "./driver.ts";
+import { DesktopDriver, DesktopOpRunner, isDesktopApp, type DesktopDeps, type DesktopStep } from "./driver.ts";
+import { DesktopConsent, memoryConsentStore, type ConsentAsk, type ConsentChoice, type UiaAppInfo } from "./consent.ts";
 import type { UiaOpLike } from "./replay.ts";
 
 const calcRead: UiaOpLike = { name: "read_display", description: "Read the calculator display", params: {}, uia: { window: { name: "Calculator" }, steps: [{ verb: "readname", id: "CalculatorResults" }] } };
@@ -349,6 +350,11 @@ test("an AutomationId in camel case (DeleteButton) is read as words", async () =
 class RectUia extends FakeUia {
   /** runtimeId -> screen box; "42.0" is the window itself. */
   readonly boxes = new Map<string, UiaRect>();
+  /** cu8: the program of each window, as the newer helper reports it (handle -> identity). */
+  readonly info = new Map<string, UiaAppInfo>();
+  async appInfo(win: UiaWindow): Promise<UiaAppInfo | undefined> {
+    return this.info.get(win.handle);
+  }
   override async snapshot(win: UiaWindow, opts: { maxNodes?: number } = {}): Promise<UiaSnapshot> {
     const s = await super.snapshot(win, opts);
     for (const n of s.nodes) {
@@ -359,7 +365,7 @@ class RectUia extends FakeUia {
   }
 }
 
-function paintRig(mode: "allow" | "confirm" = "allow", approved = true) {
+function paintRig(mode: "allow" | "confirm" = "allow", approved = true, extra: Partial<DesktopDeps> = {}) {
   const uia = new RectUia();
   const w = new FakeWindowState({ handle: "0x77", title: "Paint - owner-holiday.png", className: "MSPaintApp", pid: 77, process: "mspaint" });
   w.rect = { w: 2560, h: 1440 };
@@ -384,7 +390,9 @@ function paintRig(mode: "allow" | "confirm" = "allow", approved = true) {
     approve: async (q: { summary: string }) => (asked.push(q.summary), { approved }),
     record: (s: DesktopStep) => void steps.push(s),
     sleep,
+    ...extra,
   };
+  uia.info.set(w.win.handle, { exePath: "C:\\Windows\\System32\\mspaint.exe", name: "Paint" });
   const d = new DesktopDriver(deps);
   const q = { process: "mspaint" };
   const inputs = () => uia.calls.filter((c) => c.startsWith("input") || c.startsWith("act "));
@@ -547,4 +555,114 @@ test("cu7: a pattern verb answers verdict delivered and is the last act too", as
   assert.equal(r.ok, true);
   assert.equal(r.verdict, "delivered");
   assert.equal(t.d.lastAct("0x77")!.verb, "invoke");
+});
+
+// --- cu8: the per-app approval and the separate foreground yes, through the driver (design 6.2; 11b Q4, Q8; 13 cu8) -----------
+
+function consentRig(answers: ConsentChoice[] = []) {
+  const asks: ConsentAsk[] = [];
+  const queue = [...answers];
+  const consent = new DesktopConsent({ store: memoryConsentStore(), ask: async (q) => (asks.push(q), { choice: queue.shift() ?? "mission" }), missionOf: (a) => (a === "a1" ? "m1" : a === "a2" ? "m2" : undefined) });
+  return { asks, consent };
+}
+
+test("cu8: the first act of a mission on an app asks 'Let Kheira use Paint?' once; the next act and the act's own asks are unchanged", async () => {
+  const c = consentRig();
+  const t = paintRig("allow", true, { consent: c.consent });
+  const snap = await t.d.snapshot(t.q);
+  assert.equal(c.asks.length, 0, "a snapshot is not an act: no ask");
+  const okRef = /(e\d+)[^\n]*id=OkButton/.exec(snap.text)![1]!;
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "invoke", ref: okRef })).ok, true);
+  assert.deepEqual(c.asks.map((a) => a.question), ["Let Kheira use Paint?"]);
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" })).ok, true);
+  assert.equal(c.asks.length, 1, "the same mission does not ask again");
+  assert.equal(t.asked.length, 0, "OK and Tab are not sensitive: no act ask either");
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "ctrl+s" })).ok, true);
+  assert.equal(t.asked.length, 1, "Save still asks on its own: the app yes does not cover a sensitive act");
+  assert.equal((await t.d.act({ agentId: "a2", window: t.q, verb: "key", key: "Tab" })).ok, true);
+  assert.equal(c.asks.length, 2, "another mission asks");
+});
+
+test("cu8: a no to the app sends nothing and answers denied; the next act asks again", async () => {
+  const c = consentRig(["no", "mission"]);
+  const t = paintRig("allow", true, { consent: c.consent });
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" });
+  assert.equal(r.ok, false);
+  assert.equal(r.ok ? "" : r.code, "approval_denied");
+  assert.equal(r.verdict, "denied");
+  assert.deepEqual(t.inputs(), [], "nothing was sent");
+  assert.equal(t.steps.at(-1)!.result, "denied");
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" })).ok, true);
+  assert.equal(c.asks.length, 2);
+});
+
+test("cu8: route foreground asks a second, separate yes per mission per app and then goes to the front", async () => {
+  const c = consentRig();
+  const t = paintRig("allow", true, { consent: c.consent });
+  await t.d.snapshot(t.q, { picture: true });
+  const fg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" });
+  assert.equal(fg.ok, true, fg.ok ? "" : `${fg.code} ${fg.message}`);
+  assert.deepEqual(c.asks.map((a) => a.kind), ["use", "foreground"]);
+  assert.ok(t.uia.calls.includes("front 0x77"), "the layer was asked for the foreground route");
+  await t.d.snapshot(t.q, { picture: true });
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" })).ok, true);
+  assert.equal(c.asks.length, 2, "once per mission per app");
+  await t.d.snapshot(t.q, { picture: true });
+  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 } })).ok, true);
+  assert.equal(t.uia.calls.filter((x) => x.startsWith("front")).length, 2, "a background act stays in the background");
+});
+
+test("cu8: a no to foreground sends nothing; a pattern verb never takes route foreground", async () => {
+  const c = consentRig(["mission", "no"]);
+  const t = paintRig("allow", true, { consent: c.consent });
+  await t.d.snapshot(t.q, { picture: true });
+  const fg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" });
+  assert.equal(fg.ok ? "" : fg.code, "approval_denied");
+  assert.deepEqual(t.inputs(), []);
+  const snap = await t.d.snapshot(t.q);
+  const okRef = /(e\d+)[^\n]*id=OkButton/.exec(snap.text)![1]!;
+  const pat = await t.d.act({ agentId: "a1", window: t.q, verb: "invoke", ref: okRef, route: "foreground" });
+  assert.equal(pat.ok ? "" : pat.code, "uia_not_supported");
+  assert.equal(c.asks.length, 2, "no ask for a pattern verb on route foreground");
+});
+
+test("cu8: a shell, Kheira's own window and an elevated app are refused by the driver before any ask", async () => {
+  const c = consentRig(["always", "always", "always"]);
+  const t = paintRig("allow", true, { consent: c.consent });
+  const cmd = new FakeWindowState({ handle: "0x88", title: "Command Prompt", className: "ConsoleWindowClass", pid: 88, process: "cmd" });
+  cmd.add({ controlType: "Button", name: "OK", automationId: "OkButton", patterns: ["Invoke"] });
+  t.uia.addWindow(cmd);
+  const own = new FakeWindowState({ handle: "0x89", title: "Kheira beta · Operation - Google Chrome", className: "Chrome_WidgetWin_1", pid: 89, process: "chrome" });
+  own.add({ controlType: "Button", name: "Approve", automationId: "approve", patterns: ["Invoke"] });
+  t.uia.addWindow(own);
+  for (const q of [{ process: "cmd" }, { process: "chrome" }]) {
+    const r = await t.d.act({ agentId: "a1", window: q, verb: "key", key: "Tab" });
+    assert.equal(r.ok ? "" : r.code, "app_refused", q.process);
+  }
+  t.w.elevated = true;
+  const el = await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" });
+  assert.equal(el.ok ? "" : el.code, "uia_elevated");
+  assert.equal(c.asks.length, 0);
+  assert.deepEqual(t.inputs(), []);
+});
+
+test("cu8: without a consent the driver keeps refusing foreground (needs_consent), as before cu8", async () => {
+  const t = paintRig();
+  await t.d.snapshot(t.q, { picture: true });
+  const fg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" });
+  assert.equal(fg.ok ? "" : fg.code, "foreground_needs_consent");
+});
+
+test("cu8: a learned op is an act on its app: the first run of a mission asks once, a no runs nothing", async () => {
+  const c = consentRig(["no", "mission"]);
+  const t = rig("allow");
+  const pad = t.uia.wins.find((w) => w.win.process === "Notepad")!;
+  (t.uia as FakeUia & { appInfo?: unknown }).appInfo = async (w: UiaWindow) => (w.handle === pad.win.handle ? { aumid: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", name: "Notepad" } : undefined);
+  const runner = new DesktopOpRunner({ ...t.deps, consent: c.consent, ops: () => [padEcho] });
+  const no = await runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "hi" } });
+  assert.equal(no.ok ? "" : no.code, "approval_denied");
+  assert.equal(t.uia.calls.some((x) => x.startsWith("act ")), false, "nothing ran");
+  assert.equal((await runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "hi" } })).ok, true);
+  assert.equal((await runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "again" } })).ok, true);
+  assert.deepEqual(c.asks.map((a) => a.question), ["Let Kheira use Notepad?", "Let Kheira use Notepad?"], "asked after the no, then not again");
 });

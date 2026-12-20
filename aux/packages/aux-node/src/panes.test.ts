@@ -12,7 +12,7 @@ import { fakeCore } from "../../pane/src/controller/fake.ts";
 import { paneTools, type PaneToolHost } from "../../tools/src/pane.ts";
 import { bindBrowserTabMission } from "./wire_services.ts";
 import type { MissionsHandle } from "./missions.ts";
-import { ADDON_RECONNECTING_PANE_ID, createAddonLink, desktopOpsFromSkills, learnedOpsFromSkills, LivePaneController, SocketCoreApi, startPaneSocket, startPanes, withDesktopPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
+import { ADDON_RECONNECTING_PANE_ID, createAddonLink, desktopConsent, desktopOpsFromSkills, learnedOpsFromSkills, LivePaneController, SocketCoreApi, startPaneSocket, startPanes, withDesktopPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
 import { CorePaneHost, agentPaneTools, probePaneHost, type PaneCore } from "../../agent-runtime/src/pane-host.ts";
 import { FakeUia, FakeWindowState, fakeCalculator, fakeNotepad } from "../../pane/src/desktop/fake.ts";
 import { createNodeDesktop, desktopSupported, helperLayer, helperMode, type DesktopStep, type UiaOpLike } from "../../pane/src/desktop/index.ts";
@@ -25,6 +25,8 @@ import { createBrowserExt } from "./browser_ext.ts";
 import { startMinionPages } from "./minion_pages.ts";
 import { paneCall, spawnMain, startFakeCore, tempEndpoint, writeConfig } from "./testutil.ts";
 import { wireMinionPages } from "./wire_ui_minion.ts";
+import { createAgentControl } from "./agent_control.ts";
+import { DESKTOP_APPS_FILE } from "../../pane/src/desktop/consent.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1849,6 +1851,105 @@ describe("cu7: computer_use desktop tools through the real path (picture, pointe
       assert.match(out(key), /^verdict: denied/);
       assert.equal(c.asked.length, 2);
       assert.deepEqual(inputs(c.uia), []);
+    } finally {
+      await c.done();
+    }
+  });
+});
+
+// ---------------------------------------------------------------- cu8: the per-app ask through the real owner ask
+// desktopRpc -> DesktopDriver.act -> DesktopConsent.check -> desktopConsent's ask -> askOwnerToRun (escalate on the core broker)
+// -> agentControl.onApprovalNotice (the chat's approvals); 'Always' read from <configDir>/desktop-apps.json.
+
+describe("cu8: per-app approval of the Windows desktop through the real ask (design 6.2; 11b Q4, Q8)", () => {
+  const NOTEPAD_AUMID = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
+  class IdUia extends FakeUia {
+    async appInfo(win: { handle: string }) {
+      return win.handle === "200" ? { aumid: NOTEPAD_AUMID, name: "Notepad" } : undefined;
+    }
+  }
+
+  async function consentChain(decision: "approve" | "deny" = "approve") {
+    const dir = makeTempDir("trellis-cu8-");
+    const core = fakeCore({ decision });
+    const ctl = new PaneController({ api: core.api });
+    const uia = new IdUia();
+    uia.addWindow(fakeNotepad());
+    const control = createAgentControl();
+    const seen: Array<{ agentId: string; notice: Record<string, unknown> }> = [];
+    const agentControl = { ...control, onApprovalNotice: (agentId: string, n: Parameters<typeof control.onApprovalNotice>[1]) => (seen.push({ agentId, notice: n as never }), control.onApprovalNotice(agentId, n)) };
+    const consent = desktopConsent({ configDir: dir, call: (m, p) => core.api.call(m, p), agentControl, missionOfAgent: (a) => (a === "coder" ? "m1" : a === "coder2" ? "m2" : undefined) });
+    const desktop = createNodeDesktop({ layer: () => uia, ops: () => [], consent, platform: "win32", sleep: async () => undefined });
+    const socketPath = path.join(dir, "pane.sock");
+    const srv = await startPaneSocket(ctl, socketPath, { desktop });
+    const escalations = () => core.calls.filter((c) => c.method === "escalate");
+    return {
+      dir, core, uia, control, seen, escalations,
+      act: async (agent: string, extra: Record<string, unknown> = {}) =>
+        (await paneCall(socketPath, "pane.act", { agent_id: agent, pane_id: "*", request: { kind: "desktop", action: "act", window: { process: "Notepad" }, verb: "key", key: "Tab", ...extra } })).result as { ok: boolean; verdict: string; code?: string },
+      async done() {
+        await ctl.closeAll("stop");
+        await srv.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it("the first act of a mission asks once in the acting agent's chat ('Let Kheira use Notepad?'), then acts; the mission does not ask again", async () => {
+    const c = await consentChain("approve");
+    try {
+      const first = await c.act("coder");
+      assert.equal(first.verdict, "delivered", JSON.stringify(first));
+      assert.equal(c.escalations().length, 1, "one owner ask on the core broker");
+      const esc = c.escalations()[0]!.params as { args: Record<string, unknown>; ttl_s: number };
+      assert.equal(esc.args.pane_id, "desktop");
+      assert.equal(esc.ttl_s, 900, "the broker's fixed 15 minute ticket");
+      const pending = c.seen.find((s) => s.notice.state === "pending")!;
+      assert.equal(pending.agentId, "coder", "announced for the agent that acts");
+      assert.equal(pending.notice.kind, "desktop");
+      assert.equal(pending.notice.mission_id, "m1", "the notice names the mission whose chat it belongs to");
+      assert.match(String(pending.notice.summary), /^Let Kheira use Notepad\?/);
+      const msg = c.control.approvals.messages().find((m) => m.approval.kind === "desktop");
+      assert.ok(msg, "the chat shows the ask");
+      assert.match(msg!.approval.summary, /^Let Kheira use Notepad\?/);
+      assert.equal((await c.act("coder")).verdict, "delivered");
+      assert.equal(c.escalations().length, 1, "same mission, same app: no second ask");
+      assert.equal((await c.act("coder2")).verdict, "delivered");
+      assert.equal(c.escalations().length, 2, "another mission asks");
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("a no sends nothing and answers denied; the next act asks again", async () => {
+    const c = await consentChain("deny");
+    try {
+      const r = await c.act("coder");
+      assert.equal(r.ok, false);
+      assert.equal(r.verdict, "denied");
+      assert.equal(c.uia.calls.some((x) => x.startsWith("input")), false, "nothing was sent");
+      c.core.state.decision = "approve";
+      assert.equal((await c.act("coder")).verdict, "delivered");
+      assert.equal(c.escalations().length, 2);
+    } finally {
+      await c.done();
+    }
+  });
+
+  it("'Always' in <configDir>/desktop-apps.json: no ask in any mission; foreground still asks once per mission", async () => {
+    const c = await consentChain("approve");
+    try {
+      fs.writeFileSync(path.join(c.dir, DESKTOP_APPS_FILE), JSON.stringify({ v: 1, apps: [{ app_id: `aumid:${NOTEPAD_AUMID.toLowerCase()}`, name: "Notepad", kind: "aumid", since: "2026-12-20T10:00:00.000Z", by: "mission:m0" }] }));
+      assert.equal((await c.act("coder")).verdict, "delivered");
+      assert.equal((await c.act("coder2")).verdict, "delivered");
+      assert.equal(c.escalations().length, 0, "Always covers background use");
+      const fg = await c.act("coder", { route: "foreground" });
+      assert.equal(fg.verdict, "delivered", JSON.stringify(fg));
+      assert.equal(c.escalations().length, 1, "foreground is a separate yes, never covered by Always");
+      assert.match(String(c.seen.find((s) => s.notice.state === "pending")!.notice.summary), /front/);
+      assert.equal((await c.act("coder", { route: "foreground" })).verdict, "delivered");
+      assert.equal(c.escalations().length, 1, "once per mission per app");
+      assert.ok(c.uia.calls.includes("front 200"));
     } finally {
       await c.done();
     }
