@@ -54,7 +54,8 @@ function isDateAtLeast1214(digits: string): boolean {
 /**
  * Capabilities known from the built-in table (v1.4.0 cu5, design section 5).
  * DeepSeek-V4.1-Flash-1214 (and later dated 1214+ ids) and deepseek-flash are trained
- * for computer use and take images natively. All others return false/false.
+ * for computer use. `image` is true for every id (cu16, owner 20 Dec 2026: all models take pictures; it is what Welcome writes,
+ * nothing gates on it).
  */
 export function lookupModelCapabilities(id: string): ModelCapabilities {
   const trimmed = id.trim().toLowerCase();
@@ -63,7 +64,7 @@ export function lookupModelCapabilities(id: string): ModelCapabilities {
   if (bare === "deepseek-flash") return { image: true, computer_use: true };
   const m = /^(?:deepseek-v4\.1-flash|deepseek-flash)-(\d{4}|\d{8})$/.exec(bare);
   const cu = m !== null && isDateAtLeast1214(m[1]!);
-  return { image: cu, computer_use: cu };
+  return { image: true, computer_use: cu };
 }
 
 const K = 1000;

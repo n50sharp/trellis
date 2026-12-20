@@ -1,7 +1,7 @@
 // vision_analyze: the agent looks at one
 // image and gets a text answer to a question about it. The image is a pane screenshot (pane id), a file in the agent's
-// workspace, or an https URL. The model call itself is a `VisionBackend` (vision_model.ts: the agent's own model when it
-// accepts images, else a configured vision model; always through the core egress). Toolset "vision".
+// workspace, or an https URL. The model call itself is a `VisionBackend` (vision_model.ts: the agent's own model, always
+// through the core egress; v1.4.0 cu16: every model takes pictures, no capability gate). Toolset "vision".
 
 import fs from "node:fs";
 import { obj, str, opt } from "@earendil-works/pi-schema";
@@ -11,12 +11,22 @@ import { resolveInWorkspace } from "./workspace.ts";
 
 export const VISION_TOOLSET = "vision";
 export const VISION_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-export const NO_VISION_MODEL_MESSAGE = "no model that can read images is set up - add one on the Welcome page / models list";
-/** The first "no image model" answer in a turn: clear and final, so the agent stops looking at the same screen. */
+export const NO_VISION_MODEL_MESSAGE = "no model is set up to look at pictures - add one on the Welcome page / models list";
+/** The first "no model" answer in a turn (no usable model at all; cu16: not about an image flag): clear and final, so the agent stops looking at the same screen. */
 export const NO_VISION_FIRST_MESSAGE =
-  "No model on this machine can read images. Do not take more screenshots or look at the screen again in this task; use the page text tools, or tell the owner once that an image model is needed.";
-/** Every later "no image model" answer in the same turn: short, and no screenshot or model call is made. */
-export const NO_VISION_AGAIN_MESSAGE = "still no image model - stop looking";
+  "No model is set up on this machine to look at pictures. Do not take more screenshots or look at the screen again in this task; use the page text tools, or tell the owner once that a model is needed.";
+/** Every later "no model" answer in the same turn: short, and no screenshot or model call is made. */
+export const NO_VISION_AGAIN_MESSAGE = "still no model for pictures - stop looking";
+/** Marks a result where the model itself refused the picture (HTTP 4xx other than 408/429); the loop then blocks further looks this turn. */
+export const VISION_REFUSED_DETAILS_KEY = "refused_by_model";
+
+/** The model answered a picture with a client error (not a rate limit): its own words are the message. */
+export class VisionRefusedError extends ToolError {
+  constructor(message: string) {
+    super("E_UPSTREAM", message);
+    this.name = "VisionRefusedError";
+  }
+}
 /** Marks a no-model answer in the result details; the agent loop counts these per turn (agent-runtime loop.ts). */
 export const NO_VISION_DETAILS_KEY = "no_vision_model";
 
@@ -27,7 +37,7 @@ export interface VisionImage {
 
 export interface VisionBackend {
   analyze(req: { image: VisionImage; question: string; agentId: string; signal?: AbortSignal }): Promise<string>;
-  /** Whether an image-capable model is configured for this agent. */
+  /** Whether a usable model (an API the vision request supports) is configured for this agent. */
   hasModel?(agentId: string): boolean;
   /** A screenshot of an open pane, or null when the pane is unknown to this agent. */
   screenshot?(paneId: string, agentId: string, signal?: AbortSignal): Promise<VisionImage | null>;
@@ -85,7 +95,7 @@ export function visionTools(backend: (ctx: ToolContext) => VisionBackend | undef
       image: str({ minLength: 1, maxLength: 2048, description: "pane id, workspace file path, or https URL" }),
       question: opt(str({ maxLength: 2000 })),
     }),
-    available: (ctx) => (backend(ctx) ? true : "no image-capable model is configured"),
+    available: (ctx) => (backend(ctx) ? true : "no vision backend is configured"),
     timeoutMs: 120_000,
     maxResultBytes: 16_000,
     parallelSafe: true,
@@ -136,7 +146,14 @@ export function visionTools(backend: (ctx: ToolContext) => VisionBackend | undef
         image = shot;
       }
       const question = args.question?.trim() || "Describe this image in detail, including any text in it.";
-      const answer = await b.analyze({ image, question, agentId: ctx.agentId, signal });
+      let answer: string;
+      try {
+        answer = await b.analyze({ image, question, agentId: ctx.agentId, signal });
+      } catch (e) {
+        // the model refused the picture: the provider's own error, once; the loop blocks looking again (turn_stop.ts)
+        if (e instanceof VisionRefusedError) return { text: `${e.code} ${e.message}`, isError: true, details: { [VISION_REFUSED_DETAILS_KEY]: true } };
+        throw e;
+      }
       // The picture of a desktop window is the app's own content: the answer is tagged untrusted, like desktop_snapshot's text
       if (src.kind === "pane" && isDesktopPane(src.id)) {
         return { text: `${DESKTOP_UNTRUSTED_NOTE}\n${answer || "(the model gave no text)"}`, details: { source: src.kind, mediaType: image.mediaType, desktop: true, trust: "untrusted" } };

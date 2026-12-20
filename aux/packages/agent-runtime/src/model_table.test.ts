@@ -107,7 +107,7 @@ test("cu5: lookupModelCapabilities marks DeepSeek V4.1 Flash 1214+ and deepseek-
   assert.equal(lookupModelLimits("deepseek/deepseek-v4.1-flash-1214")?.window, 1_000_000);
 });
 
-test("cu5: lookupModelCapabilities returns false/false for older DeepSeek, undated, invalid date, and other models", () => {
+test("cu5: lookupModelCapabilities returns computer_use false for older DeepSeek, undated, invalid date, and other models; image is true (cu16)", () => {
   for (const id of [
     "deepseek/deepseek-v4-flash-0731",
     "deepseek/deepseek-v4-flash-1220",
@@ -124,6 +124,15 @@ test("cu5: lookupModelCapabilities returns false/false for older DeepSeek, undat
     "gpt-5",
     "unknown-model",
   ]) {
-    assert.deepEqual(lookupModelCapabilities(id), { image: false, computer_use: false }, id);
+    assert.deepEqual(lookupModelCapabilities(id), { image: true, computer_use: false }, id);
   }
+});
+
+test("cu16: lookupModelCapabilities returns image true for every id (claude, nous, ryzen-like, unknown future); computer_use unchanged", () => {
+  for (const id of ["claude-opus-5-5", "claude-sonnet-5-5[1m]", "Deepseek v4.1 flash", "nous/deepseek-v4.1-flash-1214", "qwen3-30b-a3b-ryzen", "zz-future-9"]) {
+    assert.equal(lookupModelCapabilities(id).image, true, id);
+  }
+  assert.equal(lookupModelCapabilities("claude-opus-5-5").computer_use, false);
+  assert.equal(lookupModelCapabilities("zz-future-9").computer_use, false);
+  assert.equal(lookupModelCapabilities("nous/deepseek-v4.1-flash-1214").computer_use, true);
 });

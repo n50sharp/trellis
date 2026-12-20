@@ -77,7 +77,7 @@ export interface CatalogModel {
   context_window: number;
   max_output: number;
   cost: CatalogModelCost;
-  /** Model capabilities from models.toml (e.g. "text", "tools", "reasoning", "image", "computer_use"). */
+  /** Model capabilities from models.toml (e.g. "text", "tools", "reasoning", "image", "computer_use"). "image" is accepted and not read: every model takes pictures (cu16). */
   capabilities?: string[];
   reasoning_effort?: string;
   name?: string;
@@ -191,7 +191,6 @@ const ADAPTIVE_THINKING = /^claude-(?:(?:sonnet|opus|haiku|fable)-5|opus-4-[678]
 /** Converts a catalog model from bus.hello into a pi-ai Model with its real baseUrl. */
 export function toPiModel(entry: CatalogModel): Model<SupportedApi> {
   const caps = entry.capabilities ?? [];
-  const hasImage = caps.includes("image") || caps.includes("vision");
   // With an effort set, only the effort changes: pi would otherwise move the system prompt to the "developer" role,
   // which OpenAI-compatible providers behind the core egress need not know.
   const compat = !reasoningEffortOf(entry)
@@ -208,7 +207,7 @@ export function toPiModel(entry: CatalogModel): Model<SupportedApi> {
     api: entry.api,
     provider: entry.provider,
     baseUrl: entry.baseUrl ?? entry.base_url ?? DEFAULT_BASE_URLS[entry.api],
-    input: hasImage ? ["text", "image"] : ["text"],
+    input: ["text", "image"], // v1.4.0 cu16: every model takes pictures, whatever its capabilities say
     cost: {
       input: entry.cost.input,
       output: entry.cost.output,

@@ -6,7 +6,7 @@ import type { Agent, AgentEvent } from "@earendil-works/pi-agent-core";
 import type { TextContent } from "@earendil-works/pi-ai";
 import { redactSecrets } from "@trellis/aux-sdk";
 import { isWaitCall, sameResultText, type GuardNotice } from "@trellis/tools";
-import { NO_VISION_DETAILS_KEY } from "../../tools/src/vision.ts";
+import { NO_VISION_DETAILS_KEY, VISION_REFUSED_DETAILS_KEY } from "../../tools/src/vision.ts";
 import { CARRY_ON_TIMES, keepGoingLine, stillWorkingLine } from "./carry_on.ts";
 import { DENIAL_BREAKER_TEXT, denialBreakerMessage, isDenial, resultCode } from "./denial.ts";
 import type { AgentRuntime } from "./loop.ts";
@@ -30,7 +30,7 @@ export type TurnStop =
   | { kind: "cap"; reason: CapReason; detail: string }
   /** T078: the denial breaker tripped (its guard notice was sent when it tripped). */
   | { kind: "denial"; limit: number }
-  /** R87: the agent kept looking at the screen with no image model. */
+  /** R87: the agent kept looking at the screen with no model set up for pictures, or after the model refused a picture (cu16). */
   | { kind: "vision" }
   /** K16: the same look-only call was refused as a duplicate, or a tool failed the same way, three times in a row. */
   | { kind: "repeat"; text: string }
@@ -59,7 +59,7 @@ export interface StopTurnView {
 
 /** R87: the one line the owner gets when the agent kept looking after the block. */
 export const VISION_STOP_TEXT =
-  "No model on this machine can read images, so I stopped looking at the screen. Add an image model (Welcome page / models list) if you want me to look at pages.";
+  "I stopped looking at the screen because no model is set up to look at pictures, or the model refused the picture (its own error is above). Check the model on the Welcome page / models list if you want me to look at pages.";
 
 /** K16: how long a turn may go without a step or model output before being ended. */
 export const STALL_LIMIT_MS = 120_000;
@@ -121,10 +121,10 @@ export const CRON_CLARIFY_REFUSAL =
   "clarify is unavailable: this is an unattended scheduled (cron) run and nobody can answer. " +
   "Decide with the information you have, or stop and say plainly why the job cannot be done.";
 
-/** R87: after this many "no image model" answers in one turn, further vision_analyze calls are blocked at the gate. */
+/** R87: after this many "no model" answers in one turn, further vision_analyze calls are blocked at the gate. A refusal by the model counts as all of them (cu16: its error is shown once). */
 const VISION_NO_MODEL_LIMIT = 3;
 const VISION_BLOCKED_REASON =
-  "E_CAP_REACHED No model on this machine can read images, and vision_analyze already said so. Do not look at the screen again in this task; use the page text tools, or tell the owner once that an image model is needed.";
+  "E_CAP_REACHED vision_analyze already said it cannot look (no model set up, or the model refused the picture). Do not look at the screen again in this task; use the page text tools, or tell the owner once what it said.";
 
 /** Arguments as one string with sorted keys, so {a,b} and {b,a} compare equal. */
 function stableArgs(v: unknown): string {
@@ -435,7 +435,7 @@ export async function beforeTool(
     stopTurn(turn, { kind: "cap", reason: "tool_cap", detail: `tool_calls cap (${limit}) reached before ${call.name}` });
     return { block: true, reason: `E_CAP_REACHED tool_calls cap (${limit}) reached`, terminate: true };
   }
-  // R87: the 3rd "no image model" answer has been given; looking again is blocked (not counted as a tool call), the 2nd block ends the turn.
+  // R87: the 3rd "no model" answer (or one refusal by the model) has been given; looking again is blocked (not counted as a tool call), the 2nd block ends the turn.
   if (call.name === "vision_analyze" && turn.noVisionAnswers >= VISION_NO_MODEL_LIMIT) {
     turn.visionBlocked++;
     if (turn.visionBlocked < 2) return { block: true, reason: VISION_BLOCKED_REASON };
@@ -475,7 +475,7 @@ export function finishCheck(rt: AgentRuntime, turn: ActiveTurnState, hadToolResu
 }
 
 /**
- * After each tool result: R87 counts the vision tool's "no image model" answers (the tool marks them in `details.data`); the
+ * After each tool result: R87 counts the vision tool's "no model" answers and its refusals by the model (the tool marks them in `details.data`); the
  * T078 denial breaker counts denials and, on the tripping one, sends guard_notice {denial_breaker}, adds the fixed
  * stop-and-ask text for the model and marks the result terminating so the turn ends.
  */
@@ -488,6 +488,8 @@ export function afterTool<R extends { content: Array<{ type: string; text?: stri
   if (!turn) return r;
   const data = (r.details as { data?: Record<string, unknown> } | undefined)?.data;
   if (toolName === "vision_analyze" && data?.[NO_VISION_DETAILS_KEY] === true) turn.noVisionAnswers++;
+  // cu16: the model itself refused the picture; its own error went back once, so the next look is already blocked
+  if (toolName === "vision_analyze" && data?.[VISION_REFUSED_DETAILS_KEY] === true) turn.noVisionAnswers = VISION_NO_MODEL_LIMIT;
   const denied = isDenial(toolName, r as never);
   if (turn.denials.record(denied)) {
     stopTurn(turn, { kind: "denial", limit: turn.denials.limit });

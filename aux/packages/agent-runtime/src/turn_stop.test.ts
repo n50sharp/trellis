@@ -44,7 +44,7 @@ const BUDGET_LINE = "The daily budget is used up. Raise it with trellis budget s
 const CAP_DETAIL = "input_tokens cap (10) reached (used 12)";
 const CLARIFY = "Which one?\n1. a\n2. b";
 const VISION_STOP_TEXT =
-  "No model on this machine can read images, so I stopped looking at the screen. Add an image model (Welcome page / models list) if you want me to look at pages.";
+  "I stopped looking at the screen because no model is set up to look at pictures, or the model refused the picture (its own error is above). Check the model on the Welcome page / models list if you want me to look at pages.";
 
 type Cause = "budget" | "cap" | "denial" | "vision" | "error" | "cancelled" | "clarify";
 const CAUSES: Cause[] = ["budget", "cap", "denial", "vision", "error", "cancelled", "clarify"];

@@ -62,7 +62,7 @@ test("V13J toPiModel without an effective effort is exactly as before (no compat
       api: entry.api,
       provider: entry.provider,
       baseUrl: types.toPiModel(entry).baseUrl,
-      input: ["text"],
+      input: ["text", "image"],
       cost: { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1 },
       reasoning: entry.capabilities!.includes("reasoning"),
       contextWindow: 200_000,
@@ -75,11 +75,18 @@ test("V13J toPiModel without an effective effort is exactly as before (no compat
 const supportsComputerUse = (entry: CatalogModel): boolean =>
   (types as unknown as { supportsComputerUse: (e: CatalogModel) => boolean }).supportsComputerUse(entry);
 
-test("cu5: toPiModel sets input to [text, image] iff image is in capabilities", () => {
-  assert.deepEqual(types.toPiModel(model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "image"])).input, ["text", "image"]);
-  assert.deepEqual(types.toPiModel(model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "reasoning", "image", "computer_use"])).input, ["text", "image"]);
-  assert.deepEqual(types.toPiModel(model("deepseek/deepseek-v4-flash-0731", "openai-completions", undefined, ["text", "tools"])).input, ["text"]);
-  assert.deepEqual(types.toPiModel(model("deepseek/deepseek-v4-flash-0731", "openai-completions", undefined, ["text", "tools", "reasoning"])).input, ["text"]);
+test("cu16: toPiModel sets input to [text, image] for every entry, with or without an image flag", () => {
+  const future = model("zz-future-9", "openai-completions");
+  delete future.capabilities;
+  const cases: Array<[string, CatalogModel]> = [
+    ["claude preset-like", model("claude-opus-5-5", "anthropic-messages", undefined, ["text", "tools"])],
+    ["ryzen-like", model("qwen-local", "openai-completions", undefined, ["text", "tools", "reasoning"])],
+    ["nous", { ...model("deepseek/deepseek-v4-flash-0731", "openai-completions", undefined, ["text", "tools"]), provider: "nous" }],
+    ["unknown future id, capabilities undefined", future],
+    ["explicit image", model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "image"])],
+    ["image and computer_use", model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "reasoning", "image", "computer_use"])],
+  ];
+  for (const [name, entry] of cases) assert.deepEqual(types.toPiModel(entry).input, ["text", "image"], name);
 });
 
 test("cu5: supportsComputerUse checks computer_use in capabilities", () => {

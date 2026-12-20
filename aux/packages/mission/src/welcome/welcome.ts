@@ -243,7 +243,8 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       const enableCu = tableCaps.computer_use || liveImage;
       const caps = ["text", "tools"];
       if (reasons || enableCu) caps.push("reasoning");
-      if (enableCu || tableCaps.image || modelHasCap(before, "image")) caps.push("image");
+      // cu16: every model takes pictures (the table says so for every id); the flag is written, read by nothing as a gate
+      if (tableCaps.image) caps.push("image");
       if (enableCu || modelHasCap(before, "computer_use")) caps.push("computer_use");
       const section =
         `[model.${JSON.stringify(model)}]\n` +

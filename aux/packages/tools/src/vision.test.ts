@@ -4,8 +4,9 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { Registry } from "./registry.ts";
-import { visionTools, classifySource, sniffImage, NO_VISION_FIRST_MESSAGE, type VisionBackend, type VisionImage } from "./vision.ts";
-import { createModelVisionBackend, pickVisionModel, type VisionModelEntry } from "./vision_model.ts";
+import { visionTools, classifySource, VISION_REFUSED_DETAILS_KEY, sniffImage, NO_VISION_FIRST_MESSAGE, type VisionBackend, type VisionImage } from "./vision.ts";
+import { createModelVisionBackend, pickVisionModel, acceptsImages, type VisionModelEntry } from "./vision_model.ts";
+import { ToolError } from "./registry.ts";
 import { makeCtx, permitCore, tempDir, rmrf, text } from "./testutil.ts";
 
 // 1x1 PNG
@@ -115,7 +116,7 @@ test("vision_analyze is hidden without a backend", async () => {
   try {
     const { available, hidden } = await t.reg.availability(t.ctx);
     assert.equal(available.length, 0);
-    assert.match(hidden[0]!.reason, /image-capable/);
+    assert.match(hidden[0]!.reason, /no vision backend/);
   } finally {
     t.done();
   }
@@ -127,12 +128,117 @@ const text_only: VisionModelEntry = { id: "small", provider: "p", api: "anthropi
 const claude: VisionModelEntry = { id: "claude-x", provider: "anthropic", api: "anthropic-messages", capabilities: ["image", "tools"], base_url: "https://api.anthropic.com" };
 const gpt: VisionModelEntry = { id: "gpt-v", provider: "openai", api: "openai-completions", capabilities: ["vision"], base_url: "https://api.openai.com/v1" };
 
-test("pickVisionModel: the agent's own model when it takes images, else a configured one", () => {
+test("pickVisionModel: the agent's own model is always the pick, whether or not its entry lists an image flag", () => {
   assert.deepEqual(pickVisionModel([text_only, claude, gpt], claude)?.via, "agent");
-  const other = pickVisionModel([text_only, gpt, claude], text_only);
-  assert.equal(other?.via, "configured");
-  assert.equal(other?.model.id, "gpt-v");
-  assert.equal(pickVisionModel([text_only], text_only), undefined);
+  // cu16: no picture gate. A text-only-looking agent model is picked as itself, never swapped for a catalog model.
+  const own = pickVisionModel([text_only, gpt, claude], text_only);
+  assert.equal(own?.via, "agent");
+  assert.equal(own?.model.id, "small");
+  assert.equal(pickVisionModel([text_only], text_only)?.via, "agent");
+});
+
+// ------------------------------------------------------------------------------------------ cu16: no picture gate
+
+const agentNoImage: VisionModelEntry = { id: "claude-x", provider: "anthropic", api: "anthropic-messages", capabilities: ["text", "tools", "reasoning"] };
+const nousVision: VisionModelEntry = { id: "nous-vision", provider: "nous", api: "openai-completions", capabilities: ["image"], base_url: "https://nous.example/v1" };
+
+test("cu16: acceptsImages is true for every entry, with or without an image flag", () => {
+  const entries: Array<[string, VisionModelEntry]> = [
+    ["claude preset-like", { id: "claude-opus-5-5", provider: "anthropic", api: "anthropic-messages", capabilities: ["text", "tools"] }],
+    ["ryzen-like", { id: "qwen-local", provider: "ryzen", api: "openai-completions", capabilities: ["text", "tools", "reasoning"] }],
+    ["nous", { id: "Deepseek v4.1 flash", provider: "nous", api: "openai-completions" , capabilities: ["text", "tools"] }],
+    ["unknown future id, no capabilities field", { id: "zz-future-9", provider: "future", api: "openai-completions" }],
+    ["explicit image", { id: "gpt-v", provider: "openai", api: "openai-completions", capabilities: ["image"] }],
+  ];
+  for (const [name, e] of entries) assert.equal(acceptsImages(e), true, name);
+});
+
+test("cu16: an agent model with no image flag is used for the picture even when an image-flagged Nous entry is first in the catalog", async () => {
+  const catalog = [nousVision, agentNoImage];
+  assert.deepEqual(pickVisionModel(catalog, agentNoImage), { model: agentNoImage, via: "agent" });
+  const reqs: Array<{ url: string }> = [];
+  const backend = createModelVisionBackend({
+    catalog: () => catalog,
+    agentModel: () => agentNoImage,
+    fetchFor: () => async (url) => {
+      reqs.push({ url });
+      return { status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "a green leaf" }] }) };
+    },
+  });
+  assert.equal(backend.hasModel!("a"), true);
+  assert.equal(await backend.analyze({ image: { mediaType: "image/png", base64: "QUJD" }, question: "q", agentId: "a" }), "a green leaf");
+  assert.deepEqual(reqs.map((r) => r.url), ["https://api.anthropic.com/v1/messages"]);
+  assert.ok(!reqs.some((r) => r.url.includes("nous.example")));
+
+  const t = setup(backend);
+  try {
+    fs.writeFileSync(path.join(t.ws, "s.png"), PNG);
+    const res = await t.call({ image: "s.png", question: "q" });
+    assert.notEqual(res.isError, true, text(res));
+    assert.equal(text(res), "a green leaf");
+    assert.notEqual(text(res), NO_VISION_FIRST_MESSAGE);
+    assert.equal((res.details as { data?: Record<string, unknown> }).data?.no_vision_model, undefined);
+    assert.equal(reqs.length, 2, "one request per analyze, none to the catalog's other model");
+  } finally {
+    t.done();
+  }
+});
+
+// ------------------------------------------------------------------------------------------ cu16: a model that refuses pictures
+
+function refusingBackend(status: number, body: string) {
+  const calls: string[] = [];
+  const backend = createModelVisionBackend({
+    catalog: () => [nousVision, agentNoImage],
+    agentModel: () => agentNoImage,
+    fetchFor: () => async (url) => {
+      calls.push(url);
+      return { status, text: async () => body };
+    },
+  });
+  return { backend, calls };
+}
+const REFUSAL_BODY = JSON.stringify({ error: { message: "image input is not supported by this model" } });
+
+test("cu16: VISION_REFUSED_DETAILS_KEY is refused_by_model", () => {
+  assert.equal(VISION_REFUSED_DETAILS_KEY, "refused_by_model");
+});
+
+test("cu16: a 400 'image input is not supported' is the provider's own words in a ToolError; one request, no retry, no other model", async () => {
+  const { backend, calls } = refusingBackend(400, REFUSAL_BODY);
+  await assert.rejects(
+    () => backend.analyze({ image: { mediaType: "image/png", base64: "QUJD" }, question: "q", agentId: "a" }),
+    (e: unknown) => e instanceof ToolError && /image input is not supported by this model/.test(e.message) && /HTTP 400/.test(e.message),
+  );
+  assert.deepEqual(calls, ["https://api.anthropic.com/v1/messages"]);
+});
+
+test("cu16: vision_analyze on a refusing model is E_UPSTREAM with the provider words and the refused_by_model marker; 404 and 422 too; 429 and 500 do not", async () => {
+  const KEY = "refused_by_model";
+  const run = async (status: number) => {
+    const { backend, calls } = refusingBackend(status, status === 429 ? "slow down" : REFUSAL_BODY);
+    const t = setup(backend);
+    try {
+      fs.writeFileSync(path.join(t.ws, "s.png"), PNG);
+      const res = await t.call({ image: "s.png", question: "q" });
+      assert.equal(calls.length, 1, `status ${status}: exactly one request`);
+      return res;
+    } finally {
+      t.done();
+    }
+  };
+  const marked = (r: { details?: unknown }) => (r.details as { data?: Record<string, unknown> } | undefined)?.data?.[KEY] === true;
+  const r400 = await run(400);
+  assert.equal(r400.isError, true);
+  assert.match(text(r400), /^E_UPSTREAM/);
+  assert.match(text(r400), /image input is not supported by this model/);
+  assert.equal(marked(r400), true);
+  assert.equal(marked(await run(404)), true, "404");
+  assert.equal(marked(await run(422)), true, "422");
+  const r429 = await run(429);
+  assert.equal(r429.isError, true);
+  assert.equal(marked(r429), false, "a rate limit is transient: the model may retry");
+  assert.equal(marked(await run(500)), false, "500");
 });
 
 test("model backend: a fake image-capable model gets the image (anthropic shape)", async () => {
@@ -153,11 +259,11 @@ test("model backend: a fake image-capable model gets the image (anthropic shape)
   assert.equal(reqs[0]!.body.messages[0].content[1].text, "what?");
 });
 
-test("model backend: a text-only agent model falls back to the configured vision model (openai shape)", async () => {
+test("model backend: an openai-completions agent model gets the image (openai shape)", async () => {
   const reqs: Array<{ url: string; body: any }> = [];
   const backend = createModelVisionBackend({
     catalog: () => [text_only, gpt],
-    agentModel: () => text_only,
+    agentModel: () => gpt,
     fetchFor: () => async (url, init) => {
       reqs.push({ url, body: JSON.parse(init.body) });
       return { status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "a blue square" } }] }) };
@@ -169,13 +275,18 @@ test("model backend: a text-only agent model falls back to the configured vision
   assert.equal(reqs[0]!.body.messages[0].content[1].image_url.url, "data:image/jpeg;base64,QUJD");
 });
 
-test("model backend: no image-capable model and upstream errors give short errors", async () => {
-  const none = createModelVisionBackend({ catalog: () => [text_only], agentModel: () => text_only, fetchFor: () => async () => ({ status: 200, text: async () => "" }) });
-  await assert.rejects(() => none.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /no model that can read images is set up/);
+test("model backend: no usable model and upstream errors give short errors", async () => {
+  const unsupported: VisionModelEntry = { id: "g", provider: "google", api: "google-genai", capabilities: ["image"] };
+  const none = createModelVisionBackend({ catalog: () => [], agentModel: () => undefined, fetchFor: () => async () => ({ status: 200, text: async () => "" }) });
+  assert.equal(none.hasModel!("a"), false);
+  await assert.rejects(() => none.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /no model is set up to look at pictures/);
+  const odd = createModelVisionBackend({ catalog: () => [unsupported], agentModel: () => unsupported, fetchFor: () => async () => ({ status: 200, text: async () => "" }) });
+  assert.equal(odd.hasModel!("a"), false);
+  await assert.rejects(() => odd.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /no model is set up to look at pictures/);
   const bad = createModelVisionBackend({ catalog: () => [claude], agentModel: () => claude, fetchFor: () => async () => ({ status: 429, text: async () => "slow down" }) });
   await assert.rejects(() => bad.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /HTTP 429: slow down/);
 
-  // vision_analyze tool answers one plain line when no image-capable model is configured.
+  // vision_analyze tool answers one plain line when there is no usable model at all.
   const t = setup(none);
   try {
     fs.writeFileSync(path.join(t.ws, "s.png"), PNG);

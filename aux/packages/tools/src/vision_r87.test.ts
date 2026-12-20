@@ -41,15 +41,15 @@ test("first no-model answer is the full final message; the 2nd and 3rd are short
   try {
     const first = await t.call({ image: "pane-1" });
     assert.equal(text(first), NO_VISION_FIRST_MESSAGE);
-    assert.match(text(first), /^No model on this machine can read images\./);
+    assert.match(text(first), /^No model is set up on this machine to look at pictures\./);
     assert.match(text(first), /Do not take more screenshots or look at the screen again in this task/);
     assert.match(text(first), /page text tools/);
-    assert.match(text(first), /tell the owner once that an image model is needed/);
+    assert.match(text(first), /tell the owner once that a model is needed/);
     const second = await t.call({ image: "pane-1", question: "a different question" });
     const third = await t.call({ image: "other.png" });
     assert.equal(text(second), NO_VISION_AGAIN_MESSAGE);
     assert.equal(text(third), NO_VISION_AGAIN_MESSAGE);
-    assert.match(NO_VISION_AGAIN_MESSAGE, /still no image model - stop looking/);
+    assert.match(NO_VISION_AGAIN_MESSAGE, /still no model for pictures - stop looking/);
     assert.ok(NO_VISION_AGAIN_MESSAGE.length < NO_VISION_FIRST_MESSAGE.length / 2);
     assert.deepEqual(calls, { analyze: 0, screenshot: 0 });
   } finally {

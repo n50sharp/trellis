@@ -8,7 +8,7 @@ import { test, afterEach, describe } from "node:test";
 import { CoreClient } from "@trellis/aux-sdk";
 import { connectBus } from "./bus.ts";
 import { AgentRuntime } from "./loop.ts";
-import { NO_VISION_FIRST_MESSAGE, NO_VISION_AGAIN_MESSAGE } from "../../tools/src/vision.ts";
+import { NO_VISION_FIRST_MESSAGE } from "../../tools/src/vision.ts";
 import { startFakeCoreAndUpstream } from "./test-harness.ts";
 import type { AgentProfile, CatalogModel, TurnRunResult } from "./types.ts";
 
@@ -129,7 +129,7 @@ test("D16: AgentRuntime with vision and no web binds ctx.fetch for https vision_
   }
 });
 
-test("D25: AgentRuntime vision_analyze without an image-capable model answers one plain line", async () => {
+test("D25/cu16: AgentRuntime vision_analyze with a model that has no image flag still reads the picture with its own model", async () => {
   const textCatalog: CatalogModel[] = [
     { id: "text-only", provider: "anthropic", api: "anthropic-messages", egress_profile: "anthropic", context_window: 200_000, max_output: 4096, cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }, capabilities: ["tools"] },
   ];
@@ -144,6 +144,7 @@ test("D25: AgentRuntime vision_analyze without an image-capable model answers on
     caps: { turns: 20, tool_calls: 40, input_tokens: 5_000_000, wall_s: 60 },
   };
   const fake = await startFakeCoreAndUpstream();
+  fake.setWebHandler(() => ({ status: 200, headers: { "content-type": "image/png" }, body: PNG_1X1 as unknown as string }));
   const core = new CoreClient({ endpoint: fake.coreEndpoint });
   await core.hello();
   const [auxBus, bus] = await Promise.all([fake.attachBus("overlord-assist", "launch-d25"), connectBus(fake.coreEndpoint)]);
@@ -155,16 +156,21 @@ test("D25: AgentRuntime vision_analyze without an image-capable model answers on
       type: "anthropic_tool_calls",
       calls: [{ id: "tc-d25", name: "vision_analyze", input: { image: "https://images.example.test/cat.png", question: "what animal?" } }],
     });
-    fake.enqueueStep({ type: "anthropic_text", chunks: ["No image model is configured."] });
+    fake.enqueueStep({ type: "http_error", status: 200, body: JSON.stringify({ content: [{ type: "text", text: "a small cat" }] }) });
+    fake.enqueueStep({ type: "anthropic_text", chunks: ["It is a small cat."] });
 
     await auxBus.call("turn.run", { session_id: "s-d25", turn_id: "t-d25", text: "describe the image" });
 
-    const toolResultTurn = fake.upstreamRequests[1]?.parsedBody as { messages?: Array<{ content?: Array<{ type?: string; is_error?: boolean; content?: string }> }> } | undefined;
+    const toolResultTurn = fake.upstreamRequests[2]?.parsedBody as { messages?: Array<{ content?: Array<{ type?: string; is_error?: boolean; content?: string }> }> } | undefined;
     const tr = toolResultTurn?.messages?.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((b) => b.type === "tool_result");
     assert.ok(tr, "expected tool_result in follow-up turn");
     assert.notEqual(tr.is_error, true);
-    // The first answer in a turn is the clear, final one.
-    assert.equal(String(tr.content), NO_VISION_FIRST_MESSAGE);
+    // cu16: no picture gate. The picture went to the agent's own model (request 1 carries the image) and its text came back.
+    const visionReq = fake.upstreamRequests[1]?.parsedBody as { model?: string; messages?: Array<{ content?: Array<{ type?: string }> }> } | undefined;
+    assert.ok(visionReq?.messages?.[0]?.content?.some((c) => c.type === "image"), "the picture reached the model");
+    assert.equal(visionReq?.model, "text-only");
+    assert.notEqual(String(tr.content), NO_VISION_FIRST_MESSAGE);
+    assert.match(String(tr.content), /a small cat/);
   } finally {
     await runtime.close();
     bus.close();
@@ -272,46 +278,47 @@ function toolResultTexts(h: Awaited<ReturnType<typeof createHarness>>, ids: stri
 }
 
 describe("R87: no image-reading model", () => {
-  test("1st answer is the full message, 2nd and 3rd the short one, the 4th call is blocked; the turn then ends normally", async () => {
+  // cu16: every model takes pictures, so the tool answers "no model" only when NO usable model exists, and this harness cannot
+  // produce that (the agent's chat model has to be an anthropic-messages entry for the fake upstream). The R87 gate is driven
+  // here by the other thing that counts toward it: a model that refuses the picture at run time (refused_by_model).
+  const REFUSE = { type: "http_error" as const, status: 400, body: JSON.stringify({ error: { message: "image input is not supported by this model" } }) };
+
+  test("a catalog model with no image flag reads the picture with its own model: nothing is answered by the no-model path or blocked", async () => {
     const h = await createHarness(NO_IMAGE_CATALOG);
     cleanups.push(() => h.cleanup());
-    for (let i = 1; i <= 4; i++) h.fake.enqueueStep(look(i));
-    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["No image model here; I will use page text."] });
+    h.fake.enqueueStep(look(1));
+    h.fake.enqueueStep({ type: "http_error", status: 200, body: JSON.stringify({ content: [{ type: "text", text: "a red dot" }] }) });
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["It is a red dot."] });
     const res = (await h.auxBus.call("turn.run", { session_id: "s-v1", turn_id: "t-v1", text: "look at the screen" })) as TurnRunResult;
     assert.equal(res.stop_reason, "end");
-    const r = toolResultTexts(h, ["tc-1", "tc-2", "tc-3", "tc-4"]);
-    assert.ok(r["tc-1"]!.includes(NO_VISION_FIRST_MESSAGE), r["tc-1"]);
-    assert.ok(r["tc-2"]!.includes(NO_VISION_AGAIN_MESSAGE) && !r["tc-2"]!.includes("Do not take more"), r["tc-2"]);
-    assert.ok(r["tc-3"]!.includes(NO_VISION_AGAIN_MESSAGE), r["tc-3"]);
-    assert.match(r["tc-4"]!, /vision/i);
-    assert.ok(!r["tc-4"]!.includes(NO_VISION_AGAIN_MESSAGE), "the 4th is blocked at the gate, not answered by the tool");
-    // The vision tool never reached a model: only the 5 chat requests were made.
-    assert.equal(h.fake.upstreamRequests.length, 5);
+    const r = toolResultTexts(h, ["tc-1"]);
+    assert.match(r["tc-1"]!, /a red dot/);
+    assert.ok(!r["tc-1"]!.includes(NO_VISION_FIRST_MESSAGE), r["tc-1"]);
+    assert.equal(h.fake.upstreamRequests.length, 3); // chat, the vision model's own request, chat
+    const vreq = h.fake.upstreamRequests[1]!.parsedBody as { model?: string; messages?: Array<{ content?: Array<{ type?: string }> }> };
+    assert.equal(vreq.model, "claude-test");
+    assert.ok(vreq.messages?.[0]?.content?.some((c) => c.type === "image"));
   });
 
-  test("a model that keeps looking anyway is stopped: the turn ends with one plain line for the owner", async () => {
+  test("a model that refuses the picture: its own error comes back once, the next look is blocked at the gate (no provider request), the one after ends the turn", async () => {
     const h = await createHarness(NO_IMAGE_CATALOG);
     cleanups.push(() => h.cleanup());
-    for (let i = 1; i <= 12; i++) h.fake.enqueueStep(look(i));
+    // chat 1 asks to look, the vision request is refused, chat 2 looks again (blocked), chat 3 looks again (blocked, turn ends)
+    h.fake.enqueueStep(look(1));
+    h.fake.enqueueStep(REFUSE);
+    h.fake.enqueueStep(look(2));
+    h.fake.enqueueStep(look(3));
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["unused"] });
     const res = (await h.auxBus.call("turn.run", { session_id: "s-v2", turn_id: "t-v2", text: "look at the screen" })) as TurnRunResult;
     assert.equal(res.stop_reason, "end");
-    // 3 answered + 2 blocked looks = 5 model requests, not 12.
-    assert.ok(h.fake.upstreamRequests.length <= 6, `model was asked ${h.fake.upstreamRequests.length} times`);
-    const lines = JSON.stringify(h.fake.ledgerEvents).match(/No model on this machine can read images, so I stopped looking/g) ?? [];
+    const withImage = h.fake.upstreamRequests.filter((rq) => JSON.stringify(rq.parsedBody ?? {}).includes('"type":"image"'));
+    assert.equal(withImage.length, 1, "the provider got one picture request in the whole turn");
+    const r = toolResultTexts(h, ["tc-1", "tc-2"]);
+    assert.match(r["tc-1"]!, /image input is not supported by this model/);
+    assert.match(r["tc-2"]!, /vision/i);
+    assert.ok(!r["tc-2"]!.includes("image input is not supported"), "the 2nd look is blocked at the gate, not sent to the model");
+    const lines = JSON.stringify(h.fake.ledgerEvents).match(/no model is set up to look at pictures, or the model refused the picture/g) ?? [];
     assert.ok(lines.length >= 1, "the owner gets a plain line");
-  });
-
-  test("the count is per turn: the next turn gets the full message again", async () => {
-    const h = await createHarness(NO_IMAGE_CATALOG);
-    cleanups.push(() => h.cleanup());
-    for (let i = 1; i <= 4; i++) h.fake.enqueueStep(look(i));
-    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["ok"] });
-    await h.auxBus.call("turn.run", { session_id: "s-v3", turn_id: "t-v3a", text: "look" });
-    h.fake.enqueueStep(look(11));
-    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["ok again"] });
-    await h.auxBus.call("turn.run", { session_id: "s-v3", turn_id: "t-v3b", text: "look again" });
-    const r = toolResultTexts(h, ["tc-11"]);
-    assert.ok(r["tc-11"]!.includes(NO_VISION_FIRST_MESSAGE), r["tc-11"]);
   });
 
   test("a machine WITH a vision model is unchanged: five looks all reach the model backend and none is blocked or counted", async () => {
@@ -329,7 +336,7 @@ describe("R87: no image-reading model", () => {
     const r = toolResultTexts(h, ["tc-1", "tc-2", "tc-3", "tc-4", "tc-5"]);
     for (let i = 1; i <= 5; i++) {
       assert.match(r[`tc-${i}`]!, /vision model sent no JSON/);
-      assert.ok(!r[`tc-${i}`]!.includes("no image model") && !r[`tc-${i}`]!.includes("No model on this machine"), r[`tc-${i}`]);
+      assert.ok(!r[`tc-${i}`]!.includes("no model for pictures") && !r[`tc-${i}`]!.includes("No model is set up"), r[`tc-${i}`]);
     }
     assert.equal(h.fake.upstreamRequests.length, 11); // 6 chat requests + 5 vision-model requests
   });

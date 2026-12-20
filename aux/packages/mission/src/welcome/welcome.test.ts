@@ -159,8 +159,9 @@ const v13jSection = (cfg: string, id: string) => {
   const to = t.indexOf("\n[", from + 1);
   return t.slice(from, to < 0 ? undefined : to).trimEnd();
 };
-const V13J_PLAIN = 'capabilities = ["text", "tools"]';
-const V13J_REASON = 'capabilities = ["text", "tools", "reasoning"]';
+// cu16: Welcome writes "image" for every model
+const V13J_PLAIN = 'capabilities = ["text", "tools", "image"]';
+const V13J_REASON = 'capabilities = ["text", "tools", "reasoning", "image"]';
 const v13jEfforts = (s: unknown) => (s as { reasoning_efforts?: Record<string, string> }).reasoning_efforts;
 
 test("V13J presets mark which models can reason", () => {
@@ -382,18 +383,39 @@ for (const [label, info] of [
   });
 }
 
-test("cu5: saving non-computer-use models writes plain [text, tools] capabilities", async () => {
+test("cu16: saving a non-computer-use model writes the image flag (every model takes pictures) and no computer_use", async () => {
   for (const [provider, id] of [
     ["nous", "deepseek/deepseek-v4-flash-0731"],
     ["openrouter", "deepseek/deepseek-v4-pro"],
     ["openai", "gpt-4.1"],
+    ["anthropic", "claude-sonnet-5-5[1m]"],
   ] as const) {
     const { w, cfg } = setup();
     const saved = await w.save({ name: "Ada", provider, model: id, by: "human:ada" });
     const sec = v13jSection(cfg, id);
-    assert.ok(sec.split("\n").includes('capabilities = ["text", "tools"]'), `${provider}/${id}: ${sec}`);
-    assert.doesNotMatch(sec, /image|computer_use/);
+    const capLine = sec.split("\n").find((l) => l.startsWith("capabilities = ")) ?? "";
+    assert.match(capLine, /"image"/, `${provider}/${id}: ${sec}`);
+    assert.doesNotMatch(capLine, /"computer_use"/, `${provider}/${id}: ${sec}`);
     assert.equal(cu5Models(saved)?.includes(id) ?? false, false, `${id} must not be in computer_use_models`);
+  }
+});
+
+test("cu16: a section that already has image keeps it on re-save, and a section without it round-trips (parse back) either way", async () => {
+  for (const hasImage of [true, false]) {
+    const { w, cfg } = setup();
+    const id = hasImage ? "custom/with-image" : "custom/without-image";
+    fs.appendFileSync(
+      path.join(cfg, "models.toml"),
+      `\n[model.${JSON.stringify(id)}]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 128000\nmax_output = 8192\ncapabilities = ["text", "tools"${hasImage ? ', "image"' : ""}]\n`,
+    );
+    await assert.doesNotReject(() => w.save({ name: "Ada", provider: "openrouter", model: id, by: "human:ada" }));
+    const sec = v13jSection(cfg, id);
+    const capLine = sec.split("\n").find((l) => l.startsWith("capabilities = ")) ?? "";
+    const parsed = JSON.parse(capLine.slice("capabilities = ".length)) as string[];
+    assert.ok(Array.isArray(parsed) && parsed.includes("text") && parsed.includes("tools"), sec);
+    if (hasImage) assert.ok(parsed.includes("image"), sec);
+    const g = await w.get();
+    assert.equal(g.model, id);
   }
 });
 
