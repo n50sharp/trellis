@@ -25,16 +25,23 @@ import type { ActInfo, ModeDecision } from "../driver/actions.ts";
 import { resolveKeyPress } from "../driver/keys.ts";
 import type { OpApprovalRequest } from "../driver/op_call.ts";
 import { classifyAction, isSensitiveAct, type AppActClass } from "../driver/safety.ts";
-import type { ConsentCode, DesktopConsent } from "./consent.ts";
+import { appIdentity, type ConsentCode, type DesktopConsent, type IdentifyingLayer } from "./consent.ts";
 import { locateIn, describeLocator } from "./locate.ts";
 import { checkArgs, planOf, runUiaOp, type UiaOpLike, type UiaRunCode } from "./replay.ts";
 import { formatSnapshot, looksElevated, matchWindow } from "./snapshot.ts";
-import { ELEVATED_REASON, UIA_MAX_NODES, UIA_SHOT_MAX_W, UiaError, type UiaActVerb, type UiaInputResult, type UiaInputTarget, type UiaLayer, type UiaLocator, type UiaNode, type UiaRect, type UiaSnapshot, type UiaWindow, type UiaWindowQuery } from "./types.ts";
+import { ELEVATED_REASON, UIA_MAX_NODES, UIA_SHOT_MAX_W, UiaError, type UiaActVerb, type UiaInputLevel, type UiaInputResult, type UiaInputRoute, type UiaInputTarget, type UiaLayer, type UiaLocator, type UiaNode, type UiaRect, type UiaSnapshot, type UiaWindow, type UiaWindowQuery } from "./types.ts";
 
 export const DESKTOP_APP_PREFIX = "desktop:";
 export const isDesktopApp = (app: string): boolean => app.toLowerCase().startsWith(DESKTOP_APP_PREFIX);
 
 const sha = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
+const shaBytes = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+
+/** cu11: cu8's verified process identity (aumid:... or exe:...), omitted when the helper does not report one. */
+async function resolveAppId(layer: UiaLayer, win: UiaWindow): Promise<string | undefined> {
+  const info = await (layer as IdentifyingLayer).appInfo?.(win).catch(() => undefined);
+  return appIdentity(info, win)?.app_id;
+}
 
 // --- the sensitive-act check (cu3) ---------------------------------------------------------------------------------------
 
@@ -144,6 +151,8 @@ interface PictureMap {
   /** The window's size when the picture was taken (absent when the helper gave no box for it). */
   winW?: number;
   winH?: number;
+  /** cu11: sha256 hex of the decoded JPEG bytes, used for before_shot_sha256 / after_shot_sha256. */
+  sha256: string;
 }
 
 const root = (s: UiaSnapshot): UiaNode | undefined => s.nodes.find((n) => n.depth === 0);
@@ -180,6 +189,20 @@ export interface DesktopStep {
   app: string;
   op?: string;
   action?: string;
+  /** v1.4.0 cu11 (design 6.5): audit fields on desktop steps (hashes and counts only, never typed text). */
+  app_id?: string;
+  verb?: DesktopActVerb;
+  route?: UiaInputRoute | DesktopRoute;
+  level?: UiaInputLevel;
+  point?: DesktopPoint;
+  ref?: string;
+  target_type?: string;
+  target_name_sha256?: string;
+  sensitive_class?: AppActClass;
+  approval_ticket_id?: string;
+  before_shot_sha256?: string;
+  after_shot_sha256?: string;
+  chars?: number;
   result: "ok" | "failed" | "drafted" | "denied";
   code?: string;
   ms: number;
@@ -195,7 +218,7 @@ export interface DesktopDeps {
   layer(): UiaLayer | undefined | Promise<UiaLayer | undefined>;
   /** The trust-mode gate (driver.modeProbe or any function with the same answer). */
   gate?: (info: ActInfo) => ModeDecision | null;
-  approve?: (req: OpApprovalRequest) => Promise<{ approved: boolean; message?: string }>;
+  approve?: (req: OpApprovalRequest) => Promise<{ approved: boolean; message?: string; ticket_id?: string; request_id?: string }>;
   record?: (step: DesktopStep) => void | Promise<void>;
   /** cu8: the owner's per-app yes (the node passes one, panes.ts). Absent: no per-app ask, and route foreground is refused. */
   consent?: DesktopConsent;
@@ -213,18 +236,20 @@ async function emit(d: DesktopDeps, s: DesktopStep): Promise<void> {
   }
 }
 
-/** The gate and the approval. Returns the refusal, or the rule that allowed it. */
-async function allow(d: DesktopDeps, info: ActInfo, who: Omit<OpApprovalRequest, "rule" | "mode" | "summary"> & { summary: string }, sensitive = false): Promise<{ ok: true; rule?: string } | { ok: false; code: "mode_drafted" | "approval_denied"; message: string; rule: string }> {
+/** The gate and the approval. Returns the refusal, or the rule that allowed it (plus any approval ticket id). */
+async function allow(d: DesktopDeps, info: ActInfo, who: Omit<OpApprovalRequest, "rule" | "mode" | "summary"> & { summary: string }, sensitive = false): Promise<{ ok: true; rule?: string; approval_ticket_id?: string } | { ok: false; code: "mode_drafted" | "approval_denied"; message: string; rule: string; approval_ticket_id?: string }> {
   const verdict = d.gate?.(info) ?? null;
   if (verdict?.decision === "draft") return { ok: false, code: "mode_drafted", message: `Drafted, not run (${verdict.rule}).`, rule: verdict.rule };
+  let approval_ticket_id: string | undefined;
   // The gate adds asks, but never drops a sensitive act's ask (the web panes' rule, actions.ts needsApproval): one ask per act.
   if (sensitive || verdict?.decision === "confirm") {
     const rule = verdict?.rule ?? "sensitive-act";
     const q: OpApprovalRequest = { ...who, rule, ...(verdict?.mode ? { mode: verdict.mode } : {}), summary: who.summary };
     const a = d.approve ? await d.approve(q).catch((e: unknown) => ({ approved: false, message: (e as Error)?.message })) : { approved: false, message: "no approval handler" };
-    if (!a.approved) return { ok: false, code: "approval_denied", message: `The owner did not approve ${who.summary}${a.message ? `: ${a.message}` : ""}`, rule };
+    approval_ticket_id = a.ticket_id ?? a.request_id;
+    if (!a.approved) return { ok: false, code: "approval_denied", message: `The owner did not approve ${who.summary}${a.message ? `: ${a.message}` : ""}`, rule, ...(approval_ticket_id ? { approval_ticket_id } : {}) };
   }
-  return { ok: true, ...(verdict ? { rule: verdict.rule } : sensitive ? { rule: "sensitive-act" } : {}) };
+  return { ok: true, ...(verdict ? { rule: verdict.rule } : sensitive ? { rule: "sensitive-act" } : {}), ...(approval_ticket_id ? { approval_ticket_id } : {}) };
 }
 
 // --- learned ops ---------------------------------------------------------------------------------------------------------
@@ -303,8 +328,9 @@ export class DesktopOpRunner {
     }
     const args = r.args ?? {};
     const base = { kind: "op" as const, tier: "UIA" as const, agent_id: r.agentId, app: r.app, op: op.name, args_sha256: sha(JSON.stringify(args)) };
+    const audit: Partial<DesktopStep> = {};
     const fail = async (code: DesktopOpCode, message: string, over: Partial<DesktopStep> = {}): Promise<DesktopOpResult> => {
-      const s: DesktopStep = { ...base, at: new Date().toISOString(), result: code === "mode_drafted" ? "drafted" : code === "approval_denied" ? "denied" : "failed", code, ms: now() - t0, summary: `UIA ${op.name}: ${code}`, ...over };
+      const s: DesktopStep = { ...base, ...audit, at: new Date().toISOString(), result: code === "mode_drafted" ? "drafted" : code === "approval_denied" ? "denied" : "failed", code, ms: now() - t0, summary: `UIA ${op.name}: ${code}`, ...over };
       await emit(this.d, s);
       return { ok: false, code, message, step: s };
     };
@@ -319,10 +345,16 @@ export class DesktopOpRunner {
     if (!layer) return fail("op_unavailable", NO_DESKTOP);
 
     const sens = opSensitivity(op);
+    audit.sensitive_class = sens.irreversible_class;
     if (sens.sensitive && r.batched) return fail("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
+    let win: UiaWindow | undefined;
     if (this.d.consent) {
       // cu8: an op is an act on its app. No open window: nothing to ask about, the run answers uia_no_window.
-      const win = matchWindow(await layer.windows(), planOf(op).window)[0];
+      win = matchWindow(await layer.windows(), planOf(op).window)[0];
+      if (win) {
+        const appId = await resolveAppId(layer, win);
+        if (appId) audit.app_id = appId;
+      }
       const c = win ? await this.d.consent.check({ agentId: r.agentId, layer, win }) : ({ ok: true } as const);
       if (!c.ok) return fail(c.code, c.message, { rule: c.rule });
     }
@@ -337,11 +369,19 @@ export class DesktopOpRunner {
       arg_names: Object.keys(args),
       summary: `Run learned op ${op.name} on ${r.app} (Windows desktop): ${op.description}`,
     }, sens.sensitive);
+    if (g.approval_ticket_id) audit.approval_ticket_id = g.approval_ticket_id;
     if (!g.ok) return fail(g.code, g.message, { rule: g.rule });
 
+    if (!win) {
+      win = matchWindow(await layer.windows(), planOf(op).window)[0];
+      if (win) {
+        const appId = await resolveAppId(layer, win);
+        if (appId) audit.app_id = appId;
+      }
+    }
     const res = await runUiaOp({ layer, ...(this.d.sleep ? { sleep: this.d.sleep } : {}), ...(this.d.now ? { now: this.d.now } : {}), ...(r.signal ? { signal: r.signal } : {}) }, op, args);
     if (!res.ok) return fail(res.code, res.message, { ms: res.ms, healed: res.healed, ...(g.rule ? { rule: g.rule } : {}) });
-    const s: DesktopStep = { ...base, at: new Date().toISOString(), result: "ok", ms: res.ms, healed: res.healed, result_sha256: sha(JSON.stringify(res.data ?? null)), ...(g.rule ? { rule: g.rule } : {}), summary: `UIA ${op.name}` };
+    const s: DesktopStep = { ...base, ...audit, route: "uia_pattern", level: 4, at: new Date().toISOString(), result: "ok", ms: res.ms, healed: res.healed, result_sha256: sha(JSON.stringify(res.data ?? null)), ...(g.rule ? { rule: g.rule } : {}), summary: `UIA ${op.name}` };
     await emit(this.d, s);
     return { ok: true, tagged: { trust: "untrusted", source: "app-op", op: op.name, kind: "uia", data: res.data }, step: s };
   }
@@ -440,7 +480,7 @@ export class DesktopDriver {
     const shot = await layer.capture(win, { maxW: UIA_SHOT_MAX_W });
     const box = root(snap)?.rect;
     const scale = box && box.w > 0 ? box.w / shot.w : shot.w < UIA_SHOT_MAX_W ? 1 : NaN;
-    const map: PictureMap = { w: shot.w, h: shot.h, scale, ...(box ? { winW: box.w, winH: box.h } : {}) };
+    const map: PictureMap = { w: shot.w, h: shot.h, scale, ...(box ? { winW: box.w, winH: box.h } : {}), sha256: shaBytes(Buffer.from(shot.jpeg, "base64")) };
     this.pics.set(win.handle, map);
     return { pic: { jpeg: shot.jpeg, w: shot.w, h: shot.h }, map };
   }
@@ -483,8 +523,15 @@ export class DesktopDriver {
     const now = this.d.now ?? Date.now;
     const t0 = now();
     const base = { kind: "desktop" as const, tier: "UIA" as const, agent_id: req.agentId, app: `${DESKTOP_APP_PREFIX}${req.window.process ?? req.window.cls ?? req.window.name ?? "window"}`, action: req.verb };
+    const audit: Partial<DesktopStep> = {
+      verb: req.verb,
+      ...(req.route ? { route: req.route } : {}),
+      ...(req.ref ? { ref: req.ref } : {}),
+      ...(req.verb === "type" && typeof req.text === "string" ? { chars: req.text.length } : {}),
+      ...(req.verb === "setvalue" && typeof req.value === "string" ? { chars: req.value.length } : {}),
+    };
     const stop = async (code: string, message: string, rule?: string): Promise<DesktopActResult> => {
-      const s: DesktopStep = { ...base, at: new Date().toISOString(), result: code === "mode_drafted" ? "drafted" : code === "approval_denied" ? "denied" : "failed", code, ms: now() - t0, ...(rule ? { rule } : {}), summary: `UIA ${req.verb}: ${code}` };
+      const s: DesktopStep = { ...base, ...audit, at: new Date().toISOString(), result: code === "mode_drafted" ? "drafted" : code === "approval_denied" ? "denied" : "failed", code, ms: now() - t0, ...(rule ? { rule } : {}), summary: `UIA ${req.verb}: ${code}` };
       await emit(this.d, s);
       return { ok: false, verdict: verdictOf(code), code, message, step: s };
     };
@@ -494,11 +541,15 @@ export class DesktopDriver {
       if (foreground && !this.d.consent) return await stop("foreground_needs_consent", "foreground input (bringing the window to the front or moving the real pointer) needs the owner's yes for this app in this mission, and this node cannot ask for it; use route background");
       const layer = await this.layer();
       const win = await this.pick(layer, req.window);
+      const appId = await resolveAppId(layer, win);
+      if (appId) audit.app_id = appId;
+      const beforeShot = this.pics.get(win.handle)?.sha256;
+      if (beforeShot) audit.before_shot_sha256 = beforeShot;
       if (this.d.consent) {
         const c = await this.d.consent.check({ agentId: req.agentId, layer, win, foreground });
         if (!c.ok) return await stop(c.code, c.message, c.rule);
       }
-      if (isInputVerb(req.verb)) return await this.input(layer, win, req, base, stop);
+      if (isInputVerb(req.verb)) return await this.input(layer, win, req, base, audit, stop);
       let snap = this.last.get(win.handle);
       let node = req.ref ? snap?.nodes.find((n) => n.ref === req.ref) : snap && req.locator ? locateIn(snap.nodes, req.locator, false)?.node : undefined;
       if (!node && req.locator) {
@@ -507,8 +558,11 @@ export class DesktopDriver {
         node = locateIn(snap.nodes, req.locator, true)?.node;
       }
       if (!node) return await stop("uia_stale", req.ref ? `ref ${req.ref} is not in the last snapshot of this window; take a new desktop_snapshot` : `control not found: ${describeLocator(req.locator ?? {})}`);
+      audit.target_type = node.controlType;
+      audit.target_name_sha256 = sha(node.name);
       if (node.password && req.verb === "setvalue") return await stop("uia_not_supported", "a password field is never written by an agent; the owner types it");
       const sens = sensitiveAct(req.verb, node);
+      audit.sensitive_class = sens.irreversible_class;
       if (sens.sensitive && req.batched) return await stop("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
       const info: ActInfo = { kind: "page_tool", label: `uia:${req.verb} ${node.controlType} ${node.name || node.automationId}`.slice(0, 120), origin: base.app, irreversible: sens.sensitive, irreversible_class: sens.irreversible_class, state_changing: true };
       const g = await allow(this.d, info, {
@@ -521,9 +575,10 @@ export class DesktopDriver {
         arg_names: req.value !== undefined ? ["value"] : [],
         summary: `${req.verb} ${node.controlType} ${node.name ? `"${node.name}" ` : ""}on ${win.process || win.className} (Windows desktop)`,
       }, sens.sensitive);
+      if (g.approval_ticket_id) audit.approval_ticket_id = g.approval_ticket_id;
       if (!g.ok) return await stop(g.code, g.message, g.rule);
       await layer.act(win, node.runtimeId, req.verb as UiaActVerb, req.value);
-      return await this.done(layer, win, req, base, t0, g.rule, { label: `${req.verb} on ${plainOf(node)}`, rect: inWindow(snap, node) });
+      return await this.done(layer, win, req, base, audit, t0, g.rule, { label: `${req.verb} on ${plainOf(node)}`, rect: inWindow(snap, node) });
     } catch (e) {
       if (e instanceof UiaError) return await stop(e.code, e.message);
       return await stop("uia_failed", (e as Error)?.message ?? String(e));
@@ -536,6 +591,7 @@ export class DesktopDriver {
     win: UiaWindow,
     req: DesktopActRequest,
     base: Omit<DesktopStep, "at" | "result" | "ms" | "summary">,
+    audit: Partial<DesktopStep>,
     t0: number,
     rule: string | undefined,
     where: { label: string; point?: DesktopPoint; rect?: UiaRect | undefined },
@@ -548,12 +604,26 @@ export class DesktopDriver {
     const at = new Date().toISOString();
     this.acts.set(win.handle, { window: win.handle, verb: req.verb, ...(where.point ? { point: where.point } : {}), ...(where.rect ? { rect: where.rect } : {}), label: where.label, at });
     let picture: DesktopPicture | undefined;
+    let afterShotSha: string | undefined;
     if (req.captureAfter) {
       // the picture's map needs the window's box: one more UIA look, not shown (its refs would not match the agent's)
       const p = await this.picture(layer, win, await layer.snapshot(win, { maxNodes: 1, maxDepth: 0 })).catch(() => undefined);
       picture = p?.pic;
+      afterShotSha = p?.map.sha256;
     }
-    const s: DesktopStep = { ...base, at, result: "ok", ms: now() - t0, ...(rule ? { rule } : {}), summary: `UIA ${req.verb}${input ? ` (${input.route})` : ""}` } as DesktopStep;
+    const s: DesktopStep = {
+      ...base,
+      ...audit,
+      route: input ? input.route : "uia_pattern",
+      level: input ? input.level : 4,
+      ...(where.point ? { point: { x: where.point.x, y: where.point.y } } : {}),
+      ...(afterShotSha ? { after_shot_sha256: afterShotSha } : {}),
+      at,
+      result: "ok",
+      ms: now() - t0,
+      ...(rule ? { rule } : {}),
+      summary: `UIA ${req.verb}${input ? ` (${input.route})` : ""}`,
+    } as DesktopStep;
     await emit(this.d, s);
     return { ok: true, verdict: "delivered", step: s, ...(input ? { route: input.route, via: input.via, focusChanged: input.focusChanged } : {}), ...(picture ? { picture } : {}) };
   }
@@ -564,6 +634,7 @@ export class DesktopDriver {
     win: UiaWindow,
     req: DesktopActRequest,
     base: Omit<DesktopStep, "at" | "result" | "ms" | "summary">,
+    audit: Partial<DesktopStep>,
     stop: (code: string, message: string, rule?: string) => Promise<DesktopActResult>,
   ): Promise<DesktopActResult> {
     const t0 = (this.d.now ?? Date.now)();
@@ -605,6 +676,11 @@ export class DesktopDriver {
 
     const from = await spot(req.point, req.ref);
     if (isResult(from)) return from;
+    if (from?.point) audit.point = { x: from.point.x, y: from.point.y };
+    if (from?.node) {
+      audit.target_type = from.node.controlType;
+      audit.target_name_sha256 = sha(from.node.name);
+    }
     let to: Spot | DesktopActResult | undefined;
     if (verb === "drag") {
       to = await spot(req.to, undefined);
@@ -627,6 +703,7 @@ export class DesktopDriver {
       sens = a.sensitive ? a : named("invoke", to as Spot);
     } else if (verb === "key") sens = sensitiveKey(req.key!, from?.node);
     else sens = /[\r\n]/.test(req.text!) ? sensitiveKey("Enter", from?.node) : from ? named("setvalue", from) : NOT_SENSITIVE; // a new line submits like Enter
+    audit.sensitive_class = sens.irreversible_class;
     if (sens.sensitive && req.batched) return stop("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
 
     const where = from?.point ? ` at ${from.point.x},${from.point.y}` : "";
@@ -643,6 +720,7 @@ export class DesktopDriver {
       arg_names: verb === "type" ? ["text"] : verb === "key" ? ["key"] : [],
       summary: `${words} in ${win.process || win.className} (Windows desktop)`,
     }, sens.sensitive);
+    if (g.approval_ticket_id) audit.approval_ticket_id = g.approval_ticket_id;
     if (!g.ok) return stop(g.code, g.message, g.rule);
 
     // route foreground only here: consent.check gave the owner's foreground yes for this app in this mission (act())
@@ -655,6 +733,6 @@ export class DesktopDriver {
     else if (verb === "drag") r = await layer.drag!(win, from!.at, (to as Spot).at, o);
     else if (verb === "type") r = await layer.typeText!(win, req.text!, { ...o, ...(from ? { at: from.at } : {}) });
     else r = await layer.key!(win, req.key!, { ...o, ...(from ? { at: from.at } : {}) });
-    return this.done(layer, win, req, base, t0, g.rule, { label: words, ...(from?.point ? { point: from.point } : {}), rect: from?.rect }, r);
+    return this.done(layer, win, req, base, audit, t0, g.rule, { label: words, ...(from?.point ? { point: from.point } : {}), rect: from?.rect }, r);
   }
 }

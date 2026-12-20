@@ -358,3 +358,121 @@ test("a confirm that ended the mission failed says so", async () => {
   assert.equal(out.rows[0].summary, "Owner confirmed the goals (not all met, mission failed)");
 });
 }
+
+// ===== cu11: desktop rows in Audit table =====
+test("cu11: desktop rows list alongside pane_action rows, expose row.desktop (null for non-desktop), render audit fields with short hashes and titles, and never leak raw text", async () => {
+  const targetHash = "1".repeat(64);
+  const beforeHash = "2".repeat(64);
+  const afterHash = "3".repeat(64);
+  const payload = {
+    mission_id: "m-1",
+    verified: { ok: true, head_seq: 12 },
+    has_more: false,
+    rows: [
+      {
+        category: "executions",
+        ts: "2026-12-20T10:00:01.000Z",
+        seq: 10,
+        node_id: "ryzen",
+        imported: true,
+        actor: "agent:a1",
+        kind: "pane_action",
+        summary: "pane action: click Next",
+        hash: "aaaa000011112222",
+      },
+      {
+        category: "executions",
+        ts: "2026-12-20T10:00:02.000Z",
+        seq: 11,
+        node_id: "ryzen",
+        imported: true,
+        actor: "agent:a1",
+        kind: "op_called",
+        tier: "UIA",
+        app_id: "aumid:microsoft.windowscalculator_8wekyb3d8bbwe!app",
+        verb: "click",
+        route: "window_message",
+        level: 3,
+        point: { x: 420, y: 320 },
+        target_type: "Button",
+        target_name_sha256: targetHash,
+        sensitive_class: "none",
+        approval_ticket_id: "tkt-42",
+        before_shot_sha256: beforeHash,
+        after_shot_sha256: afterHash,
+        summary: "UIA click",
+        hash: "bbbb000011112222",
+      },
+      {
+        category: "executions",
+        ts: "2026-12-20T10:00:03.000Z",
+        seq: 12,
+        node_id: "ryzen",
+        imported: true,
+        actor: "agent:a1",
+        kind: "op_called",
+        tier: "UIA",
+        app_id: "exe:c:\\windows\\notepad.exe",
+        verb: "type",
+        route: "uia_pattern",
+        level: 4,
+        ref: "e3",
+        target_type: "Document",
+        target_name_sha256: targetHash,
+        sensitive_class: "delete",
+        approval_ticket_id: "tkt-del-1",
+        chars: 14,
+        text: "secret-raw-input",
+        summary: "UIA type",
+        hash: "cccc000011112222",
+      },
+    ],
+  };
+
+  const model = buildAuditTableModel(payload, { categories: AUDIT_CATEGORIES });
+  assert.equal(model.rows.length, 3);
+  const webRow = model.rows.find((r) => r.seq === 10);
+  const pointRow = model.rows.find((r) => r.seq === 11);
+  const refRow = model.rows.find((r) => r.seq === 12);
+  assert.equal(webRow.desktop, null);
+  assert.ok(pointRow.desktop, "point desktop row must expose row.desktop");
+  assert.ok(refRow.desktop, "ref desktop row must expose row.desktop");
+
+  const host = new FakeDocument().createElement("div");
+  renderAudit(host, { missionId: "m-1", EventSource: null, fetch: async () => jsonResponse(200, payload) });
+  await flushMicrotasks();
+
+  const trs = host.querySelector("tbody").querySelectorAll("tr");
+  assert.equal(trs.length, 3);
+  const text = host.textContent;
+  assert.equal(text.includes("secret-raw-input"), false, "rendered DOM must never leak raw typed text");
+
+  for (const expected of [
+    "aumid:microsoft.windowscalculator_8wekyb3d8bbwe!app",
+    "click",
+    "window_message",
+    "420",
+    "320",
+    "Button",
+    "tkt-42",
+    "exe:c:\\windows\\notepad.exe",
+    "type",
+    "uia_pattern",
+    "e3",
+    "Document",
+    "delete",
+    "tkt-del-1",
+    "14",
+    targetHash.slice(0, 12),
+    beforeHash.slice(0, 12),
+    afterHash.slice(0, 12),
+  ]) {
+    assert.ok(text.includes(expected), `expected rendered Audit DOM to include ${expected}`);
+  }
+
+  const withTitle = (full) =>
+    host.querySelectorAll(`[title="${full}"]`).length > 0;
+  assert.ok(withTitle(targetHash), "expected element with full target_name_sha256 in title");
+  assert.ok(withTitle(beforeHash), "expected element with full before_shot_sha256 in title");
+  assert.ok(withTitle(afterHash), "expected element with full after_shot_sha256 in title");
+});

@@ -26,6 +26,21 @@ export interface AuditRow {
   exit_code?: number;
   bytes?: number;
   result_actor?: string;
+  /** Desktop step audit fields (v1.4.0 cu11, design 6.5): hashes and counts only, never typed text. */
+  tier?: string;
+  app_id?: string;
+  verb?: string;
+  route?: string;
+  level?: number;
+  point?: { x: number; y: number };
+  ref?: string;
+  target_type?: string;
+  target_name_sha256?: string;
+  sensitive_class?: string;
+  approval_ticket_id?: string;
+  before_shot_sha256?: string;
+  after_shot_sha256?: string;
+  chars?: number;
 }
 
 /** Ports: both optional lookups; the mission window and task ids only widen what counts as "this mission". */
@@ -48,7 +63,7 @@ const CATEGORY_KINDS: Record<AuditCategory, string[]> = {
     "mission_goal_judgement", "mission_goal_confirmed",
   ],
   overrides: ["mission_mode_set", "lease_change", "steer", "stop_set", "stop_cleared", "approval_decided", "approval_expired", "mission_goal_overridden"],
-  executions: ["pane_action", "terminal_requested", "terminal_decided", "terminal_result"],
+  executions: ["pane_action", "op_called", "terminal_requested", "terminal_decided", "terminal_result"],
 };
 const TERMINAL_KINDS = ["terminal_requested", "terminal_decided", "terminal_result"];
 const CATEGORIES = Object.keys(CATEGORY_KINDS) as AuditCategory[];
@@ -77,7 +92,7 @@ function classify(e: Ev, wanted: AuditCategory | undefined): AuditCategory | und
   let cat: AuditCategory | undefined;
   switch (e.kind) {
     case "pane_observed": case "pane_opened": case "pane_closed": cat = "observations"; break;
-    case "pane_action": cat = "executions"; break;
+    case "pane_action": case "op_called": cat = "executions"; break;
     case "mission_created": case "mission_planned": case "task_assigned":
     case "mission_goal_judgement": case "mission_goal_confirmed":
     case "mission_recommendation": case "mission_recommendation_done": cat = "orders"; break;
@@ -112,10 +127,67 @@ function goalSummary(e: Ev): string | undefined {
   return undefined;
 }
 
+const hasPoint = (v: unknown): v is { x: number; y: number } =>
+  typeof v === "object" && v !== null && Number.isFinite(Number((v as { x?: unknown }).x)) && Number.isFinite(Number((v as { y?: unknown }).y));
+
+const isDesktopEvent = (e: Ev): boolean => {
+  if (e.kind === "op_called") return true;
+  const p = e.payload ?? {};
+  return p.tier === "UIA" || p.app_id != null || p.target_name_sha256 != null || p.before_shot_sha256 != null || p.after_shot_sha256 != null || p.sensitive_class != null || p.approval_ticket_id != null;
+};
+
+/** Allowlisted desktop audit fields only: never copies raw typed text or values. */
+function desktopFields(p: Record<string, unknown>): Partial<AuditRow> {
+  return {
+    ...(p.tier != null ? { tier: str(p.tier) } : {}),
+    ...(p.app_id != null ? { app_id: str(p.app_id) } : {}),
+    ...(p.verb != null ? { verb: str(p.verb) } : {}),
+    ...(p.route != null ? { route: str(p.route) } : {}),
+    ...(p.level != null && Number.isFinite(Number(p.level)) ? { level: Number(p.level) } : {}),
+    ...(hasPoint(p.point) ? { point: { x: Number(p.point.x), y: Number(p.point.y) } } : {}),
+    ...(p.ref != null ? { ref: str(p.ref) } : {}),
+    ...(p.target_type != null ? { target_type: str(p.target_type) } : {}),
+    ...(p.target_name_sha256 != null ? { target_name_sha256: str(p.target_name_sha256) } : {}),
+    ...(p.sensitive_class != null ? { sensitive_class: str(p.sensitive_class) } : {}),
+    ...(p.approval_ticket_id != null ? { approval_ticket_id: str(p.approval_ticket_id) } : {}),
+    ...(p.before_shot_sha256 != null ? { before_shot_sha256: str(p.before_shot_sha256) } : {}),
+    ...(p.after_shot_sha256 != null ? { after_shot_sha256: str(p.after_shot_sha256) } : {}),
+    ...(p.chars != null && Number.isFinite(Number(p.chars)) ? { chars: Number(p.chars) } : {}),
+  };
+}
+
+/** Plain words for desktop step rows: hashes and counts only, never raw text or values. */
+function desktopSummary(e: Ev): string | undefined {
+  if (!isDesktopEvent(e)) return undefined;
+  const p = e.payload ?? {};
+  const bits: string[] = [];
+  if (p.verb != null) bits.push(str(p.verb));
+  if (p.app_id != null) bits.push(str(p.app_id));
+  if (p.route != null || p.level != null) {
+    bits.push([p.route != null ? str(p.route) : "", p.level != null ? `L${str(p.level)}` : ""].filter(Boolean).join(" "));
+  }
+  if (hasPoint(p.point)) bits.push(`@${Number(p.point.x)},${Number(p.point.y)}`);
+  if (p.ref != null) bits.push(`ref ${str(p.ref)}`);
+  if (p.target_type != null || p.target_name_sha256 != null) {
+    const h = p.target_name_sha256 != null ? `#${str(p.target_name_sha256).slice(0, 12)}` : "";
+    bits.push([p.target_type != null ? str(p.target_type) : "", h].filter(Boolean).join(" "));
+  }
+  if (p.sensitive_class != null) bits.push(`class ${str(p.sensitive_class)}`);
+  if (p.approval_ticket_id != null) bits.push(`ticket ${str(p.approval_ticket_id)}`);
+  if (p.chars != null) bits.push(`${str(p.chars)} chars`);
+  if (p.before_shot_sha256 != null) bits.push(`before ${str(p.before_shot_sha256).slice(0, 12)}`);
+  if (p.after_shot_sha256 != null) bits.push(`after ${str(p.after_shot_sha256).slice(0, 12)}`);
+  if (p.result != null) bits.push(`result ${str(p.result)}`);
+  const head = e.kind === "op_called" && p.tier === "UIA" ? "desktop act" : e.kind.replace(/_/g, " ");
+  return `${head}${bits.length ? ": " + bits.join(", ") : ""}`;
+}
+
 function summarize(e: Ev): string {
   const p = e.payload ?? {};
   const goal = goalSummary(e);
   if (goal) return goal;
+  const desktop = desktopSummary(e);
+  if (desktop) return desktop;
   const bits = ["mission_id", "task_id", "pane_id", "action", "result", "mode", "to", "decision", "text", "note"]
     .filter((k) => p[k] != null && typeof p[k] !== "object")
     .map((k) => `${k.replace("_", " ")} ${str(p[k])}`);
@@ -230,6 +302,7 @@ export async function handleAudit(deps: AuditDeps, req: http.IncomingMessage, re
       category, ts: e.ts, seq: e.seq, node_id: str(e.node_id), imported: (e.imported ?? 0) > 0,
       actor: (e.kind.startsWith("mission_goal_") ? str(p.by) : "") || str(e.principal), kind: e.kind, summary: summarize(e),
       ...(p.mode != null ? { mode: str(p.mode) } : {}), ...(p.mode_rule != null ? { mode_rule: str(p.mode_rule) } : {}),
+      ...(isDesktopEvent(e) ? desktopFields(p) : {}),
       hash: str(e.hash),
     });
   }

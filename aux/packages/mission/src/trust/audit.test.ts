@@ -97,3 +97,101 @@ test("approvals by reason, stop events only inside the mission window", async ()
   assert.deepEqual(by("orders"), [1]);
   assert.deepEqual(by("overrides").sort(), [2, 3]);
 });
+
+// --- cu11: desktop step audit fields in executions category ---
+const desktopPayload = (extra: Record<string, unknown> = {}) => ({
+  mission_id: "m1",
+  tier: "UIA",
+  app_id: "exe:c:\\windows\\notepad.exe",
+  verb: "type",
+  route: "window_message",
+  level: 3,
+  point: { x: 40, y: 20 },
+  ref: "e3",
+  target_type: "Document",
+  target_name_sha256: "a".repeat(64),
+  sensitive_class: "none",
+  approval_ticket_id: "tkt-7",
+  before_shot_sha256: "b".repeat(64),
+  after_shot_sha256: "c".repeat(64),
+  chars: 12,
+  result: "ok",
+  text: "secret-typed",
+  ...extra,
+});
+
+test("cu11: executions category includes both web pane_action and desktop op_called with all desktop fields and no raw text", async () => {
+  const list = [
+    ev(10, "pane_action", { mission_id: "m1", pane_id: "p1", action: "click", result: "ok" }),
+    ev(11, "op_called", desktopPayload()),
+  ];
+  const { body } = await call(list, "/mission/api/m1/audit?category=executions");
+  const j = JSON.parse(body);
+  assert.deepEqual(j.rows.map((r: { seq: number }) => r.seq), [11, 10]);
+  assert.equal(body.includes("secret-typed"), false, "raw typed text must never appear in audit response");
+
+  const d = j.rows.find((r: { seq: number }) => r.seq === 11);
+  assert.ok(d);
+  assert.equal(d.tier, "UIA");
+  assert.equal(d.app_id, "exe:c:\\windows\\notepad.exe");
+  assert.equal(d.verb, "type");
+  assert.equal(d.route, "window_message");
+  assert.equal(d.level, 3);
+  assert.deepEqual(d.point, { x: 40, y: 20 });
+  assert.equal(d.ref, "e3");
+  assert.equal(d.target_type, "Document");
+  assert.equal(d.target_name_sha256, "a".repeat(64));
+  assert.equal(d.sensitive_class, "none");
+  assert.equal(d.approval_ticket_id, "tkt-7");
+  assert.equal(d.before_shot_sha256, "b".repeat(64));
+  assert.equal(d.after_shot_sha256, "c".repeat(64));
+  assert.equal(d.chars, 12);
+
+  assert.equal(d.summary.includes("secret-typed"), false);
+  for (const token of [
+    "type",
+    "exe:c:\\windows\\notepad.exe",
+    "window_message",
+    "3",
+    "40",
+    "20",
+    "e3",
+    "Document",
+    "a".repeat(12),
+    "none",
+    "tkt-7",
+    "12",
+    "b".repeat(12),
+    "c".repeat(12),
+  ]) {
+    assert.ok(d.summary.includes(token), `expected summary to include ${token}, got: ${d.summary}`);
+  }
+});
+
+test("cu11: pane_action with tier UIA preserves desktop audit fields and readable summary without raw text", async () => {
+  const list = [
+    ev(20, "pane_action", desktopPayload({ verb: "click", sensitive_class: "delete", approval_ticket_id: "tkt-del-9" })),
+  ];
+  const { body } = await call(list, "/mission/api/m1/audit?category=executions");
+  assert.equal(body.includes("secret-typed"), false);
+  const j = JSON.parse(body);
+  assert.equal(j.rows.length, 1);
+  const d = j.rows[0];
+  assert.equal(d.tier, "UIA");
+  assert.equal(d.app_id, "exe:c:\\windows\\notepad.exe");
+  assert.equal(d.verb, "click");
+  assert.equal(d.route, "window_message");
+  assert.equal(d.level, 3);
+  assert.deepEqual(d.point, { x: 40, y: 20 });
+  assert.equal(d.ref, "e3");
+  assert.equal(d.target_type, "Document");
+  assert.equal(d.target_name_sha256, "a".repeat(64));
+  assert.equal(d.sensitive_class, "delete");
+  assert.equal(d.approval_ticket_id, "tkt-del-9");
+  assert.equal(d.before_shot_sha256, "b".repeat(64));
+  assert.equal(d.after_shot_sha256, "c".repeat(64));
+  assert.equal(d.chars, 12);
+  assert.equal(d.summary.includes("secret-typed"), false);
+  assert.ok(d.summary.includes("delete"));
+  assert.ok(d.summary.includes("tkt-del-9"));
+});

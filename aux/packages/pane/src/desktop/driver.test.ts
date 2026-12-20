@@ -1,5 +1,6 @@
 // The desktop op runner and the snapshot/act driver, with the trust gate and approvals, over the stub layer.
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
@@ -665,4 +666,95 @@ test("cu8: a learned op is an act on its app: the first run of a mission asks on
   assert.equal((await runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "hi" } })).ok, true);
   assert.equal((await runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "again" } })).ok, true);
   assert.deepEqual(c.asks.map((a) => a.question), ["Let Kheira use Notepad?", "Let Kheira use Notepad?"], "asked after the no, then not again");
+});
+
+// --- cu11: audit fields on desktop steps (design 6.1, 13 cu11) -----------------------------------------------------------
+
+const sha256Hex = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
+
+test("cu11: click by picture point with captureAfter records app_id, verb, route, level, point, hashes, sensitive_class and ticket without plaintext target name", async () => {
+  const t = paintRig("confirm", true, {
+    approve: (async () => ({ approved: true, ticket_id: "tkt-42" })) as DesktopDeps["approve"],
+  });
+  const zoom = t.w.add({ controlType: "Button", name: "Zoom Canvas", automationId: "ZoomBtn", patterns: ["Invoke"] });
+  t.uia.boxes.set(zoom.runtimeId, { x: 500, y: 350, w: 200, h: 80 }); // window 400,300 -> picture 200,150
+  t.uia.info.set(t.w.win.handle, { aumid: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", name: "Calculator" });
+
+  const snap = await t.d.snapshot(t.q, { picture: true });
+  assert.ok(snap.picture);
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 210, y: 160 }, captureAfter: true });
+  assert.equal(r.ok, true, r.ok ? "" : `${r.code} ${r.message}`);
+  assert.ok(r.ok && r.picture);
+
+  const step = r.step as unknown as Record<string, unknown>;
+  const json = JSON.stringify(step);
+  assert.equal(step.app_id, "aumid:microsoft.windowscalculator_8wekyb3d8bbwe!app");
+  assert.equal(step.verb, "click");
+  assert.equal(step.route, "window_message");
+  assert.equal(step.level, 3);
+  assert.deepEqual(step.point, { x: 420, y: 320 });
+  assert.equal(step.target_type, "Button");
+  assert.equal(step.target_name_sha256, sha256Hex("Zoom Canvas"));
+  assert.equal(json.includes("Zoom Canvas"), false, "plaintext target name must not be stored in step");
+  assert.equal(step.sensitive_class, "none");
+  assert.equal(step.approval_ticket_id, "tkt-42");
+  assert.equal(step.before_shot_sha256, sha256Hex(Buffer.from(snap.picture!.jpeg, "base64")));
+  assert.equal(step.after_shot_sha256, sha256Hex(Buffer.from(r.picture!.jpeg, "base64")));
+});
+
+test("cu11: type act by ref records ref and chars count, never the typed text", async () => {
+  const t = paintRig("allow", true);
+  const snap = await t.d.snapshot(t.q);
+  const searchRef = /(e\d+)[^\n]*id=SearchBox/.exec(snap.text)![1]!;
+  const secret = "super-secret-typed-text-99";
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "type", ref: searchRef, text: secret });
+  assert.equal(r.ok, true, r.ok ? "" : `${r.code} ${r.message}`);
+
+  const step = r.step as unknown as Record<string, unknown>;
+  assert.equal(step.app_id, "exe:c:\\windows\\system32\\mspaint.exe");
+  assert.equal(step.verb, "type");
+  assert.equal(step.ref, searchRef);
+  assert.equal(step.chars, 26);
+  assert.equal(JSON.stringify(step).includes(secret), false, "raw typed text must never appear in step");
+});
+
+test("cu11: denied sensitive control records sensitive_class and approval_ticket_id without plaintext control name", async () => {
+  const t = paintRig("allow", false, {
+    approve: (async () => ({ approved: false, ticket_id: "tkt-del-1" })) as DesktopDeps["approve"],
+  });
+  const del = t.w.add({ controlType: "Button", name: "Delete", automationId: "DelBtn", patterns: ["Invoke"] });
+  t.uia.boxes.set(del.runtimeId, { x: 700, y: 150, w: 160, h: 60 }); // window 600,100 -> picture 300,50
+  await t.d.snapshot(t.q, { picture: true });
+
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 310, y: 60 } });
+  assert.equal(r.ok, false);
+  const step = (r as { step?: DesktopStep }).step as unknown as Record<string, unknown>;
+  assert.ok(step);
+  assert.equal(step.result, "denied");
+  assert.equal(typeof step.sensitive_class, "string");
+  assert.notEqual(step.sensitive_class, "none");
+  assert.equal(step.approval_ticket_id, "tkt-del-1");
+  assert.equal(JSON.stringify(step).includes("Delete"), false, "plaintext control name must not appear in step");
+});
+
+test("cu11: DesktopOpRunner.call records app_id, approval_ticket_id, sensitive_class, route and level on the step", async () => {
+  const t = rig("confirm", true);
+  const pad = t.uia.wins.find((w) => w.win.process === "Notepad")!;
+  (t.uia as FakeUia & { appInfo?: unknown }).appInfo = async (w: UiaWindow) =>
+    w.handle === pad.win.handle ? { exePath: "C:\\Windows\\notepad.exe", name: "Notepad" } : undefined;
+  const runner = new DesktopOpRunner({
+    ...t.deps,
+    approve: (async () => ({ approved: true, ticket_id: "tkt-op-9" })) as DesktopDeps["approve"],
+    ops: () => [padEcho],
+  });
+  const r = await runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "op-secret-text" } });
+  assert.equal(r.ok, true, r.ok ? "" : `${r.code} ${r.message}`);
+
+  const step = r.step as unknown as Record<string, unknown>;
+  assert.equal(step.app_id, "exe:c:\\windows\\notepad.exe");
+  assert.equal(step.approval_ticket_id, "tkt-op-9");
+  assert.equal(step.sensitive_class, "none");
+  assert.equal(step.route, "uia_pattern");
+  assert.equal(step.level, 4);
+  assert.equal(JSON.stringify(step).includes("op-secret-text"), false);
 });

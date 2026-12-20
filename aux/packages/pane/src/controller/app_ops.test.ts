@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 
 import { MemoryOpStaleStore, OpPacer, type OpFetch, type OpLike } from "../driver/op_call.ts";
-import { resetOpEventProbe, setNodeLearnedOps, type AppOpAnswer, type LearnedOpsNode } from "./app_ops.ts";
+import { opCalledPayload, recordOpEvents, resetOpEventProbe, setNodeLearnedOps, type AppOpAnswer, type LearnedOpsNode } from "./app_ops.ts";
 import { fakeCore, type Decision } from "./fake.ts";
 import { PaneController } from "./pane.ts";
 import type { OverlayItem } from "./act.ts";
@@ -324,5 +324,86 @@ describe("drift and fallback on a pane (R75-5)", () => {
     r.page.text = "{}";
     await call(r);
     assert.equal(r.core.calls.filter((c) => c.method === "escalate").length, 1);
+  });
+});
+
+describe("desktop op_called payload (cu11)", () => {
+  const targetHash = "a".repeat(64);
+  const beforeHash = "b".repeat(64);
+  const afterHash = "c".repeat(64);
+  const baseDesktopStep = {
+    kind: "desktop",
+    tier: "UIA",
+    app: "desktop:notepad",
+    action: "type",
+    verb: "type",
+    app_id: "exe:c:\\windows\\notepad.exe",
+    route: "window_message",
+    level: 3,
+    point: { x: 40, y: 20 },
+    target_type: "Document",
+    target_name_sha256: targetHash,
+    sensitive_class: "none",
+    approval_ticket_id: "tkt-7",
+    before_shot_sha256: beforeHash,
+    after_shot_sha256: afterHash,
+    chars: 11,
+    result: "ok",
+    ms: 42,
+    summary: "UIA type (window_message)",
+    agent_id: "a1",
+    at: "2026-12-20T12:00:00.000Z",
+    text: "NEVER-STORE-THIS",
+    value: "ALSO-NEVER-STORE",
+  };
+
+  test("opCalledPayload preserves tier UIA and all desktop audit fields, omits op/args_sha256, and drops raw text", () => {
+    const p = opCalledPayload(baseDesktopStep as never, { app: "desktop:notepad" });
+    assert.equal(p.tier, "UIA");
+    assert.equal(p.app_id, "exe:c:\\windows\\notepad.exe");
+    assert.equal(p.verb, "type");
+    assert.equal(p.route, "window_message");
+    assert.equal(p.level, 3);
+    assert.deepEqual(p.point, { x: 40, y: 20 });
+    assert.equal(p.target_type, "Document");
+    assert.equal(p.target_name_sha256, targetHash);
+    assert.equal(p.sensitive_class, "none");
+    assert.equal(p.approval_ticket_id, "tkt-7");
+    assert.equal(p.before_shot_sha256, beforeHash);
+    assert.equal(p.after_shot_sha256, afterHash);
+    assert.equal(p.chars, 11);
+    assert.equal("op" in p, false, "desktop step without op must not emit op: undefined");
+    assert.equal("args_sha256" in p, false, "desktop step without args_sha256 must not emit args_sha256: undefined");
+    const j = JSON.stringify(p);
+    assert.equal(j.includes("NEVER-STORE-THIS"), false);
+    assert.equal(j.includes("ALSO-NEVER-STORE"), false);
+  });
+
+  test("recordOpEvents emits op_called with desktop audit fields without raw text, and ref step carries ref", async () => {
+    const core = fakeCore({ decision: "approve" });
+    await recordOpEvents(core.api, { agentId: "a1", stamp: { mission_id: "m1" } }, baseDesktopStep as never, { app: "desktop:notepad" });
+    const ev = core.sink.events.find((e) => e.kind === "op_called");
+    assert.ok(ev, "expected op_called event");
+    assert.equal(ev.payload.tier, "UIA");
+    assert.equal(ev.payload.app_id, "exe:c:\\windows\\notepad.exe");
+    assert.equal(ev.payload.verb, "type");
+    assert.equal(ev.payload.route, "window_message");
+    assert.equal(ev.payload.level, 3);
+    assert.deepEqual(ev.payload.point, { x: 40, y: 20 });
+    assert.equal(ev.payload.target_type, "Document");
+    assert.equal(ev.payload.target_name_sha256, targetHash);
+    assert.equal(ev.payload.sensitive_class, "none");
+    assert.equal(ev.payload.approval_ticket_id, "tkt-7");
+    assert.equal(ev.payload.before_shot_sha256, beforeHash);
+    assert.equal(ev.payload.after_shot_sha256, afterHash);
+    assert.equal(ev.payload.chars, 11);
+    assert.equal(JSON.stringify(ev).includes("NEVER-STORE-THIS"), false);
+    assert.equal(JSON.stringify(ev).includes("ALSO-NEVER-STORE"), false);
+
+    const refStep = { ...baseDesktopStep, point: undefined, ref: "e3" };
+    await recordOpEvents(core.api, { agentId: "a1", stamp: { mission_id: "m1" } }, refStep as never, { app: "desktop:notepad" });
+    const refEv = core.sink.events.filter((e) => e.kind === "op_called").at(-1);
+    assert.ok(refEv);
+    assert.equal(refEv.payload.ref, "e3");
   });
 });

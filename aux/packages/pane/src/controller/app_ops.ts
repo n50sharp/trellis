@@ -4,6 +4,7 @@
 // writers. Design: docs/research/api-anything-proposal.md section 3; engine: ../driver/op_call.ts.
 
 import { createHash } from "node:crypto";
+import type { DesktopStep } from "../desktop/driver.ts";
 import { type OpFetch, type OpLike, type OpPacer, type OpStaleStore, type OpStep } from "../driver/op_call.ts";
 import { type CoreApi, type EventCtx, appendEvent, errCode } from "./core.ts";
 
@@ -92,39 +93,54 @@ async function appendKnown(api: CoreApi, ev: EventCtx, kind: string, payload: Re
   }
 }
 
-/** Counts and hashes only: no body, no argument value, no login value. */
-export function opCalledPayload(s: OpStep, pane: { pane_id?: string; app: string }, actionEventId?: string): Record<string, unknown> {
+/** Counts and hashes only: no body, no argument value, no login value, no typed text. */
+export function opCalledPayload(s: OpStep | DesktopStep, pane: { pane_id?: string; app: string }, actionEventId?: string): Record<string, unknown> {
+  const o = s as Partial<OpStep & DesktopStep>;
   return {
     ...(pane.pane_id ? { pane_id: pane.pane_id } : {}),
     app: pane.app,
-    op: s.op,
-    tier: "API",
+    ...(o.op !== undefined ? { op: o.op } : {}),
+    tier: s.tier,
     result: s.result,
-    ...(s.code ? { code: s.code } : {}),
-    ...(s.via ? { via: s.via } : {}),
-    ...(s.host ? { host: s.host } : {}),
-    ...(s.status !== undefined ? { status: s.status } : {}),
+    ...(o.code ? { code: o.code } : {}),
+    ...(o.via ? { via: o.via } : {}),
+    ...(o.host ? { host: o.host } : {}),
+    ...(o.status !== undefined ? { status: o.status } : {}),
     ms: s.ms,
-    ...(s.bytes !== undefined ? { bytes: s.bytes } : {}),
-    args_sha256: s.args_sha256,
-    ...(s.result_sha256 ? { result_sha256: s.result_sha256 } : {}),
-    ...(s.rule ? { rule: s.rule } : {}),
-    ...(s.fallback ? { fallback: s.fallback } : {}),
+    ...(o.bytes !== undefined ? { bytes: o.bytes } : {}),
+    ...(o.args_sha256 !== undefined ? { args_sha256: o.args_sha256 } : {}),
+    ...(o.result_sha256 ? { result_sha256: o.result_sha256 } : {}),
+    ...(o.rule ? { rule: o.rule } : {}),
+    ...(o.fallback ? { fallback: o.fallback } : {}),
+    ...(o.app_id ? { app_id: o.app_id } : {}),
+    ...(o.verb ? { verb: o.verb } : {}),
+    ...(o.route ? { route: o.route } : {}),
+    ...(o.level !== undefined ? { level: o.level } : {}),
+    ...(o.point ? { point: { x: o.point.x, y: o.point.y } } : {}),
+    ...(o.ref ? { ref: o.ref } : {}),
+    ...(o.target_type ? { target_type: o.target_type } : {}),
+    ...(o.target_name_sha256 ? { target_name_sha256: o.target_name_sha256 } : {}),
+    ...(o.sensitive_class !== undefined ? { sensitive_class: o.sensitive_class } : {}),
+    ...(o.approval_ticket_id ? { approval_ticket_id: o.approval_ticket_id } : {}),
+    ...(o.before_shot_sha256 ? { before_shot_sha256: o.before_shot_sha256 } : {}),
+    ...(o.after_shot_sha256 ? { after_shot_sha256: o.after_shot_sha256 } : {}),
+    ...(o.chars !== undefined ? { chars: o.chars } : {}),
     ...(actionEventId ? { action_event_id: actionEventId } : {}),
   };
 }
 
 /** Best effort ledger events `op_called` (every call) and `op_stale` (a call that found the site changed). Never throws. */
-export async function recordOpEvents(api: CoreApi, ev: EventCtx, s: OpStep, pane: { pane_id?: string; app: string }, actionEventId?: string): Promise<void> {
+export async function recordOpEvents(api: CoreApi, ev: EventCtx, s: OpStep | DesktopStep, pane: { pane_id?: string; app: string }, actionEventId?: string): Promise<void> {
   await appendKnown(api, ev, "op_called", opCalledPayload(s, pane, actionEventId));
-  if (s.stale) {
+  const op = s as OpStep;
+  if (op.stale) {
     await appendKnown(api, ev, "op_stale", {
       ...(pane.pane_id ? { pane_id: pane.pane_id } : {}),
       app: pane.app,
-      op: s.op,
-      ...(s.code ? { code: s.code } : {}),
-      ...(s.status !== undefined ? { status: s.status } : {}),
-      reason_sha256: createHash("sha256").update(s.summary).digest("hex"),
+      op: op.op,
+      ...(op.code ? { code: op.code } : {}),
+      ...(op.status !== undefined ? { status: op.status } : {}),
+      reason_sha256: createHash("sha256").update(op.summary).digest("hex"),
       ...(actionEventId ? { action_event_id: actionEventId } : {}),
     });
   }

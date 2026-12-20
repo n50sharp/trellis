@@ -189,6 +189,31 @@ export function goalRowWords(r) {
   return String(r.summary ?? "");
 }
 
+/** View model for desktop step audit fields (v1.4.0 cu11, design 6.5): hashes and counts only, never raw text. */
+function desktopModel(r) {
+  const isDesktop = r && (r.tier === "UIA" || r.app_id != null || r.verb != null || r.route != null || r.level != null ||
+    r.target_type != null || r.target_name_sha256 != null || r.sensitive_class != null || r.approval_ticket_id != null ||
+    r.before_shot_sha256 != null || r.after_shot_sha256 != null);
+  if (!isDesktop) return null;
+  const hasPt = r.point && typeof r.point === "object" && Number.isFinite(Number(r.point.x)) && Number.isFinite(Number(r.point.y));
+  return {
+    tier: r.tier ? String(r.tier) : "",
+    appId: r.app_id ? String(r.app_id) : "",
+    verb: r.verb ? String(r.verb) : "",
+    route: r.route ? String(r.route) : "",
+    level: r.level != null && Number.isFinite(Number(r.level)) ? Number(r.level) : null,
+    point: hasPt ? { x: Number(r.point.x), y: Number(r.point.y) } : null,
+    ref: r.ref ? String(r.ref) : "",
+    targetType: r.target_type ? String(r.target_type) : "",
+    targetNameHash: r.target_name_sha256 ? shortHash(r.target_name_sha256) : null,
+    sensitiveClass: r.sensitive_class != null ? String(r.sensitive_class) : "",
+    approvalTicketId: r.approval_ticket_id ? String(r.approval_ticket_id) : "",
+    beforeShotHash: r.before_shot_sha256 ? shortHash(r.before_shot_sha256) : null,
+    afterShotHash: r.after_shot_sha256 ? shortHash(r.after_shot_sha256) : null,
+    chars: r.chars != null && Number.isFinite(Number(r.chars)) ? Number(r.chars) : null,
+  };
+}
+
 /** Build the newest-first table view model from a GET /mission/api/<id>/audit response. */
 export function buildAuditTableModel(payload, filters = {}) {
   const filtered = filterAuditRows(payload, filters);
@@ -210,6 +235,7 @@ export function buildAuditTableModel(payload, filters = {}) {
       fullHash: h.full,
       seq: Number(r.seq ?? 0),
       terminal: r.kind === "terminal" ? terminalModel(r) : null,
+      desktop: r.kind === "terminal" ? null : desktopModel(r),
     };
   });
 
@@ -246,6 +272,38 @@ function renderTableRows(doc, tbody, rows, emptyText) {
     const actorTd = node(doc, "td", "audit-col-actor", r.actor || "—");
     const whatTd = node(doc, "td", "audit-col-what", r.terminal ? r.terminal.line : r.what || r.kind);
     if (r.terminal) tr.dataset.kind = "terminal";
+    if (r.desktop) {
+      tr.dataset.desktop = "true";
+      const meta = node(doc, "div", "audit-desktop-meta");
+      const add = (cls, text, title) => {
+        const span = node(doc, "span", cls, text);
+        if (title) span.title = title;
+        meta.append(span);
+      };
+      const d = r.desktop;
+      if (d.verb) add("audit-desktop-verb", d.verb);
+      if (d.appId) add("audit-desktop-app", ` ${d.appId}`);
+      if (d.route || d.level != null) add("audit-desktop-route", ` ${[d.route, d.level != null ? `L${d.level}` : ""].filter(Boolean).join(" ")}`);
+      if (d.point) add("audit-desktop-point", ` @${d.point.x},${d.point.y}`);
+      if (d.ref) add("audit-desktop-ref", ` ref ${d.ref}`);
+      if (d.targetType) add("audit-desktop-target", ` ${d.targetType}`);
+      if (d.targetNameHash) {
+        meta.append(node(doc, "span", "audit-desktop-label", " name#"));
+        add("audit-hash audit-desktop-target-hash", d.targetNameHash.short, d.targetNameHash.full);
+      }
+      if (d.sensitiveClass) add("audit-desktop-class", ` class ${d.sensitiveClass}`);
+      if (d.approvalTicketId) add("audit-desktop-ticket", ` ticket ${d.approvalTicketId}`);
+      if (d.chars != null) add("audit-desktop-chars", ` ${d.chars} chars`);
+      if (d.beforeShotHash) {
+        meta.append(node(doc, "span", "audit-desktop-label", " before "));
+        add("audit-hash audit-desktop-before-hash", d.beforeShotHash.short, d.beforeShotHash.full);
+      }
+      if (d.afterShotHash) {
+        meta.append(node(doc, "span", "audit-desktop-label", " after "));
+        add("audit-hash audit-desktop-after-hash", d.afterShotHash.short, d.afterShotHash.full);
+      }
+      whatTd.append(meta);
+    }
 
     const modeTd = node(doc, "td", "audit-col-mode");
     if (r.mode || r.modeRule) {
