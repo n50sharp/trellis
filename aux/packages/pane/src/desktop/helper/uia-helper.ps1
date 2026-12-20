@@ -5,7 +5,10 @@
 # Spike basis: docs/spikes/r75-uia-spike.md. Ops act through UIA patterns; the one use of SendKeys is closing the scratch tab
 # the op opened itself (the Close Tab button exists in the UIA tree only while the pointer hovers it). v1.4.0 cu6a adds
 # background input (the 'input' request): a UIA pattern first, else window messages posted to one child window; it never
-# moves the real pointer, never types on the system keyboard and never brings a window to the front.
+# moves the real pointer, never types on the system keyboard and never brings a window to the front. v1.4.0 cu6b (design
+# docs/v1.4.0/cu0-computer-use-design.md sections 4 and 6.4) adds, ONLY when a request asks for route 'foreground': the
+# quiet-input check, bringing the window to the front (level 2) and, with system, SendInput (level 1); and the input desktop
+# check (locked screen, UAC prompt) before every act and picture.
 param([Parameter(Mandatory)][int]$Port, [string]$TokenFile = '', [string]$Token = '')
 $ErrorActionPreference = 'Stop'
 if (-not $Token -and $TokenFile) { $Token = (Get-Content -Raw -Path $TokenFile).Trim(); Remove-Item -Path $TokenFile -ErrorAction SilentlyContinue }
@@ -262,6 +265,194 @@ public class TrellisUiaHit { public IntPtr Top; public IntPtr Child; public stri
 '@
 }
 
+# v1.4.0 cu6b: the input desktop check (before every act and picture), the quiet-input check, and the foreground route: level 2
+# brings the window to the front, level 1 sends system keyboard/mouse input (SendInput) to it. Design docs/v1.4.0/
+# cu0-computer-use-design.md sections 4 and 6.4. ONLY InputAct calls Front or the system verbs, and only when the request asks
+# for route 'foreground' (and system for SendInput): the owner's yes is checked by the driver (cu8), never decided here.
+# SendInput keys and buttons pressed down are in `held` until their up is sent; ReleaseAll sends the ups left.
+if (-not ('TrellisUiaFront' -as [type])) {
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+public class TrellisUiaFront {
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+  [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Explicit)] struct INPUTUNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public INPUTUNION u; }
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO li);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+  [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr h, int index, StringBuilder info, int len, out int needed);
+  [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr h);
+
+  class Held { public INPUT Up; public string Name; }
+  static readonly List<Held> held = new List<Held>();
+  static readonly object gate = new object();
+  // our own SendInput resets GetLastInputInfo too: the span of our last send (tick counts), so it is not taken for the owner's
+  static uint ownFrom, ownTo; static bool ownSet;
+
+  static Exception Err(string code, string msg) { Exception e = new Exception(msg); e.Data["code"] = code; return e; }
+  static uint Now() { return unchecked((uint)Environment.TickCount); }
+
+  // --- the input desktop (design 6.4) ---
+  /// <summary>The name of the desktop that takes the input now ("Default" for the owner's), or "" when Windows refuses to open
+  /// it, which is what a locked session (Winlogon) gives a normal user process.</summary>
+  public static string InputDesktop() {
+    IntPtr d = OpenInputDesktop(0, false, 0x0001);   // DESKTOP_READOBJECTS
+    if (d == IntPtr.Zero) return "";
+    try {
+      StringBuilder b = new StringBuilder(256); int need;
+      return GetUserObjectInformation(d, 2, b, b.Capacity * 2, out need) ? b.ToString() : "";   // UOI_NAME
+    } finally { CloseDesktop(d); }
+  }
+  /// <summary>A UAC prompt is up: consent.exe runs in this session (it shows the prompt on the secure desktop).</summary>
+  public static bool ConsentPrompt() {
+    int mine = Process.GetCurrentProcess().SessionId; bool found = false;
+    foreach (Process p in Process.GetProcessesByName("consent")) { try { if (p.SessionId == mine) found = true; } catch { } finally { p.Dispose(); } }
+    return found;
+  }
+  /// <summary>Same table as classifyInputDesktop in helper.ts: UAC prompt -> secure_desktop; Default -> ok; else desktop_locked.</summary>
+  public static string DesktopState() {
+    if (ConsentPrompt()) return "secure_desktop";
+    return string.Equals(InputDesktop(), "Default", StringComparison.OrdinalIgnoreCase) ? "ok" : "desktop_locked";
+  }
+  /// <summary>Before every act and picture: a locked screen or a UAC prompt stops it here, before anything is sent.</summary>
+  public static void Gate() {
+    string s = DesktopState();
+    if (s == "desktop_locked") throw Err("desktop_locked", "the screen is locked; nothing was sent and no picture was taken");
+    if (s == "secure_desktop") throw Err("secure_desktop", "a Windows administrator prompt (UAC) is on the screen; nothing was sent, and Kheira never answers it");
+  }
+
+  // --- the quiet-input check (design 4, DSH inputGap) ---
+  /// <summary>Milliseconds since the owner last touched keyboard or mouse; input stamped inside our own last send does not count.</summary>
+  public static long IdleMs() {
+    LASTINPUTINFO li = new LASTINPUTINFO(); li.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+    if (!GetLastInputInfo(ref li)) return -1;
+    lock (gate) { if (ownSet && unchecked(li.dwTime - ownFrom) <= unchecked(ownTo - ownFrom) + 200u) return long.MaxValue; }
+    return unchecked(Now() - li.dwTime);
+  }
+  public static void Quiet(int ms) {
+    long idle = IdleMs();
+    if (idle >= 0 && idle < ms) throw Err("user_active", "the owner used the keyboard or mouse in the last " + (ms / 1000) + " s; Kheira does not take the pointer or the focus from the owner. It tries again when the machine is quiet");
+  }
+
+  // --- level 2: bring the window to the front ---
+  /// <summary>Restores a minimised window and brings it to the front; refuses plainly when Windows does not let it.</summary>
+  public static void Front(IntPtr top) {
+    if (!IsWindow(top)) throw Err("uia_no_window", "the window is gone");
+    if (IsIconic(top)) ShowWindow(top, 9);   // SW_RESTORE
+    if (GetForegroundWindow() != top && !SetForegroundWindow(top)) {
+      // Windows lets only the foreground thread hand the front over: join its input queue for the call, then leave it
+      uint pid; uint ft = GetWindowThreadProcessId(GetForegroundWindow(), out pid); uint me = GetCurrentThreadId();
+      bool att = ft != 0 && ft != me && AttachThreadInput(me, ft, true);
+      try { BringWindowToTop(top); SetForegroundWindow(top); } finally { if (att) AttachThreadInput(me, ft, false); }
+    }
+    for (int i = 0; i < 20 && GetForegroundWindow() != top; i++) Thread.Sleep(25);
+    if (GetForegroundWindow() != top) throw Err("background_unavailable", "Windows did not let Kheira bring the window to the front");
+    Thread.Sleep(150);   // a suspended UWP app (Calculator, cu2) resumes when it comes to the front
+  }
+
+  // --- level 1: system input (SendInput) to the window in front ---
+  static INPUT Mouse(uint flags, int dx, int dy, uint data) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dx = dx; i.u.mi.dy = dy; i.u.mi.mouseData = data; i.u.mi.dwFlags = flags; return i; }
+  static INPUT Kbd(ushort vk, ushort scan, uint flags) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.wScan = scan; i.u.ki.dwFlags = flags; return i; }
+  static void Send(INPUT x) {
+    uint t0 = Now();
+    uint n = SendInput(1, new INPUT[] { x }, Marshal.SizeOf(typeof(INPUT)));
+    lock (gate) { if (!ownSet || unchecked(t0 - ownTo) > 2000u) ownFrom = t0; ownTo = Now(); ownSet = true; }
+    if (n != 1) throw Err("background_unavailable", "Windows did not take the system input (error " + Marshal.GetLastWin32Error() + ")");
+  }
+  /// <summary>The window must still be in front before each piece of input; otherwise the rest is not sent.</summary>
+  static void Guard(IntPtr top) { if (GetForegroundWindow() != top) throw Err("user_active", "the window is no longer in front (the focus moved); nothing more was sent"); }
+  static void Down(IntPtr top, INPUT down, INPUT up, string name) {
+    Guard(top);
+    Held x = new Held(); x.Up = up; x.Name = name;
+    lock (gate) { held.Add(x); }
+    Send(down);
+  }
+  static void Up(INPUT up, string name) {
+    Send(up);
+    lock (gate) { for (int i = held.Count - 1; i >= 0; i--) { if (held[i].Name == name) { held.RemoveAt(i); break; } } }
+  }
+  /// <summary>Sends the up of every system key and button still held, last pressed first. Answers how many there were.</summary>
+  public static int ReleaseAll() {
+    List<Held> all;
+    lock (gate) { all = new List<Held>(held); held.Clear(); }
+    for (int i = all.Count - 1; i >= 0; i--) { try { SendInput(1, new INPUT[] { all[i].Up }, Marshal.SizeOf(typeof(INPUT))); } catch { } }
+    return all.Count;
+  }
+  /// <summary>A screen point to absolute SendInput units over the whole virtual screen; the window itself must be on top there.</summary>
+  static INPUT MoveTo(IntPtr top, int sx, int sy) {
+    POINT p; p.X = sx; p.Y = sy;
+    IntPtr under = WindowFromPoint(p);
+    if (under == IntPtr.Zero || GetAncestor(under, 2) != top) throw Err("background_unavailable", "another window covers that point; Kheira does not click into it");
+    int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+    if (vw < 2 || vh < 2) throw Err("background_unavailable", "could not read the screen size");
+    return Mouse(0x0001 | 0x4000 | 0x8000, (int)(((long)(sx - vx) * 65535) / (vw - 1)), (int)(((long)(sy - vy) * 65535) / (vh - 1)), 0);   // MOVE | VIRTUALDESK | ABSOLUTE
+  }
+  public static string Click(IntPtr top, int sx, int sy, string button, int count) {
+    bool right = button == "right"; uint down = right ? 0x0008u : 0x0002u; uint up = right ? 0x0010u : 0x0004u;
+    Guard(top); Send(MoveTo(top, sx, sy));
+    for (int i = 0; i < (count == 2 ? 2 : 1); i++) { Down(top, Mouse(down, 0, 0, 0), Mouse(up, 0, 0, 0), button); Up(Mouse(up, 0, 0, 0), button); }
+    return "SendInput";
+  }
+  public static string Drag(IntPtr top, int ax, int ay, int bx, int by, int steps, int stepMs) {
+    if (steps < 1) steps = 1; if (steps > 50) steps = 50; if (stepMs < 0) stepMs = 0; if (stepMs > 100) stepMs = 100;
+    MoveTo(top, bx, by);   // both ends on the window, before anything is pressed
+    Guard(top); Send(MoveTo(top, ax, ay));
+    Down(top, Mouse(0x0002, 0, 0, 0), Mouse(0x0004, 0, 0, 0), "left");
+    for (int i = 1; i <= steps; i++) {
+      Thread.Sleep(stepMs); Guard(top);
+      int x = ax + (bx - ax) * i / steps; int y = ay + (by - ay) * i / steps;
+      int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+      Send(Mouse(0x0001 | 0x4000 | 0x8000, (int)(((long)(x - vx) * 65535) / (vw - 1)), (int)(((long)(y - vy) * 65535) / (vh - 1)), 0));
+    }
+    Up(Mouse(0x0004, 0, 0, 0), "left");
+    return "SendInput";
+  }
+  /// <summary>One wheel notch (120) per step at the point. dy > 0 scrolls down, dx > 0 right.</summary>
+  public static string Scroll(IntPtr top, int sx, int sy, int dy, int dx) {
+    Guard(top); Send(MoveTo(top, sx, sy));
+    for (int i = 0; i < Math.Abs(dy); i++) { Guard(top); Send(Mouse(0x0800, 0, 0, unchecked((uint)(dy > 0 ? -120 : 120)))); }
+    for (int i = 0; i < Math.Abs(dx); i++) { Guard(top); Send(Mouse(0x1000, 0, 0, unchecked((uint)(dx > 0 ? 120 : -120)))); }
+    return "SendInput";
+  }
+  /// <summary>Each UTF-16 unit as a Unicode key press to the focused control; a line break is Enter.</summary>
+  public static string Type(IntPtr top, string text) {
+    for (int i = 0; i < text.Length; i++) {
+      char ch = text[i];
+      if (ch == '\r') continue;
+      INPUT d = ch == '\n' ? Kbd(0x0D, 0, 0) : Kbd(0, ch, 0x0004);
+      INPUT u = ch == '\n' ? Kbd(0x0D, 0, 0x0002) : Kbd(0, ch, 0x0004 | 0x0002);
+      Down(top, d, u, "char"); Up(u, "char");
+    }
+    return "SendInput";
+  }
+  static uint KeyFlags(int vk) { return ((vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E) ? 0x0001u : 0u; }   // EXTENDEDKEY
+  /// <summary>Modifiers down, the key down/up, modifiers up (last first).</summary>
+  public static string Key(IntPtr top, int[] mods, int vk) {
+    foreach (int m in mods) Down(top, Kbd((ushort)m, 0, KeyFlags(m)), Kbd((ushort)m, 0, KeyFlags(m) | 0x0002), "vk" + m);
+    Down(top, Kbd((ushort)vk, 0, KeyFlags(vk)), Kbd((ushort)vk, 0, KeyFlags(vk) | 0x0002), "vk" + vk);
+    Up(Kbd((ushort)vk, 0, KeyFlags(vk) | 0x0002), "vk" + vk);
+    for (int i = mods.Length - 1; i >= 0; i--) Up(Kbd((ushort)mods[i], 0, KeyFlags(mods[i]) | 0x0002), "vk" + mods[i]);
+    return "SendInput";
+  }
+}
+'@
+}
+
 $script:cache = @{}      # handle -> @{ runtimeId -> element } from the last snapshot of that window
 $script:selfElevated = ([TrellisUiaNative]::Elevated($PID) -eq 1)
 $script:rec = $null
@@ -468,13 +659,47 @@ function PatternClick($el) {
   if ($pats -contains 'SelectionItem') { Act $el 'select' $null; return 'SelectionItem' }
   $null
 }
+# Held input, both kinds: window messages posted down (TrellisUiaInput) and system keys/buttons sent down (TrellisUiaFront, cu6b).
+function ReleaseHeld { [TrellisUiaInput]::ReleaseAll() + [TrellisUiaFront]::ReleaseAll() }
+# cu6b: a locked screen (desktop_locked) or a UAC prompt (secure_desktop) stops an act or a picture before anything is sent.
+function DesktopGate { [TrellisUiaFront]::Gate() }
+# cu6b, level 1: system input (SendInput) to the window, which InputAct has just brought to the front. Points are screen points
+# (an element's centre, or window pixels checked inside the window by TrellisUiaInput.At); typing goes to the focused control.
+function SystemInput($top, [string]$handle, $p) {
+  $verb = [string]$p.verb
+  if ($verb -eq 'click') {
+    $b = [string]$p.button; if ($b -ne 'right') { $b = 'left' }; $n = [int]$p.count; if ($n -ne 2) { $n = 1 }
+    $h = HitOf $top $handle $p.at; return [TrellisUiaFront]::Click($top, $h.ScreenX, $h.ScreenY, $b, $n)
+  }
+  if ($verb -eq 'drag') { $a = HitOf $top $handle $p.at; $z = HitOf $top $handle $p.to; return [TrellisUiaFront]::Drag($top, $a.ScreenX, $a.ScreenY, $z.ScreenX, $z.ScreenY, 12, 15) }
+  if ($verb -eq 'scroll') {
+    $dy = [int]$p.dy; $dx = [int]$p.dx
+    if (($dy -eq 0 -and $dx -eq 0) -or [Math]::Abs($dy) -gt 20 -or [Math]::Abs($dx) -gt 20) { UiaErr 'uia_not_supported' 'scroll by whole wheel notches, 1 to 20 each way' }
+    $h = HitOf $top $handle $p.at; return [TrellisUiaFront]::Scroll($top, $h.ScreenX, $h.ScreenY, $dy, $dx)
+  }
+  if ($verb -eq 'type' -or $verb -eq 'key') { if ($p.at) { UiaErr 'uia_not_supported' 'system typing goes to the control that has the focus; click the spot first' } }
+  if ($verb -eq 'type') { $t = [string]$p.text; if (-not $t -or $t.Length -gt 4000) { UiaErr 'uia_not_supported' 'there is no text to type, or more than 4000 characters' }; return [TrellisUiaFront]::Type($top, $t) }
+  if ($verb -eq 'key') {
+    $vk = [int]$p.key.vk; $mods = [int[]]@(@($p.key.mods) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
+    if ($vk -lt 1 -or $vk -gt 254 -or @($mods | Where-Object { @(0x10, 0x11, 0x12) -notcontains $_ }).Count) { UiaErr 'uia_not_supported' 'that key is not one Kheira sends' }
+    return [TrellisUiaFront]::Key($top, $mods, $vk)
+  }
+  UiaErr 'uia_not_supported' "unknown input $verb"
+}
 function InputAct($p) {
+  DesktopGate
   $handle = [string]$p.handle; $win = FindWin $handle; $top = [IntPtr][int64]$handle
   # UIPI: a non-elevated helper cannot post to an elevated app (Windows drops it silently or refuses with error 5)
   if ((-not $script:selfElevated) -and ([TrellisUiaNative]::Elevated([int]$win.Current.ProcessId) -eq 1)) { UiaErr 'uia_elevated' 'app runs as administrator; Kheira cannot drive it' }
-  $fg = [TrellisUiaInput]::Foreground(); $verb = [string]$p.verb; $route = 'window_message'; $via = $null; $hit = $null
+  # cu6b: the background (no route field) is the default; the front and SendInput only when the request asks (owner's yes: cu8)
+  $fgRoute = ([string]$p.route -eq 'foreground'); $sys = ($p.system -eq $true)
+  if ($p.route -and -not $fgRoute -and [string]$p.route -ne 'background') { UiaErr 'uia_not_supported' "unknown input route $($p.route)" }
+  if ($sys -and -not $fgRoute) { UiaErr 'uia_not_supported' 'system keyboard and mouse input (level 1) is only sent with route foreground' }
+  $fg = [TrellisUiaInput]::Foreground(); $verb = [string]$p.verb; $route = 'window_message'; $via = $null; $hit = $null; $front = $false
   try {
-    if ($verb -eq 'click' -and $p.at -and $p.at.runtimeId -and [string]$p.button -eq 'left' -and [int]$p.count -eq 1) {
+    if ($fgRoute) { [TrellisUiaFront]::Quiet(1000); [TrellisUiaFront]::Front($top); $front = $true }
+    if ($sys) { $via = SystemInput $top $handle $p; $route = 'system_input' }
+    if ((-not $via) -and $verb -eq 'click' -and $p.at -and $p.at.runtimeId -and [string]$p.button -eq 'left' -and [int]$p.count -eq 1) {
       $via = PatternClick (Elem $handle ([string]$p.at.runtimeId)); if ($via) { $route = 'uia_pattern' }
     }
     if (-not $via) {
@@ -502,8 +727,9 @@ function InputAct($p) {
     $r = [ordered]@{ delivered = $true; route = $route; via = $via }
     if ($hit) { $r['child'] = $hit.Cls }
     $r['focusChanged'] = ([TrellisUiaInput]::Foreground() -ne $fg)
+    $r['front'] = $front
     return $r
-  } finally { [void][TrellisUiaInput]::ReleaseAll() }
+  } finally { [void](ReleaseHeld) }
 }
 
 function Handle($req) {
@@ -514,18 +740,19 @@ function Handle($req) {
     'snapshot' { $w = FindWin ([string]$p.handle); return Snap $w ([int]($(if ($p.maxNodes) { $p.maxNodes } else { 500 }))) ([int]($(if ($p.maxDepth) { $p.maxDepth } else { 24 }))) }
     'apps' { return ,@(Get-StartApps | Sort-Object Name | ForEach-Object { [ordered]@{ name = [string]$_.Name; appId = [string]$_.AppID } }) }
     'launch' { return (LaunchApp $p) }
-    'capture' { return (Shot ([string]$p.handle) ([int]($(if ($p.maxW) { $p.maxW } else { 1280 }))) ([int]($(if ($p.quality) { $p.quality } else { 70 })))) }
+    'desktop' { return [ordered]@{ name = [TrellisUiaFront]::InputDesktop(); state = [TrellisUiaFront]::DesktopState() } }
+    'capture' { DesktopGate; return (Shot ([string]$p.handle) ([int]($(if ($p.maxW) { $p.maxW } else { 1280 }))) ([int]($(if ($p.quality) { $p.quality } else { 70 })))) }
     'isElevated' { $w = FindWin ([string]$p.handle); $e = [TrellisUiaNative]::Elevated([int]$w.Current.ProcessId); if ($e -eq -1) { return $null } else { return ($e -eq 1) } }
-    'act' { $el = Elem ([string]$p.handle) ([string]$p.runtimeId); Act $el ([string]$p.verb) $p.value; return $null }
+    'act' { DesktopGate; $el = Elem ([string]$p.handle) ([string]$p.runtimeId); Act $el ([string]$p.verb) $p.value; return $null }
     'read' { $el = Elem ([string]$p.handle) ([string]$p.runtimeId); return [string](ReadOf $el ([string]$p.what)) }
-    'closeCreated' { $w = FindWin ([string]$p.handle); $el = Elem ([string]$p.handle) ([string]$p.runtimeId); CloseCreated $w $el; return $null }
+    'closeCreated' { DesktopGate; $w = FindWin ([string]$p.handle); $el = Elem ([string]$p.handle) ([string]$p.runtimeId); CloseCreated $w $el; return $null }
     'recordStart' {
       if ($script:rec) { $script:rec.Stop() }
       $w = FindWin ([string]$p.handle); $script:rec = New-Object TrellisUiaRec; $script:recId = [string]$p.rec; $script:rec.Start($w); return $null
     }
     'recordStop' { if ($script:rec) { $script:rec.Stop(); $script:rec = $null; $script:recId = $null }; return $null }
     'input' { return (InputAct $p) }
-    'release' { return [TrellisUiaInput]::ReleaseAll() }
+    'release' { return (ReleaseHeld) }
     'quit' { $script:quit = $true; return $null }
     default { UiaErr 'uia_failed' "unknown method $($req.m)" }
   }
@@ -564,7 +791,7 @@ while (-not $script:quit) {
 }
 } finally {
   # held-input release when the helper stops: quit, Trellis closed the socket, or the loop died on an error
-  [void][TrellisUiaInput]::ReleaseAll()
+  [void](ReleaseHeld)
   if ($script:rec) { $script:rec.Stop() }
 }
 try { $client.Close() } catch { }

@@ -9,6 +9,10 @@
 // (aux is SYSTEM in session 0) registers a ONE-OFF scheduled task whose principal is the logged-in user with LogonType
 // Interactive and RunLevel Limited (the PowerShell form of schtasks /IT, proven in the spike: the helper starts in session 1
 // about 1.5 s later), and always unregisters it when the helper ends. It never creates or changes TrellisAux or TrellisBoot.
+//
+// Input (v1.4.0, design docs/v1.4.0/cu0-computer-use-design.md sections 4 and 6.4): cu6a background routes (levels 4 and 3);
+// cu6b the foreground route (level 2) and system input (level 1), sent only when the caller asks (owner's yes: cu8), the
+// quiet-input check (user_active) and the locked / secure desktop check (desktop_locked / secure_desktop) in the helper.
 
 import net from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -17,10 +21,13 @@ import {
   UIA_SHOT_MAX_W,
   UIA_SHOT_QUALITY,
   type UiaActVerb,
+  type UiaDesktop,
   type UiaErrorCode,
   type UiaEvent,
+  type UiaInputLevel,
   type UiaInputOpts,
   type UiaInputResult,
+  type UiaInputRoute,
   type UiaInputTarget,
   type UiaKeyCombo,
   type UiaLaunchRequest,
@@ -45,7 +52,7 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
-const CODES = new Set<string>(["uia_unavailable", "uia_no_window", "uia_elevated", "uia_stale", "uia_not_supported", "uia_failed", "uia_timeout", "background_unavailable", "uia_outside_window"]);
+const CODES = new Set<string>(["uia_unavailable", "uia_no_window", "uia_elevated", "uia_stale", "uia_not_supported", "uia_failed", "uia_timeout", "background_unavailable", "uia_outside_window", "user_active", "desktop_locked", "secure_desktop"]);
 
 // --- v1.4.0 cu6a: background input (design docs/v1.4.0/cu0-computer-use-design.md section 4; cu2-input-spike.md) -------------
 
@@ -88,6 +95,35 @@ function checkTarget(t: UiaInputTarget): UiaInputTarget {
   if (t.x < 0 || t.y < 0) throw outside(`the point ${t.x},${t.y} is outside the window`);
   return { x: t.x, y: t.y };
 }
+// --- v1.4.0 cu6b: foreground (level 2) and system (level 1) input, the quiet-input check and the desktop check ----------------
+// (design section 4 and 6.4; the helper does the checks, uia-helper.ps1 TrellisUiaFront; the owner's yes is the driver's, cu8)
+
+/** The design's ladder level of a delivered input: SendInput 1, brought to the front 2, window messages 3, a UIA pattern 4. */
+export function inputLevel(route: UiaInputRoute, front: boolean): UiaInputLevel {
+  if (route === "system_input") return 1;
+  if (front) return 2;
+  return route === "window_message" ? 3 : 4;
+}
+
+/**
+ * The helper's reading of the input desktop (TrellisUiaFront.DesktopState, same table): a UAC prompt (consent.exe in the
+ * owner's session) is secure_desktop wherever it shows; else the owner's "Default" desktop is ok; anything else (Winlogon,
+ * the screen saver, or a desktop Windows refuses to name, which is what a locked session gives) is desktop_locked.
+ */
+export function classifyInputDesktop(name: string, consentPrompt: boolean): UiaDesktop["state"] {
+  if (consentPrompt) return "secure_desktop";
+  return name.toLowerCase() === "default" ? "ok" : "desktop_locked";
+}
+
+/** The route fields of an input request: none at all for the background (the default), so the helper cannot go to the front unasked. */
+export function routeFields(opts: UiaInputOpts, verb: string, at: boolean): Record<string, unknown> {
+  const route = opts.route ?? "background";
+  if (route !== "background" && route !== "foreground") throw new UiaError("uia_not_supported", `unknown input route ${String(route)}`);
+  if (opts.system && route !== "foreground") throw new UiaError("uia_not_supported", "system keyboard and mouse input (level 1) is only sent with route foreground, after the owner's yes");
+  if (opts.system && at && (verb === "type" || verb === "key")) throw new UiaError("uia_not_supported", "system typing goes to the control that has the focus; click the spot first");
+  return { ...(route === "foreground" ? { route } : {}), ...(opts.system ? { system: true } : {}) };
+}
+
 const cancelled = (): UiaError => new UiaError("uia_failed", "the input was cancelled; every key and button the helper held was released");
 
 /** Speaks to one connected helper. Every method can throw a UiaError. */
@@ -228,8 +264,9 @@ export class UiaHelperClient implements UiaLayer {
    */
   private async input(win: UiaWindow, p: Record<string, unknown>, opts: UiaInputOpts = {}): Promise<UiaInputResult> {
     const signal = opts.signal;
+    const route = routeFields(opts, String(p["verb"]), p["at"] !== undefined);
     if (signal?.aborted) throw cancelled();
-    const req = this.request<UiaInputResult | null>("input", { handle: win.handle, ...p }, 30_000);
+    const req = this.request<UiaInputResult | null>("input", { handle: win.handle, ...p, ...route }, 30_000);
     req.catch(() => undefined); // a cancelled call stops listening; its late answer must not become an unhandled rejection
     let onAbort: (() => void) | undefined;
     try {
@@ -237,7 +274,8 @@ export class UiaHelperClient implements UiaLayer {
         ? await Promise.race([req, new Promise<never>((_, rej) => signal.addEventListener("abort", (onAbort = () => rej(cancelled())), { once: true }))])
         : await req;
       if (!r || r.delivered !== true) throw new UiaError("uia_failed", "the helper did not confirm the input");
-      return { delivered: true, route: r.route, via: String(r.via ?? ""), ...(r.child ? { child: String(r.child) } : {}), focusChanged: r.focusChanged === true };
+      const front = r.front === true;
+      return { delivered: true, route: r.route, via: String(r.via ?? ""), ...(r.child ? { child: String(r.child) } : {}), focusChanged: r.focusChanged === true, front, level: inputLevel(r.route, front) };
     } catch (e) {
       await this.releaseInput().catch(() => 0);
       if (e instanceof UiaError && /unknown method input/.test(e.message)) throw new UiaError("uia_not_supported", "this machine's desktop helper cannot send input (it needs the newer helper)");
@@ -284,6 +322,19 @@ export class UiaHelperClient implements UiaLayer {
       if (e instanceof UiaError && /unknown method release/.test(e.message)) return 0;
       throw e;
     }
+  }
+  /** cu6b: which desktop takes the input now. A helper without the op says it needs the newer one. */
+  async inputDesktop(): Promise<UiaDesktop> {
+    let r: { name?: unknown; state?: unknown } | null;
+    try {
+      r = await this.request("desktop", {}, 5_000);
+    } catch (e) {
+      if (e instanceof UiaError && /unknown method desktop/.test(e.message)) throw new UiaError("uia_not_supported", "this machine's desktop helper cannot read the input desktop (it needs the newer helper)");
+      throw e;
+    }
+    const state = r?.state === "ok" || r?.state === "desktop_locked" || r?.state === "secure_desktop" ? r.state : undefined;
+    if (!state) throw new UiaError("uia_failed", "the helper gave no desktop state");
+    return { name: String(r?.name ?? ""), state };
   }
   async isElevated(win: UiaWindow): Promise<boolean | undefined> {
     const r = await this.request<boolean | null>("isElevated", { handle: win.handle });

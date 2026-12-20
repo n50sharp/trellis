@@ -248,7 +248,7 @@ test("capture in the fixed helper script: PrintWindow with flag 2, no screen-cop
   assert.doesNotMatch(ps, /CopyFromScreen|BitBlt|GetDC\(|GetWindowDC|Graphics\]::FromHwnd|PrintScreen/i, "the helper has no way to copy pixels from the screen");
   assert.match(body, /\[Math\]::Min\(\$w, \$maxW\)/, "never scaled up");
   assert.match(body, /image\/jpeg/);
-  assert.match(ps, /'capture' \{ return \(Shot .*else \{ 1280 \}.*else \{ 70 \}/, "defaults: 1280 wide, quality 70");
+  assert.match(ps, /'capture' \{ DesktopGate; return \(Shot .*else \{ 1280 \}.*else \{ 70 \}/, "defaults: 1280 wide, quality 70; cu6b: the desktop is checked first");
   assert.doesNotMatch(body, /SendKeys|SetFocus|SetForeground|ShowWindow|MoveWindow|SetWindowPos|Invoke-Expression|iex\b|-EncodedCommand/i, "read only: no input, no move, no restore");
   assert.match(body, /IsIconic/, "a minimised window is reported, not restored");
   assert.match(ps, /System\.Drawing/);
@@ -288,7 +288,7 @@ test("input verbs: each sends one `input` request with its shape and reads back 
   });
   const c = await hub.helper(2000);
   const r = await c.click(W5, { x: 186, y: 110 });
-  assert.deepEqual(r, { delivered: true, route: "window_message", via: "WM_LBUTTONDOWN/UP", child: "EXCEL7", focusChanged: false });
+  assert.deepEqual(r, { delivered: true, route: "window_message", via: "WM_LBUTTONDOWN/UP", child: "EXCEL7", focusChanged: false, front: false, level: 3 });
   const r2 = await c.click(W5, { runtimeId: "42.7" });
   assert.deepEqual([r2.delivered, r2.route, r2.via], [true, "uia_pattern", "Invoke"], "UIA pattern first for an element that has one");
   await c.doubleClick(W5, { x: 1, y: 2 });
@@ -445,17 +445,20 @@ test("the fixed helper script: input by window messages to the child under the p
   for (const cls of ["ApplicationFrameWindow", "Microsoft.UI.Content.DesktopChildSiteBridge", "Windows.UI.Core.CoreWindow", "RenderWidgetWindow"]) assert.ok(cs.includes(cls), `refuses ${cls} (cu2)`);
   // C# 5 (Windows PowerShell 5.1 compiles Add-Type with the old compiler): no string interpolation, no expression bodies
   assert.doesNotMatch(cs, /\$"|\)\s*=>|\bout var\b|\?\./, "C# 5 only");
-  // never foreground or system input in the helper (cu6b)
-  assert.doesNotMatch(ps, /SetForegroundWindow|SendInput|keybd_event|mouse_event|SetCursorPos|BringWindowToTop|SetActiveWindow/);
+  // the background class never sends foreground or system input (cu6b keeps that in TrellisUiaFront, see the cu6b test)
+  assert.doesNotMatch(cs, /SetForegroundWindow|SendInput|keybd_event|mouse_event|SetCursorPos|BringWindowToTop|SetActiveWindow/);
   const fn = ps.slice(ps.indexOf("function InputAct"), ps.indexOf("\nfunction ", ps.indexOf("function InputAct") + 10));
-  assert.match(fn, /finally \{ \[void\]\[TrellisUiaInput\]::ReleaseAll\(\) \}/, "released on every way out of an input");
+  assert.match(fn, /finally \{ \[void\]\(ReleaseHeld\) \}/, "released on every way out of an input");
   assert.match(fn, /background_unavailable/);
   assert.match(fn, /uia_elevated/);
   assert.match(fn, /GetForeground|Foreground\(\)/, "the foreground window is read before and after, never set");
   assert.match(ps, /'input'\s*\{[^}]*InputAct/);
-  assert.match(ps, /'release'\s*\{[^}]*ReleaseAll/);
+  assert.match(ps, /'release'\s*\{[^}]*ReleaseHeld/);
+  const rh = ps.slice(ps.indexOf("function ReleaseHeld"), ps.indexOf("\n", ps.indexOf("function ReleaseHeld")));
+  assert.match(rh, /\[TrellisUiaInput\]::ReleaseAll\(\)/, "ReleaseHeld lets go of posted keys and buttons");
+  assert.match(rh, /\[TrellisUiaFront\]::ReleaseAll\(\)/, "ReleaseHeld lets go of system keys and buttons (cu6b)");
   const tail = ps.slice(ps.lastIndexOf("while (-not $script:quit)"));
-  assert.match(tail, /\[TrellisUiaInput\]::ReleaseAll\(\)/, "released when the helper stops or the socket closes");
+  assert.match(tail, /ReleaseHeld/, "released when the helper stops or the socket closes");
   assert.match(ps, /InnerException/, "a code thrown inside the C# class keeps its code");
 });
 
@@ -501,4 +504,259 @@ test("fake layer: a button or key pressed when an input fails is released, and r
   assert.equal(await f.releaseInput(), 1, "stop: anything still held is released");
   assert.equal(f.held.size, 0);
   assert.equal(await f.releaseInput(), 0);
+});
+
+// --- v1.4.0 cu6b: foreground route (level 2), system input (level 1), quiet-input check, locked / secure desktop check ---------
+// Design docs/v1.4.0/cu0-computer-use-design.md sections 4 and 6.4; owner Q8: foreground/system input only on request (the
+// owner's yes is the driver's, cu8; the helper never decides to go foreground by itself).
+import { classifyInputDesktop, inputLevel } from "./helper.ts";
+import { lockCheck } from "./live-check.ts";
+import { UIA_QUIET_MS } from "./types.ts";
+
+test("cu6b client: foreground only on request; system input only with route foreground; the result says front and level", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: Record<string, unknown>[] = [];
+  const s = standIn(port, "t", (m, p) => {
+    if (m !== "input") return m === "release" ? 0 : null;
+    seen.push(p);
+    if (p["system"] === true) return { delivered: true, route: "system_input", via: "SendInput", front: true, focusChanged: true };
+    if (p["route"] === "foreground") return { delivered: true, route: "uia_pattern", via: "Invoke", front: true, focusChanged: true };
+    return answerInput(p);
+  });
+  const c = await hub.helper(2000);
+  const calc = { handle: "100", title: "Calculator", className: "ApplicationFrameWindow", pid: 4776, process: "ApplicationFrameHost" };
+  const bg = await c.click(calc, { x: 10, y: 10 });
+  const bg2 = await c.click(calc, { x: 10, y: 10 }, { route: "background" });
+  assert.deepEqual([bg.front, bg.level, bg2.front, bg2.level], [false, 3, false, 3]);
+  const l2 = await c.click(calc, { runtimeId: "42.3" }, { route: "foreground" });
+  assert.deepEqual([l2.route, l2.front, l2.level, l2.focusChanged], ["uia_pattern", true, 2, true], "level 2: brought to the front, then a UIA pattern");
+  const l1 = await c.click(calc, { x: 10, y: 10 }, { route: "foreground", system: true });
+  assert.deepEqual([l1.route, l1.via, l1.level], ["system_input", "SendInput", 1]);
+  await c.key(calc, "Enter", { route: "foreground", system: true });
+  assert.deepEqual(seen, [
+    { handle: "100", verb: "click", at: { x: 10, y: 10 }, button: "left", count: 1 },
+    { handle: "100", verb: "click", at: { x: 10, y: 10 }, button: "left", count: 1 },
+    { handle: "100", verb: "click", at: { runtimeId: "42.3" }, button: "left", count: 1, route: "foreground" },
+    { handle: "100", verb: "click", at: { x: 10, y: 10 }, button: "left", count: 1, route: "foreground", system: true },
+    { handle: "100", verb: "key", key: { mods: [], vk: 0x0d }, route: "foreground", system: true },
+  ], "a background request carries no route or system field at all: the helper never goes to the front unless asked");
+  // refused before anything is sent: system input without the foreground route, an unknown route, system typing at a point
+  seen.splice(0);
+  await assert.rejects(c.click(calc, { x: 1, y: 1 }, { system: true }), (e: UiaError) => e.code === "uia_not_supported" && /foreground/.test(e.message));
+  await assert.rejects(c.click(calc, { x: 1, y: 1 }, { route: "front" as never }), (e: UiaError) => e.code === "uia_not_supported");
+  await assert.rejects(c.typeText(calc, "1", { route: "foreground", system: true, at: { x: 1, y: 1 } }), (e: UiaError) => e.code === "uia_not_supported");
+  assert.deepEqual(seen, [], "nothing reached the helper");
+  assert.deepEqual([inputLevel("uia_pattern", false), inputLevel("window_message", false), inputLevel("window_message", true), inputLevel("system_input", true)], [4, 3, 2, 1]);
+  s.destroy();
+  await hub.close();
+});
+
+test("cu6b client: user_active, desktop_locked and secure_desktop keep their code, and held input is released after each", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: string[] = [];
+  const s = standIn(port, "t", (m, p) => {
+    seen.push(m);
+    if (m === "release") return 0;
+    if (m === "desktop") return { name: "Winlogon", state: "desktop_locked" };
+    const h = String(p["handle"]);
+    if (h === "1") throw new UiaError("user_active" as never, "the owner used the keyboard or mouse in the last 1 s");
+    if (h === "2") throw new UiaError("desktop_locked" as never, "the screen is locked; nothing was sent");
+    if (h === "3") throw new UiaError("secure_desktop" as never, "a Windows administrator prompt is on the screen; nothing was sent");
+    return null;
+  });
+  const c = await hub.helper(2000);
+  const w = (handle: string) => ({ ...W5, handle });
+  await assert.rejects(c.click(w("1"), { x: 1, y: 1 }, { route: "foreground" }), (e: UiaError) => (e.code as string) === "user_active");
+  await assert.rejects(c.key(w("2"), "Enter"), (e: UiaError) => (e.code as string) === "desktop_locked");
+  await assert.rejects(c.typeText(w("3"), "a", { route: "foreground", system: true }), (e: UiaError) => (e.code as string) === "secure_desktop");
+  await assert.rejects(c.capture(w("2")), (e: UiaError) => (e.code as string) === "desktop_locked", "a picture is checked too");
+  await assert.rejects(c.act(w("3"), "42.1", "invoke"), (e: UiaError) => (e.code as string) === "secure_desktop", "a UIA act is checked too");
+  assert.deepEqual(seen, ["input", "release", "input", "release", "input", "release", "capture", "act"]);
+  assert.deepEqual(await c.inputDesktop(), { name: "Winlogon", state: "desktop_locked" });
+  s.destroy();
+  await hub.close();
+});
+
+test("cu6b classifyInputDesktop: Default is ok; a UAC prompt is secure_desktop; anything else (Winlogon, unreadable) is desktop_locked", () => {
+  assert.equal(classifyInputDesktop("Default", false), "ok");
+  assert.equal(classifyInputDesktop("default", false), "ok");
+  assert.equal(classifyInputDesktop("Winlogon", false), "desktop_locked");
+  assert.equal(classifyInputDesktop("", false), "desktop_locked", "OpenInputDesktop is refused while locked");
+  assert.equal(classifyInputDesktop("Screen-saver", false), "desktop_locked");
+  assert.equal(classifyInputDesktop("Winlogon", true), "secure_desktop");
+  assert.equal(classifyInputDesktop("", true), "secure_desktop");
+  assert.equal(classifyInputDesktop("Default", true), "secure_desktop", "a UAC prompt on the normal desktop still takes the input");
+});
+
+test("cu6b fake: route foreground brings the window to the front (level 2), SendInput (level 1) only when asked for", async () => {
+  const f = new FakeUia();
+  const np = f.addWindow(fakeNotepad());
+  const calc = f.addWindow(fakeCalculator());
+  f.foreground = np.win.handle;
+  // the default stays in the background: Calculator is refused and nothing comes to the front
+  await assert.rejects(f.click(calc.win, { x: 5, y: 5 }), (e: UiaError) => (e.code as string) === "background_unavailable");
+  await assert.rejects(f.click(calc.win, { x: 5, y: 5 }, { route: "background" }), (e: UiaError) => (e.code as string) === "background_unavailable");
+  assert.equal(f.foreground, np.win.handle, "a background act never changes the foreground window");
+  assert.ok(!f.calls.some((c) => c.startsWith("front")));
+  // level 2: brought to the front, then the UIA pattern (Calculator resumes and its buttons take Invoke)
+  const seven = calc.byId("num7Button")!;
+  const r2 = await f.click(calc.win, { runtimeId: seven.runtimeId }, { route: "foreground" });
+  assert.deepEqual([r2.route, r2.via, r2.front, r2.level, r2.focusChanged], ["uia_pattern", "Invoke", true, 2, true]);
+  assert.equal(f.foreground, calc.win.handle);
+  assert.equal(calc.nodes.find((n) => n.automationId === "CalculatorResults")!.name, "Display is 7");
+  // level 2 by a point still has no window-message route into a UWP frame: the helper says so, it does not send system input by itself
+  await assert.rejects(f.click(calc.win, { x: 5, y: 5 }, { route: "foreground" }), (e: UiaError) => (e.code as string) === "background_unavailable");
+  assert.ok(!f.inputLog.some((l) => l.startsWith("sendinput")), "no SendInput unless system was asked for");
+  // level 1: SendInput, only with system: true
+  const r1 = await f.click(calc.win, { x: 5, y: 5 }, { route: "foreground", system: true });
+  assert.deepEqual([r1.route, r1.via, r1.front, r1.level], ["system_input", "SendInput", true, 1]);
+  assert.ok(f.inputLog.includes("sendinput down left") && f.inputLog.includes("sendinput up left"), f.inputLog.join(" | "));
+  await f.key(calc.win, "ctrl+a", { route: "foreground", system: true });
+  await f.typeText(calc.win, "12", { route: "foreground", system: true });
+  // system without the foreground route is refused before anything happens
+  f.foreground = np.win.handle;
+  const before = f.inputLog.length;
+  await assert.rejects(f.click(calc.win, { x: 5, y: 5 }, { system: true }), (e: UiaError) => e.code === "uia_not_supported");
+  assert.equal(f.foreground, np.win.handle);
+  assert.equal(f.inputLog.length, before);
+  assert.equal(f.held.size, 0);
+});
+
+test("cu6b fake: the quiet-input check refuses a foreground act with user_active when the owner touched keyboard or mouse in the last 1 s", async () => {
+  assert.equal(UIA_QUIET_MS, 1000);
+  const f = new FakeUia();
+  const np = f.addWindow(fakeNotepad());
+  const calc = f.addWindow(fakeCalculator());
+  f.foreground = np.win.handle;
+  f.ownerIdleMs = 400;
+  const calls = f.calls.length;
+  await assert.rejects(f.click(calc.win, { x: 5, y: 5 }, { route: "foreground", system: true }), (e: UiaError) => (e.code as string) === "user_active" && /1 s/.test(e.message));
+  await assert.rejects(f.key(calc.win, "Enter", { route: "foreground" }), (e: UiaError) => (e.code as string) === "user_active");
+  assert.equal(f.foreground, np.win.handle, "not brought to the front");
+  assert.deepEqual(f.inputLog, [], "nothing sent");
+  assert.equal(f.calls.length, calls);
+  // the background routes do not take the pointer or the focus, so the owner may keep working while they run
+  assert.equal((await f.typeText(np.win, "x")).route, "window_message");
+  f.ownerIdleMs = 999;
+  await assert.rejects(f.click(calc.win, { x: 5, y: 5 }, { route: "foreground", system: true }), (e: UiaError) => (e.code as string) === "user_active");
+  f.ownerIdleMs = 1000;
+  assert.equal((await f.click(calc.win, { x: 5, y: 5 }, { route: "foreground", system: true })).level, 1);
+});
+
+test("cu6b fake: a locked screen answers desktop_locked and a UAC prompt secure_desktop before every act and picture; nothing is sent", async () => {
+  const f = new FakeUia();
+  const np = f.addWindow(fakeNotepad());
+  const calc = f.addWindow(fakeCalculator());
+  f.foreground = np.win.handle;
+  const add = np.byId("AddButton")!;
+  for (const [name, consent, code] of [["Winlogon", false, "desktop_locked"], ["", false, "desktop_locked"], ["Winlogon", true, "secure_desktop"]] as const) {
+    f.inputDesktopName = name;
+    f.consentPrompt = consent;
+    const tabs = np.nodes.length;
+    const is = (e: UiaError) => (e.code as string) === code;
+    await assert.rejects(f.click(np.win, { x: 5, y: 5 }), is);
+    await assert.rejects(f.click(np.win, { runtimeId: add.runtimeId }), is);
+    await assert.rejects(f.typeText(np.win, "a"), is);
+    await assert.rejects(f.key(np.win, "Enter"), is);
+    await assert.rejects(f.scroll(np.win, { x: 5, y: 5 }, { dy: 1 }), is);
+    await assert.rejects(f.drag(np.win, { x: 5, y: 5 }, { x: 9, y: 9 }), is);
+    await assert.rejects(f.click(calc.win, { x: 5, y: 5 }, { route: "foreground", system: true }), is, "checked before the quiet-input check and the front");
+    await assert.rejects(f.act(np.win, add.runtimeId, "invoke"), is, "a UIA act is an act too");
+    await assert.rejects(f.closeCreated(np.win, add.runtimeId), is);
+    await assert.rejects(f.capture(np.win), is, "a picture of a locked screen is black: refused, not sent");
+    assert.deepEqual(await f.inputDesktop(), { name, state: code });
+    assert.equal(np.nodes.length, tabs, "the tree did not change");
+    assert.deepEqual(f.inputLog, [], "no key or button went anywhere");
+    assert.equal(f.foreground, np.win.handle);
+    assert.ok(!f.calls.some((c) => c.startsWith("input") || c.startsWith("front") || c.startsWith("act") || c.startsWith("capture") || c.startsWith("closeCreated")), f.calls.join(" | "));
+  }
+  f.inputDesktopName = "Default";
+  f.consentPrompt = false;
+  assert.deepEqual(await f.inputDesktop(), { name: "Default", state: "ok" });
+  assert.equal((await f.click(np.win, { x: 5, y: 5 })).delivered, true, "unlocked again: input works");
+  assert.equal((await f.capture(np.win)).jpeg, FAKE_JPEG_B64);
+});
+
+test("cu6b fake: system keys and buttons held when an input fails are released; releaseInput lets go of them on stop", async () => {
+  const f = new FakeUia();
+  const calc = f.addWindow(fakeCalculator());
+  f.failInputAfterPress = 1;
+  await assert.rejects(f.drag(calc.win, { x: 10, y: 10 }, { x: 50, y: 40 }, { route: "foreground", system: true }), (e: UiaError) => e.code === "uia_failed");
+  assert.equal(f.held.size, 0);
+  assert.ok(f.inputLog.includes("sendinput down left") && f.inputLog.includes("release left"), f.inputLog.join(" | "));
+  f.failInputAfterPress = 1;
+  await assert.rejects(f.key(calc.win, "ctrl+shift+a", { route: "foreground", system: true }), (e: UiaError) => e.code === "uia_failed");
+  assert.equal(f.held.size, 0);
+  assert.ok(f.inputLog.includes("sendinput down ctrl") && f.inputLog.includes("release ctrl"), f.inputLog.join(" | "));
+  f.held.add("alt");
+  assert.equal(await f.releaseInput(), 1);
+  assert.equal(f.held.size, 0);
+});
+
+test("cu6b fixed helper script: desktop check before every act and picture, quiet-input check and front only on route foreground, SendInput only on system", () => {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  const start = ps.indexOf("public class TrellisUiaFront");
+  assert.ok(start > 0, "a TrellisUiaFront C# class added with Add-Type");
+  const cs = ps.slice(start, ps.indexOf("'@", start));
+  assert.doesNotMatch(cs, /\$"|\)\s*=>|\bout var\b|\?\./, "C# 5 only");
+  for (const m of ["SetForegroundWindow", "SendInput", "GetLastInputInfo", "OpenInputDesktop", "GetUserObjectInformation", "WindowFromPoint", "consent"]) assert.ok(cs.includes(m), `uses ${m}`);
+  for (const code of ["user_active", "desktop_locked", "secure_desktop"]) assert.ok(cs.includes(`"${code}"`), `answers ${code}`);
+  assert.doesNotMatch(cs, /keybd_event|mouse_event|SetCursorPos/, "SendInput only, never the old system calls");
+  // the foreground and system calls exist only in TrellisUiaFront
+  const outside = ps.slice(0, start) + ps.slice(ps.indexOf("'@", start));
+  assert.doesNotMatch(outside, /DllImport[^\n]*(SetForegroundWindow|SendInput|BringWindowToTop|AttachThreadInput)/);
+  const fn = ps.slice(ps.indexOf("function InputAct"), ps.indexOf("\nfunction ", ps.indexOf("function InputAct") + 10));
+  const gate = fn.indexOf("DesktopGate");
+  assert.ok(gate > 0 && gate < fn.indexOf("FindWin") && gate < fn.indexOf("Quiet") && gate < fn.indexOf("::Front("), "the desktop is checked first, before anything else");
+  assert.match(fn, /if \(\$fgRoute\) \{[^}]*::Quiet\(1000\)[^}]*::Front\(/, "front only when route foreground was asked for, after the quiet-input check");
+  assert.ok(fn.indexOf("::Quiet(") < fn.indexOf("::Front("));
+  assert.match(fn, /\$fgRoute = \(\[string\]\$p\.route -eq 'foreground'\)/);
+  assert.match(fn, /if \(\$sys\) \{[^}]*SystemInput/, "SendInput only when system was asked for");
+  assert.match(fn, /\$sys -and -not \$fgRoute[^\n]*uia_not_supported/, "system input without the foreground route is refused");
+  assert.match(ps, /function DesktopGate \{[^}]*\[TrellisUiaFront\]::Gate\(\)/);
+  for (const m of ["act", "capture", "closeCreated", "input"]) {
+    const line = ps.split("\n").find((l) => l.trimStart().startsWith(`'${m}' {`));
+    assert.ok(line && (/DesktopGate/.test(line) || /InputAct/.test(line)), `'${m}' is checked: ${line}`);
+  }
+  assert.match(ps, /'desktop'\s*\{[^\n]*InputDesktop/);
+});
+
+test("cu6b live-check lock mode (with the fake): pictures and input answer desktop_locked while the owner has the screen locked, and work again after", async () => {
+  const f = new FakeUia();
+  const np = f.addWindow(fakeNotepad());
+  const lines: string[] = [];
+  let polls = 0;
+  // the owner locks the screen at the 3rd poll and unlocks it at the 6th
+  const sleep = async () => {
+    polls++;
+    if (polls === 3) f.inputDesktopName = "";
+    if (polls === 6) f.inputDesktopName = "Default";
+  };
+  const r = await lockCheck({ layer: f, win: np.win, say: (s) => lines.push(s), sleep, pollMs: 1000, lockWaitMs: 60_000, unlockWaitMs: 90_000 });
+  assert.equal(r.ok, true, lines.join("\n"));
+  const text = lines.join("\n");
+  assert.match(text, /lock the screen/i, "the owner is told what to do");
+  assert.match(text, /unlock/i);
+  assert.match(text, /picture while locked: desktop_locked/);
+  assert.match(text, /input while locked: desktop_locked/);
+  assert.match(text, /foreground input while locked: desktop_locked/);
+  assert.match(text, /secure_desktop: NOT tested/, "the UAC case is said plainly to be untested live");
+  assert.equal(f.held.size, 0);
+  assert.ok(!f.calls.some((c) => c.startsWith("front")), "nothing came to the front while locked");
+  // never locked within the wait: fails plainly, nothing sent
+  const f2 = new FakeUia();
+  const np2 = f2.addWindow(fakeNotepad());
+  const lines2: string[] = [];
+  const r2 = await lockCheck({ layer: f2, win: np2.win, say: (s) => lines2.push(s), sleep: async () => undefined, pollMs: 1000, lockWaitMs: 3000, unlockWaitMs: 3000 });
+  assert.equal(r2.ok, false);
+  assert.match(lines2.join("\n"), /not locked within 3 s/);
+  // a gate that lets input through while locked is a failure
+  const f3 = new FakeUia();
+  const np3 = f3.addWindow(fakeNotepad());
+  let p3 = 0;
+  const leaky = Object.assign(Object.create(f3) as FakeUia, { key: async () => ({ delivered: true as const, route: "window_message" as const, via: "WM_KEYDOWN/UP", focusChanged: false, front: false, level: 3 as const }) });
+  const r3 = await lockCheck({ layer: leaky, win: np3.win, say: () => undefined, sleep: async () => { p3++; if (p3 === 1) f3.inputDesktopName = "Winlogon"; if (p3 === 2) f3.inputDesktopName = "Default"; }, pollMs: 1000, lockWaitMs: 5000, unlockWaitMs: 5000 });
+  assert.equal(r3.ok, false, "input delivered while locked must fail the check");
 });

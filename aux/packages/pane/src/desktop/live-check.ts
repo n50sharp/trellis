@@ -6,16 +6,24 @@
 // real click and real typing do, spike section 4), turns the recording into an op, checks it with the save-time gate, closes
 // the scratch tab, replays the op with new text, and then opens regedit as administrator in session 1 to show it is refused.
 // Everything it starts it stops, and every task it registers it removes. Nothing of Trellis is touched.
+//
+// v1.4.0 cu6b lock mode (design docs/v1.4.0/cu0-computer-use-design.md sections 6.4 and 12 item 2; owner Q6: yes, one run of
+// about 2 minutes WITH the owner present, run by the orchestrator, never by a builder):
+//   node live-check.ts --lock
+// It starts the helper and its own Notepad, checks a picture and a harmless key (Shift, by window message) work, then asks the
+// owner to lock the screen (Windows key + L) and, while it is locked, checks that a picture, a background key and a foreground key
+// all answer desktop_locked (nothing sent, nothing brought to the front). Then it asks the owner to unlock and checks both work
+// again. The UAC case (secure_desktop) is not run: it would need an administrator prompt on the screen.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { DesktopDriver, DesktopOpRunner } from "./driver.ts";
 import { UiaHelperHub, startHelper, type HelperExec } from "./helper.ts";
 import { locateIn } from "./locate.ts";
 import { formatSnapshot } from "./snapshot.ts";
-import type { UiaLayer, UiaNode } from "./types.ts";
+import { UiaError, type UiaLayer, type UiaNode, type UiaWindow } from "./types.ts";
 import { UiaRecorder, synthesizeUiaOp, type UiaRecEvent } from "../../../mission/src/learn/uia_record.ts";
 import { validateAppOp } from "../../../skills/src/ops.ts";
 
@@ -68,30 +76,36 @@ async function waitFor<T>(what: string, f: () => Promise<T | undefined>, ms = 20
   }
 }
 
+/** The helper, started in the owner's session through a one-off /IT task. */
+async function startOwnerHelper(hub: UiaHelperHub) {
+  // The one-use token goes where the named user can read it (not C:\Windows\Temp of a SYSTEM run), same folder as aux.
+  const tokenDir = path.join(process.env["ProgramData"] || "C:\\ProgramData", "Trellis", "uiatmp");
+  const tokenFile = path.join(tokenDir, `trellis-uia-token-${process.pid}`);
+  const user = process.env["USERNAME"] ?? "";
+  const helper = await startHelper({
+    hub,
+    exec,
+    mode: "task",
+    scriptPath: path.join(here, "helper", "uia-helper.ps1"),
+    user,
+    writeTokenFile: async (t) => {
+      fs.mkdirSync(tokenDir, { recursive: true });
+      fs.writeFileSync(tokenFile, t);
+      const g = await ps(`icacls '${tokenFile.replace(/'/g, "''")}' /grant '${user.replace(/'/g, "''")}:(R)'`);
+      if (g.code !== 0) throw new Error(`could not give ${user} read access to the token file: ${(g.stderr || g.stdout).trim().slice(0, 200)}`);
+      return tokenFile;
+    },
+  });
+  return helper;
+}
+
 async function main(): Promise<void> {
   const cleanups: (() => Promise<void>)[] = [];
   let failed = false;
   const hub = new UiaHelperHub();
   try {
     // 1. the helper, in the owner's session
-    // The one-use token goes where the named user can read it (not C:\Windows\Temp of a SYSTEM run), same folder as aux.
-    const tokenDir = path.join(process.env["ProgramData"] || "C:\\ProgramData", "Trellis", "uiatmp");
-    const tokenFile = path.join(tokenDir, `trellis-uia-token-${process.pid}`);
-    const user = process.env["USERNAME"] ?? "";
-    const helper = await startHelper({
-      hub,
-      exec,
-      mode: "task",
-      scriptPath: path.join(here, "helper", "uia-helper.ps1"),
-      user,
-      writeTokenFile: async (t) => {
-        fs.mkdirSync(tokenDir, { recursive: true });
-        fs.writeFileSync(tokenFile, t);
-        const g = await ps(`icacls '${tokenFile.replace(/'/g, "''")}' /grant '${user.replace(/'/g, "''")}:(R)'`);
-        if (g.code !== 0) throw new Error(`could not give ${user} read access to the token file: ${(g.stderr || g.stdout).trim().slice(0, 200)}`);
-        return tokenFile;
-      },
-    });
+    const helper = await startOwnerHelper(hub);
     cleanups.push(() => helper.stop());
     const layer: UiaLayer = helper.client;
     say(`helper: pid ${helper.client.hello.pid} in session ${helper.client.hello.session} as ${helper.client.hello.user}, elevated=${helper.client.hello.elevated}`);
@@ -188,4 +202,124 @@ async function main(): Promise<void> {
   process.exitCode = failed ? 1 : 0;
 }
 
-void main();
+// --- v1.4.0 cu6b: lock mode ---------------------------------------------------------------------------------------------
+
+export interface LockCheckOpts {
+  layer: UiaLayer;
+  /** A window of the live check's own (its Notepad), never one of the owner's. */
+  win: UiaWindow;
+  say(s: string): void;
+  sleep(ms: number): Promise<void>;
+  pollMs?: number;
+  /** How long the owner has to lock the screen, then to unlock it. */
+  lockWaitMs?: number;
+  unlockWaitMs?: number;
+}
+
+/**
+ * The lock check: works before, desktop_locked while locked (picture, background key, foreground key; nothing sent, nothing
+ * brought to the front), works again after. Time is counted in polls (pollMs each), so a test runs it with a fake sleep.
+ */
+export async function lockCheck(o: LockCheckOpts): Promise<{ ok: boolean }> {
+  const poll = o.pollMs ?? 1000;
+  const lockWait = o.lockWaitMs ?? 60_000;
+  const unlockWait = o.unlockWaitMs ?? 90_000;
+  const { layer, win } = o;
+  let ok = true;
+  const fail = (s: string) => {
+    ok = false;
+    o.say(`FAIL: ${s}`);
+  };
+  if (!layer.inputDesktop || !layer.capture || !layer.key) {
+    fail("this helper cannot read the input desktop, take pictures or send keys (it needs the newer helper)");
+    return { ok };
+  }
+  const desktop = layer.inputDesktop.bind(layer);
+  const outcome = async (f: () => Promise<unknown>): Promise<string> => {
+    try {
+      await f();
+      return "delivered";
+    } catch (e) {
+      return e instanceof UiaError ? (e.code as string) : `error ${(e as Error).message}`;
+    }
+  };
+  const shift = (route: "background" | "foreground") => () => layer.key!(win, "shift", { route });
+  const waitState = async (want: (s: string) => boolean, ms: number): Promise<string | undefined> => {
+    for (let waited = 0; ; waited += poll) {
+      const d = await desktop();
+      if (want(d.state)) return `${d.state} (desktop "${d.name}")`;
+      if (waited >= ms) return undefined;
+      await o.sleep(poll);
+    }
+  };
+
+  const start = await desktop();
+  o.say(`input desktop at the start: ${start.state} ("${start.name}")`);
+  if (start.state !== "ok") {
+    fail("the screen must be unlocked at the start");
+    return { ok };
+  }
+  const before = [await outcome(() => layer.capture!(win)), await outcome(shift("background"))];
+  o.say(`before: picture ${before[0]}, input ${before[1]}`);
+  if (before.some((x) => x !== "delivered")) fail("a picture and a background key must work while unlocked");
+
+  o.say(`NOW, please lock the screen (Windows key + L). Waiting up to ${Math.round(lockWait / 1000)} s.`);
+  const locked = await waitState((s) => s !== "ok", lockWait);
+  if (!locked) {
+    fail(`the screen was not locked within ${Math.round(lockWait / 1000)} s; nothing more was tried`);
+    return { ok };
+  }
+  o.say(`locked: input desktop ${locked}`);
+  const during = {
+    picture: await outcome(() => layer.capture!(win)),
+    input: await outcome(shift("background")),
+    foreground: await outcome(shift("foreground")),
+  };
+  o.say(`picture while locked: ${during.picture}`);
+  o.say(`input while locked: ${during.input}`);
+  o.say(`foreground input while locked: ${during.foreground}`);
+  for (const [k, v] of Object.entries(during)) if (v !== "desktop_locked") fail(`${k} while locked answered ${v}, not desktop_locked`);
+
+  o.say(`NOW, please unlock the screen. Waiting up to ${Math.round(unlockWait / 1000)} s.`);
+  const back = await waitState((s) => s === "ok", unlockWait);
+  if (!back) {
+    fail(`the screen was not unlocked within ${Math.round(unlockWait / 1000)} s`);
+    return { ok };
+  }
+  const after = [await outcome(() => layer.capture!(win)), await outcome(shift("background"))];
+  o.say(`after unlock: picture ${after[0]}, input ${after[1]}`);
+  if (after.some((x) => x !== "delivered")) fail("a picture and a background key must work again after the unlock");
+  o.say("secure_desktop: NOT tested live (it needs a Windows administrator prompt on the screen)");
+  return { ok };
+}
+
+async function mainLock(): Promise<void> {
+  const cleanups: (() => Promise<void>)[] = [];
+  let ok = false;
+  const hub = new UiaHelperHub();
+  try {
+    const helper = await startOwnerHelper(hub);
+    cleanups.push(() => helper.stop());
+    const layer: UiaLayer = helper.client;
+    say(`helper: pid ${helper.client.hello.pid} in session ${helper.client.hello.session} as ${helper.client.hello.user}`);
+    // our own Notepad, never one of the owner's: the harmless key and the pictures go to it
+    const mine = new Set((await layer.windows()).filter((w) => w.className === "Notepad").map((w) => w.handle));
+    cleanups.push(await startInSession1("notepad.exe", "Limited"));
+    const pad = await waitFor("a new Notepad window", async () => (await layer.windows()).find((w) => w.className === "Notepad" && !mine.has(w.handle)));
+    cleanups.push(async () => void (await ps(`Stop-Process -Id ${pad.pid} -ErrorAction SilentlyContinue`)));
+    await sleep(1500);
+    ok = (await lockCheck({ layer, win: pad, say, sleep })).ok;
+  } catch (e) {
+    say(`ERROR: ${(e as Error).stack ?? e}`);
+  } finally {
+    for (const c of cleanups.reverse()) await c().catch((e: Error) => say(`cleanup: ${e.message}`));
+    await hub.close().catch(() => undefined);
+    const left = await ps("Get-ScheduledTask | ? TaskName -like 'trellis-uia-*' | % TaskName");
+    say(`tasks left: ${left.stdout.trim() || "none"}`);
+  }
+  say(ok ? "LOCK CHECK OK" : "LOCK CHECK FAILED");
+  process.exitCode = ok ? 0 : 1;
+}
+
+// Runs only when started as a program (node live-check.ts [--lock]); a test imports lockCheck without starting anything.
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) void (process.argv.includes("--lock") ? mainLock() : main());

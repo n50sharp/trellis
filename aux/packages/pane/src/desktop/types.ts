@@ -96,7 +96,13 @@ export type UiaErrorCode =
   /** cu6a: the background routes (UIA pattern, window message) cannot reach this window or this part of it; level 2/1 (cu6b) may. */
   | "background_unavailable"
   /** cu6a: an input point is not inside the window. */
-  | "uia_outside_window";
+  | "uia_outside_window"
+  /** cu6b: a foreground act was refused because the owner touched the keyboard or mouse in the last second (UIA_QUIET_MS). */
+  | "user_active"
+  /** cu6b: the screen is locked (the input desktop is not the owner's): nothing was sent, no picture was taken. */
+  | "desktop_locked"
+  /** cu6b: a Windows administrator prompt (UAC, the secure desktop) is up: nothing was sent, and Kheira never answers it. */
+  | "secure_desktop";
 
 export class UiaError extends Error {
   readonly code: UiaErrorCode;
@@ -136,8 +142,14 @@ export interface UiaShot {
  */
 export type UiaInputTarget = { x: number; y: number } | { runtimeId: string };
 
-/** Level 4 (a UIA pattern) or level 3 (window messages posted to the child window under the point). Never foreground input. */
-export type UiaInputRoute = "uia_pattern" | "window_message";
+/**
+ * What carried an input: level 4 (a UIA pattern), level 3 (window messages posted to the child window under the point), or,
+ * cu6b, level 1 (system keyboard/mouse input, SendInput, to the window in front; it moves the real pointer).
+ */
+export type UiaInputRoute = "uia_pattern" | "window_message" | "system_input";
+
+/** The design's input ladder (section 4): 4 UIA pattern, 3 window messages, 2 brought to the front first, 1 SendInput. */
+export type UiaInputLevel = 1 | 2 | 3 | 4;
 
 /**
  * The answer of a background input verb. `delivered` means Windows took it: the pattern call returned, or every message was
@@ -152,6 +164,10 @@ export interface UiaInputResult {
   child?: string;
   /** The foreground window was not the same after the act (a UIA pattern can bring the app to the front, cu2). */
   focusChanged: boolean;
+  /** cu6b: the helper brought the window to the front for this act (route foreground, level 2 or 1). */
+  front: boolean;
+  /** cu6b: the ladder level that delivered it (inputLevel in helper.ts). */
+  level: UiaInputLevel;
 }
 
 /** A key with its modifiers, as virtual-key codes (parseKeyCombo in helper.ts makes it from text such as "ctrl+shift+Left"). */
@@ -163,6 +179,21 @@ export interface UiaKeyCombo {
 export interface UiaInputOpts {
   /** Cancels the input: the call rejects and anything the helper still holds is released. */
   signal?: AbortSignal;
+  /**
+   * cu6b. `background` (the default): levels 4 and 3, the focus and the real pointer are never touched. `foreground`: the
+   * helper first checks the owner is not using the machine (UIA_QUIET_MS, else user_active), brings the window to the front
+   * (level 2), then delivers by a UIA pattern or window messages. Off by default: the CALLER asks for it only after the owner's
+   * yes for this mission and app (cu8, owner Q8); the helper never goes to the front by itself.
+   */
+  route?: "background" | "foreground";
+  /** cu6b, level 1: system keyboard/mouse input (SendInput) to the window in front. Only with route foreground. */
+  system?: boolean;
+}
+
+/** cu6b: the input desktop, read before every act and picture. `name` is "" when Windows would not let the helper read it. */
+export interface UiaDesktop {
+  name: string;
+  state: "ok" | "desktop_locked" | "secure_desktop";
 }
 
 /** What the desktop source needs of Windows UI Automation. Every call can throw a UiaError. */
@@ -182,8 +213,10 @@ export interface UiaLayer {
   launch?(req: UiaLaunchRequest): Promise<UiaWindow>;
   /** One JPEG of the window (read only: it never moves, restores or clicks it). Absent on a layer that cannot take pictures. */
   capture?(win: UiaWindow, opts?: { maxW?: number; quality?: number }): Promise<UiaShot>;
-  // --- v1.4.0 cu6a: background input (levels 4 and 3 only). Absent on a layer that cannot send input. Each answers delivered or
-  // throws a UiaError: background_unavailable, uia_elevated, uia_no_window, uia_outside_window, uia_not_supported, uia_stale.
+  // --- v1.4.0 cu6a: background input (levels 4 and 3), cu6b: foreground (2) and system (1) input on request. Absent on a layer
+  // that cannot send input. Each answers delivered or throws a UiaError: background_unavailable, uia_elevated, uia_no_window,
+  // uia_outside_window, uia_not_supported, uia_stale; cu6b adds user_active, desktop_locked and secure_desktop (the last two
+  // also from act, closeCreated and capture).
   /** Left click: a UIA pattern (Invoke, Toggle, ExpandCollapse, SelectionItem) for an element that has one, else window messages. */
   click?(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult>;
   doubleClick?(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult>;
@@ -199,6 +232,8 @@ export interface UiaLayer {
   drag?(win: UiaWindow, from: UiaInputTarget, to: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult>;
   /** Lets go of every key and button the helper still holds (error, cancel, helper stop, mission stop); answers how many. */
   releaseInput?(): Promise<number>;
+  /** cu6b: which desktop takes the input now (locked screen, UAC prompt or the owner's). */
+  inputDesktop?(): Promise<UiaDesktop>;
   /** Starts the event recording (Invoke, Value, Selection, Toggle, ExpandCollapse, TextChanged, Focus, Name). */
   record(win: UiaWindow, onEvent: (e: UiaEvent) => void): Promise<{ stop(): Promise<void> }>;
 }
@@ -209,4 +244,6 @@ export const UIA_MAX_NODES = 500;
 export const UIA_MAX_DEPTH = 24;
 /** Default pause after each step: Calculator dropped clicks at 150 ms and was exact at 350 ms (spike section 5). */
 export const UIA_DEFAULT_SETTLE_MS = 350;
+/** cu6b: a foreground act needs the owner to have touched neither keyboard nor mouse for this long (design section 4, DSH inputGap). */
+export const UIA_QUIET_MS = 1000;
 export const ELEVATED_REASON = "app runs as administrator; Kheira cannot drive it";
