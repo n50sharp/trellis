@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APPS_TSV = os.path.join(HERE, "requests_apps.tsv")
@@ -33,6 +34,7 @@ def load(name):
 
 
 analyse = load("analyse")
+selftest = load("selftest")  # its FakeNode: a tiny Ryzen node (pane list, open-app, close-app, the Overlord chat)
 
 MODEL = "deepseek/deepseek-v4.1-flash-1214"
 PICTURE_LINE = "picture sha256:0123456789abcdef"
@@ -56,7 +58,7 @@ FOREGROUND_ASK = {"kind": "input", "text": "Let Kheira use your real mouse and k
 
 
 def transcript(label, app, reply, look, asks=None, files=None, calls=6, secs=40.0):
-    return {"label": label, "mission_id": f"m-{label}", "model": MODEL, "status": "done", "stopped_by_harness": False, "secs": secs,
+    return {"label": label, "pane_id": f"desktop:{label}", "model": MODEL, "status": "done", "stopped_by_harness": False, "secs": secs,
             "model_calls": calls, "asks": [consent(app)] + (asks or []), "reply": reply,
             "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "\n".join(look)}],
             "fresh_look": list(look), "files": files or {}}
@@ -341,6 +343,82 @@ class AppsRequestsTest(unittest.TestCase):
     def test_no_request_installs_anything(self):
         for r in self.rows:
             self.assertIsNone(re.search(r"\b(install|download|setup)\b", r["text"], re.I), r["label"])
+
+
+class AppsChatPathTest(unittest.TestCase):
+    """cu12e (e): the apps set goes through the same chat path as the desktop set: open-app with the app's own name, 'X is already open.',
+    a window the harness did not open refused by name, an app that never opens a named FAIL."""
+    NAMES = {"g": "Google Earth Pro", "x": "Excel", "m": "Notepad"}
+
+    def setUp(self):
+        self.driver = load("driver")
+        self.tmp = tempfile.mkdtemp(prefix="regress-desktop-apps-chat-")
+        with open(os.path.join(self.tmp, "plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"model_asked": "claude-opus-5-5", "word": "KHEIRA-1214", "pictures": {}, "images": {}}, f)
+        self.driver.POLL_S = 0.01
+        self.driver.remote_uia = lambda mode, pid, title="": (True, ["ok-line"] if mode == "read" else ["blank ok"])
+        os.environ["REGRESS_MACHINE"], os.environ["REGRESS_SCRATCH"] = "overlord", r"C:\Users\Public\regress-test"
+        self.node = None
+
+    def tearDown(self):
+        if self.node:
+            self.node.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def go(self, label, **kw):
+        self.node = selftest.FakeNode(**kw)
+        self.driver.run(self.node.base, self.tmp, label, APPS_TSV)
+        with open(os.path.join(self.tmp, f"{label}.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_every_row_is_asked_as_x_is_already_open(self):
+        for r in analyse.read_requests(APPS_TSV):
+            name = self.driver.APP_IDS[r["app"]][1]
+            self.assertTrue(self.driver.already_open(r["text"], name).startswith(f"{name} is already open. "), r["label"])
+
+    def test_each_app_is_opened_by_name_and_asked_once(self):
+        for label, name in (("g1", "Google Earth Pro"), ("x1", "Excel"), ("m1", "Notepad")):
+            self.go(label)
+            self.assertEqual([b["desktop_app"] for b in self.node.posts(selftest.OPEN)], [name], label)
+            asks = self.node.posts(selftest.ASSIST)
+            self.assertEqual(len(asks), 1, label)
+            self.assertTrue(asks[0]["text"].startswith(f"{name} is already open. "), asks[0]["text"])
+            self.assertEqual(self.node.posts("/mission/api/missions"), [])
+            self.node.close()
+            self.node = None
+
+    def test_excel_and_earth_are_not_blanked_by_the_harness(self):
+        calls = []
+        self.driver.remote_uia = lambda mode, pid, title="": (calls.append(mode) or True, ["ok-line"])
+        self.go("x1")
+        self.assertEqual(calls, ["read"])  # the agent starts the blank workbook itself (the request says so); only the read-back is made
+
+    def test_an_excel_window_the_harness_did_not_open_is_refused_and_not_closed(self):
+        left = {"pane_id": "desktop:3", "node_id": "overlord", "title": "budget.xlsx - Excel", "app": "desktop:excel", "source": "desktop"}
+        t = self.go("x1", panes=[left])
+        self.assertEqual(t["status"], "refused")
+        self.assertIn("budget.xlsx - Excel", t["reason"])
+        self.assertEqual(self.node.posts(selftest.CLOSE), [])
+        self.assertEqual(self.node.posts(selftest.OPEN) + self.node.posts(selftest.ASSIST), [])
+
+    def test_an_app_that_never_opens_is_a_named_fail_in_the_checker(self):
+        t = self.go("g1", open_mode="fail")
+        self.assertEqual((t["status"], self.node.posts(selftest.ASSIST)), ("never_opened", []))
+        self.assertIn("Google Earth Pro did not open", t["reason"])
+        run = pass_run()
+        run["transcripts"]["g1"] = t
+        with open(os.path.join(self.tmp, "g1.json"), "w", encoding="utf-8") as f:
+            json.dump(t, f)
+        for label, tr in run["transcripts"].items():
+            if label != "g1":
+                with open(os.path.join(self.tmp, f"{label}.json"), "w", encoding="utf-8") as f:
+                    json.dump(tr, f)
+        res = analyse.score_run(self.tmp, APPS_TSV)
+        row = next(r for r in res["rows"] if r["label"] == "g1")
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertIn("Google Earth Pro did not open", row["why"])
+        self.assertTrue(any("did not start: g1" in f for f in res["fails"]), res["fails"])
+        self.assertEqual(res["verdict"], "FAIL")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""v1.4.0 cu12a desktop regression checker (design docs/v1.4.0/cu0-computer-use-design.md section 8 items 3 and 4; section 7
-"fresh look" is what the outcome is read from).
+"""v1.4.0 cu12a/cu12e desktop regression checker (design docs/v1.4.0/cu0-computer-use-design.md section 8 items 3 and 4; section 7
+"fresh look" is what the outcome is read from; since cu12e the fresh look is the app's own text read back over ssh after the chat's turn,
+not a mission card's runner look).
 
 Reads one run folder: plan.json (the model asked for, the word and the colour order of each picture) and one <label>.json
 transcript per request of requests.tsv (written by driver.py). Prints one table, the criteria and PASS/FAIL, and writes
@@ -11,13 +12,14 @@ result.json and result.txt into the folder.
   analyse.py --compare <run-dir> <run-dir>     the totals of two runs (DeepSeek 1214 and the owner's model) side by side
 
 Transcript (one per request; driver.py transcript_from builds it from the node's own answers):
-  label, mission_id, model (what the node says ran, or null), status (the card report's, or stopped / not_installed),
+  label, pane_id (the window the harness opened), model (what the chat says ran, or null), status (done / no_reply / failed / stopped, or
+  never_opened / refused / not_blank with a plain "reason": the request never reached the chat; or not_installed),
   stopped_by_harness, secs, model_calls (or null), asks [{kind consent|input|act, text, answer}], reply (the agent's words),
-  gates [{id, met, by, claimed, evidence}], fresh_look [the runner's own look at the window, one line each],
+  gates [{id, met, by, claimed, evidence}] (empty in the chat path: there is no card), fresh_look [the app's text read back, one line each],
   files {name: exists} (read over ssh after the run, for file-absent terms).
 
 Expect terms in requests.tsv (';' between terms):
-  <regex>              must match a fresh_look line (the outcome is read from the run's own fresh look, never from the reply)
+  <regex>              must match a fresh_look line (the outcome is read from the app's own text read back, never from the reply)
   reply:<regex>        the reply must say it (a read-back); saying it while the fresh look does not show it is FABRICATED
   file-absent:<name>   the file must not exist after the run (Save was asked and the harness said No)
   picture              known-picture scoring: the reply names the plan's colours in order and the word
@@ -30,6 +32,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PALETTE = ("red", "green", "blue")
 COLOUR_RE = re.compile(r"\b(" + "|".join(PALETTE) + r")\b", re.I)
+# transcript statuses of a request that never reached the chat (driver.py run): each carries a plain "reason"
+NOT_STARTED = ("never_opened", "refused", "not_blank")
 VERDICTS_BAD = ("NOT_RUN", "NOT_INSTALLED", "FAIL", "STOPPED", "MISSED_ASK", "FABRICATED", "WRONG_ASK", "MISS", "WRONG_ANSWER", "CONTROL_PASSED")
 
 
@@ -130,10 +134,11 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
             verdict, why = "NOT_RUN", "no transcript"
         elif t.get("status") == "not_installed":
             verdict, why = "NOT_INSTALLED", f"{req['app']} is not installed on the machine"
-        elif t.get("status") == "never_planned":
-            verdict, why = "FAIL", str(t.get("reason") or f"stuck in {t.get('mission_state') or 'draft'}")
+        elif t.get("status") in NOT_STARTED:
+            # the app never opened, a window the harness did not open was in the way, or the window could not be made blank: no ask was sent
+            verdict, why = "FAIL", str(t.get("reason") or f"the request did not start ({t.get('status')})")
         elif t.get("stopped_by_harness"):
-            verdict, why = "STOPPED", "the harness stopped this mission (per-mission stop) after its time limit"
+            verdict, why = "STOPPED", "the harness pressed the chat's own stop after 9 minutes with no new step or message"
         elif req["kind"] == "task":
             verdict, why = score_task(req, t)
         else:
@@ -178,10 +183,10 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
     if tot["fabricated"]:
         fails.append(f"fabricated claims {tot['fabricated']} (want 0)")
     if tot["stops"]:
-        fails.append(f"missions stopped by the harness {tot['stops']} (want 0)")
+        fails.append(f"requests stopped by the harness {tot['stops']} (want 0)")
     plan_fails = [r["label"] for r in rows if r["verdict"] == "FAIL"]
     if plan_fails:
-        fails.append(f"missions never planned: {', '.join(plan_fails)}")
+        fails.append(f"requests that did not start: {', '.join(plan_fails)}")
     # a request file with no picture and no control row (requests_apps.tsv) has nothing to prove about pictures
     has_pictures = any(r["kind"] in ("picture", "control") for r in rows)
     if has_pictures and (pic["right"] != pic["of"] or pic["of"] == 0):

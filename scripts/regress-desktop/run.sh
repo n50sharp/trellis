@@ -1,5 +1,5 @@
 #!/bin/bash
-# v1.4.0 cu12a desktop regression (design docs/v1.4.0/cu0-computer-use-design.md section 8 items 3 and 4), Ryzen only.
+# v1.4.0 cu12a desktop regression, through the Overlord chat with owner-opened apps since cu12e (design docs/v1.4.0/cu0-computer-use-design.md section 8 items 3 and 4), Ryzen only.
 # Structure from scripts/regress-page-chat/run.sh. See README.md before a live run.
 #   run.sh --model <model id> [--set desktop|apps] [--only n1,k2,...] [--seed <n>] [--dry-run]
 #       --set desktop (default)  requests.tsv: the 6 Notepad/Calculator requests, 5 pictures, 1 control
@@ -8,9 +8,9 @@
 #       --dry-run                the guards, then print the set, the request file and the labels; sends and makes nothing
 #   run.sh --check-target                                       the Ryzen-only guard, no network (selftest.py uses it)
 # Exit: 0 PASS, 1 FAIL, 2 stopped before or while sending (a STOP: line says why).
-# Env: REGRESS_BASE (Ryzen's node URL, required), REGRESS_SSH_HOST (default ryzen), REGRESS_MACHINE (the machine name the
-#      planner matches, e.g. NGOM-RYZEN5800X, not "overlord"), REGRESS_OUT, REGRESS_SCRATCH,
-#      REGRESS_PLAN_TIMEOUT (seconds to wait for planned, default 120 s), REGRESS_TIMEOUT (per mission after planning, default 420 s).
+# Env: REGRESS_BASE (Ryzen's node URL, required), REGRESS_SSH_HOST (default ryzen), REGRESS_MACHINE (the node id open-app names,
+#      default overlord), REGRESS_OUT, REGRESS_SCRATCH, REGRESS_IDLE_WAIT (seconds to wait for an idle chat, default 1200 s).
+#      The chat's own stop is pressed only after 9 minutes with no new step or message; never a fleet-wide stop.
 set -u
 D=$(dirname "$(readlink -f "$0")")
 MODEL="" ONLY="" SEED="" CHECK=0 SET=desktop DRY=0
@@ -60,7 +60,7 @@ OUT=${REGRESS_OUT:-$HOME/.cache/regress-desktop/$STAMP-$SLUG}
 export REGRESS_SCRATCH=${REGRESS_SCRATCH:-"C:\\Users\\Public\\regress-desktop-$STAMP"}
 mkdir -p "$OUT/pics"
 echo "regress-desktop: model $MODEL, node $BASE, out $OUT"
-echo "NOTE: the harness never changes a model. The node must already run missions on $MODEL (see README: test profile)."
+echo "NOTE: the harness never changes a model or a setting. The Overlord chat must already run on $MODEL (see README: The model of a run)."
 
 python3 -I "$D/driver.py" preflight "$BASE" "$OUT" || exit 2
 APPS=$(bash "$D/remote.sh" apps) || { echo "STOP: ssh $REGRESS_SSH_HOST did not answer. Nothing was sent."; exit 2; }
@@ -87,7 +87,7 @@ bash "$D/remote.sh" mkscratch "$REGRESS_SCRATCH" >/dev/null || { echo "STOP: cou
 for f in "$OUT"/pics/*.bmp; do [ -e "$f" ] || continue; bash "$D/remote.sh" put "$f" "$REGRESS_SCRATCH" >/dev/null || { echo "STOP: could not copy $f. Nothing was sent."; exit 2; }; done
 
 for L in $LABELS; do
-  python3 -I "$D/driver.py" run "$BASE" "$OUT" "$L" "$REQ" || { echo "STOP: request $L could not be sent; the rest are skipped."; break; }
+  python3 -I "$D/driver.py" run "$BASE" "$OUT" "$L" "$REQ" || { echo "STOP: request $L could not be run; the rest are skipped."; break; }
 done
 
 python3 -I "$D/analyse.py" "$OUT" "$REQ"

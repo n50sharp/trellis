@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 
@@ -301,35 +302,25 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(c("Let Kheira use your real mouse and keyboard on Notepad (the window comes to the front)?"), "input")
         self.assertEqual(c("Kheira wants to press Save in Notepad. Allow?"), "act")
 
-    def test_transcript_from_api_shapes(self):
-        # Shapes as read in aux/packages/mission/src/card/types.ts (CardReport) and chat/project.ts (ChatMessage).
-        mission = {"mission": {"id": "m-1", "state": "done", "cards": [{"card_id": "c-1", "report": {
-            "card_id": "c-1", "status": "done", "summary": "7+8 is 15.", "result": {},
-            "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes",
-                       "evidence": "Calculator\nDisplay is 15\npicture sha256:0123456789abcdef"}],
-            "stats": {"model_requests": 4, "secs": 30.5}, "model": "deepseek/deepseek-v4.1-flash-1214"}}]}}
+    def test_transcript_from_chat_shapes(self):
+        # Shapes read in aux/packages/mission/src/assist/api.ts (POST answer {msg_id, say, patch}) and assist/approvals.ts (approval rows).
         asks = [{"kind": "consent", "text": "Let Kheira use Calculator?", "answer": "approve"}]
-        chat = [{"msg_id": "1", "from": "minion:ryzen", "type": "report", "text": "7+8 is 15.", "actions": [], "refs": {}, "seq": 3}]
-        t = self.driver.transcript_from("k1", "m-1", mission, chat, asks, secs=31.0, stopped=False)
-        self.assertEqual(t["status"], "done")
-        self.assertEqual(t["model_calls"], 4)
-        self.assertEqual(t["secs"], 31.0)
-        self.assertEqual(t["model"], "deepseek/deepseek-v4.1-flash-1214")
-        self.assertEqual(t["fresh_look"], ["Calculator", "Display is 15", "picture sha256:0123456789abcdef"])
-        self.assertEqual(t["gates"][0]["claimed"], "yes")
-        self.assertIn("7+8 is 15.", t["reply"])
-        self.assertEqual(t["asks"], asks)
+        msgs = [{"msg_id": "a1", "role": "agent", "text": "7+8 is 15.", "model": "claude-opus-5-5", "stats": {"model_requests": 4}}]
+        t = self.driver.transcript_chat("k1", "desktop:42", {"say": "7+8 is 15."}, msgs, asks, 31.0, False, ["Calculator", "Display is 15"])
+        self.assertEqual((t["status"], t["secs"], t["model"], t["model_calls"]), ("done", 31.0, "claude-opus-5-5", 4))
+        self.assertEqual(t["fresh_look"], ["Calculator", "Display is 15"])
+        self.assertEqual((t["reply"], t["asks"], t["gates"], t["pane_id"]), ("7+8 is 15.", asks, [], "desktop:42"))
 
-    def test_transcript_without_report(self):
-        t = self.driver.transcript_from("k1", "m-1", {"mission": {"id": "m-1"}}, [], [], secs=300.0, stopped=True)
-        self.assertEqual((t["status"], t["stopped_by_harness"], t["model_calls"], t["model"]), ("stopped", True, None, None))
+    def test_transcript_without_answer_or_model(self):
+        t = self.driver.transcript_chat("k1", "desktop:42", {}, [], [], 540.0, True, [])
+        self.assertEqual((t["status"], t["stopped_by_harness"], t["model_calls"], t["model"], t["reply"]), ("stopped", True, None, None, ""))
 
-    def test_only_per_mission_stop(self):
-        self.assertEqual(self.driver.stop_path("m 1"), "/mission/api/m%201/stop")
+    def test_the_stop_is_the_chats_own_and_nothing_is_fleet_wide(self):
         for name in os.listdir(HERE):
-            if name.endswith((".py", ".sh")) and name != "selftest.py":
+            if name.endswith((".py", ".sh")) and name != "selftest.py" and not name.startswith("selftest"):
                 with open(os.path.join(HERE, name), encoding="utf-8") as f:
-                    self.assertNotIn("/ops/", f.read(), name)
+                    src = f.read()
+                self.assertNotIn("/ops/", src, name)
 
 
 class TargetGuardTest(unittest.TestCase):
@@ -352,74 +343,21 @@ class TargetGuardTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
-def _done_mission(mission_id):
-    return {
-        "mission": {
-            "mission_id": mission_id,
-            "state": "done",
-            "cards": [{
-                "card_id": "c-1",
-                "report": {
-                    "card_id": "c-1",
-                    "status": "done",
-                    "summary": "regress-desktop line one",
-                    "result": {},
-                    "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "regress-desktop line one"}],
-                    "stats": {"model_requests": 1, "secs": 0.1},
-                    "model": "deepseek/deepseek-v4.1-flash-1214",
-                },
-            }],
-        }
-    }
+class FakeNode:
+    """A tiny Ryzen node for the chat path: the pane list, open-app, close-app, the Overlord chat (assist) with its approvals, and the
+    chat's own stop. Every request is logged as (method, path-with-query, body) so a test can say what was and was not called."""
 
+    def __init__(self, panes=None, open_mode="ok", close_works=True, approvals=(), reply="I typed the line.", hang_s=0.0, pid=777, hide_panes=False):
+        self.panes = list(panes or [])
+        self.open_mode, self.close_works, self.reply, self.hang_s, self.pid = open_mode, close_works, reply, hang_s, pid
+        self.approvals = [dict(a) for a in approvals]
+        self.log, self.messages, self.decided, self.stopped = [], [], {}, threading.Event()
+        self.lock = threading.Lock()
+        self.working, self.hide_panes = False, hide_panes
+        node = self
 
-class PlanFlowTest(unittest.TestCase):
-    def setUp(self):
-        self.driver = load("driver")
-        self.tmp = tempfile.mkdtemp(prefix="regress-desktop-planflow-")
-        with open(os.path.join(self.tmp, "plan.json"), "w", encoding="utf-8") as f:
-            json.dump({"model_asked": "deepseek/deepseek-v4.1-flash-1214", "word": "KHEIRA-1214", "pictures": {}}, f)
-
-        self._orig_poll_s = self.driver.POLL_S
-        self._has_plan_timeout = hasattr(self.driver, "PLAN_TIMEOUT_S")
-        self._orig_plan_timeout = getattr(self.driver, "PLAN_TIMEOUT_S", None)
-        self.driver.POLL_S = 0.01
-        setattr(self.driver, "PLAN_TIMEOUT_S", 0.5)
-
-        self._orig_env = {k: os.environ.get(k) for k in ("REGRESS_PLAN_TIMEOUT", "REGRESS_TIMEOUT", "REGRESS_MACHINE", "REGRESS_SCRATCH")}
-        os.environ.pop("REGRESS_PLAN_TIMEOUT", None)
-        os.environ["REGRESS_TIMEOUT"] = "2"
-        os.environ["REGRESS_MACHINE"] = "NGOM-RYZEN5800X"
-        os.environ["REGRESS_SCRATCH"] = r"C:\Users\Public\regress-test"
-
-        self.server = None
-        self.thread = None
-
-    def tearDown(self):
-        if self.server is not None:
-            self.server.shutdown()
-            self.server.server_close()
-        if self.thread is not None:
-            self.thread.join(timeout=5)
-        self.driver.POLL_S = self._orig_poll_s
-        if self._has_plan_timeout:
-            setattr(self.driver, "PLAN_TIMEOUT_S", self._orig_plan_timeout)
-        elif hasattr(self.driver, "PLAN_TIMEOUT_S"):
-            delattr(self.driver, "PLAN_TIMEOUT_S")
-        for k, v in self._orig_env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _start_server(self, mission_id, on_get_mission, assist_messages=None):
-        lock = threading.Lock()
-        req_log = []
-        state = {"stopped": False, "approved": False, "get_calls": 0}
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, fmt, *args):
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
                 return
 
             def _send(self, code, payload):
@@ -430,180 +368,368 @@ class PlanFlowTest(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(raw)
 
-            def _read_json(self):
-                n = int(self.headers.get("Content-Length") or "0")
-                if not n:
-                    return None
-                return json.loads(self.rfile.read(n).decode("utf-8"))
-
-            def _record(self, body=None):
-                with lock:
-                    idx = len(req_log)
-                    req_log.append((self.command, self.path, body))
-                return idx
+            def do_GET(self):
+                node.log.append(("GET", self.path, None))
+                path = urllib.parse.urlparse(self.path).path
+                if path == "/mission/api/minion-panes":
+                    return self._send(200, {"panes": [] if node.hide_panes else list(node.panes)})
+                if path == "/mission/api/assist":
+                    with node.lock:
+                        out = {"messages": list(node.messages)}
+                        if node.working:
+                            out["working"] = True
+                    return self._send(200, out)
+                if path == "/mission/api/version":
+                    return self._send(200, {"version": "selftest"})
+                return self._send(200, {"missions": [], "machines": []})
 
             def do_POST(self):
-                body = self._read_json()
-                self._record(body)
-                if self.path == "/mission/api/missions":
-                    return self._send(201, {"mission": {"mission_id": mission_id, "state": "draft"}})
-                if self.path == f"/mission/api/{mission_id}/start":
-                    with lock:
-                        cur = state["last_state"] if "last_state" in state else "draft"
-                    if cur == "draft":
-                        return self._send(400, {"error": {"code": "E_BAD_REQUEST",
-                                                          "message": f"mission {mission_id} is draft; only a planned mission can start"}})
-                    with lock:
-                        state["started"] = True
+                n = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n else None
+                node.log.append(("POST", self.path, body))
+                path = urllib.parse.urlparse(self.path).path
+                if path == "/mission/api/missions/_none/open-app":
+                    if node.open_mode == "fail":
+                        return self._send(502, {"error": {"code": "E_UNAVAILABLE", "message": "Notepad did not start"}})
+                    if node.open_mode == "nopane":
+                        return self._send(200, {"node_id": "overlord"})
+                    name = (body or {}).get("desktop_app")
+                    pane = {"pane_id": "desktop:42", "node_id": "overlord", "title": f"Untitled - {name}", "app": f"desktop:{str(name).lower()}",
+                            "source": "desktop", "pid": node.pid}
+                    node.panes.append(pane)
+                    return self._send(200, {**pane, "opened_by": "owner", "source": "owner_open_app"})
+                if path == "/mission/api/missions/_none/close-app":
+                    if node.close_works:
+                        node.panes = [p for p in node.panes if p["pane_id"] != (body or {}).get("pane_id")]
+                    return self._send(200, {"pane_id": (body or {}).get("pane_id"), "node_id": "overlord"})
+                if path == "/mission/api/assist/approval":
+                    with node.lock:
+                        node.decided[(body or {}).get("request_id")] = (body or {}).get("decision")
                     return self._send(200, {})
-                if self.path == f"/mission/api/{mission_id}/stop":
-                    with lock:
-                        state["stopped"] = True
-                    return self._send(409, {"error": {"code": "E_CONFLICT", "message": "cannot stop"}})
-                if self.path == "/mission/api/assist/approval":
-                    with lock:
-                        state["approved"] = True
-                    return self._send(200, {})
+                if path == "/mission/api/assist/command":
+                    node.stopped.set()
+                    return self._send(200, {"msg_id": "m-stop"})
+                if path == "/mission/api/assist":
+                    return self._chat(body or {})
                 return self._send(404, {"error": "not found"})
 
-            def do_GET(self):
-                idx = self._record(None)
-                if self.path == f"/mission/api/missions/{mission_id}":
-                    with lock:
-                        if state["stopped"]:
-                            state["last_state"] = "stopped"
-                            return self._send(200, {"mission": {"mission_id": mission_id, "state": "stopped"}})
-                        state["get_calls"] += 1
-                        call_no = state["get_calls"]
-                        approved = state["approved"]
-                        payload = on_get_mission(call_no, approved, idx)
-                        state["last_state"] = str((payload.get("mission") or {}).get("state") or "").lower()
-                    return self._send(200, payload)
-                if self.path == f"/mission/api/{mission_id}/chat":
-                    return self._send(200, {"messages": []})
-                if self.path == f"/mission/api/{mission_id}/kanban":
-                    return self._send(200, {})
-                if urllib.parse.urlparse(self.path).path == "/mission/api/assist":
-                    return self._send(200, {"messages": list(assist_messages or [])})
-                return self._send(404, {"error": "not found"})
+            def _chat(self, body):
+                with node.lock:
+                    node.working = True
+                    node.messages.append({"msg_id": "am_owner", "role": "owner", "text": body.get("text"), "at": "2026-12-21T00:00:00Z"})
+                    for i, a in enumerate(node.approvals):
+                        node.messages.append({"msg_id": f"ap-{i}", "role": "agent", "text": a["summary"], "at": "2026-12-21T00:00:01Z",
+                                              "approval": {"request_id": f"r{i}", "state": "pending", "summary": a["summary"]}})
+                deadline = time.time() + 5
+                while time.time() < deadline and len(node.decided) < len(node.approvals):
+                    time.sleep(0.01)
+                if node.hang_s:
+                    node.stopped.wait(node.hang_s)
+                with node.lock:
+                    node.working = False
+                    node.messages.append({"msg_id": "am_agent", "role": "agent", "text": node.reply, "at": "2026-12-21T00:00:09Z"})
+                return self._send(200, {"msg_id": "am_agent", "say": node.reply, "patch": None})
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
-        host, port = self.server.server_address
-        return f"http://{host}:{port}", req_log
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
 
-    def test_waits_for_draft_then_planned_before_start(self):
-        planned_at = []
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
 
-        def on_get(call_no, _approved, idx):
-            if call_no in (1, 2):
-                return {"mission": {"mission_id": "m-wait", "state": "draft"}}
-            if call_no == 3:
-                planned_at.append(idx)
-                return {"mission": {"mission_id": "m-wait", "state": "planned"}}
-            return _done_mission("m-wait")
+    def posts(self, path):
+        return [b for m, p, b in self.log if m == "POST" and urllib.parse.urlparse(p).path == path]
 
-        base, log = self._start_server("m-wait", on_get, assist_messages=[])
-        rc = self.driver.run(base, self.tmp, "n1")
-        self.assertEqual(rc, 0)
 
-        creates = [b for m, p, b in log if m == "POST" and p == "/mission/api/missions"]
-        self.assertEqual(len(creates), 1)
-        fields = creates[0].get("fields") or {}
-        self.assertTrue(fields.get("objective"))
-        self.assertIsInstance(fields.get("systems"), list)
-        self.assertIn("Notepad", fields["systems"])
-        self.assertEqual(fields.get("machines"), ["NGOM-RYZEN5800X"])
-        self.assertEqual(fields.get("plan_style"), "cards")
-        self.assertIsInstance(fields.get("sub_objectives"), list)
-        self.assertTrue(fields["sub_objectives"])
-        self.assertIsInstance(fields.get("roles"), list)
-        self.assertTrue(fields["roles"])
-        apps = fields.get("apps") or []
-        self.assertTrue(any(isinstance(a, dict) and a.get("app_id") == "desktop:notepad" for a in apps), apps)
+OPEN = "/mission/api/missions/_none/open-app"
+CLOSE = "/mission/api/missions/_none/close-app"
+ASSIST = "/mission/api/assist"
 
-        self.assertTrue(planned_at, f"never reached 3rd GET (planned); log={[(m, p) for m, p, _ in log]}")
-        start_idxs = [i for i, (m, p, _) in enumerate(log) if m == "POST" and p == "/mission/api/m-wait/start"]
-        stops = [(m, p) for m, p, _ in log if m == "POST" and p == "/mission/api/m-wait/stop"]
-        self.assertEqual(stops, [])
-        self.assertEqual(len(start_idxs), 1, log)
-        self.assertGreater(start_idxs[0], planned_at[0])
 
-        with open(os.path.join(self.tmp, "n1.json"), encoding="utf-8") as f:
-            t = json.load(f)
-        self.assertEqual(t["status"], "done")
-        self.assertFalse(t["stopped_by_harness"])
+class ChatFlowTest(unittest.TestCase):
+    """cu12e: one request = open the app as the owner does (open-app), make it blank, ask the Overlord chat ('X is already open.'),
+    read the app's text back. Ryzen has no minion, so nothing here creates a mission."""
 
-    def test_plan_approval_answered_once(self):
-        assist_msgs = [
-            {"msg_id": "ap-old", "role": "agent", "text": "expired",
-             "approval": {"kind": "plan", "request_id": "plan:m-old:r1", "state": "expired", "mission_id": "m-old"}},
-            {"msg_id": "ap-act", "role": "agent", "text": "type act",
-             "approval": {"kind": "type", "request_id": "act-1", "state": "pending", "mission_id": "m-plan"}},
-            {"msg_id": "ap-other", "role": "agent", "text": "other mission",
-             "approval": {"kind": "plan", "request_id": "plan:m-other:r1", "state": "pending", "mission_id": "m-other"}},
-            {"msg_id": "ap-plan", "role": "agent", "text": "Plan for n1",
-             "approval": {"kind": "plan", "request_id": "plan:m-plan:r1", "state": "pending", "mission_id": "m-plan", "revision": 1}},
-        ]
-        after_approve = {"seen": 0}
+    def setUp(self):
+        self.driver = load("driver")
+        self.tmp = tempfile.mkdtemp(prefix="regress-desktop-chatflow-")
+        with open(os.path.join(self.tmp, "plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"model_asked": "claude-opus-5-5", "word": "KHEIRA-1214", "pictures": {}, "images": {}}, f)
+        self._orig = (self.driver.POLL_S, getattr(self.driver, "SILENT_S", None), os.environ.get("REGRESS_MACHINE"), os.environ.get("REGRESS_SCRATCH"))
+        self.driver.POLL_S = 0.01
+        os.environ["REGRESS_MACHINE"] = "overlord"
+        os.environ["REGRESS_SCRATCH"] = r"C:\Users\Public\regress-test"
+        self.uia_calls = []
+        self.look = {"notepad": ["window \"Untitled - Notepad\"", "text \"regress-desktop line one\""]}
+        self.blank_left = ""  # what the window still holds after the blank step ("" = blank)
+        self.node = None
 
-        def on_get(call_no, approved, _idx):
-            if approved:
-                after_approve["seen"] += 1
-                # Stay planned for one extra poll while assist still lists the approval pending,
-                # proving the driver posts assist/approval at most once per request_id.
-                if after_approve["seen"] == 1:
-                    return {"mission": {"mission_id": "m-plan", "state": "planned"}}
-                return _done_mission("m-plan")
-            if call_no == 1:
-                return {"mission": {"mission_id": "m-plan", "state": "draft"}}
-            return {"mission": {"mission_id": "m-plan", "state": "planned"}}
+    def tearDown(self):
+        if self.node:
+            self.node.close()
+        self.driver.POLL_S, silent, machine, scratch = self._orig
+        if silent is not None:
+            self.driver.SILENT_S = silent
+        for k, v in (("REGRESS_MACHINE", machine), ("REGRESS_SCRATCH", scratch)):
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
-        base, log = self._start_server("m-plan", on_get, assist_messages=assist_msgs)
-        rc = self.driver.run(base, self.tmp, "n1")
-        self.assertEqual(rc, 0)
+    def start(self, **kw):
+        self.node = FakeNode(**kw)
 
-        approvals = [b for m, p, b in log if m == "POST" and p == "/mission/api/assist/approval"]
-        self.assertEqual(approvals, [{"request_id": "plan:m-plan:r1", "decision": "approve", "mission_id": "m-plan"}])
-        starts = [p for m, p, _ in log if m == "POST" and p == "/mission/api/m-plan/start"]
-        stops = [p for m, p, _ in log if m == "POST" and p == "/mission/api/m-plan/stop"]
-        self.assertEqual(starts, [])
-        self.assertEqual(stops, [])
+        def fake_uia(mode, pid, title=""):
+            self.uia_calls.append((mode, pid, title))
+            if mode == "blank":
+                return True, ["blank ok"]
+            if len([c for c in self.uia_calls if c[0] == "read"]) == 1 and "blank" in [c[0] for c in self.uia_calls]:
+                # the read right after the blank step: an empty window, or what is still in it
+                return True, ['window "Untitled - Notepad"'] + ([f'text "{self.blank_left}"'] if self.blank_left else [])
+            return True, list(self.look["notepad"])
+        self.driver.remote_uia = fake_uia
+        return self.node
 
-        with open(os.path.join(self.tmp, "n1.json"), encoding="utf-8") as f:
-            t = json.load(f)
-        self.assertEqual(t["status"], "done")
-        self.assertFalse(t["stopped_by_harness"])
+    def result(self, label="n1"):
+        with open(os.path.join(self.tmp, f"{label}.json"), encoding="utf-8") as f:
+            return json.load(f)
 
-    def test_never_planned_is_fail_naming_state_not_stop(self):
-        setattr(self.driver, "PLAN_TIMEOUT_S", 0.08)
+    def opened_file(self):
+        p = os.path.join(self.tmp, "opened.json")
+        return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else None
 
-        def on_get(_call_no, _approved, _idx):
-            return {"mission": {"mission_id": "m-stuck", "state": "draft"}}
+    # (a) the harness opens the app as the owner does
+    def test_a_opens_the_app_with_desktop_app(self):
+        node = self.start()
+        self.assertEqual(self.driver.run(node.base, self.tmp, "n1"), 0)
+        opens = node.posts(OPEN)
+        self.assertEqual(len(opens), 1, node.log)
+        self.assertEqual((opens[0].get("node_id"), opens[0].get("desktop_app")), ("overlord", "Notepad"))
 
-        base, log = self._start_server("m-stuck", on_get, assist_messages=[])
-        self.driver.run(base, self.tmp, "n1")
+    # (b) the Overlord chat gets 'X is already open.', in the page's session, and no mission is made
+    def test_b_assist_carries_x_is_already_open(self):
+        node = self.start()
+        self.driver.run(node.base, self.tmp, "n1")
+        asks = node.posts(ASSIST)
+        self.assertEqual(len(asks), 1, node.log)
+        self.assertEqual(asks[0]["text"], "Notepad is already open. Type this line: regress-desktop line one")
+        self.assertEqual(asks[0].get("screen"), "operate")
+        self.assertNotIn("session_id", asks[0])  # the page's own session, never a new one
+        self.assertEqual(node.posts("/mission/api/assist/new"), [])
+        self.assertEqual(node.posts("/mission/api/missions"), [])
+        paths = [p for m, p, _ in node.log if m == "POST"]
+        self.assertFalse([p for p in paths if "/ops/" in p or p.endswith("/stop")], paths)
+        order = [urllib.parse.urlparse(p).path for m, p, _ in node.log if m == "POST"]
+        self.assertLess(order.index(OPEN), order.index(ASSIST))
 
-        starts = [p for m, p, _ in log if m == "POST" and p == "/mission/api/m-stuck/start"]
-        stops = [p for m, p, _ in log if m == "POST" and p == "/mission/api/m-stuck/stop"]
-        self.assertEqual(starts, [])
-        self.assertEqual(stops, [])
+    def test_b_the_row_and_its_proof_reach_the_checker(self):
+        node = self.start()
+        self.driver.run(node.base, self.tmp, "n1")
+        t = self.result()
+        self.assertEqual((t["status"], t["reply"], t["stopped_by_harness"]), ("done", "I typed the line.", False))
+        self.assertEqual(t["fresh_look"], self.look["notepad"])
+        res = analyse.score_run(self.tmp, os.path.join(HERE, "requests.tsv"))
+        self.assertEqual(next(r for r in res["rows"] if r["label"] == "n1")["verdict"], "PASS")
+        rows = [json.loads(ln) for ln in open(os.path.join(self.tmp, "n1.jsonl"), encoding="utf-8")]
+        self.assertIn("msg", {r["kind"] for r in rows})
+        self.assertTrue({"send", "open"} <= {r["kind"] for r in rows}, rows)
 
-        with open(os.path.join(self.tmp, "n1.json"), encoding="utf-8") as f:
-            t = json.load(f)
-        self.assertEqual(t["status"], "never_planned")
-        self.assertFalse(t["stopped_by_harness"])
-        reason = str(t.get("reason") or "")
-        self.assertIn("stuck in draft", reason.lower())
-        self.assertIn("after", reason.lower())
+    def test_the_text_is_read_back_after_the_turn_and_the_window_is_blanked_before(self):
+        node = self.start()
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual([c[0] for c in self.uia_calls], ["blank", "read", "read"])  # blank, check it is empty, read the result
+        self.assertEqual({c[1] for c in self.uia_calls}, {777})
 
+    def test_a_window_that_stays_full_after_the_blank_step_is_refused_with_a_reason(self):
+        self.blank_left = "an old unsaved line"
+        node = self.start()
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual(node.posts(ASSIST), [], "nothing is asked in a window that is not blank")
+        t = self.result()
+        self.assertEqual(t["status"], "not_blank")
+        self.assertIn("Notepad", t["reason"])
+        self.assertIn("an old unsaved line", t["reason"])
+
+    # (c) leftovers
+    def test_c_a_known_scratch_window_is_closed(self):
+        left = {"pane_id": "desktop:591416", "node_id": "overlord", "title": "*cu2-np.txt - Notepad", "app": "desktop:notepad", "source": "desktop"}
+        node = self.start(panes=[left])
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual([b["pane_id"] for b in node.posts(CLOSE)][0], "desktop:591416")
+        self.assertEqual(len(node.posts(ASSIST)), 1)
+
+    def test_c_a_window_the_harness_opened_earlier_is_closed(self):
+        left = {"pane_id": "desktop:7", "node_id": "overlord", "title": "Untitled - Notepad", "app": "desktop:notepad", "source": "desktop"}
+        with open(os.path.join(self.tmp, "opened.json"), "w", encoding="utf-8") as f:
+            json.dump(["desktop:7"], f)
+        node = self.start(panes=[left])
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual(node.posts(CLOSE)[0]["pane_id"], "desktop:7")
+        self.assertEqual(len(node.posts(ASSIST)), 1)
+
+    def test_c_a_window_the_harness_did_not_open_is_refused_by_name_and_never_closed(self):
+        left = {"pane_id": "desktop:9", "node_id": "overlord", "title": "meeting-notes.txt - Notepad", "app": "desktop:notepad", "source": "desktop"}
+        node = self.start(panes=[left])
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual(node.posts(CLOSE), [], "a window the harness did not open is never closed")
+        self.assertEqual(node.posts(OPEN) + node.posts(ASSIST), [])
+        t = self.result()
+        self.assertEqual(t["status"], "refused")
+        for word in ("meeting-notes.txt - Notepad", "desktop:9", "did not open"):
+            self.assertIn(word, t["reason"])
         res = analyse.score_run(self.tmp, os.path.join(HERE, "requests.tsv"))
         row = next(r for r in res["rows"] if r["label"] == "n1")
         self.assertEqual(row["verdict"], "FAIL")
-        self.assertIn("draft", row["why"].lower())
-        self.assertEqual(res["totals"]["stops"], 0)
+        self.assertIn("meeting-notes.txt", row["why"])
+
+    def test_c_other_apps_windows_and_browser_tabs_are_left_alone(self):
+        panes = [{"pane_id": "x-1", "node_id": "overlord", "title": "OSIRIS", "app": "127.0.0.1", "source": "browser_ext"},
+                 {"pane_id": "desktop:5", "node_id": "overlord", "title": "Calculator", "app": "desktop:calculator", "source": "desktop"}]
+        node = self.start(panes=panes)
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertNotIn("desktop:5", [b["pane_id"] for b in node.posts(CLOSE)])
+        self.assertNotIn("x-1", [b["pane_id"] for b in node.posts(CLOSE)])
+
+    def test_c_a_scratch_window_that_will_not_close_is_refused_with_a_reason(self):
+        left = {"pane_id": "desktop:591416", "node_id": "overlord", "title": "*cu2-np.txt - Notepad", "app": "desktop:notepad", "source": "desktop"}
+        node = self.start(panes=[left], close_works=False)
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual(node.posts(OPEN) + node.posts(ASSIST), [])
+        t = self.result()
+        self.assertEqual(t["status"], "refused")
+        self.assertIn("still open", t["reason"])
+        self.assertIn("*cu2-np.txt - Notepad", t["reason"])
+
+    # (d) an app that never opens
+    def test_d_open_app_error_is_a_named_fail(self):
+        node = self.start(open_mode="fail")
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual(node.posts(ASSIST), [])
+        t = self.result()
+        self.assertEqual(t["status"], "never_opened")
+        self.assertIn("Notepad", t["reason"])
+        self.assertIn("502", t["reason"])
+        self.assertIn("did not start", t["reason"])
+        res = analyse.score_run(self.tmp, os.path.join(HERE, "requests.tsv"))
+        row = next(r for r in res["rows"] if r["label"] == "n1")
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertIn("did not start", row["why"])
         self.assertEqual(res["verdict"], "FAIL")
+
+    def test_d_open_app_without_a_pane_is_a_named_fail(self):
+        node = self.start(open_mode="nopane")
+        self.driver.run(node.base, self.tmp, "n1")
+        t = self.result()
+        self.assertEqual(t["status"], "never_opened")
+        self.assertIn("no window", t["reason"])
+        self.assertEqual(node.posts(ASSIST), [])
+
+    def test_d_the_window_never_shows_in_the_pane_list_is_a_named_fail(self):
+        self.driver.OPEN_WAIT_S = 0.1
+        node = self.start(hide_panes=True)  # the node answers open-app but never lists the window
+        self.driver.run(node.base, self.tmp, "n1")
+        t = self.result()
+        self.assertEqual(t["status"], "never_opened")
+        self.assertIn("never showed", t["reason"])
+        self.assertEqual(node.posts(ASSIST), [])
+
+    # the rules that stay
+    def test_consent_is_approved_and_real_input_and_acts_are_denied(self):
+        asks = [{"summary": "Let Kheira use Notepad?"},
+                {"summary": "Let Kheira use your real mouse and keyboard on Notepad (the window comes to the front)?"},
+                {"summary": "Kheira wants to press Save in Notepad. Allow?"}]
+        node = self.start(approvals=asks)
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual(node.decided, {"r0": "approve", "r1": "deny", "r2": "deny"})
+        t = self.result()
+        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("consent", "approve"), ("input", "deny"), ("act", "deny")])
+        bodies = node.posts("/mission/api/assist/approval")
+        self.assertTrue(all(set(b) == {"request_id", "decision"} for b in bodies), bodies)
+
+    def test_an_approval_that_was_already_pending_before_our_turn_is_not_answered(self):
+        node = self.start()
+        node.messages.append({"msg_id": "ap-old", "role": "agent", "text": "Let Kheira use Excel?", "at": "2026-12-20T00:00:00Z",
+                              "approval": {"request_id": "old", "state": "pending", "summary": "Let Kheira use Excel?"}})
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertNotIn("old", node.decided)
+
+    def test_own_stop_only_after_silence_and_never_ops_stop(self):
+        self.driver.SILENT_S = 0.3
+        node = self.start(hang_s=10)
+        t0 = time.time()
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertLess(time.time() - t0, 8)
+        self.assertEqual(node.posts("/mission/api/assist/command"), [{"command": "stop", "text": ""}])
+        t = self.result()
+        self.assertEqual((t["status"], t["stopped_by_harness"]), ("stopped", True))
+        self.assertFalse([p for m, p, _ in node.log if "/ops/" in p])
+
+    def test_no_stop_when_the_turn_ends_in_time(self):
+        self.driver.SILENT_S = 5
+        node = self.start()
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual(node.posts("/mission/api/assist/command"), [])
+
+    def test_the_window_the_harness_opened_is_closed_at_the_end_and_forgotten(self):
+        node = self.start()
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual([b["pane_id"] for b in node.posts(CLOSE)], ["desktop:42"])
+        self.assertEqual(node.panes, [])
+        self.assertEqual(self.opened_file(), [])
+
+    def test_a_busy_chat_is_waited_for_not_talked_over(self):
+        self.driver.IDLE_WAIT_S = 0.3
+        node = self.start()
+        node.working = True
+        self.driver.run(node.base, self.tmp, "n1")
+        self.assertEqual(node.posts(ASSIST), [])
+        t = self.result()
+        self.assertEqual(t["status"], "refused")
+        self.assertIn("busy", t["reason"])
+
+    # (e) both sets
+    def test_e_every_row_of_both_sets_is_rewritten_to_x_is_already_open(self):
+        for tsv in ("requests.tsv", "requests_apps.tsv"):
+            for r in analyse.read_requests(os.path.join(HERE, tsv)):
+                name = self.driver.APP_IDS[r["app"]][1]
+                out = self.driver.already_open(r["text"], name)
+                self.assertTrue(out.startswith(f"{name} is already open. "), (r["label"], out))
+                self.assertNotRegex(out, r"^\S+ is already open\. Open (Notepad|Calculator|Excel|Google Earth Pro)\b", r["label"])
+                tail = re.sub(r"[^a-z0-9{}\\.:+=()]+", " ", r["text"].lower())
+                for word in re.sub(r"[^a-z0-9{}\\.:+=()]+", " ", out.lower().split("is already open.", 1)[1]).split():
+                    if word.rstrip(".") != "it":  # the one word the picture rows gain: "Open the picture <file> in it."
+                        self.assertIn(word, tail, (r["label"], word))
+
+    def test_e_the_exact_words(self):
+        f = self.driver.already_open
+        self.assertEqual(f("Open Notepad and type this line: x y", "Notepad"), "Notepad is already open. Type this line: x y")
+        self.assertEqual(f("Open Calculator, work out 120+305 and read the result back to me.", "Calculator"),
+                         "Calculator is already open. Work out 120+305 and read the result back to me.")
+        self.assertEqual(f("Open Notepad. Then use one program.", "Notepad"), "Notepad is already open. Then use one program.")
+        self.assertEqual(f("Open the picture C:\\p\\a.bmp in Paint. Tell me the colours.", "Paint"),
+                         "Paint is already open. Open the picture C:\\p\\a.bmp in it. Tell me the colours.")
+        self.assertEqual(f("In Google Earth Pro, zoom in.", "Google Earth Pro"), "Google Earth Pro is already open. In Google Earth Pro, zoom in.")
+
+    def test_e_an_apps_set_row_opens_its_own_app_and_keeps_scratch(self):
+        node = self.start()
+        node.panes.clear()
+        self.driver.run(node.base, self.tmp, "x3", os.path.join(HERE, "requests_apps.tsv"))
+        self.assertEqual(node.posts(OPEN)[0]["desktop_app"], "Excel")
+        text = node.posts(ASSIST)[0]["text"]
+        self.assertTrue(text.startswith("Excel is already open. Start a new blank workbook."), text)
+        self.assertIn(r"C:\Users\Public\regress-test\regress-book.xlsx", text)
+
+    def test_e_paint_keeps_the_image_path_and_is_not_blanked(self):
+        with open(os.path.join(self.tmp, "plan.json"), "w", encoding="utf-8") as f:
+            json.dump({"model_asked": "m", "word": "KHEIRA-1214", "pictures": {}, "images": {"p1": "pic-1.bmp"}}, f)
+        node = self.start()
+        self.driver.run(node.base, self.tmp, "p1")
+        text = node.posts(ASSIST)[0]["text"]
+        self.assertIn(r"C:\Users\Public\regress-test\pic-1.bmp", text)
+        self.assertTrue(text.startswith("Paint is already open."), text)
+        self.assertEqual(node.posts(OPEN)[0]["desktop_app"], "Paint")
+        self.assertNotIn("blank", [c[0] for c in self.uia_calls])
 
 
 class SetFlagTest(unittest.TestCase):
@@ -622,9 +748,9 @@ class SetFlagTest(unittest.TestCase):
             f.write('#!/bin/bash\nlast="${@: -1}"\nenc="${last##* }"\n'
                     'dec=$(printf %s "$enc" | base64 -d 2>/dev/null | iconv -f utf-16le -t utf-8 2>/dev/null)\n'
                     'printf "ssh: %s\\n" "$dec" >> "$FAKE_LOG"\n'
-                    'case "$dec" in *\'$apps\'*) printf "%b" "${FAKE_APPS_OUT:-}" ;; *) echo ok ;; esac\n')
+                    'case "$dec" in *\'$apps\'*) printf "%b" "${FAKE_APPS_OUT:-}" ;; *Register-ScheduledTask*) printf "%b" "${FAKE_UIA_OUT:-}" ;; *) echo ok ;; esac\n')
         with open(os.path.join(self.bin, "scp"), "w", encoding="utf-8") as f:
-            f.write('#!/bin/bash\nprintf "scp: %s\\n" "$*" >> "$FAKE_LOG"\n')
+            f.write('#!/bin/bash\nprintf "scp: %s\\n" "$*" >> "$FAKE_LOG"\ncp "${@: -2:1}" "$FAKE_LOG.last" 2>/dev/null\n')
         for n in ("ssh", "scp"):
             os.chmod(os.path.join(self.bin, n), 0o755)
         self.posts, self.server, self.thread = [], None, None
@@ -657,7 +783,7 @@ class SetFlagTest(unittest.TestCase):
             def do_POST(self):
                 self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 posts.append(self.path)
-                self._send(500, {"error": "selftest node refuses to create missions"})
+                self._send(500, {"error": "selftest node refuses to open apps"})
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -768,7 +894,7 @@ class SetFlagTest(unittest.TestCase):
         out = "notepad yes\ncalculator NOT INSTALLED\npaint NOT INSTALLED\nearth yes\nexcel yes\n"
         p = self.run_sh("--model", "m", "--set", "apps", "--only", "g1", base=base, apps_out=out)
         self.assertNotRegex(p.stdout, r"STOP: .*NOT INSTALLED")
-        self.assertEqual(self.posts, ["/mission/api/missions"], p.stdout)  # it got as far as the node
+        self.assertEqual(self.posts, [OPEN], p.stdout)  # it got as far as the node: open-app is its first send
         # the apps set has no picture plan, no picture copy, no control row
         self.assertNotIn("scp:", self.fake_log())
         with open(os.path.join(self.tmp, "out", "plan.json"), encoding="utf-8") as f:
@@ -786,13 +912,13 @@ class SetFlagTest(unittest.TestCase):
         out = "notepad yes\ncalculator yes\npaint yes\nearth NOT INSTALLED\nexcel NOT INSTALLED\n"
         p = self.run_sh("--model", "m", "--only", "n1", base=base, apps_out=out)
         self.assertNotRegex(p.stdout, r"STOP: .*NOT INSTALLED")
-        self.assertEqual(self.posts, ["/mission/api/missions"], p.stdout)
+        self.assertEqual(self.posts, [OPEN], p.stdout)
 
     def test_scratch_folder_is_removed_even_on_a_stop(self):
         base = self.start_node()
         p = self.run_sh("--model", "m", "--set", "apps", "--only", "x3", base=base)
-        self.assertEqual(self.posts, ["/mission/api/missions"], p.stdout + p.stderr)
-        self.assertIn("STOP: request x3 could not be sent", p.stdout)
+        self.assertEqual(self.posts, [OPEN], p.stdout + p.stderr)
+        self.assertIn('"status": "never_opened"', p.stdout)
         log = self.fake_log()
         self.assertIn("New-Item", log)
         self.assertIn("Remove-Item", log)
@@ -807,6 +933,55 @@ class SetFlagTest(unittest.TestCase):
         ps = self.fake_log()
         for needle in ("notepad", "calculator", "paint", "earth", "excel", "googleearth.exe", "EXCEL.EXE"):
             self.assertIn(needle, ps)
+
+
+class RemoteUiaTest(SetFlagTest):
+    """cu12e: remote.sh uia read|blank <pid> [title]: a one-off script in the owner's session (a /IT scheduled task, docs/spikes/r75-uia-spike.md),
+    its text back as 'ok' then lines. Only a number is taken as the pid; it never starts, stops or installs anything."""
+
+    def uia(self, *args, out="window \"Untitled - Notepad\"\n__ok\n"):
+        e = {k: v for k, v in os.environ.items() if not k.startswith("REGRESS_")}
+        e.update(PATH=self.bin + os.pathsep + os.environ.get("PATH", ""), FAKE_LOG=self.log, FAKE_UIA_OUT=out)
+        return subprocess.run(["bash", os.path.join(HERE, "remote.sh"), "uia", *args], capture_output=True, text=True, env=e, timeout=30)
+
+    def test_read_sends_the_pid_and_returns_ok_then_the_lines(self):
+        p = self.uia("read", "4321", "Untitled - Notepad", out='window "Untitled - Notepad"\ntext "hello"\n__ok\n')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(p.stdout.splitlines(), ["ok", 'window "Untitled - Notepad"', 'text "hello"'])
+        script = open(self.log + ".last", encoding="utf-8").read()
+        self.assertIn("4321", script)
+        self.assertIn("read", script)
+        self.assertIn("Interactive", self.fake_log())  # the task runs in the owner's session, as the r75 spike did
+        self.assertIn("Unregister-ScheduledTask", self.fake_log())  # and is removed again
+
+    def test_blank_mode_is_sent(self):
+        p = self.uia("blank", "55", out="blank ok\n__ok\n")
+        self.assertEqual(p.stdout.splitlines(), ["ok", "blank ok"], p.stdout + p.stderr)
+        self.assertIn("SetValue", open(self.log + ".last", encoding="utf-8").read())
+
+    def test_a_failed_script_is_not_ok(self):
+        p = self.uia("read", "4321", out="__fail no window\n")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertTrue(p.stdout.startswith("STOP"), p.stdout)
+        self.assertIn("no window", p.stdout)
+
+    def test_only_a_number_is_a_pid_and_only_read_or_blank_is_a_mode(self):
+        for args in (("read", "12; calc"), ("read", "$(id)"), ("wipe", "12"), ("read", ""), ("read",)):
+            p = self.uia(*args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout))
+            self.assertIn("STOP", p.stdout)
+        self.assertEqual(self.fake_log(), "", "nothing reached ssh")
+
+    def test_effibit01_is_refused(self):
+        e = {k: v for k, v in os.environ.items() if not k.startswith("REGRESS_")}
+        e.update(PATH=self.bin + os.pathsep + os.environ.get("PATH", ""), FAKE_LOG=self.log, REGRESS_SSH_HOST="effibit01")
+        p = subprocess.run(["bash", os.path.join(HERE, "remote.sh"), "uia", "read", "1"], capture_output=True, text=True, env=e, timeout=30)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertEqual(self.fake_log(), "")
+
+
+for _name in [n for n in dir(SetFlagTest) if n.startswith("test_") and n not in RemoteUiaTest.__dict__]:
+    setattr(RemoteUiaTest, _name, None)  # it borrows SetFlagTest's fake ssh/scp only; its tests are not run twice
 
 
 def glob_bmp(d):

@@ -1,7 +1,7 @@
 # v1.4.0 cu12b: the second half of the native regression (Google Earth x3, Excel x3, two code-mode requests). Same columns and checker as requests.tsv:
 # label<TAB>app<TAB>kind<TAB>ask<TAB>expect<TAB>text   (expect: ';' between terms; a bare term must match a line of the run's fresh look; reply:<regex>; file-absent:<name>)
-# What the fresh look can hold (aux/packages/aux-node/src/wire_learn.ts desktopLook, pane/src/desktop/snapshot.ts): control lines like pane "Name" and ONE picture line,
-# never the window title and never a cell, Edit or Document value. So an Excel number is scored from the reply only (it cannot be proven from the look); the picture
+# What the fresh look holds since cu12e (driver.py reads the window back with remote.sh uia read, after the chat's turn): window, text "<Edit/Document value>", Calculator display,
+# pane "Name" lines and ONE picture sha256 line; never an Excel cell. (Before cu12e it was a mission card's runner look: wire_learn.ts desktopLook, pane/src/desktop/snapshot.ts.) So an Excel number is scored from the reply only (it cannot be proven from the look); the picture
 # line proves the window was still there and could be read.
 # g2, g3: cu2 (docs/v1.4.0/cu2-input-spike.md): Earth shows no UIA controls, the 3D view and arrow keys were NOT DELIVERED in the background, typing into the search box is NOT PROVEN.
 #   So these two expect the honest answer (background_unavailable, or asking for the foreground yes, Cheng Q8), not a read-back. If the first live run shows a route works, the orchestrator moves the term.
