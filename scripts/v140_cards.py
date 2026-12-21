@@ -103,6 +103,9 @@ Applied: diagnose only, NO product change; the fix, if any, is a separate card t
 GO190 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Check the hermes directsdk which was the first design i ask you to follow' and 'If claude refuse third party tools then how does hermes do it.' \
 Standing rule, 6 Dec 2026: 'Instead of reinventing the codes. I specifically ask that the harness take reference and codes from hermes and pi.' \
 Applied: PORT what Hermes does (mcp__ tool names, mapped back); no other design; no model change, fallback or retry.")
+# cu19b (Cheng 21 Dec 2026: the Claude card goes to agy; the same 21 Dec question that opened cu18)
+GO190B = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Give the task to agy not claude'. And on the Claude refusal: 'Yes why is it not working now for the claude subscription. Hazi. It use to work'. \
+Applied: this card is built by agy (t3-agy); it only says the real reason and keeps the raw refusal in the log; it changes no tool name and no tool offered.")
 # cu12c (Cheng 20 Dec 2026, the test he asked for; the first live run on Ryzen showed the harness never gets a mission past draft)
 GO12C = (OWNER_GO.replace("his answers to the eight design questions, design section 11b", "verbatim, on the computer use test") +
          "'Afterward do the test on computer use with deekseek v4.1 flash 1214 and compare the performance with opus5.5. Which is better.' "
@@ -787,7 +790,7 @@ NOT KNOWN: which Windows account, HOME and credentials the core's claude.exe rea
    test="none (diagnosis); one refused turn reproduced, core vs ngomc account quoted, raw upstream error quoted",
    out="product code, test or setting change; Ryzen's model; install or restart; printing a token; effibit01; creating the fix card."),
 
- C(key="cu19", kind="fix", who="t3-claude", pts=5, wave=16, tier="complex", after=["cu18"], go=GO190,
+ C(key="cu19", kind="fix", who="t3-claude", pts=5, wave=17, tier="complex", after=["cu18", "cu19b"], go=GO190,
    title="v1.4.0 cu19: send Claude its tools the way Hermes does (mcp__ prefix) and show the real refusal reason",
    owns=["core/internal/claudebridge/*.go", "core/internal/claudebridge/testdata/**", AR + "errors.ts", AR + "errors_e1.test.ts",
          AR + "model_call.ts", D + "cu19/**", LEARN],
@@ -803,6 +806,22 @@ LIVE TEST (claude.exe 2.1.351, Ryzen, bridge flags, " + D + "cu18/capture.mjs, 3
           "Step 4, run the accept, quote green; README.md says VERIFIED vs guess. LIVE GATE after the next install (the orchestrator installs): on Ryzen with Claude Opus 5.5 selected, 'Reply READY' answers AND one real tool round trip works (a chat turn reading a Welcome page), model proven by the ledger as scripts/model-gate does. Still refused = not done."],
    test="the six tests of step 2 (red on main); the step 1 quotes",
    out="which tools are offered; model, effort, plan; fallback, retry; install or live proof; effibit01."),
+
+ C(key="cu19b", kind="fix", who="t3-agy", lane_fixed=True, pts=3, wave=16, tier="normal", after=["cu18"], go=GO190B,
+   title="v1.4.0 cu19b: say the real reason when Claude refuses a third-party app, and keep the raw refusal in the log",
+   owns=[AR + "errors.ts", AR + "errors_e1.test.ts", AR + "model_call.ts", "core/cmd/trellis-boot/main.go",
+         "core/cmd/trellis-boot/main_test.go", "core/cmd/trellis-boot/install_test.go", D + "cu19b/**", LEARN],
+   accept="bash /home/ngom/trellis-demo/ryzen-test.sh . go && " + ACC("agent-runtime"),
+   steps=["Why (VERIFIED: " + D + "cu18-claude-refused-inside-kheira.md E5, E9). Claude's raw answer is API 400 'Third-party apps now draw from your extra usage, not your plan limits'. claudePlanStop (" + AR + "errors.ts L383-L400) matches /extra usage/i and tells the owner Claude 'needs extra usage or a billing change on your plan': that sends the owner to a plan that is healthy. The raw text never reaches trellis-aux.log. \
+The first cu19 builder (branch sf/trellis-harness/t_28ac749a, commits 9929d134 red, 66a1a870 green, 78d01a54) already wrote the errors.ts branch and tests 4 and 5 of errors_e1.test.ts; its docs/v1.4.0/cu19/README.md says why the log line is not done: the agent's stderr is not trellis-aux.log; the file that must change is core/cmd/trellis-boot/main.go (case \"install\" drops --log from the service command), and even then the line lands in logs/boot.log, not trellis-aux.log. \
+NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSAGE and LOG only. \
+" + TR("trail callers claudePlanStop", "trail skeleton core/cmd/trellis-boot/main.go"),
+          "Step 0, REUSE: git show 9929d134 66a1a870 78d01a54 (read only). Copy what you need into this card's files. Do NOT cherry-pick: that branch also touches files other cards own. Check every owned path with git ls-files. Name in " + D + "cu19b/README.md what you copied.",
+          "Step 1, tests FIRST, red on main, quote the red run. errors_e1.test.ts: (1) the 400 'Third-party apps now draw...' (plain and [1m] model) gives exactly: 'Anthropic counts this request as a third-party app and bills it to extra usage, it is not a plan limit; add extra usage credit at claude.ai/settings/usage or pick another model; Kheira stopped and did not switch'; (2) the 402 and the plain extra-usage wording are unchanged; (3) other providers' wording is unchanged; (4) the raw refusal text is cut to 500 characters and no token (sk-ant-..., Bearer ...) reaches any line a log file keeps; the test names the file. Go, main_test.go or install_test.go: (5) 'trellis-boot install --log <path>' puts --log <path> in the service command, as it does --state-dir.",
+          "Step 2, build. errors.ts: claudePlanStop branch for /third-party apps/i BEFORE the generic extra-usage one (reuse 66a1a870). model_call.ts: write the raw refusal line (cut to 500, token removed) where the test names. main.go: case install copies --log. Say in README.md which file the line lands in (logs/boot.log with --log, per the cu19 README) and that it shows only after a later install; if the owner needs it in trellis-aux.log, say that is a larger change and do not do it.",
+          "Step 3, run the accept (ryzen-test.sh . go; agent-runtime): quote red then green. Write " + D + "cu19b/README.md: VERIFIED vs guess. LIVE GATE after a later install (the orchestrator installs, never the builder): one refused Claude turn on Ryzen shows the new sentence in the app and the raw line in the log. Still the old sentence = not done."],
+   test="the five tests of step 1 (red on main; the test for the log names the file); quote the red and green runs",
+   out="NO change to which tools Claude is offered; NO renaming or prefixing of tool names (no mcp__ prefix, no inert MCP manifest). The first builder of cu19 declined the rename because it would hide from Anthropic that Kheira is a third-party app, to avoid that billing, and the orchestrator agreed; that decision is the owner's, not this card's. Also: model, effort, plan; fallback, retry; claudebridge.go; making Claude answer; install or live proof; effibit01; Ryzen installs."),
 ]
 
 
@@ -820,6 +839,8 @@ def lanes():
     i = 0
     for c in sorted(CARDS, key=lambda c: (c["wave"], c["key"])):
         if c["key"] not in PENDING or c["who"] not in FACTORY:
+            continue
+        if c.get("lane_fixed"):  # cu19b only: Cheng ordered 'Give the task to agy not claude' (21 Dec 2026); skips the rotation and its counter
             continue
         t = tier(c)
         if t == "simple":
