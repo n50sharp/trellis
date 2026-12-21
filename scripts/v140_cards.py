@@ -99,6 +99,10 @@ ONE path (the bridge starts Claude from the Kheira service); a saved model missi
 # cu18 (Cheng 21 Dec 2026: Claude was answering through Kheira on 19 Dec and is now refused)
 GO180 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Yes why is it not working now for the claude subscription. Hazi. It use to work'. \
 Applied: diagnose only, NO product change; the fix, if any, is a separate card the owner approves.")
+# cu19 (Cheng 21 Dec 2026, on cu18's finding: Claude refuses Kheira's tools; Hermes passes with the same login)
+GO190 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Check the hermes directsdk which was the first design i ask you to follow' and 'If claude refuse third party tools then how does hermes do it.' \
+Standing rule, 6 Dec 2026: 'Instead of reinventing the codes. I specifically ask that the harness take reference and codes from hermes and pi.' \
+Applied: PORT what Hermes does (mcp__ tool names, mapped back); no other design; no model change, fallback or retry.")
 # cu12c (Cheng 20 Dec 2026, the test he asked for; the first live run on Ryzen showed the harness never gets a mission past draft)
 GO12C = (OWNER_GO.replace("his answers to the eight design questions, design section 11b", "verbatim, on the computer use test") +
          "'Afterward do the test on computer use with deekseek v4.1 flash 1214 and compare the performance with opus5.5. Which is better.' "
@@ -782,6 +786,23 @@ NOT KNOWN: which Windows account, HOME and credentials the core's claude.exe rea
           "Step 5, write " + D + "cu18-claude-refused-inside-kheira.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted line), '## Verdict' (ONE cause, PROVEN or NOT PROVEN, what would prove it), '## Fix card proposal': only fixes the evidence proves; may say 'no code fix: owner plan setting' with the exact setting. Do not create it."],
    test="none (diagnosis); one refused turn reproduced, core vs ngomc account quoted, raw upstream error quoted",
    out="product code, test or setting change; Ryzen's model; install or restart; printing a token; effibit01; creating the fix card."),
+
+ C(key="cu19", kind="fix", who="t3-claude", pts=5, wave=16, tier="complex", after=["cu18"], go=GO190,
+   title="v1.4.0 cu19: send Claude its tools the way Hermes does (mcp__ prefix) and show the real refusal reason",
+   owns=["core/internal/claudebridge/*.go", "core/internal/claudebridge/testdata/**", AR + "errors.ts", AR + "errors_e1.test.ts",
+         AR + "model_call.ts", D + "cu19/**", LEARN],
+   accept="bash /home/ngom/trellis-demo/ryzen-test.sh . go && " + ACC("agent-runtime"),
+   steps=["Why (VERIFIED: " + D + "cu18-claude-refused-inside-kheira.md E5-E7; orchestrator, Ryzen, Kheira 1.4.1). Anthropic refuses with API 400 'Third-party apps now draw from your extra usage, not your plan limits' when the request offers skills_list + skill_view + skill_manage together under BARE names; plan healthy. Kheira shows 'needs extra usage or a billing change on your plan' (claudePlanStop, errors.ts L383-L400, matches /extra usage/i); the raw text never reaches trellis-aux.log (E9). \
+Hermes passes: ~/.hermes/plugins/claude-subscription-directsdk-experimental/directsdk.py PREFIX='mcp__hermes__' (L165); each tool sent as PREFIX+name in body['tools'] (L515) and advertised by an inert MCP server (inert_mcp.py, tools.json, L1146-1152); replies mapped back (offered_tool_name L583-L593, L1439); history tool_use names prefixed (L329). Kheira's bridge (claudebridge.go) forwards tools untouched as CLAUDE_CODE_EXTRA_BODY (L188-L224), empty --mcp-config (L246-L250); \
+LIVE TEST (claude.exe 2.1.351, Ryzen, bridge flags, " + D + "cu18/capture.mjs, 3 dummy tools): bare names REFUSED, mcp__hermes__ names answered READY. Linux claude 2.1.346 accepted bare names (rule not everywhere, may change). NOT PROVEN: prefix alone suffices with the real 26 tools and a tool round trip; manifest needed or not; why since 19 Dec. \
+" + TR("trail skeleton core/internal/claudebridge/claudebridge.go", "trail callers claudePlanStop"),
+          "Step 0, REUSE: read directsdk.py and inert_mcp.py (lines above); name in " + D + "cu19/README.md what you PORT. No other design.",
+          "Step 1, REPRODUCE read-only on Ryzen first (tell the orchestrator on topic 27249 before and after; change nothing; effibit01 never). With " + D + "cu18/capture.mjs and the bridge's request shape, send 'Reply READY' with the REAL 26 tools, 3 variants: (a) bare, (b) prefix only, (c) prefix + inert MCP manifest. Quote each in " + D + "cu19/ (no token or prompt). If NEITHER prefixed variant is answered, STOP and report: no guessing.",
+          "Step 2, tests FIRST, red on main, quote the red run. Go, new core/internal/claudebridge/bridge_prefix_test.go: (1) the request's tools reach Claude as mcp__<server>__<name>; (2) history tool_use/tool_result names are prefixed; (3) a reply's tool_use name loses the prefix, so the agent runtime sees the bare name. TS, errors_e1.test.ts (exists): (4) a 400 'Third-party apps now draw...' gets its own owner sentence: 'Anthropic counts this request as a third-party app and bills it to extra usage, it is not a plan limit; add extra usage credit at claude.ai/settings/usage or pick another model; Kheira stopped and did not switch'; (5) 402 and plain extra-usage wording unchanged; (6) the raw refusal (cut to 500, no token) lands in a line trellis-aux.log keeps: the test names the sink; if agent-runtime stderr is not that sink, STOP and name the file that must change.",
+          "Step 3, build. Bridge: prefix every offered tool, per-request reversible map for history and replies; manifest only if step 1 needs it. errors.ts: claudePlanStop branch for /third-party apps/i before the generic extra-usage one; raw line via the sink the test names. Same tools, no model change, fallback, retry.",
+          "Step 4, run the accept, quote green; README.md says VERIFIED vs guess. LIVE GATE after the next install (the orchestrator installs): on Ryzen with Claude Opus 5.5 selected, 'Reply READY' answers AND one real tool round trip works (a chat turn reading a Welcome page), model proven by the ledger as scripts/model-gate does. Still refused = not done."],
+   test="the six tests of step 2 (red on main); the step 1 quotes",
+   out="which tools are offered; model, effort, plan; fallback, retry; install or live proof; effibit01."),
 ]
 
 
