@@ -382,6 +382,15 @@ function claudePlanStop(rawMsg: string, status: number | undefined, headers?: He
       hint: "Welcome > Claude > Sign in to Claude.",
     };
   }
+  if (/third-party apps/i.test(rawMsg)) {
+    // v1.4.0 cu19b: "Third-party apps now draw from your extra usage, not your plan limits": the plan is healthy (cu18 E4, E5)
+    return {
+      message:
+        "Anthropic counts this request as a third-party app and bills it to extra usage, it is not a plan limit; " +
+        "add extra usage credit at claude.ai/settings/usage or pick another model; Kheira stopped and did not switch",
+      hint: "Add extra usage credit at claude.ai/settings/usage, or pick another model yourself.",
+    };
+  }
   if (status === 402 || /extra usage/i.test(rawMsg)) {
     // v1.3.6 k62p: Claude refused the [1m] model of the same account whose plain model answers (verified on Ryzen)
     if (modelId?.endsWith("[1m]")) {
@@ -407,7 +416,8 @@ function claudePlanStop(rawMsg: string, status: number | undefined, headers?: He
 const CLAUDE_LOG_RAW_MAX = 500;
 
 /**
- * The aux log line for a failed call on the owner's Claude plan (v1.3.6 k62p): the raw upstream status and text that
+ * The agent process's stderr line (not trellis-aux.log; lands in logs/boot.log when trellis-boot runs with --log, see docs/v1.4.0/cu19b/README.md)
+ * for a failed call on the owner's Claude plan (v1.3.6 k62p, v1.4.0 cu19b): the raw upstream status and text that
  * the owner sentence hides, cut to 500 characters, with tokens removed. One JSON line like the other aux warnings.
  */
 export function claudeUpstreamLog(agent: string, modelId: string, status: number | undefined, rawMsg: string): string {

@@ -22,8 +22,9 @@ var pinnedOwnerKeys string
 
 // installEnv and installRunner are seams for tests of `install --mode user` (internal/install).
 var (
-	installRunner install.Runner = install.ExecRunner{}
-	installEnv                   = func() install.Env {
+	installService                = boot.InstallService
+	installRunner  install.Runner = install.ExecRunner{}
+	installEnv                    = func() install.Env {
 		e := install.Env{GOOS: runtime.GOOS, LocalAppData: os.Getenv("LOCALAPPDATA"), ProgramData: os.Getenv("ProgramData"), ProgramFiles: os.Getenv("ProgramFiles"),
 			XDGDataHome: os.Getenv("XDG_DATA_HOME"), XDGConfigHome: os.Getenv("XDG_CONFIG_HOME"), XDGRuntimeDir: os.Getenv("XDG_RUNTIME_DIR")}
 		e.Home, _ = os.UserHomeDir()
@@ -95,7 +96,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 		err = boot.UninstallService(cfg.ServiceName)
 	case "install":
 		sa := []string{"run", "--service-name", cfg.ServiceName}
-		for _, kv := range [][2]string{{"--bin-dir", cfg.BinDir}, {"--state-dir", cfg.StateDir}, {"--owner-keys", ownerSpec}} {
+		for _, kv := range [][2]string{{"--bin-dir", cfg.BinDir}, {"--state-dir", cfg.StateDir}, {"--owner-keys", ownerSpec}, {"--log", logPath}} {
 			if kv[1] != "" {
 				sa = append(sa, kv[0], kv[1])
 			}
@@ -104,7 +105,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			sa = append(append(sa, "--"), fs.Args()...)
 		}
 		if err == nil {
-			err = boot.InstallService(cfg.ServiceName, exe, sa...)
+			err = installService(cfg.ServiceName, exe, sa...)
 		}
 	case "run":
 		if cfg.BinDir == "" {

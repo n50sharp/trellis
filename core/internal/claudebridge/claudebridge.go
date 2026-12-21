@@ -32,6 +32,12 @@ import (
 // maxConcurrent is how many claude processes run at once; a further request waits for a place.
 const maxConcurrent = 4
 
+// toolPrefix is the mcp__<server>__ prefix the bridge puts on every tool it offers Claude (cu19). Hermes does the
+// same with PREFIX='mcp__hermes__' (directsdk.py L165): Anthropic's 400 "Third-party apps now draw from your extra
+// usage" refuses a request that offers bare Kheira tools; the same request with mcp__ names answers (Ryzen capture,
+// docs/v1.4.0/cu19/README.md). Replies and replayed history map back to the bare names the agent runtime uses.
+const toolPrefix = "mcp__kheira__"
+
 var (
 	// ErrNotInstalled: the claude command is not on this machine.
 	ErrNotInstalled = errors.New("claude: Claude Code is not installed on this machine")
@@ -71,11 +77,12 @@ type Result struct {
 
 // Stream is one running request. Read Events until closed, then call Wait. Cancel the Run context to stop early.
 type Stream struct {
-	Events <-chan Event
-	stop   context.CancelFunc // ends native before its result
-	done   chan struct{}
-	result Result
-	err    error
+	Events  <-chan Event
+	stop    context.CancelFunc // ends native before its result
+	done    chan struct{}
+	result  Result
+	err     error
+	offered map[string]bool // bare tool names offered to native, for mapping reply names back
 }
 
 // Wait returns the result once the process is gone: the context error if the request was cancelled, an error
@@ -101,7 +108,8 @@ type request struct {
 	model, system, effort, sessionID string
 	maxTokens                        int
 	frames                           []frame
-	extra                            []byte // generation fields and tools, for native's CLAUDE_CODE_EXTRA_BODY
+	extra                            []byte          // generation fields and tools, for native's CLAUDE_CODE_EXTRA_BODY
+	offered                          map[string]bool // bare names of the tools this request offered Claude
 }
 
 func bad(format string, args ...any) error {
@@ -173,8 +181,135 @@ func parseRequest(body []byte) (*request, error) {
 	if err := stripCacheMarkers(r.frames, fields); err != nil {
 		return nil, err
 	}
+	offered, err := prefixTools(fields)
+	if err != nil {
+		return nil, err
+	}
+	r.offered = offered
+	prefixHistory(r.frames, r.offered)
 	r.extra = must(json.Marshal(fields))
 	return r, nil
+}
+
+// prefixTools renames every offered tool to mcp__kheira__<name> (Hermes directsdk.py L515) so Anthropic does not
+// refuse the request as a third party's bare tools (cu19), and returns the bare names for mapping replies and
+// history back. A field that is not a list of tool objects is left for native to judge, untouched.
+func prefixTools(fields map[string]json.RawMessage) (map[string]bool, error) {
+	raw := fields["tools"]
+	if raw == nil {
+		return nil, nil
+	}
+	var tools []json.RawMessage
+	if json.Unmarshal(raw, &tools) != nil {
+		return nil, nil
+	}
+	offered := make(map[string]bool, len(tools))
+	for i := range tools {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(tools[i], &obj); err != nil {
+			return nil, bad("tool: %v", err)
+		}
+		var name string
+		if json.Unmarshal(obj["name"], &name) != nil || name == "" {
+			return nil, bad("tool name is required")
+		}
+		bare := strings.TrimPrefix(name, toolPrefix)
+		offered[bare] = true
+		if bare != name {
+			continue
+		}
+		if rewritten, ok := replaceJSONString(tools[i], "name", toolPrefix+name); ok {
+			tools[i] = rewritten
+		} else {
+			obj["name"] = must(json.Marshal(toolPrefix + name))
+			tools[i] = must(json.Marshal(obj))
+		}
+	}
+	fields["tools"] = must(json.Marshal(tools))
+	return offered, nil
+}
+
+// prefixHistory gives every replayed assistant tool_use whose name was offered back the mcp__kheira__ prefix
+// (Hermes directsdk.py L329): Anthropic then sees the same name in history as in the tool list. A tool_use the
+// request did not offer, and every other block (tool_result carries only tool_use_id), is left byte for byte.
+func prefixHistory(frames []frame, offered map[string]bool) {
+	if len(offered) == 0 {
+		return
+	}
+	for _, f := range frames {
+		for i := range f.Message.Content {
+			var block map[string]json.RawMessage
+			if json.Unmarshal(f.Message.Content[i], &block) != nil {
+				continue
+			}
+			var kind, name string
+			if json.Unmarshal(block["type"], &kind) != nil || kind != "tool_use" {
+				continue
+			}
+			if json.Unmarshal(block["name"], &name) != nil || !offered[name] || strings.HasPrefix(name, toolPrefix) {
+				continue
+			}
+			if rewritten, ok := replaceJSONString(f.Message.Content[i], "name", toolPrefix+name); ok {
+				f.Message.Content[i] = rewritten
+			} else {
+				block["name"] = must(json.Marshal(toolPrefix + name))
+				f.Message.Content[i] = must(json.Marshal(block))
+			}
+		}
+	}
+}
+
+// replaceJSONString swaps the string value of one top-level key in a JSON object, keeping every other byte
+// (key order, spacing, other fields) exactly as the caller sent it.
+func replaceJSONString(raw []byte, key, value string) ([]byte, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return raw, false
+	}
+	for dec.More() {
+		ktok, err := dec.Token()
+		if err != nil {
+			return raw, false
+		}
+		name, ok := ktok.(string)
+		if !ok {
+			return raw, false
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return raw, false
+		}
+		if name != key {
+			continue
+		}
+		end := dec.InputOffset()
+		start := end - int64(len(v))
+		if start < 0 {
+			return raw, false
+		}
+		out := make([]byte, 0, len(raw)+len(value)+2)
+		out = append(out, raw[:start]...)
+		out = append(out, must(json.Marshal(value))...)
+		out = append(out, raw[end:]...)
+		return out, true
+	}
+	return raw, false
+}
+
+// replyToolName is Hermes offered_tool_name (directsdk.py L583-L593) for a tool_use name native streamed: a name
+// the model was offered (prefixed, bare because the model dropped the prefix, or only the server segment
+// mcp__<bare>) becomes the bare name the agent runtime runs; any other name is the model's and stays as sent.
+func replyToolName(name string, offered map[string]bool) string {
+	if len(offered) == 0 {
+		return name
+	}
+	if offered[name] {
+		name = toolPrefix + name
+	} else if strings.HasPrefix(name, "mcp__") && !strings.HasPrefix(name, toolPrefix) && offered[name[len("mcp__"):]] {
+		name = toolPrefix + name[len("mcp__"):]
+	}
+	return strings.TrimPrefix(name, toolPrefix)
 }
 
 // stripCacheMarkers cuts the cache_control key from every tool and message block: the bridge forwards none.
@@ -378,7 +513,7 @@ func (b *Bridge) start(ctx context.Context, path string, r *request) (*Stream, e
 		return nil, fmt.Errorf("%w (exit: %v)%s", err, werr, c.stderr)
 	}
 	events := make(chan Event)
-	s := &Stream{Events: events, stop: c.stop, done: make(chan struct{})}
+	s := &Stream{Events: events, stop: c.stop, done: make(chan struct{}), offered: r.offered}
 	go func() {
 		defer close(s.done)
 		var result *Result

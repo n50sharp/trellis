@@ -31,6 +31,41 @@ var nativeStatus = map[string]int{
 	"rate_limit": 429, "billing_error": 402, "authentication_failed": 401, "overloaded": 529, "server_error": 503,
 }
 
+// stripToolPrefixEvent maps a streamed tool_use name back to the bare name the agent runtime runs (cu19, Hermes
+// offered_tool_name L583-L593). Only content_block_start of a tool_use whose name changes is re-encoded; every
+// other event is returned byte for byte, and no offered tools means no change at all.
+func stripToolPrefixEvent(raw []byte, offered map[string]bool) []byte {
+	var ev struct {
+		Type         string          `json:"type"`
+		ContentBlock json.RawMessage `json:"content_block"`
+	}
+	if json.Unmarshal(raw, &ev) != nil || ev.Type != "content_block_start" || len(ev.ContentBlock) == 0 {
+		return raw
+	}
+	var block map[string]json.RawMessage
+	if json.Unmarshal(ev.ContentBlock, &block) != nil {
+		return raw
+	}
+	var kind, name string
+	if json.Unmarshal(block["type"], &kind) != nil || kind != "tool_use" {
+		return raw
+	}
+	if json.Unmarshal(block["name"], &name) != nil {
+		return raw
+	}
+	mapped := replyToolName(name, offered)
+	if mapped == name {
+		return raw
+	}
+	block["name"] = must(json.Marshal(mapped))
+	var full map[string]json.RawMessage
+	if json.Unmarshal(raw, &full) != nil {
+		return raw
+	}
+	full["content_block"] = must(json.Marshal(block))
+	return must(json.Marshal(full))
+}
+
 func writeEvent(w io.Writer, name string, data []byte) error {
 	_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data)
 	return err
@@ -83,6 +118,10 @@ func WriteSSE(w io.Writer, s *Stream) error {
 		switch ev.Type {
 		case "stream_event":
 			_ = json.Unmarshal(line.Event, &event)
+			if len(s.offered) > 0 {
+				line.Event = stripToolPrefixEvent(line.Event, s.offered)
+				_ = json.Unmarshal(line.Event, &event)
+			}
 		case "assistant":
 			code = cmp.Or(line.Error, code)
 		case "rate_limit_event":

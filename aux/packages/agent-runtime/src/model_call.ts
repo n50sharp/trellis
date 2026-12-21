@@ -417,7 +417,7 @@ export async function executeWithRetryAndFallback(rt: AgentRuntime, session: Ses
       fallbackChain: chain,
       triedModels,
     });
-    if (turn.effectiveModel.egress_profile === CLAUDE_PLAN_PROFILE) {
+    if (onClaudePlan(turn.effectiveModel)) {
       console.error(claudeUpstreamLog(rt.agentId, turn.effectiveModel.id, turn.lastResponseMeta?.status, lastMsg.errorMessage || ""));
     }
     const warning = budgetWarningOf(lastMsg);

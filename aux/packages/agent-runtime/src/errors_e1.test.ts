@@ -2,7 +2,9 @@
 // 403 rate-limit reset windows, Cloudflare/HTML error pages, and Nous 402/401 handling).
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { describe, test } from "node:test";
 
 import { classifyProviderError, claudeUpstreamLog, type ClassifyOptions } from "./errors.ts";
@@ -280,5 +282,80 @@ describe("k62p Claude [1m] extra usage", () => {
     const text = claudeUpstreamLog("ops", "m", 401, raw);
     assert.doesNotMatch(text, /AbCdEf|eyJhbGciOi|secretvalue/);
     assert.match(text, /bad /);
+  });
+});
+
+// v1.4.0 cu19b: Anthropic refuses Claude Code / third-party requests with a 400 invalid_request_error saying
+// "Third-party apps now draw from your extra usage, not your plan limits." Name that exact cause on the claude plan.
+describe("cu19b Claude refuses a third-party app", () => {
+  const thirdPartyMsg = "Third-party apps now draw from your extra usage, not your plan limits.";
+  const body = (message: string, type = "invalid_request_error") =>
+    JSON.stringify({ type: "error", error: { type, message } });
+  const classify = (status: number, message: string, secretName: string, modelId?: string, type = "invalid_request_error") =>
+    classifyProviderError(
+      makeMsg(`${status} ${body(message, type)}`),
+      makeOpts({ status, secretName, modelId, headers: new Headers() }),
+    );
+  const wantOldExtraMsg =
+    "Claude says this needs extra usage or a billing change on your plan. Kheira stopped and did not switch to a paid provider.";
+
+  test("400 third-party-app refusal aborts with the third-party extra usage wording for plain and [1m] models", () => {
+    for (const modelId of ["claude-opus-5-5", "claude-opus-5-5[1m]"]) {
+      assert.deepEqual(classify(400, thirdPartyMsg, "claude", modelId), {
+        kind: "provider",
+        code: "E_PROVIDER",
+        class: "abort",
+        status: 400,
+        message: "Anthropic counts this request as a third-party app and bills it to extra usage, it is not a plan limit; add extra usage credit at claude.ai/settings/usage or pick another model; Kheira stopped and did not switch",
+        hint: "Add extra usage credit at claude.ai/settings/usage, or pick another model yourself.",
+      });
+    }
+  });
+
+  test("402 payment required and plain 400 out of extra usage keep the old wording", () => {
+    const r402 = classify(402, "payment required", "claude", "claude-opus-5-5", "billing_error");
+    assert.equal(r402.kind, "provider");
+    assert.equal(r402.message, wantOldExtraMsg);
+
+    const r400 = classify(400, "You're out of extra usage", "claude", "claude-opus-5-5", "invalid_request_error");
+    assert.equal(r400.kind, "provider");
+    assert.equal(r400.message, wantOldExtraMsg);
+  });
+
+  test("other provider with the same 400 third-party-app text does not get Claude subscription wording", () => {
+    const rawBody = body(thirdPartyMsg);
+    const res = classify(400, thirdPartyMsg, "anthropic", "claude-opus-5-5");
+    assert.equal(res.kind, "provider");
+    assert.equal(res.code, "E_PROVIDER");
+    assert.equal(res.message, `400 ${rawBody}`);
+    assert.ok(!res.message.includes("Anthropic counts this request as a third-party app"));
+    assert.ok(!res.message.includes("Claude says this needs extra usage"));
+  });
+
+  test("claudeUpstreamLog for third-party refusal appends redacted 500-char JSON line to logs/boot.log", () => {
+    const raw =
+      `400 ${body(thirdPartyMsg)} ` +
+      `sk-ant-oat01-AbCdEf_123-xyz Bearer eyJhbGciOi.payload.sig x-api-key: secretval123 ` +
+      "detail ".repeat(100);
+    assert.ok(raw.length > 500);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cu19b-boot-log-"));
+    try {
+      const logFile = path.join(tmp, "logs", "boot.log");
+      fs.mkdirSync(path.dirname(logFile), { recursive: true });
+      fs.appendFileSync(logFile, `${claudeUpstreamLog("ops", "claude-opus-5-5", 400, raw)}\n`, "utf8");
+
+      const lines = fs.readFileSync(logFile, "utf8").trim().split("\n");
+      assert.equal(lines.length, 1);
+      for (const line of lines) {
+        assert.doesNotMatch(line, /AbCdEf|eyJhbGciOi|secretval123/);
+        const parsed = JSON.parse(line) as { status: unknown; msg: unknown; raw: string };
+        assert.equal(parsed.status, 400);
+        assert.equal(parsed.msg, "claude upstream answer");
+        assert.equal(parsed.raw.length, 500);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

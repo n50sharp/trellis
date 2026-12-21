@@ -121,3 +121,38 @@ func TestRunUserModeToleratesMissingOwnerKeys(t *testing.T) {
 		t.Fatal("system mode must still fail on a named key file that is missing")
 	}
 }
+
+func TestInstallSystemCopiesLogFlag(t *testing.T) {
+	orig := installService
+	t.Cleanup(func() { installService = orig })
+
+	var gotName, gotExe string
+	var gotArgs []string
+	installService = func(name, exe string, args ...string) error {
+		gotName, gotExe = name, exe
+		gotArgs = append([]string(nil), args...)
+		return nil
+	}
+
+	stateDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "logs", "boot.log")
+	var out, errb bytes.Buffer
+	if code := run([]string{"install", "--mode", "system", "--state-dir", stateDir, "--log", logPath}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+
+	hasPair := func(args []string, k, v string) bool {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == k && args[i+1] == v {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasPair(gotArgs, "--state-dir", stateDir) {
+		t.Fatalf("installService(%q, %q, %v) missing --state-dir %q", gotName, gotExe, gotArgs, stateDir)
+	}
+	if !hasPair(gotArgs, "--log", logPath) {
+		t.Fatalf("installService(%q, %q, %v) missing --log %q", gotName, gotExe, gotArgs, logPath)
+	}
+}

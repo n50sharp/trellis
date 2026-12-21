@@ -99,7 +99,7 @@ func TestFramesReplayAndArgv(t *testing.T) {
 	}
 	want := []string{
 		`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"hi"}]},"shouldQuery":false}`,
-		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"looking"},{"type":"tool_use","id":"toolu_1","name":"read","input":{"path":"a"}}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"looking"},{"type":"tool_use","id":"toolu_1","name":"mcp__kheira__read","input":{"path":"a"}}]}}`,
 		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"file a"}]},"shouldQuery":false}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 		`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"next"}]},"text_not_typed":true}`,
@@ -220,7 +220,7 @@ func TestForwardsNoCacheMarker(t *testing.T) {
 	if err := json.Unmarshal([]byte(extra), &e); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.Tools) != 2 || string(e.Tools[1]["name"]) != `"write"` || string(e.Tools[1]["input_schema"]) != `{"type":"object"}` {
+	if len(e.Tools) != 2 || string(e.Tools[1]["name"]) != `"mcp__kheira__write"` || string(e.Tools[1]["input_schema"]) != `{"type":"object"}` {
 		t.Fatalf("tools %s", extra)
 	}
 }
@@ -310,7 +310,7 @@ func TestForwardedMarkersNeverBreakTTLOrder(t *testing.T) {
 	}
 }
 
-// A body without a marker reaches native byte for byte (key order and spacing included).
+// A body without a marker keeps its fields, key order and spacing; cu19 renames offered tools to mcp__kheira__*.
 func TestBodyWithoutCacheMarkerPassesThroughUntouched(t *testing.T) {
 	body := `{"model":"m","max_tokens":9,"tools":[{"name":"b","input_schema":{"type":"object"}},{"name":"a"}],` +
 		`"messages":[{"role":"user","content":[{"text":"hi","type":"text","cache_control":null}]}]}`
@@ -318,7 +318,7 @@ func TestBodyWithoutCacheMarkerPassesThroughUntouched(t *testing.T) {
 	if want := `{"type":"user","message":{"role":"user","content":[{"text":"hi","type":"text","cache_control":null}]},"text_not_typed":true}`; frames[0] != want {
 		t.Fatalf("frame\n%s\nwant\n%s", frames[0], want)
 	}
-	if want := `{"max_tokens":9,"tools":[{"name":"b","input_schema":{"type":"object"}},{"name":"a"}]}`; extra != want {
+	if want := `{"max_tokens":9,"tools":[{"name":"mcp__kheira__b","input_schema":{"type":"object"}},{"name":"mcp__kheira__a"}]}`; extra != want {
 		t.Fatalf("extra\n%s\nwant\n%s", extra, want)
 	}
 }
