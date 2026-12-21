@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { DesktopDriver, DesktopOpRunner, type DesktopOpRunnerDeps } from "./driver.ts";
 import { UiaHelperHub, startHelper, type HelperExec, type StartedHelper } from "./helper.ts";
 import { launchDesktopApp } from "./launch.ts";
-import { UIA_SHOT_MAX_W, UiaError, type UiaLayer, type UiaShot, type UiaWindow } from "./types.ts";
+import { UIA_SHOT_MAX_W, UiaError, type UiaCloseResult, type UiaLayer, type UiaShot, type UiaWindow } from "./types.ts";
 
 /** Only a Windows node has a desktop to drive (UI Automation); a Linux or macOS node refuses cleanly. */
 export function desktopSupported(platform: string = process.platform): boolean {
@@ -33,6 +33,9 @@ export interface DesktopPaneRow {
   opened_at: string;
 }
 
+/** Why Kheira will not close a window it did not open (v1.4.0 cu25); the owner reads this, the code is E_NOT_ALLOWED. */
+export const NOT_OPENED_BY_KHEIRA_MESSAGE = "Kheira did not open that window, so it will not close it. Close it on the machine.";
+
 /** The pieces a node serves: the op runner (rung 0, `desktop:<app>` ops) and the snapshot/act driver (rungs 2 and 1). */
 export interface NodeDesktop {
   runner: DesktopOpRunner;
@@ -43,6 +46,13 @@ export interface NodeDesktop {
    * did not open that window now). Absent on a node that is not Windows (desktopSupported() is false). Throws a UiaError with a plain message.
    */
   launch?(name: string, opts?: { args?: string[] }): Promise<{ app: string; window: UiaWindow & { reused?: boolean } }>;
+  /**
+   * v1.4.0 cu25: closes the window of pane `desktop:<handle>` through the helper's close verb and says what became of it
+   * (`closed`, `already_closed`, or `asks_to_save`: the app asked a question, Kheira did not answer it and the window stays).
+   * Only a window Open app started now: any other (the owner's own, or one launch() answered as `reused`) throws code
+   * E_NOT_ALLOWED with NOT_OPENED_BY_KHEIRA_MESSAGE, and the helper is not asked. Absent on a node that is not Windows.
+   */
+  closeWindow?(paneId: string): Promise<UiaCloseResult>;
   /**
    * The windows Open app started and that are still open (one look at the desktop; a window the owner closed drops out here).
    * On a node with no desktop session the last known rows are kept (not seeing a window is not the same as it being gone).
@@ -105,7 +115,8 @@ const appWord = (app: string): string => {
 export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
   const { refresh, close, platform, now = Date.now, ...deps } = o;
   // The windows Open app started (pane id -> window and what the pane list says about it)
-  const opened = new Map<string, { window: UiaWindow; row: DesktopPaneRow }>();
+  // opener: false for a window launch() answered as reused that this node had no row for (it was open before Kheira): never closed by Kheira
+  const opened = new Map<string, { window: UiaWindow; row: DesktopPaneRow; opener: boolean }>();
   let lastLook = 0;
   let looking: Promise<void> | undefined;
   const rows = (): DesktopPaneRow[] => [...opened.values()].map((e) => ({ ...e.row, window_query: { ...e.row.window_query } }));
@@ -143,6 +154,7 @@ export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
         const frame = /^applicationframehost$/i.test(w.process);
         const pane_id = `desktop:${w.handle}`;
         opened.set(pane_id, {
+          opener: !w.reused || (opened.get(pane_id)?.opener ?? false),
           window: { ...w },
           row: {
             pane_id,
@@ -189,10 +201,28 @@ export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
     }
     return out;
   };
+  // cu25: only a window this node's Open app started (and has not just found open) is closed
+  const closeWindow = launch
+    ? async (paneId: string): Promise<UiaCloseResult> => {
+        const e = opened.get(paneId);
+        if (!e?.opener) throw Object.assign(new Error(NOT_OPENED_BY_KHEIRA_MESSAGE), { code: "E_NOT_ALLOWED" });
+        const layer = await deps.layer();
+        if (!layer) throw new UiaError("uia_unavailable", "this node has no Windows desktop session to close a window in (the UI Automation helper is not running in the owner's session)");
+        if (!layer.closeWindow) throw new UiaError("uia_not_supported", "this machine's desktop helper cannot close windows (it needs the newer helper)");
+        const r = await layer.closeWindow(e.window);
+        // a save question leaves the window, and the row, as they were
+        if (r.state !== "asks_to_save") {
+          opened.delete(paneId);
+          sizes.delete(paneId);
+        }
+        return r;
+      }
+    : undefined;
   return {
     runner: new DesktopOpRunner(deps),
     driver,
     ...(launch ? { launch } : {}),
+    ...(closeWindow ? { closeWindow } : {}),
     async panes() {
       if (opened.size) await look();
       return rows();

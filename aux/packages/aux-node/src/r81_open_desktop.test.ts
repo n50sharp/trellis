@@ -1,6 +1,6 @@
 // R81 (v0.11.2, card t_99a31a42): Open app starts a Windows desktop app by name, on three paths: the overlord's own machine
 // (in-process), a fleet minion (terminal.run -> terminal.out) and the minion page's own route. Each calls the node's
-// NodeDesktop.launch once with the name. No desktop -> the plain "Windows only" words. Web Open app is unchanged.
+// NodeDesktop.launch once with the name (cu25: and NodeDesktop.closeWindow to close a window Kheira opened). No desktop -> the plain "Windows only" words. Web Open app is unchanged.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -18,11 +18,19 @@ after(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })))
 const tmp = (p: string): string => { const d = fs.mkdtempSync(path.join(os.tmpdir(), p)); dirs.push(d); return d; };
 
 /** A fake NodeDesktop: launch is counted, the window is what Windows would show. */
-function fakeDesktop(over: { fail?: Error } = {}) {
+function fakeDesktop(over: { fail?: Error; close?: "closed" | "already_closed" | "asks_to_save" | Error } = {}) {
   const launched: string[] = [];
+  const closed: string[] = [];
   return {
     launched,
+    closed,
     desktop: {
+      // cu25: the node desktop's close of a window Kheira opened (NodeDesktop.closeWindow)
+      async closeWindow(paneId: string) {
+        closed.push(paneId);
+        if (over.close instanceof Error) throw over.close;
+        return { state: over.close ?? "closed" };
+      },
       async launch(name: string) {
         launched.push(name);
         if (over.fail) throw over.fail;
@@ -103,7 +111,7 @@ test("overlord, its own machine with no desktop (Linux/macOS): the plain Windows
   } finally { await r.close(); }
 });
 
-test("overlord: a Windows machine with no signed-in user gives the helper's own reason; close of a desktop pane is refused", async () => {
+test("overlord: a Windows machine with no signed-in user gives the helper's own reason", async () => {
   const reason = "this node has no Windows desktop session to start an app in (the UI Automation helper is not running in the owner's session)";
   const f = fakeDesktop({ fail: Object.assign(new Error(reason), { code: "uia_unavailable" }) });
   const r = await overlordRig({ desktop: f.desktop });
@@ -112,9 +120,54 @@ test("overlord: a Windows machine with no signed-in user gives the helper's own 
     assert.equal(out.body.error.message, reason);
     assert.equal(f.launched.length, 1);
     assert.equal(r.events.length, 0);
+  } finally { await r.close(); }
+});
+
+// v1.4.0 cu25 (replaces the cu20 B6 pin "Close it on the machine; Kheira does not close desktop apps yet"): Close app of a desktop
+// window works on all three paths, through the node desktop's closeWindow.
+const NOT_OURS = "Kheira did not open that window, so it will not close it. Close it on the machine.";
+
+test("cu25 overlord, its own machine: close-app of a desktop pane calls closeWindow once and answers 200; not over the fleet", async () => {
+  const f = fakeDesktop();
+  const r = await overlordRig({ desktop: f.desktop });
+  const real = r.port.call.bind(r.port);
+  const sentOverFleet: any[] = [];
+  r.port.call = (async (m: string, p?: any) => { if (m === "fleet.send") sentOverFleet.push(p); return real(m, p); }) as typeof r.port.call;
+  try {
     const close = await r.post("/close-app", { node_id: "ov.example.test", pane_id: "desktop:131586" });
-    assert.equal(close.body.error.code, "E_NOT_SUPPORTED");
-    assert.equal(close.body.error.message, "Close it on the machine; Kheira does not close desktop apps yet");
+    assert.equal(close.status, 200, JSON.stringify(close.body));
+    assert.deepEqual(close.body, { pane_id: "desktop:131586", node_id: "ov.example.test" });
+    assert.deepEqual(f.closed, ["desktop:131586"]);
+    assert.equal(sentOverFleet.length, 0);
+  } finally { await r.close(); }
+});
+
+test("cu25 overlord: a window Kheira did not open is refused (403) and an app that asks to save is answered as that (409)", async () => {
+  const refused = fakeDesktop({ close: Object.assign(new Error(NOT_OURS), { code: "E_NOT_ALLOWED" }) });
+  const r1 = await overlordRig({ desktop: refused.desktop });
+  try {
+    const out = await r1.post("/close-app", { node_id: "ov.example.test", pane_id: "desktop:999" });
+    assert.equal(out.status, 403);
+    assert.equal(out.body.error.code, "E_NOT_ALLOWED");
+    assert.equal(out.body.error.message, NOT_OURS);
+  } finally { await r1.close(); }
+  const save = fakeDesktop({ close: "asks_to_save" });
+  const r2 = await overlordRig({ desktop: save.desktop });
+  try {
+    const out = await r2.post("/close-app", { node_id: "ov.example.test", pane_id: "desktop:131586" });
+    assert.equal(out.status, 409);
+    assert.equal(out.body.error.code, "E_ASKS_TO_SAVE");
+    assert.match(out.body.error.message, /asks to save first, so Kheira left its window open/);
+  } finally { await r2.close(); }
+});
+
+test("cu25 overlord with no desktop (Linux/macOS): closing a desktop pane says Windows only, naming the machine", async () => {
+  const r = await overlordRig({ desktop: null });
+  try {
+    const out = await r.post("/close-app", { node_id: "ov.example.test", pane_id: "desktop:131586" });
+    assert.equal(out.status, 501);
+    assert.equal(out.body.error.code, "E_NOT_SUPPORTED");
+    assert.equal(out.body.error.message, "Desktop apps are Windows only; Ngom-RYZEN5800 is not a Windows machine.");
   } finally { await r.close(); }
 });
 
@@ -191,6 +244,29 @@ test("fleet minion: terminal.run {open_app:{desktop_app}} calls launch once and 
   } finally { await un2(); }
 });
 
+test("cu25 fleet minion: terminal.run {close_app:{pane_id: desktop:..}} calls closeWindow and answers terminal.out; asks to save is an error answer", async () => {
+  const f = fakeDesktop();
+  const port = new Port();
+  const un = wireUiMinion({ port: port as never, agent: async () => "a1", onError: (e) => { throw e; }, panes: () => null, desktop: () => f.desktop });
+  const outs = () => port.calls.filter((c) => c.method === "fleet.send" && c.params.kind === "terminal.out").map((c) => c.params.payload);
+  try {
+    port.emit("terminal.run", "ov", { request_id: "k1", close_app: { mission_id: "mis1", pane_id: "desktop:131586", by: "alice" } });
+    await until(() => outs().length === 1, "terminal.out");
+    assert.deepEqual(f.closed, ["desktop:131586"]);
+    assert.deepEqual(outs()[0].open_app_result, { pane_id: "desktop:131586" });
+    assert.equal(outs()[0].exit_code, 0);
+  } finally { await un(); }
+  const save = fakeDesktop({ close: "asks_to_save" });
+  const port2 = new Port();
+  const un2 = wireUiMinion({ port: port2 as never, agent: async () => "a1", onError: (e) => { throw e; }, panes: () => null, desktop: () => save.desktop });
+  try {
+    port2.emit("terminal.run", "ov", { request_id: "k2", close_app: { pane_id: "desktop:131586" } });
+    await until(() => port2.calls.some((c) => c.method === "fleet.send"), "terminal.out");
+    const e = port2.calls.find((c) => c.method === "fleet.send")!.params.payload.open_app_result.error;
+    assert.equal(e.code, "E_ASKS_TO_SAVE");
+  } finally { await un2(); }
+});
+
 // --- the minion page's own route -----------------------------------------------------------------------------------------
 
 async function pageRig(desktop: ReturnType<typeof fakeDesktop>["desktop"] | null) {
@@ -230,10 +306,46 @@ test("minion page route: {desktop_app} calls launch once, writes one pane_opened
     const p = r.appended[0].payload;
     assert.deepEqual([p.app, p.desktop, p.window_title, p.window_process, p.note], ["desktop:notepad", true, "Untitled - Notepad", "notepad", "sam started Notepad on effibit01"]);
     for (const k of ["pane_id", "agent_id", "app", "source", "reason", "mission_id", "task_id"]) assert.equal(typeof p[k], "string", `pane_opened lacks ${k}`);
-    // closing it is refused in plain words
+    // cu25: closing it closes the window through the node desktop
     const close = await r.post("close-app", { pane_id: "desktop:131586" });
-    assert.equal(close.body.error.code, "E_NOT_SUPPORTED");
-    assert.equal(close.body.error.message, "Close it on the machine; Kheira does not close desktop apps yet");
+    assert.equal(close.status, 200, JSON.stringify(close.body));
+    assert.deepEqual(close.body, { pane_id: "desktop:131586" });
+    assert.deepEqual(f.closed, ["desktop:131586"]);
+    assert.equal(r.web.length, 0, "the web pane controller is not asked");
+  } finally { await r.close(); }
+});
+
+test("cu25 minion page route: a refused window and an app that asks to save come back in plain words; no desktop says Windows only", async () => {
+  const refused = fakeDesktop({ close: Object.assign(new Error(NOT_OURS), { code: "E_NOT_ALLOWED" }) });
+  const r1 = await pageRig(refused.desktop);
+  try {
+    const out = await r1.post("close-app", { pane_id: "desktop:999" });
+    assert.equal(out.body.error.code, "E_NOT_ALLOWED");
+    assert.equal(out.body.error.message, NOT_OURS);
+  } finally { await r1.close(); }
+  const save = fakeDesktop({ close: "asks_to_save" });
+  const r2 = await pageRig(save.desktop);
+  try {
+    const out = await r2.post("close-app", { pane_id: "desktop:131586" });
+    assert.equal(out.body.error.code, "E_ASKS_TO_SAVE");
+    assert.match(out.body.error.message, /asks to save first, so Kheira left its window open/);
+  } finally { await r2.close(); }
+  const r3 = await pageRig(null);
+  try {
+    const out = await r3.post("close-app", { pane_id: "desktop:131586" });
+    assert.equal(out.body.error.code, "E_NOT_SUPPORTED");
+    assert.equal(out.body.error.message, "Desktop apps are Windows only; effibit01 is not a Windows machine.");
+  } finally { await r3.close(); }
+});
+
+test("cu25 minion page route: a web pane close still goes to the pane controller", async () => {
+  const f = fakeDesktop();
+  const r = await pageRig(f.desktop);
+  try {
+    const out = await r.post("close-app", { pane_id: "p-web-1" });
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    assert.deepEqual(r.web, ["closed"]);
+    assert.deepEqual(f.closed, []);
   } finally { await r.close(); }
 });
 

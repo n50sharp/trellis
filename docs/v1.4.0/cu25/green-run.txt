@@ -1,0 +1,5 @@
+# cu25 GREEN run: implementation committed (916281e4). Ryzen, kheira-accept --filter @trellis/mission --filter @trellis/pane --filter @trellis/aux-node test
+mission: ℹ pass 4416 ℹ fail 0 
+pane: ℹ pass 541 ℹ fail 0 
+aux-node: ℹ pass 1230 ℹ fail 0 
+RYZEN_TEST_END rc=0 sha=916281e4e3 log=/tmp/ryzen-test-916281e4e3-2291293.log

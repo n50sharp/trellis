@@ -1,0 +1,40 @@
+# cu25 RED run: the tests were committed (3509cfed) before any implementation. Ryzen, kheira-accept (mission, pane, aux-node), second run of the retry; its first run gave the same counts.
+✖ cu25 overlord, its own machine: close-app of a desktop pane calls closeWindow once and answers 200; not over the fleet (36.936164ms)
+✖ cu25 overlord: a window Kheira did not open is refused (403) and an app that asks to save is answered as that (409) (81.182505ms)
+✖ cu25 overlord with no desktop (Linux/macOS): closing a desktop pane says Windows only, naming the machine (91.817687ms)
+✖ cu25 fleet minion: terminal.run {close_app:{pane_id: desktop:..}} calls closeWindow and answers terminal.out; asks to save is an error answer (1.910177ms)
+✖ cu25 minion page route: a refused window and an app that asks to save come back in plain words; no desktop says Windows only (75.600177ms)
+✖ cu25 overlord, its own machine: close-app of a desktop pane calls closeWindow once and answers 200; not over the fleet (36.936164ms)
+✖ cu25 overlord: a window Kheira did not open is refused (403) and an app that asks to save is answered as that (409) (81.182505ms)
+✖ cu25 overlord with no desktop (Linux/macOS): closing a desktop pane says Windows only, naming the machine (91.817687ms)
+✖ cu25 fleet minion: terminal.run {close_app:{pane_id: desktop:..}} calls closeWindow and answers terminal.out; asks to save is an error answer (1.910177ms)
+✖ cu25 minion page route: a refused window and an app that asks to save come back in plain words; no desktop says Windows only (75.600177ms)
+✖ src/openapp/desktop.test.ts (725.153326ms)
+✖ src/openapp/kheira_names.test.ts (944.030026ms)
+✖ src/openapp/desktop.test.ts (725.153326ms)
+✖ src/openapp/kheira_names.test.ts (944.030026ms)
+✖ cu25: closeWindow closes a window Open app started through the helper, and its row drops out (0.553335ms)
+✖ cu25: a window Kheira did not open (the owner's own) is refused in plain words, and the helper is never asked to close it (0.262753ms)
+✖ cu25: a window Open app answered as reused (it was open before Kheira) is refused too (0.333863ms)
+✖ cu25: a window Kheira opened that was reused again is still Kheira's to close (0.301892ms)
+✖ cu25: an app that asks to save: the answer says so, the window and its row stay (0.242192ms)
+✖ cu25: a window the owner already closed answers already_closed and the row drops out (0.192772ms)
+✖ cu25: an unknown pane is refused first; an old helper without close says so plainly; a node that is not Windows has no closeWindow (0.288303ms)
+✖ cu25: closeWindow closes a window Open app started through the helper, and its row drops out (0.553335ms)
+✖ cu25: a window Kheira did not open (the owner's own) is refused in plain words, and the helper is never asked to close it (0.262753ms)
+✖ cu25: a window Open app answered as reused (it was open before Kheira) is refused too (0.333863ms)
+✖ cu25: a window Kheira opened that was reused again is still Kheira's to close (0.301892ms)
+✖ cu25: an app that asks to save: the answer says so, the window and its row stay (0.242192ms)
+✖ cu25: a window the owner already closed answers already_closed and the row drops out (0.192772ms)
+✖ cu25: an unknown pane is refused first; an old helper without close says so plainly; a node that is not Windows has no closeWindow (0.288303ms)
+
+# kheira-accept summary lines (first run, then the retry of the failed packages)
+mission: ℹ pass 4392 ℹ fail 2 
+pane: ℹ pass 534 ℹ fail 7 
+aux-node: ℹ pass 1224 ℹ fail 6 
+RYZEN_TEST_END rc=1 sha=3509cfedc6 log=/tmp/ryzen-test-3509cfedc6-2254241.log
+retry on Ryzen: aux-node mission pane 
+aux-node: ℹ pass 1224 ℹ fail 6 
+mission: ℹ pass 4392 ℹ fail 2 
+pane: ℹ pass 534 ℹ fail 7 
+RYZEN_TEST_END rc=1 sha=3509cfedc6 log=/tmp/ryzen-test-3509cfedc6-2271838.log

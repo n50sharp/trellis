@@ -17,7 +17,7 @@ import { createTerminalHandler, type TerminalOutPayload } from "../../fleet/src/
 import fs from "node:fs";
 import os from "node:os";
 import { atomicWriteJsonSync, CoreError } from "@trellis/aux-sdk";
-import { createOpenAppMinion, startDesktopApp, isDesktopPaneId, DESKTOP_CLOSE_MESSAGE, type OpenAppDesktop, type OpenAppMinion, type OpenAppPanes } from "../../mission/src/openapp/minion.ts";
+import { createOpenAppMinion, startDesktopApp, closeDesktopApp, isDesktopPaneId, type OpenAppDesktop, type OpenAppMinion, type OpenAppPanes } from "../../mission/src/openapp/minion.ts";
 import { nodeDesktop } from "./panes.ts";
 import type { ChatMessage, JoinInfo, MinionChat, MinionTask } from "../../mission/src/minionui/index.ts";
 import { createMinionAgentsHttp, steerLocal } from "../../mission/src/chat/minion_agents.ts";
@@ -999,7 +999,15 @@ export function createMinionPaneHost(d: {
       return { pane_id: opened.pane.pane_id, url: v.value.url, title: opened.pane.title?.trim() || title };
     },
     async close(paneId) {
-      if (isDesktopPaneId(paneId)) throw Object.assign(new Error(DESKTOP_CLOSE_MESSAGE), { code: "E_NOT_SUPPORTED" });
+      if (isDesktopPaneId(paneId)) {
+        try {
+          await closeDesktopApp(d.desktop?.(), paneId);
+        } catch (err) {
+          if ((err as { code?: unknown })?.code === "E_NOT_SUPPORTED") throw Object.assign(new Error(`Desktop apps are Windows only; ${d.machine?.() || "this machine"} is not a Windows machine.`), { code: "E_NOT_SUPPORTED" });
+          throw err;
+        }
+        return;
+      }
       await d.panes.close(paneId, "owner_close");
     },
     async lease(paneId, body) {

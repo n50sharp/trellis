@@ -16,10 +16,16 @@ export interface OpenAppPanes {
 /** What the minion needs of the node's Windows desktop (pane's NodeDesktop.launch); absent on a node that is not Windows. */
 export interface OpenAppDesktop {
   launch?(name: string): Promise<{ app: string; window: { handle: string; title: string; pid: number; process: string } }>;
+  /**
+   * v1.4.0 cu25: closes the window of pane `desktop:<handle>` (pane's NodeDesktop.closeWindow). Throws code E_NOT_ALLOWED for a
+   * window Kheira did not open now; answers asks_to_save when the app asks to save first (its window stays open).
+   */
+  closeWindow?(paneId: string): Promise<{ state: "closed" | "already_closed" | "asks_to_save" }>;
 }
 
 export const NOT_WINDOWS_MESSAGE = "Desktop apps are Windows only; this machine is not a Windows machine.";
-export const DESKTOP_CLOSE_MESSAGE = "Close it on the machine; Kheira does not close desktop apps yet";
+/** What the owner is told when an app asks to save before it closes (cu25): Kheira never answers that question. */
+export const DESKTOP_ASKS_TO_SAVE_MESSAGE = "That app asks to save first, so Kheira left its window open. Save or discard on the machine, then close it.";
 export const DESKTOP_PANE_PREFIX = "desktop:";
 export const isDesktopPaneId = (id: unknown): boolean => typeof id === "string" && id.startsWith(DESKTOP_PANE_PREFIX);
 
@@ -61,6 +67,17 @@ export async function startDesktopApp(desktop: OpenAppDesktop | null | undefined
     window_query: { name: title, ...(w.process && !frame ? { process: w.process } : {}) },
     source: "owner_open_app",
   };
+}
+
+/**
+ * v1.4.0 cu25: closes a desktop window Kheira opened, by its pane id. Shared by the fleet minion, the main machine's in-process
+ * path and the minion page. A machine with no desktop says so in plain words; a refusal (a window Kheira did not open) keeps
+ * the desktop's own code and message; an app that asks to save is E_ASKS_TO_SAVE and its window stays open.
+ */
+export async function closeDesktopApp(desktop: OpenAppDesktop | null | undefined, paneId: string): Promise<void> {
+  if (!desktop?.closeWindow) throw coded("E_NOT_SUPPORTED", NOT_WINDOWS_MESSAGE);
+  const r = await desktop.closeWindow(paneId); // throws E_NOT_ALLOWED or a UiaError with a plain message
+  if (r.state === "asks_to_save") throw coded("E_ASKS_TO_SAVE", DESKTOP_ASKS_TO_SAVE_MESSAGE);
 }
 
 export interface OpenAppMinionDeps {
@@ -177,7 +194,10 @@ export function createOpenAppMinion(d: OpenAppMinionDeps): OpenAppMinion {
           }
         }
         const close0 = obj(p.close_app);
-        if (close0 && isDesktopPaneId(close0.pane_id)) return void (await fail("E_NOT_SUPPORTED", DESKTOP_CLOSE_MESSAGE));
+        if (close0 && isDesktopPaneId(close0.pane_id)) {
+          await closeDesktopApp(d.desktop?.(), close0.pane_id as string);
+          return void (await reply({ pane_id: close0.pane_id as string }));
+        }
         const panes = d.panes();
         if (!panes) return void (await fail("E_UNAVAILABLE", "this machine has no browser pane controller"));
         const open = obj(p.open_app);

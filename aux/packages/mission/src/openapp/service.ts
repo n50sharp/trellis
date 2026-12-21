@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import { validateAppUrl, type AppUrl } from "./url.ts";
 import { addOnPaired, browserAppLine, browserMode, tryRealTab, type OpenedIn } from "./auto.ts";
-import { DESKTOP_CLOSE_MESSAGE, isDesktopPaneId } from "./minion.ts";
+import { isDesktopPaneId } from "./minion.ts";
 import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 
 /**
@@ -84,8 +84,8 @@ export interface OpenAppDeps {
   ask: (nodeId: string, requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => Promise<MinionAnswer>;
   /** Opens/closes the pane on this overlord's own controller; absent when it has no pane capability. */
   askLocal?: (requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => Promise<MinionAnswer>;
-  /** Starts a desktop app on this overlord's own Windows desktop, in-process; absent when the overlord has no desktop path. */
-  askLocalDesktop?: (requestId: string, msg: { open_app?: unknown }) => Promise<MinionAnswer>;
+  /** Starts (open_app) or closes (close_app, v1.4.0 cu25) a desktop app on this overlord's own Windows desktop, in-process; absent when the overlord has no desktop path. */
+  askLocalDesktop?: (requestId: string, msg: { open_app?: unknown; close_app?: unknown }) => Promise<MinionAnswer>;
   /** Opens a web address in this overlord's own real browser via BrowserExtService.openTab. */
   openLocalTab?: (url: string, opts?: { waitMs?: number }) => Promise<MinionAnswer>;
   /** true when this overlord's own browser add-on was paired (default: the node's browser extension wiring). */
@@ -182,7 +182,9 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
   function failure(m: MachineInfo, a: MinionAnswer): OpenAppError {
     const e = a.error ?? {};
     // the machine's own words, unchanged (a Windows pane defect must read plainly)
-    return new OpenAppError(typeof e.code === "string" && e.code ? e.code : "E_OPEN_FAILED", 502, e.message || `${m.name} could not open the app`, typeof e.pane_id === "string" ? e.pane_id : undefined);
+    // cu25: a desktop window Kheira did not open is a refusal (403); an app that asks to save is a conflict (409), its window stays open
+    const status = e.code === "E_NOT_ALLOWED" ? 403 : e.code === "E_ASKS_TO_SAVE" ? 409 : 502;
+    return new OpenAppError(typeof e.code === "string" && e.code ? e.code : "E_OPEN_FAILED", status, e.message || `${m.name} could not open the app`, typeof e.pane_id === "string" ? e.pane_id : undefined);
   }
 
   // the main machine opens on its own pane controller, every other machine over the fleet
@@ -345,15 +347,19 @@ export function createOpenApp(d: OpenAppDeps): OpenAppService {
 
     async close(i) {
       await mission(i.mission_id);
-      if (isDesktopPaneId(i.pane_id)) throw new OpenAppError("E_NOT_SUPPORTED", 501, DESKTOP_CLOSE_MESSAGE);
-      const m = await online(i.node_id);
+      // cu25: a desktop window is closed by the machine that opened it (the desktop path), never by a browser pane controller
+      const desktop = isDesktopPaneId(i.pane_id);
+      const m = await online(i.node_id, !desktop);
       if (typeof i.pane_id !== "string" || i.pane_id === "") throw new OpenAppError("E_BAD_REQUEST", 400, "pane_id is required");
+      if (desktop && m.overlord && !d.askLocalDesktop) throw new OpenAppError("E_NOT_SUPPORTED", 501, NOT_WINDOWS(m));
+      const msg = { close_app: { ...missionField(i.mission_id), pane_id: i.pane_id, by: i.by } };
       let answer: MinionAnswer;
       try {
-        answer = await send(m, { close_app: { ...missionField(i.mission_id), pane_id: i.pane_id, by: i.by } });
+        answer = await (desktop && m.overlord ? d.askLocalDesktop!(newId(), msg) : send(m, msg));
       } catch (err) {
         throw new OpenAppError("E_UNAVAILABLE", 504, `${m.name} did not answer: ${(err as Error).message}`);
       }
+      if (answer.error?.code === "E_NOT_SUPPORTED" && /^Desktop apps are Windows only/.test(answer.error.message ?? "")) throw new OpenAppError("E_NOT_SUPPORTED", 501, NOT_WINDOWS(m));
       if (answer.error) throw failure(m, answer);
       return { pane_id: i.pane_id, node_id: m.node_id };
     },

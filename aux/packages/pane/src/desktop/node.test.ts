@@ -413,3 +413,73 @@ test("cu22: a shell is refused before the helper is asked to start anything", as
   assert.equal(asked, 0);
   assert.deepEqual(await d.panes(), []);
 });
+
+// v1.4.0 cu25 (docs/v1.4.0/cu0-computer-use-design.md section 13): Kheira closes a window it opened, through the helper's close verb
+// (cu24). Only a window this node's Open app started now: the owner's own windows and a reused window are refused.
+test("cu25: closeWindow closes a window Open app started through the helper, and its row drops out", async () => {
+  const { uia, d } = notepadNode();
+  const r = await d.launch!("notepad");
+  const pane = `desktop:${r.window.handle}`;
+  assert.deepEqual(await d.closeWindow!(pane), { state: "closed" });
+  assert.ok(uia.calls.includes(`close ${r.window.handle} pid=${r.window.pid}`), uia.calls.join(" | "));
+  assert.equal(uia.wins.length, 0, "the window is gone");
+  assert.deepEqual(await d.panes(), []);
+});
+
+test("cu25: a window Kheira did not open (the owner's own) is refused in plain words, and the helper is never asked to close it", async () => {
+  const { uia, d } = notepadNode();
+  uia.addWindow(new FakeWindowState({ handle: "555", title: "owner.txt - Notepad", className: "Notepad", pid: 77, process: "Notepad" }));
+  await assert.rejects(d.closeWindow!("desktop:555"), (e: Error & { code?: string }) => e.code === "E_NOT_ALLOWED" && /^Kheira did not open that window/.test(e.message) && /Close it on the machine/.test(e.message));
+  assert.equal(uia.calls.filter((c) => c.startsWith("close ")).length, 0);
+  assert.equal(uia.wins.length, 1, "the owner's window is still open");
+});
+
+test("cu25: a window Open app answered as reused (it was open before Kheira) is refused too", async () => {
+  const { uia, d, tick, again } = earthNode();
+  uia.addWindow(new FakeWindowState({ ...EARTH_WIN }));
+  tick(1_000);
+  again();
+  await d.launch!("google earth pro");
+  assert.equal((await d.panes()).length, 1, "it is a pane row, so the agent can use it");
+  await assert.rejects(d.closeWindow!("desktop:3737626"), (e: Error & { code?: string }) => e.code === "E_NOT_ALLOWED");
+  assert.equal(uia.calls.filter((c) => c.startsWith("close ")).length, 0);
+  assert.equal(uia.wins.length, 1);
+});
+
+test("cu25: a window Kheira opened that was reused again is still Kheira's to close", async () => {
+  const { uia, d, again } = earthNode();
+  await d.launch!("google earth pro");
+  again();
+  await d.launch!("google earth pro");
+  assert.deepEqual(await d.closeWindow!("desktop:3737626"), { state: "closed" });
+  assert.equal(uia.wins.length, 0);
+});
+
+test("cu25: an app that asks to save: the answer says so, the window and its row stay", async () => {
+  const { uia, d } = notepadNode();
+  const r = await d.launch!("notepad");
+  uia.wins[0]!.asksToSave = true;
+  assert.deepEqual(await d.closeWindow!(`desktop:${r.window.handle}`), { state: "asks_to_save" });
+  assert.equal(uia.wins.length, 1);
+  assert.equal((await d.panes()).length, 1, "still a pane: it is still open");
+});
+
+test("cu25: a window the owner already closed answers already_closed and the row drops out", async () => {
+  const { uia, d } = notepadNode();
+  const r = await d.launch!("notepad");
+  uia.wins.length = 0;
+  assert.deepEqual(await d.closeWindow!(`desktop:${r.window.handle}`), { state: "already_closed" });
+  assert.deepEqual(await d.panes(), []);
+});
+
+test("cu25: an unknown pane is refused first; an old helper without close says so plainly; a node that is not Windows has no closeWindow", async () => {
+  const none = createNodeDesktop({ platform: "win32", layer: () => undefined, ops: () => [] });
+  await assert.rejects(none.closeWindow!("desktop:1"), (e: Error & { code?: string }) => e.code === "E_NOT_ALLOWED", "no row, so nothing to close, whatever the helper");
+  const uia = new FakeUia();
+  uia.launchable["notepad.exe"] = () => fakeNotepad();
+  const old = createNodeDesktop({ platform: "win32", layer: () => uia, ops: () => [], sleep: async () => undefined });
+  const r = await old.launch!("notepad");
+  (uia as unknown as { closeWindow?: unknown }).closeWindow = undefined;
+  await assert.rejects(old.closeWindow!(`desktop:${r.window.handle}`), (e: UiaError) => e.code === "uia_not_supported" && /needs the newer helper/.test(e.message));
+  assert.equal(createNodeDesktop({ platform: "linux", layer: () => uia, ops: () => [] }).closeWindow, undefined);
+});

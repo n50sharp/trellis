@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { test } from "node:test";
 
 import { noAnswerNote, notSetUpNote } from "./auto.ts";
-import { DESKTOP_CLOSE_MESSAGE } from "./minion.ts";
+import { DESKTOP_ASKS_TO_SAVE_MESSAGE } from "./minion.ts";
 import { OPEN_TAB_NOT_CONNECTED, OPEN_TAB_TOO_OLD } from "../browserext/service.ts";
 import { MACHINES_BLOCK_HEAD } from "../assist/context.ts";
 import { TASK_CONTEXT_HEAD } from "../chat/task_context.ts";
@@ -16,7 +16,7 @@ test("R104b: the open-app fallback notes say Kheira, not Trellis", () => {
 });
 
 test("R104b: add-on, desktop and context messages say Kheira", () => {
-  for (const s of [OPEN_TAB_NOT_CONNECTED, OPEN_TAB_TOO_OLD, DESKTOP_CLOSE_MESSAGE, MACHINES_BLOCK_HEAD, TASK_CONTEXT_HEAD, ELEVATED_REASON]) {
+  for (const s of [OPEN_TAB_NOT_CONNECTED, OPEN_TAB_TOO_OLD, DESKTOP_ASKS_TO_SAVE_MESSAGE, MACHINES_BLOCK_HEAD, TASK_CONTEXT_HEAD, ELEVATED_REASON]) {
     assert.match(s, /Kheira/, s);
     assert.doesNotMatch(s, /Trellis/, s);
   }
