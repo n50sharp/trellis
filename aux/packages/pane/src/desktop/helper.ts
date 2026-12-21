@@ -21,6 +21,7 @@ import {
   UIA_SHOT_MAX_W,
   UIA_SHOT_QUALITY,
   type UiaActVerb,
+  type UiaCloseResult,
   type UiaDesktop,
   type UiaErrorCode,
   type UiaEvent,
@@ -122,6 +123,22 @@ export function routeFields(opts: UiaInputOpts, verb: string, at: boolean): Reco
   if (opts.system && route !== "foreground") throw new UiaError("uia_not_supported", "system keyboard and mouse input (level 1) is only sent with route foreground, after the owner's yes");
   if (opts.system && at && (verb === "type" || verb === "key")) throw new UiaError("uia_not_supported", "system typing goes to the control that has the focus; click the spot first");
   return { ...(route === "foreground" ? { route } : {}), ...(opts.system ? { system: true } : {}) };
+}
+
+// --- v1.4.0 cu24: closing a window (uia-helper.ps1 CloseWindow; the web route is cu25) ----------------------------------------
+
+/** Programs whose windows Kheira never closes: what the helper never starts, and the terminal a shell's window belongs to. */
+export const CLOSE_REFUSED: ReadonlySet<string> = new Set([
+  "cmd", "powershell", "pwsh", "wt", "wscript", "cscript", "mshta", "regedit", "reg", "rundll32", "msiexec", "mmc", "taskmgr", "control", "powershell_ise", "conhost", "bash", "wsl",
+  "windowsterminal", "openconsole",
+]);
+
+/** Why Kheira does not close this window, or undefined. The helper checks the same again on the window as it is then. */
+export function closeRefusal(win: Pick<UiaWindow, "process" | "className">): string | undefined {
+  const name = win.process.toLowerCase();
+  if (CLOSE_REFUSED.has(name)) return `Kheira does not close ${win.process}: shells and system tools are not allowed`;
+  if (name === "explorer" && win.className !== "CabinetWClass") return "Kheira does not close the desktop or the taskbar";
+  return undefined;
 }
 
 const cancelled = (): UiaError => new UiaError("uia_failed", "the input was cancelled; every key and button the helper held was released");
@@ -245,6 +262,22 @@ export class UiaHelperClient implements UiaLayer {
     // For a command line `exe` is a full program path and `args` its arguments (the helper tells it from a built-in by the path)
     const w = await this.request<UiaWindow>("launch", { ...(req.exe ? { exe: req.exe } : {}), ...(req.args ? { args: req.args.map(String) } : {}), ...(req.appId ? { appId: req.appId } : {}), ...(req.title ? { title: req.title } : {}) }, 40_000);
     return { ...w, pid: Number(w.pid), handle: String(w.handle) };
+  }
+  /** cu24: closes the window and says what became of it (the helper watches it for up to 15 s). */
+  async closeWindow(win: UiaWindow): Promise<UiaCloseResult> {
+    const refused = closeRefusal(win);
+    if (refused) throw new UiaError("uia_not_supported", refused);
+    if (!win.handle || !Number.isInteger(win.pid) || win.pid <= 0) throw new UiaError("uia_not_supported", "closing a window needs its handle and its program id");
+    let r: { state?: unknown } | null;
+    try {
+      r = await this.request("close", { handle: win.handle, pid: win.pid }, 30_000);
+    } catch (e) {
+      if (e instanceof UiaError && /unknown method close$/.test(e.message)) throw new UiaError("uia_not_supported", "this machine's desktop helper cannot close windows (it needs the newer helper)");
+      throw e;
+    }
+    const state = r?.state;
+    if (state !== "closed" && state !== "already_closed" && state !== "asks_to_save") throw new UiaError("uia_failed", "the helper did not say what became of the window");
+    return { state };
   }
   /** One JPEG of the window. A helper started before this op existed answers "unknown method capture". */
   async capture(win: UiaWindow, opts: { maxW?: number; quality?: number } = {}): Promise<UiaShot> {

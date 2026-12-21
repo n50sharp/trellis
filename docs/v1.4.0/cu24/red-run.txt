@@ -1,0 +1,36 @@
+commit 5e14262480  (/home/ngom/.local/bin/kheira-accept / ryzen-test.sh . pane, on Ryzen)
+✖ cu24: a window is closed through WindowPattern.Close and the answer waits until it is gone (1155.692034ms)
+✖ cu24: an app with a Save button on its ribbon that takes 6 s to close is closed, not asks_to_save (1150.308375ms)
+✖ cu24: a window that went away while Close was running is closed, even when the call itself failed (1146.205448ms)
+✖ cu24: a window that never closes and asks nothing about saving is an error in plain words, and stays (1172.038939ms)
+✖ cu24: a window Windows gives no way to close is refused (1243.48837ms)
+✖ cu24: a window whose program id does not match the handle is refused and not touched (1272.702308ms)
+✖ cu24: a request without a window handle or a program id is refused, it does not say already closed (1296.091342ms)
+✖ cu24: Notepad asks inside its own window: asks_to_save, no button is pressed, the window stays (1310.605267ms)
+✖ cu24: Notepad asks with a curly apostrophe: asks_to_save, no button is pressed, the window stays (1304.683581ms)
+✖ cu24: Excel asks in a dialog under its window: asks_to_save, no button is pressed, the window stays (1327.698314ms)
+✖ cu24: an app asks Yes or No in a dialog of its own: asks_to_save, no button is pressed, the window stays (1355.326888ms)
+✖ cu24: a close that fails because the app is already asking to save still says asks_to_save (1301.653329ms)
+✖ cu24: asked a second time while the app's save dialog (a window of its own) is still up: asks_to_save again (1149.939367ms)
+✖ cu24: a window that is already gone answers already_closed (1132.108606ms)
+✖ cu24: every name of launchRefused, and the terminal window a shell runs in, is refused by the helper (1125.428431ms)
+✖ cu24: the desktop and the taskbar are refused, a folder window closes (1233.428045ms)
+✖ cu24: a program that runs as administrator, or whose name cannot be read, is refused (1359.532829ms)
+✖ cu24: the fixed helper script checks the desktop before a close, uses WindowPattern.Close only, and never presses, types or stops a program (3.058828ms)
+✖ cu24 client: close sends the handle and the program id and reads the state back; codes are kept; an old helper says it needs the newer one (48.217035ms)
+✖ cu24: the client refuses the same programs as the helper script (0.939589ms)
+✖ cu24 fake: closes the window, refuses a wrong program id, reports a save question and leaves the window, says already closed, refuses a shell (1.034649ms)
+ℹ tests 536
+ℹ suites 52
+ℹ pass 513
+ℹ fail 21
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 80101.174772
+
+why they fail (first error line, per kind):
+     17 "code":"no_close_verb","message":"the helper has no CloseWindow"
+      2 TypeError: c.closeWindow is not a function
+      1 TypeError: list is not iterable
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /\n    'close' \{ DesktopGate; return \(CloseWindow \$p\) \}/. Input:

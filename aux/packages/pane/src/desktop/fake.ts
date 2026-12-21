@@ -7,6 +7,7 @@ import {
   UIA_QUIET_MS,
   UiaError,
   type UiaActVerb,
+  type UiaCloseResult,
   type UiaDesktop,
   type UiaEvent,
   type UiaInputOpts,
@@ -21,7 +22,7 @@ import {
   type UiaStartApp,
   type UiaWindow,
 } from "./types.ts";
-import { classifyInputDesktop, inputLevel, parseKeyCombo, routeFields } from "./helper.ts";
+import { classifyInputDesktop, closeRefusal, inputLevel, parseKeyCombo, routeFields } from "./helper.ts";
 
 export interface FakeNodeInit {
   controlType: string;
@@ -51,6 +52,8 @@ export class FakeWindowState {
   minimised = false;
   nodes: FakeNode[] = [];
   elevated = false;
+  /** cu24: asked to close, the app asks to save and its window stays. */
+  asksToSave = false;
   /** The window's size in pixels: an input point must be inside it. */
   rect = { w: 800, h: 600 };
   /** cu6a: set when window messages do not reach this app in the background (the helper answers background_unavailable). */
@@ -177,6 +180,21 @@ export class FakeUia implements UiaLayer {
     const w = this.state(win);
     w.remove(runtimeId);
     w.onClose?.(w, runtimeId);
+  }
+
+  /** cu24: like the helper's CloseWindow, in its order; a save question is reported, never answered. */
+  async closeWindow(win: UiaWindow): Promise<UiaCloseResult> {
+    this.desktopGate();
+    this.calls.push(`close ${win.handle} pid=${win.pid}`);
+    const w = this.wins.find((x) => x.win.handle === win.handle);
+    if (!w) return { state: "already_closed" };
+    if (w.win.pid !== win.pid) throw new UiaError("uia_stale", `window ${win.handle} now belongs to another program; nothing was closed`);
+    const refused = closeRefusal(w.win);
+    if (refused) throw new UiaError("uia_not_supported", refused);
+    if (w.elevated) throw new UiaError("uia_elevated", ELEVATED_REASON);
+    if (w.asksToSave) return { state: "asks_to_save" };
+    this.wins.splice(this.wins.indexOf(w), 1);
+    return { state: "closed" };
   }
 
   async apps(): Promise<UiaStartApp[]> {

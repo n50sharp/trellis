@@ -686,6 +686,73 @@ function LaunchApp($p) {
   UiaErr 'uia_no_window' 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'
 }
 
+# v1.4.0 cu24 (why: docs/v1.4.0/cu20-desktop-open-close-diagnose.md B6; the route is cu25): close one window the way its X does,
+# with WindowPattern.Close. Kheira never answers what the app then asks: a save question is reported (asks_to_save) and the window
+# stays. What Kheira does not start it does not close either; closeRefusedToo are the programs a shell's window belongs to in
+# Windows Terminal. Same lists and texts as closeRefusal in helper.ts. Whether Kheira opened the window is the caller's to check.
+$script:closeRefusedToo = @('windowsterminal', 'openconsole')
+function CloseRefused([string]$name) { (LaunchRefused "$name.exe") -or ($script:closeRefusedToo -contains $name.ToLowerInvariant()) }
+# The window with this handle (and this program id, when given) that is on the screen now, else nothing
+function WindowNow([string]$handle, [int]$id) {
+  foreach ($w in (TopWindows)) { try { if ([string]$w.Current.NativeWindowHandle -eq $handle -and (-not $id -or $w.Current.ProcessId -eq $id)) { return $w } } catch { } }   # it closed while we looked
+}
+# The window waits for a dialog of its app
+function Blocked($w) {
+  try { $w.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Current.WindowInteractionState -eq [System.Windows.Automation.WindowInteractionState]::BlockedByModalWindow } catch { $false }
+}
+# A save question: a "Don't save" button in the window itself (Notepad), or a modal dialog that speaks of saving, under the window
+# (Excel) or in a window of its own of the same app. One that was up before the close counts only when this window waits for it
+# (else it is another window's question). Only looks. English texts.
+function AsksToSave($w, $before, [int]$id) {
+  $scope = [System.Windows.Automation.TreeScope]; $any = [System.Windows.Automation.Condition]::TrueCondition
+  $dialogs = @()
+  try {
+    foreach ($text in "Don't save", "Don$([char]0x2019)t save") {
+      $name = [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, $text, [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+      $isButton = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+      if ($w.FindFirst($scope::Descendants, [System.Windows.Automation.AndCondition]::new($isButton, $name))) { return $true }
+    }
+    $dialogs = @($w.FindAll($scope::Children, [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)))
+  } catch { }   # the window is closing under us: the next look sees it gone
+  $waits = Blocked $w
+  foreach ($t in (TopWindows)) { try { if ($t.Current.ProcessId -eq $id -and ($waits -or -not $before.ContainsKey([string]$t.Current.NativeWindowHandle))) { $dialogs += $t } } catch { } }
+  foreach ($d in $dialogs) {
+    try {
+      if (-not $d.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Current.IsModal) { continue }
+      foreach ($x in @($d) + @($d.FindAll($scope::Descendants, $any))) { if ($x.Current.Name -match '\b(un)?sav(e|ed|ing)\b') { return $true } }
+    } catch { }
+  }
+  $false
+}
+function CloseWindow($p) {
+  $handle = [string]$p.handle; $id = [int]$p.pid
+  if ($handle -notmatch '^-?[1-9]\d*$' -or $id -le 0) { UiaErr 'uia_not_supported' 'closing a window needs its handle and its program id' }
+  $gone = [ordered]@{ state = 'already_closed' }
+  $w = WindowNow $handle 0
+  if (-not $w) { return $gone }
+  try { $i = WinInfo $w } catch { return $gone }
+  if ($i.pid -ne $id) { UiaErr 'uia_stale' "window $handle now belongs to another program; nothing was closed" }
+  if (-not $i.process) { UiaErr 'uia_not_supported' 'Windows does not say which program that window belongs to; nothing was closed' }
+  if (CloseRefused $i.process) { UiaErr 'uia_not_supported' "Kheira does not close $($i.process): shells and system tools are not allowed" }
+  if ($i.process -eq 'explorer' -and $i.className -ne 'CabinetWClass') { UiaErr 'uia_not_supported' 'Kheira does not close the desktop or the taskbar' }
+  if ((-not $script:selfElevated) -and ([TrellisUiaNative]::Elevated($id) -eq 1)) { UiaErr 'uia_elevated' 'app runs as administrator; Kheira cannot close it' }
+  $wp = try { $w.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern) } catch { $null }
+  if (-not $wp) { UiaErr 'uia_not_supported' 'this window cannot be closed by another program; close it on the machine' }
+  $before = WindowSet; $said = ''; $limit = 15
+  # Close can fail because the window went away at once, or because the app is busy with its question: what is on the screen decides
+  try { $wp.Close() } catch { $said = " (Windows said: $($_.Exception.GetBaseException().Message))"; $limit = 3 }
+  $begin = [DateTime]::UtcNow
+  while ($true) {
+    $now = WindowNow $handle $id
+    if (-not $now) { return [ordered]@{ state = 'closed' } }
+    if (AsksToSave $now $before $id) { return [ordered]@{ state = 'asks_to_save' } }
+    if (([DateTime]::UtcNow - $begin).TotalSeconds -ge $limit) { break }
+    Start-Sleep -Milliseconds 250
+  }
+  if (Blocked $now) { UiaErr 'uia_failed' "the window is still open: the app asks something on the screen, and Kheira does not answer it$said" }
+  UiaErr 'uia_failed' "the window is still open $limit s after Kheira asked it to close$said"
+}
+
 # R100a (v0.11.5): one JPEG of a window, for the canvas and for the agent. Read only: the window is never moved, restored or
 # focused. PrintWindow with PW_RENDERFULLCONTENT (flag 2) paints Edge/Chromium and other GPU windows too; when it returns 0 the
 # answer is the error 'this window cannot be pictured' (D62: there is no screen-copy fallback, it would show other windows). Scaled down to at most $maxW pixels wide, then encoded as JPEG.
@@ -836,6 +903,7 @@ function Handle($req) {
     'act' { DesktopGate; $el = Elem ([string]$p.handle) ([string]$p.runtimeId); Act $el ([string]$p.verb) $p.value; return $null }
     'read' { $el = Elem ([string]$p.handle) ([string]$p.runtimeId); return [string](ReadOf $el ([string]$p.what)) }
     'closeCreated' { DesktopGate; $w = FindWin ([string]$p.handle); $el = Elem ([string]$p.handle) ([string]$p.runtimeId); CloseCreated $w $el; return $null }
+    'close' { DesktopGate; return (CloseWindow $p) }
     'recordStart' {
       if ($script:rec) { $script:rec.Stop() }
       $w = FindWin ([string]$p.handle); $script:rec = New-Object TrellisUiaRec; $script:recId = [string]$p.rec; $script:rec.Start($w); return $null

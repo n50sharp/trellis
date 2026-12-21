@@ -128,6 +128,14 @@ export interface UiaLaunchRequest {
   title?: string;
 }
 
+/**
+ * v1.4.0 cu24: what became of a window Kheira asked to close. `closed`: it is gone. `already_closed`: it was gone before.
+ * `asks_to_save`: the app asks to save and its window stays open; Kheira never presses Save or Don't save, the owner answers.
+ */
+export interface UiaCloseResult {
+  state: "closed" | "already_closed" | "asks_to_save";
+}
+
 /** One picture of a window: a JPEG as base64, and its size in pixels. */
 export interface UiaShot {
   jpeg: string;
@@ -211,12 +219,20 @@ export interface UiaLayer {
   apps?(): Promise<UiaStartApp[]>;
   /** Starts an app in the signed-in user's session and returns its new window (uia_no_window when none appeared). */
   launch?(req: UiaLaunchRequest): Promise<UiaWindow>;
+  /**
+   * v1.4.0 cu24: closes the window with this handle and program id through UI Automation (like its X). Throws uia_stale when the
+   * handle now belongs to another program, uia_not_supported for shells, system tools, the desktop and the taskbar, uia_elevated
+   * for an administrator's program, uia_failed when the window stays open without a save question. It does not know who opened the
+   * window: the CALLER closes only what Kheira opened (a window launch() answered as reused was there before). Absent on a layer
+   * that cannot close.
+   */
+  closeWindow?(win: UiaWindow): Promise<UiaCloseResult>;
   /** One JPEG of the window (read only: it never moves, restores or clicks it). Absent on a layer that cannot take pictures. */
   capture?(win: UiaWindow, opts?: { maxW?: number; quality?: number }): Promise<UiaShot>;
   // --- v1.4.0 cu6a: background input (levels 4 and 3), cu6b: foreground (2) and system (1) input on request. Absent on a layer
   // that cannot send input. Each answers delivered or throws a UiaError: background_unavailable, uia_elevated, uia_no_window,
   // uia_outside_window, uia_not_supported, uia_stale; cu6b adds user_active, desktop_locked and secure_desktop (the last two
-  // also from act, closeCreated and capture).
+  // also from act, closeCreated, closeWindow and capture).
   /** Left click: a UIA pattern (Invoke, Toggle, ExpandCollapse, SelectionItem) for an element that has one, else window messages. */
   click?(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult>;
   doubleClick?(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult>;

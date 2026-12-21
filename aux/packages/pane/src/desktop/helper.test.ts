@@ -1175,3 +1175,316 @@ launchTest23("a name on no list (nosuchapp.exe) answers 'is not on this machine'
   assert.equal(r.message, "nosuchapp.exe is not on this machine");
   assert.deepEqual(r.started, []);
 });
+
+// --- v1.4.0 cu24: the helper closes a window; an app that asks to save keeps its window ----------------------------------------
+// Why: docs/v1.4.0/cu20-desktop-open-close-diagnose.md B6 (close-app answers 501). The route is cu25; this is the helper's verb.
+// As for cu22, the real close text of uia-helper.ps1 RUNS here, in Windows PowerShell with the real UI Automation types; only the
+// window tree is faked. Every pattern call that reaches a window or a button is written down, so "never clicks Save or Don't save"
+// is checked, not assumed. No real window is looked at or closed.
+import * as helperModule from "./helper.ts";
+
+type CloseAnswer = { state: string };
+type Closer = { closeWindow(win: { handle: string; title: string; className: string; pid: number; process: string }): Promise<CloseAnswer> };
+
+/** One element of a faked window: a button, a text, or (type Window) a dialog of the app. */
+interface FakeKid {
+  type: "Button" | "Text" | "Window";
+  name: string;
+  modal?: boolean;
+  kids?: FakeKid[];
+}
+interface CloseWin {
+  handle: number;
+  title: string;
+  pid: number;
+  cls: string;
+  /** Seconds after Close until the window is gone; absent = it stays. */
+  goneAfter?: number;
+  /** What the window shows from the start, and what it shows once it was asked to close. */
+  kids?: FakeKid[];
+  asks?: FakeKid[];
+  /** A window of its own (not under this one) the app shows once it was asked to close. */
+  asksApart?: { handle: number; title: string; cls: string; modal: boolean; kids: FakeKid[] };
+  /** What the Close call itself throws. */
+  closeThrows?: string;
+  /** The window has no WindowPattern. */
+  noPattern?: boolean;
+  /** This is a modal dialog of its own; another window of the app waits for it. */
+  modal?: boolean;
+  blocked?: boolean;
+}
+interface CloseScenario {
+  req: { handle: string; pid: number };
+  windows: CloseWin[];
+  procs: FakeProc[];
+}
+interface CloseResult {
+  ok: boolean;
+  r?: CloseAnswer;
+  code?: string;
+  message?: string;
+  seconds: number;
+  /** Every call that reached a window or an element: "close 591416", "invoke Don't save". */
+  did: string[];
+}
+
+const PS_CLOSE_FAKES = String.raw`
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+$AE = [System.Windows.Automation.AutomationElement]
+$script:selfElevated = $false
+$Fake.Did = [System.Collections.ArrayList]::new(); $Fake.AskedAt = @{}   # not New-Object: the fake one above answers an empty list as nothing
+function Fits($el, $cond) {
+  if ($cond -is [System.Windows.Automation.AndCondition]) { foreach ($x in $cond.GetConditions()) { if (-not (Fits $el $x)) { return $false } }; return $true }
+  if ($cond -is [System.Windows.Automation.OrCondition]) { foreach ($x in $cond.GetConditions()) { if (Fits $el $x) { return $true } }; return $false }
+  if ($cond -is [System.Windows.Automation.PropertyCondition]) {
+    if ($cond.Property -eq $AE::NameProperty) { if ($cond.Flags -band [System.Windows.Automation.PropertyConditionFlags]::IgnoreCase) { return $el.Current.Name -ieq $cond.Value } else { return $el.Current.Name -ceq $cond.Value } }
+    if ($cond.Property -eq $AE::ControlTypeProperty) { return $el.Current.ControlType.Id -eq [int]$cond.Value }
+    throw "the fake tree has no $($cond.Property.ProgrammaticName)"
+  }
+  if ($cond -eq [System.Windows.Automation.Condition]::TrueCondition) { return $true }
+  throw "the fake tree has no $($cond.GetType().Name)"
+}
+function FakeEl($spec, [int]$procId) {
+  $kids = @($spec.kids | Where-Object { $_ } | ForEach-Object { FakeEl $_ $procId })
+  $e = [pscustomobject]@{ Spec = $spec; Kids = $kids; Current = [pscustomobject]@{ NativeWindowHandle = [int]$spec.handle; Name = [string]$spec.name; ProcessId = $procId; ClassName = [string]$spec.cls; ControlType = [System.Windows.Automation.ControlType]::($spec.type) } }
+  $e | Add-Member ScriptMethod All { param($scope) foreach ($k in $this.Kids) { $k; if ("$scope" -eq 'Descendants') { $k.All($scope) } } }
+  $e | Add-Member ScriptMethod FindAll { param($scope, $cond) @(foreach ($k in @($this.All($scope))) { if ($k -and (Fits $k $cond)) { $k } }) }
+  $e | Add-Member ScriptMethod FindFirst { param($scope, $cond) @($this.FindAll($scope, $cond))[0] }
+  $e | Add-Member ScriptMethod SetFocus { [void]$Fake.Did.Add("focus $($this.Current.Name)") }
+  $e | Add-Member ScriptMethod GetCurrentPattern { param($pattern)
+    if ($pattern -ne [System.Windows.Automation.WindowPattern]::Pattern) {
+      $o = [pscustomobject]@{ Name = $this.Current.Name }
+      foreach ($call in 'Invoke', 'Select', 'Toggle') { $o | Add-Member ScriptMethod $call ([scriptblock]::Create("[void]$" + "Fake.Did.Add('$($call.ToLower()) ' + $" + "this.Name)")) }
+      return $o
+    }
+    if ($this.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window -or $this.Spec.noPattern) { throw 'Unsupported Pattern.' }
+    $busy = $this.Spec.blocked -or @($this.Kids | Where-Object { $_.Spec.modal }).Count -gt 0
+    $o = [pscustomobject]@{ Spec = $this.Spec; Current = [pscustomobject]@{ IsModal = [bool]$this.Spec.modal
+        WindowInteractionState = $(if ($busy) { [System.Windows.Automation.WindowInteractionState]::BlockedByModalWindow } else { [System.Windows.Automation.WindowInteractionState]::ReadyForUserInteraction }) } }
+    $o | Add-Member ScriptMethod Close {
+      [void]$Fake.Did.Add("close $($this.Spec.handle)"); $Fake.AskedAt[[int]$this.Spec.handle] = $Fake.Ms
+      if ($this.Spec.closeThrows) { throw $this.Spec.closeThrows }
+    }
+    $o
+  }
+  $e
+}
+# the windows on the screen now: one asked to close is gone after goneAfter, or shows what it asks
+function TopWindows {
+  foreach ($x in @($Fake.S.windows)) {
+    $asked = $Fake.AskedAt.ContainsKey([int]$x.handle)
+    if ($asked -and $null -ne $x.goneAfter -and ($Fake.Ms - $Fake.AskedAt[[int]$x.handle]) -ge 1000 * $x.goneAfter) { continue }
+    FakeEl ([pscustomobject]@{ type = 'Window'; handle = $x.handle; name = $x.title; cls = $x.cls; noPattern = $x.noPattern; modal = $x.modal; blocked = $x.blocked; closeThrows = $x.closeThrows; kids = @(@($x.kids) + $(if ($asked) { @($x.asks) })) }) $x.pid
+    if ($asked -and $x.asksApart) { $d = $x.asksApart; FakeEl ([pscustomobject]@{ type = 'Window'; handle = $d.handle; name = $d.title; cls = $d.cls; modal = $d.modal; kids = $d.kids }) $x.pid }
+  }
+}
+`;
+const PS_CLOSE_RUN = String.raw`
+foreach ($x in 'Start-Process', 'Start-Sleep', 'Get-Process', 'TopWindows') { if ((Get-Command $x).CommandType -ne 'Function') { throw "$x is not faked" } }
+$out = [ordered]@{ ok = $false }
+if (-not (Get-Command CloseWindow -ErrorAction SilentlyContinue)) { $out.code = 'no_close_verb'; $out.message = 'the helper has no CloseWindow' }
+else { try { $out.r = CloseWindow $Fake.S.req; $out.ok = $true } catch { $out.code = [string]$_.Exception.Data['code']; $out.message = $_.Exception.Message; $out.at = $_.ScriptStackTrace } }
+$out.seconds = $Fake.Ms / 1000; $out.did = [object[]]$Fake.Did.ToArray()
+[Console]::Out.WriteLine((ConvertTo-Json -InputObject $out -Compress -Depth 5))
+`;
+
+function runClose(scenario: CloseScenario): CloseResult {
+  const script = launchScript({ ...scenario, windows: scenario.windows as unknown as FakeWin[] } as unknown as Scenario, true)
+    .replace(PS_RUN, () => PS_CLOSE_FAKES + PS_CLOSE_RUN);
+  assert.ok(script.includes(PS_CLOSE_RUN), "the close run replaced the launch run");
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$s=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($s))"], { input: script, encoding: "utf8", timeout: 60_000, ...PS_WHERE });
+  const line = (r.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
+  assert.ok(r.status === 0 && line.startsWith("{"), `the harness itself failed (${r.status} ${r.error ?? ""}): ${r.stdout}\n${r.stderr}`);
+  const out = JSON.parse(line) as CloseResult;
+  assert.ok(out.ok || out.code, `CloseWindow broke, it did not answer: ${line}`);
+  return out;
+}
+const closeTest = (name: string, fn: () => void): void => {
+  test(`cu24: ${name}`, (t) => (launchShell() === "powershell.exe" ? fn() : t.skip("no Windows PowerShell on this machine, so the helper's close code cannot run")));
+};
+
+const notepadProcC: FakeProc = { id: 9001, name: "Notepad", path: "C:\\Program Files\\WindowsApps\\Microsoft.WindowsNotepad_11.0_x64__8wekyb3d8bbwe\\Notepad\\Notepad.exe" };
+const notepadWinC: CloseWin = { handle: 591416, title: "Untitled - Notepad", pid: 9001, cls: "Notepad", goneAfter: 0.4 };
+const NOTEPAD_REQ = { handle: "591416", pid: 9001 };
+const bookC: CloseWin = { handle: 8327834, title: "Book1 - Excel", pid: 54844, cls: "XLMAIN", kids: [{ type: "Button", name: "Save" }] };
+const EXCEL_REQ = { handle: "8327834", pid: 54844 };
+const button = (name: string): FakeKid => ({ type: "Button", name });
+/** The helper answered this state, and the only thing that reached the desktop was the one Close. */
+function closeAnswers(r: CloseResult, state: string, did: string[]): void {
+  assert.equal(r.ok ? r.r?.state : `${r.code}: ${r.message}`, state, JSON.stringify(r));
+  assert.deepEqual(r.did, did, "what reached the desktop");
+}
+function closeRefuses(r: CloseResult, code: string, message: RegExp): void {
+  assert.equal(r.ok ? `state ${r.r?.state}` : r.code, code, JSON.stringify(r));
+  assert.match(r.message ?? "", message);
+  assert.deepEqual(r.did, [], "nothing reached the desktop");
+}
+
+// 1. the window closes through WindowPattern.Close
+closeTest("a window is closed through WindowPattern.Close and the answer waits until it is gone", () => {
+  const other: CloseWin = { ...notepadWinC, handle: 591999, title: "owner-notes.txt - Notepad" };
+  const r = runClose({ req: NOTEPAD_REQ, procs: [notepadProcC], windows: [other, notepadWinC] });
+  closeAnswers(r, "closed", ["close 591416"]);
+  assert.ok(r.seconds >= 0.4 && r.seconds < 2, `answered after ${r.seconds} s`);
+});
+closeTest("an app with a Save button on its ribbon that takes 6 s to close is closed, not asks_to_save", () => {
+  closeAnswers(runClose({ req: EXCEL_REQ, procs: EXCEL.procs, windows: [{ ...bookC, goneAfter: 6 }] }), "closed", ["close 8327834"]);
+});
+closeTest("a window that went away while Close was running is closed, even when the call itself failed", () => {
+  closeAnswers(runClose({ req: NOTEPAD_REQ, procs: [notepadProcC], windows: [{ ...notepadWinC, goneAfter: 0, closeThrows: "The target element corresponds to UI that is no longer available." }] }), "closed", ["close 591416"]);
+});
+closeTest("a window that never closes and asks nothing about saving is an error in plain words, and stays", () => {
+  const stays: CloseWin = { ...notepadWinC, goneAfter: undefined };
+  const r = runClose({ req: NOTEPAD_REQ, procs: [notepadProcC], windows: [stays] });
+  assert.equal(r.code, "uia_failed", JSON.stringify(r));
+  assert.match(r.message ?? "", /still open/);
+  assert.ok(r.seconds <= 16, `waited ${r.seconds} s`);
+  const q = runClose({ req: NOTEPAD_REQ, procs: [notepadProcC], windows: [{ ...stays, asks: [{ type: "Window", name: "Notepad", modal: true, kids: [{ type: "Text", name: "Close all tabs?" }, button("Close all"), button("Cancel")] }] }] });
+  assert.equal(q.code, "uia_failed", JSON.stringify(q));
+  assert.match(q.message ?? "", /asks something/);
+  assert.deepEqual(q.did, ["close 591416"]);
+});
+closeTest("a window Windows gives no way to close is refused", () => {
+  closeRefuses(runClose({ req: NOTEPAD_REQ, procs: [notepadProcC], windows: [{ ...notepadWinC, noPattern: true }] }), "uia_not_supported", /cannot be closed/);
+});
+
+// 2. the program id must be the window's
+closeTest("a window whose program id does not match the handle is refused and not touched", () => {
+  closeRefuses(runClose({ req: { handle: "591416", pid: 4242 }, procs: [notepadProcC], windows: [notepadWinC] }), "uia_stale", /another program/);
+});
+closeTest("a request without a window handle or a program id is refused, it does not say already closed", () => {
+  for (const req of [{ handle: "", pid: 9001 }, { handle: "0", pid: 9001 }, { handle: "591416", pid: 0 }]) closeRefuses(runClose({ req, procs: [notepadProcC], windows: [notepadWinC] }), "uia_not_supported", /handle and its program id/);
+});
+
+// 3. the save question: reported, never answered
+const SAVE_QUESTIONS: [string, CloseWin, { handle: string; pid: number }, FakeProc[]][] = [
+  ["Notepad asks inside its own window", { ...notepadWinC, goneAfter: undefined, asks: [{ type: "Text", name: "Do you want to save changes to Untitled?" }, button("Save"), button("Don't save"), button("Cancel")] }, NOTEPAD_REQ, [notepadProcC]],
+  ["Notepad asks with a curly apostrophe", { ...notepadWinC, goneAfter: undefined, asks: [button("Save"), button("Don\u2019t save"), button("Cancel")] }, NOTEPAD_REQ, [notepadProcC]],
+  ["Excel asks in a dialog under its window", { ...bookC, asks: [{ type: "Window", name: "Microsoft Excel", modal: true, kids: [{ type: "Text", name: "Want to save your changes to 'Book1'?" }, button("Save"), button("Don't Save"), button("Cancel")] }] }, EXCEL_REQ, EXCEL.procs],
+  ["an app asks Yes or No in a dialog of its own", { ...bookC, asksApart: { handle: 77001, title: "Example App", cls: "#32770", modal: true, kids: [{ type: "Text", name: "The drawing has unsaved changes. Keep them?" }, button("Yes"), button("No"), button("Cancel")] } }, EXCEL_REQ, EXCEL.procs],
+];
+for (const [what, w, req, procs] of SAVE_QUESTIONS) {
+  closeTest(`${what}: asks_to_save, no button is pressed, the window stays`, () => {
+    const r = runClose({ req, procs, windows: [w] });
+    closeAnswers(r, "asks_to_save", [`close ${w.handle}`]);
+    assert.ok(r.seconds < 2, `answered after ${r.seconds} s`);
+  });
+}
+closeTest("a close that fails because the app is already asking to save still says asks_to_save", () => {
+  const [, w, req, procs] = SAVE_QUESTIONS[2]!;
+  closeAnswers(runClose({ req, procs, windows: [{ ...w, kids: [...w.kids!, ...w.asks!], asks: [], closeThrows: "Operation cannot be performed." }] }), "asks_to_save", ["close 8327834"]);
+});
+closeTest("asked a second time while the app's save dialog (a window of its own) is still up: asks_to_save again", () => {
+  const dialog: CloseWin = { handle: 77001, title: "Example App", pid: bookC.pid, cls: "#32770", modal: true, kids: [{ type: "Text", name: "The drawing has unsaved changes. Keep them?" }, button("Yes"), button("No")] };
+  closeAnswers(runClose({ req: EXCEL_REQ, procs: EXCEL.procs, windows: [{ ...bookC, blocked: true, closeThrows: "Operation cannot be performed." }, dialog] }), "asks_to_save", ["close 8327834"]);
+  // the same dialog, but this window does not wait for it: it is another window's question, so it is not reported as this one's
+  const r = runClose({ req: EXCEL_REQ, procs: EXCEL.procs, windows: [bookC, dialog] });
+  assert.equal(r.code, "uia_failed", JSON.stringify(r));
+  assert.deepEqual(r.did, ["close 8327834"]);
+});
+
+// 4. already gone
+closeTest("a window that is already gone answers already_closed", () => {
+  closeAnswers(runClose({ req: NOTEPAD_REQ, procs: [notepadProcC], windows: [{ ...notepadWinC, handle: 591999 }] }), "already_closed", []);
+});
+
+// 5. what Kheira does not start, it does not close
+closeTest("every name of launchRefused, and the terminal window a shell runs in, is refused by the helper", () => {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  const refused = [...ps.match(/\$script:launchRefused\s*=\s*@\(([^)]+)\)/)![1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!);
+  assert.equal(refused.length, 18);
+  for (const name of [...refused, "CMD", "WindowsTerminal", "OpenConsole"]) {
+    closeRefuses(runClose({ req: { handle: "8101", pid: 8100 }, procs: [{ id: 8100, name, path: `C:\\Windows\\System32\\${name}.exe` }], windows: [{ handle: 8101, title: "a tool", pid: 8100, cls: "ConsoleWindowClass", goneAfter: 0 }] }), "uia_not_supported", /shells and system tools are not allowed/);
+  }
+});
+closeTest("the desktop and the taskbar are refused, a folder window closes", () => {
+  const procs: FakeProc[] = [{ id: 5200, name: "explorer", path: "C:\\Windows\\explorer.exe" }];
+  for (const cls of ["Progman", "Shell_TrayWnd"]) closeRefuses(runClose({ req: { handle: "65900", pid: 5200 }, procs, windows: [{ handle: 65900, title: "Program Manager", pid: 5200, cls, goneAfter: 0 }] }), "uia_not_supported", /desktop or the taskbar/);
+  closeAnswers(runClose({ req: { handle: "65901", pid: 5200 }, procs, windows: [{ handle: 65901, title: "Downloads", pid: 5200, cls: "CabinetWClass", goneAfter: 0.3 }] }), "closed", ["close 65901"]);
+});
+closeTest("a program that runs as administrator, or whose name cannot be read, is refused", () => {
+  closeRefuses(runClose({ req: NOTEPAD_REQ, procs: [{ ...notepadProcC, elevated: 1 }], windows: [notepadWinC] }), "uia_elevated", /administrator/);
+  closeRefuses(runClose({ req: NOTEPAD_REQ, procs: [], windows: [notepadWinC] }), "uia_not_supported", /which program/);
+});
+
+test("cu24: the fixed helper script checks the desktop before a close, uses WindowPattern.Close only, and never presses, types or stops a program", () => {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  assert.match(ps, /\n    'close' \{ DesktopGate; return \(CloseWindow \$p\) \}/);
+  const start = ps.indexOf("\nfunction CloseRefused");
+  const end = ps.indexOf("\n# R100a (v0.11.5)", start);
+  assert.ok(start > 0 && end > start, "the close functions stand before R100a");
+  const body = ps.slice(start, end);
+  assert.match(body, /WindowPattern\]::Pattern/);
+  assert.equal((body.match(/\.Close\(\)/g) ?? []).length, 1, "one place closes");
+  assert.doesNotMatch(body, /Invoke\(|InvokePattern|Select\(|Toggle\(|SetValue|SendKeys|SetFocus|PostMessage|SendInput|TrellisUiaInput|TrellisUiaFront|Stop-Process|taskkill|\.Kill\(/i);
+});
+
+// the client, over a real socket to a stand-in helper
+test("cu24 client: close sends the handle and the program id and reads the state back; codes are kept; an old helper says it needs the newer one", async (t) => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  t.after(() => (s.destroy(), hub.close())); // also when a check fails: an open socket keeps the whole run waiting
+  const seen: { m: string; p: Record<string, unknown> }[] = [];
+  const s = standIn(port, "t", (m, p) => {
+    seen.push({ m, p });
+    if (p["handle"] === "1") return { state: "closed" };
+    if (p["handle"] === "2") return { state: "asks_to_save" };
+    if (p["handle"] === "3") return { state: "already_closed" };
+    if (p["handle"] === "4") throw new UiaError("uia_stale", "that window now belongs to another program");
+    if (p["handle"] === "5") throw new UiaError("uia_failed", "unknown method close");
+    return { state: "who knows" };
+  });
+  const c = (await hub.helper(2000)) as unknown as Closer;
+  const win = (handle: string, more: Partial<typeof W5> = {}) => ({ ...W5, handle, ...more });
+  assert.deepEqual(await c.closeWindow(win("1")), { state: "closed" });
+  assert.deepEqual(await c.closeWindow(win("2")), { state: "asks_to_save" });
+  assert.deepEqual(await c.closeWindow(win("3")), { state: "already_closed" });
+  assert.deepEqual(seen, ["1", "2", "3"].map((handle) => ({ m: "close", p: { handle, pid: 14344 } })));
+  await assert.rejects(c.closeWindow(win("4")), (e: UiaError) => e.code === "uia_stale" && /another program/.test(e.message));
+  await assert.rejects(c.closeWindow(win("5")), (e: UiaError) => e.code === "uia_not_supported" && /newer helper/.test(e.message));
+  await assert.rejects(c.closeWindow(win("6")), (e: UiaError) => e.code === "uia_failed" && /did not say/.test(e.message));
+  // refused here already: nothing is sent
+  const sent = seen.length;
+  await assert.rejects(c.closeWindow(win("1", { process: "cmd" })), (e: UiaError) => e.code === "uia_not_supported" && /shells and system tools/.test(e.message));
+  await assert.rejects(c.closeWindow(win("1", { pid: 0 })), (e: UiaError) => e.code === "uia_not_supported" && /handle and its program id/.test(e.message));
+  assert.equal(seen.length, sent);
+});
+test("cu24: the client refuses the same programs as the helper script", () => {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  const names = (list: string): string[] => [...(ps.match(new RegExp(`\\$script:${list}\\s*=\\s*@\\(([^)]+)\\)`))?.[1] ?? "").matchAll(/'([^']+)'/g)].map((x) => x[1]!);
+  const refusal = (helperModule as unknown as { closeRefusal(w: { process: string; className: string }): string | undefined }).closeRefusal;
+  const list = (helperModule as unknown as { CLOSE_REFUSED: ReadonlySet<string> }).CLOSE_REFUSED;
+  assert.deepEqual([...list].sort(), [...names("launchRefused"), ...names("closeRefusedToo")].sort());
+  assert.match(refusal({ process: "PowerShell", className: "" }) ?? "", /shells and system tools are not allowed/);
+  assert.match(refusal({ process: "explorer", className: "Progman" }) ?? "", /desktop or the taskbar/);
+  assert.equal(refusal({ process: "explorer", className: "CabinetWClass" }), undefined);
+  assert.equal(refusal({ process: "EXCEL", className: "XLMAIN" }), undefined);
+});
+
+// the fake layer cu25 builds on answers like the helper
+test("cu24 fake: closes the window, refuses a wrong program id, reports a save question and leaves the window, says already closed, refuses a shell", async () => {
+  const f = new FakeUia();
+  const c = f as unknown as Closer;
+  const np = f.addWindow(fakeNotepad());
+  const has = (): boolean => f.wins.includes(np);
+  await assert.rejects(c.closeWindow({ ...np.win, pid: np.win.pid + 1 }), (e: UiaError) => e.code === "uia_stale" && /another program/.test(e.message));
+  assert.equal(has(), true);
+  (np as unknown as { asksToSave: boolean }).asksToSave = true;
+  assert.deepEqual(await c.closeWindow(np.win), { state: "asks_to_save" });
+  assert.equal(has(), true, "the window stays open");
+  assert.equal(f.calls.some((x) => /act|input|closeCreated/.test(x)), false, "no button was pressed");
+  (np as unknown as { asksToSave: boolean }).asksToSave = false;
+  f.inputDesktopName = "Winlogon";
+  await assert.rejects(c.closeWindow(np.win), (e: UiaError) => e.code === "desktop_locked");
+  f.inputDesktopName = "Default";
+  np.elevated = true;
+  await assert.rejects(c.closeWindow(np.win), (e: UiaError) => e.code === "uia_elevated");
+  np.elevated = false;
+  assert.deepEqual(await c.closeWindow(np.win), { state: "closed" });
+  assert.equal(has(), false);
+  assert.deepEqual(await c.closeWindow(np.win), { state: "already_closed" });
+  const shell = f.addWindow(fakeNotepad());
+  shell.win.process = "WindowsTerminal";
+  await assert.rejects(c.closeWindow(shell.win), (e: UiaError) => e.code === "uia_not_supported" && /shells and system tools/.test(e.message));
+  assert.equal(f.wins.includes(shell), true);
+});
