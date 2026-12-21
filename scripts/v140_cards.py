@@ -91,6 +91,11 @@ GO170 = (OWNER_GO.replace("his answers to the eight design questions, design sec
 GO170A = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim; approved 'Yes, build cu17a as revised'). 'It should be based on model selection. Once a model is selected, it will global \
 throughout the app else future model selections will failed. Do it properly and stop fixing without thinking the overall design. There should not be a fallback and reselection of model.' \
 Also: 'The list should be from the providers.' = ONE selection, ONE path, NO fallback.")
+# cu17b (Cheng 21 Dec 2026: he chose Option A of docs/v1.4.0/cu17a-claude-model-list.md, 'Options for Cheng')
+GO170B = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). Chose 'Option A' (the Claude model list comes from Claude Code itself through the bridge) of the cu17a diagnosis. \
+Earlier: 'The list should be from the providers and not something outisde the providers which will failed when the app call the provider.' \
+Applied: NO hand-written Claude model name; if Claude Code cannot answer, Welcome says so plainly and shows NO list (never pinned names: a fallback); \
+ONE path (the bridge starts Claude from the Kheira service); a saved model missing from the live list is KEPT and Welcome says so, never switched by itself; the owner chooses again (Cheng accepted that it asks).")
 # cu12c (Cheng 20 Dec 2026, the test he asked for; the first live run on Ryzen showed the harness never gets a mission past draft)
 GO12C = (OWNER_GO.replace("his answers to the eight design questions, design section 11b", "verbatim, on the computer use test") +
          "'Afterward do the test on computer use with deekseek v4.1 flash 1214 and compare the performance with opus5.5. Which is better.' "
@@ -681,6 +686,31 @@ as " + D + "cu17/ryzen-config-and-ledger.txt); FAIL if the answerer is not the s
 (the release list; name it); run once live into " + D + "cu17a/."],
    test="the five tests of step 2 (red on main) + gate selftest",
    out="hand-added model names; any fallback; changing Ryzen's model beyond restoring it; install or restart; core/ Go; effibit01."),
+
+ C(key="cu17b", kind="fix", who="t3-claude", pts=5, wave=14, tier="complex", after=["cu17a", "cu8e"], go=GO170B,
+   title="v1.4.0 cu17b: Claude model list read from Claude Code through the bridge, no hand-written Claude names",
+   owns=["core/internal/claudebridge/claudebridge.go", "core/internal/claudebridge/claudebridge_test.go", "core/internal/claudebridge/models.go",
+         "core/internal/claudebridge/models_test.go", "core/internal/claudebridge/testdata/**", "core/internal/egress/bridge.go",
+         "core/internal/egress/bridge_models_test.go", "core/internal/egress/egress.go", "core/internal/egress/egress_test.go",
+         AN + "models_catalog.ts", AN + "models_catalog.test.ts", MI + "welcome/providers.ts", MI + "welcome/providers.test.ts",
+         MI + "welcome/api.ts", MI + "welcome/api.test.ts", MI + "welcome/welcome.ts", MI + "welcome/welcome.test.ts",
+         MS + "welcome.mjs", MS + "welcome.test.mjs", D + "cu17b/**", LEARN],
+   accept="bash /home/ngom/trellis-demo/ryzen-test.sh . go && " + ACC("aux-node", "mission"),
+   steps=["Why (VERIFIED on Ryzen, read-only; " + D + "cu17a-claude-model-list.md '## Evidence', '## Verdict', '## Options for Cheng'; on branch sf/trellis-harness/t_3b1ce37a if not on main). \
+Claude Code 2.1.351 lists plain claude-opus-5-5 as its model; the pinned list offers only [1m] ids the provider does not list and omits three it lists; claude-opus-5-5[1m] is refused in the \
+Overlord chat on Ryzen ('needs extra usage on this plan'). NOT KNOWN: why the same id answers outside Kheira (service sign-in vs Windows user not compared). Today the bridge answers only POST \
+/v1/messages (egress/bridge.go L49); names sit in providers.ts L104-112 and welcome.mjs L167-174. " + TR("trail ask 'claude bridge models list'") + " Verify owns with git ls-files.",
+          "Step 1, REPRODUCE FIRST on Ryzen, read-only (tell the orchestrator on topic 27249 before and after; no install, restart or model change; effibit01 never): (a) as the Kheira \
+service's sign-in (say which user), run claude -p with stream-json in and out, send control_request initialize, quote the models part and the version. (b) call the bridge list as it is today, quote the real answer (a 404 counts). Save both in " + D + "cu17b/ (no token, no personal data). If the bridge list cannot be produced, STOP and \
+report with the quoted output: no guess, no code.",
+          "Tests FIRST, red on main, quote the red run: (1) Go: the bridge answers GET /v1/models with the initialize list from a fake claude in testdata; a failing claude gives a plain error. (2) 'Welcome claude provider models come from the live list'. (3) 'no Claude name is hand-written in providers.ts' (and welcome.mjs). (4) 'list-unavailable shows no list \
+and no pinned names': the page says Claude Code did not answer, models empty. (5) 'saved model missing from the list is kept': save and show keep it, a plain line says it is no longer listed, \
+nothing switches.",
+          "Build. Go: GET /v1/models answers the Claude Code initialize list; POST /v1/messages unchanged; Claude starts only from the Kheira service, never from aux or the page. aux: add claude to \
+LISTABLE_PROVIDERS; claude is never 'builtin' (a failed ask = empty list + plain message). Delete every Claude model entry in providers.ts and welcome.mjs; name other hand-written Claude ids outside owns in the handoff, never edit them. A saved model absent from the list: keep it, say 'X is no longer in Claude's list; choose again'.",
+          "Prove (builder, NOT live): ryzen-test.sh . go and ryzen-test.sh . aux-node mission green; quote red and green. Install NOTHING; the orchestrator installs and proves it live. Write " + D + "cu17b/README.md: step 1 quotes, what is VERIFIED, what is a guess."],
+   test="the five tests of step 3 (red on main), named as there; plus the step 1 quotes",
+   out="a pinned or fallback list; a second way to start Claude; choosing a model for the owner; install, restart or live proof; other providers' lists; effibit01."),
 
  C(key="cu15", kind="diagnosis", who="t3-claude", pts=3, wave=14, tier="normal", live=True, after=["cu17a", "cu12e", "cu6a"], go=go(2),
    hold="DECISION CARD (Cheng Q2: yes, Ryzen only). Release only when cu2 or cu12 shows our background input failing on Google Earth or Excel "
