@@ -760,3 +760,317 @@ test("cu6b live-check lock mode (with the fake): pictures and input answer deskt
   const r3 = await lockCheck({ layer: leaky, win: np3.win, say: () => undefined, sleep: async () => { p3++; if (p3 === 1) f3.inputDesktopName = "Winlogon"; if (p3 === 2) f3.inputDesktopName = "Default"; }, pollMs: 1000, lockWaitMs: 5000, unlockWaitMs: 5000 });
   assert.equal(r3.ok, false, "input delivered while locked must fail the check");
 });
+
+// --- v1.4.0 cu22: a one-copy app reuses its window; a start-up window is never the answer ------------------------------------
+// Design docs/v1.4.0/cu0-computer-use-design.md section 13; real handles and pids from docs/v1.4.0/cu20-desktop-open-close-diagnose.md
+// B3, B4. The real LaunchApp text of uia-helper.ps1 RUNS here in PowerShell. Only the edge is faked: the window list, the process
+// list, the start itself, the Start menu and the clock. No program is started, no real window is looked at, no real time passes.
+interface FakeProc {
+  id: number;
+  name: string;
+  /** null: Windows does not let us read it. */
+  path: string | null;
+  /** The Windows user it runs as (default: the owner); "" when that cannot be read. */
+  sid?: string;
+  parent?: number;
+  /** TrellisUiaNative.Elevated: 1 administrator, 0 not (default), -1 cannot tell. */
+  elevated?: 1 | 0 | -1;
+}
+interface FakeWin {
+  handle: number;
+  title: string;
+  pid: number;
+  cls: string;
+  /** Seconds after the launch it is on the screen; `from` below 0 = open before the launch, no `to` = stays. */
+  from: number;
+  to?: number;
+}
+interface Scenario {
+  /** What the helper is sent, as launchRequest() in launch.ts makes it. */
+  req: { exe?: string; args?: string[]; appId?: string; title?: string };
+  /** Windows in Windows' own order, the front one first. */
+  windows: FakeWin[];
+  procs: FakeProc[];
+  /** The Start menu entry of req.appId: its program and its arguments. */
+  link?: { target: string; args?: string };
+  /** The pid Start-Process answers. */
+  startedPid?: number;
+  /** Files on the machine besides the programs of `procs`. */
+  files?: string[];
+}
+interface LaunchResult {
+  ok: boolean;
+  r?: { handle: string; title: string; className: string; pid: number; process: string; reused?: boolean };
+  code?: string;
+  message?: string;
+  /** Fake seconds LaunchApp waited. */
+  seconds: number;
+  started: { file: string; args: string }[];
+}
+
+const OWNER = "S-1-5-21-1-1-1-1001";
+const OTHER_USER = "S-1-5-21-1-1-1-1002";
+
+/** The fakes: functions, which PowerShell finds before a cmdlet of the same name. */
+const PS_FAKES = String.raw`
+$ErrorActionPreference = 'Stop'; $env:SystemRoot = 'C:\Windows'
+class TrellisUiaNative {
+  static [hashtable]$Map = @{}
+  static [int] Elevated([int]$id) { if ([TrellisUiaNative]::Map.ContainsKey($id)) { return [TrellisUiaNative]::Map[$id] }; return -1 }
+}
+$global:Fake = @{ Ms = 0; Procs = @{}; Files = @(); Started = (New-Object System.Collections.ArrayList)
+  S = (ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@SCENARIO@@')))) }
+foreach ($x in @($Fake.S.procs)) {
+  $Fake.Procs[[int]$x.id] = $x; $Fake.Files += [string]$x.path
+  [TrellisUiaNative]::Map[[int]$x.id] = $(if ($null -eq $x.elevated) { 0 } else { [int]$x.elevated })
+}
+$Fake.Files += @($Fake.S.files)
+$Fake.Procs[[int]$PID] = [pscustomobject]@{ id = $PID; name = 'powershell'; path = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' }
+# the clock: only Start-Sleep moves it
+function FakeNow { [DateTime]::new(2026, 12, 21, 10, 0, 0, [DateTimeKind]::Utc).AddMilliseconds($Fake.Ms) }
+function Start-Sleep([int]$Milliseconds, [double]$Seconds) { $Fake.Ms += $Milliseconds + [int](1000 * $Seconds); if ($Fake.Ms -gt 120000) { throw 'LaunchApp was still waiting after 120 s' } }
+# the windows on the screen at the fake time, front to back
+function TopWindows {
+  foreach ($x in @($Fake.S.windows)) {
+    if ($Fake.Ms -lt 1000 * $x.from -or ($null -ne $x.to -and $Fake.Ms -ge 1000 * $x.to)) { continue }
+    [pscustomobject]@{ Current = [pscustomobject]@{ NativeWindowHandle = [int]$x.handle; Name = [string]$x.title; ProcessId = [int]$x.pid; ClassName = [string]$x.cls } }
+  }
+}
+function FakeExplorer([string]$what) { [void]$Fake.Started.Add([ordered]@{ file = 'explorer.exe'; args = $what }) }
+function Start-Process([string]$FilePath, $ArgumentList, [switch]$PassThru) {
+  [void]$Fake.Started.Add([ordered]@{ file = $FilePath; args = [string]$ArgumentList })
+  if ($PassThru) { [pscustomobject]@{ Id = [int]$Fake.S.startedPid } }
+}
+function Test-Path { [CmdletBinding()] param([string]$LiteralPath, [string]$PathType) $Fake.Files -contains $LiteralPath }
+function Get-Process { [CmdletBinding()] param([int]$Id)
+  $x = $Fake.Procs[$Id]; if (-not $x) { throw "no process $Id" }
+  [pscustomobject]@{ Id = $Id; ProcessName = [string]$x.name; Path = $x.path; SessionId = 1 }
+}
+function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName, [string]$Filter)
+  if ($ClassName -ne 'Win32_Process' -or $Filter -notmatch '^ProcessId\s*=\s*(\d+)$') { throw "the fake has no $ClassName with $Filter" }
+  $x = $Fake.Procs[[int]$Matches[1]]
+  if ($x) { [pscustomobject]@{ ProcessId = [int]$x.id; ParentProcessId = [int]$x.parent; ExecutablePath = $x.path } }
+}
+function Invoke-CimMethod { [CmdletBinding()] param([Parameter(Mandatory)]$InputObject, [string]$MethodName)
+  if ($MethodName -ne 'GetOwnerSid') { throw "the fake has no method $MethodName" }
+  $x = $Fake.Procs[[int]$InputObject.ProcessId]
+  [pscustomobject]@{ Sid = $(if ($null -eq $x.sid) { '@@OWNER@@' } elseif ($x.sid) { [string]$x.sid } else { $null }) }
+}
+function New-Object { [CmdletBinding()] param([Parameter(Position = 0)][string]$TypeName, [Parameter(Position = 1)][object[]]$ArgumentList, [string]$ComObject)
+  if (-not $ComObject) { return (Microsoft.PowerShell.Utility\New-Object $TypeName -ArgumentList $ArgumentList) }
+  if ($ComObject -ne 'Shell.Application') { throw "the fake has no $ComObject" }
+  $menu = [pscustomobject]@{}
+  $menu | Add-Member ScriptMethod NameSpace { if ($args[0] -eq 'shell:AppsFolder') { $this } }
+  $menu | Add-Member ScriptMethod ParseName { if ($args[0] -eq $Fake.S.req.appId -and $Fake.S.link) { $this } }
+  $menu | Add-Member ScriptMethod ExtendedProperty { switch ($args[0]) { 'System.Link.TargetParsingPath' { $Fake.S.link.target } 'System.Link.Arguments' { $Fake.S.link.args } } }
+  $menu
+}
+`;
+/** Windows path rules, only for a PowerShell that does not run on Windows. */
+const PS_NOT_WINDOWS = String.raw`
+class WinPath {
+  static [string] GetFileName([string]$p) { return ($p -split '[\\/]')[-1] }
+  static [string] GetFileNameWithoutExtension([string]$p) { return ([WinPath]::GetFileName($p) -replace '\.[^.]*$', '') }
+  static [string] GetFullPath([string]$p) { return ($p -replace '/', '\') }
+}
+function Join-Path([string]$Path, [string]$ChildPath) { $Path.TrimEnd('\') + '\' + $ChildPath }
+`;
+/** Checks first that every start goes to a fake (this may run on the owner's PC), then runs LaunchApp once. */
+const PS_RUN = String.raw`
+foreach ($x in 'Start-Process', 'Start-Sleep', 'Get-Process', 'Get-CimInstance', 'Invoke-CimMethod', 'New-Object', 'Test-Path', 'TopWindows') { if ((Get-Command $x).CommandType -ne 'Function') { throw "$x is not faked" } }
+$out = [ordered]@{ ok = $false }
+try { $out.r = LaunchApp $Fake.S.req; $out.ok = $true } catch { $out.code = [string]$_.Exception.Data['code']; $out.message = $_.Exception.Message; $out.at = $_.ScriptStackTrace }
+$out.seconds = $Fake.Ms / 1000; $out.started = [object[]]$Fake.Started.ToArray()
+[Console]::Out.WriteLine((ConvertTo-Json -InputObject $out -Compress -Depth 5))
+`;
+
+/** The Windows PowerShell of this machine (from WSL too), else pwsh; undefined when neither starts. */
+let shellFound: { exe?: string } | undefined;
+function launchShell(): string | undefined {
+  shellFound ??= { exe: ["powershell.exe", "pwsh"].find((exe) => spawnSync(exe, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 60_000, ...PS_WHERE }).status === 0) };
+  return shellFound.exe;
+}
+// powershell.exe cannot start in a WSL folder without a complaint
+const PS_WHERE = { env: { ...process.env, POWERSHELL_TELEMETRY_OPTOUT: "1" }, ...(fs.existsSync("/mnt/c") ? { cwd: "/mnt/c" } : {}) };
+
+function launchScript(scenario: Scenario, windowsPaths: boolean): string {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const cut = (from: string, to: string): string => {
+    const a = ps.indexOf(`\n${from}`);
+    const b = ps.indexOf(`\n${to}`, a + 1);
+    assert.ok(a > 0 && b > a, `uia-helper.ps1 has "${from}" up to "${to}"`);
+    return ps.slice(a, b);
+  };
+  const swap = (text: string, from: string, to: string): string => {
+    assert.ok(text.includes(from), `the launch code has ${from}`);
+    return text.replaceAll(from, to);
+  };
+  let code = cut("function UiaErr", "function ") + cut("function WinInfo", "function ") + cut("$script:launchRefused = ", "# R100a (v0.11.5)");
+  code = swap(code, "& (Join-Path $env:SystemRoot 'explorer.exe') (", "FakeExplorer (");
+  code = swap(code, "[DateTime]::UtcNow", "(FakeNow)");
+  if (!windowsPaths) code = swap(code, "[System.IO.Path]::", "[WinPath]::");
+  assert.doesNotMatch(code, /&\s*[('"$]|Diagnostics\.Process|\\Start-Process|Invoke-Item|Invoke-Expression|ShellExecute/, "nothing left that starts a real program");
+  assert.doesNotMatch(code, /\]::(Utc)?Now\b|Get-Date|Stopwatch|TickCount|Thread\]::Sleep/, "nothing left that reads the real clock");
+  const fakes = PS_FAKES.replace("@@SCENARIO@@", Buffer.from(JSON.stringify(scenario)).toString("base64")).replace("@@OWNER@@", OWNER);
+  return `${fakes}${windowsPaths ? "" : PS_NOT_WINDOWS}${code}\n${PS_RUN}`;
+}
+
+function runLaunch(scenario: Scenario): LaunchResult {
+  const exe = launchShell()!;
+  const script = launchScript(scenario, exe === "powershell.exe" || process.platform === "win32");
+  const r = spawnSync(exe, ["-NoProfile", "-NonInteractive", "-Command", "$s=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($s))"], { input: script, encoding: "utf8", timeout: 60_000, ...PS_WHERE });
+  const line = (r.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
+  assert.ok(r.status === 0 && line.startsWith("{"), `the harness itself failed (${r.status} ${r.error ?? ""}): ${r.stdout}\n${r.stderr}`);
+  const out = JSON.parse(line) as LaunchResult;
+  assert.ok(out.ok || out.code, `LaunchApp broke, it did not answer: ${line}`);
+  return out;
+}
+
+const launchTest = (name: string, fn: () => void): void => {
+  test(`cu22: ${name}`, (t) => (launchShell() ? fn() : t.skip("no PowerShell on this machine, so the helper's launch code cannot run")));
+};
+
+/** The window LaunchApp must answer, whole; reused only when it was open before. */
+function answers(r: LaunchResult, w: FakeWin, proc: string, opts: { reused?: boolean; within?: number } = {}): void {
+  const said = `answered ${r.ok ? `window ${r.r?.handle} "${r.r?.title}"` : `${r.code}: ${r.message}`} after ${r.seconds} s`;
+  assert.equal(r.ok ? r.r?.handle : r.code, String(w.handle), said);
+  assert.deepEqual(r.r, { handle: String(w.handle), title: w.title, className: w.cls, pid: w.pid, process: proc, ...(opts.reused ? { reused: true } : {}) }, said);
+  assert.ok(r.seconds <= (opts.within ?? 15), said);
+}
+function noWindow(r: LaunchResult, message: RegExp = /^started, but no window appeared in 15 s \(it may be asking for administrator rights on the screen\)$/): void {
+  const said = `answered ${r.ok ? `window ${r.r?.handle} "${r.r?.title}"` : `${r.code}: ${r.message}`} after ${r.seconds} s`;
+  assert.equal(r.ok ? r.r?.handle : r.code, "uia_no_window", said);
+  assert.match(r.message ?? "", message, said);
+}
+
+const EARTH_EXE = "C:\\Program Files\\Google\\Google Earth Pro\\client\\googleearth.exe";
+const EARTH = { req: { appId: "{6D809377-6AF0-444B-8957-A3773F02200E}\\Google\\Google Earth Pro\\client\\googleearth.exe", title: "Google Earth Pro" }, link: { target: EARTH_EXE } };
+const earthProc: FakeProc = { id: 3240, name: "googleearth", path: EARTH_EXE };
+const earthWin: FakeWin = { handle: 3737626, title: "Google Earth Pro", pid: 3240, cls: "Qt5QWindowIcon", from: -60 };
+const EXCEL_EXE = "C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE";
+const EXCEL = { req: { appId: "Microsoft.Office.EXCEL.EXE.15", title: "Excel" }, link: { target: EXCEL_EXE }, procs: [{ id: 54844, name: "EXCEL", path: EXCEL_EXE }] };
+const excelWin: FakeWin = { handle: 8327834, title: "Excel", pid: 54844, cls: "XLMAIN", from: -60 };
+const EDGE_EXE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+const edgeProc: FakeProc = { id: 9100, name: "msedge", path: EDGE_EXE };
+const edgeWin: FakeWin = { handle: 131842, title: "Inbox - Microsoft Edge", pid: 9100, cls: "Chrome_WidgetWin_1", from: -60 };
+
+// 1. the app is open already and makes no new window
+launchTest("Google Earth started again answers its open window, reused", () => {
+  answers(runLaunch({ ...EARTH, procs: [earthProc, edgeProc], windows: [edgeWin, earthWin] }), earthWin, "googleearth", { reused: true });
+});
+launchTest("Excel started again answers its open window, reused", () => {
+  answers(runLaunch({ ...EXCEL, windows: [excelWin] }), excelWin, "EXCEL", { reused: true });
+});
+launchTest("Excel started again with two windows open answers the front one, reused", () => {
+  const front = { ...excelWin, handle: 9990001, title: "budget.xlsx - Excel" };
+  answers(runLaunch({ ...EXCEL, windows: [front, excelWin] }), front, "EXCEL", { reused: true });
+  answers(runLaunch({ ...EXCEL, windows: [excelWin, front] }), excelWin, "EXCEL", { reused: true });
+});
+launchTest("a full program path with no arguments started again answers the open window, reused", () => {
+  answers(runLaunch({ req: { exe: EARTH_EXE, args: [] }, startedPid: 4100, procs: [earthProc], windows: [earthWin] }), earthWin, "googleearth", { reused: true });
+});
+
+// 2. a start-up window is never the answer (its title, handle and pid are real; cu20 did not read its class, this one is made up)
+const opening: FakeWin = { handle: 5968872, title: "Opening - Excel", pid: 54844, cls: "MsoSplash", from: 1 };
+launchTest("Excel's first open answers its real window, not the start-up window Opening - Excel", () => {
+  const book = { ...excelWin, title: "Book1", from: 5 };
+  answers(runLaunch({ ...EXCEL, windows: [{ ...opening, to: 4 }, book] }), book, "EXCEL");
+});
+launchTest("a window with an ordinary title that is gone after 0.6 s is not the answer, the one that stays is", () => {
+  const book = { ...excelWin, title: "Book1 - Excel", from: 3 };
+  answers(runLaunch({ ...EXCEL, windows: [{ ...opening, title: "Excel", to: 1.6 }, book] }), book, "EXCEL");
+});
+launchTest("only the start-up window for 20 s says the app is still starting", () => {
+  const r = runLaunch({ ...EXCEL, windows: [opening] });
+  noWindow(r, /still starting/);
+  assert.ok(r.seconds <= 21, `waited ${r.seconds} s`);
+});
+
+// 3. never another program's or another user's window
+launchTest("a new browser window with the app's name in its title is not Google Earth: its own open window is the answer", () => {
+  const page = { ...edgeWin, handle: 131999, title: "Google Earth Pro - Download - Edge", from: 2 };
+  answers(runLaunch({ ...EARTH, procs: [earthProc, edgeProc], windows: [page, earthWin] }), earthWin, "googleearth", { reused: true });
+});
+launchTest("an open window with the right title of another program is never reused", () => {
+  noWindow(runLaunch({ ...EARTH, procs: [edgeProc], windows: [{ ...edgeWin, title: "Google Earth Pro" }] }));
+});
+launchTest("the open window of another Windows user is never reused", () => {
+  noWindow(runLaunch({ ...EARTH, procs: [{ ...earthProc, sid: OTHER_USER }], windows: [earthWin] }));
+});
+launchTest("an open window whose owner cannot be read is never reused", () => {
+  noWindow(runLaunch({ ...EARTH, procs: [{ ...earthProc, sid: "" }], windows: [earthWin] }));
+});
+launchTest("a new window of another Windows user is never the answer", () => {
+  noWindow(runLaunch({ ...EARTH, procs: [{ ...earthProc, sid: OTHER_USER }], windows: [{ ...earthWin, from: 2 }] }));
+});
+launchTest("a new window whose owner cannot be read, and that Windows does not say runs as administrator, is never the answer", () => {
+  noWindow(runLaunch({ ...EARTH, procs: [{ ...earthProc, path: null, sid: "", elevated: -1 }], windows: [{ ...earthWin, from: 2 }] }));
+});
+launchTest("a new window of an administrator's program is still answered (its owner cannot be read, Windows says administrator)", () => {
+  const w = { ...earthWin, from: 2 };
+  answers(runLaunch({ ...EARTH, procs: [{ ...earthProc, path: null, sid: "", elevated: 1 }], windows: [w] }), w, "googleearth");
+});
+launchTest("a browser started with a web address never takes the owner's open browser window", () => {
+  const r = runLaunch({ req: { exe: EDGE_EXE, args: ["https://example.com/"] }, startedPid: 9200, procs: [edgeProc], windows: [edgeWin] });
+  noWindow(r);
+  assert.deepEqual(r.started, [{ file: EDGE_EXE, args: "https://example.com/" }]);
+});
+launchTest("a Start menu entry with arguments never takes another app's window of the same program", () => {
+  const java = "C:\\Program Files\\Java\\bin\\javaw.exe";
+  noWindow(runLaunch({ req: { appId: "Example.JavaApp", title: "Example App" }, link: { target: java, args: "-jar a.jar" }, procs: [{ id: 6100, name: "javaw", path: java }], windows: [{ handle: 6101, title: "Another Java App", pid: 6100, cls: "SunAwtFrame", from: -60 }] }));
+});
+launchTest("File Explorer never answers the desktop or the taskbar", () => {
+  const explorer = "C:\\Windows\\explorer.exe";
+  noWindow(runLaunch({
+    req: { exe: "explorer.exe", title: "File Explorer" },
+    startedPid: 7100,
+    procs: [{ id: 5200, name: "explorer", path: explorer }],
+    windows: [{ handle: 65800, title: "Taskbar", pid: 5200, cls: "Shell_TrayWnd", from: -60 }, { handle: 65900, title: "Program Manager", pid: 5200, cls: "Progman", from: -60 }],
+  }));
+});
+
+// 4. shells and system tools: refused as before, nothing started, whatever is open
+for (const [what, req, file] of [
+  ["cmd.exe", { exe: "cmd.exe", title: "cmd" }, "C:\\Windows\\System32\\cmd.exe"],
+  ["powershell.exe", { exe: "powershell.exe", title: "powershell" }, "C:\\Windows\\System32\\powershell.exe"],
+  ["the full path of cmd.exe", { exe: "C:\\Windows\\System32\\cmd.exe", args: [] }, "C:\\Windows\\System32\\cmd.exe"],
+  ["a Start menu entry of cmd.exe", { appId: "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\cmd.exe", title: "Command Prompt" }, "C:\\Windows\\System32\\cmd.exe"],
+] as const) {
+  launchTest(`${what} is refused and nothing starts, also with its window open`, () => {
+    const r = runLaunch({ req: { ...req, args: "args" in req ? [] : undefined }, link: { target: file }, procs: [{ id: 8100, name: "shell", path: file }], windows: [{ handle: 8101, title: "Command Prompt", pid: 8100, cls: "ConsoleWindowClass", from: -60 }] });
+    assert.equal(r.code, "uia_not_supported", JSON.stringify(r));
+    assert.match(r.message ?? "", /shells and system tools are not allowed/);
+    assert.deepEqual(r.started, []);
+  });
+}
+
+// 5. first opens stay as they were
+launchTest("Google Earth's first open answers its new window", () => {
+  const w = { ...earthWin, from: 3 };
+  const r = runLaunch({ ...EARTH, procs: [earthProc, edgeProc], windows: [w, edgeWin] });
+  answers(r, w, "googleearth");
+  assert.deepEqual(r.started, [{ file: "explorer.exe", args: `shell:AppsFolder\\${EARTH.req.appId}` }]);
+});
+launchTest("Calculator, whose window belongs to ApplicationFrameHost, answers its new window", () => {
+  const w: FakeWin = { handle: 264310, title: "Calculator", pid: 4776, cls: "ApplicationFrameWindow", from: 1 };
+  const r = runLaunch({ req: { exe: "calc.exe", title: "Calculator" }, startedPid: 8200, files: ["C:\\Windows\\System32\\calc.exe"], procs: [{ id: 4776, name: "ApplicationFrameHost", path: "C:\\Windows\\System32\\ApplicationFrameHost.exe" }], windows: [w] });
+  answers(r, w, "ApplicationFrameHost");
+  assert.equal(r.started.length, 1);
+});
+launchTest("a program that opens a second window answers the new one, not the open one", () => {
+  const w = { ...edgeWin, handle: 131843, title: "New tab - Microsoft Edge", from: 2 };
+  answers(runLaunch({ req: { appId: "MSEdge", title: "Microsoft Edge" }, link: { target: EDGE_EXE }, procs: [edgeProc], windows: [w, edgeWin] }), w, "msedge");
+});
+
+test("cu22: the client keeps reused from the helper's answer", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const win = { handle: "3737626", title: "Google Earth Pro", className: "Qt5QWindowIcon", pid: 3240, process: "googleearth" };
+  let n = 0;
+  const s = standIn(port, "t", (m) => (m !== "launch" ? null : n++ === 0 ? win : { ...win, reused: true }));
+  const c = await hub.helper(2000);
+  assert.equal("reused" in (await c.launch(EARTH.req)), false, "a new window says nothing about reuse");
+  assert.deepEqual(await c.launch(EARTH.req), { ...win, reused: true });
+  s.destroy();
+  await hub.close();
+});

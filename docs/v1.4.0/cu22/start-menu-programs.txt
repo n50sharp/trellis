@@ -1,0 +1,10 @@
+Calculator | Microsoft.WindowsCalculator_8wekyb3d8bbwe!App |  | exists=-
+Discord | com.squirrel.Discord.Discord | C:\Users\<user>\AppData\Local\Discord\app-1.0.9250\Discord.exe | exists=True
+Excel | Microsoft.Office.EXCEL.EXE.15 | C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE | exists=True
+Google Earth Pro | {6D809377-6AF0-444B-8957-A3773F02200E}\Google\Google Earth Pro\client\googleearth.exe | C:\Program Files\Google\Google Earth Pro\client\googleearth.exe | exists=True
+Notepad | Microsoft.WindowsNotepad_8wekyb3d8bbwe!App |  | exists=-
+Paint | Microsoft.Paint_8wekyb3d8bbwe!App |  | exists=-
+Paint 3D | Microsoft.MSPaint_8wekyb3d8bbwe!Microsoft.MSPaint |  | exists=-
+Word | Microsoft.Office.WINWORD.EXE.15 | C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE | exists=True
+sid True
+path C:\WINDOWS\system32\windowspowershell\v1.0\powershell.exe

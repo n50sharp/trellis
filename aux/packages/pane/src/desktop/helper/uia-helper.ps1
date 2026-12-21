@@ -552,8 +552,39 @@ function ArgQuote([string]$a) {
 }
 function ParentOf([int]$id) { try { [int](Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction Stop).ParentProcessId } catch { 0 } }
 function WindowSet { $h = @{}; foreach ($w in (TopWindows)) { try { if ($w.Current.Name) { $h[[string]$w.Current.NativeWindowHandle] = $w } } catch { } }; $h }
+# v1.4.0 cu22 (docs/v1.4.0/cu0-computer-use-design.md section 13; why: docs/v1.4.0/cu20-desktop-open-close-diagnose.md B3, B4). A
+# one-copy app (Google Earth, Excel) makes no new window on a second start: its window that is already open is the answer, flagged
+# reused. A window is the app's own only when its program file is the started one and it runs as the same Windows user; anything
+# that cannot be read (an administrator's program, another user's) counts as not the app's own.
+function ProgramOf([int]$id) { try { [string](Get-Process -Id $id -ErrorAction Stop).Path } catch { '' } }
+function OwnerSid([int]$id) { try { [string](Invoke-CimMethod -InputObject (Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction Stop) -MethodName GetOwnerSid -ErrorAction Stop).Sid } catch { '' } }
+# The program file a Start menu entry starts. Empty for a Store app, and for an entry that passes arguments (a web app, a Java app:
+# one program file, many apps), so those are never reused.
+function StartMenuProgram([string]$appId) {
+  try {
+    $it = (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder').ParseName($appId)
+    if ($it.ExtendedProperty('System.Link.Arguments')) { return '' }
+    [string]$it.ExtendedProperty('System.Link.TargetParsingPath')
+  } catch { '' }
+}
+# Office shows 'Opening - Excel' for a few seconds and then closes it: never the answer
+function IsStartupWindow($w) { $w.Current.Name -match '^Opening - [^-]+$' }
+# The app's window that was open before this start, the front one first (Windows lists windows from front to back)
+function OpenWindowOf([string]$program, $before, [string]$me) {
+  if (-not $program) { return $null }
+  $folders = [System.IO.Path]::GetFileName($program) -eq 'explorer.exe'   # explorer.exe is also the desktop and the taskbar
+  foreach ($w in (TopWindows)) {
+    try {
+      $c = $w.Current
+      if (-not $c.Name -or -not $before.ContainsKey([string]$c.NativeWindowHandle) -or (IsStartupWindow $w)) { continue }
+      if ((ProgramOf $c.ProcessId) -ne $program -or ($folders -and $c.ClassName -ne 'CabinetWClass')) { continue }
+      if ($me -and (OwnerSid $c.ProcessId) -eq $me) { return $w }
+    } catch { }   # it closed while we looked
+  }
+  $null
+}
 function LaunchApp($p) {
-  $exe = [string]$p.exe; $appId = [string]$p.appId; $hint = ([string]$p.title).ToLowerInvariant(); $proc = $null; $base = ''
+  $exe = [string]$p.exe; $appId = [string]$p.appId; $hint = ([string]$p.title).ToLowerInvariant(); $proc = $null; $base = ''; $program = ''
   $before = WindowSet
   if ($exe -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
     # R98: a full program path with arguments (a command line). Shells and system tools are refused by file name; never elevated.
@@ -563,6 +594,7 @@ function LaunchApp($p) {
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { UiaErr 'uia_failed' "$exe is not on this machine" }
     $line = (@(foreach ($a in @($p.args)) { ArgQuote ([string]$a) }) -join ' ')
     $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()
+    if (-not $line) { $program = [System.IO.Path]::GetFullPath($exe) }   # with arguments (a web address for the browser) the owner's open window is never taken
     $proc = if ($line) { Start-Process -FilePath $exe -ArgumentList $line -PassThru } else { Start-Process -FilePath $exe -PassThru }
   } elseif ($exe) {
     if ($exe -notmatch '^[A-Za-z0-9_.-]{1,40}\.exe$') { UiaErr 'uia_not_supported' 'a built-in app is started by its plain file name' }
@@ -571,28 +603,57 @@ function LaunchApp($p) {
     if (-not (Test-Path -LiteralPath $path)) { $path = Join-Path $env:SystemRoot $exe }
     if (-not (Test-Path -LiteralPath $path)) { UiaErr 'uia_failed' "$exe is not on this machine" }
     $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()
+    $program = $path
     $proc = Start-Process -FilePath $path -PassThru
   } elseif ($appId) {
     if ($appId -notmatch '^[A-Za-z0-9_.!{}()\\/:+&, -]{1,260}$') { UiaErr 'uia_not_supported' 'that Start menu id has characters Kheira does not pass on' }
     if (LaunchRefused ($appId -replace '^.*[\\/!]', '')) { UiaErr 'uia_not_supported' 'Kheira does not start that app: shells and system tools are not allowed' }
+    $program = StartMenuProgram $appId
     & (Join-Path $env:SystemRoot 'explorer.exe') ('shell:AppsFolder\' + $appId)
   } else { UiaErr 'uia_failed' 'launch needs an exe or an appId' }
-  $deadline = [DateTime]::UtcNow.AddSeconds(15)
-  while ([DateTime]::UtcNow -lt $deadline) {
+  $me = OwnerSid $PID; $sids = @{}
+  $running = $null -ne (OpenWindowOf $program $before $me)   # the app was open already: a title alone is then not enough
+  $begin = [DateTime]::UtcNow; $starting = 0; $held = ''; $heldAt = 0.0; $bestKey = ''
+  while ($true) {
     Start-Sleep -Milliseconds 300
-    $now = WindowSet; $best = $null; $rank = 99
+    $t = ([DateTime]::UtcNow - $begin).TotalSeconds
+    $now = WindowSet; $best = $null; $rank = 99; $startup = $false
     foreach ($k in $now.Keys) {
       if ($before.ContainsKey($k)) { continue }
-      $c = $now[$k].Current; $r = 9
+      try { $c = $now[$k].Current; $id = $c.ProcessId; $title = $c.Name.ToLowerInvariant(); $cls = $c.ClassName } catch { continue }   # it closed while we looked
+      $r = 9; $file = ProgramOf $id
       # a UWP app (Calculator) is shown by ApplicationFrameHost, so its pid is not the started one: the title decides
-      if ($proc -and $c.ProcessId -eq $proc.Id) { $r = 0 }
-      elseif ($proc -and $base -and (ParentOf $c.ProcessId) -eq $proc.Id) { $r = 1 }   # R98: msedge_proxy.exe hands off to msedge.exe, a child, and exits
-      elseif ($hint -and $c.Name.ToLowerInvariant().Contains($hint)) { $r = 1 }
-      elseif ($base) { $pn = ''; try { $pn = (Get-Process -Id $c.ProcessId -ErrorAction Stop).ProcessName.ToLowerInvariant() } catch { }; if ($pn -eq $base) { $r = 2 } elseif ($base -eq 'explorer' -and $c.ClassName -eq 'CabinetWClass') { $r = 2 } }
-      if ($r -lt $rank) { $rank = $r; $best = $now[$k] }
+      if ($proc -and $id -eq $proc.Id) { $r = 0 }
+      elseif ($starting -and $id -eq $starting) { $r = 0 }   # the program whose start-up window we saw
+      elseif ($program -and $file -eq $program) { $r = 0 }
+      elseif ($proc -and $base -and (ParentOf $id) -eq $proc.Id) { $r = 1 }   # R98: msedge_proxy.exe hands off to msedge.exe, a child, and exits
+      elseif ($running -or $starting) { continue }   # cu22: another program's window, whatever its title says
+      elseif ($hint -and $title.Contains($hint)) { $r = 1 }
+      elseif ($base) { $pn = ''; try { $pn = (Get-Process -Id $id -ErrorAction Stop).ProcessName.ToLowerInvariant() } catch { }; if ($pn -eq $base) { $r = 2 } elseif ($base -eq 'explorer' -and $cls -eq 'CabinetWClass') { $r = 2 } }
+      if ($r -eq 9 -or $r -gt $rank -or ($r -eq $rank -and $k -ne $held)) { continue }   # two that fit alike: stay with the one we are watching
+      if (-not $sids.ContainsKey($id)) { $sids[$id] = OwnerSid $id }
+      # cu22: never another Windows user's window. An owner that cannot be read is accepted only for the process we started and
+      # for a program Windows tells us runs as administrator (the owner's own yes on the screen)
+      if ($me -and $sids[$id] -ne $me -and -not ($proc -and $id -eq $proc.Id) -and ($sids[$id] -or [TrellisUiaNative]::Elevated($id) -ne 1)) { continue }
+      if (IsStartupWindow $now[$k]) { $startup = $true; $starting = $id; continue }
+      $rank = $r; $best = $now[$k]; $bestKey = $k
     }
-    if ($best) { return (WinInfo $best) }
+    if ($best) {
+      # cu22: the answer is a window that stays; one that closes at once was a start-up picture, and the search goes on
+      if ($bestKey -ne $held) { $held = $bestKey; $heldAt = $t }
+      if ($t - $heldAt -ge 1.2 -or $t -ge 20) { try { return (WinInfo $best) } catch { $held = '' } }
+    } else {
+      $held = ''
+      if ($running -and -not $startup -and $t -ge 6) {
+        $w = OpenWindowOf $program $before $me
+        if ($w) { $i = WinInfo $w; $i['reused'] = $true; return $i }
+        $running = $false
+      }
+    }
+    # 20 s at most while something of the app is showing: the overlord stops waiting for the whole answer at 30 s
+    if ($t -ge 20 -or ($t -ge 15 -and -not $best -and -not $startup)) { break }
   }
+  if ($startup) { UiaErr 'uia_no_window' 'the app is still starting: only its start-up window showed in 20 s. Open it again in a moment' }
   UiaErr 'uia_no_window' 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'
 }
 

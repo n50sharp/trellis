@@ -39,9 +39,10 @@ export interface NodeDesktop {
   driver: DesktopDriver;
   /**
    * Starts a desktop app by plain name (notepad, calc, an installed program) in the signed-in user's session and returns
-   * its new window. Absent on a node that is not Windows (desktopSupported() is false). Throws a UiaError with a plain message.
+   * its new window, or, for an app that keeps one copy and was open already, the window it has (`reused`, v1.4.0 cu22: Kheira
+   * did not open that window now). Absent on a node that is not Windows (desktopSupported() is false). Throws a UiaError with a plain message.
    */
-  launch?(name: string, opts?: { args?: string[] }): Promise<{ app: string; window: UiaWindow }>;
+  launch?(name: string, opts?: { args?: string[] }): Promise<{ app: string; window: UiaWindow & { reused?: boolean } }>;
   /**
    * The windows Open app started and that are still open (one look at the desktop; a window the owner closed drops out here).
    * On a node with no desktop session the last known rows are kept (not seeing a window is not the same as it being gone).
@@ -137,7 +138,7 @@ export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
         const r = await launchDesktopApp(layer, name, opts);
         // Keep the window as a pane. The query is the one Open app answers (a frame host's title finds the window, not its process).
         const typed = name.trim().toLowerCase();
-        const w = r.window;
+        const w: UiaWindow & { reused?: boolean } = r.window;
         const title = w.title && w.title.trim() ? w.title : r.app;
         const frame = /^applicationframehost$/i.test(w.process);
         const pane_id = `desktop:${w.handle}`;
@@ -149,7 +150,8 @@ export function createNodeDesktop(o: NodeDesktopOptions): NodeDesktop {
             app: `desktop:${/[\\/:"]/.test(typed) ? r.app.toLowerCase() : typed}`,
             source: "desktop",
             window_query: { name: title, ...(w.process && !frame ? { process: w.process } : {}) },
-            opened_at: new Date(now()).toISOString(),
+            // cu22: a reused window that is a row already keeps the time it was first opened
+            opened_at: (w.reused && opened.get(pane_id)?.row.opened_at) || new Date(now()).toISOString(),
           },
         });
         return r;

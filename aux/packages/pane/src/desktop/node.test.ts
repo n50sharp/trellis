@@ -358,3 +358,58 @@ test("cu9: with no size for the window an act carries its words but no place; th
   assert.equal(s.act?.win_w, undefined);
   assert.equal((await d.shot(`desktop:${c.window.handle}`)).act, undefined, "Calculator was not acted on");
 });
+
+// v1.4.0 cu22 (docs/v1.4.0/cu0-computer-use-design.md section 13): a one-copy app opened again answers the window it already has,
+// flagged reused by the helper. For the node that is the same pane, not a new one.
+import { FakeWindowState } from "./fake.ts";
+
+const EARTH_ID = "{6D809377-6AF0-444B-8957-A3773F02200E}\\Google\\Google Earth Pro\\client\\googleearth.exe";
+const EARTH_WIN: UiaWindow = { handle: "3737626", title: "Google Earth Pro", className: "Qt5QWindowIcon", pid: 3240, process: "googleearth" };
+const reusedOf = (r: { window: UiaWindow }): boolean | undefined => (r.window as UiaWindow & { reused?: boolean }).reused;
+
+/** A node where Google Earth is in the Start menu; `again()` makes the next launches answer the open window, as the helper does. */
+function earthNode() {
+  const n = notepadNode();
+  n.uia.startApps = [{ name: "Google Earth Pro", appId: EARTH_ID }];
+  n.uia.launchable[EARTH_ID] = () => new FakeWindowState({ ...EARTH_WIN });
+  const again = () => {
+    n.uia.launch = async () => {
+      const answer: UiaWindow & { reused: boolean } = { ...EARTH_WIN, reused: true };
+      return answer;
+    };
+  };
+  return { ...n, again };
+}
+
+test("cu22: opening Google Earth again answers the same window as reused; it stays one pane row with its first opened_at", async () => {
+  const { d, tick, again } = earthNode();
+  const first = await d.launch!("google earth pro");
+  assert.equal(reusedOf(first), undefined, "a new window is not reused");
+  const [row] = await d.panes();
+  assert.equal(row!.opened_at, "2026-12-02T10:00:00.000Z");
+  tick(90_000);
+  again();
+  const second = await d.launch!("google earth pro");
+  assert.equal(reusedOf(second), true);
+  assert.equal(second.window.handle, first.window.handle);
+  assert.deepEqual(await d.panes(), [row], "one row, opened when it was first opened");
+});
+
+test("cu22: a reused window this node has no row for (Kheira was restarted) becomes a row, opened now", async () => {
+  const { uia, d, tick, again } = earthNode();
+  uia.addWindow(new FakeWindowState({ ...EARTH_WIN }));
+  tick(90_000);
+  again();
+  const r = await d.launch!("google earth pro");
+  assert.equal(reusedOf(r), true);
+  assert.deepEqual((await d.panes()).map((x) => [x.pane_id, x.app, x.opened_at]), [["desktop:3737626", "desktop:google earth pro", "2026-12-02T10:01:30.000Z"]]);
+});
+
+test("cu22: a shell is refused before the helper is asked to start anything", async () => {
+  const { uia, d } = earthNode();
+  let asked = 0;
+  uia.launch = async () => (asked++, { ...EARTH_WIN });
+  await assert.rejects(d.launch!("cmd"), (e: UiaError) => e.code === "uia_not_supported" && /shells and system tools are not allowed/.test(e.message));
+  assert.equal(asked, 0);
+  assert.deepEqual(await d.panes(), []);
+});
