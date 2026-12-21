@@ -125,6 +125,19 @@ GO12E = (OWNER_GO.replace("his answers to the eight design questions, design sec
 GO200 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Again i have issues with the approach was it not working in the past versions before the model issues. Now it completely not working. "
          "Need to scan and analyse properly and don't jump to solution. I need to know why it not working now and what has changed.' Then 'Yes' to one diagnosis card. "
          "Applied: diagnose only, NO product change and NO test change; the fix, if any, is a separate card the owner approves.")
+# cu21-cu26 (Cheng 21 Dec 2026, after the cu20 diagnosis: 'All' = A, B1, B2, B3; force close before any run; chiefengineer review vs Hermes)
+FORCE = "'Before any run can you force close all the apps you going to open' (the run force-closes Notepad, Calculator, Excel, Google Earth Pro and Paint on Ryzen first; unsaved text is discarded, never saved). "
+GO21 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). On the cu20 findings (docs/v1.4.0/cu20-desktop-open-close-diagnose.md, Fix card proposal) he answered 'All' (A, B1, B2, B3). Also: " + FORCE +
+        "Applied here: test files only, NO Kheira product file, NO install; the test must reach a model.")
+GO22 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). On the cu20 findings he answered 'All' (cards A, B1, B2, B3). Applied here: B2, a second open of a one-copy app reuses its window; "
+        "needs a Ryzen install later, only on his yes.")
+GO23 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). On the cu20 findings he answered 'All' (cards A, B1, B2, B3). Applied here: B3, Paint opens; needs a Ryzen install later, only on his yes.")
+GO24 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). On the cu20 findings he answered 'All' (cards A, B1, B2, B3). Applied here: B1 part 1 of 2 (B1 was 8 points; split at the 5-point cap). "
+        "ORCHESTRATOR DECISION, not asked: when an app asks to save, Kheira never clicks Save or Don't save; it reports 'asks to save' and leaves the window open. He may change this.")
+GO25 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). On the cu20 findings he answered 'All' (cards A, B1, B2, B3). Applied here: B1 part 2 of 2, close-app works for a desktop window Kheira opened; "
+        "needs a Ryzen install later, only on his yes.")
+GO26 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Separately can get chiefengineer to review the codes versa the computer use code' and 'Why is it work for hermes and not for kheira'. "
+        "Applied: a design review by chiefengineer, reviewed by Reach; read-only, no product change; Hermes's computer_use is cua-driver based (tools/computer_use/), Kheira's is its own build (cu0 design, Cheng Q1).")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -842,6 +855,70 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Step 4, write " + D + "cu20-desktop-open-close-diagnose.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted line), '## Verdict' (per cause PROVEN or NOT PROVEN and what would prove it), '## Fix card proposal' (smallest cards that make the desktop test reach a model: test-only versus a Kheira close/reuse feature, each with owns and cost; the owner decides; do not create them). Raw replies under " + D + "cu20/"],
    test="none (diagnosis); raw open-app answers for the five apps, before/after process and window lists, and the driver.py versus real reply table quoted",
    out="any product file, test or setting change; install or restart; Ryzen's model; lock or unlock; effibit01; fleet-wide actions; creating the fix cards."),
+
+ C(key="cu21", kind="fix", who="t3-claude", pts=5, wave=19, after=["cu20"], go=GO21,
+   title="v1.4.0 cu21: make the Ryzen desktop test match what Ryzen really answers, so a model is reached",
+   owns=["scripts/regress-desktop/driver.py", "scripts/regress-desktop/remote.sh", "scripts/regress-desktop/run.sh", "scripts/regress-desktop/analyse.py",
+         "scripts/regress-desktop/selftest.py", "scripts/regress-desktop/selftest_apps.py", "scripts/regress-desktop/requests.tsv",
+         "scripts/regress-desktop/requests_apps.tsv", "scripts/regress-desktop/README.md", "scripts/regress-desktop/testdata/**", D + "cu21/**", LEARN],
+   accept="python3 -I scripts/regress-desktop/selftest.py && python3 -I scripts/regress-desktop/selftest_apps.py && echo accept-ok",
+   steps=["Why (VERIFIED, " + D + "cu20-desktop-open-close-diagnose.md, Evidence C rows 1-11): the test's fake node answers differently from Ryzen, so the self-test is green while every live request ends before the chat. Read that file's 'Fix card proposal', card A: it is this card.",
+          "Tests FIRST, red on main (quote the red run). Copy the raw replies of " + D + "cu20/ (open-app answers, the 501 close, the 502s, pane rows, the consent ask, the chat message keys) into scripts/regress-desktop/testdata/real-*.json and make the fake node serve exactly those. Red: (1) the program id comes from window.pid; (2) the ask 'I need your approval to do this: Let Kheira use EXCEL?' is approved; (3) the Earth pane app 'desktop:google earth pro' matches; (4) a 501 close never ends a request as 'refused'; (5) Excel's start-up window is replaced by the real window found by program id; (6) model calls read 'not measured', never 0.",
+          "Build, test files only: (a) the three reads of step 2 (pid, consent text, Earth id). (b) Stop calling close-app; add remote.sh close <handle> <pid> that sends UI Automation Close() only to window handles this test opened (opened.json), a window that asks to save is reported, never saved. (c) FIRST, before any request of a run (owner, 21 Dec): force-close Notepad, Calculator, Excel, Google Earth Pro and Paint on Ryzen (remote.sh, Stop-Process by name; print what was open; fail the run if one stays), same as the orchestrator's ryzen_force_close.sh; Notepad's restored '*cu2-np.txt' is blanked by the blank step. (d) After open-app find the window by program id, never a second open in one request. (e) Paint: the preflight uses the lookup open-app uses and STOPS with a plain reason (cu23 fixes Paint). (f) analyse.py prints 'model calls: not measured' and counts chat turns.",
+          "Run the accept, quote red then green. Live gate (the orchestrator, Ryzen, no install needed): run.sh --set desktop and --set apps; pass = chat-sends equals the request count for Notepad, Calculator, Google Earth and Excel, and none of those apps is left open."],
+   test="the six red checks of step 2 on the real replies, red on main, green after; selftest.py and selftest_apps.py pass",
+   out="any Kheira product file; install; Paint opening (cu23); a real Kheira close (cu24, cu25); effibit01; lock or unlock."),
+ C(key="cu22", kind="fix", who="t3-claude", pts=5, wave=19, after=["cu20"], go=GO22,
+   title="v1.4.0 cu22: opening a one-copy app again reuses its window; Excel uses its real window",
+   owns=["aux/packages/pane/src/desktop/helper/uia-helper.ps1", "aux/packages/pane/src/desktop/helper.test.ts", "aux/packages/pane/src/desktop/node.ts",
+         "aux/packages/pane/src/desktop/node.test.ts", D + "cu22/**", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (VERIFIED, " + D + "cu20-desktop-open-close-diagnose.md Evidence B3, B4): a second launch of Google Earth or Excel makes no new window, uia-helper.ps1 LaunchApp (about lines 555-600) accepts only a NEW window, so open-app answers 502 'no window appeared in 15 s'; Excel's answer names its start-up window 'Opening - Excel', gone within seconds. NOT PROVEN: that reuse fixes the owner's real second open (the live check proves it). " + TR("trail skeleton aux/packages/pane/src/desktop/helper/uia-helper.ps1", "trail callers LaunchApp"),
+          "Tests FIRST, red on main (quote the red run), in helper.test.ts and node.test.ts with the fake helper: (1) launching an app whose process is already running and makes no new window answers with that process's existing top-level window, flagged as reused; (2) an app whose start-up window disappears (Excel) is answered with its real main window, found by program id after the start-up window is gone; (3) a window that belongs to another program or user is never returned; (4) the refused-app rule (shells and system tools) is unchanged.",
+          "Build to make them green; change nothing else. Run the accept (ryzen-test.sh . pane), quote red then green. Live gate after a later install (the orchestrator installs, never the builder): open Google Earth and Excel twice each through open-app on Ryzen; the second answers 200 with the same window."],
+   test="the four checks of step 2, red on main, green after",
+   out="closing windows (cu24, cu25); Paint (cu23); install; the desktop test files (cu21); effibit01."),
+ C(key="cu23", kind="fix", who="t3-claude", pts=3, wave=20, after=["cu22"], go=GO23,
+   title="v1.4.0 cu23: Paint opens through open-app (Store alias lookup)",
+   owns=["aux/packages/pane/src/desktop/launch.ts", "aux/packages/pane/src/desktop/launch.test.ts", "aux/packages/pane/src/desktop/helper/uia-helper.ps1",
+         "aux/packages/pane/src/desktop/helper.test.ts", D + "cu23/**", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (VERIFIED, " + D + "cu20-desktop-open-close-diagnose.md Evidence B5): Paint is installed (Store app, alias in the per-user WindowsApps folder, Microsoft.Paint_8wekyb3d8bbwe!App) but LaunchApp looks only in System32 and the Windows folder (uia-helper.ps1 about lines 565-572), so open-app answers 502 'mspaint.exe is not on this machine'. NOT PROVEN: that Paint opens once the lookup is widened (the live check proves it). " + TR("trail skeleton aux/packages/pane/src/desktop/launch.ts"),
+          "Tests FIRST, red on main: (1) a built-in app not found in the two Windows folders is looked up in the current user's app-alias folder (%LOCALAPPDATA%\\Microsoft\\WindowsApps) and, if absent there, started by its Store app id; (2) only apps already on the allowed list use this lookup; (3) shells, system tools and every name the refused list holds stay refused; (4) a name that is on no list still answers 'is not on this machine'.",
+          "Build to green; run the accept (ryzen-test.sh . pane), quote red then green. Live gate after a later install (orchestrator): one open-app Paint on Ryzen answers 200 with a Paint window."],
+   test="the four checks of step 2, red on main, green after",
+   out="closing windows; reuse of windows (cu22); install; the desktop test files; effibit01."),
+ C(key="cu24", kind="fix", who="t3-claude", pts=5, wave=21, after=["cu23"], go=GO24,
+   title="v1.4.0 cu24: the desktop helper can close a window Kheira opened (part 1 of 2, helper verb)",
+   owns=["aux/packages/pane/src/desktop/helper/uia-helper.ps1", "aux/packages/pane/src/desktop/helper.ts", "aux/packages/pane/src/desktop/helper.test.ts",
+         "aux/packages/pane/src/desktop/types.ts", "aux/packages/pane/src/desktop/fake.ts", D + "cu24/**", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (VERIFIED, " + D + "cu20-desktop-open-close-diagnose.md B6): close-app answers 501 'Kheira does not close desktop apps yet' by design since 1 Dec; apps Kheira opens stay open. This card adds only the helper's verb; cu25 wires the route. " + TR("trail skeleton aux/packages/pane/src/desktop/helper.ts", "trail skeleton aux/packages/pane/src/desktop/helper/uia-helper.ps1"),
+          "Tests FIRST, red on main (fake helper, fake.ts): (1) a 'close' verb takes a window handle and its program id and closes that window through UI Automation (WindowPattern.Close); (2) a window whose program id does not match the handle is refused; (3) an app that answers with a save prompt is reported as 'asks to save', the helper never clicks Save or Don't save, the window stays open; (4) a window already gone answers 'already closed'; (5) the refused-app list applies to close as to launch.",
+          "Build to green; run the accept (ryzen-test.sh . pane), quote red then green. Notepad's restored tab and Excel's save question are Windows and Office behaviour: report, never decide for the owner. Live gate after cu25 and a later install (orchestrator)."],
+   test="the five checks of step 2, red on main, green after",
+   out="the close-app web route and messages (cu25); install; reuse of windows (cu22); Paint (cu23); effibit01."),
+ C(key="cu25", kind="fix", who="t3-claude", pts=3, wave=22, after=["cu24"], go=GO25,
+   title="v1.4.0 cu25: close-app closes a desktop window Kheira opened (part 2 of 2, route and messages)",
+   owns=["aux/packages/mission/src/openapp/minion.ts", "aux/packages/mission/src/openapp/service.ts", "aux/packages/mission/src/openapp/service.test.ts",
+         "aux/packages/mission/src/openapp/kheira_names.test.ts", "aux/packages/mission/src/openapp/desktop.test.ts", "aux/packages/aux-node/src/wire_ui_minion.ts",
+         "aux/packages/aux-node/src/r81_open_desktop.test.ts", "aux/packages/pane/src/desktop/node.ts", "aux/packages/pane/src/desktop/node.test.ts", D + "cu25/**", LEARN],
+   accept=ACC("mission", "pane", "aux-node"),
+   steps=["Why (VERIFIED, " + D + "cu20-desktop-open-close-diagnose.md B6, D): DESKTOP_CLOSE_MESSAGE in minion.ts and tests pin 'Close it on the machine; Kheira does not close desktop apps yet' (desktop.test.ts, r81_open_desktop.test.ts, kheira_names.test.ts, service.ts). cu24 gave the helper a close verb. " + TR("trail callers DESKTOP_CLOSE_MESSAGE", "trail skeleton aux/packages/mission/src/openapp/service.ts"),
+          "Tests FIRST, red on main: (1) close-app on a desktop pane that Kheira opened calls the helper close and answers 200 when closed; (2) a desktop pane Kheira did NOT open (the owner's own window) is refused with a plain reason; (3) 'asks to save' from the helper is answered as that, the window stays open; (4) browser and minion page close-app is unchanged. Change the tests that pin the old 501 sentence on purpose and say so in the handoff.",
+          "Build to green; run the accept (ryzen-test.sh . mission pane aux-node), quote red then green. Live gate after a later install (orchestrator): open Calculator, close it through close-app on Ryzen."],
+   test="the four checks of step 2, red on main, green after",
+   out="the helper verb (cu24); reuse of windows (cu22); Paint (cu23); install; effibit01."),
+ C(key="cu26", kind="design", who="chiefengineer", pts=3, wave=19, after=["cu20"], go=GO26,
+   title="v1.4.0 cu26 design: Kheira's computer use code against Hermes's computer_use code, and why Hermes works",
+   owns=[D + "cu26-hermes-vs-kheira-computer-use.md", LEARN],
+   accept=DOCACC(D + "cu26-hermes-vs-kheira-computer-use.md"),
+   steps=["Why. Cheng 21 Dec: 'Why is it work for hermes and not for kheira'. VERIFIED: Hermes's computer_use (/home/ngom/.hermes/hermes-agent/tools/computer_use/: schema.py, tool.py, cua_backend_*.py, permissions.py) drives the desktop through cua-driver (macOS, Windows, Linux; /home/ngom/.local/bin/cua-driver on this box); Kheira's is its own build on a PowerShell UI Automation helper (aux/packages/pane/src/desktop/, mission/src/openapp/; design " + D + "cu0-computer-use-design.md; Cheng Q1 'build our own'). NOT KNOWN: where Hermes's computer use has really worked (which OS, which apps), and whether it works on a Windows desktop at all. Do not assume. " + TR("trail map", "trail skeleton aux/packages/pane/src/desktop/node.ts"),
+          "Step 1, Hermes side, read only. Per action (open or focus an app, window list, capture, click, type, key, scroll, close, wait for a window): which function, which driver call, how it finds a window, how it handles a second open and a close, what it returns to the model, its error codes. Quote file and line. Where it has been run in this fleet: session history or logs, quoted; otherwise NOT KNOWN.",
+          "Step 2, Kheira side, same table, from the code and from " + D + "cu20-desktop-open-close-diagnose.md (VERIFIED causes there are not to be re-argued, only compared).",
+          "Step 3, write " + D + "cu26-hermes-vs-kheira-computer-use.md: '## 1. Question', '## Evidence' (the two tables side by side, each cell with file:line, VERIFIED / NOT KNOWN), '## Options' (what Kheira could take over from Hermes: the vocabulary, the verdict ladder, Cua Driver itself side by side as design Q2 allowed; each with cost, risk, rollback), '## Verdict' (why it works there and not here, PROVEN or NOT PROVEN with what would prove it; OWNER DECIDES where open), '## Cards' (build cards in the form of scripts/v140_cards.py, not created)."],
+   test="none (design); the two tables, every cell sourced",
+   out="any product change; a Cua Driver install on Ryzen (design Q2: only on the orchestrator's report); effibit01; creating the cards."),
 ]
 
 
