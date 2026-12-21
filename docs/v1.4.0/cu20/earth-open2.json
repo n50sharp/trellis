@@ -1,0 +1,16 @@
+{
+ "at": "2026-12-21T22:36:53+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "Google Earth Pro"
+ },
+ "http_status": 502,
+ "secs": 19.68,
+ "answer": {
+  "error": {
+   "code": "uia_no_window",
+   "message": "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)",
+   "retryable": false
+  }
+ }
+}

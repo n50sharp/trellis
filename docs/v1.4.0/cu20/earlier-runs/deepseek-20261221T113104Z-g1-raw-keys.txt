@@ -1,0 +1,4 @@
+resp keys ['msg_id', 'patch', 'say', 'steps', 'stop_reason']
+msg keys owner ['at', 'msg_id', 'role', 'text']
+msg keys agent ['at', 'msg_id', 'patch', 'role', 'steps', 'text']
+panes_left (desktop only) [('desktop:2558136', '*cu2-np.txt - Notepad', 'desktop:notepad'), ('desktop:10223884', 'Calculator', 'desktop:calculator'), ('desktop:14225250', 'Google Earth Crash Detected', 'desktop:google earth pro')]

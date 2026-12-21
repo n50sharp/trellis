@@ -1,0 +1,12 @@
+# B0: Ryzen start state, 2026-12-21 22:30 +08 (windows of the five apps only; the other windows on the owner desktop are not recorded)
+total_top_level 18
+W handle=8786130 pid=61292 proc=EXCEL class=XLMAIN title=[Excel]
+W handle=14225250 pid=55456 proc=googleearth class=Qt5QWindowIcon title=[Google Earth Crash Detected]
+W handle=10223884 pid=49724 proc=ApplicationFrameHost class=ApplicationFrameWindow title=[Calculator]
+W handle=2558136 pid=52684 proc=Notepad class=Notepad title=[*cu2-np.txt - Notepad]
+# processes of the five apps at that time (from the first ps list)
+26984 CalculatorApp session 1 start 21/12/2026 7:30:49 pm
+61292 EXCEL session 1 start 7:32:37 pm
+55456 googleearth session 1 start 7:31:16 pm
+52684 Notepad session 1 start 7:30:30 pm
+49724 ApplicationFrameHost session 1 start 13/12/2026

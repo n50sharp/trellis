@@ -1,0 +1,26 @@
+{
+ "at": "2026-12-21T22:33:01+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "notepad"
+ },
+ "http_status": 200,
+ "secs": 2.38,
+ "answer": {
+  "pane_id": "desktop:4459286",
+  "node_id": "n-local",
+  "title": "Untitled - Notepad",
+  "desktop_app": "notepad",
+  "window": {
+   "title": "Untitled - Notepad",
+   "process": "Notepad",
+   "pid": 37828
+  },
+  "window_query": {
+   "name": "Untitled - Notepad",
+   "process": "Notepad"
+  },
+  "source": "owner_open_app",
+  "opened_by": "<owner>"
+ }
+}

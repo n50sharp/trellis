@@ -1,0 +1,20 @@
+## earth-0-before.json
+   panes []
+    total_top_level 14
+    P pid=49724 name=ApplicationFrameHost session=1 start=2026-12-13T08:33:26.4907204+08:00
+## earth-1-after-open1.json
+   panes [('desktop:3737626', 'Google Earth Pro', 'desktop:google earth pro')]
+    total_top_level 15
+    W handle=3737626 pid=3240 proc=googleearth class=Qt5QWindowIcon title=[Google Earth Pro]
+    P pid=49724 name=ApplicationFrameHost session=1 start=2026-12-13T08:33:26.4907204+08:00
+    P pid=3240 name=googleearth session=1 start=2026-12-21T22:36:33.2575436+08:00
+## earth-2-after-open2.json
+   panes [('desktop:3737626', 'Google Earth Pro', 'desktop:google earth pro')]
+    total_top_level 15
+    W handle=3737626 pid=3240 proc=googleearth class=Qt5QWindowIcon title=[Google Earth Pro]
+    P pid=49724 name=ApplicationFrameHost session=1 start=2026-12-13T08:33:26.4907204+08:00
+    P pid=3240 name=googleearth session=1 start=2026-12-21T22:36:33.2575436+08:00
+## earth-open1.json
+   2026-12-21T22:36:29+0800 HTTP 200 7.57 s {"pane_id": "desktop:3737626", "node_id": "n-local", "title": "Google Earth Pro", "desktop_app": "Google Earth Pro", "window": {"title": "Google Earth Pro", "process": "googleearth", "pid": 3240}, "window_query": {"name": "Google Earth Pro", "process": "googleearth"}, "source": "owner_open_app", "opened_by": "<owner>"}
+## earth-open2.json
+   2026-12-21T22:36:53+0800 HTTP 502 19.68 s {"error": {"code": "uia_no_window", "message": "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)", "retryable": false}}

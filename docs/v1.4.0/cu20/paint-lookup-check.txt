@@ -1,0 +1,29 @@
+time 2026-12-21T22:40:56.7902306+08:00
+--- OS
+Microsoft Windows 11 Pro build 26300
+--- Get-AppxPackage (name like *paint*), all users view as current user
+Microsoft.MSPaint 6.2410.13017.0 C:\Program Files\WindowsApps\Microsoft.MSPaint_6.2410.13017.0_x64__8wekyb3d8bbwe
+Microsoft.Paint 11.2609.441.0 C:\Program Files\WindowsApps\Microsoft.Paint_11.2609.441.0_x64__8wekyb3d8bbwe
+(end appx; empty above = none)
+--- Get-AppxPackage Microsoft.Paint exactly
+Microsoft.Paint 11.2609.441.0
+(end)
+--- Get-Command mspaint.exe, mspaint
+C:\Users\<user>\AppData\Local\Microsoft\WindowsApps\mspaint.exe
+C:\Users\<user>\AppData\Local\Microsoft\WindowsApps\mspaint.exe
+(end)
+--- where.exe mspaint.exe
+C:\Users\<user>\AppData\Local\Microsoft\WindowsApps\mspaint.exe
+--- the two paths open-app (uia-helper.ps1 LaunchApp) tests
+C:\WINDOWS\System32\mspaint.exe exists=False
+C:\WINDOWS\mspaint.exe exists=False
+--- WindowsApps alias folder
+alias folder C:\Users\<user>\AppData\Local\Microsoft\WindowsApps exists=True
+Microsoft.Paint_8wekyb3d8bbwe 1
+mspaint.exe 0
+--- Get-StartApps match paint
+Paint | Microsoft.Paint_8wekyb3d8bbwe!App
+Paint 3D | Microsoft.MSPaint_8wekyb3d8bbwe!Microsoft.MSPaint
+(end startapps)
+--- Windows optional features: any Paint capability
+(end capability)

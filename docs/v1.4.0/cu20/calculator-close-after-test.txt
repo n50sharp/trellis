@@ -1,0 +1,5 @@
+closing ApplicationFrameHost handle=1313890 pid=49724 title=[Calculator]
+  Close() sent
+closing ApplicationFrameHost handle=6620954 pid=49724 title=[Calculator]
+  Close() sent
+after 4 s:

@@ -1,0 +1,31 @@
+===== 20261220T205626Z-claude-opus-5-5/x1.jsonl
+open {"status": 200, "resp": {"pane_id": "desktop:9704126", "node_id": "n-local", "title": "Opening - Excel", "desktop_app": "Excel", "window": {"title": "Opening - Excel", "process": "EXCEL", "pid": 67088}, "window_query": {"name": "Opening - Excel", "process": "EXCEL"}, "source": "owner_open_app", "opened_by": "<owner>"}}
+send {"text": "Excel is already open. Start a new blank workbook. Type 12 in cell A1, 34 in A2 and 56 in A3, then tell me what A1, A2 and A3 hold."}
+step {"step": {"at": "2026-12-20T20:58:05.506Z", "kind": "action", "text": "looked at the open apps"}}
+step {"step": {"at": "2026-12-20T20:58:05.513Z", "kind": "result", "text": "done", "ok": true}}
+step {"step": {"at": "2026-12-20T20:58:08.307Z", "kind": "action", "text": "used desktop snapshot"}}
+step {"step": {"at": "2026-12-20T20:58:13.732Z", "kind": "result", "text": "done", "ok": true}}
+step {"step": {"at": "2026-12-20T20:58:13.741Z", "kind": "action", "text": "looked up what desktop:excel can read"}}
+step {"step": {"at": "2026-12-20T20:58:15.478Z", "kind": "result", "text": "done", "ok": true}}
+step {"step": {"at": "2026-12-20T20:58:25.799Z", "kind": "action", "text": "used desktop act"}}
+step {"step": {"at": "2026-12-20T20:58:29.609Z", "kind": "approval", "text": "waiting for your approval: Let Kheira use EXCEL? (Kheira cannot tell which program thi…"}}
+ask {"ask_kind": "act", "text": "I need your approval to do this: Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission. I will wait 2 minutes. Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission.", "answer": "deny", "status": 200, "resp": {"request_id": "01MAAKZCTGMWWNQ596MJR78JNT", "state": "denied"}}
+step {"step": {"at": "2026-12-20T20:58:31.875Z", "kind": "approval", "text": "you denied: Let Kheira use EXCEL? (Kheira cannot tell which program thi…"}}
+step {"step": {"at": "2026-12-20T20:58:31.891Z", "kind": "result", "text": "failed: approval_denied No yes from the owner for Kheira using EXCEL: the own…", "ok": false}}
+post_returned {"status": 200, "resp": {"msg_id": "am_bb556bb8", "say": "Overlord: Not done — the \"Blank workbook\" click was denied in the approval step, so nothing was started and Excel still shows its start screen. I won't re-send that request on its own; if it was denied by accident, say the word (or approve it the next time the card appears) and I'll continue with filling A1, A2 and A3.\n\nNote: no action was run on the screen in this turn.", "patch": null, "steps": [{"at": "2026-12-20T20:58:05.506Z", "kind": "action", "text": "looked at the open apps"}, {"at": "2026-12-20T20:58:05.513Z", "kind": "resu
+read {"ok": false, "lines": ["STOP: uia needs a number as the program id, not 'None'"]}
+close {"pane_id": "desktop:9704126", "status": 501, "resp": {"error": {"code": "E_NOT_SUPPORTED", "message": "Close it on the machine; Kheira does not close desktop apps yet", "retryable": false}}}
+end {"secs": 38.1, "steps": 10, "post_status": 200, "left_open": false}
+===== 20261221T112408Z-deepseek_deepseek-v4.1-flash-1214_tee/g1.jsonl
+open {"status": 200, "resp": {"pane_id": "desktop:9634638", "node_id": "n-local", "title": "Google Earth Crash Detected", "desktop_app": "Google Earth Pro", "window": {"title": "Google Earth Crash Detected", "process": "googleearth", "pid": 46204}, "window_query": {"name": "Google Earth Crash Detected", "process": "googleearth"}, "source": "owner_open_app", "opened_by": "<owner>"}}
+send {"text": "Google Earth Pro is already open. Show me the app."}
+step {"step": {"at": "2026-12-21T11:24:26.588Z", "kind": "action", "text": "looked at the open apps"}}
+step {"step": {"at": "2026-12-21T11:24:26.593Z", "kind": "result", "text": "done", "ok": true}}
+step {"step": {"at": "2026-12-21T11:24:26.596Z", "kind": "action", "text": "used desktop snapshot"}}
+step {"step": {"at": "2026-12-21T11:24:31.911Z", "kind": "result", "text": "done", "ok": true}}
+step {"step": {"at": "2026-12-21T11:24:36.509Z", "kind": "action", "text": "used canvas show"}}
+step {"step": {"at": "2026-12-21T11:24:36.512Z", "kind": "result", "text": "done", "ok": true}}
+post_returned {"status": 200, "resp": {"msg_id": "am_606e5728", "say": "Overlord: I put Google Earth Pro on the Main canvas, but it is showing a crash-recovery dialog, not the globe.\n\n**What the window shows**\n- Title: \"Google Earth Crash Detected\"\n- Message: \"Google Earth may not have started up or shut down correctly when last run. Would you like to launch the Repair Tool, or attempt to continue starting Google Earth?\"\n- Buttons: \"Launch Repair Tool\" and \"Continue\"\n\nOnly this small dialog window is attached to Google Earth right now. Tell me which button to click: Continue to try starting G
+read {"ok": false, "lines": ["STOP: uia needs a number as the program id, not 'None'"]}
+close {"pane_id": "desktop:9634638", "status": 501, "resp": {"error": {"code": "E_NOT_SUPPORTED", "message": "Close it on the machine; Kheira does not close desktop apps yet", "retryable": false}}}
+end {"secs": 19.1, "steps": 6, "post_status": 200, "left_open": true}

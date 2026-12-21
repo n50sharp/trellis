@@ -1,0 +1,14 @@
+{
+ "name": "2-after-open2",
+ "panes_status": 200,
+ "desktop_panes": [],
+ "windows": [
+  "total_top_level 15",
+  "W handle=8327834 pid=54844 proc=EXCEL class=XLMAIN title=[Excel]"
+ ],
+ "processes": [
+  "2026-12-21T22:39:49.6777539+08:00",
+  "P pid=49724 name=ApplicationFrameHost session=1 start=2026-12-13T08:33:26.4907204+08:00",
+  "P pid=54844 name=EXCEL session=1 start=2026-12-21T22:38:54.8895815+08:00"
+ ]
+}

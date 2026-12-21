@@ -1,0 +1,16 @@
+{
+ "at": "2026-12-21T22:41:55+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "Paint"
+ },
+ "http_status": 502,
+ "secs": 0.85,
+ "answer": {
+  "error": {
+   "code": "uia_failed",
+   "message": "mspaint.exe is not on this machine",
+   "retryable": false
+  }
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "name": "1-after-open1",
+ "panes_status": 200,
+ "desktop_panes": [
+  {
+   "pane_id": "desktop:13501466",
+   "node_id": "overlord",
+   "title": "*cu2-np.txt - Notepad",
+   "app": "desktop:notepad",
+   "url": "desktop:notepad",
+   "source": "desktop",
+   "active_at": "2026-12-21T14:32:44.762Z"
+  }
+ ],
+ "windows": [
+  "total_top_level 15",
+  "W handle=13501466 pid=37828 proc=Notepad class=Notepad title=[*cu2-np.txt - Notepad]"
+ ],
+ "processes": [
+  "2026-12-21T22:33:01.1782854+08:00",
+  "P pid=49724 name=ApplicationFrameHost session=1 start=2026-12-13T08:33:26.4907204+08:00",
+  "P pid=37828 name=Notepad session=1 start=2026-12-21T22:32:42.1978150+08:00"
+ ]
+}

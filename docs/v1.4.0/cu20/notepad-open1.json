@@ -1,0 +1,26 @@
+{
+ "at": "2026-12-21T22:32:40+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "notepad"
+ },
+ "http_status": 200,
+ "secs": 5.49,
+ "answer": {
+  "pane_id": "desktop:13501466",
+  "node_id": "n-local",
+  "title": "*cu2-np.txt - Notepad",
+  "desktop_app": "notepad",
+  "window": {
+   "title": "*cu2-np.txt - Notepad",
+   "process": "Notepad",
+   "pid": 37828
+  },
+  "window_query": {
+   "name": "*cu2-np.txt - Notepad",
+   "process": "Notepad"
+  },
+  "source": "owner_open_app",
+  "opened_by": "<owner>"
+ }
+}

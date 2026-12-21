@@ -1,0 +1,25 @@
+{
+ "at": "2026-12-21T22:34:39+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "calculator"
+ },
+ "http_status": 200,
+ "secs": 4.51,
+ "answer": {
+  "pane_id": "desktop:6620954",
+  "node_id": "n-local",
+  "title": "Calculator",
+  "desktop_app": "calculator",
+  "window": {
+   "title": "Calculator",
+   "process": "ApplicationFrameHost",
+   "pid": 49724
+  },
+  "window_query": {
+   "name": "Calculator"
+  },
+  "source": "owner_open_app",
+  "opened_by": "<owner>"
+ }
+}

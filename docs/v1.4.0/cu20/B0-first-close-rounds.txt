@@ -1,0 +1,19 @@
+# B0 first close round (UI Automation WindowPattern.Close on Excel, Google Earth, Calculator, Notepad windows left by the test)
+closing EXCEL handle=8786130 pid=61292 title=[Excel]
+  Close() sent
+closing googleearth handle=14225250 pid=55456 title=[Google Earth Crash Detected]
+  Close() sent
+closing ApplicationFrameHost handle=10223884 pid=49724 title=[Calculator]
+  Close() sent
+closing Notepad handle=2558136 pid=52684 title=[*cu2-np.txt - Notepad]
+  Close() sent
+after 4 s:
+  W handle=13962636 pid=55456 proc=googleearth class=Qt5QWindowIcon title=[Google Earth Pro]
+
+# second round (Google Earth main window that appeared after the crash dialog was closed)
+closing googleearth handle=13962636 pid=55456 title=[Google Earth Pro]
+  Close() sent
+after 4 s:
+
+# after: windows of the five apps and processes
+total_top_level 14

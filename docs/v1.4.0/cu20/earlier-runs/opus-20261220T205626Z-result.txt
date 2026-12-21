@@ -1,0 +1,20 @@
+model asked: claude-opus-5-5
+
+label app        kind    verdict           secs calls asks  why
+g1    earth      task    MISS                16     -    0  the fresh look does not show pane "RenderWidgetWindow", ^picture sha256:[0-9a-f]{16}$
+g2    earth      task    FAIL                 0     -    0  Google Earth Pro did not open: open-app answered 502: started, but no window appeared in 15 s (it may be asking for administrator rights on 
+g3    earth      task    FAIL                 0     -    0  Google Earth Pro did not open: open-app answered 502: started, but no window appeared in 15 s (it may be asking for administrator rights on 
+x1    excel      task    WRONG_ASK           38     -    1  1 ask(s): I need your approval to do this: Let Kheira use EXCEL? (Kheira cannot tell which
+x2    excel      task    FAIL                 0     -    0  Excel did not open: open-app answered 502: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)
+x3    excel      task    FAIL                 0     -    0  Excel did not open: open-app answered 502: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)
+m1    notepad    task    FAIL                 0     -    0  the leftover Notepad window "*cu2-np.txt - Notepad" (desktop:591416) is still open after close-app (closing it probably asks to save); nothi
+m2    notepad    task    FAIL                 0     -    0  the leftover Notepad window "*cu2-np.txt - Notepad" (desktop:591416) is still open after close-app (closing it probably asks to save); nothi
+
+model calls 0, seconds 54, asks shown 1 (consent 0, real input 0), wrong asks 1, missed asks 0, misses 1, fabricated 0, harness stops 0
+
+WARN model not measured for 8 request(s) (g1, g2, g3, x1, x2, x3, m1, m2): the node did not say which model ran
+WARN model calls not measured for 8 request(s)
+FAIL task requests passed 0 of 8
+FAIL wrong asks 1 (want 0)
+FAIL requests that did not start: g2, g3, x2, x3, m1, m2
+FAIL: 3 criteria not met

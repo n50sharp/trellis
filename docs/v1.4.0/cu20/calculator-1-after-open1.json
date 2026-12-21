@@ -1,0 +1,24 @@
+{
+ "name": "1-after-open1",
+ "panes_status": 200,
+ "desktop_panes": [
+  {
+   "pane_id": "desktop:6620954",
+   "node_id": "overlord",
+   "title": "Calculator",
+   "app": "desktop:calculator",
+   "url": "desktop:calculator",
+   "source": "desktop",
+   "active_at": "2026-12-21T14:34:42.884Z"
+  }
+ ],
+ "windows": [
+  "total_top_level 15",
+  "W handle=6620954 pid=49724 proc=ApplicationFrameHost class=ApplicationFrameWindow title=[Calculator]"
+ ],
+ "processes": [
+  "2026-12-21T22:35:00.1599523+08:00",
+  "P pid=49724 name=ApplicationFrameHost session=1 start=2026-12-13T08:33:26.4907204+08:00",
+  "P pid=21552 name=CalculatorApp session=1 start=2026-12-21T22:34:40.5400775+08:00"
+ ]
+}

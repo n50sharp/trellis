@@ -1,0 +1,3 @@
+closing googleearth handle=3737626 pid=3240 title=[Google Earth Pro]
+  Close() sent
+after 4 s:

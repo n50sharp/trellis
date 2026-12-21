@@ -1,0 +1,16 @@
+{
+ "at": "2026-12-21T22:39:13+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "Excel"
+ },
+ "http_status": 502,
+ "secs": 21.88,
+ "answer": {
+  "error": {
+   "code": "uia_no_window",
+   "message": "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)",
+   "retryable": false
+  }
+ }
+}

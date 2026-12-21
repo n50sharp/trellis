@@ -1,0 +1,16 @@
+## paint-0-before.json
+   panes []
+    total_top_level 14
+    P pid=49724 name=ApplicationFrameHost session=1 start=2026-12-13T08:33:26.4907204+08:00
+## paint-1-after-open1.json
+   panes []
+    total_top_level 14
+    P pid=49724 name=ApplicationFrameHost session=1 start=2026-12-13T08:33:26.4907204+08:00
+## paint-2-after-open2.json
+   panes []
+    total_top_level 14
+    P pid=49724 name=ApplicationFrameHost session=1 start=2026-12-13T08:33:26.4907204+08:00
+## paint-open1.json
+   2026-12-21T22:41:39+0800 HTTP 502 0.2 s {"error": {"code": "uia_failed", "message": "mspaint.exe is not on this machine", "retryable": false}}
+## paint-open2.json
+   2026-12-21T22:41:55+0800 HTTP 502 0.85 s {"error": {"code": "uia_failed", "message": "mspaint.exe is not on this machine", "retryable": false}}

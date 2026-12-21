@@ -1,0 +1,3 @@
+closing EXCEL handle=8327834 pid=54844 title=[Excel]
+  Close() sent
+after 4 s:

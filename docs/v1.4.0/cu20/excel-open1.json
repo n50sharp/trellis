@@ -1,0 +1,26 @@
+{
+ "at": "2026-12-21T22:38:50+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "Excel"
+ },
+ "http_status": 200,
+ "secs": 8.74,
+ "answer": {
+  "pane_id": "desktop:5968872",
+  "node_id": "n-local",
+  "title": "Opening - Excel",
+  "desktop_app": "Excel",
+  "window": {
+   "title": "Opening - Excel",
+   "process": "EXCEL",
+   "pid": 54844
+  },
+  "window_query": {
+   "name": "Opening - Excel",
+   "process": "EXCEL"
+  },
+  "source": "owner_open_app",
+  "opened_by": "<owner>"
+ }
+}

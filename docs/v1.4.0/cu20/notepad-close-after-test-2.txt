@@ -1,0 +1,3 @@
+closing Notepad handle=13501466 pid=37828 title=[*cu2-np.txt - Notepad]
+  Close() sent
+after 4 s:
