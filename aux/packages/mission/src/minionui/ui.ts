@@ -120,7 +120,6 @@ export interface MinionUiDeps {
   login?: () => string;
   now?: () => Date;
   welcome?: Welcome;
-  agents?: string[];
   /** The node's context meter behind GET /mission/api/context; default: the node's own (nodeContextMeter). */
   contextMeter?: ContextMeterPort;
   /** The live model list of a provider (models_catalog.ts); absent -> /mission/api/welcome/models answers 404. */
@@ -428,7 +427,6 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     configDir: deps.configDir,
     now,
     ...(deps.models?.info ? { modelInfo: (provider, model) => deps.models!.info!(provider, model) } : {}),
-    ...(deps.agents ? { agents: deps.agents } : {}),
   });
 
   // "Clear finished" on the task list. Kept in this node's own state: a "cleared before" time and the ids of the tasks that

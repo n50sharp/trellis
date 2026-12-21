@@ -1,5 +1,5 @@
 // Welcome step state (spec 015 design decisions 1-3, tasks.md 'HTTP shapes' GET/PUT /mission/api/welcome).
-// Writes [model.<id>] into models.toml, sets the overlord agent models, keeps {name,...} in <state>/welcome.json.
+// Writes [model.<id>] into models.toml, sets the model of every agent on the main model (cu17a: the one place that does), keeps {name,...} in <state>/welcome.json.
 // The key is NOT handled here (it goes to the core). Nothing secret is ever returned.
 // V13J: `reasoning_effort` in a model's section is the owner's effort for that model; no line = Default (nothing sent).
 // V1.3.1: the model in use also gets the choice when it is not in the catalogue (`reasoning_unknown`); no effort is written for it.
@@ -9,8 +9,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync, CoreError } from "@trellis/aux-sdk";
-import { lookupModelCapabilities, matchStaleModel } from "../../../agent-runtime/src/model_table.ts";
-import { ensureOverlordAgentProfiles } from "../../../aux-node/src/agent_profiles.ts";
+import { lookupModelCapabilities } from "../../../agent-runtime/src/model_table.ts";
+import { ensureOverlordAgentProfiles, mainModelProfiles } from "../../../aux-node/src/agent_profiles.ts";
 import { loadAgentProfile, parseTomlSubset, rewriteAgentModel } from "../../../aux-node/src/config.ts";
 import { PROVIDER_PRESETS, type ProviderPreset } from "./providers.ts";
 
@@ -38,7 +38,7 @@ export interface WelcomeDeps {
   /** aux config dir holding models.toml and agents/ */
   configDir?: string;
   now?: () => Date;
-  /** overlord agent profiles whose model is set on save (missing files are skipped) */
+  /** The agents whose model is set on save. Left out (every real page): the registry's set, mainModelProfiles. */
   agents?: string[];
   presets?: ProviderPreset[];
   /** Limits (and optional input modalities) the live model list reported for a model, when known; never guessed. */
@@ -65,7 +65,7 @@ export interface Welcome {
   /** Forgets the welcome record and setup_complete so the next visit starts at Welcome. Models, missions, keys stay. */
   reset(): Promise<WelcomeState>;
   setupComplete(): Promise<boolean>;
-  /** When a live/cached provider list loads, map stale agent profile models and upgrade smaller limits. */
+  /** When a live/cached provider list loads, upgrade smaller limits. The selected model is never changed (cu17a). */
   reconcileLiveModels?(
     provider: string,
     catalog: { source?: string; models?: Array<{ id: string; label?: string; context_window?: number; max_output?: number }> },
@@ -120,7 +120,8 @@ function upsertModelSection(raw: string, id: string, section: string): string {
 export function createWelcome(deps: WelcomeDeps): Welcome {
   const presets = deps.presets ?? PROVIDER_PRESETS;
   const now = deps.now ?? (() => new Date());
-  const agents = deps.agents ?? ["overlord", "assistant"];
+  /** Read on each use: an agent file can appear while the page is open. */
+  const agents = (): string[] => deps.agents ?? (deps.configDir ? mainModelProfiles(deps.configDir) : []);
   const role = deps.role ?? "overlord";
   const stateFile = deps.stateDir ? path.join(deps.stateDir, "welcome.json") : null;
   const modelsFile = deps.configDir ? path.join(deps.configDir, "models.toml") : null;
@@ -160,7 +161,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
   /** The model the agent files hold: the first of `agents` whose file has one (overlord first), or "". */
   const fileModel = (): string => {
     if (!deps.configDir) return "";
-    for (const a of agents) {
+    for (const a of agents()) {
       try {
         const model = loadAgentProfile(deps.configDir, a)?.model;
         if (model) return model;
@@ -260,7 +261,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
         `capabilities = [${caps.map((c) => JSON.stringify(c)).join(", ")}]\n` +
         (effort ? `reasoning_effort = ${JSON.stringify(effort)}\n` : "");
       atomicWriteFileSync(modelsFile, upsertModelSection(raw, model, section));
-      for (const a of agents) {
+      for (const a of agents()) {
         try {
           rewriteAgentModel(deps.configDir, a, model);
         } catch (err) {
@@ -300,13 +301,6 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
         ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
         liveModels: { [provider]: models.map((m) => ({ id: m.id, label: m.label ?? m.id, context_window: m.context_window, max_output: m.max_output })) },
       });
-    }
-    const saved = readSaved();
-    if (saved && saved.provider === provider && saved.model && !models.some((m) => m.id === saved.model)) {
-      const hit = matchStaleModel(saved.model, models);
-      if (hit && stateFile) {
-        atomicWriteFileSync(stateFile, JSON.stringify({ ...saved, model: hit.id }) + "\n");
-      }
     }
   };
 

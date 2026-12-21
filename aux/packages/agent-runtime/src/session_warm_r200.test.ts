@@ -767,7 +767,7 @@ test("R200 F2: a slow pane list does not hold the turn: ownerAppSkillsNote gives
   const core = new CoreClient({ endpoint: fake.coreEndpoint });
   await core.hello();
   const [auxBus, bus] = await Promise.all([fake.attachBus("overlord", "skillsnote-launch"), connectBus(fake.coreEndpoint)]);
-  const profile: AgentProfile = { ...PROFILE, toolsets: ["files", "pane"], learning: { review: false, curator: false } };
+  const profile: AgentProfile = { ...PROFILE_r200, toolsets: ["files", "pane"], learning: { review: false, curator: false } };
   auxBus.onHello(() => ({ profile, catalog: CATALOG_r200 }));
   await bus.request("bus.hello", { agent: "overlord", launch_id: "skillsnote-launch", version: "0.0.0" });
   fake.setRpcHandler(async (method) => (method === "memory.recall" ? { hits: [] } : RPC_UNHANDLED));

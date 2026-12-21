@@ -1,0 +1,24 @@
+Live run of scripts/model-gate/run.sh on Ryzen, 21 Dec 2026, about 01:07 UTC, against the installed Kheira 1.4.0 (without this card's fix).
+It re-selected the model Welcome already showed. The agent files are the same before and after.
+
+node version 1.4.0, found model claude-opus-5-5[1m] (claude), selected for this run claude-opus-5-5[1m] (claude)
+agent files before:
+  agents/background.toml: deepseek/deepseek-v4.1-flash (keeps its own model)
+  agents/overlord-assist.toml: claude-opus-5-5[1m]
+  agents/overlord-plan.toml: claude-opus-5-5   <-- not the selected model
+  agents/overlord.toml: claude-opus-5-5[1m]
+  agents/worker.toml: claude-opus-5-5[1m]
+agent files after the Welcome save of claude-opus-5-5[1m]:
+  agents/background.toml: deepseek/deepseek-v4.1-flash (keeps its own model)
+  agents/overlord-assist.toml: claude-opus-5-5[1m]
+  agents/overlord-plan.toml: claude-opus-5-5   <-- not the selected model
+  agents/overlord.toml: claude-opus-5-5[1m]
+  agents/worker.toml: claude-opus-5-5[1m]
+chat: HTTP 200, 7 s, answer: Overlord: The model stopped answering (Claude says the 1M-context variant (claude-opus-5-5[1m]) needs extra usage on this plan. Kheira stopped and did not switch to a paid provider.), so the answer was not finished. What was already done on the page stays done; send it again if it did not work.
+picture: HTTP 200, 18 s, answer: Overlord: The model stopped answering (Claude says the 1M-context variant (claude-opus-5-5[1m]) needs extra usage on this plan. Kheira stopped and did not switch to a paid provider.), so the answer was not finished. What was already done on the page stays done; send it again if it did not work.
+which model answered:
+  FAIL  agents/overlord-plan.toml holds claude-opus-5-5, not claude-opus-5-5[1m]
+  FAIL  no ledger row shows claude-opus-5-5[1m] answering the chat
+  FAIL  no ledger row shows claude-opus-5-5[1m] looking at the picture
+FAIL: 3 problem(s); the selected model was claude-opus-5-5[1m]
+exit 1

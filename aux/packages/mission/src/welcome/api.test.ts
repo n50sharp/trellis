@@ -101,7 +101,7 @@ test("finish answers 409 until every step is done, then 200 and operate; reset n
   }
 });
 
-test("D7: GET /mission/api/welcome/models reconciles stale agent model when live list loads", async () => {
+test("cu17a: GET /mission/api/welcome/models never changes the agent's model when a live list loads", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-api-d7-"));
   fs.mkdirSync(path.join(dir, "agents"), { recursive: true });
   fs.writeFileSync(path.join(dir, "agents", "overlord.toml"), `persona = "p"\nmodel = "Deepseek v4.1 flash"\n`);
@@ -135,7 +135,7 @@ test("D7: GET /mission/api/welcome/models reconciles stale agent model when live
   try {
     const res = await fetch(`${base}/mission/api/welcome/models?provider=nous`);
     assert.equal(res.status, 200);
-    assert.match(fs.readFileSync(path.join(dir, "agents", "overlord.toml"), "utf8"), /deepseek\/deepseek-v4-flash-0731/);
+    assert.match(fs.readFileSync(path.join(dir, "agents", "overlord.toml"), "utf8"), /model = "Deepseek v4\.1 flash"/);
   } finally {
     srv.close();
   }

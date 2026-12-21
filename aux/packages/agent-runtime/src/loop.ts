@@ -39,10 +39,9 @@ import { runDelegatedChildren } from "./delegate.ts";
 import { DenialBreaker } from "./denial.ts";
 import { classifyThrownError, DEFAULT_RETRY_BACKOFFS_MS } from "./errors.ts";
 import { brokerCoreFrom, escalationTools, type BrokerCore } from "./escalate.ts";
-import { makeCoreFetch } from "./fetch.ts";
 import { armIdleCapsule, compactAtTurnEdge, handover, stopIdleCapsule } from "./idle_capsule.ts";
 import { startMcp, type McpRuntimeHandle } from "./mcp_runtime.ts";
-import { executeWithRetryAndFallback, noteBudgetStop, recallHits, startRecall, stillBudgetStopped, ZERO_USAGE, type BudgetStop } from "./model_call.ts";
+import { executeWithRetryAndFallback, lookAtPicture, modelOfSession, noteBudgetStop, recallHits, startRecall, stillBudgetStopped, ZERO_USAGE, type BudgetStop } from "./model_call.ts";
 import { buildTurnOutcome, textSkillRuns } from "./outcome.ts";
 import { agentAppLearnTools, agentPaneTools } from "./pane-host.ts";
 import { resolveProfile, type ResolvedProfile } from "./profile.ts";
@@ -226,9 +225,12 @@ export class AgentRuntime {
     this.wallGraceMs = opts.wallGraceMs ?? WALL_GRACE_MS;
     this.maxSessions = Math.max(1, opts.maxSessionsInMemory ?? MAX_SESSIONS_IN_MEMORY);
 
-    const initialModel = resolveCatalogModel(this.catalog, this.profile.model) ?? this.catalog[0];
+    // cu17a: no other model stands in for a missing one; main.ts ends the process with this line
+    const initialModel = resolveCatalogModel(this.catalog, this.profile.model);
     if (!initialModel) {
-      throw new Error(`agent ${this.agentId}: profile model ${this.profile.model} not found in catalog`);
+      throw new Error(
+        `agent ${this.agentId} did not start: its model "${this.profile.model}" is not in models.toml. Kheira does not use another model instead. Choose the model on the Welcome page and save.`,
+      );
     }
     this.defaultModel = initialModel;
 
@@ -315,13 +317,11 @@ export class AgentRuntime {
       this.registry.register(tool);
     }
 
-    // vision_analyze (agent's own model if it takes images, else a vision model from models.toml; every call
-    // through the core egress) and the MCP servers of mcp.toml (mcp__<server>__<tool>; a dead server is skipped).
+    // vision_analyze (the model the chat turn is on, through the chat turn's own client: lookAtPicture) and the MCP servers of mcp.toml (mcp__<server>__<tool>; a dead server is skipped).
     const paneHost = opts.paneHost;
     const visionBackend = createModelVisionBackend({
-      catalog: () => this.catalog,
-      agentModel: () => this.defaultModel,
-      fetchFor: (m) => makeCoreFetch(this.coreEndpoint, m.egress_profile || m.provider, "model") as never,
+      agentModel: (sessionId) => modelOfSession(this, sessionId),
+      look: (m, req) => lookAtPicture(this, m, req),
       ...(paneHost
         ? {
             screenshot: async (paneId, agentId, signal) => {
@@ -402,7 +402,7 @@ export class AgentRuntime {
   contextUsage(sessionId: string): { used: number; budget: number; window: number; model: string } | undefined {
     const s = this.sessions.get(sessionId);
     if (!s) return undefined;
-    const model = s.activeTurn?.effectiveModel ?? s.sessionModelOverride ?? this.defaultModel;
+    const model = modelOfSession(this, sessionId);
     return { used: this.compiler.liveTokens(s.ctxState), budget: this.budgetOf(model), window: this.windowOf(model), model: model.id };
   }
 

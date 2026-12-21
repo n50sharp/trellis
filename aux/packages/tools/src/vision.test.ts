@@ -5,7 +5,7 @@ import http from "node:http";
 import path from "node:path";
 import { Registry } from "./registry.ts";
 import { visionTools, classifySource, VISION_REFUSED_DETAILS_KEY, sniffImage, NO_VISION_FIRST_MESSAGE, type VisionBackend, type VisionImage } from "./vision.ts";
-import { createModelVisionBackend, pickVisionModel, acceptsImages, type VisionModelEntry } from "./vision_model.ts";
+import { createModelVisionBackend, pickVisionModel, type PictureReply, type VisionModelEntry } from "./vision_model.ts";
 import { ToolError } from "./registry.ts";
 import { makeCtx, permitCore, tempDir, rmrf, text } from "./testutil.ts";
 
@@ -128,47 +128,39 @@ const text_only: VisionModelEntry = { id: "small", provider: "p", api: "anthropi
 const claude: VisionModelEntry = { id: "claude-x", provider: "anthropic", api: "anthropic-messages", capabilities: ["image", "tools"], base_url: "https://api.anthropic.com" };
 const gpt: VisionModelEntry = { id: "gpt-v", provider: "openai", api: "openai-completions", capabilities: ["vision"], base_url: "https://api.openai.com/v1" };
 
-test("pickVisionModel: the agent's own model is always the pick, whether or not its entry lists an image flag", () => {
-  assert.deepEqual(pickVisionModel([text_only, claude, gpt], claude)?.via, "agent");
-  // cu16: no picture gate. A text-only-looking agent model is picked as itself, never swapped for a catalog model.
-  const own = pickVisionModel([text_only, gpt, claude], text_only);
-  assert.equal(own?.via, "agent");
-  assert.equal(own?.model.id, "small");
-  assert.equal(pickVisionModel([text_only], text_only)?.via, "agent");
+const odd: VisionModelEntry = { id: "g", provider: "google", api: "google-genai", capabilities: ["image"] };
+
+test("cu17a: pickVisionModel gives the selected model or says why not; it never returns another model", () => {
+  for (const m of [text_only, claude, gpt]) assert.equal(pickVisionModel(m)?.model, m); // cu16: with or without an image flag
+  assert.equal(pickVisionModel(undefined), undefined);
+  const r = pickVisionModel(odd);
+  assert.equal(r?.model, undefined);
+  assert.match(r!.problem!, /model g uses the api google-genai/);
 });
 
 // ------------------------------------------------------------------------------------------ cu16: no picture gate
 
 const agentNoImage: VisionModelEntry = { id: "claude-x", provider: "anthropic", api: "anthropic-messages", capabilities: ["text", "tools", "reasoning"] };
-const nousVision: VisionModelEntry = { id: "nous-vision", provider: "nous", api: "openai-completions", capabilities: ["image"], base_url: "https://nous.example/v1" };
 
-test("cu16: acceptsImages is true for every entry, with or without an image flag", () => {
-  const entries: Array<[string, VisionModelEntry]> = [
-    ["claude preset-like", { id: "claude-opus-5-5", provider: "anthropic", api: "anthropic-messages", capabilities: ["text", "tools"] }],
-    ["ryzen-like", { id: "qwen-local", provider: "ryzen", api: "openai-completions", capabilities: ["text", "tools", "reasoning"] }],
-    ["nous", { id: "Deepseek v4.1 flash", provider: "nous", api: "openai-completions" , capabilities: ["text", "tools"] }],
-    ["unknown future id, no capabilities field", { id: "zz-future-9", provider: "future", api: "openai-completions" }],
-    ["explicit image", { id: "gpt-v", provider: "openai", api: "openai-completions", capabilities: ["image"] }],
-  ];
-  for (const [name, e] of entries) assert.equal(acceptsImages(e), true, name);
-});
-
-test("cu16: an agent model with no image flag is used for the picture even when an image-flagged Nous entry is first in the catalog", async () => {
-  const catalog = [nousVision, agentNoImage];
-  assert.deepEqual(pickVisionModel(catalog, agentNoImage), { model: agentNoImage, via: "agent" });
-  const reqs: Array<{ url: string }> = [];
+const IMAGE = { mediaType: "image/png", base64: "QUJD" };
+/** A backend on one selected model whose client answers `reply`; `asked` records every question put to a model. */
+function modelBackend(selected: VisionModelEntry | undefined, reply: PictureReply) {
+  const asked: Array<{ id: string; image: VisionImage; question: string; sessionId: string }> = [];
   const backend = createModelVisionBackend({
-    catalog: () => catalog,
-    agentModel: () => agentNoImage,
-    fetchFor: () => async (url) => {
-      reqs.push({ url });
-      return { status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "a green leaf" }] }) };
+    agentModel: () => selected,
+    look: async (m, { image, question, sessionId }) => {
+      asked.push({ id: m.id, image, question, sessionId });
+      return reply;
     },
   });
-  assert.equal(backend.hasModel!("a"), true);
-  assert.equal(await backend.analyze({ image: { mediaType: "image/png", base64: "QUJD" }, question: "q", agentId: "a" }), "a green leaf");
-  assert.deepEqual(reqs.map((r) => r.url), ["https://api.anthropic.com/v1/messages"]);
-  assert.ok(!reqs.some((r) => r.url.includes("nous.example")));
+  return { backend, asked };
+}
+
+test("cu16: a selected model with no image flag looks at the picture itself; its text is the answer", async () => {
+  const { backend, asked } = modelBackend(agentNoImage, { text: "a green leaf" });
+  assert.equal(backend.hasModel!("s"), true);
+  assert.equal(await backend.analyze({ image: IMAGE, question: "q", sessionId: "s" }), "a green leaf");
+  assert.deepEqual(asked, [{ id: agentNoImage.id, image: IMAGE, question: "q", sessionId: "s" }]);
 
   const t = setup(backend);
   try {
@@ -176,9 +168,9 @@ test("cu16: an agent model with no image flag is used for the picture even when 
     const res = await t.call({ image: "s.png", question: "q" });
     assert.notEqual(res.isError, true, text(res));
     assert.equal(text(res), "a green leaf");
-    assert.notEqual(text(res), NO_VISION_FIRST_MESSAGE);
     assert.equal((res.details as { data?: Record<string, unknown> }).data?.no_vision_model, undefined);
-    assert.equal(reqs.length, 2, "one request per analyze, none to the catalog's other model");
+    assert.equal(asked.length, 2, "one question per look");
+    assert.equal(asked[1]!.sessionId, t.ctx.sessionId, "the session's model is asked");
   } finally {
     t.done();
   }
@@ -186,18 +178,8 @@ test("cu16: an agent model with no image flag is used for the picture even when 
 
 // ------------------------------------------------------------------------------------------ cu16: a model that refuses pictures
 
-function refusingBackend(status: number, body: string) {
-  const calls: string[] = [];
-  const backend = createModelVisionBackend({
-    catalog: () => [nousVision, agentNoImage],
-    agentModel: () => agentNoImage,
-    fetchFor: () => async (url) => {
-      calls.push(url);
-      return { status, text: async () => body };
-    },
-  });
-  return { backend, calls };
-}
+/** What the chat turn's client reports for an HTTP error: the status and "<status> <body>". */
+const refusing = (status: number, body: string) => modelBackend(agentNoImage, { status, error: `${status} ${body}` });
 const REFUSAL_BODY = JSON.stringify({ error: { message: "image input is not supported by this model" } });
 
 test("cu16: VISION_REFUSED_DETAILS_KEY is refused_by_model", () => {
@@ -205,23 +187,23 @@ test("cu16: VISION_REFUSED_DETAILS_KEY is refused_by_model", () => {
 });
 
 test("cu16: a 400 'image input is not supported' is the provider's own words in a ToolError; one request, no retry, no other model", async () => {
-  const { backend, calls } = refusingBackend(400, REFUSAL_BODY);
+  const { backend, asked } = refusing(400, REFUSAL_BODY);
   await assert.rejects(
-    () => backend.analyze({ image: { mediaType: "image/png", base64: "QUJD" }, question: "q", agentId: "a" }),
+    () => backend.analyze({ image: IMAGE, question: "q", sessionId: "s" }),
     (e: unknown) => e instanceof ToolError && /image input is not supported by this model/.test(e.message) && /HTTP 400/.test(e.message),
   );
-  assert.deepEqual(calls, ["https://api.anthropic.com/v1/messages"]);
+  assert.deepEqual(asked.map((a) => a.id), [agentNoImage.id]);
 });
 
 test("cu16: vision_analyze on a refusing model is E_UPSTREAM with the provider words and the refused_by_model marker; 404 and 422 too; 429 and 500 do not", async () => {
   const KEY = "refused_by_model";
   const run = async (status: number) => {
-    const { backend, calls } = refusingBackend(status, status === 429 ? "slow down" : REFUSAL_BODY);
+    const { backend, asked } = refusing(status, status === 429 ? "slow down" : REFUSAL_BODY);
     const t = setup(backend);
     try {
       fs.writeFileSync(path.join(t.ws, "s.png"), PNG);
       const res = await t.call({ image: "s.png", question: "q" });
-      assert.equal(calls.length, 1, `status ${status}: exactly one request`);
+      assert.equal(asked.length, 1, `status ${status}: exactly one request`);
       return res;
     } finally {
       t.done();
@@ -241,79 +223,33 @@ test("cu16: vision_analyze on a refusing model is E_UPSTREAM with the provider w
   assert.equal(marked(await run(500)), false, "500");
 });
 
-test("model backend: a fake image-capable model gets the image (anthropic shape)", async () => {
-  const reqs: Array<{ url: string; body: any }> = [];
-  const backend = createModelVisionBackend({
-    catalog: () => [text_only, claude],
-    agentModel: () => claude,
-    fetchFor: (m) => async (url, init) => {
-      reqs.push({ url, body: JSON.parse(init.body) });
-      assert.equal(m.id, "claude-x");
-      return { status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "a red dot" }] }) };
-    },
-  });
-  const out = await backend.analyze({ image: { mediaType: "image/png", base64: "QUJD" }, question: "what?", agentId: "a" });
-  assert.equal(out, "a red dot");
-  assert.equal(reqs[0]!.url, "https://api.anthropic.com/v1/messages");
-  assert.deepEqual(reqs[0]!.body.messages[0].content[0], { type: "image", source: { type: "base64", media_type: "image/png", data: "QUJD" } });
-  assert.equal(reqs[0]!.body.messages[0].content[1].text, "what?");
-});
+test("model backend: no model, an api Kheira cannot call and upstream errors give short errors; no other model is asked", async () => {
+  const ask = (b: VisionBackend) => b.analyze({ image: IMAGE, question: "q", sessionId: "s" });
+  const none = modelBackend(undefined, { text: "" });
+  assert.equal(none.backend.hasModel!("s"), false);
+  await assert.rejects(() => ask(none.backend), /no model is set up to look at pictures/);
+  await assert.rejects(() => ask(refusing(429, "slow down").backend), /vision model claude-x answered HTTP 429: slow down$/);
+  await assert.rejects(() => ask(modelBackend(claude, { error: "fetch failed" }).backend), /vision model claude-x did not answer: fetch failed/);
 
-test("model backend: an openai-completions agent model gets the image (openai shape)", async () => {
-  const reqs: Array<{ url: string; body: any }> = [];
-  const backend = createModelVisionBackend({
-    catalog: () => [text_only, gpt],
-    agentModel: () => gpt,
-    fetchFor: () => async (url, init) => {
-      reqs.push({ url, body: JSON.parse(init.body) });
-      return { status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "a blue square" } }] }) };
-    },
-  });
-  assert.equal(await backend.analyze({ image: { mediaType: "image/jpeg", base64: "QUJD" }, question: "q", agentId: "a" }), "a blue square");
-  assert.equal(reqs[0]!.url, "https://api.openai.com/v1/chat/completions");
-  assert.equal(reqs[0]!.body.model, "gpt-v");
-  assert.equal(reqs[0]!.body.messages[0].content[1].image_url.url, "data:image/jpeg;base64,QUJD");
-});
-
-test("model backend: no usable model and upstream errors give short errors", async () => {
-  const unsupported: VisionModelEntry = { id: "g", provider: "google", api: "google-genai", capabilities: ["image"] };
-  const none = createModelVisionBackend({ catalog: () => [], agentModel: () => undefined, fetchFor: () => async () => ({ status: 200, text: async () => "" }) });
-  assert.equal(none.hasModel!("a"), false);
-  await assert.rejects(() => none.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /no model is set up to look at pictures/);
-  const odd = createModelVisionBackend({ catalog: () => [unsupported], agentModel: () => unsupported, fetchFor: () => async () => ({ status: 200, text: async () => "" }) });
-  assert.equal(odd.hasModel!("a"), false);
-  await assert.rejects(() => odd.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /no model is set up to look at pictures/);
-  const bad = createModelVisionBackend({ catalog: () => [claude], agentModel: () => claude, fetchFor: () => async () => ({ status: 429, text: async () => "slow down" }) });
-  await assert.rejects(() => bad.analyze({ image: { mediaType: "image/png", base64: "" }, question: "q", agentId: "a" }), /HTTP 429: slow down/);
-
-  // vision_analyze tool answers one plain line when there is no usable model at all.
-  const t = setup(none);
+  const t = setup(none.backend);
+  const u = modelBackend(odd, { text: "never" });
+  const tu = setup(u.backend);
   try {
+    // vision_analyze answers one plain line when there is no model at all; the first answer in a turn is the clear, final one
     fs.writeFileSync(path.join(t.ws, "s.png"), PNG);
     const res = await t.call({ image: "s.png", question: "q" });
     assert.notEqual(res.isError, true);
-    // The first answer in a turn is the clear, final one (later ones in the same turn are short).
     assert.equal(text(res), NO_VISION_FIRST_MESSAGE);
+    // cu17a: a model whose api cannot be called is said as it is, and marked so the agent stops looking (turn_stop.ts)
+    fs.writeFileSync(path.join(tu.ws, "s.png"), PNG);
+    const r = await tu.call({ image: "s.png", question: "q" });
+    assert.equal(r.isError, true);
+    assert.match(text(r), /model g uses the api google-genai.*No other model was asked/);
+    assert.equal((r.details as { data?: Record<string, unknown> }).data?.[VISION_REFUSED_DETAILS_KEY], true);
+    assert.deepEqual([none.asked, u.asked], [[], []]);
   } finally {
     t.done();
-  }
-});
-
-test("vision_analyze end to end: tool, model backend and a fake image-capable model", async () => {
-  const backend = createModelVisionBackend({
-    catalog: () => [claude],
-    agentModel: () => claude,
-    fetchFor: () => async (_u, init) => {
-      const b = JSON.parse(init.body);
-      return { status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: `got ${b.messages[0].content[0].source.media_type}` }] }) };
-    },
-  });
-  const t = setup(backend);
-  try {
-    fs.writeFileSync(path.join(t.ws, "s.png"), PNG);
-    assert.equal(text(await t.call({ image: "s.png", question: "q" })), "got image/png");
-  } finally {
-    t.done();
+    tu.done();
   }
 });
 

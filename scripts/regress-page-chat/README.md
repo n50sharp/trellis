@@ -45,6 +45,8 @@ After `release-deploy` has installed the new version on effibit01:
 
    It saves the page chat (session id and messages), then watches the aux-node process start time over ssh. When the start time changes, it checks that GET `/mission/api/assist` shows the same session and the last 3 messages again.
 
+5. Release list, model gate: run `scripts/model-gate/run.sh` on Ryzen after the install. It fails when any agent file or any answer is not the model chosen in Welcome.
+
 ### What run.sh does
 
 | Step | What happens |

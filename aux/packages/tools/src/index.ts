@@ -30,7 +30,7 @@ export { paneTools, isWaitCall, PANE_INTENT_MAX, type PaneToolHost, type PaneVie
 export { PageViews, trimPageViews, PAGE_VIEW_CHARS, type PageRead, type PageViewKind } from "./page_view.ts";
 export { appLearnTools, type AppLearnHost, type AppLearnSessionView, type AppLearnStopView } from "./app_learn.ts";
 export { visionTools, classifySource, sniffImage, VISION_TOOLSET, VISION_MAX_IMAGE_BYTES, type VisionBackend, type VisionImage } from "./vision.ts";
-export { createModelVisionBackend, pickVisionModel, acceptsImages, buildVisionRequest, parseVisionReply, type VisionModelEntry, type VisionFetch, type ModelVisionOptions } from "./vision_model.ts";
+export { createModelVisionBackend, pickVisionModel, type VisionModelEntry, type ModelVisionOptions } from "./vision_model.ts";
 export { connectMcpServers, McpClient, mcpToolName, scrubSecrets, MCP_TOOLSET, MCP_LAZY_THRESHOLD, type McpServerConfig, type McpConnection, type McpConnectOptions, type McpFetch, type McpToolInfo } from "./mcp.ts";
 
 /** All built-in tools in a stable order. */

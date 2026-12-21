@@ -1,0 +1,27 @@
+Live run of scripts/model-gate/run.sh on Ryzen, 21 Dec 2026, 01:41 to 01:42 UTC, against the installed Kheira 1.4.0 (still without this card's fix).
+It re-selected the model Welcome already showed (DeepSeek 1214). Welcome showed the same model after the run, and a read-only look at the agent files and models.toml gave the same answer before and after.
+Both FAIL lines are what this card fixes: the installed Welcome save skips overlord-plan, and the installed app writes no ledger row for a picture question.
+
+node version 1.4.0, found model deepseek/deepseek-v4.1-flash-1214:tee (nous), selected for this run deepseek/deepseek-v4.1-flash-1214:tee (nous)
+agent files before:
+  agents/background.toml: deepseek/deepseek-v4.1-flash (keeps its own model)
+  agents/overlord-assist.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/overlord-plan.toml: claude-opus-5-5   <-- not the selected model
+  agents/overlord.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/worker.toml: deepseek/deepseek-v4.1-flash-1214:tee
+agent files after the Welcome save of deepseek/deepseek-v4.1-flash-1214:tee:
+  agents/background.toml: deepseek/deepseek-v4.1-flash (keeps its own model)
+  agents/overlord-assist.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/overlord-plan.toml: claude-opus-5-5   <-- not the selected model
+  agents/overlord.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/worker.toml: deepseek/deepseek-v4.1-flash-1214:tee
+chat: HTTP 200, 11 s, answer: Overlord: The gate is on.
+picture: HTTP 200, 9 s, answer: Overlord: I looked at the picture again: it shows the multicolored Google logo — the word "Google" in blue, red, yellow and green letters on a white background.
+which model answered:
+  ledger 95953 2026-12-21T01:42:06.4571178Z usage overlord-assist: deepseek/deepseek-v4.1-flash-1214:tee (nous, lane main)
+  ledger 95959 2026-12-21T01:42:11.4949052Z usage overlord-assist: deepseek/deepseek-v4.1-flash-1214:tee (nous, lane main)
+  ledger 95968 2026-12-21T01:42:15.2496074Z usage overlord-assist: deepseek/deepseek-v4.1-flash-1214:tee (nous, lane main)
+  FAIL  agents/overlord-plan.toml holds claude-opus-5-5, not deepseek/deepseek-v4.1-flash-1214:tee
+  FAIL  no ledger row shows deepseek/deepseek-v4.1-flash-1214:tee looking at the picture
+FAIL: 2 problem(s); the selected model was deepseek/deepseek-v4.1-flash-1214:tee
+exit 1

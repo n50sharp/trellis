@@ -3,12 +3,14 @@
 // T046 (spec 005 plan decisions 5, 6, 7): fallback chain from the profile (`model` then `fallback[]`, one pass per turn, one
 // `fallback` event per move), one immediate retry on a core credential cooldown, budget stop (E_CAP_REACHED ends the turn,
 // later turns fail fast). V13J: a model with a reasoning effort is called through pi's streamSimple, the call that maps `reasoning`.
+// v1.4.0 cu17a: vision_analyze asks here too (lookAtPicture), with the turn's model and the same client; there is no second one.
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { AssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
+import { AssistantMessageEventStream, normalizeContext, type AssistantMessage, type AssistantMessageEvent } from "@earendil-works/pi-ai";
 import * as anthropicApi from "@earendil-works/pi-ai/api/anthropic-messages";
 import * as openaiApi from "@earendil-works/pi-ai/api/openai-completions";
 import { redactSecrets } from "@trellis/aux-sdk";
 import type { RecallHit } from "@trellis/context";
+import type { ModelVisionOptions } from "@trellis/tools";
 import { busCall, type RecallHitWire } from "./bus-tools.ts";
 import { budgetStopLine, budgetWarningOf, classifyProviderError, CLAUDE_PLAN_PROFILE, claudeUpstreamLog, MAX_PROVIDER_RETRIES } from "./errors.ts";
 import { makeCoreFetch, PLACEHOLDER_API_KEY } from "./fetch.ts";
@@ -19,7 +21,7 @@ import { planRecall, RECALL_LIMIT_MS, recallParams } from "./recall_query.ts";
 import { readAllEvents, type ActiveTurnState, type SessionEntry, type TurnTiming } from "./session_store.ts";
 import { stopTurn } from "./turn_stop.ts";
 import { reasoningEffortOf, resolveCatalogModel, toPiModel, type CatalogModel } from "./types.ts";
-import { estimateMessagesChars } from "./usage.ts";
+import { computeCallUsage, estimateMessagesChars } from "./usage.ts";
 
 /** Lane name of the main conversation in `fallback` events. */
 export const MAIN_LANE = "main";
@@ -169,7 +171,59 @@ function errorAssistant(m: CatalogModel, stopReason: "error" | "aborted", errorM
   return { role: "assistant", content: [], api: m.api, provider: m.provider, model: m.id, usage: ZERO_USAGE(), stopReason, errorMessage, timestamp: Date.now() };
 }
 
-/** The session's pi stream: the turn's model through the core egress (no key here, no pi retries: the runtime retries). */
+/** One request to `m` through the core egress: the only model client of a turn (no key here, no pi retries: the runtime retries). */
+function openStream(
+  rt: AgentRuntime,
+  m: CatalogModel,
+  context: unknown,
+  options: Parameters<StreamFn>[2],
+  onResponse: (meta: { status: number; headers: Headers }) => void,
+): AsyncIterable<AssistantMessageEvent> & { result(): Promise<AssistantMessage> } {
+  const baseFetch = makeCoreFetch(rt.coreEndpoint, m.egress_profile, "model");
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const res = await baseFetch(input, init);
+    onResponse({ status: res.status, headers: res.headers });
+    return res;
+  };
+  const api = m.api === "anthropic-messages" ? anthropicApi : openaiApi;
+  const reasoning = reasoningEffortOf(m);
+  return (reasoning ? api.streamSimple : api.stream)(toPiModel(m) as never, context as never, {
+    ...(options ?? {}),
+    ...(reasoning ? { reasoning } : {}),
+    maxTokens: maxTokensFor(rt, m, options),
+    apiKey: PLACEHOLDER_API_KEY,
+    fetch,
+    maxRetries: 0,
+  });
+}
+
+/** The model a session is on now: the running turn's, else the one chosen for the session, else the agent's. */
+export function modelOfSession(rt: AgentRuntime, sessionId: string): CatalogModel {
+  const s = rt.sessions.get(sessionId);
+  return s?.activeTurn?.effectiveModel ?? s?.sessionModelOverride ?? rt.defaultModel;
+}
+
+type Look = ModelVisionOptions<CatalogModel>["look"];
+
+/** vision_analyze's question about one picture, asked once: no retry and no other model. The call has its own `usage` event (lane "vision"). */
+export async function lookAtPicture(rt: AgentRuntime, m: CatalogModel, { image, question, sessionId, turnId, signal }: Parameters<Look>[1]): ReturnType<Look> {
+  const context = normalizeContext({
+    messages: [{ role: "user", content: [{ type: "image", data: image.base64, mimeType: image.mediaType }, { type: "text", text: question }], timestamp: Date.now() }],
+  });
+  let meta: { status: number; headers: Headers } | undefined;
+  const msg = await openStream(rt, m, context, signal ? { signal } : {}, (r) => (meta = r)).result();
+  if (msg.stopReason === "error" || msg.stopReason === "aborted") {
+    const raw = msg.errorMessage ?? msg.stopReason;
+    if (!onClaudePlan(m)) return { error: raw, status: meta?.status };
+    console.error(claudeUpstreamLog(rt.agentId, m.id, meta?.status, raw));
+    const { message } = classifyProviderError(msg, { status: meta?.status, headers: meta?.headers, secretName: CLAUDE_PLAN_PROFILE, modelId: m.id, fallbackChain: [], triedModels: new Set() });
+    return { error: message, status: meta?.status };
+  }
+  await rt.appendLedger("usage", { ...computeCallUsage(msg, m, question.length), lane: "vision" }, sessionId, turnId ?? null);
+  return { text: msg.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim() };
+}
+
+/** The session's pi stream: the turn's model through the core egress. */
 export function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, context, options]: Parameters<StreamFn>): AssistantMessageEventStream {
   const turn = entry.activeTurn;
   const m = turn?.effectiveModel ?? resolveCatalogModel(rt.catalog, model.id) ?? entry.sessionModelOverride ?? rt.defaultModel;
@@ -184,12 +238,6 @@ export function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, co
     turn.lastEstimatedInputChars = estimateMessagesChars(context.messages);
     turn.lastResponseMeta = undefined;
   }
-  const baseFetch = makeCoreFetch(rt.coreEndpoint, m.egress_profile, "model");
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const res = await baseFetch(input, init);
-    if (turn) turn.lastResponseMeta = { status: res.status, headers: res.headers };
-    return res;
-  };
   const callerSignal = options?.signal;
   const innerAbort = new AbortController();
   const onCallerAbort = () => innerAbort.abort();
@@ -197,16 +245,8 @@ export function modelStream(rt: AgentRuntime, entry: SessionEntry, ...[model, co
     if (callerSignal.aborted) innerAbort.abort();
     else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
   }
-  const api = m.api === "anthropic-messages" ? anthropicApi : openaiApi;
-  const reasoning = reasoningEffortOf(m);
-  const inner = (reasoning ? api.streamSimple : api.stream)(toPiModel(m) as never, withNudge(context, turn) as never, {
-    ...(options ?? {}),
-    ...(reasoning ? { reasoning } : {}),
-    maxTokens: maxTokensFor(rt, m, options),
-    signal: innerAbort.signal,
-    apiKey: PLACEHOLDER_API_KEY,
-    fetch,
-    maxRetries: 0,
+  const inner = openStream(rt, m, withNudge(context, turn), { ...(options ?? {}), signal: innerAbort.signal }, (meta) => {
+    if (turn) turn.lastResponseMeta = meta;
   });
   const outer = new AssistantMessageEventStream();
   void (async () => {

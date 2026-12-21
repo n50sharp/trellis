@@ -1,7 +1,7 @@
 // vision_analyze: the agent looks at one
 // image and gets a text answer to a question about it. The image is a pane screenshot (pane id), a file in the agent's
-// workspace, or an https URL. The model call itself is a `VisionBackend` (vision_model.ts: the agent's own model, always
-// through the core egress; v1.4.0 cu16: every model takes pictures, no capability gate). Toolset "vision".
+// workspace, or an https URL. The model call itself is a `VisionBackend` (vision_model.ts: the model the chat turn
+// is on, through the chat turn's client; v1.4.0 cu16: every model takes pictures, no capability gate). Toolset "vision".
 
 import fs from "node:fs";
 import { obj, str, opt } from "@earendil-works/pi-schema";
@@ -36,9 +36,9 @@ export interface VisionImage {
 }
 
 export interface VisionBackend {
-  analyze(req: { image: VisionImage; question: string; agentId: string; signal?: AbortSignal }): Promise<string>;
-  /** Whether a usable model (an API the vision request supports) is configured for this agent. */
-  hasModel?(agentId: string): boolean;
+  analyze(req: { image: VisionImage; question: string; sessionId: string; turnId?: string; signal?: AbortSignal }): Promise<string>;
+  /** Whether this session has a model at all. */
+  hasModel?(sessionId: string): boolean;
   /** A screenshot of an open pane, or null when the pane is unknown to this agent. */
   screenshot?(paneId: string, agentId: string, signal?: AbortSignal): Promise<VisionImage | null>;
 }
@@ -108,7 +108,7 @@ export function visionTools(backend: (ctx: ToolContext) => VisionBackend | undef
     },
     async run(args, ctx, signal) {
       const b = backend(ctx);
-      if (!b || (b.hasModel && !b.hasModel(ctx.agentId))) return noModelAnswer(ctx);
+      if (!b || (b.hasModel && !b.hasModel(ctx.sessionId))) return noModelAnswer(ctx);
       const src = classifySource(args.image);
       let image: VisionImage;
       if (src.kind === "url") {
@@ -148,7 +148,7 @@ export function visionTools(backend: (ctx: ToolContext) => VisionBackend | undef
       const question = args.question?.trim() || "Describe this image in detail, including any text in it.";
       let answer: string;
       try {
-        answer = await b.analyze({ image, question, agentId: ctx.agentId, signal });
+        answer = await b.analyze({ image, question, sessionId: ctx.sessionId, turnId: ctx.turnId, signal });
       } catch (e) {
         // the model refused the picture: the provider's own error, once; the loop blocks looking again (turn_stop.ts)
         if (e instanceof VisionRefusedError) return { text: `${e.code} ${e.message}`, isError: true, details: { [VISION_REFUSED_DETAILS_KEY]: true } };

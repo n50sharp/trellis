@@ -12,12 +12,12 @@ import path from "node:path";
 
 import {
   DEFAULT_MAX_CALLS_PER_TURN,
-  matchStaleModel,
   resolveWindow,
   scaledTurnInputCap,
   upgradeLegacyMaxOutput,
   upgradeLegacyWindow,
 } from "../../agent-runtime/src/model_table.ts";
+import { AGENT_NAME_RE } from "./config.ts";
 import type { CatalogModel } from "./models_catalog.ts";
 import { defaultToolsetsLine } from "./skills_home.ts";
 import { PLAIN_REPLY } from "../../mission/src/chat/plain_reply.ts";
@@ -28,6 +28,33 @@ export const ASSIST_PROFILE = "overlord-assist";
 export const WORKER_PROFILE = "worker";
 /** The mission planning turn. It answers from the prompt with JSON and has no tools that touch files, the shell or code. */
 export const PLANNER_PROFILE = "overlord-plan";
+/** The background helper (its built-in file: ensureBackgroundProfile below). */
+export const BACKGROUND_PROFILE = "background";
+/**
+ * Profiles that keep a model of their own. Only `background`: its file is the owner's once written (ensureBackgroundProfile)
+ * and its work runs on the curation lane, the cheap one (agent-runtime background/jobs/skill_health.ts, design 78 6.10-1).
+ */
+const OWN_MODEL_PROFILES: ReadonlySet<string> = new Set([BACKGROUND_PROFILE]);
+
+/**
+ * The agents that run the model chosen in Welcome (v1.4.0 cu17a): every agents/*.toml but the ones above, so a profile added
+ * later is in the set by itself. The overlord first (Welcome shows the first one's model), then the chat helper, then by name.
+ */
+export function mainModelProfiles(configDir: string): string[] {
+  let files: string[];
+  try {
+    files = fs.readdirSync(path.join(configDir, "agents"));
+  } catch {
+    return []; // no agents yet: nothing runs a model
+  }
+  const rank = (a: string) => (a === "overlord" ? 0 : a === ASSIST_PROFILE ? 1 : 2);
+  return files
+    .filter((f) => f.endsWith(".toml"))
+    .map((f) => f.slice(0, -5))
+    .filter((a) => AGENT_NAME_RE.test(a) && !OWN_MODEL_PROFILES.has(a))
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
 export const PLANNER_TOOLSETS: readonly string[] = Object.freeze(["memory", "history"]);
 /** Agent Chat's own tools. It never gets files, terminal or web: the chat must not write files on its own. */
 export const ASSIST_TOOLSETS: readonly string[] = Object.freeze(["memory", "history", "pane", "skills", "notes", "vision", "fleet"]);
@@ -350,31 +377,6 @@ function modelWindowInToml(modelsText: string, modelId: string): number {
   return 0;
 }
 
-function cloneModelSection(modelsText: string, oldId: string, newId: string, live?: CatalogModel): string | null {
-  const newHeader = `[model.${JSON.stringify(newId)}]`;
-  const newBare = `[model.${newId}]`;
-  const lines = modelsText.split("\n");
-  if (lines.some((l) => l.trim() === newHeader || l.trim() === newBare)) return null;
-  const oldHeader = `[model.${JSON.stringify(oldId)}]`;
-  const oldBare = `[model.${oldId}]`;
-  const secLines: string[] = [];
-  let inOld = false;
-  for (const line of lines) {
-    const t = line.trim();
-    if (t.startsWith("[")) {
-      if (inOld) break;
-      inOld = t === oldHeader || t === oldBare;
-      if (inOld) secLines.push(newHeader);
-      continue;
-    }
-    if (inOld) secLines.push(line);
-  }
-  if (secLines.length === 0) return null;
-  const body = secLines.join("\n").replace(/\n+$/, "");
-  const { text: upgraded } = upgradeModelsText(body, live ? { liveFor: () => live } : undefined);
-  return `${modelsText.replace(/\n+$/, "")}\n\n${upgraded}\n`;
-}
-
 function upgradeAgentCapsInputTokens(text: string, window: number): { text: string; note?: string } {
   const lines = text.split("\n");
   let inCaps = false;
@@ -404,15 +406,9 @@ function upgradeAgentCapsInputTokens(text: string, window: number): { text: stri
   };
 }
 
-function rewriteModelLine(text: string, nextModel: string): string {
-  const re = /^([ \t]*model[ \t]*=[ \t]*)"[^"]*"([ \t]*(?:#.*)?)$/m;
-  if (re.test(text)) return text.replace(re, `$1${JSON.stringify(nextModel)}$2`);
-  return text;
-}
-
 /**
  * Runs on every overlord start (and when a live model list loads).
- * - Maps stale agent profile model names to a loosely matching live model id (never crossing families).
+ * - Never changes which model an agent runs (cu17a): that is the Welcome save, and the planner line below follows the overlord.
  * - overlord.toml and overlord-assist.toml (when they exist) gain the pane toolset, overlord-assist.toml alone also
  *   the fleet toolset (take_work: hand work to a machine's agent); overlord-assist.toml and
  *   worker.toml are created when missing (the planner's model is copied).
@@ -432,42 +428,6 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
 
   const modelsFile = path.join(configDir, "models.toml");
   let modelsText = readText(modelsFile);
-
-  // 1. Stale model name mapping across existing agent profiles when a live list is available.
-  const allLiveEntries = Object.entries(liveModels).filter(([, list]) => list.length > 0);
-  if (allLiveEntries.length > 0 && fs.existsSync(dir)) {
-    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".toml")).sort()) {
-      const name = file.slice(0, -5);
-      const full = path.join(dir, file);
-      const text = readText(full);
-      if (text === null) continue;
-      const curModel = /^\s*model\s*=\s*"([^"]*)"/m.exec(text)?.[1] ?? "";
-      if (!curModel) continue;
-      const prov = modelsText ? modelProviderInToml(modelsText, curModel) : "";
-      const candidates = prov && liveModels[prov] ? [[prov, liveModels[prov]!] as const] : allLiveEntries;
-      if (candidates.some(([, list]) => list.some((m) => m.id === curModel))) continue;
-      let mapped: { provider: string; model: CatalogModel } | undefined;
-      for (const [p, list] of candidates) {
-        const hit = matchStaleModel(curModel, list);
-        if (hit) { mapped = { provider: p, model: hit }; break; }
-      }
-      if (!mapped) continue;
-      atomicWriteFileSync(full, rewriteModelLine(text, mapped.model.id));
-      if (!changed.includes(name)) changed.push(name);
-      auditEntries.push({
-        kind: "model_name_mapped",
-        note: `agents/${name}.toml: stale model ${JSON.stringify(curModel)} mapped to ${JSON.stringify(mapped.model.id)}`,
-      });
-      if (modelsText !== null) {
-        const cloned = cloneModelSection(modelsText, curModel, mapped.model.id, mapped.model);
-        if (cloned !== null) {
-          modelsText = cloned;
-          atomicWriteFileSync(modelsFile, modelsText);
-          if (!changed.includes("models")) changed.push("models");
-        }
-      }
-    }
-  }
 
   const overlordText = readText(path.join(dir, "overlord.toml"));
   const model = overlordText ? (/^\s*model\s*=\s*"([^"]*)"/m.exec(overlordText)?.[1] ?? "") : "";
@@ -504,7 +464,7 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
   };
   create(ASSIST_PROFILE, [`persona = ${JSON.stringify(ASSIST_SYSTEM_PERSONA)}`, `role = "assistant"`, ...modelLine, `toolsets = [${ASSIST_TOOLSETS.map((t) => JSON.stringify(t)).join(", ")}]`, "toolsets_locked = true"]);
   create(PLANNER_PROFILE, [`persona = ${JSON.stringify(PLANNER_PERSONA)}`, `role = "planner"`, ...modelLine, `toolsets = [${PLANNER_TOOLSETS.map((t) => JSON.stringify(t)).join(", ")}]`, "toolsets_locked = true"]);
-  // the welcome page only rewrites the model of overlord/overlord-assist/worker: keep the planner on the overlord's model on every start
+  // a Welcome save writes the planner's model too (mainModelProfiles); this mends a file an older version left behind
   const planFile = path.join(dir, `${PLANNER_PROFILE}.toml`);
   const planText = readText(planFile);
   if (planText !== null && model) {
@@ -559,7 +519,6 @@ export function ensureOverlordAgentProfiles(configDir: string, opts: EnsureOptio
 
 // --- the built-in profile of the background agent (docs/78-v110-design.md 6.2, 6.7) ---
 
-export const BACKGROUND_PROFILE = "background";
 /** Design 6.2: memory, notes and skills only; no chat input, no persona of its own beyond this line. */
 export const BACKGROUND_TOOLSETS: readonly string[] = Object.freeze(["memory", "notes", "skills"]);
 export const BACKGROUND_PERSONA =

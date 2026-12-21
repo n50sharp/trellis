@@ -1,6 +1,6 @@
 // Compaction lane model calls (docs/spec/03-architecture.md A4, ADR-005). The summary
 // prompt goes through the same core net.request path as main turns (makeCoreFetch, purpose "model"); every call
-// writes a `usage` event with lane "compaction". The lane tries its model, then its fallback list.
+// writes a `usage` event with the lane's name. v1.4.0 cu17a: a lane has one model (`fallback` in a lane's config is not read).
 import { normalizeContext, type AssistantMessage, type Message, type Tool } from "@earendil-works/pi-ai";
 import { stream as anthropicStream } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { stream as openaiStream } from "@earendil-works/pi-ai/api/openai-completions";
@@ -28,49 +28,37 @@ function textOf(msg: AssistantMessage): string {
     .join("");
 }
 
+/** One call to the lane's model, with its `usage` event. No other model stands in when it fails (cu17a). */
+async function callLane(o: LaneOptions, context: Parameters<typeof normalizeContext>[0], inputChars: number, signal: AbortSignal) {
+  const id = o.config.model;
+  const failed = (why: string) => new Error(`${o.lane} lane failed: ${id}: ${why}`);
+  const model = resolveCatalogModel(o.catalog, id);
+  if (!model) throw failed("not in models.toml");
+  if (model.api !== "anthropic-messages" && model.api !== "openai-completions") throw failed(`unsupported api ${String(model.api)}`);
+  const call = model.api === "anthropic-messages" ? anthropicStream : openaiStream;
+  let message: AssistantMessage;
+  try {
+    message = await call(toPiModel(model) as never, normalizeContext(context), {
+      apiKey: PLACEHOLDER_API_KEY,
+      fetch: makeCoreFetch(o.coreEndpoint, model.egress_profile, "model"),
+      maxRetries: 0,
+      signal,
+    }).result();
+  } catch (e) {
+    throw failed(e instanceof Error ? e.message : String(e));
+  }
+  if (message.stopReason === "error" || message.stopReason === "aborted") throw failed(message.errorMessage ?? message.stopReason);
+  const usage: UsageEventPayload = { ...computeCallUsage(message, model, inputChars), lane: o.lane };
+  await o.onUsage(usage);
+  return { message, model: model.id, usage };
+}
+
 /** A SummarizeFn for @trellis/context compact() and handover() on the given lane. */
 export function makeLaneSummarize(o: LaneOptions): SummarizeFn {
   return async (prompt, { signal }) => {
-    const ids = [o.config.model, ...o.config.fallback];
-    const errors: string[] = [];
-    for (const id of ids) {
-      const model = resolveCatalogModel(o.catalog, id);
-      if (!model) {
-        errors.push(`${id}: not in the model catalog`);
-        continue;
-      }
-      if (model.api !== "anthropic-messages" && model.api !== "openai-completions") {
-        errors.push(`${id}: unsupported api ${model.api}`);
-        continue;
-      }
-      const ctx = normalizeContext({
-        systemPrompt: LANE_SYSTEM,
-        messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: 0 }],
-      });
-      const call = model.api === "anthropic-messages" ? anthropicStream : openaiStream;
-      let msg: AssistantMessage;
-      try {
-        const s = call(toPiModel(model) as never, ctx, {
-          apiKey: PLACEHOLDER_API_KEY,
-          fetch: makeCoreFetch(o.coreEndpoint, model.egress_profile, "model"),
-          maxRetries: 0,
-          signal,
-        });
-        msg = await s.result();
-      } catch (e) {
-        errors.push(`${id}: ${e instanceof Error ? e.message : String(e)}`);
-        continue;
-      }
-      if (msg.stopReason === "error" || msg.stopReason === "aborted") {
-        errors.push(`${id}: ${msg.errorMessage ?? msg.stopReason}`);
-        if (signal.aborted) break;
-        continue;
-      }
-      const usage = { ...computeCallUsage(msg, model, prompt.length + LANE_SYSTEM.length), lane: o.lane };
-      await o.onUsage(usage);
-      return { text: textOf(msg), model: model.id, usage };
-    }
-    throw new Error(`${o.lane} lane failed: ${errors.join("; ") || "no model"}`);
+    const messages: Message[] = [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: 0 }];
+    const { message, model, usage } = await callLane(o, { systemPrompt: LANE_SYSTEM, messages }, prompt.length + LANE_SYSTEM.length, signal);
+    return { text: textOf(message), model, usage };
   };
 }
 
@@ -84,48 +72,11 @@ export interface LaneChatRequest {
 /** One model call on a lane with tool declarations; returns the assistant message (text and/or tool calls). */
 export type LaneChatFn = (req: LaneChatRequest) => Promise<{ message: AssistantMessage; model: string }>;
 
-/**
- * A tool-capable call on the lane (the post-turn review runs a short tool loop on `curation`). Same path as
- * makeLaneSummarize: core net.request, model then fallbacks, every call writes a `usage` event with the lane name.
- */
+/** A tool-capable call on the lane (the post-turn review runs a short tool loop on `curation`), on the same path as makeLaneSummarize. */
 export function makeLaneChat(o: LaneOptions): LaneChatFn {
   return async ({ system, messages, tools, signal }) => {
-    const ids = [o.config.model, ...o.config.fallback];
-    const errors: string[] = [];
-    for (const id of ids) {
-      const model = resolveCatalogModel(o.catalog, id);
-      if (!model) {
-        errors.push(`${id}: not in the model catalog`);
-        continue;
-      }
-      if (model.api !== "anthropic-messages" && model.api !== "openai-completions") {
-        errors.push(`${id}: unsupported api ${model.api}`);
-        continue;
-      }
-      const ctx = normalizeContext({ systemPrompt: system, messages, tools });
-      const call = model.api === "anthropic-messages" ? anthropicStream : openaiStream;
-      let msg: AssistantMessage;
-      try {
-        const s = call(toPiModel(model) as never, ctx, {
-          apiKey: PLACEHOLDER_API_KEY,
-          fetch: makeCoreFetch(o.coreEndpoint, model.egress_profile, "model"),
-          maxRetries: 0,
-          signal,
-        });
-        msg = await s.result();
-      } catch (e) {
-        errors.push(`${id}: ${e instanceof Error ? e.message : String(e)}`);
-        continue;
-      }
-      if (msg.stopReason === "error" || msg.stopReason === "aborted") {
-        errors.push(`${id}: ${msg.errorMessage ?? msg.stopReason}`);
-        if (signal.aborted) break;
-        continue;
-      }
-      const chars = system.length + JSON.stringify(messages).length + JSON.stringify(tools).length;
-      await o.onUsage({ ...computeCallUsage(msg, model, chars), lane: o.lane });
-      return { message: msg, model: model.id };
-    }
-    throw new Error(`${o.lane} lane failed: ${errors.join("; ") || "no model"}`);
+    const chars = system.length + JSON.stringify(messages).length + JSON.stringify(tools).length;
+    const { message, model } = await callLane(o, { systemPrompt: system, messages, tools }, chars, signal);
+    return { message, model };
   };
 }

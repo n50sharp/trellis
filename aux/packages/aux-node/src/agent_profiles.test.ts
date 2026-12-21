@@ -147,31 +147,14 @@ test("D7: 131072 is raised to 1M, pinned = true is kept, and caps.input_tokens s
   assert.deepEqual(ensureOverlordAgentProfiles(cfg).notes, [], "idempotent on second start");
 });
 
-test("D7: stale model name maps to listed id and is audited; nothing changes when list is unavailable", () => {
-  const cfg = dirWith({
-    overlord: 'model = "Deepseek v4.1 flash"\ntoolsets = ["pane"]\n',
-  });
-  fs.writeFileSync(
-    path.join(cfg, "models.toml"),
-    `[model."Deepseek v4.1 flash"]\nprovider = "nous"\napi = "openai-completions"\negress_profile = "nous"\ncontext_window = 128000\nmax_output = 8192\n`,
-  );
-  // 1. No live list -> nothing changes for stale name
-  ensureOverlordAgentProfiles(cfg);
+test("cu17a: a model name the live list does not have stays as the owner chose it; nothing is renamed or added", () => {
+  const cfg = dirWith({ overlord: 'model = "Deepseek v4.1 flash"\ntoolsets = ["pane"]\n' });
+  const models = `[model."Deepseek v4.1 flash"]\nprovider = "nous"\napi = "openai-completions"\negress_profile = "nous"\ncontext_window = 1000000\nmax_output = 65536\npinned = true\n`;
+  fs.writeFileSync(path.join(cfg, "models.toml"), models);
+  const r = ensureOverlordAgentProfiles(cfg, { liveModels: { nous: [{ id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash", context_window: 1_000_000, max_output: 65_536 }] } });
   assert.equal(loadAgentProfile(cfg, "overlord")!.model, "Deepseek v4.1 flash");
-
-  // 2. Live list available -> stale name mapped and audited
-  const r = ensureOverlordAgentProfiles(cfg, {
-    liveModels: {
-      nous: [
-        { id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash", context_window: 1_000_000 },
-        { id: "nousresearch/hermes-4-70b", label: "Hermes 4 70B", context_window: 131_072 },
-      ],
-    },
-  });
-  assert.equal(loadAgentProfile(cfg, "overlord")!.model, "deepseek/deepseek-v4-flash-0731");
-  assert.ok(r.notes.some((n) => /stale model.*Deepseek v4\.1 flash.*deepseek\/deepseek-v4-flash-0731/.test(n)));
-  const audit = fs.readFileSync(path.join(cfg, "audit", "config-upgrades.jsonl"), "utf8");
-  assert.match(audit, /model_name_mapped/);
+  assert.equal(fs.readFileSync(path.join(cfg, "models.toml"), "utf8"), models);
+  assert.ok(!r.notes.some((n) => /stale model/.test(n)), r.notes.join("\n"));
 });
 
 test("D13+D27: the assist profile resolves to chat tools only: pane, memory, history, skills, notes; never files, terminal, code_exec, delegate, or restart", () => {

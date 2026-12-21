@@ -102,7 +102,7 @@ test("A1b: provider presets take window and output from the model table (DeepSee
   assert.doesNotMatch(src, /context_window: \d/, "no typed window left in the presets");
 });
 
-test("D7: reconcileLiveModels maps stale agent/welcome model names when live list loads, and skips builtin", async () => {
+test("cu17a: reconcileLiveModels never changes the selected model, whatever the list holds", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-d7-"));
   const cfg = path.join(dir, "cfg");
   const state = path.join(dir, "state");
@@ -123,8 +123,9 @@ test("D7: reconcileLiveModels maps stale agent/welcome model names when live lis
     source: "live",
     models: [{ id: "deepseek/deepseek-v4-flash-0731", label: "DeepSeek V4 Flash", context_window: 1_000_000 }],
   });
-  assert.equal((await w.get()).model, "deepseek/deepseek-v4-flash-0731");
-  assert.match(fs.readFileSync(path.join(cfg, "agents", "overlord.toml"), "utf8"), /deepseek\/deepseek-v4-flash-0731/);
+  assert.equal((await w.get()).model, "Deepseek v4.1 flash");
+  assert.match(fs.readFileSync(path.join(cfg, "agents", "overlord.toml"), "utf8"), /model = "Deepseek v4\.1 flash"/);
+  assert.match(fs.readFileSync(path.join(state, "welcome.json"), "utf8"), /Deepseek v4\.1 flash/);
 });
 
 test("K54 c4: saving claude preset writes [model.claude-*] with egress_profile claude and zero cost", async () => {

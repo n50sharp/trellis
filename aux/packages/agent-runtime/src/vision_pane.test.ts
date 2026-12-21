@@ -93,7 +93,7 @@ test("C1b: vision_analyze on a pane id sends fake driver screenshot to vision mo
   });
 
   fake.enqueueStep({ type: "anthropic_tool_calls", calls: [{ id: "tc-v1", name: "vision_analyze", input: { image: paneId, question: "What is on the page?" } }] });
-  fake.enqueueStep({ type: "http_error", status: 200, body: JSON.stringify({ content: [{ type: "text", text: "It shows the orders page." }] }) });
+  fake.enqueueStep({ type: "anthropic_text", chunks: ["It shows the orders page."] });
   fake.enqueueStep({ type: "anthropic_text", chunks: ["The orders page is visible."] });
 
   const out = (await auxBus.call("turn.run", { session_id: "s1", turn_id: "t1", text: `Look at pane ${paneId}` })) as { stop_reason?: string };

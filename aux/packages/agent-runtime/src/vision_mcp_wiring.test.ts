@@ -93,7 +93,7 @@ test("D16: AgentRuntime with vision and no web binds ctx.fetch for https vision_
       type: "anthropic_tool_calls",
       calls: [{ id: "tc-d16", name: "vision_analyze", input: { image: "https://images.example.test/cat.png", question: "what animal?" } }],
     });
-    fake.enqueueStep({ type: "http_error", status: 200, body: JSON.stringify({ content: [{ type: "text", text: "a small cat" }] }) });
+    fake.enqueueStep({ type: "anthropic_text", chunks: ["a small cat"] });
     fake.enqueueStep({ type: "anthropic_text", chunks: ["It is a small cat."] });
 
     await auxBus.call("turn.run", { session_id: "s-d16", turn_id: "t-d16", text: "describe the image" });
@@ -156,7 +156,7 @@ test("D25/cu16: AgentRuntime vision_analyze with a model that has no image flag 
       type: "anthropic_tool_calls",
       calls: [{ id: "tc-d25", name: "vision_analyze", input: { image: "https://images.example.test/cat.png", question: "what animal?" } }],
     });
-    fake.enqueueStep({ type: "http_error", status: 200, body: JSON.stringify({ content: [{ type: "text", text: "a small cat" }] }) });
+    fake.enqueueStep({ type: "anthropic_text", chunks: ["a small cat"] });
     fake.enqueueStep({ type: "anthropic_text", chunks: ["It is a small cat."] });
 
     await auxBus.call("turn.run", { session_id: "s-d25", turn_id: "t-d25", text: "describe the image" });
@@ -287,7 +287,7 @@ describe("R87: no image-reading model", () => {
     const h = await createHarness(NO_IMAGE_CATALOG);
     cleanups.push(() => h.cleanup());
     h.fake.enqueueStep(look(1));
-    h.fake.enqueueStep({ type: "http_error", status: 200, body: JSON.stringify({ content: [{ type: "text", text: "a red dot" }] }) });
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["a red dot"] });
     h.fake.enqueueStep({ type: "anthropic_text", chunks: ["It is a red dot."] });
     const res = (await h.auxBus.call("turn.run", { session_id: "s-v1", turn_id: "t-v1", text: "look at the screen" })) as TurnRunResult;
     assert.equal(res.stop_reason, "end");
@@ -326,8 +326,7 @@ describe("R87: no image-reading model", () => {
     cleanups.push(() => h.cleanup());
     for (let i = 1; i <= 5; i++) {
       h.fake.enqueueStep(look(i));
-      // The vision backend's own request to the model. The fake upstream only streams, so the backend answers E_UPSTREAM:
-      // good enough to show the call went to the model (not answered by the no-model path, not blocked by the gate).
+      // The picture question, on the chat turn's own client: the streamed reply is read (cu17a).
       h.fake.enqueueStep({ type: "anthropic_text", chunks: [`picture ${i}`] });
     }
     h.fake.enqueueStep({ type: "anthropic_text", chunks: ["all looked at"] });
@@ -335,7 +334,7 @@ describe("R87: no image-reading model", () => {
     assert.equal(res.stop_reason, "end");
     const r = toolResultTexts(h, ["tc-1", "tc-2", "tc-3", "tc-4", "tc-5"]);
     for (let i = 1; i <= 5; i++) {
-      assert.match(r[`tc-${i}`]!, /vision model sent no JSON/);
+      assert.match(r[`tc-${i}`]!, new RegExp(`picture ${i}`));
       assert.ok(!r[`tc-${i}`]!.includes("no model for pictures") && !r[`tc-${i}`]!.includes("No model is set up"), r[`tc-${i}`]);
     }
     assert.equal(h.fake.upstreamRequests.length, 11); // 6 chat requests + 5 vision-model requests

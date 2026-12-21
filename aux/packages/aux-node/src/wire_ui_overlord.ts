@@ -43,7 +43,7 @@ import { EXPLORE_MAX_MS } from "../../mission/src/learn/explore.ts";
 import { cleanupOutHook, setCleanupStore } from "./cleanup_hook.ts";
 import { createPaneRouter, paneOpCarrier, type PaneOpPanes, type PaneOpResult } from "./pane_route.ts";
 import { createModelsCatalog, egressModelsGet, type ModelsGet } from "./models_catalog.ts";
-import { ASSIST_PROFILE, WORKER_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
+import { ASSIST_PROFILE, ensureOverlordAgentProfiles } from "./agent_profiles.ts";
 import { createRestartHttpHandler } from "./restart.ts";
 import { observeChatEvents } from "./wire_turns.ts";
 import { resolveAuxStateDir } from "./memory.ts";
@@ -394,7 +394,6 @@ export function wireUiOverlord(deps: UiOverlordDeps): UiOverlordHandle {
       modelInfo: (provider, model) => models.info(provider, model),
       ...(deps.stateDir ? { stateDir: deps.stateDir } : {}),
       ...(deps.configDir ? { configDir: deps.configDir } : {}),
-      agents: ["overlord", ASSIST_PROFILE, WORKER_PROFILE],
     });
     const flow = createFlow({
       welcomeDone: async () => (await welcome.get()).done,
