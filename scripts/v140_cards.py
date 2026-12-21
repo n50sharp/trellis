@@ -3,11 +3,11 @@
 Design: docs/v1.4.0/cu0-computer-use-design.md (ChiefEngineer, card t_2d780341, 20 Dec 2026): sections 3-12 feed the cards, section 11b holds
 Cheng's eight answers (20 Dec 2026), section 13 the card table this script implements. Same structure as scripts/v132_cards.py: tier/lane rules,
 PENDING lane rule, owns, after chains, a GO constant quoting the owner, at most 3 factory cards per wave, body cap 6500, every body parsed by fctl
-run_card, title prefix 'v1.4.0 ' and <= 118 chars. Wave numbers 1-12 are v1.4.0's own (v1.3.2 has waves 1-21; the card ledger is a different file).
+run_card, title prefix 'v1.4.0 ' and <= 118 chars. Wave numbers 1-14 are v1.4.0's own (v1.3.2 has waves 1-21; the card ledger is a different file).
 
 Kinds: diagnosis (reproduce on Ryzen / measure, findings in docs/v1.4.0, NO product file), design (chiefengineer, reviewed by Reach), fix, build.
 Lanes: factory (t3-claude / t3-agy) at most 3 cards per wave; chiefengineer (design) is not a factory job. LIVE lane: cards that touch Ryzen's
-desktop run one at a time, chained by `after` (cu1 -> cu2 -> cu12a -> cu12b -> cu12c -> cu12d -> cu12e -> cu15). cu15 (Cua Driver side-by-side spike) is HELD: a decision
+desktop run one at a time, chained by `after` (cu1 -> cu2 -> cu12a -> cu12b -> cu12c -> cu12d -> cu12e -> cu17a -> cu15). cu15 (Cua Driver side-by-side spike) is HELD: a decision
 card, created only on --release=cu15 after the orchestrator reports the condition (see its hold text); the orchestrator, never a builder, installs.
 DRY RUN by default; nothing is created unless --create is given, and never a held card unless --release=key names it.
 Usage: python3 scripts/v140_cards.py [--wave=N] [--only=k,k] [--md] [--body=key]     dry run (checks + table)
@@ -87,6 +87,10 @@ GO170 = (OWNER_GO.replace("his answers to the eight design questions, design sec
          "'As for the claude pic read, create a card to troubleshoot without building.' Applied here: diagnose only, NO product change; the "
          "fix, if any, is a separate card the owner approves. Also Cheng 20 Dec: 'Opus 5.5 is picture capable' (the model stays plain "
          "claude-opus-5-5; no model setting is changed).")
+# cu17a (Cheng 21 Dec 2026, after the cu17 diagnosis: one model selection, used everywhere, no fallback)
+GO170A = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim; approved 'Yes, build cu17a as revised'). 'It should be based on model selection. Once a model is selected, it will global \
+throughout the app else future model selections will failed. Do it properly and stop fixing without thinking the overall design. There should not be a fallback and reselection of model.' \
+Also: 'The list should be from the providers.' = ONE selection, ONE path, NO fallback.")
 # cu12c (Cheng 20 Dec 2026, the test he asked for; the first live run on Ryzen showed the harness never gets a mission past draft)
 GO12C = (OWNER_GO.replace("his answers to the eight design questions, design section 11b", "verbatim, on the computer use test") +
          "'Afterward do the test on computer use with deekseek v4.1 flash 1214 and compare the performance with opus5.5. Which is better.' "
@@ -124,7 +128,7 @@ TAIL = ("RYZEN ONLY (owner rule): tests only through /home/ngom/trellis-demo/ryz
         "test or go test on this Linux box, not in a subagent either. effibit01 is never touched (no connection, no plan that needs it) unless "
         "the orchestrator brings Cheng's yes. Never Kheira's own install on Ryzen (no installer, no service restart, no POST /ops/restart). "
         "A builder installs NOTHING on Ryzen (no app, no exe, no package); a missing app is reported, not installed.")
-LIVE = ("\n\nLIVE ON RYZEN DESKTOP (one live card at a time, the orchestrator keeps the order; chain cu1, cu2, cu12a, cu12b, cu12c, cu12d, cu12e, cu15). Read "
+LIVE = ("\n\nLIVE ON RYZEN DESKTOP (one live card at a time, the orchestrator keeps the order; chain cu1, cu2, cu12a, cu12b, cu12c, cu12d, cu12e, cu17a, cu15). Read "
         "docs/spikes/r75-uia-spike.md first (how a helper runs in the owner's session: a one-off /IT scheduled task for TRELLIS_UIA_USER; "
         "ssh ryzen). Tell the orchestrator before and after the run (topic 27249); input spikes move the owner's real mouse, so start one only "
         "when the orchestrator says Cheng is away or agrees. Check first that no other machine runs a mission (GET /mission/api/machines) and "
@@ -653,7 +657,32 @@ run files under " + D + "cu12e/ (no token). If FAIL, say why; never edit the exp
    test="selftest.py / selftest_apps.py: open-app has desktop_app, assist has 'X is already open.', leftover window closed or refused with a reason, never-opening app is a named FAIL (red on main)",
    out="more than n1; DeepSeek or another model; changing a model or setting; installing or restarting anything; product code; windows the harness did not open; effibit01."),
 
- C(key="cu15", kind="diagnosis", who="t3-claude", pts=3, wave=12, tier="normal", live=True, after=["cu12e", "cu6a"], go=go(2),
+ C(key="cu17a", kind="fix", who="t3-claude", pts=5, wave=13, tier="complex", live=True, after=["cu12e", "cu17"], go=GO170A,
+   title="v1.4.0 cu17a: one model selection used everywhere, no fallback, one model path, live model gate",
+   owns=[AR + "loop.ts", AR + "lane*.ts", AR + "model_call.ts", AR + "loop_model_missing.test.ts",
+         AT + "vision*.ts", AN + "agent_profiles.ts",
+         AN + "wire_ui_overlord*.ts", MI + "welcome/welcome.ts", MI + "welcome/providers.ts",
+         MI + "minionui/ui.ts", D + "cu17a-claude-model-list.md", D + "cu17a/**", "scripts/model-gate/**", "scripts/regress-page-chat/README.md", LEARN],
+   accept=ACC("agent-runtime", "tools", "mission", "aux-node").replace(" && echo accept-ok", " && bash scripts/model-gate/selftest.sh && echo accept-ok"),
+   steps=["Why (VERIFIED on Ryzen; replaces cu17's draft). (a) welcome save rewrites a hand list (aux-node/wire_ui_overlord.ts L393-398): 'overlord-plan' (agent_profiles.ts L30) kept the old model. \
+(b) loop.ts L229 '?? this.catalog[0]', vision_model.ts L31-36, lane.ts L34/L93 run a model nobody picked. (c) vision_model.ts L67-97 has its own non-SSE request + JSON.parse; the Claude \
+bridge answers SSE (core/internal/egress/bridge.go L64-67). " + TR("trail ask 'welcome save agents model profile'"),
+          "Tests FIRST, red on main: welcome save rewrites the planner profile; AgentRuntime with a model not in the catalog throws; pickVisionModel never returns another; \
+vision_analyze with a Claude-bridge SSE reply returns text; lane has no fallback.",
+          "ONE selection: only Welcome save writes models.toml and every profile's model; take the set from the registry in agent_profiles.ts (every profile running the main model), no hand list. \
+'background' keeps its cheap model only if the code marks it so; state which. Same for minionui/ui.ts L426 if it shares it.",
+          "NO fallback: delete loop.ts '?? catalog[0]' (error names agent, model), pickVisionModel's catalog branch (say if the api is unsupported), lane.ts's fallback; start-up refuses an \
+agent whose model is not in models.toml. LIST other silent model defaults (welcome.ts has one). ONE path: vision_analyze uses the chat turn's model client (model_call.ts); delete its own builder/parser.",
+          "LIST from the provider: NO hand-written name in providers.ts. DIAGNOSE FIRST in " + D + "cu17a-claude-model-list.md ('## Evidence', '## Verdict', '## Options for Cheng'): what claude 2.1.351 on \
+Ryzen reports and this plan permits (pinned [1m] ids; the 1M variant is refused, correct), pinned vs live, the provider-true source. Build the list only from a live provider list, \
+else STOP that part and give Cheng the options.",
+          "GATE scripts/model-gate/run.sh + selftest.sh, Ryzen only: select ONLY via PUT /mission/api/welcome; every profile file shows it; one chat turn + one picture-link ask; read ledger rows (read-only, \
+as " + D + "cu17/ryzen-config-and-ledger.txt); FAIL if the answerer is not the selected model or a row shows another; print it; restore the found model. One line in scripts/regress-page-chat/README.md \
+(the release list; name it); run once live into " + D + "cu17a/."],
+   test="the five tests of step 2 (red on main) + gate selftest",
+   out="hand-added model names; any fallback; changing Ryzen's model beyond restoring it; install or restart; core/ Go; effibit01."),
+
+ C(key="cu15", kind="diagnosis", who="t3-claude", pts=3, wave=14, tier="normal", live=True, after=["cu17a", "cu12e", "cu6a"], go=go(2),
    hold="DECISION CARD (Cheng Q2: yes, Ryzen only). Release only when cu2 or cu12 shows our background input failing on Google Earth or Excel "
         "AND the ORCHESTRATOR has installed Cua Driver (one win-x64 exe in a scratch folder on Ryzen) and posted its path on this card",
    title="v1.4.0 cu15: spike Cua Driver side by side with our helper on Ryzen (installed only on orchestrator report)",
@@ -787,7 +816,7 @@ def check():
         assert len(c["title"]) <= 118 and c["title"].startswith("v1.4.0 "), (k, len(c["title"]))
         assert c["accept"].endswith("&& echo accept-ok") and "effibit" not in c["accept"], k
         assert LEARN in c["owns"], k
-        assert c["go"] and "Cheng, 20 Dec 2026" in c["go"], (k, "every card quotes the owner's decisions it applies")
+        assert c["go"] and re.search(r"Cheng, 2[01] Dec 2026", c["go"]), (k, "every card quotes the owner's decisions it applies")
         if c["kind"] in ("diagnosis", "design"):
             prod = [o for o in c["owns"] if o != LEARN and not o.startswith(D)]
             assert not prod, (k, "diagnosis/design owns no product file", prod)
