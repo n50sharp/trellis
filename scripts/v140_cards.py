@@ -138,6 +138,8 @@ GO25 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). On the cu20 findings he 
         "needs a Ryzen install later, only on his yes.")
 GO26 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Separately can get chiefengineer to review the codes versa the computer use code' and 'Why is it work for hermes and not for kheira'. "
         "Applied: a design review by chiefengineer, reviewed by Reach; read-only, no product change; Hermes's computer_use is cua-driver based (tools/computer_use/), Kheira's is its own build (cu0 design, Cheng Q1).")
+GO27 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Why is it work for hermes and not for kheira' and, on the cu26 review's two options (cu27 and cu15), 'Both'. "
+        "Applied: option A of " + D + "cu26-hermes-vs-kheira-computer-use.md, take Hermes's exact window target and next-step verdict; no Cua Driver here (that is cu15).")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -739,7 +741,7 @@ LISTABLE_PROVIDERS; claude is never 'builtin' (a failed ask = empty list + plain
    test="the five tests of step 3 (red on main), named as there; plus the step 1 quotes",
    out="a pinned or fallback list; a second way to start Claude; choosing a model for the owner; install, restart or live proof; other providers' lists; effibit01."),
 
- C(key="cu15", kind="diagnosis", who="t3-claude", pts=3, wave=14, tier="normal", live=True, after=["cu17a", "cu12e", "cu6a"], go=go(2),
+ C(key="cu15", kind="diagnosis", who="t3-claude", pts=3, wave=14, tier="normal", live=True, after=["cu17a", "cu12e", "cu6a"], go=go(2) + " Cheng, 21 Dec 2026: 'Both' (release cu15, widened).",
    hold="DECISION CARD (Cheng Q2: yes, Ryzen only). Release only when cu2 or cu12 shows our background input failing on Google Earth or Excel "
         "AND the ORCHESTRATOR has installed Cua Driver (one win-x64 exe in a scratch folder on Ryzen) and posted its path on this card",
    title="v1.4.0 cu15: spike Cua Driver side by side with our helper on Ryzen (installed only on orchestrator report)",
@@ -754,6 +756,10 @@ LISTABLE_PROVIDERS; claude is never 'builtin' (a failed ask = empty list + plain
           "For the app x action rows that failed, run the same action through Cua Driver from a one-shot script in the owner's session (R75 method), "
           "one row at a time, and record DELIVERED/REFUSED with the evidence. Never batch a sensitive act. Note: every file it writes, whether Windows "
           "or the scanner reacted, its exact version.",
+          "WIDENED 21 Dec (Cheng: 'Both'; cu26 option C). The orchestrator installed Cua Driver 0.52.0 (Hermes's pinned version, sha256 verified, telemetry disabled) at C:/Users/Public/cu15-cua/bin/cua-driver.exe. "
+          "Also run the same app x action rows the way Hermes drives them: call list_windows, get_window_state, click, type_text, press_key, scroll from a one-shot script exactly as "
+          "/home/ngom/.hermes/hermes-agent/tools/computer_use/cua_backend_input.py sends them (pid + window_id, background, then foreground). For each of Notepad, Calculator, Google Earth and Excel report: "
+          "window found (yes/no), picture non-blank, each action DELIVERED / NOT DELIVERED by the cu2 rule (a UIA read or a picture difference). Force-close the four apps and Paint first (owner rule 21 Dec).",
           "Verdict and '## Cards': does a Cua Driver backend deserve a v1.4.x card, and what the per-act gate would need. No product change."],
    test="none (spike); the rows that failed with ours, each re-run with Cua Driver, with evidence and the version",
    out="installing, updating or removing it (orchestrator); product code; effibit01; anything on a machine other than Ryzen."),
@@ -919,6 +925,17 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Step 3, write " + D + "cu26-hermes-vs-kheira-computer-use.md: '## 1. Question', '## Evidence' (the two tables side by side, each cell with file:line, VERIFIED / NOT KNOWN), '## Options' (what Kheira could take over from Hermes: the vocabulary, the verdict ladder, Cua Driver itself side by side as design Q2 allowed; each with cost, risk, rollback), '## Verdict' (why it works there and not here, PROVEN or NOT PROVEN with what would prove it; OWNER DECIDES where open), '## Cards' (build cards in the form of scripts/v140_cards.py, not created)."],
    test="none (design); the two tables, every cell sourced",
    out="any product change; a Cua Driver install on Ryzen (design Q2: only on the orchestrator's report); effibit01; creating the cards."),
+
+ C(key="cu27", kind="fix", who="t3-claude", pts=5, wave=23, after=["cu25"], go=GO27,
+   title="v1.4.0 cu27: desktop tools act on one exact window (Hermes's target rule) and say the next step",
+   owns=["aux/packages/pane/src/desktop/driver.ts", "aux/packages/pane/src/desktop/driver.test.ts", "aux/packages/pane/src/desktop/snapshot.ts",
+         "aux/packages/pane/src/desktop/types.ts", "aux/packages/tools/src/app_op.ts", "aux/packages/tools/src/app_op.test.ts", D + "cu27/**", LEARN],
+   accept=ACC("pane", "tools"),
+   steps=["Why (VERIFIED, " + D + "cu26-hermes-vs-kheira-computer-use.md Evidence E2 rows 'Focus' and 'Two matching windows'): the model can name a window only by title/class/process (app_op.ts windowSchema) and DesktopDriver.pick takes matchWindow(...)[0] (driver.ts pick); Ryzen has two Calculator windows with one title and one pid (cu20 B2). Hermes acts only on the exact pid+window_id of the last capture and refuses others (input_target_mismatch). NOT PROVEN: that a model ever acted on the wrong window. " + TR("trail skeleton aux/packages/pane/src/desktop/driver.ts", "trail callers matchWindow", "trail skeleton aux/packages/tools/src/app_op.ts"),
+          "Tests FIRST, red on main (quote the red run), with the fake layer: (1) desktop_snapshot's answer carries the window handle; (2) window {handle} matches only that window, even when another has the same title and pid; (3) a query matching two windows answers uia_ambiguous_window listing both handles and processes, titles redacted, and acts on neither; (4) a query matching one window works as today; (5) every desktop_act answer has next = done | look_again | escalate and one hint (delivered -> look_again; route_refused -> escalate; screenshot_required -> look_again); (6) the old computer_use-off desktop_act (pattern verbs only) still works with a query.",
+          "Build to green; change nothing else (no helper, no open-app, no close-app). Run the accept (ryzen-test.sh . pane tools), quote red then green. Live gate after a later install (orchestrator, owner's yes): two Calculators open, a chat request names one by handle; read back which changed."],
+   test="the six checks of step 2, red on main, green after",
+   out="open-app, close-app, the helper (cu22-cu25); renaming the tools; Cua Driver (cu15); install; effibit01."),
 ]
 
 
