@@ -1,0 +1,236 @@
+{
+ "about": "Ryzen's own answers to POST /mission/api/missions/_none/open-app, Kheira 1.4.2, 21 Dec 2026; 1 = first open, 2 = second open while the first is still there",
+ "notepad1": {
+  "file": "docs/v1.4.0/cu20/notepad-open1.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "notepad"
+  },
+  "http_status": 200,
+  "answer": {
+   "pane_id": "desktop:13501466",
+   "node_id": "n-local",
+   "title": "*cu2-np.txt - Notepad",
+   "desktop_app": "notepad",
+   "window": {
+    "title": "*cu2-np.txt - Notepad",
+    "process": "Notepad",
+    "pid": 37828
+   },
+   "window_query": {
+    "name": "*cu2-np.txt - Notepad",
+    "process": "Notepad"
+   },
+   "source": "owner_open_app",
+   "opened_by": "<owner>"
+  }
+ },
+ "notepad2": {
+  "file": "docs/v1.4.0/cu20/notepad-open2.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "notepad"
+  },
+  "http_status": 200,
+  "answer": {
+   "pane_id": "desktop:4459286",
+   "node_id": "n-local",
+   "title": "Untitled - Notepad",
+   "desktop_app": "notepad",
+   "window": {
+    "title": "Untitled - Notepad",
+    "process": "Notepad",
+    "pid": 37828
+   },
+   "window_query": {
+    "name": "Untitled - Notepad",
+    "process": "Notepad"
+   },
+   "source": "owner_open_app",
+   "opened_by": "<owner>"
+  }
+ },
+ "calculator1": {
+  "file": "docs/v1.4.0/cu20/calculator-open1.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "calculator"
+  },
+  "http_status": 200,
+  "answer": {
+   "pane_id": "desktop:6620954",
+   "node_id": "n-local",
+   "title": "Calculator",
+   "desktop_app": "calculator",
+   "window": {
+    "title": "Calculator",
+    "process": "ApplicationFrameHost",
+    "pid": 49724
+   },
+   "window_query": {
+    "name": "Calculator"
+   },
+   "source": "owner_open_app",
+   "opened_by": "<owner>"
+  }
+ },
+ "calculator2": {
+  "file": "docs/v1.4.0/cu20/calculator-open2.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "calculator"
+  },
+  "http_status": 200,
+  "answer": {
+   "pane_id": "desktop:1313890",
+   "node_id": "n-local",
+   "title": "Calculator",
+   "desktop_app": "calculator",
+   "window": {
+    "title": "Calculator",
+    "process": "ApplicationFrameHost",
+    "pid": 49724
+   },
+   "window_query": {
+    "name": "Calculator"
+   },
+   "source": "owner_open_app",
+   "opened_by": "<owner>"
+  }
+ },
+ "earth1": {
+  "file": "docs/v1.4.0/cu20/earth-open1.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "Google Earth Pro"
+  },
+  "http_status": 200,
+  "answer": {
+   "pane_id": "desktop:3737626",
+   "node_id": "n-local",
+   "title": "Google Earth Pro",
+   "desktop_app": "Google Earth Pro",
+   "window": {
+    "title": "Google Earth Pro",
+    "process": "googleearth",
+    "pid": 3240
+   },
+   "window_query": {
+    "name": "Google Earth Pro",
+    "process": "googleearth"
+   },
+   "source": "owner_open_app",
+   "opened_by": "<owner>"
+  }
+ },
+ "earth2": {
+  "file": "docs/v1.4.0/cu20/earth-open2.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "Google Earth Pro"
+  },
+  "http_status": 502,
+  "answer": {
+   "error": {
+    "code": "uia_no_window",
+    "message": "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)",
+    "retryable": false
+   }
+  }
+ },
+ "excel1": {
+  "file": "docs/v1.4.0/cu20/excel-open1.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "Excel"
+  },
+  "http_status": 200,
+  "answer": {
+   "pane_id": "desktop:5968872",
+   "node_id": "n-local",
+   "title": "Opening - Excel",
+   "desktop_app": "Excel",
+   "window": {
+    "title": "Opening - Excel",
+    "process": "EXCEL",
+    "pid": 54844
+   },
+   "window_query": {
+    "name": "Opening - Excel",
+    "process": "EXCEL"
+   },
+   "source": "owner_open_app",
+   "opened_by": "<owner>"
+  }
+ },
+ "excel2": {
+  "file": "docs/v1.4.0/cu20/excel-open2.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "Excel"
+  },
+  "http_status": 502,
+  "answer": {
+   "error": {
+    "code": "uia_no_window",
+    "message": "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)",
+    "retryable": false
+   }
+  }
+ },
+ "paint1": {
+  "file": "docs/v1.4.0/cu20/paint-open1.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "Paint"
+  },
+  "http_status": 502,
+  "answer": {
+   "error": {
+    "code": "uia_failed",
+    "message": "mspaint.exe is not on this machine",
+    "retryable": false
+   }
+  }
+ },
+ "paint2": {
+  "file": "docs/v1.4.0/cu20/paint-open2.json",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "Paint"
+  },
+  "http_status": 502,
+  "answer": {
+   "error": {
+    "code": "uia_failed",
+    "message": "mspaint.exe is not on this machine",
+    "retryable": false
+   }
+  }
+ },
+ "earth_crash": {
+  "file": "the run 20261221T113104Z, g1.jsonl row 'open' (the same window as docs/v1.4.0/cu20/B0-start-state.txt; the owner's e-mail replaced)",
+  "request": {
+   "node_id": "overlord",
+   "desktop_app": "Google Earth Pro"
+  },
+  "http_status": 200,
+  "answer": {
+   "pane_id": "desktop:14225250",
+   "node_id": "n-local",
+   "title": "Google Earth Crash Detected",
+   "desktop_app": "Google Earth Pro",
+   "window": {
+    "title": "Google Earth Crash Detected",
+    "process": "googleearth",
+    "pid": 55456
+   },
+   "window_query": {
+    "name": "Google Earth Crash Detected",
+    "process": "googleearth"
+   },
+   "source": "owner_open_app",
+   "opened_by": "<owner>"
+  }
+ }
+}

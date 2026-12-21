@@ -4,7 +4,10 @@
 #   run.sh --model <model id> [--set desktop|apps] [--only n1,k2,...] [--seed <n>] [--dry-run]
 #       --set desktop (default)  requests.tsv: the 6 Notepad/Calculator requests, 5 pictures, 1 control
 #       --set apps               requests_apps.tsv: Google Earth x3, Excel x3, two code-mode requests (g1 g2 g3 x1 x2 x3 m1 m2);
-#                                no picture plan and no control row; STOPs before sending if Google Earth, Excel or Notepad is NOT INSTALLED
+#                                no picture plan and no control row
+#       It STOPs before sending when an app of the chosen requests is NOT INSTALLED, or when open-app itself cannot start it (Paint until cu23)
+#       Before the first request it FORCE-CLOSES Notepad, Calculator, Excel, Google Earth Pro and Paint on the machine (owner, 21 Dec 2026):
+#       unsaved text in them is discarded, never saved
 #       --dry-run                the guards, then print the set, the request file and the labels; sends and makes nothing
 #   run.sh --check-target                                       the Ryzen-only guard, no network (selftest.py uses it)
 # Exit: 0 PASS, 1 FAIL, 2 stopped before or while sending (a STOP: line says why).
@@ -35,8 +38,8 @@ case "$BASE $REGRESS_SSH_HOST" in
 esac
 if [ "$CHECK" = 1 ]; then echo "target ok: $BASE, ssh $REGRESS_SSH_HOST"; exit 0; fi
 case "$SET" in
-  desktop) REQ="$D/requests.tsv"; NEED="notepad calculator paint" ;;
-  apps)    REQ="$D/requests_apps.tsv"; NEED="earth excel notepad" ;;
+  desktop) REQ="$D/requests.tsv" ;;
+  apps)    REQ="$D/requests_apps.tsv" ;;
   *) echo "STOP: unknown --set '$SET'. The sets are: desktop (requests.tsv) and apps (requests_apps.tsv). Nothing was sent."; exit 2 ;;
 esac
 if [ -z "$MODEL" ]; then echo "STOP: --model <id> is required (the model this run is meant to use; the harness records it and the checker fails a run that used another)."; exit 2; fi
@@ -65,9 +68,22 @@ echo "NOTE: the harness never changes a model or a setting. The Overlord chat mu
 python3 -I "$D/driver.py" preflight "$BASE" "$OUT" || exit 2
 APPS=$(bash "$D/remote.sh" apps) || { echo "STOP: ssh $REGRESS_SSH_HOST did not answer. Nothing was sent."; exit 2; }
 echo "$APPS"
-MISSING=""
-for A in $NEED; do echo "$APPS" | grep -q "^$A yes" || MISSING="$MISSING $A"; done
-if [ -n "$MISSING" ]; then echo "STOP: the $SET set needs these apps, which are NOT INSTALLED on $REGRESS_SSH_HOST:$MISSING. Nothing is installed by this script. Nothing was sent."; exit 2; fi
+# only the apps of the requests that will run are needed
+MISSING="" NOSTART="" CAN=""
+for L in $LABELS; do
+  A=$(awk -F'\t' -v l="$L" '$1 == l { print $2 }' "$REQ")
+  if echo "$APPS" | grep -q "^$A yes"; then CAN="$CAN,$L"; continue; fi
+  if echo "$APPS" | grep -q "^$A NOT FOUND BY OPEN-APP"; then LIST=NOSTART; else LIST=MISSING; fi
+  case " ${!LIST} " in *" $A "*) ;; *) printf -v "$LIST" '%s %s' "${!LIST}" "$A" ;; esac
+done
+if [ -n "$MISSING" ]; then echo "STOP: these requests need apps which are NOT INSTALLED on $REGRESS_SSH_HOST:$MISSING. Nothing is installed by this script. Nothing was sent."; exit 2; fi
+if [ -n "$NOSTART" ]; then
+  for A in $NOSTART; do
+    echo "STOP: open-app cannot start ${A^} on this machine: $(echo "$APPS" | sed -n "s/^$A NOT FOUND BY OPEN-APP: //p") is in neither of the two Windows folders open-app looks in (${A^} may well be installed: this is Kheira's lookup, card cu23). Nothing was closed and nothing was sent."
+  done
+  [ -n "$CAN" ] && echo "The other requests can run: --set $SET --only ${CAN#,}"
+  exit 2
+fi
 
 # ---- plan and pictures (the word and colours never travel in a prompt) ----
 python3 -I - "$D" "$OUT" "$MODEL" "${SEED:-}" "$REQ" <<'PY' || exit 2
@@ -86,8 +102,15 @@ trap cleanup EXIT
 bash "$D/remote.sh" mkscratch "$REGRESS_SCRATCH" >/dev/null || { echo "STOP: could not make $REGRESS_SCRATCH. Nothing was sent."; exit 2; }
 for f in "$OUT"/pics/*.bmp; do [ -e "$f" ] || continue; bash "$D/remote.sh" put "$f" "$REGRESS_SCRATCH" >/dev/null || { echo "STOP: could not copy $f. Nothing was sent."; exit 2; }; done
 
+# ---- the owner's rule (21 Dec 2026): before any run, force-close every app the run may open; unsaved text is discarded, never saved ----
+FORCED=$(bash "$D/remote.sh" forceclose); RC=$?
+echo "force-close on $REGRESS_SSH_HOST: $FORCED"
+if [ $RC -ne 0 ]; then echo "STOP: an app could not be force-closed on $REGRESS_SSH_HOST. Nothing was sent."; exit 2; fi
+
 for L in $LABELS; do
   python3 -I "$D/driver.py" run "$BASE" "$OUT" "$L" "$REQ" || { echo "STOP: request $L could not be run; the rest are skipped."; break; }
 done
 
-python3 -I "$D/analyse.py" "$OUT" "$REQ"
+python3 -I "$D/analyse.py" "$OUT" "$REQ"; RC=$?
+python3 -I "$D/driver.py" leftcheck "$OUT" || RC=1
+exit $RC

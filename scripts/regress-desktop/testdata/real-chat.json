@@ -1,0 +1,95 @@
+{
+ "about": "the Overlord chat's POST answer and its messages: no model name and no call count anywhere",
+ "file": "the run 20261221T113104Z g1.raw.json (its keys are in docs/v1.4.0/cu20/earlier-runs/deepseek-20261221T113104Z-g1-raw-keys.txt)",
+ "answer": {
+  "msg_id": "am_3119a50c",
+  "say": "Overlord: I put Google Earth Pro on the Main canvas again, but it is still showing the crash-recovery dialog rather than the globe.\n\n**What the window shows**\n- Title: \"Google Earth Crash Detected\"\n- Message: \"Google Earth may not have started up or shut down correctly when last run. Would you like to launch the Repair Tool, or attempt to continue starting Google Earth?\"\n- Buttons: \"Launch Repair Tool\" and \"Continue\"\n\nThe dialog is the only part of Google Earth that is open right now, so this is what appears in the canvas. Tell me which button to press: Continue to try starting Google Earth normally, or Launch Repair Tool to run its repair tool first.",
+  "patch": null,
+  "steps": [
+   {
+    "at": "2026-12-21T11:31:23.877Z",
+    "kind": "action",
+    "text": "looked at the open apps"
+   },
+   {
+    "at": "2026-12-21T11:31:23.884Z",
+    "kind": "result",
+    "text": "done",
+    "ok": true
+   },
+   {
+    "at": "2026-12-21T11:31:26.750Z",
+    "kind": "action",
+    "text": "used canvas show"
+   },
+   {
+    "at": "2026-12-21T11:31:27.253Z",
+    "kind": "result",
+    "text": "done",
+    "ok": true
+   },
+   {
+    "at": "2026-12-21T11:31:31.260Z",
+    "kind": "action",
+    "text": "used desktop snapshot"
+   },
+   {
+    "at": "2026-12-21T11:31:32.519Z",
+    "kind": "result",
+    "text": "done",
+    "ok": true
+   }
+  ],
+  "stop_reason": "end"
+ },
+ "messages": [
+  {
+   "msg_id": "am_3119a50co",
+   "role": "owner",
+   "text": "Google Earth Pro is already open. Show me the app.",
+   "at": "2026-12-21T11:31:18.899Z"
+  },
+  {
+   "msg_id": "am_3119a50c",
+   "role": "agent",
+   "text": "Overlord: I put Google Earth Pro on the Main canvas again, but it is still showing the crash-recovery dialog rather than the globe.\n\n**What the window shows**\n- Title: \"Google Earth Crash Detected\"\n- Message: \"Google Earth may not have started up or shut down correctly when last run. Would you like to launch the Repair Tool, or attempt to continue starting Google Earth?\"\n- Buttons: \"Launch Repair Tool\" and \"Continue\"\n\nThe dialog is the only part of Google Earth that is open right now, so this is what appears in the canvas. Tell me which button to press: Continue to try starting Google Earth normally, or Launch Repair Tool to run its repair tool first.",
+   "patch": null,
+   "at": "2026-12-21T11:31:36.567Z",
+   "steps": [
+    {
+     "at": "2026-12-21T11:31:23.877Z",
+     "kind": "action",
+     "text": "looked at the open apps"
+    },
+    {
+     "at": "2026-12-21T11:31:23.884Z",
+     "kind": "result",
+     "text": "done",
+     "ok": true
+    },
+    {
+     "at": "2026-12-21T11:31:26.750Z",
+     "kind": "action",
+     "text": "used canvas show"
+    },
+    {
+     "at": "2026-12-21T11:31:27.253Z",
+     "kind": "result",
+     "text": "done",
+     "ok": true
+    },
+    {
+     "at": "2026-12-21T11:31:31.260Z",
+     "kind": "action",
+     "text": "used desktop snapshot"
+    },
+    {
+     "at": "2026-12-21T11:31:32.518Z",
+     "kind": "result",
+     "text": "done",
+     "ok": true
+    }
+   ]
+  }
+ ]
+}

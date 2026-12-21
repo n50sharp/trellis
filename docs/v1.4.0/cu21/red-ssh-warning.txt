@@ -1,0 +1,14 @@
+FAIL: test_apps_checks_what_open_app_checks (__main__.RemoteVerbsTest.test_apps_checks_what_open_app_checks)
+AssertionError: Lists differ: ['** WARNING: connection is not using a pos[143 chars]yes'] != ['notepad yes', 'calculator NOT INSTALLED',[65 chars]yes']
+FAIL: test_close_closes_one_window_by_handle_and_program_with_the_window_pattern_only (__main__.RemoteVerbsTest.test_close_closes_one_window_by_handle_and_program_with_the_window_pattern_only)
+AssertionError: Tuples differ: (0, ['ok', '** WARNING: connection is not using a pos[41 chars]ed']) != (0, ['ok', 'closed'])
+FAIL: test_uia_blank_mode_is_sent (__main__.RemoteVerbsTest.test_uia_blank_mode_is_sent)
+AssertionError: Lists differ: ['ok', '** WARNING: connection is not using a pos[42 chars] ok'] != ['ok', 'blank ok']
+FAIL: test_uia_read_sends_the_program_id_and_the_handle_and_returns_ok_then_the_lines (__main__.RemoteVerbsTest.test_uia_read_sends_the_program_id_and_the_handle_and_returns_ok_then_the_lines)
+AssertionError: Lists differ: ['ok', '** WARNING: connection is not using a pos[77 chars]lo"'] != ['ok', 'window "Untitled - Notepad"', 'text "hello"']
+FAIL: test_what_ssh_itself_says_is_never_part_of_an_answer (__main__.RemoteVerbsTest.test_what_ssh_itself_says_is_never_part_of_an_answer)
+AssertionError: Lists differ: ['ok', '** WARNING: connection is not using a pos[40 chars]sed'] != ['ok', 'closed']
+FAIL: test_windows_runs_a_read_only_script_in_the_owners_session_and_prints_the_w_lines (__main__.RemoteVerbsTest.test_windows_runs_a_read_only_script_in_the_owners_session_and_prints_the_w_lines)
+AssertionError: Tuples differ: (0, ['ok', '** WARNING: connection is not using a pos[119 chars]d]']) != (0, ['ok', 'W handle=13501466 pid=37828 proc=Notepad [41 chars]d]'])
+Ran 17 tests in 7.592s
+FAILED (failures=6)

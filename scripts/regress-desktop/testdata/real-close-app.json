@@ -1,0 +1,12 @@
+{
+ "about": "Ryzen's own answer to POST /mission/api/missions/_none/close-app for a desktop pane",
+ "file": "docs/v1.4.0/cu20/close-app-live-reply.txt",
+ "http_status": 501,
+ "answer": {
+  "error": {
+   "code": "E_NOT_SUPPORTED",
+   "message": "Close it on the machine; Kheira does not close desktop apps yet",
+   "retryable": false
+  }
+ }
+}

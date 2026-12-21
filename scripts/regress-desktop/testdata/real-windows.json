@@ -1,0 +1,148 @@
+{
+ "about": "Ryzen's pane list rows (GET /mission/api/minion-panes) and the owner desktop's window list, after open 1 and open 2 of each app",
+ "notepad1": {
+  "file": "docs/v1.4.0/cu20/notepad-1-after-open1.json",
+  "panes": [
+   {
+    "pane_id": "desktop:13501466",
+    "node_id": "overlord",
+    "title": "*cu2-np.txt - Notepad",
+    "app": "desktop:notepad",
+    "url": "desktop:notepad",
+    "source": "desktop",
+    "active_at": "2026-12-21T14:32:44.762Z"
+   }
+  ],
+  "windows": [
+   "W handle=13501466 pid=37828 proc=Notepad class=Notepad title=[*cu2-np.txt - Notepad]"
+  ]
+ },
+ "notepad2": {
+  "file": "docs/v1.4.0/cu20/notepad-2-after-open2.json",
+  "panes": [
+   {
+    "pane_id": "desktop:13501466",
+    "node_id": "overlord",
+    "title": "*cu2-np.txt - Notepad",
+    "app": "desktop:notepad",
+    "url": "desktop:notepad",
+    "source": "desktop",
+    "active_at": "2026-12-21T14:32:44.762Z"
+   },
+   {
+    "pane_id": "desktop:4459286",
+    "node_id": "overlord",
+    "title": "Untitled - Notepad",
+    "app": "desktop:notepad",
+    "url": "desktop:notepad",
+    "source": "desktop",
+    "active_at": "2026-12-21T14:33:03.857Z"
+   }
+  ],
+  "windows": [
+   "W handle=4459286 pid=37828 proc=Notepad class=Notepad title=[Untitled - Notepad]",
+   "W handle=13501466 pid=37828 proc=Notepad class=Notepad title=[*cu2-np.txt - Notepad]"
+  ]
+ },
+ "calculator1": {
+  "file": "docs/v1.4.0/cu20/calculator-1-after-open1.json",
+  "panes": [
+   {
+    "pane_id": "desktop:6620954",
+    "node_id": "overlord",
+    "title": "Calculator",
+    "app": "desktop:calculator",
+    "url": "desktop:calculator",
+    "source": "desktop",
+    "active_at": "2026-12-21T14:34:42.884Z"
+   }
+  ],
+  "windows": [
+   "W handle=6620954 pid=49724 proc=ApplicationFrameHost class=ApplicationFrameWindow title=[Calculator]"
+  ]
+ },
+ "calculator2": {
+  "file": "docs/v1.4.0/cu20/calculator-2-after-open2.json",
+  "panes": [
+   {
+    "pane_id": "desktop:6620954",
+    "node_id": "overlord",
+    "title": "Calculator",
+    "app": "desktop:calculator",
+    "url": "desktop:calculator",
+    "source": "desktop",
+    "active_at": "2026-12-21T14:34:42.884Z"
+   },
+   {
+    "pane_id": "desktop:1313890",
+    "node_id": "overlord",
+    "title": "Calculator",
+    "app": "desktop:calculator",
+    "url": "desktop:calculator",
+    "source": "desktop",
+    "active_at": "2026-12-21T14:35:03.060Z"
+   }
+  ],
+  "windows": [
+   "W handle=1313890 pid=49724 proc=ApplicationFrameHost class=ApplicationFrameWindow title=[Calculator]",
+   "W handle=6620954 pid=49724 proc=ApplicationFrameHost class=ApplicationFrameWindow title=[Calculator]"
+  ]
+ },
+ "earth1": {
+  "file": "docs/v1.4.0/cu20/earth-1-after-open1.json",
+  "panes": [
+   {
+    "pane_id": "desktop:3737626",
+    "node_id": "overlord",
+    "title": "Google Earth Pro",
+    "app": "desktop:google earth pro",
+    "url": "desktop:google earth pro",
+    "source": "desktop",
+    "active_at": "2026-12-21T14:36:36.920Z"
+   }
+  ],
+  "windows": [
+   "W handle=3737626 pid=3240 proc=googleearth class=Qt5QWindowIcon title=[Google Earth Pro]"
+  ]
+ },
+ "earth2": {
+  "file": "docs/v1.4.0/cu20/earth-2-after-open2.json",
+  "panes": [
+   {
+    "pane_id": "desktop:3737626",
+    "node_id": "overlord",
+    "title": "Google Earth Pro",
+    "app": "desktop:google earth pro",
+    "url": "desktop:google earth pro",
+    "source": "desktop",
+    "active_at": "2026-12-21T14:36:36.920Z"
+   }
+  ],
+  "windows": [
+   "W handle=3737626 pid=3240 proc=googleearth class=Qt5QWindowIcon title=[Google Earth Pro]"
+  ]
+ },
+ "excel1": {
+  "file": "docs/v1.4.0/cu20/excel-1-after-open1.json",
+  "panes": [],
+  "windows": [
+   "W handle=8327834 pid=54844 proc=EXCEL class=XLMAIN title=[Excel]"
+  ]
+ },
+ "excel2": {
+  "file": "docs/v1.4.0/cu20/excel-2-after-open2.json",
+  "panes": [],
+  "windows": [
+   "W handle=8327834 pid=54844 proc=EXCEL class=XLMAIN title=[Excel]"
+  ]
+ },
+ "earth_crash": {
+  "file": "docs/v1.4.0/cu20/B0-start-state.txt and B0-first-close-rounds.txt (the second window appeared after the first was closed)",
+  "windows": [
+   "W handle=14225250 pid=55456 proc=googleearth class=Qt5QWindowIcon title=[Google Earth Crash Detected]"
+  ],
+  "windows_after_close": [
+   "W handle=13962636 pid=55456 proc=googleearth class=Qt5QWindowIcon title=[Google Earth Pro]"
+  ]
+ }
+}

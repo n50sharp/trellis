@@ -1,0 +1,20 @@
+{
+ "about": "the approval message the Overlord chat showed for the per-app yes",
+ "file": "the run 20261220T205626Z x1.raw.json (its text is also in docs/v1.4.0/cu20/earlier-runs/opus-x1-and-deepseek-g1-log.txt, row 'ask')",
+ "message": {
+  "msg_id": "ap-01MAAKZCTGMWWNQ596MJR78JNT",
+  "role": "agent",
+  "text": "I need your approval to do this: Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission. I will wait 2 minutes.",
+  "at": "2026-12-20T20:58:29.608Z",
+  "approval": {
+   "request_id": "01MAAKZCTGMWWNQ596MJR78JNT",
+   "state": "pending",
+   "label": "Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.)",
+   "summary": "Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission.",
+   "kind": "desktop",
+   "wait_s": 120,
+   "deadline": 1797800429607,
+   "expires_at": "2026-12-20T21:00:29.607Z"
+  }
+ }
+}

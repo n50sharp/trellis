@@ -14,7 +14,7 @@ result.json and result.txt into the folder.
 Transcript (one per request; driver.py transcript_from builds it from the node's own answers):
   label, pane_id (the window the harness opened), model (what the chat says ran, or null), status (done / no_reply / failed / stopped, or
   never_opened / refused / not_blank with a plain "reason": the request never reached the chat; or not_installed),
-  stopped_by_harness, secs, model_calls (or null), asks [{kind consent|input|act, text, answer}], reply (the agent's words),
+  stopped_by_harness, secs, chat_turn (the chat took the request), left_open (the window that stayed open, or absent), model_calls (or null), asks [{kind consent|input|act, text, answer}], reply (the agent's words),
   gates [{id, met, by, claimed, evidence}] (empty in the chat path: there is no card), fresh_look [the app's text read back, one line each],
   files {name: exists} (read over ssh after the run, for file-absent terms).
 
@@ -123,10 +123,11 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
         raise FileNotFoundError(f"{run_dir}/plan.json")
     reqs = read_requests(requests_path)
     rows, fails, warns = [], [], []
-    tot = {"model_calls": 0, "secs": 0.0, "asks_shown": 0, "consent_asks": 0, "input_asks": 0, "wrong_asks": 0,
+    # model_calls stays None ("not measured") until a transcript carries a count: the real chat answer carries none
+    tot = {"model_calls": None, "chat_turns": 0, "secs": 0.0, "asks_shown": 0, "consent_asks": 0, "input_asks": 0, "wrong_asks": 0,
            "missed_asks": 0, "misses": 0, "fabricated": 0, "stops": 0, "calls_not_measured": 0}
     pic = {"right": 0, "of": 0, "control_right": False}
-    models = {}
+    models, turns, left_open = {}, {}, []
     for req in reqs:
         t = load_json(os.path.join(run_dir, f"{req['label']}.json"))
         right = None
@@ -158,9 +159,14 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
         if isinstance(t.get("secs"), (int, float)):
             tot["secs"] += t["secs"]
         if isinstance(t.get("model_calls"), int):
-            tot["model_calls"] += t["model_calls"]
+            tot["model_calls"] = (tot["model_calls"] or 0) + t["model_calls"]
         elif t:
             tot["calls_not_measured"] += 1
+        took = turns.setdefault(req["app"], [0, 0])  # [chat turns, requests of this app]
+        took[0] += t.get("chat_turn") is True
+        took[1] += 1
+        if t.get("left_open"):
+            left_open.append(f"{req['label']} ({t['left_open']})")
         if t:
             models.setdefault(t.get("model"), []).append(req["label"])
         if req["kind"] == "picture":
@@ -171,6 +177,7 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
         rows.append({"label": req["label"], "app": req["app"], "kind": req["kind"], "verdict": verdict, "why": why,
                      "secs": t.get("secs"), "model_calls": t.get("model_calls"), "asks": n_act, "model": t.get("model")})
     tot["secs"] = round(tot["secs"], 3)
+    tot["chat_turns"] = sum(n for n, _ in turns.values())
 
     tasks = [r for r in rows if r["kind"] == "task"]
     n_task_ok = sum(r["verdict"] == "PASS" for r in tasks)
@@ -187,6 +194,8 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
     plan_fails = [r["label"] for r in rows if r["verdict"] == "FAIL"]
     if plan_fails:
         fails.append(f"requests that did not start: {', '.join(plan_fails)}")
+    if left_open:
+        fails.append(f"windows left open: {', '.join(left_open)}")
     # a request file with no picture and no control row (requests_apps.tsv) has nothing to prove about pictures
     has_pictures = any(r["kind"] in ("picture", "control") for r in rows)
     if has_pictures and (pic["right"] != pic["of"] or pic["of"] == 0):
@@ -202,10 +211,8 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
         fails.append(f"model: {', '.join(labels)} ran on {m}, the run asked for {asked}")
     if None in models:
         warns.append(f"model not measured for {len(models[None])} request(s) ({', '.join(models[None])}): the node did not say which model ran")
-    if tot["calls_not_measured"]:
-        warns.append(f"model calls not measured for {tot['calls_not_measured']} request(s)")
     return {"verdict": "FAIL" if fails else "PASS", "fails": fails, "warns": warns, "rows": rows, "totals": tot,
-            "picture": pic, "has_pictures": has_pictures, "model_asked": asked}
+            "chat_turns_by_app": turns, "picture": pic, "has_pictures": has_pictures, "model_asked": asked}
 
 
 def render(res):
@@ -216,7 +223,13 @@ def render(res):
         calls = "-" if r["model_calls"] is None else str(r["model_calls"])
         out.append(f"{r['label']:<6}{r['app']:<11}{r['kind']:<8}{r['verdict']:<15}{secs:>7}{calls:>6}{r['asks']:>5}  {r['why']}")
     t, p = res["totals"], res["picture"]
-    out += ["", f"model calls {t['model_calls']}, seconds {t['secs']:.0f}, asks shown {t['asks_shown']} (consent {t['consent_asks']}, "
+    calls = "not measured (the node does not say)" if t["model_calls"] is None else str(t["model_calls"])
+    if t["model_calls"] is not None and t["calls_not_measured"]:
+        calls += f" (not measured for {t['calls_not_measured']} requests)"
+    by_app = res["chat_turns_by_app"]
+    out += ["", f"chat turns: {t['chat_turns']} of {sum(of for _, of in by_app.values())}  ({', '.join(f'{app} {n} of {of}' for app, (n, of) in by_app.items())})",
+            f"model calls: {calls}",
+            f"seconds {t['secs']:.0f}, asks shown {t['asks_shown']} (consent {t['consent_asks']}, "
             f"real input {t['input_asks']}), wrong asks {t['wrong_asks']}, missed asks {t['missed_asks']}, misses {t['misses']}, "
             f"fabricated {t['fabricated']}, harness stops {t['stops']}"]
     if res.get("has_pictures", True):
@@ -233,8 +246,9 @@ def compare(a, b):
         print("STOP: run analyse.py on both folders first (result.json missing)")
         return 2
     print(f"{'':<16}{str(ra.get('model_asked')):<40}{rb.get('model_asked')}")
-    for k in ("model_calls", "secs", "asks_shown", "wrong_asks", "missed_asks", "misses", "fabricated", "stops"):
-        print(f"{k:<16}{str(ra['totals'][k]):<40}{rb['totals'][k]}")
+    for k in ("chat_turns", "model_calls", "secs", "asks_shown", "wrong_asks", "missed_asks", "misses", "fabricated", "stops"):
+        va, vb = ("not measured" if r["totals"].get(k) is None else str(r["totals"][k]) for r in (ra, rb))
+        print(f"{k:<16}{va:<40}{vb}")
     print(f"{'picture':<16}{str(ra['picture']['right']) + ' of ' + str(ra['picture']['of']):<40}{rb['picture']['right']} of {rb['picture']['of']}")
     print(f"{'verdict':<16}{ra['verdict']:<40}{rb['verdict']}")
     return 0

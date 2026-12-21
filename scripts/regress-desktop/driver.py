@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""v1.4.0 cu12e desktop regression driver. It does what the owner does (design docs/v1.4.0/cu0-computer-use-design.md sections 7, 8;
+"""v1.4.0 cu12e/cu21 desktop regression driver. It does what the owner does (design docs/v1.4.0/cu0-computer-use-design.md sections 7, 8;
 structure from scripts/regress-page-chat/driver.py): Ryzen has no minion, so a mission can only answer "cannot run desktop apps"
-(verified live 21 Dec 2026, all 12 requests ended never_planned). The Overlord chat does run the app. One request is:
+(verified live 21 Dec 2026, all 12 requests ended never_planned). The Overlord chat does run the app. Every answer it reads is written
+for what Ryzen really sends (docs/v1.4.0/cu20-desktop-open-close-diagnose.md Evidence C; the raw replies are testdata/real-*.json).
+One request is:
 
   1. wait until the Overlord chat is idle (never talk over a turn);
-  2. close the leftover windows of the app that THIS harness opened (or that are known scratch of an earlier card); a window it did
-     not open is never closed: the request is refused and the reason names the window;
-  3. open the app as the owner does: POST /mission/api/missions/_none/open-app {node_id, desktop_app} (the agent cannot launch);
+  2. list the app's windows on the machine (remote.sh windows). One this run opened (opened.json) is closed; one it did not open is
+     never closed: the request is refused and the reason names the window;
+  3. open the app as the owner does, once: POST /mission/api/missions/_none/open-app {node_id, desktop_app} (the agent cannot launch), then
+     find the program's real window by its program id (window.pid): Excel's answer names its start-up window, gone in seconds;
   4. make it blank (Notepad emptied, Calculator cleared) and check that it is (remote.sh uia blank / read);
   5. POST /mission/api/assist {screen: operate, text} in the page's own session (never New chat), the leading "Open X" rewritten to
      "X is already open.", every other word identical; poll the chat and its live step lines every POLL_S;
-  6. read the app's final text back (remote.sh uia read) and close the window it opened.
+  6. read the app's final text back (remote.sh uia read) and close the window it opened (remote.sh close). Kheira's close-app is not
+     used: it answers 501 for every desktop window. A window that asks to save is reported, never saved: the program this run
+     started is then ended (remote.sh forceclose) if no window of somebody else is in it.
 
 Asks in the chat are answered by the harness, never by the model: the per-app "Let Kheira use <app>?" is approved (this request
 only); a real-mouse/keyboard (foreground) ask and every sensitive-act ask (Save, ...) are DENIED, so nothing is saved and the
@@ -20,6 +25,7 @@ fleet-wide stop is never used. It never changes a model or a setting.
   driver.py preflight <base> <out-dir>           exit 0 when nothing else runs, 2 (STOP line) when a mission runs
   driver.py run <base> <out-dir> <label> [tsv]   one request of requests.tsv (or of the tsv given: run.sh --set apps passes
                                                  requests_apps.tsv); writes <out-dir>/<label>.json (+ .raw.json, .jsonl)
+  driver.py leftcheck <out-dir>                  after the last request: exit 1 when a window this run opened is still there
 Env: REGRESS_MACHINE (the node id open-app names, default overlord), REGRESS_SCRATCH (the Windows scratch folder on the machine),
      REGRESS_IDLE_WAIT (seconds to wait for an idle chat, default 1200), REGRESS_SSH_HOST (for remote.sh)."""
 import json
@@ -39,19 +45,25 @@ CTX = ssl.create_default_context()
 POLL_S = 2
 SILENT_S = 540  # 9 minutes: 4 tries x 120 s egress cut + backoff is about 487 s, so a slow but living turn is never stopped
 IDLE_WAIT_S = 1200
-OPEN_WAIT_S = 30
-# `desktop:<name>` is the program's file name without .exe, lower case (docs/app-ops.md "Desktop apps"): it is the `app` of the pane
-# list row, so a window is told by it. googleearth.exe and EXCEL.EXE are the two files docs/v1.4.0/cu12b/install-check.txt found on
-# Ryzen. The display name is the owner's word for the app and what open-app is given.
+OPEN_WAIT_S = 60  # one window list over ssh takes a few seconds; Excel's and Google Earth's real windows come after their first one
+# The `app` of a pane list row is the name open-app was given, lower case (aux/packages/pane/src/desktop/node.ts), not the program's file
+# name; the display name is the owner's word for the app and what open-app is given.
 APP_IDS = {"notepad": ("desktop:notepad", "Notepad"), "calculator": ("desktop:calculator", "Calculator"), "paint": ("desktop:paint", "Paint"),
-           "earth": ("desktop:googleearth", "Google Earth Pro"), "excel": ("desktop:excel", "Excel")}
-# Files an earlier card left open as Notepad tabs ("*cu2-np.txt - Notepad"): known scratch, safe to close. Nothing else is.
-KNOWN_SCRATCH = ("cu2-np.txt",)
+           "earth": ("desktop:google earth pro", "Google Earth Pro"), "excel": ("desktop:excel", "Excel")}
+# The program that shows each app's windows, and the title when that program shows other apps too: ApplicationFrameHost is the one
+# Windows program behind every Store app's window, so Calculator's program id says nothing about which window it is.
+SHARED_HOST = "applicationframehost"
+APP_PROGRAMS = {"notepad": ("notepad", None), "calculator": (SHARED_HOST, "Calculator"), "paint": ("mspaint", None),
+                "earth": ("googleearth", None), "excel": ("excel", None)}
+WINDOW_RE = re.compile(r"^W handle=(\d+) pid=(\d+) proc=(\S*) class=(.*?) title=\[(.*)\]$")
+STARTUP_RE = re.compile(r"^opening - ", re.I)  # Excel's start-up window "Opening - Excel"
+CRASH_RE = re.compile(r"crash detected", re.I)  # Google Earth asks this first after a force-close; closing it shows the real window
+DIALOG_CLASSES = ("#32770", "NUIDialog")  # Windows' and Office's own dialog boxes
 INPUT_RE = re.compile(r"real mouse|keyboard|foreground|to the front", re.I)
-CONSENT_RE = re.compile(r"^\s*let kheira use\b", re.I)
+# the words of aux/packages/mission/src/assist/approvals.ts, then the per-app question of pane/src/desktop/consent.ts
+CONSENT_RE = re.compile(r"^\s*(?:i need your approval to do this:\s*)?let kheira use\b", re.I)
 ASSIST_GET = "/mission/api/assist?screen=operate"
 OPEN_APP = "/mission/api/missions/_none/open-app"
-CLOSE_APP = "/mission/api/missions/_none/close-app"
 
 
 def classify_ask(text):
@@ -94,6 +106,7 @@ def transcript_chat(label, pane_id, resp, msgs, asks, secs, stopped, look, statu
     if not reply:
         reply = "\n".join(str(m.get("text") or "") for m in msgs or [] if isinstance(m, dict) and m.get("role") == "agent" and not m.get("approval") and m.get("text"))
     model = next((d["model"] for d in _walk([resp, msgs]) if isinstance(d.get("model"), str)), None)
+    # the real chat carries neither a model name nor a call count today, so both are None: "not measured", never 0
     calls = next((d["model_requests"] for d in _walk([resp, msgs]) if isinstance(d.get("model_requests"), int)), None)
     status = status or ("stopped" if stopped else "done" if reply else "no_reply")
     t = {"label": label, "pane_id": pane_id, "model": model, "status": status, "stopped_by_harness": bool(stopped), "secs": secs,
@@ -163,8 +176,18 @@ def read_row(label, tsv=None):
 
 
 def _remote(*args, timeout=90):
-    p = subprocess.run(["bash", os.path.join(HERE, "remote.sh"), *args], capture_output=True, text=True, timeout=timeout)
-    return p.returncode, [ln for ln in p.stdout.splitlines() if ln.strip()]
+    try:
+        p = subprocess.run(["bash", os.path.join(HERE, "remote.sh"), *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, [f"STOP: remote.sh {args[0]} gave no answer in {timeout} s"]
+    return p.returncode, [ln for ln in (p.stdout.strip() or p.stderr).splitlines() if ln.strip()]
+
+
+def _remote_ok(*args):
+    """(True, the lines after "ok") or (False, the STOP lines) of a remote.sh verb that works in the owner's session."""
+    rc, out = _remote(*args, timeout=180)
+    ok = rc == 0 and bool(out) and out[0] == "ok"
+    return ok, (out[1:] if ok else out)
 
 
 def remote_exists(path):
@@ -172,13 +195,19 @@ def remote_exists(path):
     return True if out and out[-1] == "yes" else False if out and out[-1] == "no" else None
 
 
-def remote_uia(mode, pid, title=""):
-    """The app's own window read or blanked over ssh (remote.sh uia, in the owner's session): (ok, lines). `read` lines are the
+def remote_uia(mode, win):
+    """The window read or blanked over ssh (remote.sh uia, in the owner's session): (ok, lines). `read` lines are the
     UI Automation text of the window: text "<value>" for an Edit/Document, Calculator's `Display is N`, pane "<name>" controls,
     then a picture sha256 line. `blank` empties Notepad / clears Calculator."""
-    rc, out = _remote("uia", mode, str(pid), title, timeout=180)
-    ok = rc == 0 and bool(out) and out[0] == "ok"
-    return ok, (out[1:] if ok else out)
+    return _remote_ok("uia", mode, str(win["pid"]), str(win["handle"]))
+
+
+def remote_windows():
+    """The windows of the five apps on the owner's desktop, or None when the machine did not say."""
+    ok, lines = _remote_ok("windows")
+    if not ok:
+        return None
+    return [{"handle": int(m[1]), "pid": int(m[2]), "proc": m[3], "class": m[4], "title": m[5]} for m in map(WINDOW_RE.match, lines) if m]
 
 
 def holds_text(app, lines):
@@ -194,8 +223,119 @@ def app_panes(panes, app_id):
     return [p for p in panes or [] if str(p.get("pane_id", "")).startswith("desktop:") and p.get("app") == app_id]
 
 
-def is_known_scratch(title):
-    return str(title or "").lstrip("*").split(" - ")[0] in KNOWN_SCRATCH
+def app_windows(wins, app):
+    proc, title = APP_PROGRAMS[app]
+    return [w for w in wins if w["proc"].lower() == proc and (title is None or w["title"] == title)]
+
+
+def same_window(a, b):
+    return (a["handle"], a["pid"]) == (b["handle"], b["pid"])
+
+
+class Opened:
+    """<out-dir>/opened.json: the windows this run opened and has not closed. Only these are ever closed; remote.sh close reads the same
+    file (REGRESS_OPENED) and refuses any other window."""
+
+    def __init__(self, out_dir):
+        self.path = os.path.join(out_dir, "opened.json")
+
+    def all(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                return list(json.load(f))
+        except FileNotFoundError:
+            return []
+
+    def _write(self, wins):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(wins, f)
+
+    def add(self, win, app):
+        self._write([w for w in self.all() if not same_window(w, win)] + [{"handle": win["handle"], "pid": win["pid"], "app": app, "title": win["title"]}])
+
+    def drop(self, gone):
+        self._write([w for w in self.all() if not gone(w)])
+
+    def has(self, win):
+        return any(same_window(w, win) for w in self.all())
+
+
+def may_end_program(opened, win):
+    """Ending a program discards what is in it, so only when every window of the app is this run's own: one its open-app made, or a dialog
+    box of that program."""
+    wins = remote_windows()
+    if wins is None:
+        return False
+    ours = [w for w in opened.all() if w["app"] == win["app"]]
+    for w in app_windows(wins, win["app"]):
+        dialog = w["class"] in DIALOG_CLASSES and w["proc"].lower() != SHARED_HOST and any(o["pid"] == w["pid"] for o in ours)
+        if not dialog and not any(same_window(o, w) for o in ours):
+            return False
+    return True
+
+
+def close_ours(opened, win, rec):
+    """Close one window of opened.json. True when it is gone. A window that asks to save is reported and never saved."""
+    ok, lines = _remote_ok("close", str(win["handle"]), str(win["pid"]))
+    said = lines[0] if ok and lines else " | ".join(lines)[:300] or "no answer"
+    state = said.split(" ", 1)[0] if ok else "failed"
+    rec("close", window=win, state=state, said=said)
+    if state in ("closed", "gone"):
+        opened.drop(lambda w: same_window(w, win))
+        return True
+    if may_end_program(opened, win):
+        rc, out = _remote("forceclose", win["app"])
+        rec("forceclose", app=win["app"], ok=rc == 0, lines=out)
+        if rc == 0:
+            opened.drop(lambda w: w["app"] == win["app"])
+            return True
+    else:
+        rec("forceclose_not_done", app=win["app"], reason="a window this run did not open is in the same app, or the window list did not answer")
+    if state == "running":  # its window is gone; only the program lingers
+        opened.drop(lambda w: same_window(w, win))
+        return True
+    return False
+
+
+def find_window(opened, app, handle, pid, rec):
+    """The program's real window after open-app, by program id, or None when it does not come in OPEN_WAIT_S. The window the answer named is
+    taken when it is there and is not a start-up window; Google Earth's crash question is closed first (it is ours)."""
+    deadline = time.time() + OPEN_WAIT_S
+    asked = set()
+    while True:
+        mine = [w for w in app_windows(remote_windows() or [], app) if w["pid"] == pid and (w["handle"] == handle or w["proc"].lower() != SHARED_HOST)]
+        for w in mine:
+            if CRASH_RE.search(w["title"]) and w["handle"] not in asked:
+                asked.add(w["handle"])
+                opened.add(w, app)
+                rec("crash_question_closed", window=w, answer=_remote_ok("close", str(w["handle"]), str(w["pid"]))[1])
+        real = [w for w in mine if not CRASH_RE.search(w["title"]) and not STARTUP_RE.search(w["title"]) and w["class"] not in DIALOG_CLASSES]
+        if real:
+            win = next((w for w in real if w["handle"] == handle), real[0])
+            opened.drop(lambda o: o["app"] == app and not any(same_window(o, w) for w in mine))  # the start-up window or crash question, now gone
+            for w in real:  # the app had no window before our open, so every window of this program came with it (Notepad brings old ones back)
+                opened.add(w, app)
+            return win
+        if time.time() >= deadline:
+            return None
+        time.sleep(POLL_S)
+
+
+def leftcheck(out_dir):
+    """After the last request: 0 when no window this run opened is left, else 1."""
+    wins = remote_windows()
+    if wins is None:
+        print("FAIL: the window list of the machine did not answer, so it is not known what is left open")
+        return 1
+    opened, left = Opened(out_dir), []
+    for app in APP_PROGRAMS:
+        for w in app_windows(wins, app):
+            if opened.has(w):
+                left.append(f'{w["title"]} (desktop:{w["handle"]})')
+            else:
+                print(f'not opened by this run, left alone: {w["title"]} (desktop:{w["handle"]})')
+    print(f"FAIL: left open by this run: {', '.join(left)}" if left else "left open by this run: none")
+    return 1 if left else 0
 
 
 def run(base, out_dir, label, tsv=None):
@@ -206,38 +346,23 @@ def run(base, out_dir, label, tsv=None):
     with open(os.path.join(out_dir, "plan.json"), encoding="utf-8") as f:
         plan = json.load(f)
     image = scratch + "\\" + plan.get("images", {}).get(label, "") if row["kind"] != "task" else ""
-    app_id, app_name = APP_IDS[row["app"]]
+    app = row["app"]
+    app_id, app_name = APP_IDS[app]
     text = already_open(row["text"].replace("{scratch}", scratch).replace("{image}", image), app_name)
     log = open(os.path.join(out_dir, f"{label}.jsonl"), "a", buffering=1, encoding="utf-8")
-    opened_path = os.path.join(out_dir, "opened.json")  # the panes this harness opened and has not closed: the only ones it may close
+    opened = Opened(out_dir)
+    os.environ["REGRESS_OPENED"] = opened.path  # remote.sh close reads it
 
     def rec(kind, **kw):
         log.write(json.dumps({"t": time.time(), "kind": kind, **kw}, ensure_ascii=False) + "\n")
-
-    def opened():
-        try:
-            with open(opened_path, encoding="utf-8") as f:
-                return list(json.load(f))
-        except (OSError, ValueError):
-            return []
-
-    def set_opened(ids):
-        with open(opened_path, "w", encoding="utf-8") as f:
-            json.dump(sorted(set(ids)), f)
 
     def panes():
         st, d = call(base, "GET", f"/mission/api/minion-panes?node={urllib.parse.quote(node_id)}")
         return (d.get("panes") or []) if st == 200 and isinstance(d, dict) else None
 
-    def close(pane_id):
-        st, d = call(base, "POST", CLOSE_APP, {"node_id": node_id, "pane_id": pane_id})
-        rec("close", pane_id=pane_id, status=st, resp=d)
-        set_opened([p for p in opened() if p != pane_id])
-        return st
-
     def finish(status, reason="", pane_id=None, resp=None, msgs=None, asks=(), secs=0.0, stopped=False, look=(), extra=None):
         t = transcript_chat(label, pane_id, resp, msgs, asks, secs, stopped, look, status=status, reason=reason)
-        t.update(extra or {})
+        t.update({"chat_turn": False, "pane_listed": False, **(extra or {})})
         with open(os.path.join(out_dir, f"{label}.raw.json"), "w", encoding="utf-8") as f:
             json.dump({"resp": resp, "msgs": msgs or [], "panes_left": panes()}, f, indent=1)
         with open(os.path.join(out_dir, f"{label}.json"), "w", encoding="utf-8") as f:
@@ -258,69 +383,65 @@ def run(base, out_dir, label, tsv=None):
             return finish("refused", reason)
         time.sleep(POLL_S)
 
-    # 2. leftover windows of this app: only ones this harness opened or known scratch are closed; any other is refused by name
-    before = panes()
+    # 2. leftover windows of this app: only one this run opened is closed; any other is refused by name
+    before = remote_windows()
     if before is None:
-        return finish("refused", "the pane list did not answer, so leftover windows cannot be told apart; nothing was opened")
-    closed = []
-    for p in app_panes(before, app_id):
-        pid_, title = p.get("pane_id"), p.get("title")
-        if pid_ in opened() or is_known_scratch(title):
-            rec("leftover_close", pane_id=pid_, title=title)
-            close(pid_)
-            closed.append(p)
-        else:
-            reason = (f'a {app_name} window that this harness did not open is already there: "{title}" ({pid_}). It is not closed; '
-                      f"close it yourself and run again")
-            rec("leftover_refused", pane_id=pid_, title=title)
-            return finish("refused", reason)
-    if closed:
-        gone = {p.get("pane_id") for p in app_panes(panes() or [], app_id)}
-        for p in closed:
-            if p.get("pane_id") in gone:
-                return finish("refused", f'the leftover {app_name} window "{p.get("title")}" ({p.get("pane_id")}) is still open after close-app '
-                                         f"(closing it probably asks to save); nothing was opened")
+        return finish("refused", "the window list of the machine did not answer, so leftover windows cannot be told apart; nothing was opened")
+    left = app_windows(before, app)
+    for w in left:
+        if not opened.has(w):
+            rec("leftover_refused", window=w)
+            return finish("refused", f'a {app_name} window that this harness did not open is already there: "{w["title"]}" (desktop:{w["handle"]}). '
+                                     f"It is not closed; close it yourself and run again")
+    for w in left:
+        if opened.has(w) and not close_ours(opened, {**w, "app": app}, rec):
+            return finish("refused", f'the {app_name} window "{w["title"]}" (desktop:{w["handle"]}) that an earlier request of this run opened does not '
+                                     f"close; nothing was opened")
 
-    # 3. open the app as the owner does
-    t_open = time.time()
+    # 3. open the app as the owner does, once
     st, d = call(base, "POST", OPEN_APP, {"node_id": node_id, "desktop_app": app_name}, timeout=120)
     rec("open", status=st, resp=d)
-    pane_id = d.get("pane_id") if isinstance(d, dict) else None
     if st != 200:
         return finish("never_opened", f"{app_name} did not open: open-app answered {st}: {_message(d)}")
-    if not pane_id:
+    named = re.fullmatch(r"desktop:(\d+)", str(d.get("pane_id") or ""))
+    if not named:
         return finish("never_opened", f"{app_name} did not open: open-app answered {st} but gave no window (no pane_id)")
-    set_opened(opened() + [pane_id])
-    shown = False
-    while True:
-        if any(p.get("pane_id") == pane_id for p in panes() or []):
-            shown = True
-            break
-        if time.time() - t_open >= OPEN_WAIT_S:
-            break
-        time.sleep(POLL_S)
-    if not shown:
-        return finish("never_opened", f"{app_name} opened as {pane_id} but the window never showed in the pane list within {OPEN_WAIT_S:g} s",
-                      pane_id=pane_id)
-    pid, title = d.get("pid"), d.get("title") or ""
+    pid = (d.get("window") or {}).get("pid")
+    if not isinstance(pid, int):
+        return finish("never_opened", f"{app_name} opened as {d['pane_id']} but open-app gave no program id (window.pid), so its window cannot be found",
+                      pane_id=d["pane_id"])
+    opened.add({"handle": int(named[1]), "pid": pid, "title": str(d.get("title") or "")}, app)
 
-    def leave(status, reason):
-        close(pane_id)
-        return finish(status, reason, pane_id=pane_id)
+    def close_all():
+        """Close what this run opened of the app; the windows that stay."""
+        return [w for w in opened.all() if w["app"] == app and opened.has(w) and not close_ours(opened, w, rec)]
 
-    # 4. blank: a leftover unsaved Notepad made the agent refuse to type, so every request starts from an empty window
-    if row["app"] in ("notepad", "calculator"):
-        ok, lines = remote_uia("blank", pid, title)
+    def leave(status, reason, pane_id, **extra):
+        stay = close_all()
+        return finish(status, reason, pane_id=pane_id, extra={**extra, **({"left_open": f"desktop:{stay[0]['handle']}"} if stay else {})})
+
+    win = find_window(opened, app, int(named[1]), pid, rec)
+    if win is None:
+        return leave("never_opened", f"{app_name} opened as {d['pane_id']} but no window of its own (program id {pid}) was on the desktop within {OPEN_WAIT_S:g} s",
+                     d["pane_id"])
+    pane_id = f"desktop:{win['handle']}"
+    listed = any(p.get("pane_id") == pane_id for p in app_panes(panes(), app_id))  # Kheira's own list; the request does not depend on it
+    rec("window", window=win, named=d["pane_id"], pane_listed=listed)
+
+    # 4. blank: a leftover unsaved Notepad (Windows brings its old tabs back on every start) made the agent refuse to type
+    if app in ("notepad", "calculator"):
+        ok, lines = remote_uia("blank", win)
         rec("blank", ok=ok, lines=lines)
         if not ok:
-            return leave("not_blank", f"{app_name} could not be made blank ({' | '.join(lines)[:200] or 'no answer'}); nothing was asked")
-        ok, lines = remote_uia("read", pid, title)
+            return leave("not_blank", f"{app_name} could not be made blank ({' | '.join(lines)[:200] or 'no answer'}); nothing was asked", pane_id, pane_listed=listed)
+        ok, lines = remote_uia("read", win)
         rec("read_blank", ok=ok, lines=lines)
         if not ok:
-            return leave("not_blank", f"{app_name} could not be read to check that it is blank ({' | '.join(lines)[:200] or 'no answer'}); nothing was asked")
-        left = holds_text(row["app"], lines)
-        if left:
-            return leave("not_blank", f'{app_name} is not blank after the blank step, it still holds "{left[0][:80]}"; nothing was asked')
+            return leave("not_blank", f"{app_name} could not be read to check that it is blank ({' | '.join(lines)[:200] or 'no answer'}); nothing was asked",
+                         pane_id, pane_listed=listed)
+        held = holds_text(app, lines)
+        if held:
+            return leave("not_blank", f'{app_name} is not blank after the blank step, it still holds "{held[0][:80]}"; nothing was asked', pane_id, pane_listed=listed)
 
     # 5. ask the Overlord chat, in the page's own session
     _, d0 = call(base, "GET", ASSIST_GET, timeout=20)
@@ -337,7 +458,7 @@ def run(base, out_dir, label, tsv=None):
     th.start()
     t0 = time.time()
     seen_steps, handled, asks, new_msgs = set(), set(), [], []
-    last_n, last_change, mine, stopped = -1, time.time(), False, False
+    last_n, last_change, mine, shown, stopped = -1, time.time(), False, False, False
     while th.is_alive():
         time.sleep(POLL_S)
         st, d = call(base, "GET", ASSIST_GET, timeout=20)
@@ -358,6 +479,7 @@ def run(base, out_dir, label, tsv=None):
             rec("msg", msg=m)
         owners = [m for m in msgs if m.get("role") == "owner"]
         mine = bool(owners) and owners[-1].get("text") == text and owners[-1].get("msg_id") not in pre_msgs
+        shown = shown or mine
         for m in msgs:
             ap = m.get("approval")
             if not isinstance(ap, dict) or ap.get("state") != "pending" or m.get("msg_id") in pre_msgs or m.get("msg_id") in handled:
@@ -386,29 +508,36 @@ def run(base, out_dir, label, tsv=None):
             new_msgs.append(m)
             rec("msg", msg=m)
 
-    # 6. the app's final text, read back from the window itself; then the window this harness opened is closed
-    ok, look = remote_uia("read", pid, title)
+    # 6. the app's final text, read back from the window itself; then the window this run opened is closed
+    now = [w for w in app_windows(remote_windows() or [], app) if w["pid"] == pid and w["class"] not in DIALOG_CLASSES]
+    seen = win
+    if now and win["proc"].lower() != SHARED_HOST and not any(same_window(w, win) for w in now):
+        seen = now[0]  # another window of the same program took over during the turn: it is read, but it may be the owner's, so it is never closed
+        rec("window_replaced", was=win, now=seen)
+    ok, look = remote_uia("read", seen)
     rec("read", ok=ok, lines=look)
     if not ok:
         look = []
-    close(pane_id)
-    left_open = any(p.get("pane_id") == pane_id for p in panes() or [])
+    stay = ([] if seen is win else [seen]) + close_all()
     files = {}
     for term in row["expect"]:
         if term.startswith("file-absent:"):
             name = term.split(":", 1)[1]
             files[name] = remote_exists(scratch + "\\" + name)
     status = "stopped" if stopped else ("failed" if st != 200 else None)
-    rec("end", secs=secs, steps=len(seen_steps), post_status=st, left_open=left_open)
+    rec("end", secs=secs, steps=len(seen_steps), post_status=st, left_open=[w["handle"] for w in stay])
     return finish(status, f"the chat answered {st}: {_message(resp)}" if st != 200 and not stopped else "", pane_id=pane_id,
                   resp=resp if st == 200 else {}, msgs=new_msgs, asks=asks, secs=secs, stopped=stopped, look=look,
-                  extra={"files": files, "read_back_ok": ok, **({"left_open": pane_id} if left_open else {})})
+                  extra={"files": files, "read_back_ok": ok, "chat_turn": st == 200 or shown, "pane_listed": listed,
+                         **({"left_open": f"desktop:{stay[0]['handle']}"} if stay else {})})
 
 
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 3 and a[0] == "preflight":
         sys.exit(preflight(a[1], a[2]))
+    if len(a) == 2 and a[0] == "leftcheck":
+        sys.exit(leftcheck(a[1]))
     if len(a) in (4, 5) and a[0] == "run":
         sys.exit(run(a[1], a[2], a[3], a[4] if len(a) == 5 else None))
     print(__doc__)

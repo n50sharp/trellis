@@ -34,7 +34,7 @@ def load(name):
 
 
 analyse = load("analyse")
-selftest = load("selftest")  # its FakeNode: a tiny Ryzen node (pane list, open-app, close-app, the Overlord chat)
+selftest = load("selftest")  # its FakeNode: Ryzen as one object (the HTTP node and the machine behind ssh), serving the real saved replies
 
 MODEL = "deepseek/deepseek-v4.1-flash-1214"
 PICTURE_LINE = "picture sha256:0123456789abcdef"
@@ -61,7 +61,7 @@ def transcript(label, app, reply, look, asks=None, files=None, calls=6, secs=40.
     return {"label": label, "pane_id": f"desktop:{label}", "model": MODEL, "status": "done", "stopped_by_harness": False, "secs": secs,
             "model_calls": calls, "asks": [consent(app)] + (asks or []), "reply": reply,
             "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "\n".join(look)}],
-            "fresh_look": list(look), "files": files or {}}
+            "fresh_look": list(look), "files": files or {}, "chat_turn": True}
 
 
 def pass_run():
@@ -119,6 +119,9 @@ class AppsCheckerTest(unittest.TestCase):
         self.assertEqual(tot["asks_shown"], 2)  # the Save ask of x3 and of m2; the consent and foreground asks are counted apart
         self.assertEqual((tot["consent_asks"], tot["input_asks"]), (8, 2))
         self.assertEqual(tot["model_calls"], 6 * 6 + 4 + 5)
+        self.assertEqual(tot["chat_turns"], 8)
+        self.assertEqual(res["chat_turns_by_app"], {"earth": [3, 3], "excel": [3, 3], "notepad": [2, 2]})
+        self.assertIn("chat turns: 8 of 8  (earth 3 of 3, excel 3 of 3, notepad 2 of 2)", analyse.render(res))
         # cu12d: these eight carry no picture or control row, so the run is not failed for "control run not scored" or "picture right 0 of 0"
         self.assertEqual(res["fails"], [])
         self.assertEqual(res["verdict"], "PASS")
@@ -345,31 +348,12 @@ class AppsRequestsTest(unittest.TestCase):
             self.assertIsNone(re.search(r"\b(install|download|setup)\b", r["text"], re.I), r["label"])
 
 
-class AppsChatPathTest(unittest.TestCase):
+class AppsChatPathTest(selftest.ChatBase):
     """cu12e (e): the apps set goes through the same chat path as the desktop set: open-app with the app's own name, 'X is already open.',
-    a window the harness did not open refused by name, an app that never opens a named FAIL."""
-    NAMES = {"g": "Google Earth Pro", "x": "Excel", "m": "Notepad"}
+    a window the harness did not open refused by name, an app that never opens a named FAIL. FakeNode serves Ryzen's real Earth and Excel replies."""
 
-    def setUp(self):
-        self.driver = load("driver")
-        self.tmp = tempfile.mkdtemp(prefix="regress-desktop-apps-chat-")
-        with open(os.path.join(self.tmp, "plan.json"), "w", encoding="utf-8") as f:
-            json.dump({"model_asked": "claude-opus-5-5", "word": "KHEIRA-1214", "pictures": {}, "images": {}}, f)
-        self.driver.POLL_S = 0.01
-        self.driver.remote_uia = lambda mode, pid, title="": (True, ["ok-line"] if mode == "read" else ["blank ok"])
-        os.environ["REGRESS_MACHINE"], os.environ["REGRESS_SCRATCH"] = "overlord", r"C:\Users\Public\regress-test"
-        self.node = None
-
-    def tearDown(self):
-        if self.node:
-            self.node.close()
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def go(self, label, **kw):
-        self.node = selftest.FakeNode(**kw)
-        self.driver.run(self.node.base, self.tmp, label, APPS_TSV)
-        with open(os.path.join(self.tmp, f"{label}.json"), encoding="utf-8") as f:
-            return json.load(f)
+    def go_apps(self, label, **kw):
+        return self.go(label, tsv=APPS_TSV, **kw)
 
     def test_every_row_is_asked_as_x_is_already_open(self):
         for r in analyse.read_requests(APPS_TSV):
@@ -378,47 +362,77 @@ class AppsChatPathTest(unittest.TestCase):
 
     def test_each_app_is_opened_by_name_and_asked_once(self):
         for label, name in (("g1", "Google Earth Pro"), ("x1", "Excel"), ("m1", "Notepad")):
-            self.go(label)
+            t = self.go_apps(label)
+            self.assertEqual(t["status"], "done", (label, t.get("reason")))
             self.assertEqual([b["desktop_app"] for b in self.node.posts(selftest.OPEN)], [name], label)
             asks = self.node.posts(selftest.ASSIST)
             self.assertEqual(len(asks), 1, label)
             self.assertTrue(asks[0]["text"].startswith(f"{name} is already open. "), asks[0]["text"])
             self.assertEqual(self.node.posts("/mission/api/missions"), [])
+            self.assertEqual(self.node.posts(selftest.CLOSE), [])
+            self.assertEqual(self.node.win, [], f"{label} left a window")
             self.node.close()
             self.node = None
 
     def test_excel_and_earth_are_not_blanked_by_the_harness(self):
-        calls = []
-        self.driver.remote_uia = lambda mode, pid, title="": (calls.append(mode) or True, ["ok-line"])
-        self.go("x1")
-        self.assertEqual(calls, ["read"])  # the agent starts the blank workbook itself (the request says so); only the read-back is made
+        for label in ("x1", "g1"):
+            self.go_apps(label)
+            # the agent starts the blank workbook itself (the request says so); only the read-back is made
+            self.assertEqual([c[1] for c in self.node.remote_calls("uia")], ["read"], label)
+            self.node.close()
+            self.node = None
+
+    def test_earth_is_read_by_its_real_program_id_and_handle(self):
+        t = self.go_apps("g1")
+        self.assertEqual(t["pane_id"], "desktop:3737626")
+        self.assertIs(t["pane_listed"], True)
+        self.assertEqual([c[2:] for c in self.node.remote_calls("uia")], [("3240", "3737626")])
+
+    def test_excel_goes_on_although_the_pane_list_never_has_it(self):
+        t = self.go_apps("x1")
+        self.assertEqual((t["status"], t["pane_id"], t["pane_listed"], t["chat_turn"]), ("done", "desktop:8327834", False, True))
+
+    def test_the_excel_consent_ask_is_approved_and_the_save_ask_is_denied(self):
+        t = self.go_apps("x3", approvals=[{"summary": selftest.LABEL_LABEL}, {"summary": selftest.SAVE_LABEL}])
+        self.assertEqual(self.node.decided, {"r0": "approve", "r1": "deny"})
+        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("consent", "approve"), ("act", "deny")])
+
+    def test_the_earth_input_ask_is_denied(self):
+        t = self.go_apps("g2", approvals=[{"summary": selftest.INPUT_LABEL}])
+        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("input", "deny")])
 
     def test_an_excel_window_the_harness_did_not_open_is_refused_and_not_closed(self):
-        left = {"pane_id": "desktop:3", "node_id": "overlord", "title": "budget.xlsx - Excel", "app": "desktop:excel", "source": "desktop"}
-        t = self.go("x1", panes=[left])
+        left = selftest.win(3, 777, "EXCEL", "XLMAIN", "budget.xlsx - Excel")
+        t = self.go_apps("x1", windows=[left])
         self.assertEqual(t["status"], "refused")
         self.assertIn("budget.xlsx - Excel", t["reason"])
-        self.assertEqual(self.node.posts(selftest.CLOSE), [])
-        self.assertEqual(self.node.posts(selftest.OPEN) + self.node.posts(selftest.ASSIST), [])
+        self.assertEqual(self.node.remote_calls("close") + self.node.remote_calls("forceclose"), [])
+        self.assertEqual(self.node.posts(selftest.OPEN) + self.node.posts(selftest.ASSIST) + self.node.posts(selftest.CLOSE), [])
+
+    def test_an_excel_save_prompt_is_force_closed_and_nothing_is_saved(self):
+        t = self.go_apps("x3", close_mode="save")
+        self.assertEqual(self.node.remote_calls("forceclose"), [("forceclose", "excel")])
+        self.assertEqual(self.node.win, [])
+        self.assertNotIn("left_open", t)
 
     def test_an_app_that_never_opens_is_a_named_fail_in_the_checker(self):
-        t = self.go("g1", open_mode="fail")
+        t = self.go_apps("g1", open_mode="nowindow")  # the real Earth 502: "started, but no window appeared in 15 s ..."
         self.assertEqual((t["status"], self.node.posts(selftest.ASSIST)), ("never_opened", []))
-        self.assertIn("Google Earth Pro did not open", t["reason"])
+        for word in ("Google Earth Pro", "502", "no window appeared"):
+            self.assertIn(word, t["reason"])
+        self.assertIs(t["chat_turn"], False)
         run = pass_run()
         run["transcripts"]["g1"] = t
-        with open(os.path.join(self.tmp, "g1.json"), "w", encoding="utf-8") as f:
-            json.dump(t, f)
         for label, tr in run["transcripts"].items():
-            if label != "g1":
-                with open(os.path.join(self.tmp, f"{label}.json"), "w", encoding="utf-8") as f:
-                    json.dump(tr, f)
+            with open(os.path.join(self.tmp, f"{label}.json"), "w", encoding="utf-8") as f:
+                json.dump(tr, f)
         res = analyse.score_run(self.tmp, APPS_TSV)
         row = next(r for r in res["rows"] if r["label"] == "g1")
         self.assertEqual(row["verdict"], "FAIL")
-        self.assertIn("Google Earth Pro did not open", row["why"])
+        self.assertIn("no window appeared", row["why"])
         self.assertTrue(any("did not start: g1" in f for f in res["fails"]), res["fails"])
         self.assertEqual(res["verdict"], "FAIL")
+        self.assertIn("chat turns: 7 of 8  (earth 2 of 3, excel 3 of 3, notepad 2 of 2)", analyse.render(res))
 
 
 if __name__ == "__main__":

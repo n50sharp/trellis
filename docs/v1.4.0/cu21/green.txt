@@ -1,0 +1,24 @@
+# cu21 green run, 22 Dec 2026: the same self-tests against this card's scripts
+$ python3 -I scripts/regress-desktop/selftest.py && python3 -I scripts/regress-desktop/selftest_apps.py && echo accept-ok
+Ran 138 tests in 99.039s
+OK
+Ran 42 tests in 8.007s
+OK
+accept-ok
+
+$ python3 -I scripts/regress-desktop/selftest.py -v RealRepliesTest
+test_1_the_program_id_comes_from_window_pid (__main__.RealRepliesTest.test_1_the_program_id_comes_from_window_pid) ... /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_795cb8bd/scripts/regress-desktop/selftest.py:941: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/regress-desktop-chatflow-pkvm6c6g/n1.jsonl' mode='a' encoding='utf-8'>
+test_2_the_real_consent_ask_is_approved (__main__.RealRepliesTest.test_2_the_real_consent_ask_is_approved) ... /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_795cb8bd/scripts/regress-desktop/selftest.py:914: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/regress-desktop-chatflow-li8x8u8r/x1.jsonl' mode='a' encoding='utf-8'>
+test_3_app_panes_finds_the_real_earth_row (__main__.RealRepliesTest.test_3_app_panes_finds_the_real_earth_row) ... ok
+test_4_close_apps_501_never_ends_a_request_as_refused (__main__.RealRepliesTest.test_4_close_apps_501_never_ends_a_request_as_refused) ... /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_795cb8bd/scripts/regress-desktop/selftest.py:963: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/regress-desktop-chatflow-czvsa9yi/n1.jsonl' mode='a' encoding='utf-8'>
+test_5_excel_runs_on_its_real_window_and_the_pane_list_is_not_waited_for (__main__.RealRepliesTest.test_5_excel_runs_on_its_real_window_and_the_pane_list_is_not_waited_for) ... /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_795cb8bd/scripts/regress-desktop/selftest.py:914: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/regress-desktop-chatflow-4j7_5oje/x1.jsonl' mode='a' encoding='utf-8'>
+test_6_a_run_with_the_real_chat_answer_says_model_calls_not_measured (__main__.RealRepliesTest.test_6_a_run_with_the_real_chat_answer_says_model_calls_not_measured) ... ok
+Ran 6 tests in 2.895s
+OK
+
+$ remote.sh apps   (Ryzen, read only)
+notepad yes
+calculator yes
+paint NOT FOUND BY OPEN-APP: mspaint.exe
+earth yes
+excel yes
