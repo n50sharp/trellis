@@ -541,6 +541,16 @@ function CloseCreated($win, $el) {
 # menu AppID handed to explorer.exe (shell:AppsFolder\<AppID>). Trellis (launch.ts) has already refused shells and system tools;
 # the same names are refused here again so a bad request cannot get around it.
 $script:launchRefused = @('cmd', 'powershell', 'pwsh', 'wt', 'wscript', 'cscript', 'mshta', 'regedit', 'reg', 'rundll32', 'msiexec', 'mmc', 'taskmgr', 'control', 'powershell_ise', 'conhost', 'bash', 'wsl')
+# v1.4.0 cu23 (docs/v1.4.0/cu20-desktop-open-close-diagnose.md Evidence B5): allowed built-ins (must match launch.ts BUILTINS).
+# Only these are looked up in %LOCALAPPDATA%\Microsoft\WindowsApps; a non-empty value is the Store app id fallback.
+$script:launchBuiltins = @{
+  'notepad.exe'      = ''
+  'calc.exe'         = ''
+  'mspaint.exe'      = 'Microsoft.Paint_8wekyb3d8bbwe!App'
+  'explorer.exe'     = ''
+  'charmap.exe'      = ''
+  'snippingtool.exe' = ''
+}
 function LaunchRefused([string]$leaf) {
   $b = ([System.IO.Path]::GetFileNameWithoutExtension($leaf)).ToLowerInvariant()
   ($script:launchRefused -contains $b) -or ($leaf -match '(?i)\.(bat|cmd|ps1|vbs|js|msi)$')
@@ -600,11 +610,30 @@ function LaunchApp($p) {
     if ($exe -notmatch '^[A-Za-z0-9_.-]{1,40}\.exe$') { UiaErr 'uia_not_supported' 'a built-in app is started by its plain file name' }
     if (LaunchRefused $exe) { UiaErr 'uia_not_supported' "Kheira does not start ${exe}: shells and system tools are not allowed" }
     $path = Join-Path (Join-Path $env:SystemRoot 'System32') $exe
-    if (-not (Test-Path -LiteralPath $path)) { $path = Join-Path $env:SystemRoot $exe }
-    if (-not (Test-Path -LiteralPath $path)) { UiaErr 'uia_failed' "$exe is not on this machine" }
+    $found = Test-Path -LiteralPath $path
+    if (-not $found) {
+      $path = Join-Path $env:SystemRoot $exe
+      $found = Test-Path -LiteralPath $path
+    }
+    $key = $exe.ToLowerInvariant()
+    $storeId = ''
+    if (-not $found -and $script:launchBuiltins.ContainsKey($key)) {
+      if ($env:LOCALAPPDATA) {
+        $alias = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'Microsoft') 'WindowsApps') $exe
+        if (Test-Path -LiteralPath $alias -PathType Leaf) { $path = $alias; $found = $true }
+      }
+      if (-not $found) { $storeId = [string]$script:launchBuiltins[$key] }
+    }
     $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()
-    $program = $path
-    $proc = Start-Process -FilePath $path -PassThru
+    if ($found) {
+      $program = $path
+      $proc = Start-Process -FilePath $path -PassThru
+    } elseif ($storeId) {
+      $program = StartMenuProgram $storeId
+      & (Join-Path $env:SystemRoot 'explorer.exe') ('shell:AppsFolder\' + $storeId)
+    } else {
+      UiaErr 'uia_failed' "$exe is not on this machine"
+    }
   } elseif ($appId) {
     if ($appId -notmatch '^[A-Za-z0-9_.!{}()\\/:+&, -]{1,260}$') { UiaErr 'uia_not_supported' 'that Start menu id has characters Kheira does not pass on' }
     if (LaunchRefused ($appId -replace '^.*[\\/!]', '')) { UiaErr 'uia_not_supported' 'Kheira does not start that app: shells and system tools are not allowed' }

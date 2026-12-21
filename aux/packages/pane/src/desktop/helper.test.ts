@@ -797,6 +797,8 @@ interface Scenario {
   startedPid?: number;
   /** Files on the machine besides the programs of `procs`. */
   files?: string[];
+  /** %LOCALAPPDATA% for the helper (default: C:\Users\owner\AppData\Local); "" simulates missing. */
+  localAppData?: string;
 }
 interface LaunchResult {
   ok: boolean;
@@ -820,6 +822,7 @@ class TrellisUiaNative {
 }
 $global:Fake = @{ Ms = 0; Procs = @{}; Files = @(); Started = (New-Object System.Collections.ArrayList)
   S = (ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@SCENARIO@@')))) }
+$env:LOCALAPPDATA = $(if ($null -eq $Fake.S.localAppData) { 'C:\Users\owner\AppData\Local' } else { [string]$Fake.S.localAppData })
 foreach ($x in @($Fake.S.procs)) {
   $Fake.Procs[[int]$x.id] = $x; $Fake.Files += [string]$x.path
   [TrellisUiaNative]::Map[[int]$x.id] = $(if ($null -eq $x.elevated) { 0 } else { [int]$x.elevated })
@@ -1073,4 +1076,102 @@ test("cu22: the client keeps reused from the helper's answer", async () => {
   assert.deepEqual(await c.launch(EARTH.req), { ...win, reused: true });
   s.destroy();
   await hub.close();
+});
+
+// --- v1.4.0 cu23: built-in apps in WindowsApps and Store app id fallback -----------------------------------------------------
+// Verified on Ryzen (docs/v1.4.0/cu20/paint-lookup-check.txt): mspaint.exe is absent from System32 and Windows, present as an
+// execution alias in %LOCALAPPDATA%\Microsoft\WindowsApps\mspaint.exe, and registered as Microsoft.Paint_8wekyb3d8bbwe!App.
+const launchTest23 = (name: string, fn: () => void): void => {
+  test(`cu23: ${name}`, (t) => (launchShell() ? fn() : t.skip("no PowerShell on this machine, so the helper's launch code cannot run")));
+};
+
+const PAINT_STORE_ID = "Microsoft.Paint_8wekyb3d8bbwe!App";
+const PAINT_WINDOWS_APPS = "C:\\Users\\owner\\AppData\\Local\\Microsoft\\WindowsApps\\mspaint.exe";
+const PAINT_SYSTEM32 = "C:\\Windows\\System32\\mspaint.exe";
+const paintProc: FakeProc = { id: 4410, name: "mspaint", path: "C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2609.441.0_x64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe" };
+const paintWin: FakeWin = { handle: 441001, title: "Untitled - Paint", pid: 4410, cls: "MSPaintApp", from: 1 };
+
+// 1. built-in lookup falls back to WindowsApps, then Store app id
+launchTest23("Paint not in System32 or Windows folder starts from %LOCALAPPDATA%\\Microsoft\\WindowsApps\\mspaint.exe", () => {
+  const r = runLaunch({ req: { exe: "mspaint.exe", title: "Paint" }, startedPid: 4411, files: [PAINT_WINDOWS_APPS], procs: [paintProc], windows: [paintWin] });
+  answers(r, paintWin, "mspaint");
+  assert.deepEqual(r.started, [{ file: PAINT_WINDOWS_APPS, args: "" }]);
+});
+launchTest23("Paint absent from System32, Windows folder, and WindowsApps starts by Store app id Microsoft.Paint_8wekyb3d8bbwe!App", () => {
+  const r = runLaunch({ req: { exe: "mspaint.exe", title: "Paint" }, procs: [paintProc], windows: [paintWin] });
+  answers(r, paintWin, "mspaint");
+  assert.deepEqual(r.started, [{ file: "explorer.exe", args: `shell:AppsFolder\\${PAINT_STORE_ID}` }]);
+});
+launchTest23("Paint absent everywhere with empty LOCALAPPDATA starts by Store app id Microsoft.Paint_8wekyb3d8bbwe!App", () => {
+  const r = runLaunch({ req: { exe: "mspaint.exe", title: "Paint" }, localAppData: "", procs: [paintProc], windows: [paintWin] });
+  answers(r, paintWin, "mspaint");
+  assert.deepEqual(r.started, [{ file: "explorer.exe", args: `shell:AppsFolder\\${PAINT_STORE_ID}` }]);
+});
+launchTest23("Paint in System32 still starts from System32, not WindowsApps or Store app id", () => {
+  const r = runLaunch({ req: { exe: "mspaint.exe", title: "Paint" }, startedPid: 4411, files: [PAINT_SYSTEM32, PAINT_WINDOWS_APPS], procs: [paintProc], windows: [paintWin] });
+  answers(r, paintWin, "mspaint");
+  assert.deepEqual(r.started, [{ file: PAINT_SYSTEM32, args: "" }]);
+});
+launchTest23("another allowed built-in (notepad.exe) not in Windows folders starts from WindowsApps", () => {
+  const notepadAlias = "C:\\Users\\owner\\AppData\\Local\\Microsoft\\WindowsApps\\notepad.exe";
+  const notepadProc: FakeProc = { id: 5510, name: "Notepad", path: "C:\\Program Files\\WindowsApps\\Microsoft.WindowsNotepad_11.0_x64__8wekyb3d8bbwe\\Notepad\\Notepad.exe" };
+  const notepadWin: FakeWin = { handle: 551001, title: "Untitled - Notepad", pid: 5510, cls: "Notepad", from: 1 };
+  const r = runLaunch({ req: { exe: "notepad.exe", title: "Notepad" }, startedPid: 5511, files: [notepadAlias], procs: [notepadProc], windows: [notepadWin] });
+  answers(r, notepadWin, "Notepad");
+  assert.deepEqual(r.started, [{ file: notepadAlias, args: "" }]);
+});
+launchTest23("another allowed built-in (notepad.exe) absent everywhere with no known Store id answers 'is not on this machine'", () => {
+  const r = runLaunch({ req: { exe: "notepad.exe", title: "Notepad" }, procs: [], windows: [] });
+  assert.equal(r.code, "uia_failed", JSON.stringify(r));
+  assert.equal(r.message, "notepad.exe is not on this machine");
+  assert.deepEqual(r.started, []);
+});
+
+// 2. only apps already on the allowed list use this lookup
+launchTest23("an app not on the allowed list (python.exe) is not looked up in WindowsApps and answers 'is not on this machine'", () => {
+  const r = runLaunch({ req: { exe: "python.exe", title: "Python" }, files: ["C:\\Users\\owner\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe"], procs: [], windows: [] });
+  assert.equal(r.code, "uia_failed", JSON.stringify(r));
+  assert.equal(r.message, "python.exe is not on this machine");
+  assert.deepEqual(r.started, []);
+});
+test("cu23: the helper's allowed built-in list matches launch.ts BUILTINS", () => {
+  const launchTs = fs.readFileSync(new URL("./launch.ts", import.meta.url), "utf8");
+  const tsBlock = launchTs.match(/const BUILTINS[^=]*=\s*\{([\s\S]*?)\n\};/);
+  assert.ok(tsBlock, "launch.ts must define BUILTINS");
+  const tsBuiltins = [...new Set([...tsBlock[1]!.matchAll(/exe:\s*"([^"]+)"/g)].map((m) => m[1]!.toLowerCase()))].sort();
+
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  const psBlock = ps.match(/\$script:launchBuiltins\s*=\s*@\{([\s\S]*?)\}/);
+  assert.ok(psBlock, "uia-helper.ps1 must define $script:launchBuiltins hashtable");
+  const psBuiltins = [...new Set([...psBlock[1]!.matchAll(/['"]([^'"]+)['"]\s*=/g)].map((m) => m[1]!.toLowerCase()))].sort();
+
+  assert.deepEqual(psBuiltins, tsBuiltins);
+});
+
+// 3. shells, system tools and every name the refused list holds stay refused
+launchTest23("every name in launchRefused stays refused even when present in WindowsApps", () => {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  const m = ps.match(/\$script:launchRefused\s*=\s*@\(([^)]+)\)/);
+  assert.ok(m, "uia-helper.ps1 must define $script:launchRefused");
+  const refused = [...m[1]!.matchAll(/['"]([^'"]+)['"]/g)].map((x) => x[1]!);
+  assert.equal(refused.length, 18);
+  for (const name of refused) {
+    const r = runLaunch({
+      req: { exe: `${name}.exe`, title: name },
+      files: [`C:\\Users\\owner\\AppData\\Local\\Microsoft\\WindowsApps\\${name}.exe`],
+      procs: [],
+      windows: [],
+    });
+    assert.equal(r.code, "uia_not_supported", `${name}: ${JSON.stringify(r)}`);
+    assert.match(r.message ?? "", /shells and system tools are not allowed/, `${name}: ${r.message}`);
+    assert.deepEqual(r.started, [], `${name}: started unexpectedly`);
+  }
+});
+
+// 4. a name on no list still answers 'is not on this machine'
+launchTest23("a name on no list (nosuchapp.exe) answers 'is not on this machine'", () => {
+  const r = runLaunch({ req: { exe: "nosuchapp.exe", title: "No Such App" }, procs: [], windows: [] });
+  assert.equal(r.code, "uia_failed", JSON.stringify(r));
+  assert.equal(r.message, "nosuchapp.exe is not on this machine");
+  assert.deepEqual(r.started, []);
 });

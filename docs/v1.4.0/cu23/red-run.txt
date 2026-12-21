@@ -1,0 +1,24 @@
+commit cf660c5cab
+✖ cu23: Paint not in System32 or Windows folder starts from %LOCALAPPDATA%\Microsoft\WindowsApps\mspaint.exe (1332.759461ms)
+✖ cu23: Paint absent from System32, Windows folder, and WindowsApps starts by Store app id Microsoft.Paint_8wekyb3d8bbwe!App (1282.250468ms)
+✖ cu23: Paint absent everywhere with empty LOCALAPPDATA starts by Store app id Microsoft.Paint_8wekyb3d8bbwe!App (1405.535267ms)
+✔ cu23: Paint in System32 still starts from System32, not WindowsApps or Store app id (1413.264515ms)
+✖ cu23: another allowed built-in (notepad.exe) not in Windows folders starts from WindowsApps (1222.555781ms)
+✔ cu23: another allowed built-in (notepad.exe) absent everywhere with no known Store id answers 'is not on this machine' (1112.773594ms)
+✔ cu23: an app not on the allowed list (python.exe) is not looked up in WindowsApps and answers 'is not on this machine' (1056.270276ms)
+✖ cu23: the helper's allowed built-in list matches launch.ts BUILTINS (2.747903ms)
+✔ cu23: every name in launchRefused stays refused even when present in WindowsApps (19569.779099ms)
+✔ cu23: a name on no list (nosuchapp.exe) answers 'is not on this machine' (1279.572664ms)
+ℹ tests 515
+ℹ suites 52
+ℹ pass 508
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 69950.280337
+✖ cu23: Paint not in System32 or Windows folder starts from %LOCALAPPDATA%\Microsoft\WindowsApps\mspaint.exe (1332.759461ms)
+✖ cu23: Paint absent from System32, Windows folder, and WindowsApps starts by Store app id Microsoft.Paint_8wekyb3d8bbwe!App (1282.250468ms)
+✖ cu23: Paint absent everywhere with empty LOCALAPPDATA starts by Store app id Microsoft.Paint_8wekyb3d8bbwe!App (1405.535267ms)
+✖ cu23: another allowed built-in (notepad.exe) not in Windows folders starts from WindowsApps (1222.555781ms)
+✖ cu23: the helper's allowed built-in list matches launch.ts BUILTINS (2.747903ms)
