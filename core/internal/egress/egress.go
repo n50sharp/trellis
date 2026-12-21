@@ -164,6 +164,10 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, principal string
 	h.profMu.RLock()
 	p := h.Profiles[name]
 	h.profMu.RUnlock()
+	if p == nil && name == "claude" && auxModelListAllowed(principal, r, rest) {
+		// Welcome needs the list to choose the first model, and only saving that choice writes [profile.claude].
+		p = &Profile{Name: name, Bridge: true, Model: true, BaseURL: &url.URL{Scheme: "https", Host: "claude-cli"}, TimeoutS: DefaultTimeoutS}
+	}
 	if p == nil {
 		if toolTarget == nil {
 			return http.StatusNotFound, errs.New(errs.E_NOT_FOUND, fmt.Sprintf("unknown egress profile %q", name))

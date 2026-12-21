@@ -1,0 +1,197 @@
+USER SYSTEM
+CLAUDE C:\Users\ngomc\.local\bin\claude.exe
+VERSION 2.1.351 (Claude Code)
+SIGN_IN {"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}
+LINE bridge-flags {"type":"control_response","subtype":"success","ms":511}
+RESPONSE_KEYS bridge-flags {"outer":["type","response"],"response":["subtype","request_id","response","pending_permission_requests","pending_user_dialog_requests"],"payload":["commands","agents","output_style","available_output_styles","user_output_styles_dir","models","account","pid","claude_code_version","current_permission_mode","hook_on_failure_supported","hooks_when_unanswered_kept","other_hook_ask_outranks_host","feedback_mode","analytics_disabled","sandbox_enabled","remote_control_auto_enable","remote_control_auto_connect_default","remote_control_available","remote_control_auto_on_by_default","ide_rc_auto_enable_gate","fast_mode_state","fast_mode_disabled_reason","session_state","capabilities","stored_login_organization_uuid","work_in_flight"]}
+REQUEST_ID bridge-flags kheira-models
+MODELS bridge-flags
+[
+ {
+  "value": "default",
+  "resolvedModel": "claude-opus-5-5",
+  "displayName": "Default (recommended)",
+  "description": "Opus 5.5 · For complex work and everyday tasks",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsFastMode": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ },
+ {
+  "value": "opus",
+  "resolvedModel": "claude-opus-5-5",
+  "displayName": "Opus",
+  "description": "Opus 5.5 · For complex work and everyday tasks",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsFastMode": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ },
+ {
+  "value": "fable",
+  "resolvedModel": "claude-fable-5-2",
+  "displayName": "Fable",
+  "description": "Fable 5.2 · For your toughest challenges",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsFastMode": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ },
+ {
+  "value": "sonnet",
+  "resolvedModel": "claude-sonnet-5-5",
+  "displayName": "Sonnet",
+  "description": "Sonnet 5.5 · Most efficient for simpler tasks",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ },
+ {
+  "value": "haiku",
+  "resolvedModel": "claude-haiku-5-5",
+  "displayName": "Haiku",
+  "description": "Haiku 5.5 · Fastest for quick answers",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ }
+]
+EXIT bridge-flags {"code":null,"sig":"SIGTERM","stderr":""}
+LINE plain-flags {"type":"control_response","subtype":"success","ms":563}
+RESPONSE_KEYS plain-flags {"outer":["type","response"],"response":["subtype","request_id","response","pending_permission_requests","pending_user_dialog_requests"],"payload":["commands","agents","output_style","available_output_styles","user_output_styles_dir","models","account","pid","claude_code_version","current_permission_mode","hook_on_failure_supported","hooks_when_unanswered_kept","other_hook_ask_outranks_host","feedback_mode","analytics_disabled","sandbox_enabled","remote_control_auto_enable","remote_control_auto_connect_default","remote_control_available","remote_control_auto_on_by_default","ide_rc_auto_enable_gate","fast_mode_state","fast_mode_disabled_reason","session_state","capabilities","stored_login_organization_uuid","work_in_flight"]}
+REQUEST_ID plain-flags kheira-models
+MODELS plain-flags
+[
+ {
+  "value": "default",
+  "resolvedModel": "claude-opus-5-5",
+  "displayName": "Default (recommended)",
+  "description": "Opus 5.5 · For complex work and everyday tasks",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsFastMode": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ },
+ {
+  "value": "opus",
+  "resolvedModel": "claude-opus-5-5",
+  "displayName": "Opus",
+  "description": "Opus 5.5 · For complex work and everyday tasks",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsFastMode": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ },
+ {
+  "value": "fable",
+  "resolvedModel": "claude-fable-5-2",
+  "displayName": "Fable",
+  "description": "Fable 5.2 · For your toughest challenges",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsFastMode": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ },
+ {
+  "value": "sonnet",
+  "resolvedModel": "claude-sonnet-5-5",
+  "displayName": "Sonnet",
+  "description": "Sonnet 5.5 · Most efficient for simpler tasks",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ },
+ {
+  "value": "haiku",
+  "resolvedModel": "claude-haiku-5-5",
+  "displayName": "Haiku",
+  "description": "Haiku 5.5 · Fastest for quick answers",
+  "supportsEffort": true,
+  "supportedEffortLevels": [
+   "low",
+   "medium",
+   "high",
+   "xhigh",
+   "max"
+  ],
+  "supportsAdaptiveThinking": true,
+  "supportsAutoMode": true,
+  "supportsThinkingOff": false
+ }
+]
+EXIT plain-flags {"code":null,"sig":"SIGTERM","stderr":""}
+BRIDGE_TODAY {"request":"GET /egress/claude/v1/models","status":404,"body":"{\"error\":{\"message\":\"Claude Code answers only POST /v1/messages\",\"type\":\"not_found_error\"},\"type\":\"error\"}"}
+END ok
+CLEAN task left: False folder left: False

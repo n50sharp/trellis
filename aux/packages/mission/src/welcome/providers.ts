@@ -1,5 +1,6 @@
 // Model provider presets (spec 015, tasks.md 'Provider presets'): DATA, never a branch in code.
 // Model ids are only ones already named in this repository; the page also offers a free "other model id".
+// No Claude model is named here (v1.4.0 cu17b, owner rule 21 Dec 2026): the "claude" list comes from Claude Code itself.
 
 import { DEFAULT_MAX_OUTPUT, DEFAULT_WINDOW, lookupModelLimits } from "../../../agent-runtime/src/model_table.ts";
 
@@ -57,10 +58,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     api: "anthropic-messages",
     key_header: "x-api-key",
     key_scheme: "",
-    models: [
-      preset("claude-sonnet-4-6", "Claude Sonnet 4.6", { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 }, "reasoning"),
-      preset("claude-haiku-4-5", "Claude Haiku 4.5", { input: 1, output: 5, cache_read: 0.1, cache_write: 1.25 }, "reasoning"),
-    ],
+    models: [],
   },
   {
     id: "openai",
@@ -92,7 +90,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     key_scheme: "Bearer",
     models: [preset("openai/gpt-4.1", "GPT-4.1 (OpenAI)", zero)],
   },
-  // K54 card 4: local Claude Code subscription CLI (no API key, no cost tracking; pinned from plugin model_catalog.py).
+  // K54 card 4: local Claude Code subscription CLI (no API key, no cost tracking).
   {
     id: "claude",
     label: "Claude Code (subscription)",
@@ -100,16 +98,6 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     api: "anthropic-messages",
     key_header: "",
     key_scheme: "",
-    models: [
-      preset("claude-sonnet-5-5[1m]", "Claude Sonnet 5.5", zero, "reasoning"),
-      preset("claude-sonnet-5[1m]", "Claude Sonnet 5", zero, "reasoning"),
-      preset("claude-haiku-5-5[1m]", "Claude Haiku 5.5", zero, "reasoning"),
-      preset("claude-haiku-4-5-20251001", "Claude Haiku 4.5", zero, "reasoning"),
-      preset("claude-opus-5-5[1m]", "Claude Opus 5.5", zero, "reasoning"),
-      preset("claude-opus-5[1m]", "Claude Opus 5", zero, "reasoning"),
-      preset("claude-opus-4-8[1m]", "Claude Opus 4.8", zero, "reasoning"),
-      preset("claude-fable-5-2[1m]", "Claude Fable 5.2 (usage credits on Pro)", zero, "reasoning"),
-      preset("claude-fable-5-1[1m]", "Claude Fable 5.1 (usage credits on Pro)", zero, "reasoning"),
-    ],
+    models: [],
   },
 ];

@@ -4,6 +4,9 @@
 // + <stateDir>/models_catalog.json). When the call fails the cached list is served, else the built-in preset list, each
 // with a plain message. Approach follows Hermes Agent (hermes_cli/models.py fetch_api_models: GET {base}/models, read
 // data[].id, TTL cache that is served stale on failure). context_window / max_output are kept only when the API sends them.
+//
+// "claude" (v1.4.0 cu17b, docs/v1.4.0/cu17b/README.md): the core asks Claude Code itself. That list is never kept and has no
+// stand-in: every ask is a new one, and when Claude Code does not answer the list is empty and the message says so.
 import { atomicWriteJsonSync } from "@trellis/aux-sdk";
 import fs from "node:fs";
 import http from "node:http";
@@ -16,14 +19,16 @@ export interface CatalogModel {
   label: string;
   context_window?: number;
   max_output?: number;
+  /** The provider says the model takes a reasoning effort. */
+  reasoning?: true;
 }
 
 export interface CatalogResult {
   provider: string;
   models: CatalogModel[];
-  /** live: just fetched; cache: served from the cache; builtin: the preset list. */
-  source: "live" | "cache" | "builtin";
-  /** When the served list was fetched; null for the built-in list. */
+  /** live: just fetched; cache: served from the cache; builtin: the preset list; none: no list (claude only). */
+  source: "live" | "cache" | "builtin" | "none";
+  /** When the served list was fetched; null for the built-in list and for none. */
   fetched_at: string | null;
   /** Empty when all is well, else one plain sentence for the page. */
   message: string;
@@ -43,13 +48,14 @@ export interface CatalogDeps {
 
 export interface ModelsCatalog {
   list(provider: string, opts?: { refresh?: boolean }): Promise<CatalogResult>;
-  /** Limits of a model from the cached live list, or undefined (no network). */
-  info(provider: string, model: string): { context_window?: number; max_output?: number } | undefined;
+  /** What the last live list said about a model, or undefined (no network). */
+  info(provider: string, model: string): Omit<CatalogModel, "id" | "label"> | undefined;
 }
 
-/** Providers whose API serves an OpenAI-compatible GET /v1/models (the egress profile base has no /v1). */
-export const LISTABLE_PROVIDERS = new Set(["nous", "openrouter", "openai"]);
+/** Providers that serve an OpenAI-compatible GET /v1/models (the egress profile base has no /v1); claude through the core's bridge. */
+export const LISTABLE_PROVIDERS = new Set(["nous", "openrouter", "openai", "claude"]);
 export const MODELS_CACHE_TTL_MS = 60 * 60 * 1000;
+const NO_CLAUDE_LIST = "Claude Code did not answer with its model list";
 
 function positive(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined;
@@ -71,9 +77,20 @@ export function parseModelsResponse(raw: unknown): CatalogModel[] {
     const ctx = positive(r.context_window) ?? positive(r.context_length) ?? positive(top.context_length);
     const max = positive(r.max_output) ?? positive(r.max_output_tokens) ?? positive(r.max_completion_tokens) ?? positive(top.max_completion_tokens);
     const label = typeof r.name === "string" && r.name.trim() ? r.name.trim() : id;
-    out.push({ id, label, ...(ctx ? { context_window: ctx } : {}), ...(max ? { max_output: max } : {}) });
+    out.push({ id, label, ...(ctx ? { context_window: ctx } : {}), ...(max ? { max_output: max } : {}), ...(r.supports_effort === true ? { reasoning: true } : {}) });
   }
   return out;
+}
+
+/** The message of a core error answer ({error:{message}}), else the HTTP status. */
+function whyFailed(res: { status: number; body: string }): string {
+  try {
+    const message = (JSON.parse(res.body) as { error?: { message?: unknown } } | null)?.error?.message;
+    if (typeof message === "string" && message) return message;
+  } catch {
+    /* not JSON */
+  }
+  return `HTTP ${res.status}`;
 }
 
 /** GET /egress/<provider>/v1/models on the core socket; no credential header (the core adds it). */
@@ -112,6 +129,8 @@ export function createModelsCatalog(deps: CatalogDeps): ModelsCatalog {
   const presets = deps.presets ?? PROVIDER_PRESETS;
   const file = deps.stateDir ? path.join(deps.stateDir, "models_catalog.json") : null;
   const mem = new Map<string, CacheRow>();
+  /** The last answer of Claude Code, for info() only: never served as a list and never written to the cache file. */
+  let claudeModels: CatalogModel[] = [];
   let loaded = false;
 
   const load = (): void => {
@@ -146,6 +165,24 @@ export function createModelsCatalog(deps: CatalogDeps): ModelsCatalog {
     }
   };
 
+  const listClaude = async (): Promise<CatalogResult> => {
+    let why = "the list was empty";
+    try {
+      const res = await deps.get("claude");
+      if (res.status !== 200) why = whyFailed(res).split(`${NO_CLAUDE_LIST}: `).pop()!; // the core's sentence is ours too: once is enough
+      else {
+        const models = parseModelsResponse(JSON.parse(res.body));
+        if (models.length > 0) {
+          claudeModels = models;
+          return { provider: "claude", models, source: "live", fetched_at: now().toISOString(), message: "" };
+        }
+      }
+    } catch (err) {
+      why = (err as Error).message;
+    }
+    return { provider: "claude", models: [], source: "none", fetched_at: null, message: `${NO_CLAUDE_LIST}, so no list is shown. Reason: ${why}` };
+  };
+
   const list = async (provider: string, opts: { refresh?: boolean } = {}): Promise<CatalogResult> => {
     const preset = presets.find((p) => p.id === provider);
     if (!preset) throw Object.assign(new Error(`unknown provider ${provider}`), { code: "E_BAD_REQUEST" });
@@ -156,6 +193,7 @@ export function createModelsCatalog(deps: CatalogDeps): ModelsCatalog {
       fetched_at: null,
       message,
     });
+    if (provider === "claude") return listClaude();
     if (!LISTABLE_PROVIDERS.has(provider)) return builtin("");
     load();
     const cached = mem.get(provider);
@@ -188,10 +226,10 @@ export function createModelsCatalog(deps: CatalogDeps): ModelsCatalog {
     if (cached) return fromCache(`Could not refresh the list: ${why}. Showing the list saved ${cached.at}.`);
     return builtin(`${why}. Showing the built-in list.`);
   };
-  const info = (provider: string, model: string): { context_window?: number; max_output?: number } | undefined => {
+  const info: ModelsCatalog["info"] = (provider, model) => {
     load();
-    const m = mem.get(provider)?.models.find((x) => x.id === model);
-    return m ? pickLimits(m) : undefined;
+    const m = (provider === "claude" ? claudeModels : mem.get(provider)?.models)?.find((x) => x.id === model);
+    return m ? { ...pickLimits(m), ...(m.reasoning ? { reasoning: true } : {}) } : undefined;
   };
   return { list, info };
 }

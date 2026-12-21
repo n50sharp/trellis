@@ -754,14 +754,14 @@ func (refusingBudget) Check(context.Context, string) (*budget.Refusal, error) {
 	return &budget.Refusal{Period: "day", SpentUSD: 2, LimitUSD: 1}, nil
 }
 
-func newBridgeEnv(t *testing.T, toml string, b egress.Bridge) (*env, *fakeDecider) {
+func newBridgeEnv(t *testing.T, toml string, answer func(context.Context, []byte, io.Writer) error) (*env, *fakeDecider) {
 	t.Helper()
 	e := newEnv(t, "agent:coder", toml, func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "the upstream must not be called", http.StatusTeapot)
 	})
 	d := &fakeDecider{effect: policy.Permit}
 	e.h.Policy = d
-	e.h.Bridge = b
+	e.h.Bridge = egress.Bridge{Messages: answer}
 	return e, d
 }
 
@@ -961,14 +961,16 @@ func TestClaudeBridgeAfterStart(t *testing.T) {
 	}
 }
 
-func TestClaudeBridgeOnlyMessages(t *testing.T) {
+func TestClaudeBridgeAnswersNothingElse(t *testing.T) {
 	var calls atomic.Int64
 	e, _ := newBridgeEnv(t, claudeProfile, func(context.Context, []byte, io.Writer) error {
 		calls.Add(1)
 		return nil
 	})
 	for _, c := range []struct{ method, path string }{
-		{http.MethodGet, "/egress/claude/v1/models"},
+		{http.MethodGet, "/egress/claude/v1/messages"},
+		{http.MethodGet, "/egress/claude/v1/models/m"}, // GET /v1/models itself: bridge_models_test.go
+		{http.MethodPost, "/egress/claude/v1/models"},
 		{http.MethodPost, "/egress/claude/v1/messages/count_tokens"},
 	} {
 		resp := e.do(c.method, c.path, nil, `{}`)

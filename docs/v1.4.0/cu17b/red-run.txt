@@ -1,0 +1,37 @@
+cu17b step 3: the new tests on today's code (main daffbeb7 plus tests only), run on Ryzen through ryzen-test.sh.
+In "mission" the static tests run twice (two globs in package.json), so each page test counts twice.
+
+== ryzen-test.sh . go   (fb336fce: ℹ pass 47 packages, ℹ fail 1)
+The script prints Go test names only, not their messages. The body today's bridge gives is in step1-system.log (404).
+✖ --- FAIL: TestBridgeModelListComesFromClaudeCode (0.13s)
+✖ --- FAIL: TestBridgeModelListWithoutAProfile (0.06s)
+✖ --- FAIL: TestBridgeModelListFailsPlainly (0.27s)
+✖ FAIL	trellis.dev/core/internal/egress	8.915s
+(TestBridgeModelListIsGetOnly passes before and after: it is a guard.)
+
+== ryzen-test.sh . aux-node mission   (5d8dca3e; mission again at 2e310ac0)
+aux-node: ℹ pass 1219  ℹ fail 2
+✖ Welcome claude provider models come from the live list
+    AssertionError: actual [] expected ['claude']                      (Claude Code was never asked)
+✖ list-unavailable shows no list and no pinned names
+    AssertionError: core says why: actual 'builtin' with 9 pinned names, expected 'none' with []
+
+mission: ℹ pass 4393  ℹ fail 11  (7 tests, 4 of them counted twice)
+✖ no Claude name is hand-written in providers.ts
+    actual ['claude-sonnet-4-6', 'Claude Sonnet 4.6', ... 22 names], expected []
+✖ no Claude name is hand-written in welcome.mjs
+    actual ['claude-opus-4-5', ... 22 names], expected []
+✖ list-unavailable shows no list and no pinned names (page)
+    actual 'Could not load the live model list. Showing the built-in list.'
+    expected 'Claude Code did not answer with its model list (it is not installed on this machine), so no list is shown.'
+✖ saved model missing from the list is kept (page)
+    claude-haiku-4-5: note is "Model "claude-haiku-4-5" was updated to "claude-haiku-4-5-20251001"."
+✖ saved model missing from the list is kept (node)
+    nothing switches by itself: actual 'claude-haiku-4-5-20251001', expected 'claude-haiku-4-5'
+✖ cu17b: a Claude model from the live list saves with the model table's limits and its reasoning effort
+    actual context_window = 128000, expected 1000000
+✖ cu17b: a model the live list says can reason gets the effort choice, and the pick is sent (page)
+    actual {} expected { 'claude-opus-5-5': '', 'claude-haiku-4-5-20251001': '' }
+
+Green already: 'Welcome claude provider models come from the live list' in welcome.test.mjs. The page shows what the node
+sends; the node was the part that sent pinned names (red in aux-node above).

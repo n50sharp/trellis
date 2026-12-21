@@ -3,7 +3,7 @@
 // stream-json frames that native acknowledges with zero-turn results, at most four requests at a time, and the
 // whole process group killed when the request ends or is cancelled. Kheira never holds, reads or sends the
 // subscription credential: the CLI uses its own local login. WriteSSE (sse.go) turns the answer into an Anthropic
-// SSE stream. No HTTP or egress wiring here (card 3).
+// SSE stream. Models (models.go) asks the same command for its model list. No HTTP or egress wiring here (card 3).
 //
 // Design: harness docs/v1.3.0/k54-claude-subscription-provider.md sections 1.3, 1.4, 3.2 and 4 card 1.
 // Ported (behaviour, not code) from the Hermes plugin claude-subscription-directsdk-experimental:
@@ -289,20 +289,64 @@ func (b *Bridge) Run(ctx context.Context, body []byte) (*Stream, error) {
 	if err != nil {
 		return nil, err
 	}
-	path, err := exec.LookPath(b.command)
+	path, err := b.acquire(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNotInstalled, err)
-	}
-	select {
-	case b.slots <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, err
 	}
 	s, err := b.start(ctx, path, r)
 	if err != nil {
 		<-b.slots
 	}
 	return s, err
+}
+
+// acquire finds claude and waits for a place; the caller gives the place back with <-b.slots.
+func (b *Bridge) acquire(ctx context.Context) (string, error) {
+	path, err := exec.LookPath(b.command)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrNotInstalled, err)
+	}
+	select {
+	case b.slots <- struct{}{}:
+		return path, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// child is one started claude process.
+type child struct {
+	stdin  io.WriteCloser
+	out    *bufio.Reader
+	stderr *tail
+	stop   context.CancelFunc // ends the process group
+	wait   func() error
+}
+
+// end stops the process group, reads what is left and returns how the process ended.
+func (c *child) end() error {
+	c.stop()
+	_, _ = io.Copy(io.Discard, c.out)
+	return c.wait()
+}
+
+// spawn starts claude in its own process group with the bridge's environment; cancelling ctx kills the group.
+func (b *Bridge) spawn(ctx context.Context, path string, args []string, maxTokens int) (*child, error) {
+	run, stop := context.WithCancel(ctx)
+	cmd := exec.CommandContext(run, path, args...)
+	cmd.Dir, cmd.Env = b.workDir, childEnv(maxTokens)
+	ownGroup(cmd)
+	cmd.Cancel = func() error { return killGroup(cmd.Process) }
+	cmd.WaitDelay = 5 * time.Second // a straggler holding stderr open cannot hang Wait
+	stderr := &tail{}
+	cmd.Stderr = stderr
+	stdin, _ := cmd.StdinPipe()   // fails only when Stdin is already set
+	stdout, _ := cmd.StdoutPipe() // likewise
+	if err := cmd.Start(); err != nil {
+		stop()
+		return nil, err
+	}
+	return &child{stdin: stdin, out: bufio.NewReader(stdout), stderr: stderr, stop: stop, wait: cmd.Wait}, nil
 }
 
 func (b *Bridge) start(ctx context.Context, path string, r *request) (*Stream, error) {
@@ -316,45 +360,31 @@ func (b *Bridge) start(ctx context.Context, path string, r *request) (*Stream, e
 		os.RemoveAll(tmp)
 		return nil, err
 	}
-	// stop ends the process group: on cancel, on the first result, or on a failed replay.
-	run, stop := context.WithCancel(ctx)
-	cmd := exec.CommandContext(run, path, argv(r, tmp)...)
-	cmd.Dir, cmd.Env = b.workDir, childEnv(r.maxTokens)
-	ownGroup(cmd)
-	cmd.Cancel = func() error { return killGroup(cmd.Process) }
-	cmd.WaitDelay = 5 * time.Second // a straggler holding stderr open cannot hang Wait
-	stderr := &tail{}
-	cmd.Stderr = stderr
-	stdin, _ := cmd.StdinPipe()   // fails only when Stdin is already set
-	stdout, _ := cmd.StdoutPipe() // likewise
-	if err := cmd.Start(); err != nil {
-		stop()
+	c, err := b.spawn(ctx, path, argv(r, tmp), r.maxTokens)
+	if err != nil {
 		os.RemoveAll(tmp)
 		return nil, err
 	}
-	out := bufio.NewReader(stdout)
 	finish := func() error {
-		stop()
-		_, _ = io.Copy(io.Discard, out)
-		err := cmd.Wait()
+		err := c.end()
 		os.RemoveAll(tmp)
 		return err
 	}
-	if err := replay(stdin, out, r.frames); err != nil {
+	if err := replay(c.stdin, c.out, r.frames); err != nil {
 		werr := finish()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("%w (exit: %v)%s", err, werr, stderr)
+		return nil, fmt.Errorf("%w (exit: %v)%s", err, werr, c.stderr)
 	}
 	events := make(chan Event)
-	s := &Stream{Events: events, stop: stop, done: make(chan struct{})}
+	s := &Stream{Events: events, stop: c.stop, done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
 		var result *Result
 		var streamErr error
 		for {
-			ev, err := readEvent(out)
+			ev, err := readEvent(c.out)
 			if err != nil {
 				if err != io.EOF {
 					streamErr = err
@@ -366,7 +396,7 @@ func (b *Bridge) start(ctx context.Context, path string, r *request) (*Stream, e
 			case ev.Type == "result":
 				result = &Result{}
 				_ = json.Unmarshal(ev.Raw, result)
-				stop() // one request: native gets no second generation
+				c.stop() // one request: native gets no second generation
 			default:
 				select {
 				case events <- ev:
@@ -383,9 +413,9 @@ func (b *Bridge) start(ctx context.Context, path string, r *request) (*Stream, e
 		case ctx.Err() != nil:
 			s.err = ctx.Err()
 		case streamErr != nil:
-			s.err = fmt.Errorf("claude: %w%s", streamErr, stderr)
+			s.err = fmt.Errorf("claude: %w%s", streamErr, c.stderr)
 		default:
-			s.err = fmt.Errorf("claude: ended without a result (exit: %v)%s", werr, stderr)
+			s.err = fmt.Errorf("claude: ended without a result (exit: %v)%s", werr, c.stderr)
 		}
 	}()
 	return s, nil

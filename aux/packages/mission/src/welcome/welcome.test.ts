@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createWelcome } from "./welcome.ts";
 import { PROVIDER_PRESETS } from "./providers.ts";
+import { lookupModelLimits } from "../../../agent-runtime/src/model_table.ts";
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-"));
@@ -89,14 +90,15 @@ test("an old welcome.json without the new fields still reads, as not complete", 
 });
 
 // Presets no longer hard-code windows; they come from the built-in model table.
-test("A1b: provider presets take window and output from the model table (DeepSeek V4 Flash 1M, Claude output not 4096)", () => {
+test("A1b: provider presets take window and output from the model table (DeepSeek V4 Flash 1M, GPT-5 output not 4096)", () => {
   const all = PROVIDER_PRESETS.flatMap((p) => p.models);
   const ds = all.find((m) => m.id === "deepseek/deepseek-v4-flash-0731")!;
   assert.equal(ds.context_window, 1_000_000);
-  const claude = all.filter((m) => m.id.startsWith("claude-"));
-  assert.ok(claude.length >= 2);
-  for (const m of claude) assert.ok(m.max_output > 4096, `${m.id} max_output ${m.max_output}`);
-  assert.equal(all.find((m) => m.id === "claude-haiku-4-5")!.context_window, 200_000);
+  for (const m of all) {
+    const limits = lookupModelLimits(m.id)!;
+    assert.deepEqual([m.context_window, m.max_output], [limits.window, limits.max_output], m.id);
+    assert.ok(m.max_output > 4096, `${m.id} max_output ${m.max_output}`);
+  }
   assert.ok(all.every((m) => m.context_window > 0 && m.max_output > 0));
   const src = fs.readFileSync(new URL("./providers.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /context_window: \d/, "no typed window left in the presets");
@@ -128,7 +130,7 @@ test("cu17a: reconcileLiveModels never changes the selected model, whatever the 
   assert.match(fs.readFileSync(path.join(state, "welcome.json"), "utf8"), /Deepseek v4\.1 flash/);
 });
 
-test("K54 c4: saving claude preset writes [model.claude-*] with egress_profile claude and zero cost", async () => {
+test("K54 c4: saving a claude model writes [model.claude-*] with egress_profile claude and zero cost", async () => {
   const { w, cfg } = setup();
   const model = "claude-sonnet-5-5[1m]";
   const s = await w.save({ name: "Ada", provider: "claude", model, by: "human:ada" });
@@ -168,10 +170,7 @@ const v13jEfforts = (s: unknown) => (s as { reasoning_efforts?: Record<string, s
 test("V13J presets mark which models can reason", () => {
   const flag = (p: string, id: string) => (PROVIDER_PRESETS.find((x) => x.id === p)!.models.find((m) => m.id === id) as { reasoning?: true }).reasoning;
   assert.equal(flag("nous", V13J_DS), true);
-  assert.equal(flag("anthropic", "claude-sonnet-4-6"), true);
-  assert.equal(flag("anthropic", "claude-haiku-4-5"), true);
   assert.equal(flag("openai", "gpt-5"), true);
-  for (const m of PROVIDER_PRESETS.find((x) => x.id === "claude")!.models) assert.equal((m as { reasoning?: true }).reasoning, true, m.id);
   assert.equal(flag("openai", "gpt-4.1"), undefined);
   assert.equal(flag("openrouter", "openai/gpt-4.1"), undefined);
 });
@@ -333,9 +332,9 @@ test("mr1 the overlord file comes first: a different model in a later agent file
 test("mr1 a file model with no models.toml section takes its provider from the preset that lists it", async () => {
   const { w, cfg } = setup();
   await w.save({ name: "Ada", provider: "nous", model: "deepseek/deepseek-v4-flash-0731" });
-  fs.writeFileSync(path.join(cfg, "agents", "overlord.toml"), `persona = "p"\nmodel = "claude-haiku-4-5"\n`);
+  fs.writeFileSync(path.join(cfg, "agents", "overlord.toml"), `persona = "p"\nmodel = "gpt-5"\n`);
   const g = await w.get();
-  assert.deepEqual([g.provider, g.model], ["anthropic", "claude-haiku-4-5"]);
+  assert.deepEqual([g.provider, g.model], ["openai", "gpt-5"]);
 });
 
 test("mr1 with no agent file holding a model, get shows the saved model (fallback)", async () => {
@@ -474,4 +473,57 @@ test("cu5 (Cheng Q7): PROVIDER_PRESETS has no deepseek provider and nous preset 
   const nous = PROVIDER_PRESETS.find((p) => p.id === "nous");
   assert.ok(nous);
   assert.equal(nous.models[0].id, "deepseek/deepseek-v4-flash-0731");
+});
+
+// v1.4.0 cu17b: Claude models are in no preset; what is known of one comes from the live list and the model table.
+test("saved model missing from the list is kept", async () => {
+  // matchStaleModel would turn the first one into the listed claude-haiku-4-5-20251001
+  for (const model of ["claude-haiku-4-5", "claude-opus-5-5[1m]", "claude-opus-5.5"]) {
+    const { w, state } = setup();
+    const saved = await w.save({ name: "Ada", provider: "claude", model, by: "human:ada" });
+    assert.deepEqual([saved.provider, saved.model], ["claude", model]);
+    await w.reconcileLiveModels!("claude", {
+      source: "live",
+      models: [{ id: "claude-opus-5-5", label: "Opus (claude-opus-5-5)" }, { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5 (claude-haiku-4-5-20251001)" }],
+    });
+    const g = await w.get();
+    assert.deepEqual([g.provider, g.model], ["claude", model], "nothing switches by itself");
+    assert.equal((JSON.parse(fs.readFileSync(path.join(state, "welcome.json"), "utf8")) as { model: string }).model, model, "the saved record too");
+    assert.equal((await w.save({ name: "Ada", provider: "claude", model })).model, model, "saving again keeps it");
+  }
+});
+
+test("cu17b: a Claude model from the live list saves with the model table's limits and its reasoning effort", async () => {
+  const { cfg, state } = setup();
+  const model = "claude-opus-5-5";
+  const w = createWelcome({
+    configDir: cfg,
+    stateDir: state,
+    modelInfo: ((p: string, m: string) => (p === "claude" && m === model ? { reasoning: true } : undefined)) as Parameters<typeof createWelcome>[0]["modelInfo"],
+  });
+  const plain = await v13jSave(w, "claude", model);
+  const limits = lookupModelLimits(model)!;
+  let sec = v13jSection(cfg, model);
+  assert.match(sec, new RegExp(`^context_window = ${limits.window}$`, "m"));
+  assert.match(sec, new RegExp(`^max_output = ${limits.max_output}$`, "m"));
+  assert.ok(sec.includes(V13J_PLAIN), `Default sends nothing: ${sec}`);
+  assert.equal(v13jEfforts(plain)![model], "");
+  assert.equal(v131Unknown(plain), "", "Claude Code said it takes an effort");
+  const high = await v13jSave(w, "claude", model, "high");
+  sec = v13jSection(cfg, model);
+  assert.match(sec, /^reasoning_effort = "high"$/m);
+  assert.ok(sec.includes(V13J_REASON), sec);
+  assert.equal(v13jEfforts(high)![model], "high");
+  assert.equal(v13jEfforts(await w.get())![model], "high");
+});
+
+test("cu17b: saving again keeps the price a paid model already has when no preset names it", async () => {
+  const { w, cfg } = setup();
+  const model = "claude-sonnet-4-6";
+  fs.appendFileSync(path.join(cfg, "models.toml"), `\n[model."${model}"]\nprovider = "anthropic"\napi = "anthropic-messages"\negress_profile = "anthropic"\ncontext_window = 1000000\nmax_output = 64000\ncost_input = 3\ncost_output = 15\ncost_cache_read = 0.3\ncost_cache_write = 3.75\ncapabilities = ["text", "tools"]\n`);
+  await w.save({ name: "Ada", provider: "anthropic", model, by: "human:ada" });
+  const sec = v13jSection(cfg, model);
+  assert.match(sec, /^cost_input = 3\ncost_output = 15\ncost_cache_read = 0\.3\ncost_cache_write = 3\.75$/m);
+  await w.save({ name: "Ada", provider: "claude", model, by: "human:ada" });
+  assert.match(v13jSection(cfg, model), /^cost_input = 0\ncost_output = 0$/m, "the subscription has no price per token");
 });

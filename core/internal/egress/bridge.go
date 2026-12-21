@@ -1,6 +1,7 @@
 // The claude-bridge profile kind (K54, Claude subscription card 3): a request for it is answered in process by
 // claudebridge instead of being dialled. It is an http.RoundTripper, so policy, the budget gate, the profile
 // timeout and the redacted response stream in Handler.serve are the same as for every model profile.
+// GET /v1/models answers the list Claude Code itself gives (v1.4.0 cu17b, docs/v1.4.0/cu17b/README.md).
 //
 // Design: harness docs/v1.3.0/k54-claude-subscription-provider.md sections 3.2 and 4 card 3.
 package egress
@@ -19,23 +20,27 @@ import (
 	"trellis.dev/core/internal/claudebridge"
 )
 
-// Bridge answers one Anthropic Messages body in process by writing its SSE answer to w. An error before the
-// first write becomes the response status (see bridgeTransport).
-type Bridge func(ctx context.Context, body []byte, w io.Writer) error
+// Bridge is what answers a claude-bridge profile in process.
+type Bridge struct {
+	// Messages answers one Anthropic Messages body by writing its SSE answer to w. An error before the first write
+	// becomes the response status (see bridgeTransport).
+	Messages func(ctx context.Context, body []byte, w io.Writer) error
+	Models   func(ctx context.Context) (*claudebridge.ModelList, error)
+}
 
 // ClaudeBridge is the Bridge over the Claude Code command on this machine, run in workDir.
 func ClaudeBridge(workDir string) Bridge {
 	b := claudebridge.New("claude", workDir)
-	return func(ctx context.Context, body []byte, w io.Writer) error {
+	return Bridge{Models: b.Models, Messages: func(ctx context.Context, body []byte, w io.Writer) error {
 		s, err := b.Run(ctx, body)
 		if err != nil {
 			return err
 		}
 		return claudebridge.WriteSSE(w, s)
-	}
+	}}
 }
 
-type bridgeTransport struct{ run Bridge }
+type bridgeTransport struct{ Bridge }
 
 func (t bridgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var body []byte
@@ -46,14 +51,17 @@ func (t bridgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
+	if req.Method == http.MethodGet && req.URL.Path == "/v1/models" {
+		return t.listModels(req.Context())
+	}
 	if req.Method != http.MethodPost || req.URL.Path != "/v1/messages" {
-		return bridgeFailure(http.StatusNotFound, "not_found_error", "Claude Code answers only POST /v1/messages"), nil
+		return bridgeFailure(http.StatusNotFound, "not_found_error", "Claude Code answers only POST /v1/messages and GET /v1/models"), nil
 	}
 	pr, pw := io.Pipe()
 	w := &startWriter{w: pw, started: make(chan struct{})}
 	done := make(chan error, 1)
 	go func() {
-		err := t.run(req.Context(), body, w)
+		err := t.Messages(req.Context(), body, w)
 		done <- err
 		var answered *claudebridge.Error
 		if errors.As(err, &answered) {
@@ -83,9 +91,30 @@ func (t bridgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 }
 
+func (t bridgeTransport) listModels(ctx context.Context) (*http.Response, error) {
+	list, err := t.Models(ctx)
+	switch {
+	case errors.Is(err, claudebridge.ErrNotInstalled):
+		return bridgeFailure(http.StatusServiceUnavailable, "api_error", err.Error()), nil
+	case errors.Is(err, claudebridge.ErrNoModels):
+		return bridgeFailure(http.StatusBadGateway, "api_error", err.Error()), nil
+	case err != nil:
+		return nil, err // cancelled or timed out: the same 504 / 502 as a failed dial
+	}
+	body, err := json.Marshal(list)
+	if err != nil {
+		return nil, err
+	}
+	return jsonResponse(http.StatusOK, body), nil
+}
+
 // bridgeFailure is an error answer in the Anthropic Messages shape, as a keyed Anthropic provider would send it.
 func bridgeFailure(status int, kind, message string) *http.Response {
 	body, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": message}})
+	return jsonResponse(status, body)
+}
+
+func jsonResponse(status int, body []byte) *http.Response {
 	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
 		Body: io.NopCloser(bytes.NewReader(body))}
 }

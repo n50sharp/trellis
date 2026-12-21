@@ -150,16 +150,68 @@ test("D3: models_catalog returns source live with many models from a fake 200 re
   }
 });
 
-test("K54 c4: claude model list returns the builtin pinned preset list with zero egress calls", async () => {
-  let called = 0;
-  const cat = createModelsCatalog({ get: async () => (called++, { status: 200, body: "{}" }) });
-  const res = await cat.list("claude", { refresh: true });
-  assert.equal(called, 0);
-  assert.equal(res.provider, "claude");
-  assert.equal(res.source, "builtin");
-  assert.equal(res.fetched_at, null);
+// v1.4.0 cu17b: the Claude list is what Claude Code answers through the core bridge, and nothing else.
+const CLAUDE_LIVE = {
+  object: "list",
+  claude_code_version: "2.1.351",
+  data: [
+    { id: "claude-opus-5-5", name: "Opus (claude-opus-5-5)", supports_effort: true },
+    { id: "claude-old-x", name: "Old (claude-old-x)", supports_effort: false },
+  ],
+};
+const PLAIN_NO_LIST = /^Claude Code did not answer with its model list/;
+
+test("Welcome claude provider models come from the live list", async () => {
+  const dir = tmp();
+  const asked: string[] = [];
+  const cat = createModelsCatalog({ stateDir: dir, get: async (p) => (asked.push(p), { status: 200, body: JSON.stringify(CLAUDE_LIVE) }) });
+  const res = await cat.list("claude");
+  assert.deepEqual(asked, ["claude"]);
+  assert.equal(res.source, "live");
   assert.equal(res.message, "");
-  assert.ok(res.models.some((m) => m.id === "claude-sonnet-5-5[1m]" && m.context_window === 1_000_000));
-  assert.ok(res.models.some((m) => m.id === "claude-haiku-4-5-20251001" && m.context_window === 200_000));
-  assert.equal(res.models.some((m) => m.id.includes("mythos")), false, "access-gated models stay out of builtin list");
+  assert.ok(res.fetched_at);
+  assert.deepEqual(res.models, [
+    { id: "claude-opus-5-5", label: "Opus (claude-opus-5-5)", reasoning: true },
+    { id: "claude-old-x", label: "Old (claude-old-x)" },
+  ]);
+  assert.deepEqual(cat.info("claude", "claude-opus-5-5"), { reasoning: true });
+  // asked again every time, and never kept in the file that agent_profiles.ts reads at start
+  assert.equal((await cat.list("claude")).source, "live");
+  assert.equal(asked.length, 2);
+  await cat.list("nous");
+  assert.equal(fs.readFileSync(path.join(dir, "models_catalog.json"), "utf8").includes('"claude"'), false);
+});
+
+test("list-unavailable shows no list and no pinned names", async () => {
+  const failures: Array<[string, () => Promise<{ status: number; body: string }>]> = [
+    ["core says why", async () => ({ status: 502, body: '{"type":"error","error":{"type":"api_error","message":"claude: Claude Code did not answer with its model list"}}' })],
+    ["not installed", async () => ({ status: 503, body: '{"error":{"message":"claude: Claude Code is not installed on this machine"}}' })],
+    ["old core", async () => ({ status: 404, body: '{"error":{"message":"Claude Code answers only POST /v1/messages"}}' })],
+    ["forbidden", async () => ({ status: 403, body: "{}" })],
+    ["empty list", async () => ({ status: 200, body: '{"data":[]}' })],
+    ["not JSON", async () => ({ status: 200, body: "<html>" })],
+    ["no core", async () => { throw new Error("timed out"); }],
+  ];
+  for (const [name, get] of failures) {
+    const res = await createModelsCatalog({ get }).list("claude");
+    assert.deepEqual([res.source as string, res.models, res.fetched_at], ["none", [], null], name);
+    assert.match(res.message, PLAIN_NO_LIST, name);
+    assert.doesNotMatch(res.message, /built-in|key/i, name);
+  }
+  // a list that worked before is not shown in place of an answer
+  let up = true;
+  const cat = createModelsCatalog({ stateDir: tmp(), get: async () => (up ? { status: 200, body: JSON.stringify(CLAUDE_LIVE) } : { status: 502, body: "{}" }) });
+  assert.equal((await cat.list("claude")).models.length, 2);
+  up = false;
+  for (const opts of [{}, { refresh: true }]) {
+    const res = await cat.list("claude", opts);
+    assert.deepEqual([res.source as string, res.models], ["none", []]);
+    assert.match(res.message, PLAIN_NO_LIST);
+  }
+});
+
+test("cu17b: the reason Claude Code gave no list is said once, in plain words", async () => {
+  const core = "Claude Code did not answer with its model list: it stopped before answering (exit: exit status 1)";
+  const res = await createModelsCatalog({ get: async () => ({ status: 502, body: JSON.stringify({ error: { message: core } }) }) }).list("claude");
+  assert.equal(res.message, "Claude Code did not answer with its model list, so no list is shown. Reason: it stopped before answering (exit: exit status 1)");
 });

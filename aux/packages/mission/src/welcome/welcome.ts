@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync, CoreError } from "@trellis/aux-sdk";
-import { lookupModelCapabilities } from "../../../agent-runtime/src/model_table.ts";
+import { lookupModelCapabilities, lookupModelLimits } from "../../../agent-runtime/src/model_table.ts";
 import { ensureOverlordAgentProfiles, mainModelProfiles } from "../../../aux-node/src/agent_profiles.ts";
 import { loadAgentProfile, parseTomlSubset, rewriteAgentModel } from "../../../aux-node/src/config.ts";
 import { PROVIDER_PRESETS, type ProviderPreset } from "./providers.ts";
@@ -41,8 +41,8 @@ export interface WelcomeDeps {
   /** The agents whose model is set on save. Left out (every real page): the registry's set, mainModelProfiles. */
   agents?: string[];
   presets?: ProviderPreset[];
-  /** Limits (and optional input modalities) the live model list reported for a model, when known; never guessed. */
-  modelInfo?: (provider: string, model: string) => { context_window?: number; max_output?: number; input?: string[]; input_modalities?: string[] } | undefined;
+  /** What the live model list reported for a model, when known; never guessed. */
+  modelInfo?: (provider: string, model: string) => { context_window?: number; max_output?: number; reasoning?: true; input?: string[]; input_modalities?: string[] } | undefined;
   /** which node this record belongs to (default overlord) */
   role?: "overlord" | "minion";
 }
@@ -144,7 +144,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     }
   };
 
-  const reasoningEfforts = (current: string): Pick<WelcomeState, "reasoning_efforts" | "reasoning_unknown"> => {
+  const reasoningEfforts = (provider: string, current: string): Pick<WelcomeState, "reasoning_efforts" | "reasoning_unknown"> => {
     const sections = modelSections();
     const out: Record<string, string> = {};
     const add = (id: string) => {
@@ -153,6 +153,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     };
     for (const p of presets) for (const m of p.models) if (m.reasoning) add(m.id);
     for (const [id, section] of Object.entries(sections)) if (flaggedReasoning(section)) add(id);
+    if (current && deps.modelInfo?.(provider, current)?.reasoning) add(current);
     const unknown = current !== "" && !Object.hasOwn(out, current) && !presets.some((p) => p.models.some((m) => m.id === current));
     if (unknown) add(current);
     return { reasoning_efforts: out, reasoning_unknown: unknown ? current : "" };
@@ -207,7 +208,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       setup_complete: s?.setup_complete === true,
       role,
       providers: presets,
-      ...reasoningEfforts(model),
+      ...reasoningEfforts(provider, model),
       computer_use_models: computerUseModels(),
     };
   };
@@ -223,7 +224,8 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     if (asked !== undefined && asked !== "" && !EFFORTS.includes(asked)) throw bad("Reasoning effort must be Default, Low, Medium or High.");
     const known = preset.models.find((m) => m.id === model);
     const live = deps.modelInfo?.(preset.id, model);
-    const cost = known?.cost ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+    const table = lookupModelLimits(model);
+    const canReason = known?.reasoning === true || live?.reasoning === true;
     if (deps.configDir && modelsFile) {
       let raw = "";
       try {
@@ -232,11 +234,17 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
         /* new file */
       }
       const before = modelSections()[model];
+      // no preset holds a price for this model: the price this provider's section already has stays, so a paid model never turns free
+      const priced = (key: string): number => {
+        const v = before?.provider === preset.id ? before[key] : 0;
+        return typeof v === "number" ? v : 0;
+      };
+      const cost = known?.cost ?? { input: priced("cost_input"), output: priced("cost_output"), cache_read: priced("cost_cache_read"), cache_write: priced("cost_cache_write") };
       const flagged = flaggedReasoning(before);
       const chosen = asked ?? before?.reasoning_effort;
-      const effort = (known?.reasoning || flagged) && EFFORTS.includes(chosen) ? (chosen as string) : "";
-      // a preset is flagged only while it has an effort, so Default sends what it always sent
-      const reasons = effort !== "" || (flagged && !known?.reasoning);
+      const effort = (canReason || flagged) && EFFORTS.includes(chosen) ? (chosen as string) : "";
+      // a model known to reason is flagged only while it has an effort, so Default sends what it always sent
+      const reasons = effort !== "" || (flagged && !canReason);
       const tableCaps = lookupModelCapabilities(model);
       const liveImage =
         (Array.isArray(live?.input) && live.input.includes("image")) ||
@@ -252,8 +260,8 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
         `provider = ${JSON.stringify(preset.id)}\n` +
         `api = ${JSON.stringify(preset.api)}\n` +
         `egress_profile = ${JSON.stringify(preset.id)}\n` +
-        `context_window = ${live?.context_window ?? known?.context_window ?? 128000}\n` +
-        `max_output = ${live?.max_output ?? known?.max_output ?? 8192}\n` +
+        `context_window = ${live?.context_window ?? known?.context_window ?? table?.window ?? 128000}\n` +
+        `max_output = ${live?.max_output ?? known?.max_output ?? table?.max_output ?? 8192}\n` +
         `cost_input = ${cost.input}\n` +
         `cost_output = ${cost.output}\n` +
         `cost_cache_read = ${cost.cache_read}\n` +

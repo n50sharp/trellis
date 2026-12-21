@@ -116,10 +116,7 @@ export const SAMPLE_WELCOME = {
       api: "anthropic-messages",
       key_header: "x-api-key",
       key_scheme: "",
-      models: [
-        { id: "claude-opus-4-5", label: "claude-opus-4-5" },
-        { id: "claude-sonnet-4-5", label: "claude-sonnet-4-5" },
-      ],
+      models: [],
     },
     {
       id: "openai",
@@ -163,17 +160,7 @@ export const SAMPLE_WELCOME = {
       api: "anthropic-messages",
       key_header: "",
       key_scheme: "",
-      models: [
-        { id: "claude-sonnet-5-5[1m]", label: "Claude Sonnet 5.5", context_window: 1000000 },
-        { id: "claude-sonnet-5[1m]", label: "Claude Sonnet 5", context_window: 1000000 },
-        { id: "claude-haiku-5-5[1m]", label: "Claude Haiku 5.5", context_window: 1000000 },
-        { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5", context_window: 200000 },
-        { id: "claude-opus-5-5[1m]", label: "Claude Opus 5.5", context_window: 1000000 },
-        { id: "claude-opus-5[1m]", label: "Claude Opus 5", context_window: 1000000 },
-        { id: "claude-opus-4-8[1m]", label: "Claude Opus 4.8", context_window: 1000000 },
-        { id: "claude-fable-5-2[1m]", label: "Claude Fable 5.2 (usage credits on Pro)", context_window: 1000000 },
-        { id: "claude-fable-5-1[1m]", label: "Claude Fable 5.1 (usage credits on Pro)", context_window: 1000000 },
-      ],
+      models: [],
     },
   ],
 };
@@ -299,6 +286,8 @@ const CLAUDE_BAD_CODE_LINE = "That code did not work. Codes work once and only f
 const CLAUDE_TIMED_OUT_LINE = "The sign-in timed out. Start again.";
 const CLAUDE_START_FAILED_LINE = "Could not start the Claude sign-in. Try again.";
 const CLAUDE_EMPTY_CODE_LINE = "Paste the code Claude showed you.";
+const CLAUDE_ASKING_LIST = "Asking Claude Code for its models…";
+const CLAUDE_NO_LIST = "Claude Code did not answer with its model list, so no list is shown.";
 const CLAUDE_JSON_HEADERS = { Accept: "application/json", "Content-Type": "application/json" };
 
 function claudeDoneLine(plan) {
@@ -384,6 +373,9 @@ export function mountWelcome(root, opts = {}) {
     providers: [],
     selectedProviderId: "",
     selectedModel: "",
+    // the model the node runs, as the page opened, and what the note under the picker says when nothing is wrong with it
+    savedModel: "",
+    listNote: "",
     // models that can reason -> their effort ("" = Default), including what the owner picked on this page
     efforts: {},
     // models in use that the server cannot tell can reason: the choice shows with a note and is not sent
@@ -1416,11 +1408,17 @@ export function mountWelcome(root, opts = {}) {
       if (!showOther) dom.modelOther.value = "";
     }
     renderEffort();
+    renderListNote();
     setFeedback(dom.errorLine, "");
   }
 
-  function setModelNote(text) {
-    if (dom.modelNote) dom.modelNote.textContent = text;
+  /** cu17b: a saved Claude model that Claude Code does not list stays the choice; the note asks the owner to choose again. */
+  function renderListNote() {
+    if (!dom.modelNote) return;
+    const provider = currentProvider();
+    const keep = currentModelChoice();
+    const gone = provider?.id === "claude" && provider.models.length > 0 && keep && keep === state.savedModel && !provider.models.some((m) => m.id === keep);
+    dom.modelNote.textContent = gone ? `${keep} is no longer in Claude's list; choose again` : state.listNote;
   }
 
   function currentModelChoice() {
@@ -1434,6 +1432,10 @@ export function mountWelcome(root, opts = {}) {
       const provider = currentProvider();
       if (!doFetch || !provider) return;
       const id = provider.id;
+      if (id === "claude") {
+        state.listNote = CLAUDE_ASKING_LIST;
+        renderListNote();
+      }
       let data = null;
       try {
         const res = await doFetch(`/mission/api/welcome/models?provider=${encodeURIComponent(id)}${refresh ? "&refresh=1" : ""}`, { headers: { Accept: "application/json" } });
@@ -1442,18 +1444,34 @@ export function mountWelcome(root, opts = {}) {
         data = null;
       }
       if (state.selectedProviderId !== id) return; // the owner moved on to another provider meanwhile
-      if (!data || !Array.isArray(data.models) || data.models.length === 0) {
-        setModelNote("Could not load the live model list. Showing the built-in list.");
+      const keep = currentModelChoice();
+      const none = !data || !Array.isArray(data.models) || data.models.length === 0;
+      if (none && id === "claude") {
+        state.providers = state.providers.map((p) => (p.id === id ? { ...p, models: [] } : p));
+        renderModels(keep);
+        state.listNote = (typeof data?.message === "string" && data.message) || CLAUDE_NO_LIST;
+        renderListNote();
         return;
       }
-      const keep = currentModelChoice();
+      if (none) {
+        state.listNote = provider.models?.length
+          ? "Could not load the live model list. Showing the built-in list."
+          : `There is no model list for ${provider.label || id}. Type the model id.`;
+        renderListNote();
+        return;
+      }
       const models = data.models.filter((m) => m && typeof m.id === "string" && m.id);
       state.providers = state.providers.map((p) => (p.id === id ? { ...p, models } : p));
+      for (const m of models) {
+        if (m.reasoning !== true) continue;
+        state.unknownModels.delete(m.id);
+        state.efforts[m.id] ??= "";
+      }
       const isLiveList = data.source === "live" || data.source === "cache";
       let selected = keep;
       let staleWarning = "";
       let mappedNote = "";
-      if (isLiveList && keep && !models.some((m) => m.id === keep)) {
+      if (id !== "claude" && isLiveList && keep && !models.some((m) => m.id === keep)) {
         const hit = matchStaleModel(keep, models);
         if (hit) {
           selected = hit.id;
@@ -1466,10 +1484,11 @@ export function mountWelcome(root, opts = {}) {
       if (staleWarning) setFeedback(dom.errorLine, staleWarning, "err");
       else if (mappedNote) setFeedback(dom.errorLine, "");
       const msg = typeof data.message === "string" ? data.message : "";
-      if (mappedNote) setModelNote(mappedNote);
-      else if (msg) setModelNote(msg);
-      else if (data.source === "builtin") setModelNote("Showing the built-in list.");
-      else setModelNote(`${models.length} models from ${provider.label || id}${data.fetched_at ? `, updated ${data.fetched_at}` : ""}.`);
+      if (mappedNote) state.listNote = mappedNote;
+      else if (msg) state.listNote = msg;
+      else if (data.source === "builtin") state.listNote = "Showing the built-in list.";
+      else state.listNote = `${models.length} models from ${provider.label || id}${data.fetched_at ? `, updated ${data.fetched_at}` : ""}.`;
+      renderListNote();
     })();
     modelsPending = run;
     return run;
@@ -1483,6 +1502,7 @@ export function mountWelcome(root, opts = {}) {
 
     state.providers = orderProviders(welcomeData?.providers);
     state.efforts = { ...welcomeData?.reasoning_efforts };
+    state.savedModel = welcomeData?.model || "";
     markUnknownModel(welcomeData);
     const savedProvider = welcomeData?.provider || "";
     const hasSaved = Boolean(savedProvider) && state.providers.some((p) => p.id === savedProvider);

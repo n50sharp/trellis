@@ -1207,11 +1207,9 @@ test("K54 c4: claude preset hides key field, shows subscription cost notice and 
     api: "anthropic-messages",
     key_header: "",
     key_scheme: "",
-    models: [
-      { id: "claude-sonnet-5-5[1m]", label: "Claude Sonnet 5.5", context_window: 1_000_000, max_output: 64_000 },
-      { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5", context_window: 200_000, max_output: 64_000 },
-    ],
+    models: [],
   };
+  const LIVE = [{ id: "claude-sonnet-5-5", label: "Sonnet (claude-sonnet-5-5)", reasoning: true }, { id: "claude-haiku-5-5", label: "Haiku (claude-haiku-5-5)", reasoning: true }];
   const providers = [...SAMPLE_PROVIDERS, CLAUDE_PRESET];
 
   for (const statusCase of [
@@ -1233,7 +1231,7 @@ test("K54 c4: claude preset hides key field, shows subscription cost notice and 
       }),
       "GET /mission/api/welcome/models?provider=claude": () => ({
         status: 200,
-        body: { provider: "claude", source: "builtin", fetched_at: null, message: "", models: CLAUDE_PRESET.models },
+        body: { provider: "claude", source: "live", fetched_at: "2026-12-21T00:00:00Z", message: "", models: LIVE },
       }),
       "GET /mission/api/welcome/claude/status": () => ({ status: 200, body: statusCase }),
       "POST /ops/setup/provider": (body) => {
@@ -1279,7 +1277,7 @@ test("K54 c4: claude preset hides key field, shows subscription cost notice and 
     assert.equal("key" in post.body, false);
     const put = calls.find((c) => c.method === "PUT" && c.url === "/mission/api/welcome");
     assert.equal(put.body.provider, "claude");
-    assert.equal(put.body.model, "claude-sonnet-5-5[1m]");
+    assert.equal(put.body.model, "claude-sonnet-5-5");
 
     // Switching back to anthropic restores key field and hides claude section
     ctrl.onProviderChange("anthropic");
@@ -1603,7 +1601,7 @@ const CS1B_PRESET = {
   api: "anthropic-messages",
   key_header: "",
   key_scheme: "",
-  models: [{ id: "claude-sonnet-5-5[1m]", label: "Claude Sonnet 5.5", context_window: 1_000_000, max_output: 64_000 }],
+  models: [],
 };
 const CS1B_NOT_SIGNED_STATUS = {
   state: "not_signed_in", installed: true, signed_in: false, version: "2.1.346", plan: "",
@@ -1619,7 +1617,7 @@ async function cs1bMount({ role = "overlord", routes = {}, timers = makeFakeTime
     "GET /ops/setup/provider": () => ({ status: 200, body: { provider: "nous", key_set: false } }),
     "GET /mission/api/flow": () => ({ status: 200, body: { step: "welcome", setup_complete: false, role } }),
     "GET /mission/api/welcome/models?provider=nous": () => ({ status: 200, body: { provider: "nous", source: "builtin", models: SAMPLE_PROVIDERS[1].models } }),
-    "GET /mission/api/welcome/models?provider=claude": () => ({ status: 200, body: { provider: "claude", source: "builtin", fetched_at: null, message: "", models: CS1B_PRESET.models } }),
+    "GET /mission/api/welcome/models?provider=claude": () => ({ status: 200, body: { provider: "claude", source: "live", fetched_at: "2026-12-21T00:00:00Z", message: "", models: [{ id: "claude-sonnet-5-5", label: "Sonnet (claude-sonnet-5-5)", reasoning: true }] } }),
     "GET /mission/api/welcome/claude/status": () => ({ status: 200, body: CS1B_NOT_SIGNED_STATUS }),
     "DELETE /mission/api/welcome/claude/login": () => ({ status: 200, body: { state: "cancelled" } }),
     ...routes,
@@ -2067,4 +2065,101 @@ test("cu8e: names from the machine are shown as text only (no markup is built fr
   const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {} });
   await ctrl.ready;
   assert.ok(rowsOf(doc)[0].textContent.startsWith("<img src=x onerror=alert(1)> (always allowed since"));
+});
+
+// ---- v1.4.0 cu17b (Cheng 21 Dec): the Claude list is what Claude Code answers; no name is written in this page ----
+
+const CU17B_PROVIDER = { id: "claude", label: "Claude Code (subscription)", base_url: "https://api.anthropic.com", api: "anthropic-messages", key_header: "", key_scheme: "", models: [] };
+const CU17B_LIVE = [
+  { id: "claude-opus-5-5", label: "Opus (claude-opus-5-5)", reasoning: true },
+  { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5 (claude-haiku-4-5-20251001)", reasoning: true },
+];
+const CU17B_NO_LIST = "Claude Code did not answer with its model list, so no list is shown.";
+const cu17bLive = () => ({ status: 200, body: { provider: "claude", source: "live", fetched_at: "2026-12-21T00:00:00Z", message: "", models: CU17B_LIVE } });
+
+async function cu17bMount({ model = "claude-opus-5-5", models = cu17bLive } = {}) {
+  const { doc, root } = makeModelDom();
+  const { fetch, calls } = makeFakeFetch({
+    ...BASE_ROUTES(),
+    ...SETTINGS_FLOW(),
+    "GET /mission/api/welcome": () => ({ status: 200, body: { name: "Ada", provider: "claude", model, done: true, providers: [...SAMPLE_PROVIDERS, CU17B_PROVIDER], reasoning_efforts: {}, reasoning_unknown: "" } }),
+    "GET /mission/api/welcome/models?provider=claude": (...a) => models(...a),
+    "GET /mission/api/welcome/claude/status": () => ({ status: 200, body: { state: "ready", line: "Ready", hint: "" } }),
+    "POST /ops/setup/provider": () => ({ status: 200, body: { ok: true } }),
+    "PUT /mission/api/welcome": (body) => ({ status: 200, body: { name: "Ada", provider: "claude", model: body.model } }),
+  });
+  const ctrl = mountWelcome(root, { doc, fetch, navigate: () => {}, nousPollMs: 0, timers: makeFakeTimers(), win: makeFakeWindow() });
+  await ctrl.ready;
+  await ctrl.modelsReady();
+  const el = (id) => doc.getElementById(id);
+  const provider = async (id) => {
+    el("provider").value = id;
+    el("provider").dispatch("change");
+    await ctrl.modelsReady();
+  };
+  return { ctrl, calls, el, provider, options: () => el("model").children.map((o) => o.value) };
+}
+
+test("Welcome claude provider models come from the live list", async () => {
+  const { el, options } = await cu17bMount();
+  assert.deepEqual(options(), ["claude-opus-5-5", "claude-haiku-4-5-20251001", OTHER_MODEL_VALUE]);
+  assert.equal(el("model").children[0].textContent, "Opus (claude-opus-5-5)");
+  assert.equal(el("model").value, "claude-opus-5-5");
+  assert.match(el("model-note").textContent, /^2 models from Claude Code/);
+});
+
+test("cu17b: a model the live list says can reason gets the effort choice, and the pick is sent", async () => {
+  const { ctrl, calls } = await cu17bMount();
+  assert.deepEqual(ctrl.state().efforts, { "claude-opus-5-5": "", "claude-haiku-4-5-20251001": "" });
+  await ctrl.submit();
+  const put = calls.find((c) => c.method === "PUT");
+  assert.deepEqual([put.body.model, put.body.reasoning_effort], ["claude-opus-5-5", ""]);
+});
+
+test("no Claude name is hand-written in welcome.mjs", () => {
+  const src = readFileSync(new URL("./welcome.mjs", import.meta.url), "utf8");
+  assert.deepEqual(src.match(/claude-(?:opus|sonnet|haiku|fable|mythos)[\w.[\]-]*|Claude (?:Opus|Sonnet|Haiku|Fable|Mythos)[ \d.]*/gi) ?? [], []);
+  assert.deepEqual(welcomeMod.SAMPLE_WELCOME.providers.flatMap((p) => p.models).filter((m) => /claude/i.test(m.id)), []);
+});
+
+test("list-unavailable shows no list and no pinned names", async () => {
+  const said = "Claude Code did not answer with its model list (it is not installed on this machine), so no list is shown.";
+  const failures = [
+    ["the node says why", () => ({ status: 200, body: { provider: "claude", source: "none", fetched_at: null, message: said, models: [] } }), said],
+    ["an error answer", () => ({ status: 500, body: { error: { message: "boom" } } }), CU17B_NO_LIST],
+    ["no answer at all", () => { throw new Error("offline"); }, CU17B_NO_LIST],
+  ];
+  for (const [name, models, note] of failures) {
+    const { el, options } = await cu17bMount({ models });
+    assert.deepEqual(options(), [OTHER_MODEL_VALUE], name);
+    assert.equal(el("model-note").textContent, note, name);
+    assert.deepEqual([el("model").value, el("model-other").value], [OTHER_MODEL_VALUE, "claude-opus-5-5"], `${name}: the saved model stays`);
+  }
+  // a list that worked before is taken away when Claude Code stops answering
+  let up = true;
+  const page = await cu17bMount({ models: () => (up ? cu17bLive() : { status: 500, body: {} }) });
+  assert.equal(page.options().length, 3);
+  up = false;
+  await page.provider("nous");
+  await page.provider("claude");
+  assert.deepEqual(page.options(), [OTHER_MODEL_VALUE]);
+  assert.equal(page.el("model-note").textContent, CU17B_NO_LIST);
+});
+
+test("saved model missing from the list is kept", async () => {
+  // matchStaleModel would turn the first one into the listed claude-haiku-4-5-20251001
+  for (const model of ["claude-haiku-4-5", "claude-opus-5-5[1m]", "claude-opus-5.5"]) {
+    const { ctrl, calls, el } = await cu17bMount({ model });
+    const line = `${model} is no longer in Claude's list; choose again`;
+    const shown = () => [el("model").value, el("model-other").value, el("model-other").hidden, el("model-note").textContent.startsWith(line)];
+    assert.deepEqual(shown(), [OTHER_MODEL_VALUE, model, false, true], `${model}: note is "${el("model-note").textContent}"`);
+    assert.equal(await ctrl.submit(), true);
+    assert.equal(calls.find((c) => c.method === "POST" && c.url === "/ops/setup/provider").body.model, model);
+    assert.equal(calls.find((c) => c.method === "PUT").body.model, model, "Save sends the kept model");
+    assert.deepEqual(shown(), [OTHER_MODEL_VALUE, model, false, true], "the line stays after a save");
+    // the line is about the saved model only: it goes when the owner chooses a listed one
+    el("model").value = "claude-opus-5-5";
+    el("model").dispatch("change");
+    assert.doesNotMatch(el("model-note").textContent, /no longer/);
+  }
 });

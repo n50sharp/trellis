@@ -1,0 +1,41 @@
+cu17b: the same tests after the build (aec916bc), run on Ryzen through ryzen-test.sh at 7048c9ee.
+
+== ryzen-test.sh . go
+go: ℹ pass 48 ℹ fail 0          (48 packages; gofmt, vet linux and windows clean)
+RYZEN_TEST_END rc=0 sha=7048c9ee8f
+The Go log holds only these counts, no names. The three tests red in red-run.txt are in internal/egress, whose failure
+would show here by name. New with them: internal/claudebridge/models_test.go (3 tests).
+
+== ryzen-test.sh . aux-node mission
+aux-node: ℹ pass 1221 ℹ fail 0
+mission:  ℹ pass 4405 ℹ fail 0
+RYZEN_TEST_END rc=0 sha=7048c9ee8f
+
+Named tests in that log (a page test runs twice, two globs in package.json):
+aux-node ✔ Welcome claude provider models come from the live list
+aux-node ✔ list-unavailable shows no list and no pinned names
+aux-node ✔ cu17b: the reason Claude Code gave no list is said once, in plain words
+mission  ✔ Welcome claude provider models come from the live list (x2)
+mission  ✔ no Claude name is hand-written in providers.ts
+mission  ✔ no Claude name is hand-written in welcome.mjs (x2)
+mission  ✔ list-unavailable shows no list and no pinned names (x2)
+mission  ✔ saved model missing from the list is kept (x3: node once, page twice)
+mission  ✔ cu17b: a Claude model from the live list saves with the model table's limits and its reasoning effort
+mission  ✔ cu17b: a model the live list says can reason gets the effort choice, and the pick is sent (x2)
+mission  ✔ cu17b: saving again keeps the price a paid model already has when no preset names it
+
+One run in between was red (70521c22, go: pass 47, fail 1): the old test TestClaudeBridgeOnlyMessages still asked that
+GET /v1/models be refused, and its fake bridge has no model list, so it panicked. It now asks the bridge's other paths
+(GET /v1/messages, GET /v1/models/m, POST /v1/models, POST /v1/messages/count_tokens), which stay 404, and is named
+TestClaudeBridgeAnswersNothingElse. No source was changed for it. No flaky test was seen.
+
+== After merging main (cu17a): red at 75eea4b8, green at bee8eb1a
+Red, 75eea4b8: go pass 48 fail 0; aux-node fail 16; mission pass 4362 fail 43. The merge had lost one import in welcome.ts,
+so every Welcome save threw "lookupModelLimits is not defined". bee8eb1a puts the import back; no test was changed for it.
+Green, bee8eb1a, the card's whole accept command:
+go: ℹ pass 48 ℹ fail 0
+aux-node: ℹ pass 1224 ℹ fail 0
+mission: ℹ pass 4405 ℹ fail 0
+RYZEN_TEST_END rc=0 sha=bee8eb1a21
+accept-ok
+All five card tests are in that log with ✔.
