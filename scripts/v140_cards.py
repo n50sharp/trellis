@@ -121,6 +121,10 @@ GO12E = (OWNER_GO.replace("his answers to the eight design questions, design sec
          "'Afterward do the test on computer use with deekseek v4.1 flash 1214 and compare the performance with opus5.5. Which is better.' "
          "Applied here: the requests must really run first; the harness now does what the owner does (open the app, ask the Overlord chat), "
          "proved with ONE Notepad request on Ryzen, claude-opus-5-5 (no model or setting changed).")
+# cu20 (Cheng 21 Dec 2026, after the first full test on DeepSeek 1214: the desktop test measured no model at all)
+GO200 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Again i have issues with the approach was it not working in the past versions before the model issues. Now it completely not working. "
+         "Need to scan and analyse properly and don't jump to solution. I need to know why it not working now and what has changed.' Then 'Yes' to one diagnosis card. "
+         "Applied: diagnose only, NO product change and NO test change; the fix, if any, is a separate card the owner approves.")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -822,6 +826,22 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Step 3, run the accept (ryzen-test.sh . go; agent-runtime): quote red then green. Write " + D + "cu19b/README.md: VERIFIED vs guess. LIVE GATE after a later install (the orchestrator installs, never the builder): one refused Claude turn on Ryzen shows the new sentence in the app and the raw line in the log. Still the old sentence = not done."],
    test="the five tests of step 1 (red on main; the test for the log names the file); quote the red and green runs",
    out="NO change to which tools Claude is offered; NO renaming or prefixing of tool names (no mcp__ prefix, no inert MCP manifest). The first builder of cu19 declined the rename because it would hide from Anthropic that Kheira is a third-party app, to avoid that billing, and the orchestrator agreed; that decision is the owner's, not this card's. Also: model, effort, plan; fallback, retry; claudebridge.go; making Claude answer; install or live proof; effibit01; Ryzen installs."),
+ C(key="cu20", kind="diagnosis", who="t3-claude", pts=3, wave=18, tier="normal", after=["cu19"], go=GO200, diag=DIAG17,
+   title="v1.4.0 cu20: diagnose why the Ryzen desktop-app test never reaches a model (close, second open, Paint, program id)",
+   owns=[D + "cu20-desktop-open-close-diagnose.md", D + "cu20/**", LEARN],
+   accept=DOCACC(D + "cu20-desktop-open-close-diagnose.md", "Fix card proposal"),
+   steps=["Why (VERIFIED by the orchestrator, 21 Dec, Ryzen, Kheira 1.4.2; runs ~/.cache/regress-desktop/20261221T11*, write-up ~/kheira-test-results/20261221T1057Z_v1.4.2_deepseek_deepseek-v4_1-flash-1214_tee/ANALYSIS-why-not-working.md). "
+          "(1) scripts/regress-desktop made 0 model calls in EVERY run since 20 Dec, Claude Opus 5.5 runs included, so neither model is measured. "
+          "(2) close-app answers 501 'Close it on the machine; Kheira does not close desktop apps yet' (aux/packages/mission/src/openapp/minion.ts, since 1 Dec), so every app the test opens stays open and the next request finds a leftover window. "
+          "(3) driver.py line 305 reads pid at the top of the open-app answer; the real one has window.pid. "
+          "(4) Paint: open-app 502 'mspaint.exe is not on this machine'. (5) Notepad opens holding the unsaved '*cu2-np.txt' tab. (6) Google Earth and Excel: first open ok, later opens 502 'no window appeared in 15 s' or the window never shows in the pane list, processes running. "
+          "NOT KNOWN (GUESS only): why (5) and (6) happen. DO NOT BUILD. " + TR("trail callers DESKTOP_CLOSE_MESSAGE", "trail skeleton scripts/regress-desktop/driver.py"),
+          "Step 1, read the code, no run. What can Kheira do today to close, reuse or find an existing desktop window (open-app route, desktop pane, helper verbs, pane list)? Quote file and line; say what a close would need.",
+          "Step 2, Ryzen read-only apart from the apps below; tell the orchestrator on topic 27249 before and after; no install, restart or model change; effibit01 never; no lock or unlock. Start from a clean desktop: you may close only Notepad, Calculator, Excel and Google Earth Pro windows already open (they were left by the orchestrator's test). Then ONE app at a time, open it twice through open-app, saving each raw answer plus process and window lists before and after: Notepad (is '*cu2-np.txt' restored by Windows? tab state files by name and time only), Calculator, Google Earth Pro, Excel, and Paint (Get-AppxPackage, where mspaint.exe resolves, which lookup open-app uses).",
+          "Step 3, the test script against reality. List every place scripts/regress-desktop/driver.py assumes a reply shape or a behaviour (pid, close, window list, leftover check) and compare each with a real raw reply you saved; quote the line of driver.py and the real reply side by side. Include whether any run on any version ever got a model call.",
+          "Step 4, write " + D + "cu20-desktop-open-close-diagnose.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted line), '## Verdict' (per cause PROVEN or NOT PROVEN and what would prove it), '## Fix card proposal' (smallest cards that make the desktop test reach a model: test-only versus a Kheira close/reuse feature, each with owns and cost; the owner decides; do not create them). Raw replies under " + D + "cu20/"],
+   test="none (diagnosis); raw open-app answers for the five apps, before/after process and window lists, and the driver.py versus real reply table quoted",
+   out="any product file, test or setting change; install or restart; Ryzen's model; lock or unlock; effibit01; fleet-wide actions; creating the fix cards."),
 ]
 
 
