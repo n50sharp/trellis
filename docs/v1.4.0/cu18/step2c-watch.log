@@ -1,0 +1,47 @@
+watch start (UTC) 2026-12-21T05:19:38.5888570Z
+trellisd pid(s): 26200
+TEMPDIR C:\Windows\SystemTemp\kheira-claude-1116892684 seen 2026-12-21T05:19:44.6503106Z
+  copied settings.json
+  copied system.md
+watch end (UTC) 2026-12-21T05:20:54.6566501Z
+##### kheira-claude-1116892684-settings.json (30544 bytes): content NOT kept here: it holds the owner's notes and mission text
+##### kheira-claude-1116892684-system.md (12595 bytes): content NOT kept here: it holds the owner's notes and mission text
+
+== shape of CLAUDE_CODE_EXTRA_BODY the core wrote (names only)
+{
+ "max_tokens": 64000,
+ "tools": [
+  "memory_manage",
+  "skill_health",
+  "take_work",
+  "recall",
+  "remember",
+  "history_search",
+  "history_grep",
+  "history_expand",
+  "skills_list",
+  "skill_view",
+  "skill_manage",
+  "notes",
+  "escalate",
+  "escalation_status",
+  "pane_open",
+  "pane_snapshot",
+  "pane_act",
+  "pane_lease",
+  "pane_list",
+  "canvas_show",
+  "app_op",
+  "desktop_snapshot",
+  "desktop_act",
+  "app_learn",
+  "change_propose",
+  "vision_analyze"
+ ],
+ "tool_keys": [
+  "description",
+  "eager_input_streaming",
+  "input_schema",
+  "name"
+ ]
+}

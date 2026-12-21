@@ -1,0 +1,83 @@
+== now (UTC) 2026-12-21T05:03:27.7125831Z
+== sc qc TrellisBoot
+[SC] QueryServiceConfig SUCCESS
+
+SERVICE_NAME: TrellisBoot
+        TYPE               : 10  WIN32_OWN_PROCESS 
+        START_TYPE         : 2   AUTO_START
+        ERROR_CONTROL      : 1   NORMAL
+        BINARY_PATH_NAME   : "C:\Program Files\Trellis\bin\trellis-boot.exe" run --service-name TrellisBoot --bin-dir "C:\Program Files\Trellis\bin" --state-dir C:\ProgramData\Trellis\core -- --ledger C:\ProgramData\Trellis\core\ledger.db --policy C:\ProgramData\Trellis\policy --pipe \\.\pipe\trellis-core
+        LOAD_ORDER_GROUP   : 
+        TAG                : 0
+        DISPLAY_NAME       : Trellis Boot Shim
+        DEPENDENCIES       : 
+        SERVICE_START_NAME : LocalSystem
+== sc query TrellisBoot
+
+SERVICE_NAME: TrellisBoot 
+        TYPE               : 10  WIN32_OWN_PROCESS  
+        STATE              : 4  RUNNING 
+                                (STOPPABLE, NOT_PAUSABLE, ACCEPTS_SHUTDOWN)
+        WIN32_EXIT_CODE    : 0  (0x0)
+        SERVICE_EXIT_CODE  : 0  (0x0)
+        CHECKPOINT         : 0x0
+        WAIT_HINT          : 0x0
+== service registry Environment value (names only)
+
+== processes: trellis*, claude*, node* (name, pid, ppid, owner, started, cmdline cut at 220)
+node.exe pid=22112 ppid=40520 owner=NGOM-RYZEN5800X\ngomc start=2026-12-12T13:12:36.3007060Z cmd=node scripts/pinokio-start.mjs 
+claude.exe pid=65420 ppid=29228 owner=NGOM-RYZEN5800X\ngomc start=2026-12-17T11:52:25.6029680Z cmd="C:\Users\ngomc\.local\bin\claude.exe" "--chrome-native-host" 
+node.exe pid=60188 ppid=28320 owner=NGOM-RYZEN5800X\ngomc start=2026-12-17T12:04:21.8572630Z cmd="C:\nvm4w\nodejs\node.exe" C:\nvm4w\nodejs/node_modules/npm/bin/npm-cli.js run dev
+node.exe pid=33208 ppid=11080 owner=NGOM-RYZEN5800X\ngomc start=2026-12-17T12:04:22.6366370Z cmd=C:\nvm4w\nodejs\node.exe C:\Users\ngomc\osiris\node_modules\next\dist\server\lib\start-server.js
+node.exe pid=61772 ppid=33208 owner=NGOM-RYZEN5800X\ngomc start=2026-12-17T12:04:31.8256660Z cmd="node" C:\Users\ngomc\osiris\.next\dev\build\chunks\pool_entry-[turbopack-node]_transforms_postcss_ts_0tp-k2vy8nj6i._.js 57465
+claude.exe pid=70528 ppid=15460 owner=NGOM-RYZEN5800X\ngomc start=2026-12-19T01:16:34.1100320Z cmd="C:\Program Files\WindowsApps\Claude_19.39161.4.0_x64__pzs8sxrjxfjjc\app\claude.exe" 
+claude.exe pid=45692 ppid=70528 owner=NGOM-RYZEN5800X\ngomc start=2026-12-19T01:16:35.0763870Z cmd="C:\Program Files\WindowsApps\Claude_19.39161.4.0_x64__pzs8sxrjxfjjc\app\claude.exe" --type=crashpad-handler --user-data-dir=C:\Users\ngomc\AppData\Roaming\Claude /prefetch:4 --monitor-self-annotation=ptype=crashpad-hand
+claude.exe pid=61572 ppid=70528 owner=NGOM-RYZEN5800X\ngomc start=2026-12-19T01:16:35.8455910Z cmd="C:\Program Files\WindowsApps\Claude_19.39161.4.0_x64__pzs8sxrjxfjjc\app\claude.exe" --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --service-sandbox-type=none --user-data-dir="C:\Users\ngomc
+claude.exe pid=62248 ppid=70528 owner=NGOM-RYZEN5800X\ngomc start=2026-12-19T01:16:35.8501550Z cmd="C:\Program Files\WindowsApps\Claude_19.39161.4.0_x64__pzs8sxrjxfjjc\app\claude.exe" --type=gpu-process --gpu-recent-crash-count=0 --gpu-watchdog-timeout-seconds=60 --user-data-dir="C:\Users\ngomc\AppData\Roaming\Claude"
+claude.exe pid=13568 ppid=70528 owner=NGOM-RYZEN5800X\ngomc start=2026-12-19T01:16:37.1148150Z cmd="C:\Program Files\WindowsApps\Claude_19.39161.4.0_x64__pzs8sxrjxfjjc\app\claude.exe" --type=renderer --user-data-dir="C:\Users\ngomc\AppData\Roaming\Claude" --standard-schemes=cowork-artifact,cowork-file,claude-media,cla
+node.exe pid=58348 ppid=49012 owner=NGOM-RYZEN5800X\ngomc start=2026-12-19T01:16:45.8168580Z cmd="C:\nvm4w\nodejs\\node.exe" "C:\nvm4w\nodejs\node_modules\npm\bin\npx-cli.js" "-y" "@modelcontextprotocol/server-pdf" "--stdio" 
+trellis-boot.exe pid=66136 ppid=2896 owner=NT AUTHORITY\SYSTEM start=2026-12-21T04:14:37.8897880Z cmd="C:\Program Files\Trellis\bin\trellis-boot.exe" run --service-name TrellisBoot --bin-dir "C:\Program Files\Trellis\bin" --state-dir C:\ProgramData\Trellis\core -- --ledger C:\ProgramData\Trellis\core\ledger.db --policy C
+trellisd.exe pid=26200 ppid=66136 owner=NT AUTHORITY\SYSTEM start=2026-12-21T04:14:38.4719290Z cmd="C:\Program Files\Trellis\bin\trellisd.exe" serve --ledger C:\ProgramData\Trellis\core\ledger.db --policy C:\ProgramData\Trellis\policy --pipe \\.\pipe\trellis-core
+node.exe pid=31904 ppid=69088 owner=NT AUTHORITY\SYSTEM start=2026-12-21T04:14:49.3532270Z cmd="C:\Program Files\Trellis\bin\node.exe" "C:\ProgramData\Trellis\aux\a\node_modules\@trellis\aux-node\src\main.js" --socket \\.\pipe\trellis-core --aux-socket \\.\pipe\trellis-aux --aux-config "C:\ProgramData\Trellis\auxc
+node.exe pid=31800 ppid=26200 owner=NGOM-RYZEN5800X\trellis-a-background start=2026-12-21T04:25:48.3896320Z cmd="C:\Program Files\Trellis\bin\node.exe" C:\ProgramData\Trellis\aux\a\node_modules\@trellis\agent-runtime\src\background\main.js
+node.exe pid=14732 ppid=26200 owner=NGOM-RYZEN5800X\trellis-a-over-8aaf1 start=2026-12-21T04:38:08.3119480Z cmd="C:\Program Files\Trellis\bin\node.exe" C:\ProgramData\Trellis\aux\a\node_modules\@trellis\agent-runtime\src\main.js
+== machine env that matters (names; values only for non-secret path vars)
+CLAUDE_CONFIG_DIR: machine=<unset> user(ngomc)=<unset>
+HOME: machine=<unset> user(ngomc)=<unset>
+USERPROFILE: machine=<unset> user(ngomc)=<unset>
+APPDATA: machine=<unset> user(ngomc)=<unset>
+LOCALAPPDATA: machine=<unset> user(ngomc)=<unset>
+ANTHROPIC_API_KEY: machine=<unset> user(ngomc)=<unset>
+ANTHROPIC_AUTH_TOKEN: machine=<unset> user(ngomc)=<unset>
+CLAUDE_CODE_OAUTH_TOKEN: machine=<unset> user(ngomc)=<unset>
+CLAUDE_CODE_USE_BEDROCK: machine=<unset> user(ngomc)=<unset>
+CLAUDE_CODE_USE_VERTEX: machine=<unset> user(ngomc)=<unset>
+== machine PATH entries containing claude / .local
+C:\Users\ngomc\.local\bin
+== candidate credential/config files (path, size, modified UTC; never contents)
+-- C:\Users\ngomc\.claude exists=True
+C:\Users\ngomc\.claude\.credentials.json 24338 2026-12-21T00:34:18.4846822Z
+C:\Users\ngomc\.claude\.credentials.lock 8 2026-12-10T11:06:15.8245569Z
+C:\Users\ngomc\.claude\.last-cleanup 24 2026-12-21T00:55:37.3925460Z
+C:\Users\ngomc\.claude\.last-update-result.json 161 2026-12-17T11:50:33.4196570Z
+C:\Users\ngomc\.claude\history.jsonl 15188 2026-12-17T12:14:16.0491978Z
+C:\Users\ngomc\.claude\mcp-needs-auth-cache.json 3859 2026-12-21T04:42:41.3262559Z
+C:\Users\ngomc\.claude\settings.json 7440 2026-12-12T08:28:16.1494793Z
+C:\Users\ngomc\.claude\settings.json.bak 283 2026-10-01T11:24:03.8816732Z
+C:\Users\ngomc\.claude\settings.local.json 705 2026-09-03T06:15:46.8161789Z
+-- C:\Windows\System32\config\systemprofile\.claude exists=True
+C:\Windows\System32\config\systemprofile\.claude\.credentials.json 20053 2026-12-21T00:10:37.3298256Z
+C:\Windows\System32\config\systemprofile\.claude\.last-cleanup 24 2026-12-20T00:10:05.1830261Z
+C:\Windows\System32\config\systemprofile\.claude\mcp-needs-auth-cache.json 2014 2026-12-20T00:10:17.4708197Z
+-- C:\Windows\ServiceProfiles\LocalService\.claude exists=False
+-- C:\Windows\ServiceProfiles\NetworkService\.claude exists=False
+-- C:\ProgramData\Trellis exists=True
+C:\ProgramData\Trellis\aux-run.cmd 1449 2026-12-21T04:14:43.9314731Z
+C:\ProgramData\Trellis\aux-slot.cmd 11 2026-12-21T04:14:49.2519710Z
+C:\ProgramData\Trellis\aux-slot.mjs 163 2026-12-21T04:14:43.3966360Z
+C:\ProgramData\Trellis\max300.ps1 1309 2026-12-01T13:15:03.1630932Z
+C:\Users\ngomc\.claude.json 221263 2026-12-21T04:44:39.1200713Z
+C:\Windows\System32\config\systemprofile\.claude.json 205476 2026-12-21T00:10:37.7209443Z
+== claude.exe file
+C:\Users\ngomc\.local\bin\claude.exe 319077536 2026-12-17T11:50:30.5341401Z
+2.1.351.0

@@ -1,0 +1,37 @@
+== kinds 19 Dec 16:30-16:50Z
+{"assistant_msg":46,"turn_outcome":23,"user_msg":22,"policy_decision":53,"usage":45,"tool_call":31,"bg_job":18,"pane_action":108,"tool_result":31,"secret.used":11,"pane_opened":1,"mission_created":2,"mission_mode_set":2,"proc.launched":2,"guard_notice":4,"mission_planned":4,"mission_state_change":6,"task_assigned":2,"mission_msg":2,"task_claimed":5,"task_progress":5,"mission_step_results":1,"task_blocked":2,"notification":2,"secret.changed":4,"proc.signaled":1,"proc.exited":1}
+== rows whose kind looks like start/upgrade/install/restart/signin/claude (17-21 Dec): ts kind payload(cut 160)
+2026-12-17T00:37:12.323 release.staged {"bundle_hash":"sha256:9e6c57d8b16839c63d1f46aaa5fe02dc6c2a4fb4add1cd7110181ce22dc557fc","previous_version":"1.2.10","slot":"a","version":"1.3.0"}
+2026-12-17T01:12:11.098 skill_share_installed {"action":"installed","skill":"learned-god-s-eye-view-get-recent-earthquakes-for-the-current-vi","uid":"66acd88cbff8e32d267e383724ed1204","source":"EffiBit01","
+2026-12-17T01:12:12.958 skill_share_installed {"action":"installed","skill":"learned-god-s-eye-view-play-a-god-s-eye-view-story","uid":"2914e35fd2123105f88c07023ecd7ac0","source":"EffiBit01","trust_level":"
+2026-12-17T01:13:10.679 skill_share_installed {"action":"installed","skill":"learned-god-s-eye-view-change-gev-visual-style-and-map-source","uid":"41a0c9d89ebb148f81c890b1ab27e988","source":"EffiBit01","tru
+2026-12-17T01:16:47.169 skill_share_installed {"action":"installed","skill":"learned-god-s-eye-view-aircraft-in-area","uid":"61b588a3ef1c8f7cc85190360aab90b3","source":"EffiBit01","trust_level":"realm","ver
+2026-12-17T08:33:39.170 release.staged {"bundle_hash":"sha256:5a7b2367de5ff0fc86c8596d66e0c0286d3e6f854c45e96f0f652f034a2dceed","previous_version":"1.3.0","slot":"b","version":"1.3.1"}
+2026-12-17T14:09:37.856 node.restart {"target":"aux","outcome":"requested","reason":"Cheng 17 Dec: reload agent models (Nous DeepSeek v4.1 flash)"}
+2026-12-19T04:28:25.423 release.staged {"bundle_hash":"sha256:1fc59c493dc5d31b6b192dc1209476f4baf9cb8f9d1244ae5f58b0ae3ada14a6","previous_version":"1.3.1","slot":"a","version":"1.3.2"}
+2026-12-19T10:55:18.349 release.staged {"bundle_hash":"sha256:e834b902d10ac2c4a84862bce3d238f068e8b43d1f4eb0c8192f5e664f20dc7b","previous_version":"1.3.2","slot":"b","version":"1.3.3"}
+2026-12-19T12:36:29.289 release.staged {"bundle_hash":"sha256:d1deb4e0546daf08c4456bde8eb90f5775da15f9a2e766748ee9c095ab8b0c32","previous_version":"1.3.3","slot":"a","version":"1.3.4"}
+2026-12-19T16:12:16.759 release.staged {"bundle_hash":"sha256:9e8e4512d160e1daa02dcbcd86c676e50ef57924707fee9124cec01a65072ce8","previous_version":"1.3.4","slot":"b","version":"1.3.5"}
+2026-12-20T03:13:52.157 release.staged {"bundle_hash":"sha256:9bd9bc892f371fe2b1778a31869bd0aa315e98fbc6ad239217ba53d1e8f2f763","previous_version":"1.3.5","slot":"a","version":"1.3.6"}
+2026-12-20T14:59:58.234 release.staged {"bundle_hash":"sha256:5e70cfa60b9be37b5a604e269a2123586b14ba942613eb3f889dcc67fbaf7405","previous_version":"1.3.6","slot":"b","version":"1.4.0"}
+2026-12-21T04:14:25.133 release.staged {"bundle_hash":"sha256:17b7c85ce838fed9064ef24427763f9152b31bb9c6e5c667698c1c8d553a3a5f","previous_version":"1.4.0","slot":"a","version":"1.4.1"}
+== claude update result file (no secret in it)
+{"timestamp":"2026-12-17T11:50:33.418Z","path":"native","outcome":"success","status":"success","version_from":"2.1.346","version_to":"2.1.351","error_code":null}
+== Trellis program files: newest files (path, modified UTC)
+C:\Program Files\Trellis\bin\trellisd.exe 2026-12-21T04:10:52.5927838Z
+C:\Program Files\Trellis\bin\trellis-boot.exe 2026-12-21T04:09:51.2634131Z
+C:\Program Files\Trellis\bin\node.exe 2026-10-27T20:16:44.0000000Z
+== upgrade-ui.log
+trellis install: checksums ok: SHA256SUMS and 85 files
+trellis install: browser ok: chrome-headless-shell-win64.zip
+role overlord (restart trellisd serve to apply)
+trellis install: removed 1 old packages (15 MB)
+{
+  "current": "a",
+  "lkg": "b",
+  "probation_until": "2026-12-21T04:24:26.4235727Z",
+  "slots": {
+    "a": {
+      "bundle_hash": "sha256:17b7c85ce838fed9064ef24427763f9152b31bb9c6e5c667698c1c8d553a3a5f",
+      "version": "1.4.1",
+== versions folder / earlier installs (names, modified UTC)

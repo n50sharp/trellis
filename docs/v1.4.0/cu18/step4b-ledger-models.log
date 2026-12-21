@@ -1,0 +1,65 @@
+== usage rows 19 Dec 16:38-16:56Z: ts provider model billed
+16:38:03.449 claude claude-opus-5-5[1m] main in 2 billed true
+16:38:20.668 claude claude-opus-5-5[1m] main in 2 billed true
+16:38:36.773 claude claude-opus-5-5[1m] main in 2 billed true
+16:38:54.932 claude claude-opus-5-5[1m] main in 2 billed true
+16:39:08.721 claude claude-opus-5-5[1m] main in 2 billed true
+16:39:26.958 claude claude-opus-5-5[1m] main in 2 billed true
+16:39:39.602 claude claude-opus-5-5[1m] main in 2 billed true
+16:39:56.333 claude claude-opus-5-5[1m] main in 2 billed true
+16:40:09.396 claude claude-opus-5-5[1m] main in 2 billed true
+16:40:18.148 claude claude-opus-5-5[1m] main in 2 billed true
+16:40:31.729 claude claude-opus-5-5[1m] main in 2 billed true
+16:40:47.085 claude claude-opus-5-5[1m] main in 2 billed true
+16:40:58.371 claude claude-opus-5-5[1m] main in 2 billed true
+16:41:12.062 claude claude-opus-5-5[1m] main in 2 billed true
+16:41:28.493 claude claude-opus-5-5[1m] main in 2 billed true
+16:41:49.596 claude claude-opus-5-5[1m] main in 2 billed true
+16:42:08.553 claude claude-opus-5-5[1m] main in 2 billed true
+16:42:24.274 claude claude-opus-5-5[1m] main in 2 billed true
+16:44:15.417 claude claude-opus-5-5[1m] main in 2 billed true
+16:46:24.429 claude claude-opus-5-5[1m] main in 2 billed true
+16:50:05.998 nous deepseek/deepseek-v4.1-flash main in 72539 billed true
+16:50:12.887 nous deepseek/deepseek-v4.1-flash main in 939 billed true
+16:50:18.653 nous deepseek/deepseek-v4.1-flash main in 973 billed true
+16:50:27.138 nous deepseek/deepseek-v4.1-flash main in 1049 billed true
+16:50:34.094 nous deepseek/deepseek-v4.1-flash main in 108 billed true
+16:50:38.694 nous deepseek/deepseek-v4.1-flash main in 1075 billed true
+16:50:40.438 nous deepseek/deepseek-v4.1-flash main in 74 billed true
+16:50:46.812 nous deepseek/deepseek-v4.1-flash main in 202 billed true
+16:51:10.365 nous deepseek/deepseek-v4.1-flash main in 1117 billed true
+16:51:31.244 nous deepseek/deepseek-v4.1-flash main in 21538 billed true
+16:51:34.442 nous deepseek/deepseek-v4.1-flash main in 37 billed true
+16:51:36.905 nous deepseek/deepseek-v4.1-flash main in 1240 billed true
+16:51:51.060 nous deepseek/deepseek-v4.1-flash main in 1947 billed true
+16:52:05.741 nous deepseek/deepseek-v4.1-flash main in 816 billed true
+16:52:10.031 nous deepseek/deepseek-v4.1-flash main in 100 billed true
+16:52:12.521 nous deepseek/deepseek-v4.1-flash main in 168 billed true
+16:52:17.010 nous deepseek/deepseek-v4.1-flash main in 141 billed true
+16:52:25.223 nous deepseek/deepseek-v4.1-flash main in 1733 billed true
+16:52:36.209 nous deepseek/deepseek-v4.1-flash main in 1076 billed true
+16:52:51.723 nous deepseek/deepseek-v4.1-flash main in 2034 billed true
+16:53:07.774 nous deepseek/deepseek-v4.1-flash main in 1531 billed true
+16:53:20.731 nous deepseek/deepseek-v4.1-flash main in 2170 billed true
+16:53:33.588 nous deepseek/deepseek-v4.1-flash main in 1122 billed true
+16:53:50.126 nous deepseek/deepseek-v4.1-flash main in 2441 billed true
+16:53:51.755 nous deepseek/deepseek-v4.1-flash main in 248 billed true
+16:54:07.035 nous deepseek/deepseek-v4.1-flash main in 1504 billed true
+16:54:22.711 nous deepseek/deepseek-v4.1-flash main in 1659 billed true
+16:54:36.404 nous deepseek/deepseek-v4.1-flash main in 1121 billed true
+16:54:44.279 nous deepseek/deepseek-v4.1-flash main in 11006 billed true
+16:54:53.049 nous deepseek/deepseek-v4.1-flash main in 1282 billed true
+16:55:03.808 nous deepseek/deepseek-v4.1-flash main in 1042 billed true
+16:55:15.056 nous deepseek/deepseek-v4.1-flash main in 1318 billed true
+16:55:27.699 nous deepseek/deepseek-v4.1-flash main in 1016 billed true
+16:55:45.069 nous deepseek/deepseek-v4.1-flash main in 5613 billed true
+== usage rows per day, provider, model (18-21 Dec)
+2026-12-18 nous deepseek/deepseek-v4.1-flash 194
+2026-12-19 nous deepseek/deepseek-v4.1-flash 843
+2026-12-19 claude claude-opus-5-5[1m] 94
+2026-12-20 nous deepseek/deepseek-v4-flash-0731 387
+2026-12-20 nous deepseek/deepseek-v4.1-flash 349
+2026-12-20 nous deepseek/deepseek-v4.1-flash-1214:tee 4
+2026-12-21 claude claude-opus-5-5[1m] 1
+2026-12-21 nous deepseek/deepseek-v4.1-flash-1214:tee 12
+2026-12-21 claude claude-opus-5-5 1

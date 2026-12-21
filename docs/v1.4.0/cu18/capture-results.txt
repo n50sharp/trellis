@@ -1,0 +1,454 @@
+# cu18 step 3: every capture case, reduced to its result line. Raw NDJSON of the first refused case is in capture-C1-real-refused.ndjson. Emails masked; no token; the prompt text is not kept.
+
+## A-opus  (sys-a.out)
+start 2026-12-21T05:30:04.143Z user=SYSTEM home=C:\WINDOWS\system32\config\systemprofile model=claude-opus-5-5 extra={} system="You are a test" user="Reply READY"
+result: is_error=False terminal_reason=completed text='READY'
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.03 seven_day=0.05
+
+## B-full  (sys-b.out)
+start 2026-12-21T05:15:10.937Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra={} (None chars)  maxOutputTokens=None  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEJSMiwYcGgn6B1ZevjN
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.01 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:15:12.560Z
+
+## B-head  (sys-b.out)
+start 2026-12-21T05:15:12.978Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra={} (None chars)  maxOutputTokens=None  userChars=613
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEJSWMMVDPqaTFqCAS6b
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.01 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:15:14.391Z
+
+## B-plain  (sys-b.out)
+start 2026-12-21T05:15:14.815Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra={} (None chars)  maxOutputTokens=None  userChars=11
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEJSeZxYjdcnDozL7s9u
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.01 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:15:16.147Z
+
+## C1-real  (sys-c.out)
+start 2026-12-21T05:21:44.031Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-real.json (28249 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEJwLd2MNswVhdZZwNpY
+# exit code=1 signal=null t_end=2026-12-21T05:21:45.143Z
+
+## C2-notools  (sys-c.out)
+start 2026-12-21T05:21:45.597Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-notools.json (20 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page and I'll an
+request_id: req_011CiEJwTDeTxoYdhqakRxZb
+request_id: req_011CiEJwTDeTxoYdhqakRxZb
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.01 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:21:48.173Z
+
+## C3-empty  (sys-c.out)
+start 2026-12-21T05:21:48.603Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-empty.json (2 chars)  maxOutputTokens=0  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page.
+request_id: req_011CiEJwg7Xz8fTJKmDW8ULq
+request_id: req_011CiEJwg7Xz8fTJKmDW8ULq
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:21:51.059Z
+
+## D1-noeager  (sys-d.out)
+start 2026-12-21T05:23:02.992Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-noeager.json (27495 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEK3A2TTCFmCkgcbaUX5
+# exit code=1 signal=null t_end=2026-12-21T05:23:04.072Z
+
+## D2-nomax  (sys-d.out)
+start 2026-12-21T05:23:04.504Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-nomax.json (28230 chars)  maxOutputTokens=0  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEK3GNCsortMwck1E2AP
+# exit code=1 signal=null t_end=2026-12-21T05:23:05.529Z
+
+## D3-first13  (sys-d.out)
+start 2026-12-21T05:23:05.962Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-half.json (9715 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEK3NwqXTndpxzfqo6Cm
+# exit code=1 signal=null t_end=2026-12-21T05:23:07.086Z
+
+## D4-last13  (sys-d.out)
+start 2026-12-21T05:23:07.561Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-last13.json (18564 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEK3VF7Dg1gu2s2RNZ2V
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:23:08.883Z
+
+## D5-one-pane_list  (sys-d.out)
+start 2026-12-21T05:23:09.294Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-one-pane_list.json (416 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page and I'll an
+request_id: req_011CiEK3cvxpNxA3vaPK13vM
+request_id: req_011CiEK3cvxpNxA3vaPK13vM
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:23:11.400Z
+
+## D6-one-memory  (sys-d.out)
+start 2026-12-21T05:23:11.804Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-one-memory.json (1991 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected yet. Please pick one on the Operation page.
+request_id: req_011CiEK3oVTaC9cCdMwLkV8c
+request_id: req_011CiEK3oVTaC9cCdMwLkV8c
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:23:14.223Z
+
+## D7-real-again  (sys-d.out)
+start 2026-12-21T05:23:14.644Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-real.json (28249 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEK41jAfGjdiFNgXqe1K
+# exit code=1 signal=null t_end=2026-12-21T05:23:15.693Z
+
+## E00-single  (sys-e.out)
+start 2026-12-21T05:23:46.875Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s00.json (1991 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page and I'll an
+request_id: req_011CiEK6PYe18AfwsZwX8f7L
+request_id: req_011CiEK6PYe18AfwsZwX8f7L
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:23:49.105Z
+
+## E01-single  (sys-e.out)
+start 2026-12-21T05:23:49.522Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s01.json (777 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page.
+request_id: req_011CiEK6ai6vSzHk92BWPfjc
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:23:50.958Z
+
+## E02-single  (sys-e.out)
+start 2026-12-21T05:23:51.392Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s02.json (881 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected yet. Please pick one on the Operation page.
+request_id: req_011CiEK6ip1cKa2GKC8sU28N
+request_id: req_011CiEK6ip1cKa2GKC8sU28N
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:23:53.645Z
+
+## E03-single  (sys-e.out)
+start 2026-12-21T05:23:54.045Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s03.json (411 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page and I'll an
+request_id: req_011CiEK6v6utA84ebJr2FyGf
+request_id: req_011CiEK6v6utA84ebJr2FyGf
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:23:56.157Z
+
+## E04-single  (sys-e.out)
+start 2026-12-21T05:23:56.586Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s04.json (683 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page.
+request_id: req_011CiEK76ym6Qe8Detznn3y4
+request_id: req_011CiEK76ym6Qe8Detznn3y4
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:23:58.938Z
+
+## E05-single  (sys-e.out)
+start 2026-12-21T05:23:59.388Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s05.json (349 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEK7K4Hqq8cnknsnnU6f
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:00.716Z
+
+## E06-single  (sys-e.out)
+start 2026-12-21T05:24:01.090Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s06.json (415 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page and I'll an
+request_id: req_011CiEK7Rj8TXQJTEvkYuKL4
+request_id: req_011CiEK7Rj8TXQJTEvkYuKL4
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:03.388Z
+
+## E07-single  (sys-e.out)
+start 2026-12-21T05:24:03.805Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s07.json (293 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page and I'll an
+request_id: req_011CiEK7dPrPwJXXUgMTkdoZ
+request_id: req_011CiEK7dPrPwJXXUgMTkdoZ
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:05.764Z
+
+## E08-single  (sys-e.out)
+start 2026-12-21T05:24:06.217Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s08.json (223 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEK7p6neFD4LeyvoRDyK
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:07.491Z
+
+## E09-single  (sys-e.out)
+start 2026-12-21T05:24:07.886Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s09.json (508 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page.
+request_id: req_011CiEK7wBgRreAgYhxbuuiq
+request_id: req_011CiEK7wBgRreAgYhxbuuiq
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:09.845Z
+
+## E10-single  (sys-e.out)
+start 2026-12-21T05:24:10.244Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s10.json (1090 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEK87bzQKrWvp6mx8pHt
+request_id: req_011CiEK87bzQKrWvp6mx8pHt
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:12.389Z
+
+## E11-single  (sys-e.out)
+start 2026-12-21T05:24:12.816Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s11.json (811 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page, and then I
+request_id: req_011CiEK8JPPT5C7MZw6YpXP8
+request_id: req_011CiEK8JPPT5C7MZw6YpXP8
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:15.047Z
+
+## E12-single  (sys-e.out)
+start 2026-12-21T05:24:15.460Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-s12.json (1643 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page and I'll an
+request_id: req_011CiEK8VoyZDNTMbBeCUrfF
+request_id: req_011CiEK8VoyZDNTMbBeCUrfF
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:17.478Z
+
+## F02-prefix  (sys-f.out)
+start 2026-12-21T05:24:47.621Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p02.json (2738 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected yet. Please pick one on the Operation page.
+request_id: req_011CiEKAsH7Zttwu3nc8cqdo
+request_id: req_011CiEKAsH7Zttwu3nc8cqdo
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:50.175Z
+
+## F03-prefix  (sys-f.out)
+start 2026-12-21T05:24:50.623Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p03.json (3589 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please select one on the Operation page, and I'll
+request_id: req_011CiEKB6BzqRDRAEHvMpFTN
+request_id: req_011CiEKB6BzqRDRAEHvMpFTN
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:52.591Z
+
+## F04-prefix  (sys-f.out)
+start 2026-12-21T05:24:53.030Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p04.json (3970 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page.
+request_id: req_011CiEKBGStJajNHigDviCvN
+request_id: req_011CiEKBGStJajNHigDviCvN
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:55.137Z
+
+## F05-prefix  (sys-f.out)
+start 2026-12-21T05:24:55.544Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p05.json (4623 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page.
+request_id: req_011CiEKBT9pNNs7yr8HbZTJN
+request_id: req_011CiEKBT9pNNs7yr8HbZTJN
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:24:57.802Z
+
+## F06-prefix  (sys-f.out)
+start 2026-12-21T05:24:58.256Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p06.json (4942 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page, and I'll a
+request_id: req_011CiEKBewjHvoKdLvnBGNaE
+request_id: req_011CiEKBewjHvoKdLvnBGNaE
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:00.613Z
+
+## F07-prefix  (sys-f.out)
+start 2026-12-21T05:25:01.082Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p07.json (5327 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected yet. Please pick one on the Operation page and I'll work fro
+request_id: req_011CiEKBrxYb9Lue5snhyYhV
+request_id: req_011CiEKBrxYb9Lue5snhyYhV
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:03.664Z
+
+## F08-prefix  (sys-f.out)
+start 2026-12-21T05:25:04.124Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p08.json (5590 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page.
+request_id: req_011CiEKC5kETSCFghZGRdsWC
+request_id: req_011CiEKC5kETSCFghZGRdsWC
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:06.451Z
+
+## F09-prefix  (sys-f.out)
+start 2026-12-21T05:25:06.878Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p09.json (5783 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected yet. Please pick one on the Operation page.
+request_id: req_011CiEKCHRhtXn17koEuJ2ft
+request_id: req_011CiEKCHRhtXn17koEuJ2ft
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:09.086Z
+
+## F10-prefix  (sys-f.out)
+start 2026-12-21T05:25:09.526Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p10.json (6261 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected yet. Please pick one on the Operation page.
+request_id: req_011CiEKCV1xoEtKdzXg571Fa
+request_id: req_011CiEKCV1xoEtKdzXg571Fa
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:11.721Z
+
+## F11-prefix  (sys-f.out)
+start 2026-12-21T05:25:12.118Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p11.json (7321 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEKCfwHbEfyWmC3ymAHf
+# exit code=1 signal=null t_end=2026-12-21T05:25:13.155Z
+
+## F12-prefix  (sys-f.out)
+start 2026-12-21T05:25:13.589Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-p12.json (8102 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEKCnUC8xbw4WnbUGjnL
+# exit code=1 signal=null t_end=2026-12-21T05:25:14.742Z
+
+## G1  (sys-g.out)
+start 2026-12-21T05:25:39.421Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g1.json (1761 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEKEgZYu8DjtpniGXZqN
+# exit code=1 signal=null t_end=2026-12-21T05:25:40.443Z
+
+## G10  (sys-g.out)
+start 2026-12-21T05:25:57.365Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g10.json (701 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected yet. Please pick one on the Operation page.
+request_id: req_011CiEKG1KScoQcppaAgtAKt
+request_id: req_011CiEKG1KScoQcppaAgtAKt
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.03 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:59.280Z
+
+## G2  (sys-g.out)
+start 2026-12-21T05:25:40.890Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g2.json (7128 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page and I'll an
+request_id: req_011CiEKEo9BkLSfqwgksvHsZ
+request_id: req_011CiEKEo9BkLSfqwgksvHsZ
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:43.221Z
+
+## G3  (sys-g.out)
+start 2026-12-21T05:25:43.633Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g3.json (6843 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected yet. Please pick one on the Operation page and I'll answer f
+request_id: req_011CiEKEzejSuKw2F4NwmmTc
+request_id: req_011CiEKEzejSuKw2F4NwmmTc
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:46.065Z
+
+## G5  (sys-g.out)
+start 2026-12-21T05:25:46.478Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g5.json (1767 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEKFCUdiDruBcRvBoB2J
+request_id: req_011CiEKFCUdiDruBcRvBoB2J
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:48.461Z
+
+## G6  (sys-g.out)
+start 2026-12-21T05:25:48.857Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g6.json (1129 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEKFNwvGTj25BM5SWWns
+# exit code=1 signal=null t_end=2026-12-21T05:25:49.851Z
+
+## G7  (sys-g.out)
+start 2026-12-21T05:25:50.293Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g7.json (26518 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEKFVS6gPzV7LopVapT9
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:51.690Z
+
+## G8  (sys-g.out)
+start 2026-12-21T05:25:52.101Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g8.json (1283 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected yet. Please pick one on the Operation page and I'll answer q
+request_id: req_011CiEKFcgAqZfwQVJkuCSSd
+request_id: req_011CiEKFcgAqZfwQVJkuCSSd
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.02 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:54.556Z
+
+## G9  (sys-g.out)
+start 2026-12-21T05:25:54.973Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g9.json (1568 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY  No mission is selected right now. Please pick one on the Operation page and I'll an
+request_id: req_011CiEKFq2KZBRhoH2qbLf72
+request_id: req_011CiEKFq2KZBRhoH2qbLf72
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.03 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:25:56.924Z
+
+## H1-real-1m  (sys-h.out)
+start 2026-12-21T05:26:27.840Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5[1m]  extra=@D:\kheira-ci\cu18\x-real.json (28249 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEKJFwaB9VYJ6VWbJWmC
+# exit code=1 signal=null t_end=2026-12-21T05:26:28.978Z
+
+## H2-trio-sonnet  (sys-h.out)
+start 2026-12-21T05:26:29.416Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-sonnet-5-5  extra=@D:\kheira-ci\cu18\x-g1.json (1761 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEKJNbvLDGC93MwnaZjc
+# exit code=1 signal=null t_end=2026-12-21T05:26:30.500Z
+
+## H3-trio-repeat  (sys-h.out)
+start 2026-12-21T05:26:30.919Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g1.json (1761 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEKJVBoTAiaw3qdL6hJ7
+# exit code=1 signal=null t_end=2026-12-21T05:26:32.013Z
+
+## H4-renamed-repeat  (sys-h.out)
+start 2026-12-21T05:26:32.421Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g5.json (1767 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEKJbDwLAK3YJMr5Zo8e
+request_id: req_011CiEKJbDwLAK3YJMr5Zo8e
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.03 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:26:34.367Z
+
+## H5-real-minus-trio-repeat  (sys-h.out)
+start 2026-12-21T05:26:34.799Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g7.json (26518 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEKJmru3JG7Uj24dbdbN
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.03 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:26:36.568Z
+
+## H6-real-sonnet  (sys-h.out)
+start 2026-12-21T05:26:37.016Z  user=SYSTEM  home=C:\WINDOWS\system32\config\systemprofile  model=claude-sonnet-5-5  extra=@D:\kheira-ci\cu18\x-real.json (28249 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEKJw8WpbVNUKXb7vnWz
+# exit code=1 signal=null t_end=2026-12-21T05:26:38.077Z
+
+## J1-ngomc-real  (ngomc.out)
+start 2026-12-21T05:26:46.813Z  user=ngomc  home=C:\Users\ngomc  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-real.json (28249 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
+result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
+request_id: req_011CiEKKed7LHcoSxVhr7NxF
+# exit code=1 signal=null t_end=2026-12-21T05:26:47.794Z
+
+## J2-ngomc-minus-trio  (ngomc.out)
+start 2026-12-21T05:26:48.246Z  user=ngomc  home=C:\Users\ngomc  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g7.json (26518 chars)  maxOutputTokens=64000  userChars=4713
+result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
+result text: READY
+request_id: req_011CiEKKkv8NonpKR3rJtzJ4
+rate_limit_event: status=allowed type=five_hour overageStatus=rejected overageDisabledReason=out_of_credits isUsingOverage=False five_hour=0.03 seven_day=0.05 resetsAt=1797846600
+# exit code=0 signal=null t_end=2026-12-21T05:26:49.550Z

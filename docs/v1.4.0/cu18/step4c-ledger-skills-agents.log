@@ -1,0 +1,19 @@
+== skill tool calls 19 Dec 12:00-18:00Z
+17:13:27.073 ? skill_view
+17:13:36.481 ? skills_list
+17:16:09.155 ? skill_view
+17:16:31.874 ? skills_list
+== turn_outcome 16:40-16:48Z: ts agent result tokens_in
+16:40:31.749 overlord-assist done 6 steps 2
+16:40:58.379 overlord-assist done 4 steps 1
+16:42:08.565 overlord-assist done 8 steps 3
+16:42:38.825 overlord-assist failed 2 steps 1
+16:42:48.782 overlord-assist failed 0 steps 0
+16:43:02.822 overlord-assist failed 0 steps 0
+16:43:17.765 overlord-assist failed 0 steps 0
+16:43:32.309 overlord-assist failed 0 steps 0
+16:43:46.354 overlord-assist failed 0 steps 0
+16:44:15.434 overlord-plan done 2 steps 0
+16:45:58.797 overlord failed 0 steps 0
+16:46:24.441 overlord-plan done 2 steps 0
+16:47:47.186 overlord failed 0 steps 0

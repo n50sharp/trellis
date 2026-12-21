@@ -1,0 +1,18 @@
+== credentials.json ngomc : top-level keys = mcpOAuth,claudeAiOauth
+   oauth keys = accessToken,refreshToken,expiresAt,refreshTokenExpiresAt,scopes,subscriptionType,subscriptionTypeSource,rateLimitTier,accountUuid,organizationUuid
+   subscriptionType=max rateLimitTier=default_claude_max_5x scopes=user:file_upload user:inference user:mcp_servers user:plugins user:privacy_consents:write user:profile user:sessions:claude_code
+   accessToken expiresAt(UTC)=2026-12-21T08:34:18.4390000Z  now(UTC)=2026-12-21T05:04:40.0392225Z
+   accessToken length=108 refreshToken length=108
+== credentials.json SYSTEM : top-level keys = claudeAiOauth,mcpOAuth
+   oauth keys = accessToken,refreshToken,expiresAt,refreshTokenExpiresAt,scopes,subscriptionType,subscriptionTypeSource,rateLimitTier,accountUuid,organizationUuid
+   subscriptionType=max rateLimitTier=default_claude_max_5x scopes=user:file_upload user:inference user:mcp_servers user:plugins user:privacy_consents:write user:profile user:sessions:claude_code
+   accessToken expiresAt(UTC)=2026-12-21T08:10:37.3230000Z  now(UTC)=2026-12-21T05:04:40.0455656Z
+   accessToken length=108 refreshToken length=108
+== SAME VALUE in ngomc and SYSTEM file? accessToken=False refreshToken=False
+== .claude.json ngomc : oauthAccount keys = accountUuid,emailAddress,organizationUuid,hasExtraUsageEnabled,billingType,accountCreatedAt,subscriptionCreatedAt,ccOnboardingFlags,claudeCodeTrialEndsAt,claudeCodeTrialDurationDays,seatTier,displayName,fullName,profileFetchedAt,organizationRole,workspaceRole,organizationName,organizationType,organizationRateLimitTier,userRateLimitTier
+   billingType=stripe_subscription organizationRole=admin hasExtraUsageEnabled=True subscriptionCreatedAt=2026-07-22T23:03:24.417535Z organizationType=claude_max
+   cachedExtraUsageDisabledReason=out_of_credits opus plan keys present: cachedExtraUsageDisabledReason,skillUsage,pluginUsage
+== .claude.json SYSTEM : oauthAccount keys = accountUuid,emailAddress,organizationUuid,hasExtraUsageEnabled,billingType,accountCreatedAt,subscriptionCreatedAt,ccOnboardingFlags,claudeCodeTrialEndsAt,claudeCodeTrialDurationDays,seatTier,displayName,fullName,profileFetchedAt,organizationRole,workspaceRole,organizationName,organizationType,organizationRateLimitTier,userRateLimitTier
+   billingType=stripe_subscription organizationRole=admin hasExtraUsageEnabled=True subscriptionCreatedAt=2026-07-22T23:03:24.417535Z organizationType=claude_max
+   cachedExtraUsageDisabledReason=out_of_credits opus plan keys present: pluginUsage,cachedExtraUsageDisabledReason
+== SAME account? accountUuid=True organizationUuid=True email=True

@@ -1,0 +1,81 @@
+== usage rows with a claude model, by hour (UTC), 18 Dec .. 21 Dec
+2026-12-19T12 ? claude-opus-5-5[1m] 17
+2026-12-19T13 ? claude-opus-5-5[1m] 2
+2026-12-19T16 ? claude-opus-5-5[1m] 69
+2026-12-19T17 ? claude-opus-5-5[1m] 6
+2026-12-21T00 ? claude-opus-5-5[1m] 1
+2026-12-21T05 ? claude-opus-5-5 1
+== last 3 and first 3 claude usage rows 19 Dec
+2026-12-19T12:48:00.928 {"model":"claude-opus-5-5[1m]"}
+2026-12-19T12:48:10.082 {"model":"claude-opus-5-5[1m]"}
+2026-12-19T17:16:32.257 {"model":"claude-opus-5-5[1m]"}
+2026-12-19T17:41:54.840 {"model":"claude-opus-5-5[1m]"}
+2026-12-19T17:44:35.728 {"model":"claude-opus-5-5[1m]"}
+== turn_outcome failed with tokens 0, 19 Dec 15:00 .. 20 Dec 00:00 (agent, ts)
+2026-12-19T16:22:33.058 overlord-assist done tokens_in 2
+2026-12-19T16:25:14.159 overlord-assist done tokens_in 14
+2026-12-19T16:26:12.886 overlord-assist done tokens_in 8
+2026-12-19T16:27:22.251 overlord-assist done tokens_in 10
+2026-12-19T16:27:57.615 overlord-assist done tokens_in 6
+2026-12-19T16:28:22.898 overlord-assist done tokens_in 4
+2026-12-19T16:31:07.401 overlord-assist done tokens_in 4
+2026-12-19T16:32:15.460 overlord-assist done tokens_in 8
+2026-12-19T16:33:24.046 overlord-assist done tokens_in 8
+2026-12-19T16:34:27.167 overlord-assist done tokens_in 8
+2026-12-19T16:35:00.794 overlord-assist done tokens_in 6
+2026-12-19T16:35:28.060 overlord-assist done tokens_in 4
+2026-12-19T16:36:27.681 overlord-assist done tokens_in 8
+2026-12-19T16:37:46.552 overlord-assist done tokens_in 8
+2026-12-19T16:38:54.942 overlord-assist done tokens_in 8
+2026-12-19T16:39:56.341 overlord-assist done tokens_in 8
+2026-12-19T16:40:31.749 overlord-assist done tokens_in 6
+2026-12-19T16:40:58.379 overlord-assist done tokens_in 4
+2026-12-19T16:42:08.565 overlord-assist done tokens_in 8
+2026-12-19T16:42:38.825 overlord-assist failed tokens_in 2
+2026-12-19T16:42:48.782 overlord-assist failed tokens_in 0
+2026-12-19T16:43:02.822 overlord-assist failed tokens_in 0
+2026-12-19T16:43:17.765 overlord-assist failed tokens_in 0
+2026-12-19T16:43:32.309 overlord-assist failed tokens_in 0
+2026-12-19T16:43:46.354 overlord-assist failed tokens_in 0
+2026-12-19T16:44:15.434 overlord-plan done tokens_in 2
+2026-12-19T16:45:58.797 overlord failed tokens_in 0
+2026-12-19T16:46:24.441 overlord-plan done tokens_in 2
+2026-12-19T16:47:47.186 overlord failed tokens_in 0
+2026-12-19T16:50:06.016 overlord-assist done tokens_in 72539
+2026-12-19T16:50:12.896 overlord-assist done tokens_in 939
+2026-12-19T16:50:18.662 overlord-assist done tokens_in 973
+2026-12-19T16:50:34.106 overlord-assist done tokens_in 1157
+2026-12-19T16:50:46.821 overlord-assist done tokens_in 1351
+2026-12-19T16:52:25.231 overlord-assist done tokens_in 28837
+2026-12-19T16:53:20.742 overlord-assist done tokens_in 6811
+2026-12-19T16:54:22.719 overlord-assist done tokens_in 6974
+2026-12-19T16:54:53.056 overlord-assist done tokens_in 13409
+2026-12-19T16:55:15.065 overlord-assist done tokens_in 2360
+2026-12-19T16:56:15.168 overlord-assist done tokens_in 9902
+2026-12-19T16:56:54.631 overlord-assist done tokens_in 7923
+2026-12-19T16:57:56.419 overlord-assist done tokens_in 7061
+2026-12-19T16:58:53.593 overlord-assist done tokens_in 6521
+2026-12-19T16:59:19.633 overlord-assist done tokens_in 10760
+2026-12-19T16:59:44.832 overlord-assist done tokens_in 2360
+2026-12-19T17:00:56.335 overlord-assist done tokens_in 111718
+2026-12-19T17:02:07.768 overlord-assist done tokens_in 9663
+2026-12-19T17:03:13.729 overlord-assist done tokens_in 17911
+2026-12-19T17:04:17.277 overlord-assist done tokens_in 12695
+2026-12-19T17:04:48.040 overlord-assist done tokens_in 26855
+2026-12-19T17:05:15.226 overlord-assist done tokens_in 5302
+2026-12-19T17:06:11.273 overlord-assist done tokens_in 18988
+2026-12-19T17:07:02.457 overlord-assist done tokens_in 7870
+2026-12-19T17:08:07.517 overlord-assist done tokens_in 16324
+2026-12-19T17:09:11.148 overlord-assist done tokens_in 12704
+2026-12-19T17:09:47.519 overlord-assist done tokens_in 20421
+2026-12-19T17:10:17.200 overlord-assist done tokens_in 4011
+2026-12-19T17:11:20.314 overlord-assist done tokens_in 20465
+2026-12-19T17:11:46.463 overlord-plan done tokens_in 2
+2026-12-19T17:13:38.619 overlord done tokens_in 25495
+2026-12-19T17:14:00.639 overlord done tokens_in 762
+2026-12-19T17:14:27.202 overlord-plan done tokens_in 2
+2026-12-19T17:16:36.157 overlord done tokens_in 9268
+2026-12-19T17:16:56.585 overlord done tokens_in 4627
+== tool_call names that are skills_list/skill_view/skill_manage in the 19 Dec 12:00-17:59 window: count by tool
+{"skill_view":2,"skills_list":2}
+== keys of one usage row: provider,model,lane,input,output,cache_read,cache_write,cost,billed
