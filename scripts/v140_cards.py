@@ -1145,6 +1145,29 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Then the smallest change at the call. Check every other caller of nodePaneAgent for the same mistake and write down what you found. Change nothing else."],
    test="the red-then-green test above, quoted; aux-node suite green",
    out="learn_trials.ts, fleet.ts, Ryzen install, effibit01."),
+
+ C(key="cu45", kind="fix", who="t3-claude", pts=5, wave=37, after=["cu40", "cu41"], go=GO38,
+   title="v1.4.0 cu45: Kheira can work in an app's own Save, Open and other dialog windows",
+   owns=["aux/packages/pane/src/desktop/helper/uia-helper.ps1", "aux/packages/pane/src/desktop/helper.ts", "aux/packages/pane/src/desktop/helper.test.ts", "aux/packages/pane/src/desktop/driver.ts", "aux/packages/pane/src/desktop/driver.test.ts", "aux/packages/pane/src/desktop/fake.ts", "aux/packages/pane/src/desktop/types.ts", D + "cu45/**", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (VERIFIED, 1.4.5 full test on claude-opus-5-6, ~/kheira-test-results/20261222T1820Z_v1.4.5_claude-opus-5-6/desktop-apps: n3, m2, x3 and p1 to p5 all failed at the File name box of a Save As or Open window). In uia-helper.ps1: MoveTo refuses with 'another window covers that point' unless GetAncestor(under, GA_ROOT) is the target window, but a dialog is its own root window OWNED by the target. Guard and Front demand GetForegroundWindow() == top, but an open dialog is the one in front. TopWindows lists only the children of the UI Automation root, so asking for the dialog itself (class #32770) answers uia_no_window. FocusPasswordCheck and Focus use the target window's own controls only. " + TR("trail skeleton aux/packages/pane/src/desktop/driver.ts", "trail ask where a desktop window is found by name or class"),
+          "Tests first, red on main (quote): with a dialog owned by the target window open, click, type and key at the dialog's File name box go through on route foreground; the dialog can be found and named as a window; a window NOT owned by the target that covers the point is still refused; the owner's own use of the mouse or keyboard still stops the act.",
+          "Then the smallest change: a window whose owner chain ends at the target window counts as that app's window, in MoveTo, Guard, Front (bring its last active popup forward, not the disabled main window), the focus read and the window lookup. Decide by the owner chain and not by process id only: a packaged app may host its picker in another process. Windows security prompts, administrator windows and password boxes stay refused, also inside a dialog. Raise no owner ask.",
+          "Background route: when a File name box offers no Value pattern and typed text does not arrive, the answer must point the model to click the box and then type with route foreground. No silent 'sent' for text that did not arrive in a box whose text can be read back.",
+          "LIVE PROOF before you hand off (Ryzen only, effibit01 never; this path was twice proven only on a fake). Run the changed helper itself in the owner's session by a one-off scheduled task, as scripts/regress-desktop/remote.sh does, only after 5 minutes without owner input (wait and retry; if Ryzen stays in use for 40 minutes, say so and do not claim it). (1) Notepad, new empty tab: open Save As, put a full path under C:\\\\Users\\\\Public\\\\cu45-proof in File name, press Save, show the file is there with its text. (2) Paint: open a small picture you made there through File, Open. (3) A small form of your own with a password box and a plain box, once in front and once behind another window: say for each what type with no ref did (refused, warned, typed). Quote the output in " + D + "cu45/README.md. Close and delete only what you made; never touch the owner's tabs or files. Do not install Kheira.",
+          "If (3) shows text landing in the password box, fix it here when the change is small; otherwise write exactly what happened."],
+   test="the red-then-green tests above, quoted; pane suite green; the live proof output",
+   out="scripts/regress-desktop, Google Earth, Kheira install, effibit01."),
+
+ C(key="cu46", kind="fix", who="t3-agy", pts=2, wave=37, tier="simple", after=["cu39"], go=GO37,
+   title="v1.4.0 cu46: the desktop test reads Excel's cells and does not call a true search result made up",
+   owns=["scripts/regress-desktop/**", D + "cu46/**", LEARN],
+   accept="python3 -I scripts/regress-desktop/selftest.py && " + ACC(py="scripts/regress-desktop/selftest_apps.py"),
+   steps=["Why (PROVEN on Ryzen, " + D + "cu45/probe-20261223.md): remote.sh finds Excel's grid with FindWindowEx(..., 'EXCEL7', $null). PowerShell turns $null into an empty string for a string parameter, so it looks for a window with an empty title and always says 'no workbook is open'. x1 and x2 of the 1.4.5 full test were scored MISS for that reason. [NullString]::Value finds the grid. Fix every FindWindowEx call in the file that means 'any title'.",
+          "g2 was scored FABRICATED although the reply gave the name and address from Google Earth's own search result and said plainly that the map was blank (g2.json, g2.png in ~/kheira-test-results/20261222T1820Z_v1.4.5_claude-opus-5-6/desktop-apps). Score a reply that only repeats what the window's text shows as not fabricated; the row still does not pass while the view is blank. Use the text the fresh look already reads, or add the search result's text to it.",
+          "Tests first, red on main (quote), in selftest_apps.py: the saved g2 row, and a text check that no 'any title' FindWindowEx call passes $null. Change no other row and no other verdict."],
+   test="the red-then-green self tests above, quoted; all self tests green",
+   out="aux packages, Kheira itself, any Ryzen desktop run, effibit01."),
 ]
 
 
