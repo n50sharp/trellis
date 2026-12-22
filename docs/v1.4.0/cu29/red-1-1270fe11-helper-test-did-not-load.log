@@ -1,0 +1,755 @@
+=== PKG pane
+$ node --test "src/**/*.test.ts"
+✔ D41: an approval answered after the core request ran out still lets the waiting action carry on (886.8967ms)
+✔ D41: a late Deny ends the wait as denied and runs nothing (381.242656ms)
+✔ D41: the owner's Stop closes the request and ends the wait at once, during the core wait and after it (437.894866ms)
+✔ D41: stopAllApprovals wakes every waiting action on the node (24.407154ms)
+✔ D41: with no decision at all the action gives up when the hold runs out (approval_timeout), not before (510.719608ms)
+✔ D41: where this node has no local decisions the action still gives up when the core request runs out (217.954434ms)
+✔ D41 run_skill: one act runs the skill; every step goes through the actor's step path (ledger, gate) and the page is looked at again for each (10.494049ms)
+✔ D41 run_skill: no name, no runner, a failing runner and a failed result each answer with a clear code (6.731068ms)
+✔ D41: recordOwnerStep ledgers the owner's replay step as pane_action (actor human:<login>, never the typed text) (2.790206ms)
+✔ D42: the wait constants line up: core request, machine hold and the 15 min the owner has (0.266453ms)
+✔ D42: with the default wait the core is asked for 15 min and each status poll stays within 120 s (17.448306ms)
+✔ Operator: an approved batch of two "Delete order" clicks makes 3 asks (the batch, then each Delete) (13.518126ms)
+✔ Operator: an approved batch of two "View order" clicks makes 1 ask (the batch only) (5.583505ms)
+✔ N16b: interceptors run in registration order, before on the way in and after on the way out (73.970829ms)
+✔ N16b: dispose removes only its own interceptor, and a second dispose does nothing (46.199151ms)
+✔ N16b: a refusing before() is the act's answer, as the old patch gave it; the page is not touched (7.05606ms)
+✔ N16b: after() may replace the outcome; call.act runs the pane's own act past every interceptor (20.700275ms)
+✔ N16b: every look at the page reaches onSnapshot; a failing onSnapshot never breaks the look (24.137932ms)
+✔ N16b: useActInterceptor on an actor without use() wraps its act once and puts the original back with the last dispose (0.874429ms)
+✔ N16b: a wrapper another hook put on top of a stand-in's act is kept when the last interceptor goes (0.363863ms)
+✔ N16b: useActInterceptor on a PaneActor registers through use(), the act itself stays the class's (11.226631ms)
+▶ app_op on a pane (R75-4 wiring)
+  ✔ an agent's op call on a fixture pane returns the extract in one call: one Runtime.evaluate, no input, the page's own login (124.360747ms)
+  ✔ the timeline step: pane_action tier API (ledger) and the same item on the overlay with the same event id; no cookie, no argument value, no body (16.114015ms)
+  ✔ op_called is recorded when the core knows the kind, with counts and hashes only (14.231536ms)
+  ✔ a core that does not know the op_called kind: the call and its timeline step are unaffected, and the node stops asking (19.515526ms)
+  ✔ the gate says confirm (Apprentice): one approval card for the op, the call runs only after Approve (17.03608ms)
+  ✔ the owner denies: approval_denied, nothing was sent to the page, no stale mark (13.802765ms)
+  ✔ operator or supervisor (the gate allows a read): no card (4.601335ms)
+  ✔ list shows the app's ops; match picks the op a plain-words read fits (14.206443ms)
+  ✔ another agent cannot call an op through this pane; a human holding the lease stops the call (14.601255ms)
+  ✔ a public op needs no pane: it goes through the node's egress fetch; with no egress it says so (43.02844ms)
+  ✔ a signed-in op with no open pane on the app: op_no_pane, nothing sent (10.939339ms)
+✔ app_op on a pane (R75-4 wiring) (300.96125ms)
+▶ drift and fallback on a pane (R75-5)
+  ✔ the fixture changes shape: the op goes stale, the answer carries the page's snapshot (rung 2), the step reads 'API (failed) -> page' (22.416313ms)
+  ✔ the agent carries on from the snapshot path: the refs in the fallback answer work with pane.act (32.585246ms)
+  ✔ a stale op is not called again: no card, no request; the list marks it; a re-learned op (new request) works (31.769371ms)
+  ✔ login expired: falls back to the page, the op is NOT stale, and it works again once the vault login has refreshed the pane (20.422274ms)
+  ✔ a challenge page is not solved: the host cools down, no second request, the page (snapshot) is the way; never stale (8.394432ms)
+  ✔ 429 cools the host down (Retry-After) and falls back; no stale mark (12.427205ms)
+  ✔ a failed op raises no second card for the fallback snapshot: the snapshot is the agent's own pane's, not an act (10.330172ms)
+✔ drift and fallback on a pane (R75-5) (139.271884ms)
+▶ desktop op_called payload (cu11)
+  ✔ opCalledPayload preserves tier UIA and all desktop audit fields, omits op/args_sha256, and drops raw text (0.756078ms)
+  ✔ recordOpEvents emits op_called with desktop audit fields without raw text, and ref step carries ref (1.039372ms)
+✔ desktop op_called payload (cu11) (2.082301ms)
+▶ A10 pane controller
+  ✔ open with a stamp: every pane_action of the pane carries it (mission canvas, spec 009 decision 9) (400.684813ms)
+  ✔ list carries the open stamp: title, source, opened_by, opened_at and in_canvas (owner Open app labels) (22.229544ms)
+  ✔ open stamp in_canvas puts the pane in that canvas with no pane.canvas call; a later open displaces it (58.510645ms)
+  ✔ open: a failed Page.navigate (errorText) answers a clear error naming host and machine, keeps the pane, marks it failed (9.406631ms)
+  ✔ open: connection refused and timeouts read plainly; a good URL clears nothing and opens as before (32.670126ms)
+  ✔ a later navigation that lands on the browser error page raises nav_error; a good one clears it (38.02217ms)
+  ✔ open: proc.launch kind pane, pane.cdp, proxy auth with the token, pane_opened; close writes pane_closed (35.289873ms)
+  ✔ SAFE click: pane_action is ledgered before the first CDP input; update carries after_hash (36.893239ms)
+  ✔ BLOCKED: agent typing into a password field is refused before any CDP input or ledger event (22.155801ms)
+  ✔ APPROVAL approved: waiting event with approval_request_id, consume once, then the click runs once (57.930619ms)
+  ✔ APPROVAL denied and expired: no click reaches the page; result denied with the approval state (38.936102ms)
+  ✔ APPROVAL with no decision in the wait window: approval_timeout, recorded as expired, never approved (174.480021ms)
+  ✔ take over: agent act refused naming the holder, old refs stale after hand back, note on next snapshot (14.453313ms)
+  ✔ a lease change ends a running batch with controller_paused (70.224558ms)
+  ✔ e2e008 S03: a ref taken before the page navigated fails with stale_ref; the ref from the new snapshot works (45.139053ms)
+  ✔ B2 + R25: every ref spelling works, a click by text works, an unknown or ambiguous text names the elements (23.838626ms)
+  ✔ a node gone since the snapshot fails with stale_ref and a fresh snapshot, never a click at old coordinates (7.820729ms)
+  ✔ a node with no live box (display:none) fails with stale_ref, never the snapshot-time box (8.499137ms)
+  ✔ agent yield goes to paused; only a human resume returns the pane to the agent (4.040029ms)
+  ✔ navigate with path/query token reaches CDP so tunnel decides, while metadata URLs refuse before connect (17.057527ms)
+✔ A10 pane controller (1128.225493ms)
+▶ lease state machine (architecture A10 lease table, design 10.5)
+  ✔ transitions table (1.244373ms)
+  ✔ another human gets E_CONFLICT naming the holder; a stale lease_id gets E_EXPIRED (0.273553ms)
+  ✔ a silent human lease goes to paused, never to agent (7.680482ms)
+  ✔ every change mints a new lease_id (0.680917ms)
+  ✔ package entry and ./controller export re-export the A10 controller (7.172751ms)
+✔ lease state machine (architecture A10 lease table, design 10.5) (17.643462ms)
+▶ open waits for the page load
+  ✔ first snapshot comes after Page.loadEventFired (105.027967ms)
+  ✔ closeForTask closes task panes but not owner panes (6.355818ms)
+  ✔ closeForTask also closes a pane the agent opened itself in the task's turn (no stamp, same session); other sessions and owner panes stay (11.934559ms)
+  ✔ a pane the agent opens in a task's session inherits the task stamp (the trust-mode gate finds the mission); owner panes and other sessions do not (9.534995ms)
+✔ open waits for the page load (133.611643ms)
+✔ one Deny: the next click, navigate and batch of the task are refused at once, no second card (102.469791ms)
+✔ a pane the agent opens itself in the same turn inherits the denial; a new task asks again (87.378238ms)
+▶ PaneDriver live box for a ref (T090 review fix)
+  ✔ a live box is used when the node answers (38.325723ms)
+  ✔ a ref taken before a navigation fails with stale_ref; the ref from the new snapshot works (e2e008 S03) (24.278442ms)
+  ✔ getBoxModel error fails the click with stale_ref and dispatches no input at the snapshot box (9.773695ms)
+  ✔ getBoxModel empty fails the click with stale_ref and dispatches no input at the snapshot box (8.152583ms)
+  ✔ getBoxModel hang fails the click with timeout and dispatches no input at the snapshot box (204.73078ms)
+✔ PaneDriver live box for a ref (T090 review fix) (288.447095ms)
+▶ the refusal on a pane the agent does not hold (D109d)
+  ✔ snapshot after the owner's take over names the owner (66.685123ms)
+  ✔ act after the owner's take over names the owner (23.97724ms)
+  ✔ snapshot on a paused pane says nobody holds it (28.639867ms)
+  ✔ act on a paused pane says nobody holds it (6.086041ms)
+✔ the refusal on a pane the agent does not hold (D109d) (127.580002ms)
+✔ Approve on this node releases the waiting click within 1 s, without a core decision (239.084778ms)
+✔ Deny on this node refuses the waiting click within 1 s: it never runs (18.257757ms)
+✔ a decision for an id nothing waits on is refused (0.864778ms)
+▶ trust modes at the pane controller
+  ✔ snapshot appends pane_observed with the stamp (56.721075ms)
+  ✔ screenshot appends pane_observed with a frame hash (30.987549ms)
+  ✔ screenshot larger than 5 MB omits screenshot bytes from StepOutcome while ledger still holds sha256 (87.391161ms)
+  ✔ read-only wait carries mode on its first pane_action (45.263362ms)
+  ✔ advisor: a click is drafted, one recommendation, nothing runs (58.745593ms)
+  ✔ operator: a reversible click escalates app.act class none (16.954908ms)
+  ✔ supervisor: SOP hit runs without approval; miss asks (52.858208ms)
+  ✔ operator batch asks ONE confirmation, then runs its steps (18.961198ms)
+  ✔ gate set after open reaches the open pane at its next act (22.703259ms)
+✔ trust modes at the pane controller (395.769178ms)
+▶ owner chat request is the owner's confirmation
+  ✔ advisor: a click the owner asked for in Agent Chat runs without an approval and is audited owner_chat_request (84.537689ms)
+  ✔ advisor: a Delete click during an owner turn still asks, and a deny stops it (19.375727ms)
+  ✔ operator: a click the owner asked for in Agent Chat runs without an approval and is audited owner_chat_request (34.693507ms)
+  ✔ operator: a Delete click during an owner turn still asks, and a deny stops it (49.306623ms)
+  ✔ supervisor: a click the owner asked for in Agent Chat runs without an approval and is audited owner_chat_request (17.112137ms)
+  ✔ supervisor: a Delete click during an owner turn still asks, and a deny stops it (13.696207ms)
+  ✔ the same click without an owner turn still waits for an approval (operator confirm) and then times out in the chat (139.643441ms)
+  ✔ an owner turn that ended no longer lets actions through (131.544708ms)
+  ✔ another agent's owner turn does not count (151.542574ms)
+✔ owner chat request is the owner's confirmation (653.899518ms)
+▶ approval in the chat
+  ✔ an Operator mission click announces a pending approval; Approve releases it at once (219.352784ms)
+  ✔ Deny: the click never runs and the chat is told denied (206.719227ms)
+✔ approval in the chat (426.830438ms)
+▶ what the agent did
+  ✔ a step of an owner chat turn is reported with its summary and the page it left (8.249152ms)
+  ✔ no owner turn, no report (4.266958ms)
+✔ what the agent did (12.889068ms)
+✔ R168b: key F5 and Ctrl+R on a mission pane are refused, nothing is sent to the page; other keys still work (67.705322ms)
+✔ R168b: a pane with no mission stamp may reload; the helper is generic (22.91896ms)
+✔ R177: the run's own navigate to http://p11w.placeholder.invalid/ is refused with a plain note; nothing is sent to the page (67.935524ms)
+✔ R177: placeholderNavigateRefusal: .invalid hosts and placeholder names, never a real host or another action (0.562325ms)
+▶ modeDecision
+  ✔ no mode: today's behaviour (allow) (2.9987ms)
+  ✔ read-only kinds are allowed in every mode (3.688597ms)
+  ✔ advisor drafts every state-changing act (1.217052ms)
+  ✔ operator confirms reversible and irreversible acts (0.9703ms)
+  ✔ supervisor: SOP hit allows; irreversible class not listed confirms; miss is operator_fallback (1.923879ms)
+✔ modeDecision (19.259474ms)
+✔ the first act of a mission on an app asks once: 'Let Kheira use Notepad?' with this mission / always / no (17.494595ms)
+✔ outside a mission the yes belongs to that agent's chat, not to every agent (13.223638ms)
+✔ app identity: the package AUMID, else the full exe path; never the name or the window title (0.99921ms)
+✔ two programs with the same name are two apps: a yes for one is not a yes for the other (0.836098ms)
+✔ 'No' refuses only that request: nothing is remembered, the next act asks again (1.181912ms)
+✔ 'Always' is stored in the file; later missions (and a restarted node) do not ask (16.254676ms)
+✔ the store lists and forgets an app (Ask again); after that the next mission asks (55.222803ms)
+✔ a broken store file means no Always (it asks); typed text is never in the file (1.598916ms)
+✔ foreground asks a second time, once per mission per app, and is never covered by Always (12.23615ms)
+✔ an 'always' answer to the foreground ask is kept for this mission only; a no refuses that request (1.095651ms)
+✔ fixed refusals: shells and system tools, elevated apps, the secure desktop, Kheira's own windows; no ask opens them (1.831342ms)
+✔ the launch.ts shell list is the one used (no second copy): names, Start menu names and file names (0.243133ms)
+✔ a window whose program Kheira cannot tell (older helper): the yes covers this running copy for the mission, never Always (6.36936ms)
+✔ an ask that fails is a no (0.593476ms)
+✔ a desktop app is named desktop:<name> (17.24229ms)
+✔ list shows kind uia and the arguments; a call runs, tags the answer untrusted and records one UIA step (13.484768ms)
+✔ Apprentice asks for every run; denied means nothing was touched (2.490062ms)
+✔ a drafted mode does not run the op (0.578026ms)
+✔ an op that opens a scratch tab is a change to the gate; a plain read is not (4.860379ms)
+✔ unknown op, bad args, no desktop: plain codes, no approval asked (0.646476ms)
+✔ snapshot gives refs and redacts the owner's tabs; act by ref goes through the gate and the pattern (8.208624ms)
+✔ act by locator finds the control without a snapshot first, and Apprentice denial blocks it (1.338773ms)
+✔ elevated apps: snapshot and act refuse with the plain reason (3.585984ms)
+✔ a password field is never written by an agent (2.08013ms)
+✔ asAppOpHost: the runner as the app_op tool's host (1.159182ms)
+✔ gate: the classifier word list is read from safety.ts and is not trivially small (5.327017ms)
+✔ Apprentice: invoke on a Button named Delete asks once, and a no stops it (3.487874ms)
+✔ Apprentice: a learned op whose step names Delete asks once (4.05202ms)
+✔ Apprentice: invoke on a Button named Buy asks once, and a no stops it (1.060061ms)
+✔ Apprentice: a learned op whose step names Buy asks once (0.608766ms)
+✔ Apprentice: invoke on a Button named Send asks once, and a no stops it (3.908659ms)
+✔ Apprentice: a learned op whose step names Send asks once (0.485205ms)
+✔ Apprentice: invoke on a Button named Save asks once, and a no stops it (0.403084ms)
+✔ Apprentice: a learned op whose step names Save asks once (0.660926ms)
+✔ Apprentice: invoke on a Button named Upload asks once, and a no stops it (4.272833ms)
+✔ Apprentice: a learned op whose step names Upload asks once (0.744568ms)
+✔ Apprentice: a plain control (OK, Next) behaves as before: Apprentice asks, the others do not (1.185552ms)
+✔ Apprentice: a control with no name and no AutomationId asks (fail closed), for an act and for an op step (7.34036ms)
+✔ Operator: invoke on a Button named Delete asks once, and a no stops it (0.99215ms)
+✔ Operator: a learned op whose step names Delete asks once (1.162162ms)
+✔ Operator: invoke on a Button named Buy asks once, and a no stops it (7.030323ms)
+✔ Operator: a learned op whose step names Buy asks once (0.819228ms)
+✔ Operator: invoke on a Button named Send asks once, and a no stops it (0.385514ms)
+✔ Operator: a learned op whose step names Send asks once (0.793618ms)
+✔ Operator: invoke on a Button named Save asks once, and a no stops it (0.732347ms)
+✔ Operator: a learned op whose step names Save asks once (0.523236ms)
+✔ Operator: invoke on a Button named Upload asks once, and a no stops it (0.578866ms)
+✔ Operator: a learned op whose step names Upload asks once (0.496075ms)
+✔ Operator: a plain control (OK, Next) behaves as before: Apprentice asks, the others do not (0.520775ms)
+✔ Operator: a control with no name and no AutomationId asks (fail closed), for an act and for an op step (0.828008ms)
+✔ Supervisor: invoke on a Button named Delete asks once, and a no stops it (2.160552ms)
+✔ Supervisor: a learned op whose step names Delete asks once (0.811508ms)
+✔ Supervisor: invoke on a Button named Buy asks once, and a no stops it (11.976398ms)
+✔ Supervisor: a learned op whose step names Buy asks once (2.99428ms)
+✔ Supervisor: invoke on a Button named Send asks once, and a no stops it (0.873929ms)
+✔ Supervisor: a learned op whose step names Send asks once (1.156262ms)
+✔ Supervisor: invoke on a Button named Save asks once, and a no stops it (0.675777ms)
+✔ Supervisor: a learned op whose step names Save asks once (0.705077ms)
+✔ Supervisor: invoke on a Button named Upload asks once, and a no stops it (0.671917ms)
+✔ Supervisor: a learned op whose step names Upload asks once (0.844078ms)
+✔ Supervisor: a plain control (OK, Next) behaves as before: Apprentice asks, the others do not (0.563265ms)
+✔ Supervisor: a control with no name and no AutomationId asks (fail closed), for an act and for an op step (2.594826ms)
+✔ a sensitive act with batched:true sends nothing, asks nothing and answers sensitive_batched with the control's name (2.15832ms)
+✔ batched:true on a plain control runs as today, and an unnamed control is stopped by name 'an unnamed control' (1.0041ms)
+✔ a learned op with a sensitive step and batched:true sends nothing and answers sensitive_batched (0.465017ms)
+✔ gate: every word the classifier lists reaches the ask, for an act and for an op step (198.122877ms)
+✔ an AutomationId in camel case (DeleteButton) is read as words (2.351247ms)
+✔ cu7: snapshot with picture gives the text, one picture and every box in picture pixels; without it, today's answer (5.870999ms)
+✔ cu7: a click at a picture point lands at window pixels (x2), goes through the gate, and is the window's last act (2.725637ms)
+✔ cu7: a click on Save under the point asks the owner in every mode; a no sends nothing (0.99924ms)
+✔ cu7: a pointer act with no named control under the point asks (fail closed): an unnamed pane, or only the window (11.602284ms)
+✔ cu7: a point act with no picture, after another act, or after the window was resized answers screenshot_required (3.148469ms)
+✔ cu7: keys ctrl+s, alt+s, ctrl+enter and Enter count as Save/Send and ask; Enter in a search box and Tab do not (3.401862ms)
+✔ cu7: type with a new line counts as Enter; a password field is never typed into; plain text goes through (1.291323ms)
+✔ cu7: route foreground is not offered without the owner's yes; a window that refuses background input says route_refused (1.856289ms)
+✔ cu7: a ref target is sent as the element; drag goes from a point to a point; scroll and right click reach the layer (10.655229ms)
+✔ cu7: a pattern verb answers verdict delivered and is the last act too (1.512735ms)
+✔ cu8: the first act of a mission on an app asks 'Let Kheira use Paint?' once; the next act and the act's own asks are unchanged (3.80376ms)
+✔ cu8: a no to the app sends nothing and answers denied; the next act asks again (0.847999ms)
+✔ cu8: route foreground asks a second, separate yes per mission per app and then goes to the front (8.247962ms)
+✔ cu8: a no to foreground sends nothing; a pattern verb never takes route foreground (4.493772ms)
+✔ cu8: a shell, Kheira's own window and an elevated app are refused by the driver before any ask (1.420724ms)
+✔ cu8: without a consent the driver keeps refusing foreground (needs_consent), as before cu8 (0.837088ms)
+✔ cu8: a learned op is an act on its app: the first run of a mission asks once, a no runs nothing (10.064744ms)
+✔ cu11: click by picture point with captureAfter records app_id, verb, route, level, point, hashes, sensitive_class and ticket without plaintext target name (4.868046ms)
+✔ cu11: type act by ref records ref and chars count, never the typed text (0.587226ms)
+✔ cu11: denied sensitive control records sensitive_class and approval_ticket_id without plaintext control name (2.085461ms)
+✔ cu11: DesktopOpRunner.call records app_id, approval_ticket_id, sensitive_class, route and level on the step (3.182591ms)
+✔ cu27 (1): desktop_snapshot's answer carries the window handle (0.342323ms)
+✔ cu27 (2): window {handle} matches only that window, even when another has the same title and pid (9.692888ms)
+✔ cu27 (3): a query matching two windows answers uia_ambiguous_window with both handles and processes, titles hidden, and acts on neither (0.691547ms)
+✔ cu27 (4): a query matching one window works as today (0.565276ms)
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/helper.test.ts:831
+$ErrorActionPreference = 'Stop'; $env:SystemRoot = 'C:\Windows'
+$env:ProgramW6432 = 'C:\Program Files'; $env:ProgramFiles = 'C:\Program Files'; ${env:ProgramFiles(x86)} = 'C:\Program Files (x86)'
+                                                                                     ^
+$env:APPDATA = 'C:\Users\owner\AppData\Roaming'; $env:ProgramData = 'C:\ProgramData'
+
+SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: Unexpected token `:`. Expected `}`
+    at parseTypeScript (node:internal/modules/typescript:61:36)
+    at processTypeScriptCode (node:internal/modules/typescript:129:37)
+    at Object.stripTypeScriptModuleTypes (node:internal/modules/typescript:172:22)
+    at stripTypeScriptModuleTypes (node:internal/modules/esm/translators:35:49)
+    at ModuleLoader.<anonymous> (node:internal/modules/esm/translators:684:29)
+    at #translate (node:internal/modules/esm/loader:441:20)
+    at afterLoad (node:internal/modules/esm/loader:509:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
+    at afterResolve (node:internal/modules/esm/loader:614:52) {
+  code: 'ERR_INVALID_TYPESCRIPT_SYNTAX'
+}
+
+Node.js v26.8.1
+✖ src/desktop/helper.test.ts (904.682882ms)
+✔ a name is plain words only: letters, digits, spaces and . - _ + &, at most 300 characters (101.054358ms)
+✔ shells and system tools are always refused, with the owner's wording (0.565405ms)
+✔ built-ins start by file name, without needing the Start menu list (0.607556ms)
+✔ Start menu apps: exact name, else one unique starts-with, else one unique contains (0.403474ms)
+✔ several matches are an error naming up to 5; none is an error naming up to 5 closest (13.414084ms)
+✔ launchDesktopApp starts a built-in through the layer and returns the new window, which the driver then finds (4.05633ms)
+✔ launchDesktopApp picks an installed app from the layer's Start menu list and starts it by AppID (1.154051ms)
+✔ launchDesktopApp refuses before touching the layer, and says so plainly when nothing started (3.890004ms)
+✔ R98: the owner's Edge app line parses to the exe and its four arguments (2.679526ms)
+✔ R98: an unquoted path without spaces, a path alone, and quoted arguments with spaces (0.98888ms)
+✔ R98: shells and system tools stay refused by file name, in a path too (1.02946ms)
+✔ R98: a relative path, a non-exe, a bad quote and a too long line are refused (11.928283ms)
+✔ R98: a plain name is unchanged (0.261083ms)
+✔ R98: launchDesktopApp starts a command line with no Start menu list and the layer gets the exe and its arguments (0.708398ms)
+✔ D67: launchDesktopApp adds extra arguments after the program line's own; a long address is fine (it is an argument, not the name) (7.812448ms)
+✔ D67: extra arguments are refused for a plain name or Start-menu app, and a control character or a huge total is refused (0.697347ms)
+✖ cu29 nf01 nf02: 'Blender' and 'Blender 5.3' start Blender 5.3 by its program file, found from its Start menu shortcut (6.763964ms)
+✖ cu29 nf05 nf06: an exe file name finds the program a list entry starts (0.598056ms)
+✖ cu29 nf07 nf08: excel.exe starts Excel by its App Paths entry; googleearth.exe the Start menu's Google Earth Pro (0.727517ms)
+✔ cu29 nf29: 'Blend' names the two real apps, never the uninstalled Blender 3.5 (0.173812ms)
+✔ cu29 nf04: 'Blender 3.5' (uninstalled, dropped by the helper) starts nothing and says so plainly (0.535296ms)
+✖ cu29 nf10 nf11: a full path with spaces and NO quotes is one program (backslash and forward slash) (0.409794ms)
+✖ cu29 nf10: launchDesktopApp sends the whole unquoted path to the layer, with no Start menu list (0.421544ms)
+✖ cu29 nf18: the full path of a built-in's Store stub (calc.exe) tells the helper the window title to look for (4.181286ms)
+✔ learn Calculator 120 + 305 by watching, replay it as 7 + 8 (71.893399ms)
+✔ learn a Notepad op by watching, replay it with new text; the owner's tabs are left alone (19.269241ms)
+✔ a recording that pressed Save is not saved as an op (1.198592ms)
+[trellis] desktop helper did not start: no console user
+✔ @trellis/pane exports ./desktop with the runner, the driver and the node factory (101.128769ms)
+✔ one node desktop: the runner and the driver share the layer and the refresh hook (16.864481ms)
+✔ helperLayer starts the helper once, on first use, and again after a failed start (2.395394ms)
+✔ task mode with a named user: the token goes to a folder the user can read, and the user is granted read (77.583958ms)
+[trellis] desktop helper did not start: stop here
+✔ direct mode (a plain user-level aux) keeps writing to the temp folder, with no access command (1.943498ms)
+✔ a failed helper start is logged once, with the reason and without the token (0.879292ms)
+✔ a Windows node desktop starts an app through the layer; the driver then finds its window (2.502985ms)
+✔ a node that is not Windows has no launch; a Windows node with no helper says why (0.437134ms)
+✔ @trellis/pane/desktop exports the launch helpers (3.643086ms)
+✔ R100a: a window Open app started is a pane row (desktop:<handle>, source desktop); the row drops out when the owner closes the window (15.587565ms)
+✔ R100a: the row follows the window's title; a frame host (Calculator) is found by title, not by process (0.666657ms)
+✔ R100a: a program path shows its file name as the app, not the whole command line (0.673897ms)
+✔ R100a: shot takes one JPEG of a started window through the layer; only windows Open app started can be pictured (1.849299ms)
+✔ R100a: a layer that cannot take pictures says it needs the newer helper; no helper session is a clean error (0.576266ms)
+✔ R100a: known() answers at once with the last look and starts a new look when it is old; helper trouble keeps the rows (14.961559ms)
+✔ R100a: a node that is not Windows has no launch and no rows (0.435244ms)
+✔ D67: NodeDesktop.launch hands extra arguments (the address a browser starts on) to the layer (0.599896ms)
+✔ helperMode uses runtime console-user lookup when USERNAME is a machine account (0.154842ms)
+✔ helperMode prefers runtime console user over TRELLIS_UIA_USER and falls back when lookup is undefined (0.168492ms)
+✔ helperMode returns a plain reason when nobody is signed in and TRELLIS_UIA_USER is unset (0.147062ms)
+✔ helperLayer logs nobody is signed in on this machine once when consoleUser returns undefined (0.254193ms)
+✔ cu9: a shot carries the window's last act while it is recent, once looked up per act; an old act or none gives a plain picture (5.330413ms)
+✔ cu9: with no size for the window an act carries its words but no place; the act of another window never rides along (2.126102ms)
+✔ cu22: opening Google Earth again answers the same window as reused; it stays one pane row with its first opened_at (1.153921ms)
+✔ cu22: a reused window this node has no row for (Kheira was restarted) becomes a row, opened now (0.313133ms)
+✔ cu22: a shell is refused before the helper is asked to start anything (0.326814ms)
+✔ cu25: closeWindow closes a window Open app started through the helper, and its row drops out (0.479835ms)
+✔ cu25: a window Kheira did not open (the owner's own) is refused in plain words, and the helper is never asked to close it (0.539596ms)
+✔ cu25: a window Open app answered as reused (it was open before Kheira) is refused too (1.423061ms)
+✔ cu25: a window Kheira opened that was reused again is still Kheira's to close (0.541525ms)
+✔ cu25: an app that asks to save: the answer says so, the window and its row stay (0.321493ms)
+✔ cu25: a window the owner already closed answers already_closed and the row drops out (0.340244ms)
+✔ cu25: an unknown pane is refused first; an old helper without close says so plainly; a node that is not Windows has no closeWindow (0.433304ms)
+✔ calc_add replays: foreach_char presses each digit, 350 ms between steps, the display is read back (19.798318ms)
+✔ a control that vanished is healed once: re-snapshot, find by name, carry on (7.600675ms)
+✔ a control that is not there is reported stale with the step, never guessed (1.519776ms)
+✔ a read-back check that does not hold fails the op (7.924256ms)
+✔ bad arguments are refused before the desktop is touched (1.916079ms)
+✔ no window: a plain reason that says to open the app (34.359473ms)
+✔ Notepad: a scratch tab is opened, written, read back and closed; the owner's tabs and text are untouched (2.828419ms)
+✔ Notepad: a failure after the scratch tab was opened still closes it (0.775927ms)
+✔ setvalue is refused when the op has opened nothing of its own, and the owner's text survives (1.03914ms)
+✔ setvalue never overwrites text: a non-empty target aborts before the write (2.875027ms)
+✔ an elevated app is refused with a plain reason, before any snapshot or act (0.622369ms)
+✔ when the helper cannot read the token, a tree of nameless panes is taken for an elevated app (0.401414ms)
+✔ the older path + read form runs as one read step (0.376983ms)
+✔ expandSteps: foreach_char and {{slot}} (0.26428ms)
+✔ locator ladder: id, then exact name, then a containing name only when loose (0.297103ms)
+✔ snapshot: refs with type, name, id and patterns; the owner's tabs, title and status are redacted (1.261932ms)
+✔ matchWindow and looksElevated (0.652346ms)
+▶ PaneDriver actions, batch, ledger fields, and error codes
+  ✔ executes all actions (click, type, key, scroll, navigate, select, wait, screenshot) + raw coordinates + ledger fields (95.855533ms)
+  ✔ raw-tier clicks and keys with unknown focus fail closed (no approval handler) (24.363353ms)
+  ✔ batch enforces max 20 steps, takes exactly one closing snapshot, and stops on fatal errors (13.0778ms)
+  ✔ covers all required error codes: stale_ref, approval_denied, domain_changed, stale_document, focus_changed, timeout, action_blocked, url_blocked, action_disabled, pane_closed (38.68559ms)
+  ﹣ real-browser smoke test over CDP pipe (TRELLIS_TEST_CHROME) (0.363834ms) # SKIP
+✔ PaneDriver actions, batch, ledger fields, and error codes (176.032405ms)
+▶ R174: a page read stays bounded on a busy page
+  ✔ 43 controls whose DOM answers each take 60 ms are all read in under 1.5 s (the look-ups go out together, not one by one) (832.59515ms)
+  ✔ a page slower than the read's time limit gives what was read in time, every control still listed, and says it is partial (602.581662ms)
+  ✔ a read with no options ends within the step check's 4 s cap on a page that answers each question after 800 ms (2502.642111ms)
+  ✔ tag and attributes come from the one DOM snapshot: no describeNode per control (8.797258ms)
+  ✔ the drawn map's canvas is skipped: a pointer element inside a <canvas> is not listed (9.150453ms)
+  ✔ two reads of one pane at the same time share one page read (217.504241ms)
+✔ R174: a page read stays bounded on a busy page (4176.832671ms)
+▶ CdpClient (NUL-delimited duplex stream)
+  ✔ sends NUL-delimited JSON commands and handles fragmented multi-byte UTF-8 responses (17.686865ms)
+  ✔ routes session commands and session-scoped events cleanly (2.02574ms)
+  ✔ enforces per-call timeouts, aborts, protocol errors, and stream closure (90.175669ms)
+✔ CdpClient (NUL-delimited duplex stream) (112.942766ms)
+▶ B2: one ref spelling
+  ✔ normalizeRef maps e29, @e29, [e29] and [@e29] to e29 (1.516935ms)
+  ✔ e29, @e29 and [e29] all resolve and click the same element (24.077782ms)
+  ✔ a malformed ref is still invalid_ref (12.190243ms)
+✔ B2: one ref spelling (39.574958ms)
+▶ R25: stale ref heals by role and name
+  ✔ a re-rendered page (new nodes, same menu) heals the old ref and clicks the new element (21.288582ms)
+  ✔ a stale ref after navigation heals when exactly one element has the same role and name (1.905339ms)
+  ✔ two matches with the same heading are not guessed: stale_ref plus the fresh snapshot (2.629676ms)
+  ✔ the heading breaks a tie between two same-named buttons (2.598996ms)
+  ✔ a stale sensitive field is never re-found: type is refused, not redirected (15.007802ms)
+✔ R25: stale ref heals by role and name (56.335653ms)
+▶ R25: click by visible text
+  ✔ an exact text match clicks that element (34.972066ms)
+  ✔ exact beats contains: Save is the button, not Save draft (3.416316ms)
+  ✔ case-insensitive contains finds 'Satellite view' from 'satellite' (1.385121ms)
+  ✔ an ambiguous text is an error that lists the candidates and clicks nothing (8.120133ms)
+  ✔ an unknown text is target_not_found (4.14147ms)
+  ✔ a sensitive field is never matched by its text (0.589175ms)
+  ✔ a delete button clicked by text still waits for the owner's approval (2.181072ms)
+✔ R25: click by visible text (57.125678ms)
+▶ R25: clickable non-ARIA elements get refs
+  ✔ a pointer-only div with a name gets a clickable ref; native and wrapper elements do not (2.722177ms)
+  ✔ a browser without DOMSnapshot still snapshots (0.575896ms)
+✔ R25: clickable non-ARIA elements get refs (3.511615ms)
+▶ R25: x/y click and screenshot size
+  ✔ click at x,y dispatches the mouse events at that point and is recorded as a raw tier act (13.302763ms)
+  ✔ the screenshot result states the page's CSS size (1.246092ms)
+✔ R25: x/y click and screenshot size (14.894858ms)
+✔ R154: backendNodeOf gives the node a snapshot ref is bound to; an unknown ref and a malformed one give none (10.02655ms)
+✔ R108: downloads are denied in the browser for the session, a blocked one is reported, and the browser's own behavior comes back (7.620161ms)
+✔ R108: when the page cannot deny downloads the browser-level call is used, and when neither works it throws (fail closed) (4.057166ms)
+▶ ensureFlutterSemantics
+  ✔ a page that is not Flutter costs one probe and nothing else (4.764295ms)
+  ✔ an app whose semantics tree is already on is left alone (0.800078ms)
+  ✔ synthetic click on the placeholder enables it (0.644396ms)
+  ✔ when the synthetic click is ignored, a real pointer click at the placeholder's own box enables it (4.446293ms)
+  ✔ falls back to focus + Enter (0.653026ms)
+  ✔ an app that never enables is reported, and not retried forever (1.520805ms)
+  ✔ a send that throws never breaks the snapshot, but a detached tab does propagate (1.359203ms)
+  ✔ parseFlutterProbe tolerates junk (0.461125ms)
+✔ ensureFlutterSemantics (20.537414ms)
+▶ captureSnapshot on a Flutter-like page
+  ✔ before enabling the snapshot shows only links; after, the app's semantics buttons are listed with names (1729.060856ms)
+✔ captureSnapshot on a Flutter-like page (1730.258908ms)
+▶ PaneDriver mode gate
+  ✔ draft: mode_drafted and no CDP input (50.399975ms)
+  ✔ confirm without an approval handler is denied; ActInfo reaches the gate (23.025435ms)
+  ✔ allow: a click on "Delete order" still asks the owner (approve) (22.785128ms)
+  ✔ allow: a click on "Delete order" still asks the owner (deny) (15.603946ms)
+  ✔ allow: a click on "View order" and a raw x/y click run without an ask (37.230654ms)
+  ✔ BLOCKED stays blocked even when the gate allows (9.925376ms)
+✔ PaneDriver mode gate (161.608172ms)
+✔ a hash-only navigate answers at once and does not wait for the load event (17.279996ms)
+✔ a full navigate still waits for the load event (31.821404ms)
+▶ netcapture
+  ✔ fixture page: start -> 3 XHR kept, assets / analytics / cross-site / non-JSON dropped, stop ends it (47.197192ms)
+  ✔ a call made after stop is not captured, and Network is off (35.122609ms)
+  ✔ a write is kept but flagged; a GraphQL mutation is a write (34.580036ms)
+  ✔ subdomains of the app's site are the same site; the cap and the body limit hold; a body evicted is a drop (69.016959ms)
+  ✔ a redirect's first leg is not the call (32.463804ms)
+✔ netcapture (246.784906ms)
+▶ filter and masking helpers
+  ✔ requestNoise follows API-Anything's rules (0.499705ms)
+  ✔ siteOf / sameSite (0.247042ms)
+  ✔ masking: keys, values, urls, headers, forms (0.856958ms)
+✔ filter and masking helpers (2.095841ms)
+▶ netcapture: Kheira's own seed read (R115 fix of the R114 review)
+  ✔ a request the app-reading probe makes in the page is never kept as a data call, and not counted as the session's traffic (31.778833ms)
+  ✔ the probe's fetch expression carries the tag, so the capture can tell it apart (0.787697ms)
+✔ netcapture: Kheira's own seed read (R115 fix of the R114 review) (33.052575ms)
+▶ netcapture: R117 trimJsonBody and approveHost
+  ✔ trimJsonBody trims a large JSON array to valid JSON keeping a sample + all fields (0.638856ms)
+  ✔ approveHost allows approved GET cross-site JSON calls and drops denied or POST cross-site calls (33.262193ms)
+✔ netcapture: R117 trimJsonBody and approveHost (34.460214ms)
+▶ buildOpRequest
+  ✔ fills slots, percent-encodes, applies defaults, resolves a path against the pane origin (2.107281ms)
+  ✔ a slot value can never start a new host (0.418304ms)
+  ✔ missing required, wrong type, bad enum and unknown args are refused with op_bad_args (1.335923ms)
+  ✔ a string number is coerced for an integer slot; a GraphQL-read body gets typed values (7.263563ms)
+  ✔ a Cookie or Authorization header in the op is never sent (0.646476ms)
+✔ buildOpRequest (15.678853ms)
+▶ extractPath
+  ✔ dots, indexes, wildcards, bracket keys (1.593746ms)
+  ✔ a missing path is not found, never undefined data (0.267113ms)
+✔ extractPath (2.250702ms)
+▶ OpPacer
+  ✔ about 1 s +/-30% between calls to one host, none across hosts (1.316773ms)
+✔ OpPacer (1.536336ms)
+▶ callOp (in-pane)
+  ✔ one Runtime.evaluate, no clicks; the extract comes back; the page's own credentials are used (5.912755ms)
+  ✔ no cookie value in the expression, the result or anything returned (5.905663ms)
+  ✔ 401 is login_expired; 429 is rate_limited; a failed check is op_check_failed; a missing extract is op_extract_missing (6.850632ms)
+  ✔ a pane on another site is refused before any CDP call (1.928886ms)
+  ✔ the expression runs in a sandbox page and cannot read document.cookie (1.113831ms)
+✔ callOp (in-pane) (22.402474ms)
+▶ callOp (auth none: core egress)
+  ✔ one net request through the egress fetch; no pane needed; no credentials sent (1.093131ms)
+  ✔ without an egress fetch it says so (0.263333ms)
+✔ callOp (auth none: core egress) (1.616306ms)
+▶ OpRunner
+  ✔ call: result is tagged untrusted, one timeline step tier API, no clicks (13.063381ms)
+  ✔ the recorded step has hashes and counts, no body, no cookie, no arg values (2.491325ms)
+  ✔ unknown op lists the ones that exist; unknown app says no ops (0.565088ms)
+  ✔ pane-profile op with no open pane: op_no_pane, nothing sent (3.57708ms)
+  ✔ auth none op goes through egress even with no pane (0.914379ms)
+  ✔ a per-call fetch from the tool beats the node's own (0.659156ms)
+  ▶ trust modes
+    ✔ allow runs; draft is not run; confirm asks the owner and runs only on approve (5.44ms)
+    ✔ the gate sees a read: page_tool, not state changing, the app's origin (2.101551ms)
+    ✔ approved confirm runs, and the approval card carries op, app and host but not the arg values (2.192466ms)
+  ✔ trust modes (10.079291ms)
+  ✔ list shows each op with its params and auth, no request templates (0.718327ms)
+  ✔ match picks the op whose name and words fit a read (0.753067ms)
+✔ OpRunner (36.047509ms)
+▶ R75-5 classifyOpFailure (API-Anything: only drift says something about the op)
+  ✔ drift marks the op stale; login, throttle, challenge, server and refusal do not (0.354713ms)
+  ✔ every failure of the call itself drops to the page; a bad argument or an unknown op does not (0.214722ms)
+✔ R75-5 classifyOpFailure (API-Anything: only drift says something about the op) (1.488886ms)
+▶ R75-5 looksLikeChallenge
+  ✔ a bot-check page is a challenge; a normal error or JSON is not (1.760357ms)
+✔ R75-5 looksLikeChallenge (2.199696ms)
+▶ R75-5 callOp drift
+  ✔ a changed shape is op_check_failed, flagged stale and as a fall back to the page (3.320383ms)
+  ✔ a 404 is stale, a 500 and a 403 are not, a 401 is a login that ended (4.911439ms)
+  ✔ HTML where JSON was learned is stale; the same HTML after a redirect is a login that ended (2.507005ms)
+✔ R75-5 callOp drift (11.616198ms)
+▶ R75-5 callOp challenge and cool-down
+  ✔ a challenge page is op_challenged, never stale, never retried: the host cools down and nothing more is sent (7.010241ms)
+  ✔ 429 cools the host down for Retry-After; the next call sends nothing; other hosts are not held (2.768066ms)
+  ✔ 429 without Retry-After cools down for a default minute, and an absurd Retry-After is capped (4.450814ms)
+✔ R75-5 callOp challenge and cool-down (14.662835ms)
+▶ R75-5 OpRunner: stale, fall back, re-learn
+  ✔ fixture changes shape: the op is marked stale, the answer says to use the page, the step reads 'API (failed) -> page' (2.871969ms)
+  ✔ a stale op is not called again: no request, no approval card, no pacing; the page is the way, until it is re-learned (4.433177ms)
+  ✔ list marks a stale op so the agent skips it (4.635726ms)
+  ✔ login expired: falls back to the page, is NOT stale, and the same op works again once the login is back (3.553459ms)
+  ✔ a challenge or a rate limit falls back but never marks the op stale (1.609072ms)
+  ✔ a failure that says nothing about the op (bad args, unknown op, denied approval) is not a fall back (0.341283ms)
+  ✔ the stale mark and the step carry no body, no argument value and no login value (1.691416ms)
+✔ R75-5 OpRunner: stale, fall back, re-learn (19.780851ms)
+▶ safety classifier (>= 30 cases), URL guard, and action digest
+  ✔ classifies at least 30 action cases across SAFE, APPROVAL (all 5 irreversible classes), and BLOCKED (17.922179ms)
+  ✔ click "Save" is APPROVAL, class send (1.254243ms)
+  ✔ click "Save changes" is APPROVAL, class send (0.236453ms)
+  ✔ click "Upload" is APPROVAL, class send (0.192422ms)
+  ✔ click "Attach a file" is APPROVAL, class send (0.242103ms)
+  ✔ click "Import" is APPROVAL, class send (0.246923ms)
+  ✔ click "Choose File" file input is APPROVAL, class send (0.214112ms)
+  ✔ coordinate click on a file input is APPROVAL, class send (0.332643ms)
+  ✔ click "Saved items" stays SAFE (0.353594ms)
+  ✔ click "Important notes" stays SAFE (0.326193ms)
+  ✔ isSensitiveAct is true for a Delete click (0.411314ms)
+  ✔ isSensitiveAct is true for a Buy now click (0.296793ms)
+  ✔ isSensitiveAct is true for Enter in a Comment textbox (0.195221ms)
+  ✔ isSensitiveAct is false for a coordinate click with no target (0.158562ms)
+  ✔ isSensitiveAct is false for a letter key with unknown focus (0.219462ms)
+  ✔ isSensitiveAct is false for a plain safe click (0.162961ms)
+  ✔ Space on a framed Delete button is classed by its words before framed-focus (0.275943ms)
+  ✔ coordinate type with nothing probed and submit:true is classed as the submission key (0.239513ms)
+  ✔ validates URL guard against every urlguard.json fixture case (3.422476ms)
+  ✔ actionDigest golden test matches sha256(JCS{pane_id, document_generation, ref, kind, text_sha256?, origin}) (4.595244ms)
+✔ safety classifier (>= 30 cases), URL guard, and action digest (35.897078ms)
+✔ R114: the facts expression reads names only: address keys, saved-state names, scripts, routes and page functions (17.719667ms)
+✔ R114: the facts expression survives a page whose parts throw (4.594991ms)
+✔ R114: the fetch expression stays on the page's own site, cuts the text and returns only status, text and the session header name it needs (10.191296ms)
+✔ R114: cdpSeedProbe sends read-only Runtime.evaluate calls and turns the answers into PageFacts and a bounded fetch (1.572326ms)
+✔ R116: cdpToolFetch sends a GET and the POST bodies initialize, notifications/initialized and tools/call (3.534494ms)
+✔ R116: cdpToolFetch refuses tools/list, any other method and another origin: the session is never used (0.687367ms)
+✔ R116: the expression cdpToolFetch evaluates sends no sign-in (credentials omit); the probe default stays same-origin (0.331933ms)
+✔ R116: a null, malformed or failed evaluate gives undefined (0.758558ms)
+▶ snapshot & RefStore
+  ✔ filters to viewport interactive elements by default, includes offscreen with full=true, redacts secrets, and fences untrusted text (53.774796ms)
+  ✔ refs stay stable on re-snapshot in same document and go stale on navigation or lease change (1.764647ms)
+  ✔ enforces all 4 snapshot budgets (6k turn, 12k postAction, 15k snapshot, 60k full) (51.19478ms)
+✔ snapshot & RefStore (109.902096ms)
+▶ R108: a link's address on the snapshot refs
+  ✔ links carry their absolute http(s) address (relative ones resolved against the page); buttons and unusable addresses carry none (5.519047ms)
+  ✔ linkTarget keeps http(s) only, drops credentials, trims, and cuts a very long query (4.07423ms)
+✔ R108: a link's address on the snapshot refs (10.605868ms)
+▶ K23 toggle state from the accessibility tree
+  ✔ captureSnapshot writes the pressed and checked flags for string (real Chrome) and boolean tristate values (4.861874ms)
+  ✔ renderSnapshot refs carry each state exactly as the node has it, and none when it has none (1.834977ms)
+  ✔ captureSnapshot refs carry each state from the accessibility tree, and none when the node has none (4.366604ms)
+✔ K23 toggle state from the accessibility tree (11.880083ms)
+▶ K29 field value in snapshot
+  ✔ renderSnapshot renders value on a filled field with ref e166 (0.777098ms)
+  ✔ captureSnapshot shows clipped one-line values, escapes quotes, redacts secrets, omits empty values, and never reveals sensitive fields (3.577176ms)
+  ✔ captureSnapshot with 40 filled fields of 200-char values stays within turn, postAction, and snapshot budgets (30.879709ms)
+✔ K29 field value in snapshot (35.800777ms)
+✔ pane error codes are unique snake_case and include the spec 008 codes (5.277803ms)
+✔ the design 10.9 interfaces can be implemented as written (3.362328ms)
+▶ FrameLoop
+  ✔ no watch: no screencast, frames never published nor acked (12.061794ms)
+  ✔ watch starts the screencast with the slice params; frame stamped and acked only after publish (7.631998ms)
+  ✔ watch expiry stops the screencast; later frames are not published (4.624994ms)
+  ✔ keep-alive frame every 5 s while watched and idle (3.095919ms)
+  ✔ a frame over 512 KB is re-encoded at a lower quality (7.700463ms)
+  ✔ a failed re-encode capture is counted and never stalls later frames or the keep-alive (9.809838ms)
+  ✔ an unexpected throw in frame handling never poisons the frame chain (1.829028ms)
+  ✔ publish failure still acks (the source must not stall) (1.221802ms)
+  ✔ jpegSize reads SOF (0.398094ms)
+✔ FrameLoop (51.702865ms)
+▶ InputForwarder drop rules
+  ✔ stale lease_id, agent-held lease, old seq and sent_at older than 2 s are dropped and counted (14.133942ms)
+  ✔ too many events, oversized text, malformed events and non-core origin are dropped (14.605006ms)
+  ✔ a failed ledger append drops the batch before any CDP call (0.98666ms)
+  ✔ queued batch is dropped with stale_lease when lease leaves human before forward() (1.98697ms)
+✔ InputForwarder drop rules (34.005411ms)
+▶ InputForwarder ledger records
+  ✔ human click with point and box; typing as chars N; the typed string is in no appended event (7.024183ms)
+  ✔ moves are coalesced; wheel alone writes no record (0.722247ms)
+✔ InputForwarder ledger records (9.076061ms)
+▶ 10.6 mapping table
+  ✔ move (0.827408ms)
+  ✔ down (0.331462ms)
+  ✔ up (0.662477ms)
+  ✔ wheel (0.284002ms)
+  ✔ key_down (0.200532ms)
+  ✔ key_down Enter (0.156511ms)
+  ✔ key_up (0.110631ms)
+  ✔ text (0.140682ms)
+✔ 10.6 mapping table (3.769678ms)
+▶ OverlayPublisher
+  ✔ action item carries the ledger event_id, JCS body, pane clock t_ms (3.573196ms)
+  ✔ tier API (a learned op called from the agent, R75-4) is an overlay tier; a failed one reads API (failed) -> page (0.661247ms)
+  ✔ nav_error and nav_ok publish without a ledger event_id (4.727198ms)
+  ✔ clips summary, label and text_preview; secret preview is masked (3.236161ms)
+  ✔ action_update and lease items; no event_id is refused (2.251373ms)
+  ✔ items are published one at a time, in call order (12.868018ms)
+✔ OverlayPublisher (36.708597ms)
+▶ WatchTracker
+  ✔ no watch, not active; full watch starts, expires 15 s after the last renewal (6.01129ms)
+  ✔ until earlier than 15 s wins; ttl caps a far until (1.275693ms)
+  ✔ two viewers: active until the last one expires (0.353193ms)
+  ✔ other pane, thumb, phone and junk are ignored (0.221632ms)
+  ✔ attach subscribes to live.watch and decodes base64 bodies (0.743768ms)
+✔ WatchTracker (10.719107ms)
+▶ SerialPublisher
+  ✔ one call at a time per (pane, kind), in call order (13.892429ms)
+  ✔ a failed publish does not block the next (2.312372ms)
+✔ SerialPublisher (16.841398ms)
+ℹ tests 469
+ℹ suites 52
+ℹ pass 461
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 4902.442965
+
+✖ failing tests:
+
+test at src/desktop/helper.test.ts:1:1
+✖ src/desktop/helper.test.ts (904.682882ms)
+  'test failed'
+
+test at src/desktop/launch.test.ts:233:1
+✖ cu29 nf01 nf02: 'Blender' and 'Blender 5.3' start Blender 5.3 by its program file, found from its Start menu shortcut (6.763964ms)
+  AssertionError [ERR_ASSERTION]: Blender: a program path is started as a program, never through the shell's list
+  + actual - expected
+  
+    {
+  +   appId: 'C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe',
+  -   args: [],
+  -   exe: 'C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe',
+      title: 'Blender 5.3'
+    }
+  
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:237:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { appId: 'C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe', title: 'Blender 5.3' },
+    expected: { exe: 'C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe', args: [], title: 'Blender 5.3' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/launch.test.ts:241:1
+✖ cu29 nf05 nf06: an exe file name finds the program a list entry starts (0.598056ms)
+  AssertionError [ERR_ASSERTION]: Kheira found no app called blender.exe. Closest in the Start menu: Blender 5.3, excel.exe, googleearth.exe, Blend for Visual Studio 2022, Excel.
+  
+  false !== true
+  
+      at ok (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:25:10)
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:243:36)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/launch.test.ts:249:1
+✖ cu29 nf07 nf08: excel.exe starts Excel by its App Paths entry; googleearth.exe the Start menu's Google Earth Pro (0.727517ms)
+  AssertionError [ERR_ASSERTION]: excel.exe
+  + actual - expected
+  
+    {
+  +   appId: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE',
+  +   title: 'excel.exe'
+  -   args: [],
+  -   exe: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE'
+    }
+  
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:252:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { appId: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE', title: 'excel.exe' },
+    expected: { exe: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE', args: [] },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/launch.test.ts:276:1
+✖ cu29 nf10 nf11: a full path with spaces and NO quotes is one program (backslash and forward slash) (0.409794ms)
+  AssertionError [ERR_ASSERTION]: A program to start must be a .exe file.
+  
+  false !== true
+  
+      at ok (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:25:10)
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:278:15)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/launch.test.ts:295:1
+✖ cu29 nf10: launchDesktopApp sends the whole unquoted path to the layer, with no Start menu list (0.421544ms)
+  Error [UiaError]: A program to start must be a .exe file.
+      at launchDesktopApp (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.ts:224:33)
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:298:19)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    code: 'uia_failed'
+  }
+
+test at src/desktop/launch.test.ts:303:1
+✖ cu29 nf18: the full path of a built-in's Store stub (calc.exe) tells the helper the window title to look for (4.181286ms)
+  AssertionError [ERR_ASSERTION]: "C:\Windows\System32\calc.exe"
+  + actual - expected
+  
+    {
+      args: [],
+      exe: 'C:\\Windows\\System32\\calc.exe',
+  -   title: 'Calculator'
+    }
+  
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:305:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { exe: 'C:\\Windows\\System32\\calc.exe', args: [] },
+    expected: { exe: 'C:\\Windows\\System32\\calc.exe', args: [], title: 'Calculator' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+[ELIFECYCLE] Test failed. See above for more details.

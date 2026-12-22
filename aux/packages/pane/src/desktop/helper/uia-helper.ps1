@@ -472,6 +472,11 @@ function FindWin([string]$handle) {
   foreach ($w in (TopWindows)) { if ([string]$w.Current.NativeWindowHandle -eq $handle) { return $w } }
   UiaErr 'uia_no_window' "window $handle is gone"
 }
+# v1.4.0 cu29: the words a window shows (its Text elements, in order), to tell the owner what a window of Windows' own shell says
+function WindowWords($w) {
+  $isText = [System.Windows.Automation.PropertyCondition]::new($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+  (@($w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isText) | ForEach-Object { [string]$_.Current.Name } | Where-Object { $_ }) -join ' ')
+}
 function Snap($win, [int]$maxNodes, [int]$maxDepth) {
   $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
   $nodes = New-Object System.Collections.ArrayList; $map = @{}; $script:n = 0; $script:trunc = $false
@@ -577,6 +582,96 @@ function StartMenuProgram([string]$appId) {
     [string]$it.ExtendedProperty('System.Link.TargetParsingPath')
   } catch { '' }
 }
+# v1.4.0 cu29 (why: docs/v1.4.0/cu28-open-app-names-diagnose.md B1, V1-V3): the apps list. Windows' own list (Get-StartApps) in
+# the owner's session can be stale: on Ryzen it kept the uninstalled Blender 3.5 and missed the installed 5.3. So an entry whose
+# program file is gone is dropped, and the Start menu shortcut files (per-user and common, read from disk, not through the shell's
+# list) and the App Paths keys add what Windows' list misses; their AppID is the program's full path, which launch.ts starts as a
+# program. Known folders an AppID starts with (FOLDERID_* of knownfolders.h), by environment variable; any other is not read.
+$script:knownFolders = @{
+  '{6D809377-6AF0-444B-8957-A3773F02200E}' = 'ProgramW6432'            # ProgramFilesX64
+  '{905E63B6-C1BF-494E-B29C-65B732D3D21A}' = 'ProgramFiles'
+  '{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}' = 'ProgramFiles(x86)'
+  '{F38BF404-1D43-42F2-9305-67DE0B28FC23}' = 'SystemRoot'              # Windows
+  '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}' = 'SystemRoot\System32'     # System
+  '{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}' = 'SystemRoot\SysWOW64'     # SystemX86
+  '{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}' = 'LOCALAPPDATA'
+  '{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}' = 'APPDATA'                 # RoamingAppData
+  '{5CD7AEE2-2219-4A67-B85D-6C9CE15660CB}' = 'LOCALAPPDATA\Programs'   # UserProgramFiles
+}
+# The program file an AppID names, read from the AppID alone: a full path, or a known folder and the rest. '' when it names none
+# (a Store app, a folder not in the table): such an entry is kept, as before.
+function AppIdProgram([string]$appId) {
+  if ($appId -notmatch '(?i)\.exe$') { return '' }
+  if ($appId -match '^[A-Za-z]:\\') { return $appId }
+  if ($appId -notmatch '^(\{[0-9A-Fa-f-]{36}\})\\(.+)$') { return '' }
+  $rest = $Matches[2]; $known = [string]$script:knownFolders[$Matches[1]]
+  if (-not $known) { return '' }
+  $parts = $known -split '\\', 2
+  $root = [string][Environment]::GetEnvironmentVariable($parts[0])
+  if (-not $root -and $parts[0] -eq 'ProgramW6432') { $root = [string]$env:ProgramFiles }
+  if (-not $root) { return '' }
+  if ($parts.Count -gt 1) { $root = $root.TrimEnd('\') + '\' + $parts[1] }
+  $root.TrimEnd('\') + '\' + $rest
+}
+# A full program path on a drive, ending in .exe, that is on the disk
+function IsProgramFile([string]$path) { ($path -match '(?i)^[A-Za-z]:\\.+\.exe$') -and (Test-Path -LiteralPath $path -PathType Leaf) }
+# The Start menu shortcut files: name = the file's name, appId = the program it starts. A shortcut that passes arguments (a web
+# app: one browser, many apps) or whose program is not on the disk is left out.
+function ShortcutApps {
+  $sh = $null; try { $sh = New-Object -ComObject WScript.Shell } catch { return }
+  foreach ($root in @($env:APPDATA, $env:ProgramData)) {
+    if (-not $root) { continue }
+    $dir = $root.TrimEnd('\') + '\Microsoft\Windows\Start Menu\Programs'
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.lnk' -Recurse -File -ErrorAction SilentlyContinue)) {
+      if (-not $f) { continue }
+      $l = $null; try { $l = $sh.CreateShortcut([string]$f.FullName) } catch { continue }
+      $t = [string]$l.TargetPath
+      if ($l.Arguments -or -not (IsProgramFile $t)) { continue }
+      [ordered]@{ name = [System.IO.Path]::GetFileNameWithoutExtension([string]$f.Name); appId = $t }
+    }
+  }
+}
+# The App Paths keys (what Win+R starts by exe name: excel.exe), the owner's own first: name = the exe name, appId = its program
+function AppPathsApps {
+  foreach ($hive in 'HKCU', 'HKLM') {
+    foreach ($k in @(Get-ChildItem -LiteralPath "${hive}:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths" -ErrorAction SilentlyContinue)) {
+      if (-not $k) { continue }
+      $n = [string]$k.PSChildName
+      if ($n -notmatch '(?i)^[^\\/:]+\.exe$') { continue }
+      $t = ''; try { $t = [Environment]::ExpandEnvironmentVariables(([string]$k.GetValue('')).Trim().Trim('"')) } catch { continue }
+      if (IsProgramFile $t) { [ordered]@{ name = $n.ToLowerInvariant(); appId = $t } }
+    }
+  }
+}
+# The `apps` answer: Windows' list without the entries whose program is gone, then the shortcut files and App Paths entries whose
+# name it does not have yet (the first of a name wins).
+function StartAppsList {
+  $out = [System.Collections.ArrayList]::new(); $names = @{}
+  foreach ($a in @(Get-StartApps | Sort-Object Name)) {
+    if (-not $a) { continue }
+    $id = [string]$a.AppID; $prog = AppIdProgram $id
+    if ($prog -and -not (Test-Path -LiteralPath $prog -PathType Leaf)) { continue }   # its program is gone (cu28: Blender 3.5)
+    $names[([string]$a.Name).ToLowerInvariant()] = $true
+    [void]$out.Add([ordered]@{ name = [string]$a.Name; appId = $id })
+  }
+  foreach ($a in @(@(ShortcutApps) + @(AppPathsApps))) {
+    if (-not $a -or $names.ContainsKey($a.name.ToLowerInvariant())) { continue }
+    $names[$a.name.ToLowerInvariant()] = $true
+    [void]$out.Add($a)
+  }
+  $out.ToArray()
+}
+# cu29 (cu28 B2, D1, B6): after a Start menu start, a new window of Windows' own shell ("Problem with Shortcut", a File Explorer
+# window) is what Windows showed instead of the app. Said to the owner in its own words; Kheira never answers it.
+function ShellSaid($w) {
+  $t = [string]$w.Current.Name; $words = ''
+  try { $words = ([string](WindowWords $w)).Trim() } catch { }
+  if ($words.Length -gt 400) { $words = $words.Substring(0, 400) + '...' }
+  $s = "it showed its own window `"$t`" instead"
+  if (-not $words) { return "$s." }
+  if ($words -notmatch '[.?!]$') { $words += '.' }
+  "${s}: $words"
+}
 # Office shows 'Opening - Excel' for a few seconds and then closes it: never the answer
 function IsStartupWindow($w) { $w.Current.Name -match '^Opening - [^-]+$' }
 # The app's window that was open before this start, the front one first (Windows lists windows from front to back)
@@ -594,7 +689,7 @@ function OpenWindowOf([string]$program, $before, [string]$me) {
   $null
 }
 function LaunchApp($p) {
-  $exe = [string]$p.exe; $appId = [string]$p.appId; $hint = ([string]$p.title).ToLowerInvariant(); $proc = $null; $base = ''; $program = ''
+  $exe = [string]$p.exe; $appId = [string]$p.appId; $hint = ([string]$p.title).ToLowerInvariant(); $proc = $null; $base = ''; $program = ''; $viaShell = $false
   $before = WindowSet
   if ($exe -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
     # R98: a full program path with arguments (a command line). Shells and system tools are refused by file name; never elevated.
@@ -629,7 +724,7 @@ function LaunchApp($p) {
       $program = $path
       $proc = Start-Process -FilePath $path -PassThru
     } elseif ($storeId) {
-      $program = StartMenuProgram $storeId
+      $program = StartMenuProgram $storeId; $viaShell = $true
       & (Join-Path $env:SystemRoot 'explorer.exe') ('shell:AppsFolder\' + $storeId)
     } else {
       UiaErr 'uia_failed' "$exe is not on this machine"
@@ -637,12 +732,15 @@ function LaunchApp($p) {
   } elseif ($appId) {
     if ($appId -notmatch '^[A-Za-z0-9_.!{}()\\/:+&, -]{1,260}$') { UiaErr 'uia_not_supported' 'that Start menu id has characters Kheira does not pass on' }
     if (LaunchRefused ($appId -replace '^.*[\\/!]', '')) { UiaErr 'uia_not_supported' 'Kheira does not start that app: shells and system tools are not allowed' }
-    $program = StartMenuProgram $appId
+    # cu29 (cu28 V1, D1): an entry whose program is gone starts nothing in Windows but a "Problem with Shortcut" question
+    $listed = AppIdProgram $appId
+    if ($listed -and -not (Test-Path -LiteralPath $listed -PathType Leaf)) { UiaErr 'uia_failed' "$(if ($p.title) { [string]$p.title } else { 'that app' }) is not installed on this machine: its Start menu entry points at $listed, which is gone" }
+    $program = StartMenuProgram $appId; $viaShell = $true
     & (Join-Path $env:SystemRoot 'explorer.exe') ('shell:AppsFolder\' + $appId)
   } else { UiaErr 'uia_failed' 'launch needs an exe or an appId' }
   $me = OwnerSid $PID; $sids = @{}
   $running = $null -ne (OpenWindowOf $program $before $me)   # the app was open already: a title alone is then not enough
-  $begin = [DateTime]::UtcNow; $starting = 0; $held = ''; $heldAt = 0.0; $bestKey = ''
+  $begin = [DateTime]::UtcNow; $starting = 0; $held = ''; $heldAt = 0.0; $bestKey = ''; $shellSays = ''
   while ($true) {
     Start-Sleep -Milliseconds 300
     $t = ([DateTime]::UtcNow - $begin).TotalSeconds
@@ -651,6 +749,7 @@ function LaunchApp($p) {
       if ($before.ContainsKey($k)) { continue }
       try { $c = $now[$k].Current; $id = $c.ProcessId; $title = $c.Name.ToLowerInvariant(); $cls = $c.ClassName } catch { continue }   # it closed while we looked
       $r = 9; $file = ProgramOf $id
+      if ($viaShell -and -not $shellSays -and $file -and [System.IO.Path]::GetFileName($file) -eq 'explorer.exe') { $shellSays = ShellSaid $now[$k] }
       # a UWP app (Calculator) is shown by ApplicationFrameHost, so its pid is not the started one: the title decides
       if ($proc -and $id -eq $proc.Id) { $r = 0 }
       elseif ($starting -and $id -eq $starting) { $r = 0 }   # the program whose start-up window we saw
@@ -683,7 +782,10 @@ function LaunchApp($p) {
     if ($t -ge 20 -or ($t -ge 15 -and -not $best -and -not $startup)) { break }
   }
   if ($startup) { UiaErr 'uia_no_window' 'the app is still starting: only its start-up window showed in 20 s. Open it again in a moment' }
-  UiaErr 'uia_no_window' 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'
+  # cu29 (cu28 V5): say what Windows showed instead; the elevated wording only when Windows says the started program is elevated
+  if ($shellSays) { UiaErr 'uia_no_window' "Windows did not open $(if ($p.title) { [string]$p.title } else { 'the app' }): $shellSays Kheira answered nothing; that window is still on the screen for you." }
+  if ($proc -and [TrellisUiaNative]::Elevated($proc.Id) -eq 1) { UiaErr 'uia_no_window' 'started, but no window appeared in 15 s (Windows says it runs with administrator rights; it may be asking you on the screen)' }
+  UiaErr 'uia_no_window' 'started, but no window appeared in 15 s'
 }
 
 # v1.4.0 cu24 (why: docs/v1.4.0/cu20-desktop-open-close-diagnose.md B6; the route is cu25): close one window the way its X does,
@@ -895,7 +997,7 @@ function Handle($req) {
     'ping' { return [ordered]@{ pid = $PID; session = (Get-Process -Id $PID).SessionId; user = $env:USERNAME; elevated = ([TrellisUiaNative]::Elevated($PID) -eq 1); version = 1 } }
     'windows' { return @(foreach ($w in (TopWindows)) { if ($w.Current.Name -or $w.Current.ClassName) { WinInfo $w } }) }
     'snapshot' { $w = FindWin ([string]$p.handle); return Snap $w ([int]($(if ($p.maxNodes) { $p.maxNodes } else { 500 }))) ([int]($(if ($p.maxDepth) { $p.maxDepth } else { 24 }))) }
-    'apps' { return ,@(Get-StartApps | Sort-Object Name | ForEach-Object { [ordered]@{ name = [string]$_.Name; appId = [string]$_.AppID } }) }
+    'apps' { return ,@(StartAppsList) }
     'launch' { return (LaunchApp $p) }
     'desktop' { return [ordered]@{ name = [TrellisUiaFront]::InputDesktop(); state = [TrellisUiaFront]::DesktopState() } }
     'capture' { DesktopGate; return (Shot ([string]$p.handle) ([int]($(if ($p.maxW) { $p.maxW } else { 1280 }))) ([int]($(if ($p.quality) { $p.quality } else { 70 })))) }

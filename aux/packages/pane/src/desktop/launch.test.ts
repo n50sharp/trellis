@@ -208,3 +208,102 @@ test("D67: extra arguments are refused for a plain name or Start-menu app, and a
   await assert.rejects(launchDesktopApp(uia, `"${BROWSER_EXE}"`, { args: ["x".repeat(9000)] }), (e: UiaError) => e.code === "uia_failed");
   assert.equal(uia.launches.length, 0, "nothing refused reached the layer");
 });
+
+// ---- v1.4.0 cu29: the cu28 checklist rows (docs/v1.4.0/cu28-open-app-names-diagnose.md, "Live checklist") ----
+// Owner, 22 Dec: "the unit tests are not well spec n don't capture basic stuff, like full path n name". Each test names its
+// checklist row and types the text from the table. The list is the one the cu29 helper answers on Ryzen (helper.test.ts builds
+// it from Windows' stale list in the cu29 tests there): the uninstalled Blender 3.5 is gone, Blender 5.3 came from its Start menu
+// shortcut file (so its AppID is the program's full path), and App Paths entries are named by their exe file (excel.exe).
+const PF = "C:\\Program Files";
+const BLENDER_53 = `${PF}\\Blender Foundation\\Blender 5.3\\blender-launcher.exe`;
+const EXCEL_PATH = `${PF}\\Microsoft Office\\Root\\Office16\\EXCEL.EXE`;
+const EARTH_ID = "{6D809377-6AF0-444B-8957-A3773F02200E}\\Google\\Google Earth Pro\\client\\googleearth.exe";
+const RYZEN: UiaStartApp[] = [
+  { name: "Blend for Visual Studio 2022", appId: "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\Blend.exe" },
+  { name: "Calculator", appId: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" },
+  { name: "Excel", appId: "Microsoft.Office.EXCEL.EXE.15" },
+  { name: "Google Earth Pro", appId: EARTH_ID },
+  { name: "Wordpad", appId: "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\wordpad.exe" },
+  { name: "Blender 5.3", appId: BLENDER_53 },
+  { name: "excel.exe", appId: EXCEL_PATH },
+  { name: "googleearth.exe", appId: `${PF}\\Google\\Google Earth Pro\\client\\googleearth.exe` },
+];
+const BLENDER_REQ = { exe: BLENDER_53, args: [], title: "Blender 5.3" };
+
+test("cu29 nf01 nf02: 'Blender' and 'Blender 5.3' start Blender 5.3 by its program file, found from its Start menu shortcut", () => {
+  for (const typed of ["Blender", "Blender 5.3", "blender 5.3"]) {
+    const t = ok(typed, RYZEN);
+    assert.equal(t.label, "Blender 5.3", typed);
+    assert.deepEqual(launchRequest(t), BLENDER_REQ, `${typed}: a program path is started as a program, never through the shell's list`);
+  }
+});
+
+test("cu29 nf05 nf06: an exe file name finds the program a list entry starts", () => {
+  for (const typed of ["blender.exe", "Blender.EXE", "blender-launcher.exe", "blender-launcher"]) {
+    assert.deepEqual(launchRequest(ok(typed, RYZEN)), BLENDER_REQ, typed);
+  }
+  // a name that only starts like another program's file is not it (word.exe is not wordpad.exe)
+  assert.match(bad("word.exe", RYZEN), /no app called word\.exe/);
+});
+
+test("cu29 nf07 nf08: excel.exe starts Excel by its App Paths entry; googleearth.exe the Start menu's Google Earth Pro", () => {
+  for (const typed of ["excel.exe", "EXCEL.EXE"]) {
+    const t = ok(typed, RYZEN);
+    assert.deepEqual(launchRequest(t), { exe: EXCEL_PATH, args: [] }, typed);
+    assert.equal(t.label, "excel");
+  }
+  const earth = ok("googleearth.exe", RYZEN);
+  assert.deepEqual([earth.label, earth.appId], ["Google Earth Pro", EARTH_ID], "the Start menu entry wins over the App Paths entry of the same program");
+  // an App Paths entry is found by its program file only: plain words still find the Start menu names alone
+  assert.equal(ok("earth", RYZEN).label, "Google Earth Pro");
+  assert.equal(ok("exc", RYZEN).label, "Excel");
+  assert.doesNotMatch(bad("zzqx", RYZEN), /\.exe/, "an App Paths entry is not offered as a closest name");
+});
+
+test("cu29 nf29: 'Blend' names the two real apps, never the uninstalled Blender 3.5", () => {
+  assert.equal(bad("Blend", RYZEN), "More than one app fits Blend: Blend for Visual Studio 2022, Blender 5.3. Say which one.");
+});
+
+test("cu29 nf04: 'Blender 3.5' (uninstalled, dropped by the helper) starts nothing and says so plainly", async () => {
+  assert.match(bad("Blender 3.5", RYZEN), /^Kheira found no app called Blender 3\.5\. Closest in the Start menu: Blender 5\.3/);
+  const uia = new FakeUia();
+  uia.startApps = RYZEN;
+  await assert.rejects(launchDesktopApp(uia, "Blender 3.5"), (e: UiaError) => e.code === "uia_failed");
+  assert.deepEqual(uia.calls, ["apps"], "nothing was started");
+});
+
+const BLENDER_EXE_PATH = `${PF}\\Blender Foundation\\Blender 5.3\\blender.exe`;
+test("cu29 nf10 nf11: a full path with spaces and NO quotes is one program (backslash and forward slash)", () => {
+  for (const typed of [BLENDER_EXE_PATH, BLENDER_EXE_PATH.replace(/\\/g, "/"), `  ${BLENDER_EXE_PATH}  `, `${PF}\\Blender Foundation\\Blender 5.3\\BLENDER.EXE`]) {
+    const t = ok(typed, []);
+    assert.equal(t.path, typed.trim(), typed);
+    assert.deepEqual(t.args, [], typed);
+    assert.equal(t.label, typed.trim().split(/[\\/]/).pop()!.replace(/\.exe$/i, ""), typed);
+  }
+  // the quoted forms (nf12, nf13, nf14) and a path with arguments keep working
+  assert.equal(ok(`"${BLENDER_EXE_PATH}"`, []).path, BLENDER_EXE_PATH);
+  assert.equal(ok(`"${BLENDER_EXE_PATH.replace(/\\/g, "/")}"`, []).path, BLENDER_EXE_PATH.replace(/\\/g, "/"));
+  assert.equal(ok(`"${BLENDER_53}"`, []).path, BLENDER_53);
+  assert.deepEqual([ok("C:\\Tools\\app.exe -x 1").path, ok("C:\\Tools\\app.exe -x 1").args], ["C:\\Tools\\app.exe", ["-x", "1"]]);
+  assert.deepEqual(ok("C:\\Tools\\app.exe other.exe").args, ["other.exe"], "a program path then an .exe argument stays two parts");
+  // still refused: a shell by a path with spaces, a relative path (nf33), and a non-exe
+  assert.match(bad(`${PF}\\Some Dir\\cmd.exe`), /shells and system tools/);
+  assert.match(bad("Blender Foundation\\Blender 5.3\\blender.exe"), /plain words only/);
+  assert.match(bad(`${PF}\\Blender Foundation\\Blender 5.3\\readme.txt`), /must be a \.exe file/);
+});
+
+test("cu29 nf10: launchDesktopApp sends the whole unquoted path to the layer, with no Start menu list", async () => {
+  const uia = new FakeUia();
+  uia.launchable[BLENDER_EXE_PATH.toLowerCase()] = () => fakeNotepad();
+  const r = await launchDesktopApp(uia, BLENDER_EXE_PATH);
+  assert.equal(r.app, "blender");
+  assert.deepEqual(uia.launches, [{ exe: BLENDER_EXE_PATH, args: [] }]);
+});
+
+test("cu29 nf18: the full path of a built-in's Store stub (calc.exe) tells the helper the window title to look for", () => {
+  for (const typed of ['"C:\\Windows\\System32\\calc.exe"', "C:\\Windows\\System32\\calc.exe", "C:\\Windows\\System32\\CALC.EXE"]) {
+    assert.deepEqual(launchRequest(ok(typed, [])), { exe: typed.replace(/"/g, ""), args: [], title: "Calculator" }, typed);
+  }
+  assert.equal(launchRequest(ok('"C:\\Windows\\System32\\notepad.exe"', [])).title, "Notepad");
+  assert.equal("title" in launchRequest(ok(EDGE)), false, "a program that is not a built-in gets no title hint");
+});

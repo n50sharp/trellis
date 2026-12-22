@@ -6,6 +6,13 @@
 // Rules: a plain name only (no path, no quotes); a few built-ins by file name; otherwise an installed app
 // from the Start menu list (exact name, else one unique "starts with", else one unique "contains"); shells and system tools
 // are always refused; never an argument list, never run-as-administrator (the helper's own rules too).
+//
+// v1.4.0 cu29 (docs/v1.4.0/cu0-computer-use-design.md section 13 row cu29; why: docs/v1.4.0/cu28-open-app-names-diagnose.md
+// B1-B4 and its "Live checklist"): an unquoted full path with spaces that ends in .exe is one program; a name the Start menu
+// names do not fit is looked for as a program file (blender.exe, blender-launcher, excel.exe); a list entry whose AppID is a
+// full program path (the helper reads those from the Start menu shortcut files and App Paths, so the list is right even when
+// Windows' own list is stale) is started as that program; a full path to a built-in (a Store app's stub, calc.exe) tells the
+// helper the built-in's window title.
 
 import { UiaError, type UiaLaunchRequest, type UiaLayer, type UiaStartApp, type UiaWindow } from "./types.ts";
 
@@ -40,9 +47,12 @@ const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ").
 const refusedText = (name: string): string => `Kheira does not start ${name}: shells and system tools are not allowed`;
 const isRefused = (n: string): boolean => REFUSED.has(n) || REFUSED_EXT.some((e) => n.endsWith(e));
 
+/** A program file name: the part after the last backslash or slash. */
+const leafOf = (p: string): string => p.slice(Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/")) + 1);
+
 /** The file name an AppID points at (the part after the last backslash, or after the last slash), without .exe. */
 function appIdLeaf(appId: string): string {
-  return norm(appId.slice(Math.max(appId.lastIndexOf("\\"), appId.lastIndexOf("/")) + 1));
+  return norm(leafOf(appId));
 }
 
 /** What the helper is sent: a built-in file name or an AppID as before, or `exe` = a full program path with `args`. */
@@ -111,16 +121,22 @@ function splitCommandLine(line: string): string[] | undefined {
 const isCommandLine = (s: string): boolean => s.startsWith('"') || ABS_PATH.test(s);
 
 function classifyCommandLine(line: string): Classified {
-  const parts = splitCommandLine(line);
+  let parts = splitCommandLine(line);
+  // cu29 (cu28 V4): a path copied from File Explorer, unquoted, with spaces, ends in .exe: it is ONE program, not a program
+  // "C:\Program" with arguments. Only when the split's first piece is no .exe, so `C:\Tools\app.exe other.exe` keeps its argument.
+  if (!line.startsWith('"') && /\.exe$/i.test(line) && parts && !/\.exe$/i.test(parts[0] ?? "")) parts = [line];
   const path = parts?.[0] ?? "";
   if (!parts || !path) return { kind: "error", message: "That command line has a quote that is never closed." };
   if (!ABS_PATH.test(path) || BAD_PATH_CHARS.test(path) || path.split(/[\\/]/).includes("..")) {
     return { kind: "error", message: "A program to start needs its full path, for example C:\\Program Files\\App\\app.exe (no relative path)." };
   }
-  const leaf = path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1);
+  const leaf = leafOf(path);
   if (isRefused(norm(leaf))) return { kind: "error", message: refusedText(leaf) };
   if (!/\.exe$/i.test(leaf)) return { kind: "error", message: "A program to start must be a .exe file." };
-  return { kind: "builtin", target: { label: leaf.replace(/\.exe$/i, ""), path, args: parts.slice(1), title: "" } };
+  // cu29 (cu28 V9): a built-in's own file (calc.exe is a stub that hands over to the Store app, whose window another program
+  // shows) is found by the built-in's window title, as when the owner types its name
+  const builtin = Object.values(BUILTINS).find((b) => b.exe.toLowerCase() === leaf.toLowerCase());
+  return { kind: "builtin", target: { label: leaf.replace(/\.exe$/i, ""), path, args: parts.slice(1), title: builtin?.title ?? "" } };
 }
 
 function classify(raw: string): Classified {
@@ -163,24 +179,44 @@ function closest(want: string, apps: readonly UiaStartApp[]): UiaStartApp[] {
     .map((x) => x.a);
 }
 
+/** cu29: the program file a list entry starts, lower case (`blender-launcher.exe`); "" for a Store app or another id. */
+const programOf = (a: UiaStartApp): string => (/\.exe$/i.test(a.appId) ? leafOf(a.appId).toLowerCase() : "");
+/** cu29: an App Paths entry, named by its exe file (`excel.exe`): found by its program file only, never by plain words. */
+const exeNamed = (a: UiaStartApp): boolean => /\.exe$/i.test(a.name);
+
 function search(name: string, all: readonly UiaStartApp[]): ResolveDesktopApp {
   // one entry per AppID
   const seen = new Set<string>();
   const apps = all.filter((a) => a.name && a.appId && !seen.has(a.appId) && (seen.add(a.appId), true));
+  const named = apps.filter((a) => !exeNamed(a));
   const want = name.toLowerCase();
+  // cu29 (cu28 V10): then the program files, by the exe name typed with or without .exe; a typed .exe also fits a program whose
+  // file starts with that name and a separator (blender.exe -> blender-launcher.exe; word.exe is not wordpad.exe)
+  const exe = want.endsWith(".exe") ? want : `${want}.exe`;
+  const base = exe.slice(0, -4);
   const tiers: UiaStartApp[][] = [
-    apps.filter((a) => a.name.toLowerCase() === want),
-    apps.filter((a) => a.name.toLowerCase().startsWith(want)),
-    apps.filter((a) => a.name.toLowerCase().includes(want)),
+    named.filter((a) => a.name.toLowerCase() === want),
+    named.filter((a) => a.name.toLowerCase().startsWith(want)),
+    named.filter((a) => a.name.toLowerCase().includes(want)),
+    apps.filter((a) => programOf(a) === exe),
+    want.endsWith(".exe") ? apps.filter((a) => programOf(a).startsWith(base) && /^[-_. ]/.test(programOf(a).slice(base.length))) : [],
   ];
-  const hits = tiers.find((t) => t.length > 0);
+  let hits = tiers.find((t) => t.length > 0);
   if (!hits) {
-    const near = names(closest(want, apps));
+    const near = names(closest(want, named));
     return { ok: false, message: near ? `Kheira found no app called ${name}. Closest in the Start menu: ${near}.` : `Kheira found no app called ${name} (the Start menu list is empty).` };
   }
+  // the same program file under a Start menu name and an App Paths name is one app: the Start menu entry is kept
+  if (hits.length > 1 && hits.some((a) => !exeNamed(a))) hits = hits.filter((a) => !exeNamed(a));
   if (hits.length > 1) return { ok: false, message: `More than one app fits ${name}: ${names(hits)}. Say which one.` };
   const app = hits[0]!;
   if (isRefused(norm(app.name)) || isRefused(appIdLeaf(app.appId))) return { ok: false, message: refusedText(app.name) };
+  // cu29: an entry the helper read from a shortcut file or App Paths is a full program path: started as that program, so
+  // Windows' own (maybe stale) list is never asked
+  if (ABS_PATH.test(app.appId)) {
+    const label = app.name.replace(/\.exe$/i, "");
+    return { ok: true, target: { label, path: app.appId, args: [], title: exeNamed(app) ? "" : app.name } };
+  }
   return { ok: true, target: { label: app.name, appId: app.appId, title: app.name } };
 }
 
@@ -194,7 +230,7 @@ export function resolveDesktopApp(name: string, apps: readonly UiaStartApp[]): R
 
 /** The request the helper takes for a resolved target. */
 export function launchRequest(t: DesktopLaunchTarget): DesktopLaunchRequest {
-  if (t.path) return { exe: t.path, args: t.args ?? [] };
+  if (t.path) return { exe: t.path, args: t.args ?? [], ...(t.title ? { title: t.title } : {}) };
   return { ...(t.exe ? { exe: t.exe } : { appId: t.appId! }), title: t.title };
 }
 

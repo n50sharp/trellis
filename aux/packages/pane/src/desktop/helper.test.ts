@@ -201,8 +201,12 @@ test("a launch never asks for run-as, and only a command line (R98) gets an argu
   assert.match(body, /shell:AppsFolder/);
   assert.match(body, /explorer\.exe/);
   assert.match(body, /SystemRoot/);
-  assert.match(body, /no window appeared in 15 s \(it may be asking for administrator rights on the screen\)/);
-  assert.match(ps, /'apps'\s*\{[^}]*Get-StartApps/);
+  assert.match(body, /'started, but no window appeared in 15 s'/);
+  // cu29: "administrator rights" only where Windows says the started program runs as administrator
+  assert.match(body, /Elevated\(\$proc\.Id\) -eq 1\) \{ UiaErr 'uia_no_window' '[^']*administrator rights/);
+  assert.equal((body.match(/administrator rights/g) ?? []).length, 1);
+  assert.match(ps, /'apps'\s*\{[^}]*StartAppsList/);
+  assert.match(ps, /function StartAppsList[\s\S]*Get-StartApps/);
   assert.match(ps, /'launch'\s*\{[^}]*LaunchApp/);
 });
 
@@ -784,6 +788,8 @@ interface FakeWin {
   /** Seconds after the launch it is on the screen; `from` below 0 = open before the launch, no `to` = stays. */
   from: number;
   to?: number;
+  /** cu29: the words the window shows (its Text elements), as WindowWords reads them. */
+  texts?: string[];
 }
 interface Scenario {
   /** What the helper is sent, as launchRequest() in launch.ts makes it. */
@@ -799,6 +805,12 @@ interface Scenario {
   files?: string[];
   /** %LOCALAPPDATA% for the helper (default: C:\Users\owner\AppData\Local); "" simulates missing. */
   localAppData?: string;
+  /** cu29: what Get-StartApps answers in the owner's session (Windows' own list, stale or not). */
+  startApps?: { name: string; appId: string }[];
+  /** cu29: the Start menu shortcut files, by full path: the program each starts and its arguments. */
+  links?: Record<string, { target: string; args?: string }>;
+  /** cu29: App Paths keys: the exe name and the program its default value names. */
+  appPaths?: { hive: "HKCU" | "HKLM"; name: string; path: string }[];
 }
 interface LaunchResult {
   ok: boolean;
@@ -816,6 +828,8 @@ const OTHER_USER = "S-1-5-21-1-1-1-1002";
 /** The fakes: functions, which PowerShell finds before a cmdlet of the same name. */
 const PS_FAKES = String.raw`
 $ErrorActionPreference = 'Stop'; $env:SystemRoot = 'C:\Windows'
+$env:ProgramW6432 = 'C:\Program Files'; $env:ProgramFiles = 'C:\Program Files'; [Environment]::SetEnvironmentVariable('ProgramFiles(x86)', 'C:\Program Files (x86)')
+$env:APPDATA = 'C:\Users\owner\AppData\Roaming'; $env:ProgramData = 'C:\ProgramData'
 class TrellisUiaNative {
   static [hashtable]$Map = @{}
   static [int] Elevated([int]$id) { if ([TrellisUiaNative]::Map.ContainsKey($id)) { return [TrellisUiaNative]::Map[$id] }; return -1 }
@@ -861,6 +875,11 @@ function Invoke-CimMethod { [CmdletBinding()] param([Parameter(Mandatory)]$Input
 }
 function New-Object { [CmdletBinding()] param([Parameter(Position = 0)][string]$TypeName, [Parameter(Position = 1)][object[]]$ArgumentList, [string]$ComObject)
   if (-not $ComObject) { return (Microsoft.PowerShell.Utility\New-Object $TypeName -ArgumentList $ArgumentList) }
+  if ($ComObject -eq 'WScript.Shell') {
+    $sh = [pscustomobject]@{}
+    $sh | Add-Member ScriptMethod CreateShortcut { $l = $Fake.S.links.($args[0]); if (-not $l) { throw "no shortcut $($args[0])" }; [pscustomobject]@{ TargetPath = [string]$l.target; Arguments = [string]$l.args } }
+    return $sh
+  }
   if ($ComObject -ne 'Shell.Application') { throw "the fake has no $ComObject" }
   $menu = [pscustomobject]@{}
   $menu | Add-Member ScriptMethod NameSpace { if ($args[0] -eq 'shell:AppsFolder') { $this } }
@@ -868,6 +887,19 @@ function New-Object { [CmdletBinding()] param([Parameter(Position = 0)][string]$
   $menu | Add-Member ScriptMethod ExtendedProperty { switch ($args[0]) { 'System.Link.TargetParsingPath' { $Fake.S.link.target } 'System.Link.Arguments' { $Fake.S.link.args } } }
   $menu
 }
+# cu29: Windows' own Start list (Get-StartApps), the Start menu folders' shortcut files and the App Paths keys
+function Get-StartApps { foreach ($a in @($Fake.S.startApps)) { if ($a) { [pscustomobject]@{ Name = [string]$a.name; AppID = [string]$a.appId } } } }
+function Get-ChildItem { [CmdletBinding()] param([string]$LiteralPath, [string]$Filter, [switch]$Recurse, [switch]$File)
+  if ($LiteralPath -match '^(HKCU|HKLM):\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths$') {
+    $hive = $Matches[1]
+    foreach ($k in @($Fake.S.appPaths)) { if ($k -and $k.hive -eq $hive) { $o = [pscustomobject]@{ PSChildName = [string]$k.name; V = [string]$k.path }; $o | Add-Member ScriptMethod GetValue { $this.V }; $o } }
+    return
+  }
+  if (-not $Fake.S.links -or $Filter -ne '*.lnk') { return }
+  foreach ($x in $Fake.S.links.PSObject.Properties) { if ($x.Name.StartsWith($LiteralPath.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { [pscustomobject]@{ FullName = $x.Name; Name = ($x.Name -split '\\')[-1] } } }
+}
+# cu29: the words a window shows
+function WindowWords($w) { foreach ($x in @($Fake.S.windows)) { if ([int]$x.handle -eq [int]$w.Current.NativeWindowHandle) { return (@($x.texts) -join ' ') } }; '' }
 `;
 /** Windows path rules, only for a PowerShell that does not run on Windows. */
 const PS_NOT_WINDOWS = String.raw`
@@ -880,7 +912,7 @@ function Join-Path([string]$Path, [string]$ChildPath) { $Path.TrimEnd('\') + '\'
 `;
 /** Checks first that every start goes to a fake (this may run on the owner's PC), then runs LaunchApp once. */
 const PS_RUN = String.raw`
-foreach ($x in 'Start-Process', 'Start-Sleep', 'Get-Process', 'Get-CimInstance', 'Invoke-CimMethod', 'New-Object', 'Test-Path', 'TopWindows') { if ((Get-Command $x).CommandType -ne 'Function') { throw "$x is not faked" } }
+foreach ($x in 'Start-Process', 'Start-Sleep', 'Get-Process', 'Get-CimInstance', 'Invoke-CimMethod', 'New-Object', 'Test-Path', 'TopWindows', 'WindowWords') { if ((Get-Command $x).CommandType -ne 'Function') { throw "$x is not faked" } }
 $out = [ordered]@{ ok = $false }
 try { $out.r = LaunchApp $Fake.S.req; $out.ok = $true } catch { $out.code = [string]$_.Exception.Data['code']; $out.message = $_.Exception.Message; $out.at = $_.ScriptStackTrace }
 $out.seconds = $Fake.Ms / 1000; $out.started = [object[]]$Fake.Started.ToArray()
@@ -940,14 +972,14 @@ function answers(r: LaunchResult, w: FakeWin, proc: string, opts: { reused?: boo
   assert.deepEqual(r.r, { handle: String(w.handle), title: w.title, className: w.cls, pid: w.pid, process: proc, ...(opts.reused ? { reused: true } : {}) }, said);
   assert.ok(r.seconds <= (opts.within ?? 15), said);
 }
-function noWindow(r: LaunchResult, message: RegExp = /^started, but no window appeared in 15 s \(it may be asking for administrator rights on the screen\)$/): void {
+function noWindow(r: LaunchResult, message: RegExp = /^started, but no window appeared in 15 s$/): void {
   const said = `answered ${r.ok ? `window ${r.r?.handle} "${r.r?.title}"` : `${r.code}: ${r.message}`} after ${r.seconds} s`;
   assert.equal(r.ok ? r.r?.handle : r.code, "uia_no_window", said);
   assert.match(r.message ?? "", message, said);
 }
 
 const EARTH_EXE = "C:\\Program Files\\Google\\Google Earth Pro\\client\\googleearth.exe";
-const EARTH = { req: { appId: "{6D809377-6AF0-444B-8957-A3773F02200E}\\Google\\Google Earth Pro\\client\\googleearth.exe", title: "Google Earth Pro" }, link: { target: EARTH_EXE } };
+const EARTH = { req: { appId: "{6D809377-6AF0-444B-8957-A3773F02200E}\\Google\\Google Earth Pro\\client\\googleearth.exe", title: "Google Earth Pro" }, link: { target: EARTH_EXE }, files: [EARTH_EXE] };
 const earthProc: FakeProc = { id: 3240, name: "googleearth", path: EARTH_EXE };
 const earthWin: FakeWin = { handle: 3737626, title: "Google Earth Pro", pid: 3240, cls: "Qt5QWindowIcon", from: -60 };
 const EXCEL_EXE = "C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE";
@@ -1487,4 +1519,195 @@ test("cu24 fake: closes the window, refuses a wrong program id, reports a save q
   shell.win.process = "WindowsTerminal";
   await assert.rejects(c.closeWindow(shell.win), (e: UiaError) => e.code === "uia_not_supported" && /shells and system tools/.test(e.message));
   assert.equal(f.wins.includes(shell), true);
+});
+
+// --- v1.4.0 cu29: open-app finds a program by name, exe name and full path, even when Windows' Start list is stale -------------
+// Why (VERIFIED, docs/v1.4.0/cu28-open-app-names-diagnose.md B1-B4): in the owner's session Get-StartApps still listed the
+// uninstalled Blender 3.5 and not the installed 5.3, whose Start menu shortcut file was on disk. Here the helper's real apps code
+// runs on that stale list (Get-StartApps, the shortcut files, App Paths and the disk are faked), and its answer goes through
+// launch.ts as the owner's typed text would. Rows: the cu28 "Live checklist" ids.
+import { launchRequest, resolveDesktopApp } from "./launch.ts";
+import type { UiaStartApp } from "./types.ts";
+
+const PS_APPS_RUN = String.raw`
+foreach ($x in 'Get-StartApps', 'Get-ChildItem', 'New-Object', 'Test-Path') { if ((Get-Command $x).CommandType -ne 'Function') { throw "$x is not faked" } }
+$out = [ordered]@{ ok = $false }
+if (-not (Get-Command StartAppsList -ErrorAction SilentlyContinue)) { $out.code = 'no_apps_list'; $out.message = 'the helper has no StartAppsList: its apps list is Get-StartApps alone' }
+else { try { $out.r = [object[]]@(StartAppsList); $out.ok = $true } catch { $out.code = 'threw'; $out.message = $_.Exception.Message; $out.at = $_.ScriptStackTrace } }
+[Console]::Out.WriteLine((ConvertTo-Json -InputObject $out -Compress -Depth 5))
+`;
+/** The helper's `apps` answer for this machine. */
+function appsOf(scenario: Partial<Scenario>): UiaStartApp[] {
+  const exe = launchShell()!;
+  const script = launchScript({ req: {}, windows: [], procs: [], ...scenario } as Scenario, exe === "powershell.exe" || process.platform === "win32").replace(PS_RUN, () => PS_APPS_RUN);
+  assert.ok(script.includes(PS_APPS_RUN), "the apps run replaced the launch run");
+  const r = spawnSync(exe, ["-NoProfile", "-NonInteractive", "-Command", "$s=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($s))"], { input: script, encoding: "utf8", timeout: 60_000, ...PS_WHERE });
+  const line = (r.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
+  assert.ok(r.status === 0 && line.startsWith("{"), `the harness itself failed (${r.status} ${r.error ?? ""}): ${r.stdout}\n${r.stderr}`);
+  const out = JSON.parse(line) as { ok: boolean; r?: UiaStartApp[]; code?: string; message?: string };
+  assert.ok(out.ok, `the helper's apps list did not answer: ${line}`);
+  return out.r ?? [];
+}
+const appsTest = (name: string, fn: () => void): void => {
+  test(`cu29: ${name}`, (t) => (launchShell() ? fn() : t.skip("no PowerShell on this machine, so the helper's apps and launch code cannot run")));
+};
+
+const GUID_PF = "{6D809377-6AF0-444B-8957-A3773F02200E}";
+const GUID_X86 = "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}";
+const B35_ID = `${GUID_PF}\\Blender Foundation\\Blender 3.5\\blender-launcher.exe`;
+const B53_ID = `${GUID_PF}\\Blender Foundation\\Blender 5.3\\blender-launcher.exe`;
+const B53 = "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe";
+const B53_EXE = "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe";
+const BLEND_ID = `${GUID_X86}\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\Blend.exe`;
+const BLEND_EXE = "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\Blend.exe";
+const COMMON_MENU = "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs";
+const USER_MENU = "C:\\Users\\owner\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs";
+const CRUNCHER = "C:\\Users\\owner\\AppData\\Local\\Programs\\Cruncher\\cruncher.exe";
+const CHROME_PROXY = "C:\\Program Files\\Google\\Chrome\\Application\\chrome_proxy.exe";
+const EXCEL_ROOT = "C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE";
+const UNKNOWN_ID = "{00000000-1111-2222-3333-444444444444}\\Some Vendor\\tool.exe";
+/** Ryzen on 22 Dec (cu28 A2, B1): Windows' list in the owner's session is stale; the disk and the shortcut files are right. */
+const STALE: Partial<Scenario> = {
+  startApps: [
+    { name: "Blend for Visual Studio 2022", appId: BLEND_ID },
+    { name: "Blender 3.5", appId: B35_ID },
+    { name: "Calculator", appId: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" },
+    { name: "Excel", appId: "Microsoft.Office.EXCEL.EXE.15" },
+    { name: "Google Earth Pro", appId: EARTH.req.appId },
+    { name: "Some Tool", appId: UNKNOWN_ID },
+  ],
+  links: {
+    [`${COMMON_MENU}\\blender\\Blender 5.3.lnk`]: { target: B53 },
+    [`${COMMON_MENU}\\Google Earth Pro.lnk`]: { target: EARTH_EXE },
+    [`${USER_MENU}\\Number Cruncher.lnk`]: { target: CRUNCHER },
+    [`${USER_MENU}\\Chrome Apps\\YouTube.lnk`]: { target: CHROME_PROXY, args: "--profile-directory=Default --app-id=agimnkijcaahngcdmfeangaknmldooml" },
+    [`${COMMON_MENU}\\Old Tool\\Old Tool.lnk`]: { target: "C:\\Program Files\\Old Tool\\old.exe" },
+    [`${COMMON_MENU}\\Old Tool\\Read me.lnk`]: { target: "C:\\Program Files\\Old Tool\\readme.txt" },
+  },
+  appPaths: [
+    { hive: "HKLM", name: "EXCEL.EXE", path: `"${EXCEL_ROOT}"` },
+    { hive: "HKLM", name: "gone.exe", path: "C:\\Program Files\\Gone\\gone.exe" },
+    { hive: "HKCU", name: "cruncher.exe", path: CRUNCHER },
+    { hive: "HKLM", name: "cruncher.exe", path: "C:\\Program Files\\Old Cruncher\\cruncher.exe" },
+  ],
+  files: [BLEND_EXE, B53, B53_EXE, EARTH_EXE, CRUNCHER, CHROME_PROXY, EXCEL_ROOT, "C:\\Program Files\\Old Tool\\readme.txt", "C:\\Program Files\\Old Cruncher\\cruncher.exe"],
+};
+let staleList: UiaStartApp[] | undefined;
+const stale = (): UiaStartApp[] => (staleList ??= appsOf(STALE));
+const byName = (xs: UiaStartApp[]): UiaStartApp[] => [...xs].sort((a, b) => a.name.localeCompare(b.name));
+const resolved = (typed: string, list: UiaStartApp[]) => {
+  const r = resolveDesktopApp(typed, list);
+  assert.ok(r.ok, `${typed}: ${r.ok ? "" : r.message}`);
+  return r.ok ? r.target : (undefined as never);
+};
+
+appsTest("the apps list drops an entry whose program is gone and adds programs found only as Start menu shortcut files and App Paths", () => {
+  assert.deepEqual(byName(stale()), byName([
+    { name: "Blend for Visual Studio 2022", appId: BLEND_ID },
+    { name: "Calculator", appId: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" },
+    { name: "Excel", appId: "Microsoft.Office.EXCEL.EXE.15" },
+    { name: "Google Earth Pro", appId: EARTH.req.appId },
+    { name: "Some Tool", appId: UNKNOWN_ID }, // a folder Kheira cannot read: kept, as before
+    { name: "Blender 5.3", appId: B53 }, // the common Start menu folder
+    { name: "Number Cruncher", appId: CRUNCHER }, // the per-user Start menu folder
+    { name: "excel.exe", appId: EXCEL_ROOT }, // App Paths, quotes taken off
+    { name: "cruncher.exe", appId: CRUNCHER }, // the owner's own App Paths entry wins over the machine's
+  ]));
+  // never: the stale Blender 3.5, a shortcut with arguments (a web app), a shortcut whose program is gone or is not a program
+});
+
+appsTest("an empty Windows list still gives the shortcut files; no shortcut folder and no App Paths still gives Windows' list", () => {
+  assert.deepEqual(appsOf({ ...STALE, startApps: [] }).map((a) => a.name).sort(), ["Blender 5.3", "Google Earth Pro", "Number Cruncher", "cruncher.exe", "excel.exe"].sort());
+  assert.deepEqual(appsOf({ startApps: [{ name: "Calculator", appId: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" }] }), [{ name: "Calculator", appId: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" }]);
+});
+
+appsTest("nf01 nf02: 'Blender' and 'Blender 5.3' resolve on the stale machine to Blender 5.3's program, started as a program", () => {
+  for (const typed of ["Blender", "Blender 5.3"]) assert.deepEqual(launchRequest(resolved(typed, stale())), { exe: B53, args: [], title: "Blender 5.3" }, typed);
+});
+
+appsTest("nf05 nf06: blender.exe, blender-launcher.exe and blender-launcher resolve to Blender 5.3's program", () => {
+  for (const typed of ["blender.exe", "blender-launcher.exe", "blender-launcher"]) assert.equal(resolved(typed, stale()).path, B53, typed);
+});
+
+appsTest("nf07 nf08: excel.exe resolves by App Paths to Excel's program; googleearth.exe to the Start menu's Google Earth Pro", () => {
+  assert.deepEqual(launchRequest(resolved("excel.exe", stale())), { exe: EXCEL_ROOT, args: [] });
+  assert.equal(resolved("googleearth.exe", stale()).appId, EARTH.req.appId);
+});
+
+appsTest("nf29: 'Blend' on the stale machine names the two real apps, never Blender 3.5", () => {
+  const r = resolveDesktopApp("Blend", stale());
+  assert.deepEqual(r, { ok: false, message: "More than one app fits Blend: Blend for Visual Studio 2022, Blender 5.3. Say which one." });
+});
+
+appsTest("nf04: 'Blender 3.5' on the stale machine matches nothing, and the 3.5 Start menu id from an older list starts nothing", () => {
+  const r = resolveDesktopApp("Blender 3.5", stale());
+  assert.equal(r.ok, false);
+  assert.doesNotMatch((r as { message: string }).message.split("Closest")[1] ?? "", /3\.5/, "the stale entry is never offered");
+  const l = runLaunch({ req: { appId: B35_ID, title: "Blender 3.5" }, procs: [], windows: [] });
+  assert.equal(l.code, "uia_failed", JSON.stringify(l));
+  assert.equal(l.message, "Blender 3.5 is not installed on this machine: its Start menu entry points at C:\\Program Files\\Blender Foundation\\Blender 3.5\\blender-launcher.exe, which is gone");
+  assert.deepEqual(l.started, [], "explorer was never asked to start it, so no shell question can appear");
+});
+
+const blenderProcs: FakeProc[] = [{ id: 3300, name: "blender-launcher", path: B53 }, { id: 3301, name: "blender", path: B53_EXE, parent: 3300 }];
+const blenderWin: FakeWin = { handle: 3301001, title: "(Unsaved) - Blender 5.3.1" /* the real title has an em dash; Windows PowerShell stdin carries ASCII only */, pid: 3301, cls: "GHOST_WindowClass", from: 3 };
+appsTest("nf01: 'Blender' on the stale machine starts Blender 5.3's program and answers the Blender window its launcher opened", () => {
+  const r = runLaunch({ req: launchRequest(resolved("Blender", stale())), startedPid: 3300, procs: blenderProcs, windows: [blenderWin] });
+  answers(r, blenderWin, "blender");
+  assert.deepEqual(r.started, [{ file: B53, args: "" }]);
+});
+
+appsTest("nf10 nf11: the unquoted full path with spaces starts that program and answers its window", () => {
+  for (const typed of [B53_EXE, B53_EXE.replace(/\\/g, "/")]) {
+    const req = launchRequest(resolved(typed, []));
+    const r = runLaunch({ req, startedPid: 3301, procs: [{ ...blenderProcs[1]!, path: typed, parent: 1 }], windows: [blenderWin] });
+    answers(r, blenderWin, "blender");
+    assert.deepEqual(r.started, [{ file: typed, args: "" }], typed);
+  }
+});
+
+const CALC_STUB = "C:\\Windows\\System32\\calc.exe";
+const calcProcs: FakeProc[] = [
+  { id: 8200, name: "calc", path: CALC_STUB },
+  { id: 4776, name: "ApplicationFrameHost", path: "C:\\Windows\\System32\\ApplicationFrameHost.exe" },
+  { id: 4777, name: "CalculatorApp", path: "C:\\Program Files\\WindowsApps\\Microsoft.WindowsCalculator_11.2405.2.0_x64__8wekyb3d8bbwe\\CalculatorApp.exe" },
+  edgeProc,
+];
+const calcWin: FakeWin = { handle: 264310, title: "Calculator", pid: 4776, cls: "ApplicationFrameWindow", from: 1 };
+appsTest("nf18: the full path of Calculator's Store stub answers the Calculator window, which another program shows", () => {
+  for (const typed of [`"${CALC_STUB}"`, CALC_STUB]) {
+    const news = { ...edgeWin, handle: 131990, title: "News - Microsoft Edge", from: 2 };
+    const r = runLaunch({ req: launchRequest(resolved(typed, [])), startedPid: 8200, procs: calcProcs, windows: [news, calcWin] });
+    answers(r, calcWin, "ApplicationFrameHost");
+    assert.deepEqual(r.started, [{ file: CALC_STUB, args: "" }]);
+  }
+});
+
+const PROBLEM_TEXTS = ["The item 'blender-launcher.exe' that this shortcut refers to has been changed or moved, so this shortcut will no longer work properly.", "Do you want to delete this shortcut?"];
+const shellProc: FakeProc = { id: 7001, name: "explorer", path: "C:\\Windows\\explorer.exe" };
+const B53_START = { req: { appId: B53_ID, title: "Blender 5.3" }, files: [B53] };
+appsTest("nf34: a shell question after a Start menu start is said in its own words; nothing is answered; no administrator rights", () => {
+  const ask: FakeWin = { handle: 7001001, title: "Problem with Shortcut", pid: 7001, cls: "#32770", from: 1, texts: PROBLEM_TEXTS };
+  const r = runLaunch({ ...B53_START, procs: [shellProc], windows: [ask] });
+  assert.equal(r.code, "uia_no_window", JSON.stringify(r));
+  assert.equal(r.message, `Windows did not open Blender 5.3: it showed its own window "Problem with Shortcut" instead: ${PROBLEM_TEXTS.join(" ")} Kheira answered nothing; that window is still on the screen for you.`);
+  assert.deepEqual(r.started, [{ file: "explorer.exe", args: `shell:AppsFolder\\${B53_ID}` }], "only the one start, nothing pressed or typed");
+});
+
+appsTest("nf34: a File Explorer window that the shell opens instead of the app is named; a start with no window at all says only that", () => {
+  const docs: FakeWin = { handle: 7001002, title: "Documents", pid: 7001, cls: "CabinetWClass", from: 2 };
+  const r = runLaunch({ ...B53_START, procs: [shellProc], windows: [docs] });
+  assert.equal(r.message, 'Windows did not open Blender 5.3: it showed its own window "Documents" instead. Kheira answered nothing; that window is still on the screen for you.');
+  // cu28 V5: no window and no question at all is not an administrator question
+  noWindow(runLaunch({ ...B53_START, procs: [], windows: [] }));
+  // a shell window that was open before the start is not what the shell answered
+  noWindow(runLaunch({ ...B53_START, procs: [shellProc], windows: [{ ...docs, from: -60 }] }));
+});
+
+appsTest("'administrator rights' is said only when Windows says the started program runs as administrator", () => {
+  const tool = "C:\\Tools\\admin-tool.exe";
+  const asAdmin = runLaunch({ req: { exe: tool, args: [] }, startedPid: 9300, procs: [{ id: 9300, name: "admin-tool", path: tool, elevated: 1 }], windows: [] });
+  noWindow(asAdmin, /^started, but no window appeared in 15 s \(Windows says it runs with administrator rights/);
+  noWindow(runLaunch({ req: { exe: tool, args: [] }, startedPid: 9300, procs: [{ id: 9300, name: "admin-tool", path: tool, elevated: 0 }], windows: [] }));
+  noWindow(runLaunch({ req: { exe: tool, args: [] }, startedPid: 9300, procs: [{ id: 9300, name: "admin-tool", path: tool, elevated: -1 }], windows: [] }));
 });

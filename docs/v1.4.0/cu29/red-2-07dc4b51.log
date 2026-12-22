@@ -1,0 +1,1398 @@
+=== PKG pane
+$ node --test "src/**/*.test.ts"
+✔ D41: an approval answered after the core request ran out still lets the waiting action carry on (657.083097ms)
+✔ D41: a late Deny ends the wait as denied and runs nothing (375.271623ms)
+✔ D41: the owner's Stop closes the request and ends the wait at once, during the core wait and after it (449.395228ms)
+✔ D41: stopAllApprovals wakes every waiting action on the node (22.396344ms)
+✔ D41: with no decision at all the action gives up when the hold runs out (approval_timeout), not before (509.946292ms)
+✔ D41: where this node has no local decisions the action still gives up when the core request runs out (208.154197ms)
+✔ D41 run_skill: one act runs the skill; every step goes through the actor's step path (ledger, gate) and the page is looked at again for each (9.374872ms)
+✔ D41 run_skill: no name, no runner, a failing runner and a failed result each answer with a clear code (6.280123ms)
+✔ D41: recordOwnerStep ledgers the owner's replay step as pane_action (actor human:<login>, never the typed text) (3.950599ms)
+✔ D42: the wait constants line up: core request, machine hold and the 15 min the owner has (0.269353ms)
+✔ D42: with the default wait the core is asked for 15 min and each status poll stays within 120 s (20.916689ms)
+✔ Operator: an approved batch of two "Delete order" clicks makes 3 asks (the batch, then each Delete) (10.591656ms)
+✔ Operator: an approved batch of two "View order" clicks makes 1 ask (the batch only) (6.582866ms)
+✔ N16b: interceptors run in registration order, before on the way in and after on the way out (58.875055ms)
+✔ N16b: dispose removes only its own interceptor, and a second dispose does nothing (33.608465ms)
+✔ N16b: a refusing before() is the act's answer, as the old patch gave it; the page is not touched (18.945749ms)
+✔ N16b: after() may replace the outcome; call.act runs the pane's own act past every interceptor (35.420667ms)
+✔ N16b: every look at the page reaches onSnapshot; a failing onSnapshot never breaks the look (22.339953ms)
+✔ N16b: useActInterceptor on an actor without use() wraps its act once and puts the original back with the last dispose (5.286942ms)
+✔ N16b: a wrapper another hook put on top of a stand-in's act is kept when the last interceptor goes (1.305723ms)
+✔ N16b: useActInterceptor on a PaneActor registers through use(), the act itself stays the class's (5.893337ms)
+▶ app_op on a pane (R75-4 wiring)
+  ✔ an agent's op call on a fixture pane returns the extract in one call: one Runtime.evaluate, no input, the page's own login (77.524056ms)
+  ✔ the timeline step: pane_action tier API (ledger) and the same item on the overlay with the same event id; no cookie, no argument value, no body (22.264071ms)
+  ✔ op_called is recorded when the core knows the kind, with counts and hashes only (19.107074ms)
+  ✔ a core that does not know the op_called kind: the call and its timeline step are unaffected, and the node stops asking (16.870398ms)
+  ✔ the gate says confirm (Apprentice): one approval card for the op, the call runs only after Approve (20.294701ms)
+  ✔ the owner denies: approval_denied, nothing was sent to the page, no stale mark (15.37188ms)
+  ✔ operator or supervisor (the gate allows a read): no card (6.579078ms)
+  ✔ list shows the app's ops; match picks the op a plain-words read fits (24.853549ms)
+  ✔ another agent cannot call an op through this pane; a human holding the lease stops the call (12.278433ms)
+  ✔ a public op needs no pane: it goes through the node's egress fetch; with no egress it says so (58.518841ms)
+  ✔ a signed-in op with no open pane on the app: op_no_pane, nothing sent (3.911188ms)
+✔ app_op on a pane (R75-4 wiring) (284.457728ms)
+▶ drift and fallback on a pane (R75-5)
+  ✔ the fixture changes shape: the op goes stale, the answer carries the page's snapshot (rung 2), the step reads 'API (failed) -> page' (29.047971ms)
+  ✔ the agent carries on from the snapshot path: the refs in the fallback answer work with pane.act (51.523922ms)
+  ✔ a stale op is not called again: no card, no request; the list marks it; a re-learned op (new request) works (24.460997ms)
+  ✔ login expired: falls back to the page, the op is NOT stale, and it works again once the vault login has refreshed the pane (23.471405ms)
+  ✔ a challenge page is not solved: the host cools down, no second request, the page (snapshot) is the way; never stale (11.483702ms)
+  ✔ 429 cools the host down (Retry-After) and falls back; no stale mark (49.378853ms)
+  ✔ a failed op raises no second card for the fallback snapshot: the snapshot is the agent's own pane's, not an act (17.459444ms)
+✔ drift and fallback on a pane (R75-5) (207.753952ms)
+▶ desktop op_called payload (cu11)
+  ✔ opCalledPayload preserves tier UIA and all desktop audit fields, omits op/args_sha256, and drops raw text (0.523965ms)
+  ✔ recordOpEvents emits op_called with desktop audit fields without raw text, and ref step carries ref (0.650197ms)
+✔ desktop op_called payload (cu11) (1.407705ms)
+▶ A10 pane controller
+  ✔ open with a stamp: every pane_action of the pane carries it (mission canvas, spec 009 decision 9) (182.144639ms)
+  ✔ list carries the open stamp: title, source, opened_by, opened_at and in_canvas (owner Open app labels) (31.183771ms)
+  ✔ open stamp in_canvas puts the pane in that canvas with no pane.canvas call; a later open displaces it (86.726479ms)
+  ✔ open: a failed Page.navigate (errorText) answers a clear error naming host and machine, keeps the pane, marks it failed (4.327893ms)
+  ✔ open: connection refused and timeouts read plainly; a good URL clears nothing and opens as before (20.362169ms)
+  ✔ a later navigation that lands on the browser error page raises nav_error; a good one clears it (46.105418ms)
+  ✔ open: proc.launch kind pane, pane.cdp, proxy auth with the token, pane_opened; close writes pane_closed (34.19696ms)
+  ✔ SAFE click: pane_action is ledgered before the first CDP input; update carries after_hash (50.878859ms)
+  ✔ BLOCKED: agent typing into a password field is refused before any CDP input or ledger event (20.358463ms)
+  ✔ APPROVAL approved: waiting event with approval_request_id, consume once, then the click runs once (59.593945ms)
+  ✔ APPROVAL denied and expired: no click reaches the page; result denied with the approval state (25.687127ms)
+  ✔ APPROVAL with no decision in the wait window: approval_timeout, recorded as expired, never approved (167.645949ms)
+  ✔ take over: agent act refused naming the holder, old refs stale after hand back, note on next snapshot (82.357885ms)
+  ✔ a lease change ends a running batch with controller_paused (68.740202ms)
+  ✔ e2e008 S03: a ref taken before the page navigated fails with stale_ref; the ref from the new snapshot works (107.610732ms)
+  ✔ B2 + R25: every ref spelling works, a click by text works, an unknown or ambiguous text names the elements (67.626756ms)
+  ✔ a node gone since the snapshot fails with stale_ref and a fresh snapshot, never a click at old coordinates (10.488163ms)
+  ✔ a node with no live box (display:none) fails with stale_ref, never the snapshot-time box (11.952621ms)
+  ✔ agent yield goes to paused; only a human resume returns the pane to the agent (11.750329ms)
+  ✔ navigate with path/query token reaches CDP so tunnel decides, while metadata URLs refuse before connect (20.435934ms)
+✔ A10 pane controller (1119.367004ms)
+▶ lease state machine (architecture A10 lease table, design 10.5)
+  ✔ transitions table (2.391721ms)
+  ✔ another human gets E_CONFLICT naming the holder; a stale lease_id gets E_EXPIRED (0.505046ms)
+  ✔ a silent human lease goes to paused, never to agent (9.376406ms)
+  ✔ every change mints a new lease_id (1.087041ms)
+  ✔ package entry and ./controller export re-export the A10 controller (9.507453ms)
+✔ lease state machine (architecture A10 lease table, design 10.5) (23.674944ms)
+▶ open waits for the page load
+  ✔ first snapshot comes after Page.loadEventFired (104.408669ms)
+  ✔ closeForTask closes task panes but not owner panes (14.088202ms)
+  ✔ closeForTask also closes a pane the agent opened itself in the task's turn (no stamp, same session); other sessions and owner panes stay (17.272493ms)
+  ✔ a pane the agent opens in a task's session inherits the task stamp (the trust-mode gate finds the mission); owner panes and other sessions do not (17.907976ms)
+✔ open waits for the page load (154.971644ms)
+✔ one Deny: the next click, navigate and batch of the task are refused at once, no second card (116.271199ms)
+✔ a pane the agent opens itself in the same turn inherits the denial; a new task asks again (108.652621ms)
+▶ PaneDriver live box for a ref (T090 review fix)
+  ✔ a live box is used when the node answers (42.535086ms)
+  ✔ a ref taken before a navigation fails with stale_ref; the ref from the new snapshot works (e2e008 S03) (67.975429ms)
+  ✔ getBoxModel error fails the click with stale_ref and dispatches no input at the snapshot box (4.101521ms)
+  ✔ getBoxModel empty fails the click with stale_ref and dispatches no input at the snapshot box (2.892329ms)
+  ✔ getBoxModel hang fails the click with timeout and dispatches no input at the snapshot box (238.249537ms)
+✔ PaneDriver live box for a ref (T090 review fix) (358.370067ms)
+▶ the refusal on a pane the agent does not hold (D109d)
+  ✔ snapshot after the owner's take over names the owner (89.821593ms)
+  ✔ act after the owner's take over names the owner (18.94937ms)
+  ✔ snapshot on a paused pane says nobody holds it (15.656017ms)
+  ✔ act on a paused pane says nobody holds it (7.07795ms)
+✔ the refusal on a pane the agent does not hold (D109d) (133.845273ms)
+✔ Approve on this node releases the waiting click within 1 s, without a core decision (110.435069ms)
+✔ Deny on this node refuses the waiting click within 1 s: it never runs (82.978297ms)
+✔ a decision for an id nothing waits on is refused (1.554576ms)
+▶ trust modes at the pane controller
+  ✔ snapshot appends pane_observed with the stamp (75.100498ms)
+  ✔ screenshot appends pane_observed with a frame hash (30.360244ms)
+  ✔ screenshot larger than 5 MB omits screenshot bytes from StepOutcome while ledger still holds sha256 (106.43463ms)
+  ✔ read-only wait carries mode on its first pane_action (24.497055ms)
+  ✔ advisor: a click is drafted, one recommendation, nothing runs (68.729125ms)
+  ✔ operator: a reversible click escalates app.act class none (16.421444ms)
+  ✔ supervisor: SOP hit runs without approval; miss asks (73.491814ms)
+  ✔ operator batch asks ONE confirmation, then runs its steps (26.968469ms)
+  ✔ gate set after open reaches the open pane at its next act (25.056507ms)
+✔ trust modes at the pane controller (454.501712ms)
+▶ owner chat request is the owner's confirmation
+  ✔ advisor: a click the owner asked for in Agent Chat runs without an approval and is audited owner_chat_request (89.844546ms)
+  ✔ advisor: a Delete click during an owner turn still asks, and a deny stops it (18.591785ms)
+  ✔ operator: a click the owner asked for in Agent Chat runs without an approval and is audited owner_chat_request (18.726348ms)
+  ✔ operator: a Delete click during an owner turn still asks, and a deny stops it (23.811473ms)
+  ✔ supervisor: a click the owner asked for in Agent Chat runs without an approval and is audited owner_chat_request (6.961449ms)
+  ✔ supervisor: a Delete click during an owner turn still asks, and a deny stops it (24.345819ms)
+  ✔ the same click without an owner turn still waits for an approval (operator confirm) and then times out in the chat (151.230883ms)
+  ✔ an owner turn that ended no longer lets actions through (156.59695ms)
+  ✔ another agent's owner turn does not count (106.908076ms)
+✔ owner chat request is the owner's confirmation (600.560809ms)
+▶ approval in the chat
+  ✔ an Operator mission click announces a pending approval; Approve releases it at once (215.595207ms)
+  ✔ Deny: the click never runs and the chat is told denied (206.766472ms)
+✔ approval in the chat (423.35018ms)
+▶ what the agent did
+  ✔ a step of an owner chat turn is reported with its summary and the page it left (8.299491ms)
+  ✔ no owner turn, no report (8.570598ms)
+✔ what the agent did (17.767179ms)
+✔ R168b: key F5 and Ctrl+R on a mission pane are refused, nothing is sent to the page; other keys still work (72.933079ms)
+✔ R168b: a pane with no mission stamp may reload; the helper is generic (18.966587ms)
+✔ R177: the run's own navigate to http://p11w.placeholder.invalid/ is refused with a plain note; nothing is sent to the page (106.764874ms)
+✔ R177: placeholderNavigateRefusal: .invalid hosts and placeholder names, never a real host or another action (4.067169ms)
+▶ modeDecision
+  ✔ no mode: today's behaviour (allow) (6.757557ms)
+  ✔ read-only kinds are allowed in every mode (0.407644ms)
+  ✔ advisor drafts every state-changing act (0.319073ms)
+  ✔ operator confirms reversible and irreversible acts (0.418374ms)
+  ✔ supervisor: SOP hit allows; irreversible class not listed confirms; miss is operator_fallback (7.170953ms)
+✔ modeDecision (26.207983ms)
+✔ the first act of a mission on an app asks once: 'Let Kheira use Notepad?' with this mission / always / no (10.577755ms)
+✔ outside a mission the yes belongs to that agent's chat, not to every agent (2.329994ms)
+✔ app identity: the package AUMID, else the full exe path; never the name or the window title (0.610086ms)
+✔ two programs with the same name are two apps: a yes for one is not a yes for the other (0.625296ms)
+✔ 'No' refuses only that request: nothing is remembered, the next act asks again (0.679317ms)
+✔ 'Always' is stored in the file; later missions (and a restarted node) do not ask (13.910576ms)
+✔ the store lists and forgets an app (Ask again); after that the next mission asks (1.737487ms)
+✔ a broken store file means no Always (it asks); typed text is never in the file (1.299303ms)
+✔ foreground asks a second time, once per mission per app, and is never covered by Always (10.278765ms)
+✔ an 'always' answer to the foreground ask is kept for this mission only; a no refuses that request (1.294112ms)
+✔ fixed refusals: shells and system tools, elevated apps, the secure desktop, Kheira's own windows; no ask opens them (1.651077ms)
+✔ the launch.ts shell list is the one used (no second copy): names, Start menu names and file names (0.277723ms)
+✔ a window whose program Kheira cannot tell (older helper): the yes covers this running copy for the mission, never Always (0.428204ms)
+✔ an ask that fails is a no (4.01128ms)
+✔ a desktop app is named desktop:<name> (16.942218ms)
+✔ list shows kind uia and the arguments; a call runs, tags the answer untrusted and records one UIA step (11.019266ms)
+✔ Apprentice asks for every run; denied means nothing was touched (4.117715ms)
+✔ a drafted mode does not run the op (0.512965ms)
+✔ an op that opens a scratch tab is a change to the gate; a plain read is not (9.706883ms)
+✔ unknown op, bad args, no desktop: plain codes, no approval asked (6.031436ms)
+✔ snapshot gives refs and redacts the owner's tabs; act by ref goes through the gate and the pattern (12.228291ms)
+✔ act by locator finds the control without a snapshot first, and Apprentice denial blocks it (23.092297ms)
+✔ elevated apps: snapshot and act refuse with the plain reason (2.691907ms)
+✔ a password field is never written by an agent (1.637317ms)
+✔ asAppOpHost: the runner as the app_op tool's host (1.420494ms)
+✔ gate: the classifier word list is read from safety.ts and is not trivially small (12.949301ms)
+✔ Apprentice: invoke on a Button named Delete asks once, and a no stops it (2.403054ms)
+✔ Apprentice: a learned op whose step names Delete asks once (2.672498ms)
+✔ Apprentice: invoke on a Button named Buy asks once, and a no stops it (1.848977ms)
+✔ Apprentice: a learned op whose step names Buy asks once (12.689076ms)
+✔ Apprentice: invoke on a Button named Send asks once, and a no stops it (2.054521ms)
+✔ Apprentice: a learned op whose step names Send asks once (0.647376ms)
+✔ Apprentice: invoke on a Button named Save asks once, and a no stops it (0.629696ms)
+✔ Apprentice: a learned op whose step names Save asks once (0.535505ms)
+✔ Apprentice: invoke on a Button named Upload asks once, and a no stops it (0.549526ms)
+✔ Apprentice: a learned op whose step names Upload asks once (0.567716ms)
+✔ Apprentice: a plain control (OK, Next) behaves as before: Apprentice asks, the others do not (0.98059ms)
+✔ Apprentice: a control with no name and no AutomationId asks (fail closed), for an act and for an op step (1.252923ms)
+✔ Operator: invoke on a Button named Delete asks once, and a no stops it (0.432225ms)
+✔ Operator: a learned op whose step names Delete asks once (3.214628ms)
+✔ Operator: invoke on a Button named Buy asks once, and a no stops it (2.824107ms)
+✔ Operator: a learned op whose step names Buy asks once (1.598076ms)
+✔ Operator: invoke on a Button named Send asks once, and a no stops it (2.99835ms)
+✔ Operator: a learned op whose step names Send asks once (1.01195ms)
+✔ Operator: invoke on a Button named Save asks once, and a no stops it (0.678587ms)
+✔ Operator: a learned op whose step names Save asks once (0.581155ms)
+✔ Operator: invoke on a Button named Upload asks once, and a no stops it (0.609676ms)
+✔ Operator: a learned op whose step names Upload asks once (0.650016ms)
+✔ Operator: a plain control (OK, Next) behaves as before: Apprentice asks, the others do not (0.530105ms)
+✔ Operator: a control with no name and no AutomationId asks (fail closed), for an act and for an op step (3.401574ms)
+✔ Supervisor: invoke on a Button named Delete asks once, and a no stops it (11.357363ms)
+✔ Supervisor: a learned op whose step names Delete asks once (1.183002ms)
+✔ Supervisor: invoke on a Button named Buy asks once, and a no stops it (0.531745ms)
+✔ Supervisor: a learned op whose step names Buy asks once (0.470764ms)
+✔ Supervisor: invoke on a Button named Send asks once, and a no stops it (0.884819ms)
+✔ Supervisor: a learned op whose step names Send asks once (3.815088ms)
+✔ Supervisor: invoke on a Button named Save asks once, and a no stops it (5.925925ms)
+✔ Supervisor: a learned op whose step names Save asks once (1.107571ms)
+✔ Supervisor: invoke on a Button named Upload asks once, and a no stops it (0.673147ms)
+✔ Supervisor: a learned op whose step names Upload asks once (0.313133ms)
+✔ Supervisor: a plain control (OK, Next) behaves as before: Apprentice asks, the others do not (0.330783ms)
+✔ Supervisor: a control with no name and no AutomationId asks (fail closed), for an act and for an op step (0.429285ms)
+✔ a sensitive act with batched:true sends nothing, asks nothing and answers sensitive_batched with the control's name (0.663387ms)
+✔ batched:true on a plain control runs as today, and an unnamed control is stopped by name 'an unnamed control' (0.570516ms)
+✔ a learned op with a sensitive step and batched:true sends nothing and answers sensitive_batched (0.269403ms)
+✔ gate: every word the classifier lists reaches the ask, for an act and for an op step (156.663901ms)
+✔ an AutomationId in camel case (DeleteButton) is read as words (0.556956ms)
+✔ cu7: snapshot with picture gives the text, one picture and every box in picture pixels; without it, today's answer (14.96767ms)
+✔ cu7: a click at a picture point lands at window pixels (x2), goes through the gate, and is the window's last act (10.182734ms)
+✔ cu7: a click on Save under the point asks the owner in every mode; a no sends nothing (1.338973ms)
+✔ cu7: a pointer act with no named control under the point asks (fail closed): an unnamed pane, or only the window (1.165851ms)
+✔ cu7: a point act with no picture, after another act, or after the window was resized answers screenshot_required (2.664656ms)
+✔ cu7: keys ctrl+s, alt+s, ctrl+enter and Enter count as Save/Send and ask; Enter in a search box and Tab do not (26.673715ms)
+✔ cu7: type with a new line counts as Enter; a password field is never typed into; plain text goes through (15.360384ms)
+✔ cu7: route foreground is not offered without the owner's yes; a window that refuses background input says route_refused (2.315973ms)
+✔ cu7: a ref target is sent as the element; drag goes from a point to a point; scroll and right click reach the layer (29.251942ms)
+✔ cu7: a pattern verb answers verdict delivered and is the last act too (1.449445ms)
+✔ cu8: the first act of a mission on an app asks 'Let Kheira use Paint?' once; the next act and the act's own asks are unchanged (3.244627ms)
+✔ cu8: a no to the app sends nothing and answers denied; the next act asks again (0.801918ms)
+✔ cu8: route foreground asks a second, separate yes per mission per app and then goes to the front (1.534955ms)
+✔ cu8: a no to foreground sends nothing; a pattern verb never takes route foreground (0.638376ms)
+✔ cu8: a shell, Kheira's own window and an elevated app are refused by the driver before any ask (0.871338ms)
+✔ cu8: without a consent the driver keeps refusing foreground (needs_consent), as before cu8 (0.358233ms)
+✔ cu8: a learned op is an act on its app: the first run of a mission asks once, a no runs nothing (2.651906ms)
+✔ cu11: click by picture point with captureAfter records app_id, verb, route, level, point, hashes, sensitive_class and ticket without plaintext target name (1.089191ms)
+✔ cu11: type act by ref records ref and chars count, never the typed text (0.572946ms)
+✔ cu11: denied sensitive control records sensitive_class and approval_ticket_id without plaintext control name (10.236337ms)
+✔ cu11: DesktopOpRunner.call records app_id, approval_ticket_id, sensitive_class, route and level on the step (1.401674ms)
+✔ cu27 (1): desktop_snapshot's answer carries the window handle (0.359904ms)
+✔ cu27 (2): window {handle} matches only that window, even when another has the same title and pid (1.108741ms)
+✔ cu27 (3): a query matching two windows answers uia_ambiguous_window with both handles and processes, titles hidden, and acts on neither (0.588696ms)
+✔ cu27 (4): a query matching one window works as today (0.483375ms)
+✔ the hub takes only a helper that opens with its token (132.171167ms)
+✔ errors keep their code; a silent helper times out; a dropped helper fails the call plainly (221.833581ms)
+✔ a whole op runs through the socket: snapshot once, act by runtime id, read back (82.737843ms)
+✔ recording: events come back tagged with their recording and stop with recordStop (94.925679ms)
+✔ task launch: a one-off Interactive, non-elevated task for the user, started, and removed at the end (56.859378ms)
+✔ a helper that never connects fails plainly and the task is removed (98.483202ms)
+✔ apps and launch: the request shapes, the answers read back, and a no-window error keeps its code (31.417434ms)
+✔ apps: one app, or none, is still a list (20.60638ms)
+✖ a launch never asks for run-as, and only a command line (R98) gets an argument list: the fixed helper script says so in text (3.308833ms)
+✔ capture: sends the window and the size, reads {jpeg,w,h} back; a helper without the op says it needs the newer one (29.823268ms)
+✔ capture in the fixed helper script: PrintWindow with flag 2, no screen-copy fallback (D62), at most 1280 wide, JPEG 70, and nothing that moves or types (2.295923ms)
+﹣ the helper script parses clean in PowerShell (skipped where pwsh is not installed) (309.973223ms) # pwsh is not installed here
+✔ input verbs: each sends one `input` request with its shape and reads back delivered, route and focus change (27.773978ms)
+✔ input refusals keep their code: background_unavailable, uia_elevated, uia_no_window, uia_outside_window; an old helper says it needs the newer one (28.963516ms)
+✔ input is checked before it is sent: a point must be whole window pixels inside the window, keys must be known, text bounded (18.875929ms)
+✔ parseKeyCombo: names, letters, digits, F keys and modifiers to virtual-key codes; the Windows key is refused (0.811408ms)
+✔ held input: a failed input, a cancelled one and a helper stop each send `release` (24.168804ms)
+✔ held input: cancel while the helper is still busy rejects at once and sends `release` (50.715494ms)
+✔ held input: stopping the helper (startHelper().stop and hub.close) sends `release` before `quit` (40.649986ms)
+✔ the fixed helper script: input by window messages to the child under the point, never foreground or system input, and release on every way out (1.735757ms)
+✔ fake layer: input verbs delivered or refused with the helper's codes, the point checked inside the window (3.03394ms)
+✔ fake layer: a button or key pressed when an input fails is released, and releaseInput lets go of anything left (0.436945ms)
+✔ cu6b client: foreground only on request; system input only with route foreground; the result says front and level (25.778338ms)
+✔ cu6b client: user_active, desktop_locked and secure_desktop keep their code, and held input is released after each (25.591642ms)
+✔ cu6b classifyInputDesktop: Default is ok; a UAC prompt is secure_desktop; anything else (Winlogon, unreadable) is desktop_locked (0.461604ms)
+✔ cu6b fake: route foreground brings the window to the front (level 2), SendInput (level 1) only when asked for (1.248732ms)
+✔ cu6b fake: the quiet-input check refuses a foreground act with user_active when the owner touched keyboard or mouse in the last 1 s (0.810548ms)
+✔ cu6b fake: a locked screen answers desktop_locked and a UAC prompt secure_desktop before every act and picture; nothing is sent (1.952112ms)
+✔ cu6b fake: system keys and buttons held when an input fails are released; releaseInput lets go of them on stop (0.418354ms)
+✔ cu6b fixed helper script: desktop check before every act and picture, quiet-input check and front only on route foreground, SendInput only on system (2.770126ms)
+✔ cu6b live-check lock mode (with the fake): pictures and input answer desktop_locked while the owner has the screen locked, and work again after (2.212512ms)
+✔ cu22: Google Earth started again answers its open window, reused (1822.465602ms)
+✔ cu22: Excel started again answers its open window, reused (1233.230885ms)
+✔ cu22: Excel started again with two windows open answers the front one, reused (2478.061511ms)
+✔ cu22: a full program path with no arguments started again answers the open window, reused (1170.869602ms)
+✔ cu22: Excel's first open answers its real window, not the start-up window Opening - Excel (1250.438156ms)
+✔ cu22: a window with an ordinary title that is gone after 0.6 s is not the answer, the one that stays is (1252.72757ms)
+✔ cu22: only the start-up window for 20 s says the app is still starting (1211.214613ms)
+✔ cu22: a new browser window with the app's name in its title is not Google Earth: its own open window is the answer (1037.821177ms)
+✖ cu22: an open window with the right title of another program is never reused (1133.603901ms)
+✖ cu22: the open window of another Windows user is never reused (1055.748764ms)
+✖ cu22: an open window whose owner cannot be read is never reused (1151.619065ms)
+✖ cu22: a new window of another Windows user is never the answer (1254.403543ms)
+✖ cu22: a new window whose owner cannot be read, and that Windows does not say runs as administrator, is never the answer (1189.50186ms)
+✔ cu22: a new window of an administrator's program is still answered (its owner cannot be read, Windows says administrator) (1180.145715ms)
+✖ cu22: a browser started with a web address never takes the owner's open browser window (1123.537959ms)
+✖ cu22: a Start menu entry with arguments never takes another app's window of the same program (1206.152464ms)
+✖ cu22: File Explorer never answers the desktop or the taskbar (1300.125501ms)
+✔ cu22: cmd.exe is refused and nothing starts, also with its window open (1011.326431ms)
+✔ cu22: powershell.exe is refused and nothing starts, also with its window open (1041.702317ms)
+✔ cu22: the full path of cmd.exe is refused and nothing starts, also with its window open (907.69962ms)
+✔ cu22: a Start menu entry of cmd.exe is refused and nothing starts, also with its window open (900.017116ms)
+✔ cu22: Google Earth's first open answers its new window (1015.654441ms)
+✔ cu22: Calculator, whose window belongs to ApplicationFrameHost, answers its new window (1114.163768ms)
+✔ cu22: a program that opens a second window answers the new one, not the open one (1082.142361ms)
+✔ cu22: the client keeps reused from the helper's answer (35.17175ms)
+✔ cu23: Paint not in System32 or Windows folder starts from %LOCALAPPDATA%\Microsoft\WindowsApps\mspaint.exe (1201.567373ms)
+✔ cu23: Paint absent from System32, Windows folder, and WindowsApps starts by Store app id Microsoft.Paint_8wekyb3d8bbwe!App (1272.120284ms)
+✔ cu23: Paint absent everywhere with empty LOCALAPPDATA starts by Store app id Microsoft.Paint_8wekyb3d8bbwe!App (1339.85846ms)
+✔ cu23: Paint in System32 still starts from System32, not WindowsApps or Store app id (1284.483775ms)
+✔ cu23: another allowed built-in (notepad.exe) not in Windows folders starts from WindowsApps (1260.942015ms)
+✔ cu23: another allowed built-in (notepad.exe) absent everywhere with no known Store id answers 'is not on this machine' (1108.526566ms)
+✔ cu23: an app not on the allowed list (python.exe) is not looked up in WindowsApps and answers 'is not on this machine' (1175.386566ms)
+✔ cu23: the helper's allowed built-in list matches launch.ts BUILTINS (5.524706ms)
+✔ cu23: every name in launchRefused stays refused even when present in WindowsApps (17760.800766ms)
+✔ cu23: a name on no list (nosuchapp.exe) answers 'is not on this machine' (977.912531ms)
+✔ cu24: a window is closed through WindowPattern.Close and the answer waits until it is gone (1216.083811ms)
+✔ cu24: an app with a Save button on its ribbon that takes 6 s to close is closed, not asks_to_save (1560.942243ms)
+✔ cu24: a window that went away while Close was running is closed, even when the call itself failed (1107.741845ms)
+✔ cu24: a window that never closes and asks nothing about saving is an error in plain words, and stays (5566.47845ms)
+✔ cu24: a window Windows gives no way to close is refused (1195.613948ms)
+✔ cu24: a window whose program id does not match the handle is refused and not touched (1162.069213ms)
+✔ cu24: a request without a window handle or a program id is refused, it does not say already closed (2940.926647ms)
+✔ cu24: Notepad asks inside its own window: asks_to_save, no button is pressed, the window stays (1136.47337ms)
+✔ cu24: Notepad asks with a curly apostrophe: asks_to_save, no button is pressed, the window stays (1158.293991ms)
+✔ cu24: Excel asks in a dialog under its window: asks_to_save, no button is pressed, the window stays (1175.58337ms)
+✔ cu24: an app asks Yes or No in a dialog of its own: asks_to_save, no button is pressed, the window stays (1299.454487ms)
+✔ cu24: a close that fails because the app is already asking to save still says asks_to_save (1374.819783ms)
+✔ cu24: asked a second time while the app's save dialog (a window of its own) is still up: asks_to_save again (5355.7171ms)
+✔ cu24: a window that is already gone answers already_closed (1122.210672ms)
+✔ cu24: every name of launchRefused, and the terminal window a shell runs in, is refused by the helper (22498.048347ms)
+✔ cu24: the desktop and the taskbar are refused, a folder window closes (3589.521601ms)
+✔ cu24: a program that runs as administrator, or whose name cannot be read, is refused (2310.464597ms)
+✔ cu24: the fixed helper script checks the desktop before a close, uses WindowPattern.Close only, and never presses, types or stops a program (4.31798ms)
+✔ cu24 client: close sends the handle and the program id and reads the state back; codes are kept; an old helper says it needs the newer one (55.839035ms)
+✔ cu24: the client refuses the same programs as the helper script (1.98109ms)
+✔ cu24 fake: closes the window, refuses a wrong program id, reports a save question and leaves the window, says already closed, refuses a shell (1.277703ms)
+✖ cu29: the apps list drops an entry whose program is gone and adds programs found only as Start menu shortcut files and App Paths (1188.369737ms)
+✖ cu29: an empty Windows list still gives the shortcut files; no shortcut folder and no App Paths still gives Windows' list (1188.879759ms)
+✖ cu29: nf01 nf02: 'Blender' and 'Blender 5.3' resolve on the stale machine to Blender 5.3's program, started as a program (1201.121017ms)
+✖ cu29: nf05 nf06: blender.exe, blender-launcher.exe and blender-launcher resolve to Blender 5.3's program (1165.558093ms)
+✖ cu29: nf07 nf08: excel.exe resolves by App Paths to Excel's program; googleearth.exe to the Start menu's Google Earth Pro (1073.272652ms)
+✖ cu29: nf29: 'Blend' on the stale machine names the two real apps, never Blender 3.5 (1030.643566ms)
+✖ cu29: nf04: 'Blender 3.5' on the stale machine matches nothing, and the 3.5 Start menu id from an older list starts nothing (1050.426257ms)
+✖ cu29: nf01: 'Blender' on the stale machine starts Blender 5.3's program and answers the Blender window its launcher opened (1055.962752ms)
+✖ cu29: nf10 nf11: the unquoted full path with spaces starts that program and answers its window (3.63225ms)
+✖ cu29: nf18: the full path of Calculator's Store stub answers the Calculator window, which another program shows (1318.265683ms)
+✖ cu29: nf34: a shell question after a Start menu start is said in its own words; nothing is answered; no administrator rights (1304.092911ms)
+✖ cu29: nf34: a File Explorer window that the shell opens instead of the app is named; a start with no window at all says only that (1261.542611ms)
+✖ cu29: 'administrator rights' is said only when Windows says the started program runs as administrator (1139.150879ms)
+✔ a name is plain words only: letters, digits, spaces and . - _ + &, at most 300 characters (171.408768ms)
+✔ shells and system tools are always refused, with the owner's wording (0.636216ms)
+✔ built-ins start by file name, without needing the Start menu list (4.98559ms)
+✔ Start menu apps: exact name, else one unique starts-with, else one unique contains (9.923589ms)
+✔ several matches are an error naming up to 5; none is an error naming up to 5 closest (36.396374ms)
+✔ launchDesktopApp starts a built-in through the layer and returns the new window, which the driver then finds (8.633744ms)
+✔ launchDesktopApp picks an installed app from the layer's Start menu list and starts it by AppID (1.388114ms)
+✔ launchDesktopApp refuses before touching the layer, and says so plainly when nothing started (1.793888ms)
+✔ R98: the owner's Edge app line parses to the exe and its four arguments (11.712279ms)
+✔ R98: an unquoted path without spaces, a path alone, and quoted arguments with spaces (1.333714ms)
+✔ R98: shells and system tools stay refused by file name, in a path too (1.618845ms)
+✔ R98: a relative path, a non-exe, a bad quote and a too long line are refused (0.556556ms)
+✔ R98: a plain name is unchanged (0.209462ms)
+✔ R98: launchDesktopApp starts a command line with no Start menu list and the layer gets the exe and its arguments (0.833888ms)
+✔ D67: launchDesktopApp adds extra arguments after the program line's own; a long address is fine (it is an argument, not the name) (0.490805ms)
+✔ D67: extra arguments are refused for a plain name or Start-menu app, and a control character or a huge total is refused (2.038781ms)
+✖ cu29 nf01 nf02: 'Blender' and 'Blender 5.3' start Blender 5.3 by its program file, found from its Start menu shortcut (2.712797ms)
+✖ cu29 nf05 nf06: an exe file name finds the program a list entry starts (0.684696ms)
+✖ cu29 nf07 nf08: excel.exe starts Excel by its App Paths entry; googleearth.exe the Start menu's Google Earth Pro (0.93897ms)
+✔ cu29 nf29: 'Blend' names the two real apps, never the uninstalled Blender 3.5 (0.178212ms)
+✔ cu29 nf04: 'Blender 3.5' (uninstalled, dropped by the helper) starts nothing and says so plainly (1.772887ms)
+✖ cu29 nf10 nf11: a full path with spaces and NO quotes is one program (backslash and forward slash) (0.505045ms)
+✖ cu29 nf10: launchDesktopApp sends the whole unquoted path to the layer, with no Start menu list (0.355713ms)
+✖ cu29 nf18: the full path of a built-in's Store stub (calc.exe) tells the helper the window title to look for (0.690047ms)
+✔ learn Calculator 120 + 305 by watching, replay it as 7 + 8 (89.175322ms)
+✔ learn a Notepad op by watching, replay it with new text; the owner's tabs are left alone (13.361136ms)
+✔ a recording that pressed Save is not saved as an op (0.879739ms)
+[trellis] desktop helper did not start: no console user
+✔ @trellis/pane exports ./desktop with the runner, the driver and the node factory (15.519335ms)
+✔ one node desktop: the runner and the driver share the layer and the refresh hook (30.585376ms)
+✔ helperLayer starts the helper once, on first use, and again after a failed start (5.412504ms)
+[trellis] desktop helper did not start: stop here
+✔ task mode with a named user: the token goes to a folder the user can read, and the user is granted read (96.687283ms)
+✔ direct mode (a plain user-level aux) keeps writing to the temp folder, with no access command (11.597866ms)
+✔ a failed helper start is logged once, with the reason and without the token (0.914599ms)
+✔ a Windows node desktop starts an app through the layer; the driver then finds its window (12.123353ms)
+✔ a node that is not Windows has no launch; a Windows node with no helper says why (0.563706ms)
+✔ @trellis/pane/desktop exports the launch helpers (0.579086ms)
+✔ R100a: a window Open app started is a pane row (desktop:<handle>, source desktop); the row drops out when the owner closes the window (1.95651ms)
+✔ R100a: the row follows the window's title; a frame host (Calculator) is found by title, not by process (0.825768ms)
+✔ R100a: a program path shows its file name as the app, not the whole command line (0.697397ms)
+✔ R100a: shot takes one JPEG of a started window through the layer; only windows Open app started can be pictured (1.115581ms)
+✔ R100a: a layer that cannot take pictures says it needs the newer helper; no helper session is a clean error (2.030491ms)
+✔ R100a: known() answers at once with the last look and starts a new look when it is old; helper trouble keeps the rows (13.557973ms)
+✔ R100a: a node that is not Windows has no launch and no rows (0.500425ms)
+✔ D67: NodeDesktop.launch hands extra arguments (the address a browser starts on) to the layer (0.642437ms)
+✔ helperMode uses runtime console-user lookup when USERNAME is a machine account (0.193242ms)
+✔ helperMode prefers runtime console user over TRELLIS_UIA_USER and falls back when lookup is undefined (8.719958ms)
+✔ helperMode returns a plain reason when nobody is signed in and TRELLIS_UIA_USER is unset (0.656786ms)
+✔ helperLayer logs nobody is signed in on this machine once when consoleUser returns undefined (1.076514ms)
+✔ cu9: a shot carries the window's last act while it is recent, once looked up per act; an old act or none gives a plain picture (5.266773ms)
+✔ cu9: with no size for the window an act carries its words but no place; the act of another window never rides along (1.461274ms)
+✔ cu22: opening Google Earth again answers the same window as reused; it stays one pane row with its first opened_at (1.106821ms)
+✔ cu22: a reused window this node has no row for (Kheira was restarted) becomes a row, opened now (0.357963ms)
+✔ cu22: a shell is refused before the helper is asked to start anything (0.395733ms)
+✔ cu25: closeWindow closes a window Open app started through the helper, and its row drops out (0.538435ms)
+✔ cu25: a window Kheira did not open (the owner's own) is refused in plain words, and the helper is never asked to close it (0.516445ms)
+✔ cu25: a window Open app answered as reused (it was open before Kheira) is refused too (0.687705ms)
+✔ cu25: a window Kheira opened that was reused again is still Kheira's to close (0.343234ms)
+✔ cu25: an app that asks to save: the answer says so, the window and its row stay (0.360384ms)
+✔ cu25: a window the owner already closed answers already_closed and the row drops out (0.286923ms)
+✔ cu25: an unknown pane is refused first; an old helper without close says so plainly; a node that is not Windows has no closeWindow (0.668119ms)
+✔ calc_add replays: foreach_char presses each digit, 350 ms between steps, the display is read back (9.749548ms)
+✔ a control that vanished is healed once: re-snapshot, find by name, carry on (1.803237ms)
+✔ a control that is not there is reported stale with the step, never guessed (1.96677ms)
+✔ a read-back check that does not hold fails the op (1.745687ms)
+✔ bad arguments are refused before the desktop is touched (1.745697ms)
+✔ no window: a plain reason that says to open the app (0.386173ms)
+✔ Notepad: a scratch tab is opened, written, read back and closed; the owner's tabs and text are untouched (1.535055ms)
+✔ Notepad: a failure after the scratch tab was opened still closes it (0.509225ms)
+✔ setvalue is refused when the op has opened nothing of its own, and the owner's text survives (0.413825ms)
+✔ setvalue never overwrites text: a non-empty target aborts before the write (0.717317ms)
+✔ an elevated app is refused with a plain reason, before any snapshot or act (3.768657ms)
+✔ when the helper cannot read the token, a tree of nameless panes is taken for an elevated app (2.851949ms)
+✔ the older path + read form runs as one read step (1.229743ms)
+✔ expandSteps: foreach_char and {{slot}} (0.278753ms)
+✔ locator ladder: id, then exact name, then a containing name only when loose (0.443755ms)
+✔ snapshot: refs with type, name, id and patterns; the owner's tabs, title and status are redacted (1.131042ms)
+✔ matchWindow and looksElevated (0.319583ms)
+▶ PaneDriver actions, batch, ledger fields, and error codes
+  ✔ executes all actions (click, type, key, scroll, navigate, select, wait, screenshot) + raw coordinates + ledger fields (168.19364ms)
+  ✔ raw-tier clicks and keys with unknown focus fail closed (no approval handler) (55.614013ms)
+  ✔ batch enforces max 20 steps, takes exactly one closing snapshot, and stops on fatal errors (23.762631ms)
+  ✔ covers all required error codes: stale_ref, approval_denied, domain_changed, stale_document, focus_changed, timeout, action_blocked, url_blocked, action_disabled, pane_closed (38.939066ms)
+  ﹣ real-browser smoke test over CDP pipe (TRELLIS_TEST_CHROME) (0.384464ms) # SKIP
+✔ PaneDriver actions, batch, ledger fields, and error codes (289.367099ms)
+▶ R174: a page read stays bounded on a busy page
+  ✔ 43 controls whose DOM answers each take 60 ms are all read in under 1.5 s (the look-ups go out together, not one by one) (786.82981ms)
+  ✔ a page slower than the read's time limit gives what was read in time, every control still listed, and says it is partial (603.525027ms)
+  ✔ a read with no options ends within the step check's 4 s cap on a page that answers each question after 800 ms (2503.092469ms)
+  ✔ tag and attributes come from the one DOM snapshot: no describeNode per control (9.790325ms)
+  ✔ the drawn map's canvas is skipped: a pointer element inside a <canvas> is not listed (8.546515ms)
+  ✔ two reads of one pane at the same time share one page read (211.934783ms)
+✔ R174: a page read stays bounded on a busy page (4137.267437ms)
+▶ CdpClient (NUL-delimited duplex stream)
+  ✔ sends NUL-delimited JSON commands and handles fragmented multi-byte UTF-8 responses (13.914321ms)
+  ✔ routes session commands and session-scoped events cleanly (2.480675ms)
+  ✔ enforces per-call timeouts, aborts, protocol errors, and stream closure (54.84655ms)
+✔ CdpClient (NUL-delimited duplex stream) (73.512236ms)
+▶ B2: one ref spelling
+  ✔ normalizeRef maps e29, @e29, [e29] and [@e29] to e29 (1.452915ms)
+  ✔ e29, @e29 and [e29] all resolve and click the same element (50.01458ms)
+  ✔ a malformed ref is still invalid_ref (1.679667ms)
+✔ B2: one ref spelling (55.220661ms)
+▶ R25: stale ref heals by role and name
+  ✔ a re-rendered page (new nodes, same menu) heals the old ref and clicks the new element (21.112827ms)
+  ✔ a stale ref after navigation heals when exactly one element has the same role and name (3.334803ms)
+  ✔ two matches with the same heading are not guessed: stale_ref plus the fresh snapshot (2.339893ms)
+  ✔ the heading breaks a tie between two same-named buttons (1.878298ms)
+  ✔ a stale sensitive field is never re-found: type is refused, not redirected (2.00618ms)
+✔ R25: stale ref heals by role and name (31.893305ms)
+▶ R25: click by visible text
+  ✔ an exact text match clicks that element (11.95569ms)
+  ✔ exact beats contains: Save is the button, not Save draft (2.361513ms)
+  ✔ case-insensitive contains finds 'Satellite view' from 'satellite' (0.98573ms)
+  ✔ an ambiguous text is an error that lists the candidates and clicks nothing (5.722077ms)
+  ✔ an unknown text is target_not_found (8.902679ms)
+  ✔ a sensitive field is never matched by its text (0.896519ms)
+  ✔ a delete button clicked by text still waits for the owner's approval (1.283453ms)
+✔ R25: click by visible text (34.566007ms)
+▶ R25: clickable non-ARIA elements get refs
+  ✔ a pointer-only div with a name gets a clickable ref; native and wrapper elements do not (18.484164ms)
+  ✔ a browser without DOMSnapshot still snapshots (0.366903ms)
+✔ R25: clickable non-ARIA elements get refs (19.109001ms)
+▶ R25: x/y click and screenshot size
+  ✔ click at x,y dispatches the mouse events at that point and is recorded as a raw tier act (0.677936ms)
+  ✔ the screenshot result states the page's CSS size (0.378194ms)
+✔ R25: x/y click and screenshot size (1.246082ms)
+✔ R154: backendNodeOf gives the node a snapshot ref is bound to; an unknown ref and a malformed one give none (0.578386ms)
+✔ R108: downloads are denied in the browser for the session, a blocked one is reported, and the browser's own behavior comes back (3.376414ms)
+✔ R108: when the page cannot deny downloads the browser-level call is used, and when neither works it throws (fail closed) (1.01055ms)
+▶ ensureFlutterSemantics
+  ✔ a page that is not Flutter costs one probe and nothing else (5.730286ms)
+  ✔ an app whose semantics tree is already on is left alone (0.722978ms)
+  ✔ synthetic click on the placeholder enables it (0.672447ms)
+  ✔ when the synthetic click is ignored, a real pointer click at the placeholder's own box enables it (1.03529ms)
+  ✔ falls back to focus + Enter (0.603056ms)
+  ✔ an app that never enables is reported, and not retried forever (1.358615ms)
+  ✔ a send that throws never breaks the snapshot, but a detached tab does propagate (0.915056ms)
+  ✔ parseFlutterProbe tolerates junk (0.309996ms)
+✔ ensureFlutterSemantics (14.058393ms)
+▶ captureSnapshot on a Flutter-like page
+  ✔ before enabling the snapshot shows only links; after, the app's semantics buttons are listed with names (1729.12331ms)
+✔ captureSnapshot on a Flutter-like page (1730.133031ms)
+▶ PaneDriver mode gate
+  ✔ draft: mode_drafted and no CDP input (55.431877ms)
+  ✔ confirm without an approval handler is denied; ActInfo reaches the gate (23.836252ms)
+  ✔ allow: a click on "Delete order" still asks the owner (approve) (17.484912ms)
+  ✔ allow: a click on "Delete order" still asks the owner (deny) (16.887321ms)
+  ✔ allow: a click on "View order" and a raw x/y click run without an ask (27.584856ms)
+  ✔ BLOCKED stays blocked even when the gate allows (9.985912ms)
+✔ PaneDriver mode gate (158.642154ms)
+✔ a hash-only navigate answers at once and does not wait for the load event (11.495299ms)
+✔ a full navigate still waits for the load event (34.616558ms)
+▶ netcapture
+  ✔ fixture page: start -> 3 XHR kept, assets / analytics / cross-site / non-JSON dropped, stop ends it (54.860343ms)
+  ✔ a call made after stop is not captured, and Network is off (35.869394ms)
+  ✔ a write is kept but flagged; a GraphQL mutation is a write (33.339407ms)
+  ✔ subdomains of the app's site are the same site; the cap and the body limit hold; a body evicted is a drop (64.103702ms)
+  ✔ a redirect's first leg is not the call (32.31639ms)
+✔ netcapture (225.621962ms)
+▶ filter and masking helpers
+  ✔ requestNoise follows API-Anything's rules (0.480455ms)
+  ✔ siteOf / sameSite (0.813746ms)
+  ✔ masking: keys, values, urls, headers, forms (3.537348ms)
+✔ filter and masking helpers (5.645367ms)
+▶ netcapture: Kheira's own seed read (R115 fix of the R114 review)
+  ✔ a request the app-reading probe makes in the page is never kept as a data call, and not counted as the session's traffic (32.691587ms)
+  ✔ the probe's fetch expression carries the tag, so the capture can tell it apart (0.831838ms)
+✔ netcapture: Kheira's own seed read (R115 fix of the R114 review) (34.075291ms)
+▶ netcapture: R117 trimJsonBody and approveHost
+  ✔ trimJsonBody trims a large JSON array to valid JSON keeping a sample + all fields (0.590966ms)
+  ✔ approveHost allows approved GET cross-site JSON calls and drops denied or POST cross-site calls (31.932488ms)
+✔ netcapture: R117 trimJsonBody and approveHost (32.993948ms)
+▶ buildOpRequest
+  ✔ fills slots, percent-encodes, applies defaults, resolves a path against the pane origin (3.205645ms)
+  ✔ a slot value can never start a new host (2.334403ms)
+  ✔ missing required, wrong type, bad enum and unknown args are refused with op_bad_args (1.89047ms)
+  ✔ a string number is coerced for an integer slot; a GraphQL-read body gets typed values (1.08946ms)
+  ✔ a Cookie or Authorization header in the op is never sent (0.368973ms)
+✔ buildOpRequest (14.64231ms)
+▶ extractPath
+  ✔ dots, indexes, wildcards, bracket keys (1.093968ms)
+  ✔ a missing path is not found, never undefined data (0.348224ms)
+✔ extractPath (1.865926ms)
+▶ OpPacer
+  ✔ about 1 s +/-30% between calls to one host, none across hosts (0.891349ms)
+✔ OpPacer (1.450315ms)
+▶ callOp (in-pane)
+  ✔ one Runtime.evaluate, no clicks; the extract comes back; the page's own credentials are used (10.943382ms)
+  ✔ no cookie value in the expression, the result or anything returned (3.588436ms)
+  ✔ 401 is login_expired; 429 is rate_limited; a failed check is op_check_failed; a missing extract is op_extract_missing (9.393274ms)
+  ✔ a pane on another site is refused before any CDP call (0.502775ms)
+  ✔ the expression runs in a sandbox page and cannot read document.cookie (0.758975ms)
+✔ callOp (in-pane) (26.304233ms)
+▶ callOp (auth none: core egress)
+  ✔ one net request through the egress fetch; no pane needed; no credentials sent (1.407931ms)
+  ✔ without an egress fetch it says so (0.288693ms)
+✔ callOp (auth none: core egress) (1.982027ms)
+▶ OpRunner
+  ✔ call: result is tagged untrusted, one timeline step tier API, no clicks (14.895362ms)
+  ✔ the recorded step has hashes and counts, no body, no cookie, no arg values (3.940189ms)
+  ✔ unknown op lists the ones that exist; unknown app says no ops (0.757268ms)
+  ✔ pane-profile op with no open pane: op_no_pane, nothing sent (0.673236ms)
+  ✔ auth none op goes through egress even with no pane (0.705497ms)
+  ✔ a per-call fetch from the tool beats the node's own (0.923833ms)
+  ▶ trust modes
+    ✔ allow runs; draft is not run; confirm asks the owner and runs only on approve (4.404393ms)
+    ✔ the gate sees a read: page_tool, not state changing, the app's origin (4.481235ms)
+    ✔ approved confirm runs, and the approval card carries op, app and host but not the arg values (3.642906ms)
+  ✔ trust modes (12.934477ms)
+  ✔ list shows each op with its params and auth, no request templates (0.467105ms)
+  ✔ match picks the op whose name and words fit a read (0.557066ms)
+✔ OpRunner (36.679358ms)
+▶ R75-5 classifyOpFailure (API-Anything: only drift says something about the op)
+  ✔ drift marks the op stale; login, throttle, challenge, server and refusal do not (0.316154ms)
+  ✔ every failure of the call itself drops to the page; a bad argument or an unknown op does not (0.165842ms)
+✔ R75-5 classifyOpFailure (API-Anything: only drift says something about the op) (0.687406ms)
+▶ R75-5 looksLikeChallenge
+  ✔ a bot-check page is a challenge; a normal error or JSON is not (0.626066ms)
+✔ R75-5 looksLikeChallenge (0.769658ms)
+▶ R75-5 callOp drift
+  ✔ a changed shape is op_check_failed, flagged stale and as a fall back to the page (2.04205ms)
+  ✔ a 404 is stale, a 500 and a 403 are not, a 401 is a login that ended (5.961944ms)
+  ✔ HTML where JSON was learned is stale; the same HTML after a redirect is a login that ended (6.145157ms)
+✔ R75-5 callOp drift (14.661727ms)
+▶ R75-5 callOp challenge and cool-down
+  ✔ a challenge page is op_challenged, never stale, never retried: the host cools down and nothing more is sent (5.964717ms)
+  ✔ 429 cools the host down for Retry-After; the next call sends nothing; other hosts are not held (3.850058ms)
+  ✔ 429 without Retry-After cools down for a default minute, and an absurd Retry-After is capped (9.097394ms)
+✔ R75-5 callOp challenge and cool-down (19.426685ms)
+▶ R75-5 OpRunner: stale, fall back, re-learn
+  ✔ fixture changes shape: the op is marked stale, the answer says to use the page, the step reads 'API (failed) -> page' (2.865179ms)
+  ✔ a stale op is not called again: no request, no approval card, no pacing; the page is the way, until it is re-learned (3.466764ms)
+  ✔ list marks a stale op so the agent skips it (1.705005ms)
+  ✔ login expired: falls back to the page, is NOT stale, and the same op works again once the login is back (2.359863ms)
+  ✔ a challenge or a rate limit falls back but never marks the op stale (1.668789ms)
+  ✔ a failure that says nothing about the op (bad args, unknown op, denied approval) is not a fall back (0.438605ms)
+  ✔ the stale mark and the step carry no body, no argument value and no login value (1.317383ms)
+✔ R75-5 OpRunner: stale, fall back, re-learn (14.426123ms)
+▶ safety classifier (>= 30 cases), URL guard, and action digest
+  ✔ classifies at least 30 action cases across SAFE, APPROVAL (all 5 irreversible classes), and BLOCKED (13.798308ms)
+  ✔ click "Save" is APPROVAL, class send (1.289673ms)
+  ✔ click "Save changes" is APPROVAL, class send (0.479264ms)
+  ✔ click "Upload" is APPROVAL, class send (0.186812ms)
+  ✔ click "Attach a file" is APPROVAL, class send (5.979089ms)
+  ✔ click "Import" is APPROVAL, class send (0.320674ms)
+  ✔ click "Choose File" file input is APPROVAL, class send (0.317793ms)
+  ✔ coordinate click on a file input is APPROVAL, class send (0.298053ms)
+  ✔ click "Saved items" stays SAFE (0.340973ms)
+  ✔ click "Important notes" stays SAFE (0.792743ms)
+  ✔ isSensitiveAct is true for a Delete click (0.366394ms)
+  ✔ isSensitiveAct is true for a Buy now click (0.120781ms)
+  ✔ isSensitiveAct is true for Enter in a Comment textbox (0.312603ms)
+  ✔ isSensitiveAct is false for a coordinate click with no target (0.455224ms)
+  ✔ isSensitiveAct is false for a letter key with unknown focus (0.238932ms)
+  ✔ isSensitiveAct is false for a plain safe click (0.143271ms)
+  ✔ Space on a framed Delete button is classed by its words before framed-focus (0.239142ms)
+  ✔ coordinate type with nothing probed and submit:true is classed as the submission key (0.235052ms)
+  ✔ validates URL guard against every urlguard.json fixture case (5.345777ms)
+  ✔ actionDigest golden test matches sha256(JCS{pane_id, document_generation, ref, kind, text_sha256?, origin}) (1.149292ms)
+✔ safety classifier (>= 30 cases), URL guard, and action digest (41.959209ms)
+✔ R114: the facts expression reads names only: address keys, saved-state names, scripts, routes and page functions (10.077231ms)
+✔ R114: the facts expression survives a page whose parts throw (4.343982ms)
+✔ R114: the fetch expression stays on the page's own site, cuts the text and returns only status, text and the session header name it needs (5.324724ms)
+✔ R114: cdpSeedProbe sends read-only Runtime.evaluate calls and turns the answers into PageFacts and a bounded fetch (5.0489ms)
+✔ R116: cdpToolFetch sends a GET and the POST bodies initialize, notifications/initialized and tools/call (3.338834ms)
+✔ R116: cdpToolFetch refuses tools/list, any other method and another origin: the session is never used (0.529455ms)
+✔ R116: the expression cdpToolFetch evaluates sends no sign-in (credentials omit); the probe default stays same-origin (11.091603ms)
+✔ R116: a null, malformed or failed evaluate gives undefined (0.97111ms)
+▶ snapshot & RefStore
+  ✔ filters to viewport interactive elements by default, includes offscreen with full=true, redacts secrets, and fences untrusted text (26.346592ms)
+  ✔ refs stay stable on re-snapshot in same document and go stale on navigation or lease change (2.579504ms)
+  ✔ enforces all 4 snapshot budgets (6k turn, 12k postAction, 15k snapshot, 60k full) (64.060308ms)
+✔ snapshot & RefStore (97.091618ms)
+▶ R108: a link's address on the snapshot refs
+  ✔ links carry their absolute http(s) address (relative ones resolved against the page); buttons and unusable addresses carry none (6.193771ms)
+  ✔ linkTarget keeps http(s) only, drops credentials, trims, and cuts a very long query (1.375906ms)
+✔ R108: a link's address on the snapshot refs (8.264634ms)
+▶ K23 toggle state from the accessibility tree
+  ✔ captureSnapshot writes the pressed and checked flags for string (real Chrome) and boolean tristate values (5.0781ms)
+  ✔ renderSnapshot refs carry each state exactly as the node has it, and none when it has none (2.843703ms)
+  ✔ captureSnapshot refs carry each state from the accessibility tree, and none when the node has none (5.02805ms)
+✔ K23 toggle state from the accessibility tree (14.390518ms)
+▶ K29 field value in snapshot
+  ✔ renderSnapshot renders value on a filled field with ref e166 (0.609976ms)
+  ✔ captureSnapshot shows clipped one-line values, escapes quotes, redacts secrets, omits empty values, and never reveals sensitive fields (7.592709ms)
+  ✔ captureSnapshot with 40 filled fields of 200-char values stays within turn, postAction, and snapshot budgets (31.578137ms)
+✔ K29 field value in snapshot (40.269407ms)
+✔ pane error codes are unique snake_case and include the spec 008 codes (1.713117ms)
+✔ the design 10.9 interfaces can be implemented as written (2.485066ms)
+▶ FrameLoop
+  ✔ no watch: no screencast, frames never published nor acked (8.503595ms)
+  ✔ watch starts the screencast with the slice params; frame stamped and acked only after publish (9.32321ms)
+  ✔ watch expiry stops the screencast; later frames are not published (2.98469ms)
+  ✔ keep-alive frame every 5 s while watched and idle (7.435125ms)
+  ✔ a frame over 512 KB is re-encoded at a lower quality (12.10551ms)
+  ✔ a failed re-encode capture is counted and never stalls later frames or the keep-alive (32.0894ms)
+  ✔ an unexpected throw in frame handling never poisons the frame chain (5.314393ms)
+  ✔ publish failure still acks (the source must not stall) (3.015363ms)
+  ✔ jpegSize reads SOF (0.952797ms)
+✔ FrameLoop (85.729203ms)
+▶ InputForwarder drop rules
+  ✔ stale lease_id, agent-held lease, old seq and sent_at older than 2 s are dropped and counted (15.30619ms)
+  ✔ too many events, oversized text, malformed events and non-core origin are dropped (7.230915ms)
+  ✔ a failed ledger append drops the batch before any CDP call (1.632164ms)
+  ✔ queued batch is dropped with stale_lease when lease leaves human before forward() (4.149484ms)
+✔ InputForwarder drop rules (30.616375ms)
+▶ InputForwarder ledger records
+  ✔ human click with point and box; typing as chars N; the typed string is in no appended event (6.283113ms)
+  ✔ moves are coalesced; wheel alone writes no record (0.660147ms)
+✔ InputForwarder ledger records (7.573046ms)
+▶ 10.6 mapping table
+  ✔ move (0.720726ms)
+  ✔ down (0.241062ms)
+  ✔ up (0.204802ms)
+  ✔ wheel (0.267542ms)
+  ✔ key_down (0.314473ms)
+  ✔ key_down Enter (0.175072ms)
+  ✔ key_up (0.102481ms)
+  ✔ text (0.157881ms)
+✔ 10.6 mapping table (3.06355ms)
+▶ OverlayPublisher
+  ✔ action item carries the ledger event_id, JCS body, pane clock t_ms (3.302723ms)
+  ✔ tier API (a learned op called from the agent, R75-4) is an overlay tier; a failed one reads API (failed) -> page (0.647467ms)
+  ✔ nav_error and nav_ok publish without a ledger event_id (0.838978ms)
+  ✔ clips summary, label and text_preview; secret preview is masked (0.750198ms)
+  ✔ action_update and lease items; no event_id is refused (2.241873ms)
+  ✔ items are published one at a time, in call order (13.499613ms)
+✔ OverlayPublisher (25.989889ms)
+▶ WatchTracker
+  ✔ no watch, not active; full watch starts, expires 15 s after the last renewal (2.627626ms)
+  ✔ until earlier than 15 s wins; ttl caps a far until (0.877359ms)
+  ✔ two viewers: active until the last one expires (0.264942ms)
+  ✔ other pane, thumb, phone and junk are ignored (0.234102ms)
+  ✔ attach subscribes to live.watch and decodes base64 bodies (0.677307ms)
+✔ WatchTracker (6.725328ms)
+▶ SerialPublisher
+  ✔ one call at a time per (pane, kind), in call order (17.720552ms)
+  ✔ a failed publish does not block the next (5.377505ms)
+✔ SerialPublisher (23.906626ms)
+ℹ tests 568
+ℹ suites 52
+ℹ pass 538
+ℹ fail 28
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 129107.365834
+
+✖ failing tests:
+
+test at src/desktop/helper.test.ts:186:1
+✖ a launch never asks for run-as, and only a command line (R98) gets an argument list: the fixed helper script says so in text (3.308833ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /'started, but no window appeared in 15 s'/. Input:
+  
+  'function LaunchApp($p) {\n' +
+    "  $exe = [string]$p.exe; $appId = [string]$p.appId; $hint = ([string]$p.title).ToLowerInvariant(); $proc = $null; $base = ''; $program = ''\n" +
+    '  $before = WindowSet\n' +
+    "  if ($exe -match '^(?:[A-Za-z]:[\\\\/]|\\\\\\\\)') {\n" +
+    '    # R98: a full program path with arguments (a command line). Shells and system tools are refused by file name; never elevated.\n' +
+    `    if ($exe -match '[<>|*?"]' -or $exe -match '(^|[\\\\/])\\.\\.([\\\\/]|$)') { UiaErr 'uia_not_supported' 'that program path has characters Kheira does not pass on' }\n` +
+    "    if ($exe -notmatch '(?i)\\.exe$') { UiaErr 'uia_not_supported' 'a program to start must be a .exe file' }\n" +
+    "    if (LaunchRefused ([System.IO.Path]::GetFileName($exe))) { UiaErr 'uia_not_supported' ('Kheira does not start ' + [System.IO.Path]::GetFileName($exe) + ': shells and system tools are not allowed') }\n" +
+    `    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { UiaErr 'uia_failed' "$exe is not on this machine" }\n` +
+    "    $line = (@(foreach ($a in @($p.args)) { ArgQuote ([string]$a) }) -join ' ')\n" +
+    '    $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()\n' +
+    "    if (-not $line) { $program = [System.IO.Path]::GetFullPath($exe) }   # with arguments (a web address for the browser) the owner's open window is never taken\n" +
+    '    $proc = if ($line) { Start-Process -FilePath $exe -ArgumentList $line -PassThru } else { Start-Process -FilePath $exe -PassThru }\n' +
+    '  } elseif ($exe) {\n' +
+    "    if ($exe -notmatch '^[A-Za-z0-9_.-]{1,40}\\.exe$') { UiaErr 'uia_not_supported' 'a built-in app is started by its plain file name' }\n" +
+    '    if (LaunchRefused $exe) { UiaErr \'uia_not_supported\' "Kheira does not start ${exe}: shells and system tools are not allowed" }\n' +
+    "    $path = Join-Path (Join-Path $env:SystemRoot 'System32') $exe\n" +
+    '    $found = Test-Path -LiteralPath $path\n' +
+    '    if (-not $found) {\n' +
+    '      $path = Join-Path $env:SystemRoot $exe\n' +
+    '      $found = Test-Path -LiteralPath $path\n' +
+    '    }\n' +
+    '    $key = $exe.ToLowerInvariant()\n' +
+    "    $storeId = ''\n" +
+    '    if (-not $found -and $script:launchBuiltins.ContainsKey($key)) {\n' +
+    '      if ($env:LOCALAPPDATA) {\n' +
+    "        $alias = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'Microsoft') 'WindowsApps') $exe\n" +
+    '        if (Test-Path -LiteralPath $alias -PathType Leaf) { $path = $alias; $found = $true }\n' +
+    '      }\n' +
+    '      if (-not $found) { $storeId = [string]$script:launchBuiltins[$key] }\n' +
+    '    }\n' +
+    '    $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()\n' +
+    '    if ($found) {\n' +
+    '      $program = $path\n' +
+    '      $proc = Start-Process -FilePath $path -PassThru\n' +
+    '    } elseif ($storeId) {\n' +
+    '      $program = StartMenuProgram $storeId\n' +
+    "      & (Join-Path $env:SystemRoot 'explorer.exe') ('shell:AppsFolder\\' + $storeId)\n" +
+    '    } else {\n' +
+    `      UiaErr 'uia_failed' "$exe is not on this machine"\n` +
+    '    }\n' +
+    '  } elseif ($appId) {\n' +
+    "    if ($appId -notmatch '^[A-Za-z0-9_.!{}()\\\\/:+&, -]{1,260}$') { UiaErr 'uia_not_supported' 'that Start menu id has characters Kheira does not pass on' }\n" +
+    "    if (LaunchRefused ($appId -replace '^.*[\\\\/!]', '')) { UiaErr 'uia_not_supported' 'Kheira does not start that app: shells and system tools are not allowed' }\n" +
+    '    $program = StartMenuProgram $appId\n' +
+    "    & (Join-Path $env:SystemRoot 'explorer.exe') ('shell:AppsFolder\\' + $appId)\n" +
+    "  } else { UiaErr 'uia_failed' 'launch needs an exe or an appId' }\n" +
+    '  $me = OwnerSid $PID; $sids = @{}\n' +
+    '  $running = $null -ne (OpenWindowOf $program $before $me)   # the app was open already: a title alone is then not enough\n' +
+    "  $begin = [DateTime]::UtcNow; $starting = 0; $held = ''; $heldAt = 0.0; $bestKey = ''\n" +
+    '  while ($true) {\n' +
+    '    Start-Sleep -Milliseconds 300\n' +
+    '    $t = ([DateTime]::UtcNow - $begin).TotalSeconds\n' +
+    '    $now = WindowSet; $best = $null; $rank = 99; $startup = $false\n' +
+    '    foreach ($k in $now.Keys) {\n' +
+    '      if ($before.ContainsKey($k)) { continue }\n' +
+    '      try { $c = $now[$k].Current; $id = $c.ProcessId; $title = $c.Name.ToLowerInvariant(); $cls = $c.ClassName } catch { continue }   # it closed while we looked\n' +
+    '      $r = 9; $file = ProgramOf $id\n' +
+    '      # a UWP app (Calculator) is shown by ApplicationFrameHost, so its pid is not the started one: the title decides\n' +
+    '      if ($proc -and $id -eq $proc.Id) { $r = 0 }\n' +
+    '      elseif ($starting -and $id -eq $starting) { $r = 0 }   # the program whose start-up window we saw\n' +
+    '      elseif ($program -and $file -eq $program) { $r = 0 }\n' +
+    '      elseif ($proc -and $base -and (ParentOf $id) -eq $proc.Id) { $r = 1 }   # R98: msedge_proxy.exe hands off to msedge.exe, a child, and exits\n' +
+    "      elseif ($running -or $starting) { continue }   # cu22: another program's window, whatever its title says\n" +
+    '      elseif ($hint -and $title.Contains($hint)) { $r = 1 }\n' +
+    "      elseif ($base) { $pn = ''; try { $pn = (Get-Process -Id $id -ErrorAction Stop).ProcessName.ToLowerInvariant() } catch { }; if ($pn -eq $base) { $r = 2 } elseif ($base -eq 'explorer' -and $cls -eq 'CabinetWClass') { $r = 2 } }\n" +
+    '      if ($r -eq 9 -or $r -gt $rank -or ($r -eq $rank -and $k -ne $held)) { continue }   # two that fit alike: stay with the one we are watching\n' +
+    '      if (-not $sids.ContainsKey($id)) { $sids[$id] = OwnerSid $id }\n' +
+    "      # cu22: never another Windows user's window. An owner that cannot be read is accepted only for the process we started and\n" +
+    "      # for a program Windows tells us runs as administrator (the owner's own yes on the screen)\n" +
+    '      if ($me -and $sids[$id] -ne $me -and -not ($proc -and $id -eq $proc.Id) -and ($sids[$id] -or [TrellisUiaNative]::Elevated($id) -ne 1)) { continue }\n' +
+    '      if (IsStartupWindow $now[$k]) { $startup = $true; $starting = $id; continue }\n' +
+    '      $rank = $r; $best = $now[$k]; $bestKey = $k\n' +
+    '    }\n' +
+    '    if ($best) {\n' +
+    '      # cu22: the answer is a window that stays; one that closes at once was a start-up picture, and the search goes on\n' +
+    '      if ($bestKey -ne $held) { $held = $bestKey; $heldAt = $t }\n' +
+    "      if ($t - $heldAt -ge 1.2 -or $t -ge 20) { try { return (WinInfo $best) } catch { $held = '' } }\n" +
+    '    } else {\n' +
+    "      $held = ''\n" +
+    '      if ($running -and -not $startup -and $t -ge 6) {\n' +
+    '        $w = OpenWindowOf $program $before $me\n' +
+    "        if ($w) { $i = WinInfo $w; $i['reused'] = $true; return $i }\n" +
+    '        $running = $false\n' +
+    '      }\n' +
+    '    }\n' +
+    '    # 20 s at most while something of the app is showing: the overlord stops waiting for the whole answer at 30 s\n' +
+    '    if ($t -ge 20 -or ($t -ge 15 -and -not $best -and -not $startup)) { break }\n' +
+    '  }\n' +
+    "  if ($startup) { UiaErr 'uia_no_window' 'the app is still starting: only its start-up window showed in 20 s. Open it again in a moment' }\n" +
+    "  UiaErr 'uia_no_window' 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'\n" +
+    '}\n' +
+    '\n' +
+    '# v1.4.0 cu24 (why: docs/v1.4.0/cu20-desktop-open-close-diagnose.md B6; the route is cu25): close one window the way its X does,\n' +
+    '# with WindowPattern.Close. Kheira never answers what the app then asks: a save question is reported (asks_to_save) and the window\n' +
+    "# stays. What Kheira does not start it does not close either; closeRefusedToo are the programs a shell's window belongs to in\n" +
+    "# Windows Terminal. Same lists and texts as closeRefusal in helper.ts. Whether Kheira opened the window is the caller's to check.\n" +
+    "$script:closeRefusedToo = @('windowsterminal', 'openconsole')"
+  
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:204:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'function LaunchApp($p) {\n  $exe = [string]$p.exe; $appId = [string]$p.appId; $hint = ([string]$p.title).ToLowerInvariant(); $proc = $null; $base = \'\'; $program = \'\'\n  $before = WindowSet\n  if ($exe -match \'^(?:[A-Za-z]:[\\\\/]|\\\\\\\\)\') {\n    # R98: a full program path with arguments (a command line). Shells and system tools are refused by file name; never elevated.\n    if ($exe -match \'[<>|*?"]\' -or $exe -match \'(^|[\\\\/])\\.\\.([\\\\/]|$)\') { UiaErr \'uia_not_supported\' \'that program path has characters Kheira does not pass on\' }\n    if ($exe -notmatch \'(?i)\\.exe$\') { UiaErr \'uia_not_supported\' \'a program to start must be a .exe file\' }\n    if (LaunchRefused ([System.IO.Path]::GetFileName($exe))) { UiaErr \'uia_not_supported\' (\'Kheira does not start \' + [System.IO.Path]::GetFileName($exe) + \': shells and system tools are not allowed\') }\n    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { UiaErr \'uia_failed\' "$exe is not on this machine" }\n    $line = (@(foreach ($a in @($p.args)) { ArgQuote ([string]$a) }) -join \' \')\n    $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()\n    if (-not $line) { $program = [System.IO.Path]::GetFullPath($exe) }   # with arguments (a web address for the browser) the owner\'s open window is never taken\n    $proc = if ($line) { Start-Process -FilePath $exe -ArgumentList $line -PassThru } else { Start-Process -FilePath $exe -PassThru }\n  } elseif ($exe) {\n    if ($exe -notmatch \'^[A-Za-z0-9_.-]{1,40}\\.exe$\') { UiaErr \'uia_not_supported\' \'a built-in app is started by its plain file name\' }\n    if (LaunchRefused $exe) { UiaErr \'uia_not_supported\' "Kheira does not start ${exe}: shells and system tools are not allowed" }\n    $path = Join-Path (Join-Path $env:SystemRoot \'System32\') $exe\n    $found = Test-Path -LiteralPath $path\n    if (-not $found) {\n      $path = Join-Path $env:SystemRoot $exe\n      $found = Test-Path -LiteralPath $path\n    }\n    $key = $exe.ToLowerInvariant()\n    $storeId = \'\'\n    if (-not $found -and $script:launchBuiltins.ContainsKey($key)) {\n      if ($env:LOCALAPPDATA) {\n        $alias = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA \'Microsoft\') \'WindowsApps\') $exe\n        if (Test-Path -LiteralPath $alias -PathType Leaf) { $path = $alias; $found = $true }\n      }\n      if (-not $found) { $storeId = [string]$script:launchBuiltins[$key] }\n    }\n    $base = [System.IO.Path]::GetFileNameWithoutExtension($exe).ToLowerInvariant()\n    if ($found) {\n      $program = $path\n      $proc = Start-Process -FilePath $path -PassThru\n    } elseif ($storeId) {\n      $program = StartMenuProgram $storeId\n      & (Join-Path $env:SystemRoot \'explorer.exe\') (\'shell:AppsFolder\\\' + $storeId)\n    } else {\n      UiaErr \'uia_failed\' "$exe is not on this machine"\n    }\n  } elseif ($appId) {\n    if ($appId -notmatch \'^[A-Za-z0-9_.!{}()\\\\/:+&, -]{1,260}$\') { UiaErr \'uia_not_supported\' \'that Start menu id has characters Kheira does not pass on\' }\n    if (LaunchRefused ($appId -replace \'^.*[\\\\/!]\', \'\')) { UiaErr \'uia_not_supported\' \'Kheira does not start that app: shells and system tools are not allowed\' }\n    $program = StartMenuProgram $appId\n    & (Join-Path $env:SystemRoot \'explorer.exe\') (\'shell:AppsFolder\\\' + $appId)\n  } else { UiaErr \'uia_failed\' \'launch needs an exe or an appId\' }\n  $me = OwnerSid $PID; $sids = @{}\n  $running = $null -ne (OpenWindowOf $program $before $me)   # the app was open already: a title alone is then not enough\n  $begin = [DateTime]::UtcNow; $starting = 0; $held = \'\'; $heldAt = 0.0; $bestKey = \'\'\n  while ($true) {\n    Start-Sleep -Milliseconds 300\n    $t = ([DateTime]::UtcNow - $begin).TotalSeconds\n    $now = WindowSet; $best = $null; $rank = 99; $startup = $false\n    foreach ($k in $now.Keys) {\n      if ($before.ContainsKey($k)) { continue }\n      try { $c = $now[$k].Current; $id = $c.ProcessId; $title = $c.Name.ToLowerInvariant(); $cls = $c.ClassName } catch { continue }   # it closed while we looked\n      $r = 9; $file = ProgramOf $id\n      # a UWP app (Calculator) is shown by ApplicationFrameHost, so its pid is not the started one: the title decides\n      if ($proc -and $id -eq $proc.Id) { $r = 0 }\n      elseif ($starting -and $id -eq $starting) { $r = 0 }   # the program whose start-up window we saw\n      elseif ($program -and $file -eq $program) { $r = 0 }\n      elseif ($proc -and $base -and (ParentOf $id) -eq $proc.Id) { $r = 1 }   # R98: msedge_proxy.exe hands off to msedge.exe, a child, and exits\n      elseif ($running -or $starting) { continue }   # cu22: another program\'s window, whatever its title says\n      elseif ($hint -and $title.Contains($hint)) { $r = 1 }\n      elseif ($base) { $pn = \'\'; try { $pn = (Get-Process -Id $id -ErrorAction Stop).ProcessName.ToLowerInvariant() } catch { }; if ($pn -eq $base) { $r = 2 } elseif ($base -eq \'explorer\' -and $cls -eq \'CabinetWClass\') { $r = 2 } }\n      if ($r -eq 9 -or $r -gt $rank -or ($r -eq $rank -and $k -ne $held)) { continue }   # two that fit alike: stay with the one we are watching\n      if (-not $sids.ContainsKey($id)) { $sids[$id] = OwnerSid $id }\n      # cu22: never another Windows user\'s window. An owner that cannot be read is accepted only for the process we started and\n      # for a program Windows tells us runs as administrator (the owner\'s own yes on the screen)\n      if ($me -and $sids[$id] -ne $me -and -not ($proc -and $id -eq $proc.Id) -and ($sids[$id] -or [TrellisUiaNative]::Elevated($id) -ne 1)) { continue }\n      if (IsStartupWindow $now[$k]) { $startup = $true; $starting = $id; continue }\n      $rank = $r; $best = $now[$k]; $bestKey = $k\n    }\n    if ($best) {\n      # cu22: the answer is a window that stays; one that closes at once was a start-up picture, and the search goes on\n      if ($bestKey -ne $held) { $held = $bestKey; $heldAt = $t }\n      if ($t - $heldAt -ge 1.2 -or $t -ge 20) { try { return (WinInfo $best) } catch { $held = \'\' } }\n    } else {\n      $held = \'\'\n      if ($running -and -not $startup -and $t -ge 6) {\n        $w = OpenWindowOf $program $before $me\n        if ($w) { $i = WinInfo $w; $i[\'reused\'] = $true; return $i }\n        $running = $false\n      }\n    }\n    # 20 s at most while something of the app is showing: the overlord stops waiting for the whole answer at 30 s\n    if ($t -ge 20 -or ($t -ge 15 -and -not $best -and -not $startup)) { break }\n  }\n  if ($startup) { UiaErr \'uia_no_window\' \'the app is still starting: only its start-up window showed in 20 s. Open it again in a moment\' }\n  UiaErr \'uia_no_window\' \'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)\'\n}\n\n# v1.4.0 cu24 (why: docs/v1.4.0/cu20-desktop-open-close-diagnose.md B6; the route is cu25): close one window the way its X does,\n# with WindowPattern.Close. Kheira never answers what the app then asks: a save question is reported (asks_to_save) and the window\n# stays. What Kheira does not start it does not close either; closeRefusedToo are the programs a shell\'s window belongs to in\n# Windows Terminal. Same lists and texts as closeRefusal in helper.ts. Whether Kheira opened the window is the caller\'s to check.\n$script:closeRefusedToo = @(\'windowsterminal\', \'openconsole\')',
+    expected: /'started, but no window appeared in 15 s'/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:965:3
+✖ cu22: an open window with the right title of another program is never reused (1133.603901ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1030:3
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: /^started, but no window appeared in 15 s$/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:965:3
+✖ cu22: the open window of another Windows user is never reused (1055.748764ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1033:3
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: /^started, but no window appeared in 15 s$/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:965:3
+✖ cu22: an open window whose owner cannot be read is never reused (1151.619065ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1036:3
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: /^started, but no window appeared in 15 s$/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:965:3
+✖ cu22: a new window of another Windows user is never the answer (1254.403543ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1039:3
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: /^started, but no window appeared in 15 s$/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:965:3
+✖ cu22: a new window whose owner cannot be read, and that Windows does not say runs as administrator, is never the answer (1189.50186ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1042:3
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: /^started, but no window appeared in 15 s$/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:965:3
+✖ cu22: a browser started with a web address never takes the owner's open browser window (1123.537959ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1050:3
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: /^started, but no window appeared in 15 s$/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:965:3
+✖ cu22: a Start menu entry with arguments never takes another app's window of the same program (1206.152464ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1055:3
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: /^started, but no window appeared in 15 s$/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:965:3
+✖ cu22: File Explorer never answers the desktop or the taskbar (1300.125501ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1059:3
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: /^started, but no window appeared in 15 s$/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: the apps list drops an entry whose program is gone and adds programs found only as Start menu shortcut files and App Paths (1188.369737ms)
+  AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
+      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1605:27
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: an empty Windows list still gives the shortcut files; no shortcut folder and no App Paths still gives Windows' list (1188.879759ms)
+  AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
+      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1620:20
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf01 nf02: 'Blender' and 'Blender 5.3' resolve on the stale machine to Blender 5.3's program, started as a program (1201.121017ms)
+  AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
+      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1625:98
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf05 nf06: blender.exe, blender-launcher.exe and blender-launcher resolve to Blender 5.3's program (1165.558093ms)
+  AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
+      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1629:113
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf07 nf08: excel.exe resolves by App Paths to Excel's program; googleearth.exe to the Start menu's Google Earth Pro (1073.272652ms)
+  AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
+      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1633:56
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf29: 'Blend' on the stale machine names the two real apps, never Blender 3.5 (1030.643566ms)
+  AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
+      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1638:40
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf04: 'Blender 3.5' on the stale machine matches nothing, and the 3.5 Start menu id from an older list starts nothing (1050.426257ms)
+  AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
+      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1643:46
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf01: 'Blender' on the stale machine starts Blender 5.3's program and answers the Blender window its launcher opened (1055.962752ms)
+  AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
+      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1655:64
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf10 nf11: the unquoted full path with spaces starts that program and answers its window (3.63225ms)
+  AssertionError [ERR_ASSERTION]: C:\Program Files\Blender Foundation\Blender 5.3\blender.exe: A program to start must be a .exe file.
+      at resolved (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1600:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1662:31
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf18: the full path of Calculator's Store stub answers the Calculator window, which another program shows (1318.265683ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+  + actual - expected
+  
+  + 'uia_no_window'
+  - '264310'
+  
+      at answers (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:971:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1681:5
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'uia_no_window',
+    expected: '264310',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf34: a shell question after a Start menu start is said in its own words; nothing is answered; no administrator rights (1304.092911ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'
+  - `Windows did not open Blender 5.3: it showed its own window "Problem with Shortcut" instead: The item 'blender-launcher.exe' that this shortcut refers to has been changed or moved, so this shortcut will no longer work properly. Do you want to delete this shortcut? Kheira answered nothing; that window is still on the screen for you.`
+  
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1693:10
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: `Windows did not open Blender 5.3: it showed its own window "Problem with Shortcut" instead: The item 'blender-launcher.exe' that this shortcut refers to has been changed or moved, so this shortcut will no longer work properly. Do you want to delete this shortcut? Kheira answered nothing; that window is still on the screen for you.`,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: nf34: a File Explorer window that the shell opens instead of the app is named; a start with no window at all says only that (1261.542611ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'
+  - 'Windows did not open Blender 5.3: it showed its own window "Documents" instead. Kheira answered nothing; that window is still on the screen for you.'
+  
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1700:10
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: 'Windows did not open Blender 5.3: it showed its own window "Documents" instead. Kheira answered nothing; that window is still on the screen for you.',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/helper.test.ts:1552:3
+✖ cu29: 'administrator rights' is said only when Windows says the started program runs as administrator (1139.150879ms)
+  AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
+      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1710:3
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)',
+    expected: /^started, but no window appeared in 15 s \(Windows says it runs with administrator rights/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at src/desktop/launch.test.ts:233:1
+✖ cu29 nf01 nf02: 'Blender' and 'Blender 5.3' start Blender 5.3 by its program file, found from its Start menu shortcut (2.712797ms)
+  AssertionError [ERR_ASSERTION]: Blender: a program path is started as a program, never through the shell's list
+  + actual - expected
+  
+    {
+  +   appId: 'C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe',
+  -   args: [],
+  -   exe: 'C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe',
+      title: 'Blender 5.3'
+    }
+  
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:237:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { appId: 'C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe', title: 'Blender 5.3' },
+    expected: { exe: 'C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe', args: [], title: 'Blender 5.3' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/launch.test.ts:241:1
+✖ cu29 nf05 nf06: an exe file name finds the program a list entry starts (0.684696ms)
+  AssertionError [ERR_ASSERTION]: Kheira found no app called blender.exe. Closest in the Start menu: Blender 5.3, excel.exe, googleearth.exe, Blend for Visual Studio 2022, Excel.
+  
+  false !== true
+  
+      at ok (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:25:10)
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:243:36)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/launch.test.ts:249:1
+✖ cu29 nf07 nf08: excel.exe starts Excel by its App Paths entry; googleearth.exe the Start menu's Google Earth Pro (0.93897ms)
+  AssertionError [ERR_ASSERTION]: excel.exe
+  + actual - expected
+  
+    {
+  +   appId: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE',
+  +   title: 'excel.exe'
+  -   args: [],
+  -   exe: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE'
+    }
+  
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:252:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { appId: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE', title: 'excel.exe' },
+    expected: { exe: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE', args: [] },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/launch.test.ts:276:1
+✖ cu29 nf10 nf11: a full path with spaces and NO quotes is one program (backslash and forward slash) (0.505045ms)
+  AssertionError [ERR_ASSERTION]: A program to start must be a .exe file.
+  
+  false !== true
+  
+      at ok (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:25:10)
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:278:15)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at src/desktop/launch.test.ts:295:1
+✖ cu29 nf10: launchDesktopApp sends the whole unquoted path to the layer, with no Start menu list (0.355713ms)
+  Error [UiaError]: A program to start must be a .exe file.
+      at launchDesktopApp (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.ts:224:33)
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:298:19)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    code: 'uia_failed'
+  }
+
+test at src/desktop/launch.test.ts:303:1
+✖ cu29 nf18: the full path of a built-in's Store stub (calc.exe) tells the helper the window title to look for (0.690047ms)
+  AssertionError [ERR_ASSERTION]: "C:\Windows\System32\calc.exe"
+  + actual - expected
+  
+    {
+      args: [],
+      exe: 'C:\\Windows\\System32\\calc.exe',
+  -   title: 'Calculator'
+    }
+  
+      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:305:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: { exe: 'C:\\Windows\\System32\\calc.exe', args: [] },
+    expected: { exe: 'C:\\Windows\\System32\\calc.exe', args: [], title: 'Calculator' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+[ELIFECYCLE] Test failed. See above for more details.
