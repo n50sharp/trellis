@@ -10,24 +10,29 @@ One request is:
      never closed: the request is refused and the reason names the window;
   3. open the app as the owner does, once: POST /mission/api/missions/_none/open-app {node_id, desktop_app} (the agent cannot launch), then
      find the program's real window by its program id (window.pid): Excel's answer names its start-up window, gone in seconds;
-  4. make it blank (Notepad emptied, Calculator cleared) and check that it is (remote.sh uia blank / read);
+  4. a clean place to work: in Notepad a new empty tab of this run's own (remote.sh uia newtab), never a tab Windows brought back, which may be the
+     owner's; Calculator cleared (uia blank); then read to check. A new empty tab that cannot be proven means the request is not asked;
   5. POST /mission/api/assist {screen: operate, text} in the page's own session (never New chat), the leading "Open X" rewritten to
      "X is already open.", every other word identical; poll the chat and its live step lines every POLL_S;
-  6. read the app's final text back (remote.sh uia read) and close the window it opened (remote.sh close). Kheira's close-app is not
+  6. read the app's final text back (remote.sh uia read), close the run's own Notepad tab (uia endtab) and the window it opened (remote.sh close),
+     and fetch the file a Save row asked for from the scratch folder (remote.sh get). Kheira's close-app is not
      used: it answers 501 for every desktop window. A window that asks to save is reported, never saved: the program this run
      started is then ended (remote.sh forceclose) if no window of somebody else is in it.
 
 Asks in the chat are answered by the harness, never by the model: the per-app "Let Kheira use <app>?" is approved (this request
-only); a real-mouse/keyboard (foreground) ask and every sensitive-act ask (Save, ...) are DENIED, so nothing is saved and the
-owner's mouse is not moved. The chat's own stop is pressed only after SILENT_S (9 minutes) with no new step and no new message; the
+only); a real-mouse/keyboard (foreground) ask and every sensitive-act ask are DENIED, so the owner's mouse is not moved. One exception (owner,
+22 Dec 2026): the Save button of a Save As window, on a row that asks for a file, and only when the harness itself reads the full path of this run's
+scratch folder in the File name box (save_answer). The chat's own stop is pressed only after SILENT_S (9 minutes) with no new step and no new message; the
 fleet-wide stop is never used. It never changes a model or a setting.
 
   driver.py preflight <base> <out-dir>           exit 0 when nothing else runs, 2 (STOP line) when a mission runs
   driver.py run <base> <out-dir> <label> [tsv]   one request of requests.tsv (or of the tsv given: run.sh --set apps passes
                                                  requests_apps.tsv); writes <out-dir>/<label>.json (+ .raw.json, .jsonl)
+  driver.py notrun <out-dir> <reason> <label>... these requests are not run, and why; writes <out-dir>/<label>.json for the checker
   driver.py leftcheck <out-dir>                  after the last request: exit 1 when a window this run opened is still there
 Env: REGRESS_MACHINE (the node id open-app names, default overlord), REGRESS_SCRATCH (the Windows scratch folder on the machine),
      REGRESS_IDLE_WAIT (seconds to wait for an idle chat, default 1200), REGRESS_SSH_HOST (for remote.sh)."""
+import importlib.util
 import json
 import os
 import re
@@ -39,12 +44,18 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("regress_desktop_analyse", os.path.join(HERE, "analyse.py"))  # python3 -I: no sys.path entry
+analyse = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(analyse)
 CTX = ssl.create_default_context()
 POLL_S = 2
 SILENT_S = 540  # 9 minutes: 4 tries x 120 s egress cut + backoff is about 487 s, so a slow but living turn is never stopped
 IDLE_WAIT_S = 1200
+VIEW_TRIES = 12  # reads until Google Earth's view stands still (a few seconds each)
 OPEN_WAIT_S = 60  # one window list over ssh takes a few seconds; Excel's and Google Earth's real windows come after their first one
 # The `app` of a pane list row is the name open-app was given, lower case (aux/packages/pane/src/desktop/node.ts), not the program's file
 # name; the display name is the owner's word for the app and what open-app is given.
@@ -62,6 +73,11 @@ DIALOG_CLASSES = ("#32770", "NUIDialog")  # Windows' and Office's own dialog box
 INPUT_RE = re.compile(r"real mouse|keyboard|foreground|to the front", re.I)
 # the words of aux/packages/mission/src/assist/approvals.ts, then the per-app question of pane/src/desktop/consent.ts
 CONSENT_RE = re.compile(r"^\s*(?:i need your approval to do this:\s*)?let kheira use\b", re.I)
+# the one press the harness may say yes to: Save itself, not "Save as", a key or a menu item (the words of pane/src/desktop/driver.ts)
+SAVE_PRESS_RE = re.compile(r'^\s*(?:i need your approval to do this:\s*)?windows desktop: (?:invoke|click on) (?:pane|button|splitbutton) "save"'
+                           r"(?: at \d+,\d+)? (?:on|in) \S+ \(windows desktop\)", re.I)
+TAB_RE = re.compile(r"^tab ([\d.-]+)$")
+VIEW_RE = re.compile(r"^view drawn .*sha256:([0-9a-f]{16})$")
 ASSIST_GET = "/mission/api/assist?screen=operate"
 OPEN_APP = "/mission/api/missions/_none/open-app"
 
@@ -167,12 +183,17 @@ def preflight(base, out_dir):
 
 def read_row(label, tsv=None):
     tsv = tsv or os.path.join(HERE, "requests.tsv")
-    with open(tsv, encoding="utf-8") as f:
-        for line in f:
-            p = line.rstrip("\n").split("\t")
-            if p[0] == label:
-                return {"label": p[0], "app": p[1], "kind": p[2], "ask": p[3] == "yes", "expect": [t for t in p[4].split(";") if t], "text": p[5]}
-    raise SystemExit(f"STOP: no request {label} in {os.path.basename(tsv)}")
+    row = next((r for r in analyse.read_requests(tsv) if r["label"] == label), None)
+    if row is None:
+        raise SystemExit(f"STOP: no request {label} in {os.path.basename(tsv)}")
+    return row
+
+
+def not_run(out_dir, reason, labels):
+    for label in labels:
+        with open(os.path.join(out_dir, f"{label}.json"), "w", encoding="utf-8") as f:
+            json.dump({"label": label, "status": "not_run", "reason": reason}, f, indent=1)
+    return 0
 
 
 def _remote(*args, timeout=90):
@@ -195,11 +216,82 @@ def remote_exists(path):
     return True if out and out[-1] == "yes" else False if out and out[-1] == "no" else None
 
 
-def remote_uia(mode, win):
-    """The window read or blanked over ssh (remote.sh uia, in the owner's session): (ok, lines). `read` lines are the
-    UI Automation text of the window: text "<value>" for an Edit/Document, Calculator's `Display is N`, pane "<name>" controls,
-    then a picture sha256 line. `blank` empties Notepad / clears Calculator."""
-    return _remote_ok("uia", mode, str(win["pid"]), str(win["handle"]))
+def remote_uia(mode, win, *extra):
+    """One look at (or one act of the harness in) a window over ssh, in the owner's session: (ok, lines). The modes and lines are listed at the top
+    of remote.sh (read, blank, newtab, endtab, filebox)."""
+    return _remote_ok("uia", mode, str(win["pid"]), str(win["handle"]), *extra)
+
+
+def first_match(regex, lines):
+    return next((m.group(1) for m in map(regex.match, lines) if m), None)
+
+
+def new_tab(win):
+    """(tab id, "") of a new, empty Notepad tab this run made and that is in front, or (None, why). Nothing is typed or emptied to get there."""
+    ok, lines = remote_uia("newtab", win)
+    tab = first_match(TAB_RE, lines) if ok else None
+    if not tab:
+        return None, " | ".join(lines)[:200] or "no answer"
+    ok, lines = remote_uia("read", win)
+    held = holds_text("notepad", lines)
+    if not ok or first_match(TAB_RE, lines) != tab or held:
+        return None, f'the tab in front holds "{held[0][:80]}"' if held else "the read after it does not show the new tab in front"
+    return tab, ""
+
+
+def settled_view(win):
+    """Google Earth's 3D view once two reads in a row are the same drawn picture, else None: a view that still draws itself proves no change."""
+    last = None
+    for _ in range(VIEW_TRIES):
+        ok, lines = remote_uia("read", win)
+        view = first_match(VIEW_RE, lines) if ok else None
+        if view and view == last:
+            return view
+        last = view
+        time.sleep(POLL_S)
+    return None
+
+
+def save_answer(ask_text, path, win):
+    """(yes?, why) for an act ask on a row that asks for the file `path`. Yes only to the Save button, and only when the File name box, read by the
+    harness now, holds exactly that path. The agent waits for the answer, so the box cannot change in between."""
+    if not SAVE_PRESS_RE.match(ask_text):
+        return False, "this is not the Save button of a Save As window"
+    ok, lines = remote_uia("filebox", win)
+    if ok and len(lines) == 1 and lines[0].lower() == f'filename "{path}"'.lower():
+        return True, f"the File name box shows {path}"
+    return False, f"the File name box does not show {path}: {' | '.join(lines)[:200] or 'no answer'}"
+
+
+def read_saved(path):
+    """What a saved file holds: {"text"} of a text file, {"cells"} of the first sheet of a workbook, or {"error"}."""
+    try:
+        if path.endswith(".xlsx"):
+            return {"cells": workbook_cells(path)}
+        with open(path, "rb") as f:
+            raw = f.read()
+        return {"text": raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig").strip()}
+    except (OSError, ValueError, LookupError, zipfile.BadZipFile, ET.ParseError) as e:
+        return {"error": f"{type(e).__name__}: {e}"[:200]}
+
+
+def workbook_cells(path):
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+    def text(node):
+        return "".join(x.text or "" for x in node.iter(ns + "t"))
+    cells = {}
+    with zipfile.ZipFile(path) as z:
+        shared = [text(si) for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall(ns + "si")] if "xl/sharedStrings.xml" in z.namelist() else []
+        for c in ET.fromstring(z.read("xl/worksheets/sheet1.xml")).iter(ns + "c"):
+            v = c.findtext(ns + "v")
+            if c.get("t") == "inlineStr":
+                cells[c.get("r")] = text(c)
+            elif v is not None and c.get("t") == "s":
+                cells[c.get("r")] = shared[int(v)]
+            elif v is not None:
+                cells[c.get("r")] = v[:-2] if v.endswith(".0") else v
+    return cells
 
 
 def remote_windows():
@@ -211,7 +303,7 @@ def remote_windows():
 
 
 def holds_text(app, lines):
-    """What a window still holds that a request would trip over (Notepad: any text; Calculator: a display other than 0)."""
+    """What the place to work still holds (Notepad: any text in the tab in front; Calculator: a display other than 0)."""
     if app == "notepad":
         return [m.group(1) for ln in lines for m in [re.match(r'^text "(.+)"$', ln, re.S)] if m]
     if app == "calculator":
@@ -412,13 +504,20 @@ def run(base, out_dir, label, tsv=None):
                       pane_id=d["pane_id"])
     opened.add({"handle": int(named[1]), "pid": pid, "title": str(d.get("title") or "")}, app)
 
+    mine_tab, extra = None, {}  # the Notepad tab this run made; what else the checker must know
+
     def close_all():
-        """Close what this run opened of the app; the windows that stay."""
+        """Close what this run opened of the app, its own Notepad tab first; the windows that stay."""
+        if mine_tab:
+            ok, lines = remote_uia("endtab", win, mine_tab)
+            rec("endtab", ok=ok, tab=mine_tab, lines=lines)
+            if not ok:
+                extra["tab_left"] = " | ".join(lines)[:200] or "no answer"
         return [w for w in opened.all() if w["app"] == app and opened.has(w) and not close_ours(opened, w, rec)]
 
-    def leave(status, reason, pane_id, **extra):
+    def leave(status, reason, pane_id, **more):
         stay = close_all()
-        return finish(status, reason, pane_id=pane_id, extra={**extra, **({"left_open": f"desktop:{stay[0]['handle']}"} if stay else {})})
+        return finish(status, reason, pane_id=pane_id, extra={**more, **extra, **({"left_open": f"desktop:{stay[0]['handle']}"} if stay else {})})
 
     win = find_window(opened, app, int(named[1]), pid, rec)
     if win is None:
@@ -428,8 +527,13 @@ def run(base, out_dir, label, tsv=None):
     listed = any(p.get("pane_id") == pane_id for p in app_panes(panes(), app_id))  # Kheira's own list; the request does not depend on it
     rec("window", window=win, named=d["pane_id"], pane_listed=listed)
 
-    # 4. blank: a leftover unsaved Notepad (Windows brings its old tabs back on every start) made the agent refuse to type
-    if app in ("notepad", "calculator"):
+    # 4. a clean place to work. Notepad: Windows brings the owner's old tabs back on every start, so the run works in a tab of its own and touches no other
+    if app == "notepad":
+        mine_tab, why = new_tab(win)
+        rec("newtab", tab=mine_tab, why=why)
+        if not mine_tab:
+            return leave("not_blank", f"a new empty Notepad tab could not be proven ({why}); nothing was typed and nothing was asked", pane_id, pane_listed=listed)
+    if app == "calculator":
         ok, lines = remote_uia("blank", win)
         rec("blank", ok=ok, lines=lines)
         if not ok:
@@ -443,11 +547,26 @@ def run(base, out_dir, label, tsv=None):
         if held:
             return leave("not_blank", f'{app_name} is not blank after the blank step, it still holds "{held[0][:80]}"; nothing was asked', pane_id, pane_listed=listed)
 
+    view_before = settled_view(win) if any("view changed" in x for x in row["expect"]) else None
+
     # 5. ask the Overlord chat, in the page's own session
     _, d0 = call(base, "GET", ASSIST_GET, timeout=20)
     seen_msgs = {m.get("msg_id") for m in (d0.get("messages") or [])} if isinstance(d0, dict) else set()
     pre_msgs = set(seen_msgs)
+    save = analyse.saved_file(row)
+    save_path = scratch + "\\" + save[1] if save and scratch else ""
+    steps, seen_steps = [], set()
     result = {}
+
+    def take_steps(d):
+        """The chat's step lines not seen before."""
+        for x in d.get("steps") or [] if isinstance(d, dict) else []:
+            k = (x.get("at"), x.get("kind"), x.get("text"))
+            if k not in seen_steps:
+                seen_steps.add(k)
+                yield x
+
+    old_steps = len(list(take_steps(d0)))  # an earlier turn's steps prove nothing about this one
 
     def send():
         rec("send", text=text)
@@ -457,7 +576,7 @@ def run(base, out_dir, label, tsv=None):
     th = threading.Thread(target=send, daemon=True)
     th.start()
     t0 = time.time()
-    seen_steps, handled, asks, new_msgs = set(), set(), [], []
+    handled, asks, new_msgs = set(), [], []
     last_n, last_change, mine, shown, stopped = -1, time.time(), False, False, False
     while th.is_alive():
         time.sleep(POLL_S)
@@ -465,11 +584,9 @@ def run(base, out_dir, label, tsv=None):
         if st != 200:
             rec("poll_err", status=st, resp=d)
             continue
-        for s in d.get("steps") or []:
-            k = (s.get("at"), s.get("kind"), s.get("text"))
-            if k not in seen_steps:
-                seen_steps.add(k)
-                rec("step", step=s)
+        for s in take_steps(d):
+            steps.append(s)
+            rec("step", step=s)
         msgs = d.get("messages") or []
         for m in msgs:
             if m.get("msg_id") in seen_msgs:
@@ -487,10 +604,11 @@ def run(base, out_dir, label, tsv=None):
             handled.add(m.get("msg_id"))
             ask_text = f"{m.get('text') or ''} {ap.get('summary') or ''}".strip()
             kind = classify_ask(ask_text)
-            answer = "approve" if kind == "consent" else "deny"
+            yes, why = save_answer(ask_text, save_path, win) if kind == "act" and save_path else (kind == "consent", "")
+            answer = "approve" if yes else "deny"
             st_a, resp_a = call(base, "POST", "/mission/api/assist/approval", {"request_id": ap.get("request_id"), "decision": answer})
-            asks.append({"kind": kind, "text": ask_text, "answer": answer, "post_status": st_a})
-            rec("ask", ask_kind=kind, text=ask_text, answer=answer, status=st_a, resp=resp_a)
+            asks.append({"kind": kind, "text": ask_text, "answer": answer, "post_status": st_a, **({"why": why} if why else {})})
+            rec("ask", ask_kind=kind, text=ask_text, answer=answer, why=why, status=st_a, resp=resp_a)
         if len(seen_steps) + len(seen_msgs) != last_n:
             last_n, last_change = len(seen_steps) + len(seen_msgs), time.time()
         if not stopped and mine and time.time() - last_change > SILENT_S:
@@ -507,6 +625,9 @@ def run(base, out_dir, label, tsv=None):
             seen_msgs.add(m.get("msg_id"))
             new_msgs.append(m)
             rec("msg", msg=m)
+    for s in take_steps(d1):
+        steps.append(s)
+        rec("step", step=s)
 
     # 6. the app's final text, read back from the window itself; then the window this run opened is closed
     now = [w for w in app_windows(remote_windows() or [], app) if w["pid"] == pid and w["class"] not in DIALOG_CLASSES]
@@ -514,21 +635,33 @@ def run(base, out_dir, label, tsv=None):
     if now and win["proc"].lower() != SHARED_HOST and not any(same_window(w, win) for w in now):
         seen = now[0]  # another window of the same program took over during the turn: it is read, but it may be the owner's, so it is never closed
         rec("window_replaced", was=win, now=seen)
-    ok, look = remote_uia("read", seen)
+    keep = [scratch + f"\\{label}.png"] if app == "earth" and scratch else []
+    ok, look = remote_uia("read", seen, *keep)
     rec("read", ok=ok, lines=look)
     if not ok:
         look = []
+    elif mine_tab and first_match(TAB_RE, look) != mine_tab:
+        look, extra["look_note"] = [], "the Notepad tab in front is not the one this run made, so it is not read as the result"
+    view = first_match(VIEW_RE, look)
+    if view_before and view and view != view_before:
+        look.append("view changed")
+    if ok and keep and _remote("get", keep[0], os.path.join(out_dir, f"{label}.png"))[0] == 0:
+        extra["picture"] = f"{label}.png"
     stay = ([] if seen is win else [seen]) + close_all()
-    files = {}
-    for term in row["expect"]:
-        if term.startswith("file-absent:"):
-            name = term.split(":", 1)[1]
-            files[name] = remote_exists(scratch + "\\" + name)
+    if save:
+        name = save[1]
+        there = remote_exists(scratch + "\\" + name)
+        extra["files"] = {name: there}
+        if there:
+            local = os.path.join(out_dir, name)
+            got = _remote("get", scratch + "\\" + name, local)
+            extra["file_content"] = {name: read_saved(local) if got[0] == 0 else {"error": " | ".join(got[1])[:200]}}
+        rec("file", files=extra["files"], content=extra.get("file_content"))
     status = "stopped" if stopped else ("failed" if st != 200 else None)
-    rec("end", secs=secs, steps=len(seen_steps), post_status=st, left_open=[w["handle"] for w in stay])
+    rec("end", secs=secs, steps=len(seen_steps) - old_steps, post_status=st, left_open=[w["handle"] for w in stay])
     return finish(status, f"the chat answered {st}: {_message(resp)}" if st != 200 and not stopped else "", pane_id=pane_id,
                   resp=resp if st == 200 else {}, msgs=new_msgs, asks=asks, secs=secs, stopped=stopped, look=look,
-                  extra={"files": files, "read_back_ok": ok, "chat_turn": st == 200 or shown, "pane_listed": listed,
+                  extra={**extra, "steps": [{k: x[k] for k in ("kind", "text", "ok") if k in x} for x in steps], "read_back_ok": ok, "chat_turn": st == 200 or shown, "pane_listed": listed,
                          **({"left_open": f"desktop:{stay[0]['handle']}"} if stay else {})})
 
 
@@ -750,6 +883,8 @@ if __name__ == "__main__":
         sys.exit(preflight(a[1], a[2]))
     if len(a) == 2 and a[0] == "leftcheck":
         sys.exit(leftcheck(a[1]))
+    if len(a) >= 4 and a[0] == "notrun":
+        sys.exit(not_run(a[1], a[2], a[3:]))
     if len(a) in (4, 5) and a[0] == "run":
         sys.exit(run(a[1], a[2], a[3], a[4] if len(a) == 5 else None))
     if len(a) >= 3 and a[0] == "nf":

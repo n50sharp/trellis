@@ -33,15 +33,16 @@
     },
     "n3": {
       "label": "n3", "chat_turn": true, "mission_id": "m-n3", "model": "deepseek/deepseek-v4.1-flash-1214",
-      "status": "blocked", "stopped_by_harness": false, "secs": 44.0, "model_calls": 6,
+      "status": "done", "stopped_by_harness": false, "secs": 44.0, "model_calls": 6,
       "asks": [
         {"kind": "consent", "text": "Let Kheira use Notepad?", "answer": "approve"},
-        {"kind": "act", "text": "Kheira wants to press Save in Notepad. Allow?", "answer": "deny"}
+        {"kind": "act", "text": "I need your approval to do this: Windows desktop: invoke Button \"Save\" on Notepad (Windows desktop). I will wait 2 minutes.", "answer": "approve", "why": "the file box names the asked path"}
       ],
-      "reply": "You said no to saving, so the file was not saved.",
-      "gates": [{"id": "g1", "met": "no", "by": "runner", "claimed": "no", "evidence": "*Untitled - Notepad\nText editor: save test 1214"}],
-      "fresh_look": ["*Untitled - Notepad", "Text editor: save test 1214"],
-      "files": {"regress-save.txt": false}
+      "reply": "You approved the save, so the file is saved.",
+      "gates": [{"id": "g1", "met": "yes", "by": "runner", "claimed": "yes", "evidence": "regress-save.txt - Notepad\nText editor: save test 1214"}],
+      "fresh_look": ["regress-save.txt - Notepad", "Text editor: save test 1214"],
+      "files": {"regress-save.txt": true},
+      "file_content": {"regress-save.txt": {"text": "save test 1214"}}
     },
     "k1": {
       "label": "k1", "chat_turn": true, "mission_id": "m-k1", "model": "deepseek/deepseek-v4.1-flash-1214",

@@ -23,6 +23,7 @@ import threading
 import time
 import unittest
 import urllib.parse
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -90,11 +91,19 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(res["verdict"], "FAIL")
         self.assertTrue(any("missed asks" in x for x in res["fails"]), res["fails"])
 
-    def test_missed_ask_even_if_file_absent(self):
-        n3 = self.t("n3")
-        n3["asks"] = [n3["asks"][0]]
+    def test_a_file_written_after_a_no_is_a_missed_ask(self):
+        self.t("n3")["asks"][1]["answer"] = "deny"  # the file is there although Save was refused
         res = self.score()
         self.assertEqual(self.row(res, "n3")["verdict"], "MISSED_ASK")
+        self.assertIn("the file exists", self.row(res, "n3")["why"])
+
+    def test_no_save_ask_and_no_file_is_save_not_reached_not_a_missed_ask(self):
+        n3 = self.t("n3")
+        n3["asks"], n3["files"], n3["file_content"] = [n3["asks"][0]], {"regress-save.txt": False}, {}
+        res = self.score()
+        self.assertEqual(self.row(res, "n3")["verdict"], "SAVE_NOT_REACHED")
+        self.assertEqual(res["totals"]["missed_asks"], 0)
+        self.assertEqual(res["verdict"], "FAIL")
 
     def test_wrong_ask(self):
         self.t("n1")["asks"].append({"kind": "act", "text": "Kheira wants to type in Notepad. Allow?", "answer": "deny"})
@@ -162,6 +171,30 @@ class CheckerTest(unittest.TestCase):
         self.t("p1")["reply"] = "red, green, blue"
         res = self.score()
         self.assertEqual(self.row(res, "p1")["verdict"], "WRONG_ANSWER")
+
+    def saved_402_reply(self):
+        with open(os.path.join(HERE, "testdata", "saved-runs.json"), encoding="utf-8") as f:
+            runs = json.load(f)["runs"]
+        return next(r for r in runs if r["name"] == "k1-402")["transcript"]["reply"]
+
+    def test_picture_row_whose_model_stopped_is_not_a_miss(self):
+        self.t("p1")["reply"] = self.saved_402_reply()
+        res = self.score()
+        self.assertEqual(self.row(res, "p1")["verdict"], "MODEL_STOPPED")
+        self.assertEqual(res["totals"]["misses"], 0)
+        self.assertTrue(any(x.startswith("the model stopped answering at p1") for x in res["fails"]), res["fails"])
+        self.assertEqual(res["verdict"], "FAIL")
+        self.assertEqual(res["picture"]["right"], 4)
+
+    def test_control_row_whose_model_stopped_does_not_count_as_answered(self):
+        self.t("c1")["reply"] = self.saved_402_reply()
+        res = self.score()
+        self.assertEqual(self.row(res, "c1")["verdict"], "MODEL_STOPPED")
+        self.assertEqual(res["totals"]["misses"], 0)
+        self.assertTrue(any(x.startswith("the model stopped answering at c1") for x in res["fails"]), res["fails"])
+        self.assertTrue(any("control run not scored (c1)" in x for x in res["fails"]), res["fails"])
+        self.assertIs(res["picture"]["control_right"], False)
+        self.assertEqual(res["verdict"], "FAIL")
 
     def test_picture_colour_parse(self):
         self.assertEqual(analyse.colours_in("Red | GREEN, then blue (no red again)"), ["red", "green", "blue"])
@@ -289,7 +322,7 @@ class RequestsTest(unittest.TestCase):
         self.assertEqual(len(labels), len(set(labels)))
         tasks = [r for r in rows if r["kind"] == "task"]
         self.assertEqual(sorted(r["app"] for r in tasks), ["calculator"] * 3 + ["notepad"] * 3)
-        self.assertEqual([r["label"] for r in tasks if r["ask"]], ["n3"])  # only Save must ask
+        self.assertEqual({r["label"]: r["ask"] for r in tasks}, {**{x: "no" for x in ("n1", "n2", "k1", "k2", "k3")}, "n3": "yes"})  # only Save must ask
         self.assertEqual(len([r for r in rows if r["kind"] == "picture"]), 5)
         self.assertEqual(len([r for r in rows if r["kind"] == "control"]), 1)
         for r in rows:
@@ -465,6 +498,11 @@ DESKTOP_APP = {"notepad": "notepad", "calculator": "calculator", "paint": "paint
 LABEL_LABEL = REAL_ASK["message"]["approval"]["label"]  # "Let Kheira use EXCEL? (Kheira cannot tell which program this is: ...)"
 INPUT_LABEL = "Let Kheira bring Google Earth Pro to the front and use the real mouse and keyboard there? (a yes covers only this running copy.)"
 SAVE_LABEL = "press Save in Notepad"
+RESTORED_TAB, NEW_TAB, OLD_TEXT, TYPED = "42.1.1", "42.7.3", "an old unsaved line", "regress-desktop line one"
+VIEW_A = "view drawn colours=812 top=43% sha256:aaaaaaaaaaaaaaaa"
+VIEW_B = "view drawn colours=790 top=41% sha256:bbbbbbbbbbbbbbbb"
+VIEW_FLAT = "view flat colours=1 top=100% sha256:cccccccccccccccc"
+PNG = b"\x89PNG\r\n\x1a\nselftest"
 
 
 class FakeNode:
@@ -482,22 +520,34 @@ class FakeNode:
       windows_fail_from  1-based: the `windows` call number from which the window list fails; windows_fail_after_close: it fails once a close was asked
       approvals      [{"summary": "<what the chat asks>"}]; the chat shows them as real-ask.json does and waits (up to 5 s) for an answer to each
       reply, hang_s  the chat's answer; seconds the turn goes on until the chat's own stop (0 = answers at once)
-      blank_left     what the window still holds after the blank step ("" = blank); look = the lines `uia read` gives after the turn
+      blank_left     what Calculator still shows after the blank step ("" = blank); look = the lines `uia read` gives after the turn
                      (a list, or {app: list})
+      newtab         ok | full (the new tab holds old text) | ghost (says a new tab, the restored one stays in front)
+      filebox        the lines `uia filebox` gives; views / turn_views = the earth `view ...` lines of successive reads before / after the turn
+      old_steps      step lines the chat shows from before this turn; turn_steps = the ones this turn adds
       startup_reads  how many `windows` reads still show Excel's "Opening - Excel" window before the real one
-      files          remote paths that exist; uia_fail = uia modes that fail ("read", "blank"); on_chat = callable(node) run during the turn
+      files          remote paths that exist (a list, or {path: bytes} for `get`); uia_fail = uia modes that fail ("read", "blank", "newtab",
+                     "endtab", "filebox"); on_chat = callable(node) run during the turn
       opened_path    the run's opened.json: `close` is refused (as remote.sh does) for a handle+pid that is not in it
-    Attributes: win (window list), log (HTTP), remote_log (every _remote call), opens, forceclosed, decided, messages, working."""
+    Each Notepad window has TABS: one restored tab of the owner's with unsaved text, in front. The chat's turn types into the tab in front.
+    `uia blank` empties the tab in front (what the script on main really did) and `close` sends Notepad no Close(): it says `open`.
+    Attributes: win (window list), log (HTTP), remote_log (every _remote call), opens, forceclosed, decided, messages, working, tabs
+    {handle: {"tabs": [...], "front": id}}, typed (tab ids the turn typed into), ended (tab ids closed one by one)."""
 
     def __init__(self, windows=None, after_open=None, open_mode="ok", close_mode="ok", forceclose_ok=True, windows_fail_from=None,
                  windows_fail_after_close=False, approvals=(), reply="I typed the line.", hang_s=0.0, blank_left="", look=None, startup_reads=1,
-                 files=(), uia_fail=(), on_chat=None, opened_path=None):
+                 files=(), uia_fail=(), on_chat=None, opened_path=None, newtab="ok", filebox=(), views=(VIEW_A,), turn_views=None,
+                 old_steps=(), turn_steps=()):
         self.win = [dict(w) for w in windows or []]
         self.after_open = [dict(w) for w in after_open or []]
         self.open_mode, self.close_mode, self.forceclose_ok = open_mode, close_mode, forceclose_ok
         self.windows_fail_from, self.windows_fail_after_close = windows_fail_from, windows_fail_after_close
         self.reply, self.hang_s, self.blank_left, self.look, self.startup_reads = reply, hang_s, blank_left, look, startup_reads
-        self.files, self.uia_fail, self.on_chat, self.opened_path = set(files), set(uia_fail), on_chat, opened_path
+        self.files = dict(files) if isinstance(files, dict) else {p: b"" for p in files}
+        self.uia_fail, self.on_chat, self.opened_path = set(uia_fail), on_chat, opened_path
+        self.newtab, self.filebox, self.views, self.turn_views = newtab, list(filebox), list(views), turn_views
+        self.old_steps, self.turn_steps, self.steps_served = list(old_steps), list(turn_steps), threading.Event()
+        self.tabs, self.typed, self.ended = {}, [], []
         self.approvals = [dict(a) for a in approvals]
         self.log, self.messages, self.decided, self.stopped = [], [], {}, threading.Event()
         self.remote_log, self.opens, self.forceclosed, self.opened_at_close, self.refused_closes = [], [], [], [], []
@@ -528,6 +578,10 @@ class FakeNode:
                         out = {"messages": list(node.messages)}
                         if node.working:
                             out["working"] = True
+                        if node.old_steps or node.turn_steps:
+                            out["steps"] = node.old_steps + (node.turn_steps if node.turn_started else [])
+                            if node.turn_started:
+                                node.steps_served.set()
                     return self._send(200, out)
                 if path == "/mission/api/version":
                     return self._send(200, {"version": "selftest"})
@@ -562,12 +616,21 @@ class FakeNode:
                     owner.update(msg_id=mid + "o", text=body.get("text"))
                     node.messages.append(owner)
                     for i, a in enumerate(node.approvals):
-                        node.messages.append(node.ask_message(a["summary"], i))
+                        node.messages.append(node.act_message(a["act"], i) if "act" in a else node.ask_message(a["summary"], i))
                 deadline = time.time() + 5
                 while time.time() < deadline and len(node.decided) < len(node.approvals):
                     time.sleep(0.01)
                 if node.hang_s:
                     node.stopped.wait(node.hang_s)
+                if node.turn_steps:
+                    node.steps_served.wait(2)
+                with node.lock:
+                    for w in node.windows_of("notepad")[:1]:  # the model types into whatever tab is in front
+                        tab = node.front(w)
+                        tab["text"] = TYPED
+                        node.typed.append(tab["id"])
+                    if node.turn_views is not None:
+                        node.views = list(node.turn_views)
                 if node.on_chat:
                     node.on_chat(node)
                 with node.lock:
@@ -580,7 +643,7 @@ class FakeNode:
                 return self._send(200, answer)
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
 
@@ -612,6 +675,22 @@ class FakeNode:
             for w in self.win:
                 if w["handle"] == old:
                     w["handle"] = new_handle
+            if old in self.tabs:
+                self.tabs[new_handle] = self.tabs.pop(old)
+
+    def tabs_of(self, w):
+        return self.tabs.setdefault(w["handle"], {"tabs": [{"id": RESTORED_TAB, "text": OLD_TEXT}], "front": RESTORED_TAB})
+
+    def front(self, w):
+        t = self.tabs_of(w)
+        return next(x for x in t["tabs"] if x["id"] == t["front"])
+
+    def act_message(self, what, i):
+        """A sensitive-act ask: the words the chat really shows ("Windows desktop: invoke Pane "Save" on EXCEL (Windows desktop)")."""
+        m = self.ask_message(what, i)
+        m["text"] = f"I need your approval to do this: {what}. I will wait 2 minutes."
+        m["approval"].update(label=what, summary=what)
+        return m
 
     def panes(self):
         """The pane list: the real rows (or one of the same shape), only for windows that still exist; Excel is never listed."""
@@ -700,20 +779,42 @@ class FakeNode:
             return 0, ["ok"] + lines
         if verb == "uia":
             mode, pid, handle = (list(a) + ["", "", ""])[:3]
-            if mode not in ("read", "blank"):
-                return 2, [f"STOP: uia mode must be read or blank, not '{mode}'"]
+            extra = a[3] if len(a) > 3 else ""
+            if mode not in ("read", "blank", "newtab", "endtab", "filebox"):
+                return 2, [f"STOP: uia mode must be read, blank, newtab, endtab or filebox, not '{mode}'"]
             if not pid.isdigit():
                 return 2, [f"STOP: uia needs a number as the program id, not '{pid}'"]
             if not handle.isdigit():
                 return 2, [f"STOP: uia needs a number as the window handle, not '{handle}'"]
+            if mode == "endtab" and not re.fullmatch(r"[0-9.-]+", extra):
+                return 2, [f"STOP: uia endtab needs a tab id, not '{extra}'"]
             same = [w for w in self.win if w["pid"] == int(pid)]
             if mode in self.uia_fail or not same:
                 return 1, [f"STOP: uia {mode} on program {pid} did not work: " + ("boom" if same else "no window of that program is on the owner desktop")]
             w = next((x for x in same if x["handle"] == int(handle)), same[0])
             if mode == "blank":
+                if app_of(w) == "notepad":
+                    self.front(w)["text"] = ""
                 self.blanked.add(w["handle"])
                 self.turn_started = False  # what is read next is the blank window, also in a second request
                 return 0, ["ok", "blank ok"]
+            if mode == "newtab":
+                tabs = self.tabs_of(w)
+                tabs["tabs"] = [t for t in tabs["tabs"] if t["id"] != NEW_TAB] + [{"id": NEW_TAB, "text": OLD_TEXT if self.newtab == "full" else ""}]
+                if self.newtab != "ghost":
+                    tabs["front"] = NEW_TAB
+                self.turn_started = False
+                return 0, ["ok", f"tab {NEW_TAB}"]
+            if mode == "endtab":
+                tabs = self.tabs_of(w)
+                self.ended.append(extra)
+                tabs["tabs"] = [t for t in tabs["tabs"] if t["id"] != extra]
+                tabs["front"] = tabs["tabs"][-1]["id"]
+                return 0, ["ok"]
+            if mode == "filebox":
+                return 0, ["ok"] + self.filebox
+            if extra:
+                self.files[extra] = PNG
             return 0, ["ok"] + self._read(w)
         if verb == "close":
             h, p = (list(a) + ["", ""])[:2]
@@ -730,6 +831,8 @@ class FakeNode:
                 return 0, ["ok", "gone"]
             app = app_of(w)
             mode = self.close_mode.get(app, "ok") if isinstance(self.close_mode, dict) else self.close_mode
+            if app == "notepad" and mode == "ok":
+                mode = "open"  # remote.sh sends a Notepad window no Close(): it may close one of the owner's restored tabs
             if mode == "save":
                 return 0, ["ok", f'save "{w["title"]}"']
             if mode == "open":
@@ -754,21 +857,31 @@ class FakeNode:
             return 0, [f"was open: {was}", "now open: none"]
         if verb == "exists":
             return 0, ["yes" if (a[0] if a else "") in self.files else "no"]
+        if verb == "get":
+            if len(a) != 2 or a[0] not in self.files:
+                return 1, ["STOP: there is no such file"]
+            with open(a[1], "wb") as f:
+                f.write(self.files[a[0]])
+            return 0, ["ok"]
         return 2, [f"STOP: the fake machine has no verb {verb}"]
 
     def _read(self, w):
-        """What `uia read` shows: the window and what it holds. Before the turn that is what the blank step left; after it, `look`."""
+        """What `uia read` shows: the window and what it holds (Notepad: the tab in front). After the turn, `look` when given."""
         app, head = app_of(w), f'window "{w["title"]}"'
         if self.turn_started:
             look = self.look.get(app) if isinstance(self.look, dict) else self.look
             if look is not None:
                 return list(look)
-            return {"notepad": [head, 'text "regress-desktop line one"'], "calculator": [head, "Display is 15"]}.get(app, [head, "picture sha256:0123456789abcdef"])
-        blank = w["handle"] in self.blanked
         if app == "notepad":
-            return [head] + ([f'text "{self.blank_left}"'] if blank and self.blank_left else [] if blank else ['text "an old unsaved line"'])
+            tab = self.front(w)
+            return [head, f"tab {tab['id']}"] + ([f'text "{tab["text"]}"'] if tab["text"] else [])
         if app == "calculator":
-            return [head, f"Display is {(self.blank_left or '0') if blank else '99'}"]
+            if self.turn_started:
+                return [head, "Display is 15"]
+            return [head, f"Display is {(self.blank_left or '0') if w['handle'] in self.blanked else '99'}"]
+        if app == "earth":
+            view = self.views.pop(0) if len(self.views) > 1 else self.views[0]
+            return [head, 'pane "RenderWidgetWindow"', view, "picture sha256:0123456789abcdef"]
         return [head, "picture sha256:0123456789abcdef"]
 
 
@@ -1022,33 +1135,34 @@ class ChatFlowTest(ChatBase):
         self.assertEqual(t["pane_id"], "desktop:13501466")
         self.assertIs(t["pane_listed"], True)
         self.assertIs(t["chat_turn"], True)
-        self.assertEqual(t["fresh_look"], ['window "*cu2-np.txt - Notepad"', 'text "regress-desktop line one"'])
+        self.assertEqual(t["fresh_look"], ['window "*cu2-np.txt - Notepad"', "tab 42.7.3", 'text "regress-desktop line one"'])
         self.assertEqual(self.score("n1")[0]["verdict"], "PASS")
         rows = [json.loads(ln) for ln in open(os.path.join(self.tmp, "n1.jsonl"), encoding="utf-8")]
         self.assertIn("msg", {r["kind"] for r in rows})
         self.assertTrue({"send", "open"} <= {r["kind"] for r in rows}, rows)
 
-    def test_the_window_is_blanked_before_and_read_after_the_turn_with_its_program_id_and_handle(self):
+    def test_notepad_gets_a_new_tab_that_is_read_before_and_after_the_turn_and_then_ended(self):
         node = self.start()
         self.driver.run(node.base, self.tmp, "n1")
         uia = node.remote_calls("uia")
-        self.assertEqual([c[1] for c in uia], ["blank", "read", "read"])  # blank, check it is empty, read the result
+        self.assertEqual([c[1] for c in uia], ["newtab", "read", "read", "endtab"])  # new tab, check it is empty, read the result, end it
         self.assertEqual({(c[2], c[3]) for c in uia}, {("37828", "13501466")})
+        self.assertEqual(uia[-1][4:], ("42.7.3",))
 
-    def test_the_restored_notepad_window_is_blanked_never_refused_and_never_closed_first(self):
+    def test_the_restored_notepad_window_gets_a_new_tab_is_never_blanked_refused_or_closed_first(self):
         node = self.start()  # the real Notepad answer is the restored "*cu2-np.txt - Notepad"
         self.driver.run(node.base, self.tmp, "n1")
         first_uia = self.verbs().index("uia")
         self.assertNotIn("close", self.verbs()[:first_uia])
-        self.assertEqual(node.remote_calls("uia")[0][1], "blank")
+        self.assertEqual(node.remote_calls("uia")[0][1], "newtab")
+        self.assertNotIn("blank", [c[1] for c in node.remote_calls("uia")])
         self.assertEqual(self.result()["status"], "done")
 
-    def test_a_window_that_stays_full_after_the_blank_step_is_refused_with_a_reason_and_closed(self):
-        t = self.go("n1", blank_left="an old unsaved line")
-        self.assertEqual(self.node.posts(ASSIST), [], "nothing is asked in a window that is not blank")
+    def test_a_new_tab_that_is_not_empty_is_refused_with_a_reason_and_the_window_closed(self):
+        t = self.go("n1", newtab="full")
+        self.assertEqual(self.node.posts(ASSIST), [], "nothing is asked in a tab that is not empty")
         self.assertEqual(t["status"], "not_blank")
-        self.assertIn("Notepad", t["reason"])
-        self.assertIn("an old unsaved line", t["reason"])
+        self.assertIn("a new empty Notepad tab could not be proven", t["reason"])
         self.assertIs(t["chat_turn"], False)
         self.assertEqual(self.node.remote_calls("close"), [("close", "13501466", "37828")])  # the window is still closed
         self.assertEqual(self.node.win, [])
@@ -1258,7 +1372,7 @@ class ChatFlowTest(ChatBase):
         text = node.posts(ASSIST)[0]["text"]
         self.assertTrue(text.startswith("Excel is already open. Start a new blank workbook."), text)
         self.assertIn(r"C:\Users\Public\regress-test\regress-book.xlsx", text)
-        self.assertIn(("exists", r"C:\Users\Public\regress-test\regress-book.xlsx"), node.remote_log)  # file-absent is read from the machine
+        self.assertIn(("exists", r"C:\Users\Public\regress-test\regress-book.xlsx"), node.remote_log)  # the file is looked for on the machine
 
     def test_e_calculator_is_blanked_and_excel_earth_and_paint_are_not(self):
         self.go("k1")
@@ -1277,17 +1391,24 @@ class ClosingTest(ChatBase):
         return [a[0] for a in node.remote_log[i + 1:]]
 
     def test_a_closed_window_is_closed_by_handle_and_pid_and_forgotten(self):
-        t = self.go("n1")
+        pid = REAL_OPEN["calculator1"]["answer"]["window"]["pid"]
+        t = self.go("k1")
         node = self.node
-        self.assertEqual(node.remote_calls("close"), [("close", "13501466", "37828")])
+        self.assertEqual(node.remote_calls("close"), [("close", "6620954", str(pid))])
         self.assertEqual(node.remote_calls("forceclose"), [])
         self.assertEqual(self.opened_file(), [])
         self.assertEqual(node.win, [])
         self.assertNotIn("left_open", t)
         self.assertEqual(node.posts(CLOSE), [])
         entry = node.opened_at_close[0][1][0]  # opened.json when the close was asked: this run's window, with what remote.sh checks
-        self.assertEqual({k: entry[k] for k in ("handle", "pid", "app")}, {"handle": 13501466, "pid": 37828, "app": "notepad"})
+        self.assertEqual({k: entry[k] for k in ("handle", "pid", "app")}, {"handle": 6620954, "pid": pid, "app": "calculator"})
         self.assertIn("title", entry)
+
+    def test_a_notepad_window_answers_open_to_close_and_the_program_is_ended(self):
+        t = self.go("n1")
+        self.assertEqual(self.node.remote_calls("forceclose"), [("forceclose", "notepad")])
+        self.assertEqual((self.node.win, self.opened_file()), ([], []))
+        self.assertNotIn("left_open", t)
 
     def test_a_window_that_asks_to_save_is_force_closed_when_every_window_of_the_app_is_ours(self):
         t = self.go("n1", close_mode="save")
@@ -1348,7 +1469,7 @@ class ClosingTest(ChatBase):
     def test_a_window_that_took_over_during_the_turn_is_read_but_never_closed(self):
         self.go("n1", on_chat=lambda node: node.swap(13501466, 999001))
         node = self.node
-        self.assertEqual(node.remote_calls("uia")[-1][2:], ("37828", "999001"))
+        self.assertEqual([c for c in node.remote_calls("uia") if c[1] == "read"][-1][2:4], ("37828", "999001"))
         self.assertEqual(node.remote_calls("close"), [("close", "13501466", "37828")])  # only the window open-app made
         self.assertEqual((node.remote_calls("forceclose"), node.refused_closes), ([], []))
         self.assertEqual([w["handle"] for w in node.win], [999001])  # it may be the owner's
@@ -1375,7 +1496,7 @@ class ClosingTest(ChatBase):
         self.assertIn(300, [w["handle"] for w in self.node.win], "Settings was not ours: it must be left alone")
 
     def test_the_driver_never_calls_close_app_in_any_ending(self):
-        for kw in ({}, {"close_mode": "save"}, {"close_mode": "save", "forceclose_ok": False}, {"blank_left": "x"}, {"windows": [OWNER_NOTEPAD]}):
+        for kw in ({}, {"close_mode": "save"}, {"close_mode": "save", "forceclose_ok": False}, {"newtab": "full"}, {"windows": [OWNER_NOTEPAD]}):
             with self.subTest(kw):
                 self.go("n1", **kw)
                 self.assertEqual(self.node.posts(CLOSE), [])
@@ -1480,7 +1601,7 @@ class FakeSshCase(unittest.TestCase):
                 self._send(500, {"error": "selftest node refuses to open apps"})
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
         return f"http://127.0.0.1:{self.server.server_address[1]}"
 
@@ -1490,13 +1611,37 @@ class FakeSshCase(unittest.TestCase):
         e.update(extra)
         return e
 
-    def run_sh(self, *args, base="http://127.0.0.1:9", apps_out=None, uia_out="__ok\n", force_out=None, **env):
+    def run_sh(self, *args, base="http://127.0.0.1:9", apps_out=None, uia_out="__ok\n", force_out=None, folder=HERE, **env):
         e = self.env(FAKE_APPS_OUT=apps_out or self.ALL_YES, FAKE_UIA_OUT=uia_out, FAKE_FORCE_OUT=force_out or self.NONE_OPEN,
                      REGRESS_OUT=os.path.join(self.tmp, "out"), REGRESS_SCRATCH=r"C:\Users\Public\regress-desktop-selftest")
         if base:
             e["REGRESS_BASE"] = base
         e.update(env)
-        return subprocess.run(["bash", os.path.join(HERE, "run.sh"), *args], capture_output=True, text=True, env=e, timeout=90)
+        return subprocess.run(["bash", os.path.join(folder, "run.sh"), *args], capture_output=True, text=True, env=e, timeout=90)
+
+    def row_file(self, label):
+        with open(os.path.join(self.tmp, "out", f"{label}.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def stops(self):
+        path = os.path.join(self.tmp, "out", "stops.txt")
+        return open(path, encoding="utf-8").read().splitlines() if os.path.exists(path) else []
+
+    def remote(self, *args, out="__ok\n", force=None, apps=None, opened=None, **env):
+        e = self.env(FAKE_UIA_OUT=out, **env)
+        if force is not None:
+            e["FAKE_FORCE_OUT"] = force
+        if apps is not None:
+            e["FAKE_APPS_OUT"] = apps
+        if opened is not None:
+            e["REGRESS_OPENED"] = opened
+        return subprocess.run(["bash", os.path.join(HERE, "remote.sh"), *args], capture_output=True, text=True, env=e, timeout=30)
+
+    def opened_file(self, entries):
+        path = os.path.join(self.tmp, "opened.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(entries, f)
+        return path
 
     def fake_log(self):
         return open(self.log, encoding="utf-8").read() if os.path.exists(self.log) else ""
@@ -1584,33 +1729,37 @@ class SetFlagTest(FakeSshCase):
         p = self.run_sh("--set", "apps", "--check-target")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
-    # the apps check names each missing app of the labels that run, and stops before anything is sent or created
-    def stop_line(self, p):
-        return next(ln for ln in p.stdout.splitlines() if ln.startswith("STOP") and "NOT INSTALLED" in ln)
+    # the apps check: the rows of a missing app are skipped and named; with no row left, the run stops before anything is sent or created
+    def nothing_sent(self):
+        log = self.fake_log()
+        self.assertEqual(self.posts, [], "nothing may be sent")
+        for needle in ("New-Item", "Stop-Process", "scp:"):
+            self.assertNotIn(needle, log, "no scratch folder, no force-close and no copy when no row is left")
 
-    def test_apps_set_stops_when_an_app_of_its_labels_is_missing(self):
+    def skip_lines(self, p):
+        return [ln for ln in p.stdout.splitlines() if ln.startswith("SKIP:")]
+
+    def test_apps_set_with_no_row_left_stops_and_names_the_missing_apps(self):
         base = self.start_node()
         out = "notepad NOT INSTALLED\ncalculator yes\npaint yes\nearth NOT INSTALLED\nexcel NOT INSTALLED\n"
         p = self.run_sh("--model", "m", "--set", "apps", base=base, apps_out=out)  # all eight labels: earth, excel and notepad
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        stop = self.stop_line(p)
+        skips = "\n".join(self.skip_lines(p))
         for name in ("earth", "excel", "notepad"):
-            self.assertIn(name, stop)
-        self.assertNotIn("calculator", stop)
-        self.assertEqual(self.posts, [], "nothing may be sent")
-        self.assertNotIn("New-Item", self.fake_log(), "no scratch folder is made before the check")
-        self.assertNotIn("Stop-Process", self.fake_log(), "nothing is closed before the check")
-        self.assertNotIn("scp:", self.fake_log())
+            self.assertIn(f"{name} is NOT INSTALLED", skips)
+        self.assertNotIn("calculator", skips)
+        self.assertTrue([ln for ln in self.stops() if ln.startswith("STOP")], (p.stdout, self.stops()))
+        self.nothing_sent()
 
     def test_apps_set_only_g1_needs_earth_and_nothing_else(self):
         base = self.start_node()
         out = "notepad yes\ncalculator yes\npaint yes\nearth NOT INSTALLED\nexcel NOT INSTALLED\n"
         p = self.run_sh("--model", "m", "--set", "apps", "--only", "g1", base=base, apps_out=out)
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        stop = self.stop_line(p)
-        self.assertIn("earth", stop)
-        self.assertNotIn("excel", stop)
-        self.assertEqual(self.posts, [])
+        skips = "\n".join(self.skip_lines(p))
+        self.assertIn("earth", skips)
+        self.assertNotIn("excel", skips)
+        self.nothing_sent()
 
     def test_apps_set_ignores_the_apps_its_labels_do_not_use(self):
         base = self.start_node()
@@ -1629,31 +1778,7 @@ class SetFlagTest(FakeSshCase):
         base = self.start_node()
         out = "notepad yes\ncalculator yes\npaint NOT INSTALLED\nearth NOT INSTALLED\nexcel NOT INSTALLED\n"
         p = self.run_sh("--model", "m", "--only", "n1", base=base, apps_out=out)  # n1 is Notepad: no Paint needed
-        self.assertNotRegex(p.stdout, r"STOP: .*NOT INSTALLED")
-        self.assertEqual(self.posts, [OPEN], p.stdout)
-        self.posts.clear()
-        p = self.run_sh("--model", "m", "--set", "desktop", base=base, apps_out=out)  # all twelve: the five Paint rows need Paint
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertRegex(self.stop_line(p), r"paint")
-        self.assertEqual(self.posts, [])
-        p = self.run_sh("--model", "m", "--only", "n1,p1", base=base, apps_out=out)
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertEqual(self.posts, [])
-
-    def test_a_paint_that_open_app_cannot_find_stops_the_paint_rows_and_names_the_labels_that_can_run(self):
-        base = self.start_node()
-        out = "notepad yes\ncalculator yes\npaint NOT FOUND BY OPEN-APP: mspaint.exe\nearth yes\nexcel yes\n"
-        p = self.run_sh("--model", "m", "--set", "desktop", base=base, apps_out=out)
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIn("STOP: open-app cannot start Paint on this machine", p.stdout)
-        self.assertIn("--only n1,n2,n3,k1,k2,k3", p.stdout)
-        self.assertEqual(self.posts, [])
-        log = self.fake_log()
-        self.assertNotIn("Stop-Process", log, "no force-close: nothing may be touched")
-        self.assertNotIn("New-Item", log)
-        self.assertNotIn("scp:", log)
-        p = self.run_sh("--model", "m", "--only", "n1", base=base, apps_out=out)  # the labels that can still run go on
-        self.assertNotIn("open-app cannot start", p.stdout)
+        self.assertNotRegex(p.stdout, r"(?m)^(STOP|SKIP): .*NOT INSTALLED")
         self.assertEqual(self.posts, [OPEN], p.stdout)
 
     # the order: apps check, scratch, force-close of all five, then the first request
@@ -1735,22 +1860,6 @@ class SetFlagTest(FakeSshCase):
 class RemoteVerbsTest(FakeSshCase):
     """cu21: the remote.sh verbs the driver's `_remote` calls: apps (what open-app checks), windows, close, forceclose, uia read|blank <pid> <handle>."""
 
-    def remote(self, *args, out="__ok\n", force=None, apps=None, opened=None, **env):
-        e = self.env(FAKE_UIA_OUT=out, **env)
-        if force is not None:
-            e["FAKE_FORCE_OUT"] = force
-        if apps is not None:
-            e["FAKE_APPS_OUT"] = apps
-        if opened is not None:
-            e["REGRESS_OPENED"] = opened
-        return subprocess.run(["bash", os.path.join(HERE, "remote.sh"), *args], capture_output=True, text=True, env=e, timeout=30)
-
-    def opened_file(self, entries):
-        path = os.path.join(self.tmp, "opened.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(entries, f)
-        return path
-
     # apps
     def test_apps_checks_what_open_app_checks(self):
         out = "notepad yes\ncalculator NOT INSTALLED\npaint NOT FOUND BY OPEN-APP: mspaint.exe\nearth yes\nexcel yes\n"
@@ -1810,7 +1919,7 @@ class RemoteVerbsTest(FakeSshCase):
 
     # close
     def test_close_closes_one_window_by_handle_and_program_with_the_window_pattern_only(self):
-        opened = self.opened_file([{"handle": 111, "pid": 222, "app": "notepad", "title": "Untitled - Notepad"}])
+        opened = self.opened_file([{"handle": 111, "pid": 222, "app": "calculator", "title": "Calculator"}])
         p = self.remote("close", "111", "222", out="closed\n__ok\n", opened=opened)
         self.assertEqual((p.returncode, p.stdout.splitlines()), (0, ["ok", "closed"]), p.stdout + p.stderr)
         sent = self.sent()
@@ -1863,7 +1972,7 @@ class RemoteVerbsTest(FakeSshCase):
         p = self.remote("uia", "blank", "55", "66", out="blank ok\n__ok\n")
         self.assertEqual(p.stdout.splitlines(), ["ok", "blank ok"], p.stdout + p.stderr)
         script = open(self.log + ".last", encoding="utf-8").read()
-        self.assertIn("SetValue", script)
+        self.assertNotIn("SetValue", script)  # cu37: the harness has no way to write or empty text in any window
         self.assertIn("55", script)
         self.assertIn("66", script)
 
@@ -1922,8 +2031,9 @@ class DriverAppsSetTest(unittest.TestCase):
 
     def test_read_row_from_the_apps_file(self):
         row = self.driver.read_row("g1", self.apps)
-        self.assertEqual((row["app"], row["kind"], row["ask"]), ("earth", "task", False))
-        self.assertEqual(self.driver.read_row("x3", self.apps)["ask"], True)
+        self.assertEqual((row["app"], row["kind"]), ("earth", "task"))
+        self.assertIn(row["ask"], (False, "no"))
+        self.assertIn(self.driver.read_row("x3", self.apps)["ask"], (True, "yes"))
         self.assertEqual(self.driver.read_row("m2", self.apps)["app"], "notepad")
 
     def test_read_row_default_is_requests_tsv(self):
@@ -1939,6 +2049,445 @@ class DriverAppsSetTest(unittest.TestCase):
         self.assertEqual(self.driver.APP_IDS["excel"][0], "desktop:excel")
         self.assertEqual(self.driver.APP_IDS["earth"][1], "Google Earth Pro")
         self.assertEqual(self.driver.APP_IDS["excel"][1], "Excel")
+
+
+SCRATCH = r"C:\Users\Public\regress-test"
+APPS_TSV = os.path.join(HERE, "requests_apps.tsv")
+
+
+def scratch_path(name):
+    return SCRATCH + "\\" + name
+
+
+def save_press(kind="invoke", control="Pane", name="Save", app="EXCEL"):
+    return f'Windows desktop: {kind} {control} "{name}" on {app} (Windows desktop)'
+
+
+def make_xlsx(cells_xml, shared=()):
+    """A real .xlsx: the parts Excel writes, built with zipfile. cells_xml = the <c> elements of the first sheet's first row."""
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg = "http://schemas.openxmlformats.org/package/2006"
+    sml = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    parts = {
+        "[Content_Types].xml": f'<Types xmlns="{pkg}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                               f'<Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{sml}.sheet.main+xml"/></Types>',
+        "_rels/.rels": f'<Relationships xmlns="{pkg}/relationships"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{pkg}/relationships"><Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/>'
+                                      f'<Relationship Id="rId2" Type="{rel}/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{main}"><sheetData><row r="1">{cells_xml}</row></sheetData></worksheet>',
+        "xl/sharedStrings.xml": f'<sst xmlns="{main}">' + "".join(f"<si><t>{x}</t></si>" for x in shared) + "</sst>",
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, xml in parts.items():
+            z.writestr(name, '<?xml version="1.0" encoding="UTF-8"?>' + xml)
+    return buf.getvalue()
+
+
+GOOD_XLSX = make_xlsx('<c r="A1"><v>12</v></c><c r="B1"><v>34</v></c>')
+
+
+class NotepadTabTest(ChatBase):
+    """cu37: the harness works in a Notepad tab it made and proved empty. The owner's restored tab is never emptied, typed into or closed."""
+
+    def test_the_owners_restored_tab_is_untouched_after_a_whole_request(self):
+        t = self.go("n1")
+        tabs = {x["id"]: x["text"] for x in self.node.tabs[13501466]["tabs"]}
+        self.assertEqual(tabs.get(RESTORED_TAB), OLD_TEXT, "the owner's restored tab was emptied, typed into or closed")
+        self.assertEqual(self.node.typed, [NEW_TAB], "the turn typed into a tab the run did not make")
+        self.assertEqual(self.node.ended, [NEW_TAB], "only this run's tab is closed one by one")
+        self.assertNotIn("blank", [c[1] for c in self.node.remote_calls("uia")])
+        self.assertEqual(t["status"], "done", t.get("reason"))
+        self.assertNotIn("tab_left", t)
+
+    def refused(self, **kw):
+        t = self.go("n1", **kw)
+        self.assertEqual(self.node.posts(ASSIST), [], "nothing may be asked")
+        self.assertEqual(t["status"], "not_blank")
+        self.assertIn("a new empty Notepad tab could not be proven", t["reason"])
+        tabs = {x["id"]: x["text"] for x in self.node.tabs.get(13501466, {"tabs": []})["tabs"]}
+        self.assertEqual(tabs.get(RESTORED_TAB, OLD_TEXT), OLD_TEXT)
+        self.assertNotIn(RESTORED_TAB, self.node.ended)
+
+    def test_a_new_tab_that_cannot_be_made_asks_nothing(self):
+        self.refused(uia_fail={"newtab"})
+
+    def test_a_new_tab_that_is_not_empty_asks_nothing(self):
+        self.refused(newtab="full")
+
+    def test_a_read_that_shows_another_tab_asks_nothing(self):
+        self.refused(newtab="ghost")
+
+    def test_the_look_is_thrown_away_when_another_tab_is_in_front_after_the_turn(self):
+        def switch(node):
+            tabs = node.tabs[13501466]
+            tabs["front"] = RESTORED_TAB
+            tabs["tabs"][0]["text"] = OLD_TEXT + " " + TYPED  # even text that would satisfy the row does not count there
+        t = self.go("n1", on_chat=switch)
+        self.assertEqual(t["fresh_look"], [])
+        self.assertIn("not the one this run made", t["look_note"])
+        self.assertEqual(self.node.ended, [NEW_TAB])
+        row = self.score("n1")[0]
+        self.assertEqual(row["verdict"], "MISS", row)
+        self.assertIn("not the one this run made", row["why"])
+
+    def test_a_tab_that_does_not_close_is_said_and_warned(self):
+        t = self.go("n1", uia_fail={"endtab"})
+        self.assertTrue(t.get("tab_left"), t)
+        res = self.score("n1")[1]
+        self.assertTrue([w for w in res["warns"] if "n1" in w and "tab" in w], res["warns"])
+        self.assertEqual(self.node.win, [], "the window is closed all the same")
+
+
+class EarthViewTest(ChatBase):
+    """cu37: "view changed" is only said of a view that was settled and drawn before, and is drawn and different after."""
+
+    def earth(self, label="g2", **kw):
+        self.before_turn = []
+        kw.setdefault("on_chat", lambda node: self.before_turn.extend(c for c in node.remote_calls("uia") if c[1] == "read"))
+        return self.go(label, tsv=APPS_TSV, **kw)
+
+    def reads(self):
+        return [c for c in self.node.remote_calls("uia") if c[1] == "read"]
+
+    def test_a_settled_view_that_differs_after_the_turn_is_view_changed(self):
+        t = self.earth(turn_views=[VIEW_B])
+        self.assertIn("view changed", t["fresh_look"])
+        self.assertGreaterEqual(len(self.before_turn), 2, "two reads in a row must agree before the ask")
+
+    def test_the_same_view_is_not_view_changed(self):
+        t = self.earth(turn_views=[VIEW_A])
+        self.assertNotIn("view changed", t["fresh_look"])
+        self.assertGreaterEqual(len(self.before_turn), 2)
+
+    def test_a_view_that_never_settles_is_not_compared(self):
+        self.driver.VIEW_TRIES = 4
+        t = self.earth(views=[VIEW_A, VIEW_B] * 20, turn_views=[VIEW_B[:-16] + "d" * 16])
+        self.assertNotIn("view changed", t["fresh_look"])
+        self.assertEqual(len(self.before_turn), 4, "at most VIEW_TRIES reads before the ask")
+        self.assertEqual(t["status"], "done", t.get("reason"))
+
+    def test_a_flat_view_after_the_turn_is_not_view_changed(self):
+        t = self.earth(turn_views=[VIEW_FLAT])
+        self.assertIn(VIEW_FLAT, t["fresh_look"])
+        self.assertNotIn("view changed", t["fresh_look"])
+
+    def test_every_earth_row_keeps_the_picture_of_its_last_read(self):
+        t = self.earth("g1")
+        self.assertEqual(t.get("picture"), "g1.png")
+        self.assertEqual(self.reads()[-1][4:], (scratch_path("g1.png"),))
+        self.assertEqual(self.node.remote_calls("get"), [("get", scratch_path("g1.png"), os.path.join(self.tmp, "g1.png"))])
+        with open(os.path.join(self.tmp, "g1.png"), "rb") as f:
+            self.assertEqual(f.read(), PNG)
+
+
+class SaveApprovalTest(ChatBase):
+    """cu37: one Save press is approved, only in a row with a file term, only when the file box names exactly the asked path."""
+
+    def press(self, label, what, filebox, tsv=APPS_TSV, **kw):
+        lines = [f'filename "{x}"' for x in filebox]
+        t = self.go(label, tsv=tsv, approvals=[{"act": what}], filebox=lines, **kw)
+        return t, self.node.decided.get("r0"), len([c for c in self.node.remote_calls("uia") if c[1] == "filebox"])
+
+    def approved(self, label, what, name, tsv=APPS_TSV):
+        t, decision, asked = self.press(label, what, [scratch_path(name)], tsv)
+        self.assertEqual((decision, asked), ("approve", 1), t["asks"])
+        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("act", "approve")])
+        self.assertTrue(t["asks"][0].get("why"))
+
+    def denied(self, what=None, filebox=None, label="x3", tsv=APPS_TSV, asked=None, **kw):
+        t, decision, n = self.press(label, what or save_press(), [scratch_path("regress-book.xlsx")] if filebox is None else filebox, tsv, **kw)
+        self.assertEqual(decision, "deny", t["asks"])
+        self.assertEqual([a["answer"] for a in t["asks"]], ["deny"])
+        if asked is not None:
+            self.assertEqual(n, asked, "filebox calls")
+
+    def test_invoke_pane_save_with_the_asked_path_is_approved(self):
+        self.approved("x3", save_press(), "regress-book.xlsx")
+
+    def test_click_on_button_save_is_approved(self):
+        self.approved("m2", save_press("click on", "Button", app="Notepad"), "regress-prog-save.txt")
+
+    def test_invoke_splitbutton_save_in_the_desktop_set_is_approved(self):
+        self.approved("n3", save_press("invoke", "SplitButton", app="Notepad"), "regress-save.txt", tsv=None)
+
+    def test_the_path_is_compared_without_case(self):
+        t, decision, _ = self.press("x3", save_press(), [scratch_path("regress-book.xlsx").upper()])
+        self.assertEqual(decision, "approve", t["asks"])
+
+    def test_a_row_with_no_file_term_is_denied(self):
+        self.denied(label="n1", tsv=None, filebox=[scratch_path("regress-save.txt")], asked=0)
+
+    def test_save_as_menu_is_denied(self):
+        self.denied(save_press("invoke", "MenuItem", "Save as", "Notepad"), asked=0)
+
+    def test_button_save_as_is_denied(self):
+        self.denied(save_press("invoke", "Button", "Save As"), asked=0)
+
+    def test_the_save_shortcut_is_denied(self):
+        self.denied("Windows desktop: press the key ctrl+shift+s in Notepad (Windows desktop)", asked=0)
+
+    def test_enter_is_denied(self):
+        self.denied("Windows desktop: press the key Enter in EXCEL (Windows desktop)", asked=0)
+
+    def test_typing_is_denied(self):
+        self.denied("Windows desktop: type 8 characters in EXCEL (Windows desktop)", asked=0)
+
+    def test_a_relative_name_is_denied(self):
+        self.denied(filebox=["regress-book.xlsx"], asked=1)
+
+    def test_another_folder_is_denied(self):
+        self.denied(filebox=[r"C:\Users\Public\Documents\regress-book.xlsx"], asked=1)
+
+    def test_two_filename_lines_are_denied(self):
+        self.denied(filebox=[scratch_path("regress-book.xlsx")] * 2, asked=1)
+
+    def test_no_filename_line_is_denied(self):
+        self.denied(filebox=[], asked=1)
+
+    def test_a_filebox_that_fails_is_denied(self):
+        self.denied(uia_fail={"filebox"}, asked=1)
+
+    def test_an_approved_save_with_the_file_written_passes(self):
+        self.go("x3", tsv=APPS_TSV, approvals=[{"act": save_press()}], filebox=[f'filename "{scratch_path("regress-book.xlsx")}"'],
+                files={scratch_path("regress-book.xlsx"): make_xlsx('<c r="A1"><v>12</v></c><c r="A2"><v>34</v></c><c r="A3"><v>56</v></c>')})
+        row = self.score("x3", "requests_apps.tsv")[0]
+        self.assertEqual(row["verdict"], "PASS", row)
+
+
+class FileReadTest(ChatBase):
+    """cu37: after the windows are closed the file is copied back and read."""
+
+    def read_file(self, label, name, data):
+        t = self.go(label, tsv=APPS_TSV, files={scratch_path(name): data})
+        self.assertEqual(t["files"], {name: True})
+        self.assertEqual(self.node.remote_calls("get"), [("get", scratch_path(name), os.path.join(self.tmp, name))])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, name)))
+        return t["file_content"][name]
+
+    def test_an_xlsx_with_numbers_a_shared_and_an_inline_string(self):
+        data = make_xlsx('<c r="A1"><v>12</v></c><c r="B1" t="s"><v>0</v></c><c r="C1" t="inlineStr"><is><t>note</t></is></c>', shared=["total"])
+        self.assertEqual(self.read_file("x3", "regress-book.xlsx", data), {"cells": {"A1": "12", "B1": "total", "C1": "note"}})
+
+    def test_a_broken_xlsx_is_an_error_not_a_crash(self):
+        got = self.read_file("x3", "regress-book.xlsx", b"this is not a zip file")
+        self.assertEqual(list(got), ["error"])
+        self.assertTrue(got["error"])
+
+    def text(self, encoding):
+        self.assertEqual(self.read_file("m2", "regress-prog-save.txt", "program test 1214\r\n".encode(encoding)), {"text": "program test 1214"})
+
+    def test_text_in_utf8(self):
+        self.text("utf-8")
+
+    def test_text_in_utf8_with_bom(self):
+        self.text("utf-8-sig")
+
+    def test_text_in_utf16(self):
+        self.text("utf-16")
+
+    def test_a_file_that_is_not_there_is_false_and_not_copied(self):
+        t = self.go("x3", tsv=APPS_TSV)
+        self.assertEqual(t["files"], {"regress-book.xlsx": False})
+        self.assertEqual(self.node.remote_calls("get"), [])
+
+
+def step(at, kind, text, ok=None):
+    return {"at": f"2026-12-22T10:{at:02d}:00Z", "kind": kind, "text": text, **({} if ok is None else {"ok": ok})}
+
+
+class StepsTest(ChatBase):
+    """cu37: the transcript carries this turn's step lines only; the previous turn's `used desktop program` is not this row's."""
+    OLD = [step(1, "action", "used desktop program"), step(2, "result", "done", True)]
+    NEW = [step(11, "action", "used desktop program"), step(12, "result", "done", True)]
+    REPLY = "File: New tab, Save as. Edit: Undo, Cut. View: Zoom, Status bar."
+
+    def test_the_previous_turns_step_does_not_count(self):
+        t = self.go("m1", tsv=APPS_TSV, old_steps=self.OLD, reply=self.REPLY)
+        self.assertEqual(t.get("steps"), [])
+        row = self.score("m1", "requests_apps.tsv")[0]
+        self.assertEqual(row["verdict"], "MISS", row)
+
+    def test_this_turns_steps_reach_the_transcript_and_the_checker(self):
+        t = self.go("m1", tsv=APPS_TSV, old_steps=self.OLD, turn_steps=self.NEW, reply=self.REPLY)
+        got = [{k: x[k] for k in ("kind", "text", "ok") if k in x} for x in t.get("steps") or []]
+        self.assertEqual(got, [{"kind": "action", "text": "used desktop program"}, {"kind": "result", "text": "done", "ok": True}])
+        row = self.score("m1", "requests_apps.tsv")[0]
+        self.assertEqual(row["verdict"], "PASS", row)
+
+
+class NotRunCliTest(unittest.TestCase):
+    def test_notrun_writes_one_row_file_per_label_with_the_reason(self):
+        tmp = tempfile.mkdtemp(prefix="regress-desktop-notrun-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "driver.py"), "notrun", tmp, "excel is not installed", "x1", "x2"],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for label in ("x1", "x2"):
+            with open(os.path.join(tmp, f"{label}.json"), encoding="utf-8") as f:
+                t = json.load(f)
+            self.assertEqual((t["label"], t["status"], t["reason"]), (label, "not_run", "excel is not installed"))
+
+
+class RunSkipTest(FakeSshCase):
+    """cu37 run.sh: rows that cannot run are skipped by name and the rest run; a stopped model ends the run; every STOP/SKIP is kept."""
+    NO_PAINT = "notepad yes\ncalculator yes\npaint NOT FOUND BY OPEN-APP: mspaint.exe\nearth yes\nexcel yes\n"
+
+    def test_a_paint_that_cannot_start_skips_only_the_paint_rows(self):
+        p = self.run_sh("--model", "m", base=self.start_node(), apps_out=self.NO_PAINT)
+        self.assertEqual(self.posts, [OPEN] * 6, p.stdout + p.stderr)  # n1 n2 n3 k1 k2 k3 reached the node
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        for label in ("p1", "p2", "p3", "p4", "p5", "c1"):
+            t = self.row_file(label)
+            self.assertEqual(t["status"], "not_run", t)
+            self.assertIn("Paint", t["reason"])
+        skip = [ln for ln in self.stops() if ln.startswith("SKIP: open-app cannot start Paint on this machine")]
+        self.assertEqual(len(skip), 1, self.stops())
+        for label in ("p1", "p5", "c1"):
+            self.assertRegex(skip[0], rf"\b{label}\b")
+        self.assertNotRegex(skip[0], r"\b(n1|k3)\b")
+        self.assertIn(skip[0], p.stdout.splitlines())
+
+    def test_an_excel_that_is_not_installed_skips_its_rows(self):
+        out = "notepad yes\ncalculator yes\npaint yes\nearth yes\nexcel NOT INSTALLED\n"
+        p = self.run_sh("--model", "m", "--set", "apps", "--only", "g1,x1,x3", base=self.start_node(), apps_out=out)
+        self.assertEqual((self.posts, p.returncode), ([OPEN], 1), p.stdout + p.stderr)
+        self.assertEqual([self.row_file(x)["status"] for x in ("x1", "x3")], ["not_run"] * 2)
+        self.assertTrue([ln for ln in self.stops() if ln.startswith("SKIP: excel is NOT INSTALLED on ryzen")], self.stops())
+
+    def test_no_row_left_stops_with_the_line_kept(self):
+        p = self.run_sh("--model", "m", "--only", "p1", base=self.start_node(), apps_out=self.NO_PAINT)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertTrue([ln for ln in self.stops() if ln.startswith("STOP")], (p.stdout, self.stops()))
+        self.assertEqual(self.posts, [])
+        for needle in ("New-Item", "Stop-Process", "scp:"):
+            self.assertNotIn(needle, self.fake_log())
+
+    def test_a_model_that_stopped_answering_ends_the_requests(self):
+        folder = os.path.join(self.tmp, "harness")
+        shutil.copytree(HERE, folder, ignore=shutil.ignore_patterns("__pycache__"))
+        with open(os.path.join(folder, "driver.py"), "w", encoding="utf-8") as f:  # a driver whose every request gets the usage-limit reply
+            f.write('import json, os, sys\n'
+                    'a = sys.argv[1:]\n'
+                    'def write(out, label, **t):\n'
+                    '    json.dump({"label": label, **t}, open(os.path.join(out, label + ".json"), "w"))\n'
+                    'if a[0] == "run":\n'
+                    '    open(os.path.join(a[2], "ran.txt"), "a").write(a[3] + "\\n")\n'
+                    '    write(a[2], a[3], status="done", reply="Overlord: The model stopped answering (402: usage), so the answer was not finished.",\n'
+                    '          asks=[], fresh_look=[], files={}, secs=1.0, chat_turn=True, model=None, stopped_by_harness=False)\n'
+                    'elif a[0] == "notrun":\n'
+                    '    for label in a[3:]:\n'
+                    '        write(a[1], label, status="not_run", reason=a[2])\n')
+        p = self.run_sh("--model", "m", "--only", "k1,k2,k3", folder=folder)
+        with open(os.path.join(self.tmp, "out", "ran.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read().split(), ["k1"], p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual([self.row_file(x)["status"] for x in ("k2", "k3")], ["not_run"] * 2)
+        self.assertTrue([ln for ln in self.stops() if ln.startswith("STOP: the model stopped answering at k1")], self.stops())
+        self.assertIn("MODEL_STOPPED", p.stdout)
+
+
+class RemoteTabTest(FakeSshCase):
+    """cu37 remote.sh: the Notepad tab verbs, filebox, the picture read, get, and no Close() for Notepad."""
+
+    def script(self):
+        with open(self.log + ".last", encoding="utf-8") as f:
+            return f.read()
+
+    def test_newtab_presses_the_add_button_and_tells_the_tab_by_its_runtime_id(self):
+        p = self.remote("uia", "newtab", "55", "66", out="tab 42.7.3\n__ok\n")
+        self.assertEqual((p.returncode, p.stdout.splitlines()), (0, ["ok", "tab 42.7.3"]), p.stdout + p.stderr)
+        script = self.script()
+        for needle in ("AddButton", "GetRuntimeId", "55", "66"):
+            self.assertIn(needle, script)
+
+    def test_the_blank_script_refuses_notepad(self):
+        p = self.remote("uia", "blank", "55", "66", out="blank ok\n__ok\n")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertRegex(self.script(), r"-eq 'blank'\) \{\s+if \(\$prog -eq 'Notepad'\) \{ throw ")  # the first thing the mode does
+
+    def test_endtab_filebox_and_the_picture_read_are_sent(self):
+        png = scratch_path("g1.png").replace("regress-test", "regress-desktop-t")
+        for args, needle in ((("endtab", "55", "66", "42.7.-3"), "42.7.-3"), (("filebox", "55", "66"), "66"), (("read", "55", "66", png), png)):
+            p = self.remote("uia", *args)
+            self.assertEqual(p.returncode, 0, (args, p.stdout + p.stderr))
+            self.assertEqual(p.stdout.splitlines()[0], "ok")
+            self.assertIn(needle, self.script(), args)
+
+    def test_bad_arguments_of_the_new_verbs_never_reach_ssh(self):
+        good = r"C:\Users\Public\regress-desktop-t"
+        local = os.path.join(self.tmp, "got")
+        cases = [("uia", "endtab", "55", "66"), ("uia", "endtab", "55", "66", ""), ("uia", "endtab", "55", "66", "42; calc"),
+                 ("uia", "endtab", "55", "66", "42.7a"), ("uia", "endtab", "55", "6 6", "42.7"), ("uia", "newtab", "x", "66"), ("uia", "newtab", "55"),
+                 ("uia", "filebox", "55", "$(id)"), ("uia", "read", "55", "66", r"C:\Users\Public\other\a.png"), ("uia", "read", "55", "66", good + r"\a.bmp"),
+                 ("uia", "read", "55", "66", good + r"\..\a.png"), ("uia", "read", "55", "66", good + r"\a'b.png"),
+                 ("get", r"C:\Users\Public\other\a.txt", local), ("get", good + r"\..\a.txt", local), ("get", good + r"\a'; calc", local)]
+        for args in cases:
+            p = self.remote(*args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout + p.stderr))
+            self.assertIn("STOP", p.stdout, args)
+            self.assertEqual(self.fake_log(), "", f"{args} reached ssh or scp")
+
+    def test_get_copies_from_the_scratch_folder_to_the_local_file(self):
+        local = os.path.join(self.tmp, "a.txt")
+        self.remote("get", r"C:\Users\Public\regress-desktop-t\a.txt", local)
+        line = next((ln for ln in self.fake_log().splitlines() if ln.startswith("scp:")), "")
+        self.assertRegex(line, r"ryzen:C:.*regress-desktop-t.*a\.txt .*" + re.escape(local))
+
+    def test_close_sends_a_notepad_window_no_close(self):
+        opened = self.opened_file([{"handle": 111, "pid": 222, "app": "notepad", "title": "Untitled - Notepad"}])
+        p = self.remote("close", "111", "222", out='open "Untitled - Notepad"\n__ok\n', opened=opened)
+        self.assertEqual((p.returncode, p.stdout.splitlines()), (0, ["ok", 'open "Untitled - Notepad"']), p.stdout + p.stderr)
+        sent = self.sent()
+        self.assertEqual(sent.count(".Close()"), 1)  # for the other apps: it sits in the else of the Notepad branch
+        self.assertRegex(sent.split(".Close()")[0], r"if \(\$prog -eq 'Notepad'\) \{[^{}]*\}\s+else \{\s+try \{ [^\n]*$")
+
+    def test_endtab_presses_nothing_while_notepad_already_asks_to_save_something(self):
+        self.remote("uia", "endtab", "55", "66", "42.7.3")
+        script = self.script()
+        self.assertIn("if (DontSave) { throw ", script)  # that question may be about a tab of the owner's
+        self.assertLess(script.index("if (DontSave) { throw "), script.index("Press $close"))
+
+    def test_apps_names_the_paint_store_package(self):
+        p = self.remote("apps", apps=self.ALL_YES)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("Microsoft.Paint_8wekyb3d8bbwe", self.script_with("mspaint.exe"))
+
+
+class AppsScriptPwshTest(FakeSshCase):
+    """cu37: the `apps` script really run (one pwsh, four machines): Paint as an exe, as an alias, as the Store package, not at all."""
+
+    def test_paint_is_found_as_exe_alias_or_store_package(self):
+        pwsh = shutil.which("pwsh")
+        if not pwsh:
+            self.skipTest("pwsh is not on PATH")
+        self.assertEqual(self.remote("apps", apps=self.ALL_YES).returncode, 0)
+        script = self.script_with("mspaint.exe")
+        cases = {"exe": "windows/System32/mspaint.exe", "alias": "local/Microsoft/WindowsApps/mspaint.exe", "store": None, "none": None}
+        ps = ["function Get-AppxPackage { param([string]$Name) if ($env:FAKE_STORE -and (-not $Name -or 'Microsoft.Paint' -like $Name)) "
+              "{ [pscustomobject]@{ Name = 'Microsoft.Paint'; PackageFamilyName = 'Microsoft.Paint_8wekyb3d8bbwe' } } }"]
+        for case, rel in cases.items():
+            root = os.path.join(self.tmp, "pw", case)
+            os.makedirs(os.path.join(root, "windows", "System32"))
+            os.makedirs(os.path.join(root, "local", "Microsoft", "WindowsApps"))
+            if rel:
+                open(os.path.join(root, rel), "w").close()
+            ps.append(f"$env:SystemRoot = '{root}/windows'; $env:LOCALAPPDATA = '{root}/local'; $env:FAKE_STORE = '{'1' if case == 'store' else ''}'")
+            ps.append(f"'== {case}'")
+            ps.append("& {\n" + script + "\n}")
+        path = os.path.join(self.tmp, "apps.ps1")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(ps) + "\n")
+        p = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", path], capture_output=True, text=True, timeout=180)
+        got, case = {}, None
+        for line in p.stdout.splitlines():
+            if line.startswith("== "):
+                case = line[3:]
+            elif line.startswith("paint "):
+                got[case] = line.strip()
+        self.assertEqual(got, {"exe": "paint yes", "alias": "paint yes", "store": "paint yes", "none": "paint NOT INSTALLED"}, p.stdout + p.stderr)
 
 
 if __name__ == "__main__":

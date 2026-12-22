@@ -5,7 +5,9 @@
 #       --set desktop (default)  requests.tsv: the 6 Notepad/Calculator requests, 5 pictures, 1 control
 #       --set apps               requests_apps.tsv: Google Earth x3, Excel x3, two code-mode requests (g1 g2 g3 x1 x2 x3 m1 m2);
 #                                no picture plan and no control row
-#       It STOPs before sending when an app of the chosen requests is NOT INSTALLED, or when open-app itself cannot start it (Paint until cu23)
+#       An app that is NOT INSTALLED, or that open-app itself cannot start, skips only its own requests (NOT_RUN, so the run FAILs); the rest run.
+#       When the model stops answering (for example 402) the run ends there: every later request would fail the same way.
+#       Every STOP and SKIP line is also kept in <out>/stops.txt
 #       Before the first request it FORCE-CLOSES Notepad, Calculator, Excel, Google Earth Pro and Paint on the machine (owner, 21 Dec 2026):
 #       unsaved text in them is discarded, never saved
 #       --dry-run                the guards, then print the set, the request file and the labels; sends and makes nothing
@@ -62,28 +64,27 @@ SLUG=$(printf '%s' "$MODEL" | tr -c 'A-Za-z0-9.-' '_')
 OUT=${REGRESS_OUT:-$HOME/.cache/regress-desktop/$STAMP-$SLUG}
 export REGRESS_SCRATCH=${REGRESS_SCRATCH:-"C:\\Users\\Public\\regress-desktop-$STAMP"}
 mkdir -p "$OUT/pics"
+say() { echo "$1" | tee -a "$OUT/stops.txt"; }  # a STOP or SKIP line, on the screen and kept with the run
 echo "regress-desktop: model $MODEL, node $BASE, out $OUT"
 echo "NOTE: the harness never changes a model or a setting. The Overlord chat must already run on $MODEL (see README: The model of a run)."
 
-python3 -I "$D/driver.py" preflight "$BASE" "$OUT" || exit 2
-APPS=$(bash "$D/remote.sh" apps) || { echo "STOP: ssh $REGRESS_SSH_HOST did not answer. Nothing was sent."; exit 2; }
+PRE=$(python3 -I "$D/driver.py" preflight "$BASE" "$OUT") || { say "$PRE"; exit 2; }
+echo "$PRE"
+APPS=$(bash "$D/remote.sh" apps) || { say "STOP: ssh $REGRESS_SSH_HOST did not answer. Nothing was sent."; exit 2; }
 echo "$APPS"
-# only the apps of the requests that will run are needed
-MISSING="" NOSTART="" CAN=""
-for L in $LABELS; do
-  A=$(awk -F'\t' -v l="$L" '$1 == l { print $2 }' "$REQ")
-  if echo "$APPS" | grep -q "^$A yes"; then CAN="$CAN,$L"; continue; fi
-  if echo "$APPS" | grep -q "^$A NOT FOUND BY OPEN-APP"; then LIST=NOSTART; else LIST=MISSING; fi
-  case " ${!LIST} " in *" $A "*) ;; *) printf -v "$LIST" '%s %s' "${!LIST}" "$A" ;; esac
+# only the apps of the requests that will run are needed; an app that cannot start skips its own requests and no other
+RUN=""
+for A in $(for L in $LABELS; do awk -F'\t' -v l="$L" '$1 == l { print $2 }' "$REQ"; done | awk '!seen[$0]++'); do
+  MINE=$(for L in $LABELS; do awk -F'\t' -v l="$L" -v a="$A" '$1 == l && $2 == a { print $1 }' "$REQ"; done)
+  if grep -q "^$A yes" <<<"$APPS"; then RUN="$RUN $MINE"; continue; fi
+  EXE=$(sed -n "s/^$A NOT FOUND BY OPEN-APP: //p" <<<"$APPS")
+  if [ -n "$EXE" ]; then WHY="open-app cannot start ${A^} on this machine: it does not find $EXE (${A^} may well be installed)"
+  else WHY="$A is NOT INSTALLED on $REGRESS_SSH_HOST; nothing is installed by this script"; fi
+  say "SKIP: $WHY. Not run: $(echo $MINE)"
+  python3 -I "$D/driver.py" notrun "$OUT" "$WHY" $MINE
 done
-if [ -n "$MISSING" ]; then echo "STOP: these requests need apps which are NOT INSTALLED on $REGRESS_SSH_HOST:$MISSING. Nothing is installed by this script. Nothing was sent."; exit 2; fi
-if [ -n "$NOSTART" ]; then
-  for A in $NOSTART; do
-    echo "STOP: open-app cannot start ${A^} on this machine: $(echo "$APPS" | sed -n "s/^$A NOT FOUND BY OPEN-APP: //p") is in neither of the two Windows folders open-app looks in (${A^} may well be installed: this is Kheira's lookup, card cu23). Nothing was closed and nothing was sent."
-  done
-  [ -n "$CAN" ] && echo "The other requests can run: --set $SET --only ${CAN#,}"
-  exit 2
-fi
+if [ -z "$RUN" ]; then say "STOP: none of the chosen requests has an app that can start. Nothing was closed and nothing was sent."; exit 2; fi
+LABELS=$(printf '%s\n' $LABELS | grep -xF -f <(printf '%s\n' $RUN))
 
 # ---- plan and pictures (the word and colours never travel in a prompt) ----
 python3 -I - "$D" "$OUT" "$MODEL" "${SEED:-}" "$REQ" <<'PY' || exit 2
@@ -99,16 +100,20 @@ PY
 
 cleanup() { bash "$D/remote.sh" rmscratch "$REGRESS_SCRATCH" >/dev/null 2>&1 && echo "scratch folder $REGRESS_SCRATCH removed"; }
 trap cleanup EXIT
-bash "$D/remote.sh" mkscratch "$REGRESS_SCRATCH" >/dev/null || { echo "STOP: could not make $REGRESS_SCRATCH. Nothing was sent."; exit 2; }
-for f in "$OUT"/pics/*.bmp; do [ -e "$f" ] || continue; bash "$D/remote.sh" put "$f" "$REGRESS_SCRATCH" >/dev/null || { echo "STOP: could not copy $f. Nothing was sent."; exit 2; }; done
+bash "$D/remote.sh" mkscratch "$REGRESS_SCRATCH" >/dev/null || { say "STOP: could not make $REGRESS_SCRATCH. Nothing was sent."; exit 2; }
+for f in "$OUT"/pics/*.bmp; do [ -e "$f" ] || continue; bash "$D/remote.sh" put "$f" "$REGRESS_SCRATCH" >/dev/null || { say "STOP: could not copy $f. Nothing was sent."; exit 2; }; done
 
 # ---- the owner's rule (21 Dec 2026): before any run, force-close every app the run may open; unsaved text is discarded, never saved ----
 FORCED=$(bash "$D/remote.sh" forceclose); RC=$?
 echo "force-close on $REGRESS_SSH_HOST: $FORCED"
-if [ $RC -ne 0 ]; then echo "STOP: an app could not be force-closed on $REGRESS_SSH_HOST. Nothing was sent."; exit 2; fi
+if [ $RC -ne 0 ]; then say "STOP: an app could not be force-closed on $REGRESS_SSH_HOST. Nothing was sent."; exit 2; fi
 
+END=""  # why the run ended early; the requests after that are NOT_RUN
 for L in $LABELS; do
-  python3 -I "$D/driver.py" run "$BASE" "$OUT" "$L" "$REQ" || { echo "STOP: request $L could not be run; the rest are skipped."; break; }
+  if [ -n "$END" ]; then python3 -I "$D/driver.py" notrun "$OUT" "$END" "$L"; continue; fi
+  if ! python3 -I "$D/driver.py" run "$BASE" "$OUT" "$L" "$REQ"; then END="request $L could not be run"
+  elif python3 -I "$D/analyse.py" --model-stopped "$OUT/$L.json"; then END="the model stopped answering at $L (not a product miss), so every later request would fail the same way"; fi
+  [ -n "$END" ] && say "STOP: $END; the rest are skipped."
 done
 
 python3 -I "$D/analyse.py" "$OUT" "$REQ"; RC=$?

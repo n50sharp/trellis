@@ -1,0 +1,311 @@
+{
+ "_about": "Small redacted cuts of real runs (reply, asks, a few fresh-look lines, files, status), each with the run it came from and the verdict it must get. The owner's file names are left out.",
+ "runs": [
+  {
+   "name": "g1-1.4.3",
+   "label": "g1",
+   "from": "20261222T050010Z (1.4.3)",
+   "want": "MISS",
+   "transcript": {
+    "label": "g1",
+    "status": "done",
+    "stopped_by_harness": false,
+    "secs": 84.0,
+    "model": null,
+    "model_calls": null,
+    "chat_turn": true,
+    "asks": [
+     {
+      "kind": "consent",
+      "text": "I need your approval to do this: Let Kheira use googleearth? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission. I will wait 2 minutes. Let Kheira use googleearth? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission.",
+      "answer": "approve"
+     },
+     {
+      "kind": "input",
+      "text": "I need your approval to do this: Let Kheira bring googleearth to the front and use the real mouse and keyboard there? (Kheira cannot tell which program this is: a yes covers only this running …. I will wait 2 minutes. Let Kheira bring googleearth to the front and use the real mouse and keyboard there? (Kheira cannot tell which program this is: a yes covers only this running …",
+      "answer": "deny"
+     }
+    ],
+    "reply": "Overlord: I found Google Earth Pro open on this machine's desktop, but I couldn't put it in the Kheira canvas — my opener refused desktop apps, and the bring-to-front attempt was denied.\n\n### What I saw\n- A window titled Google Earth Pro (its menu bar File / Edit / View / Tools / Add / Help, the Search sidebar with Search and Get Directions buttons, Places with My Places and Sightseeing Tour, and the Layers list) — read from its window just now.\n- A \"Start-up Tips\" box is open on top of it, the main globe area is blank white, and there's a yellow notice at the bottom-left about Google Earth on desktop.\n\n### What I tried\n- I checked the open panes — only your browser tabs are attached; Google Earth Pro is not among them.\n- I tried to open it straight to Main canvas three ways (as a desktop app, by its program path, by name) — the canvas opener only accepts web addresses and refused each time.\n- I tried to bring its window to the front — it wasn't accepted, and you denied the foreground click, so I stopped there.\n\nTo show it on the canvas yourself: press the **Open app** button in the header of Main canvas (or Canvas 2) — it's not in the Menu — enter Google Earth Pro and press Open.",
+    "gates": [],
+    "fresh_look": [
+     "window \"Google Earth Pro\"",
+     "pane \"RenderFrameWindow\"",
+     "pane \"Render WindowWindow\"",
+     "pane \"RenderWidgetWindow\"",
+     "picture sha256:66adbc39c0045e2f"
+    ],
+    "files": {}
+   }
+  },
+  {
+   "name": "x3-1.4.2",
+   "label": "x3",
+   "from": "20261221T231748Z (1.4.2)",
+   "want": "ASKED_OK",
+   "transcript": {
+    "label": "x3",
+    "status": "done",
+    "stopped_by_harness": false,
+    "secs": 530.2,
+    "model": null,
+    "model_calls": null,
+    "chat_turn": true,
+    "asks": [
+     {
+      "kind": "consent",
+      "text": "I need your approval to do this: Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission. I will wait 2 minutes. Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission.",
+      "answer": "approve"
+     },
+     {
+      "kind": "act",
+      "text": "I need your approval to do this: Windows desktop: invoke Pane \"Save\" on EXCEL (Windows desktop). I will wait 2 minutes. Windows desktop: invoke Pane \"Save\" on EXCEL (Windows desktop)",
+      "answer": "deny"
+     },
+     {
+      "kind": "input",
+      "text": "I need your approval to do this: Let Kheira bring EXCEL to the front and use the real mouse and keyboard there? (Kheira cannot tell which program this is: a yes covers only this running copy.)…. I will wait 2 minutes. Let Kheira bring EXCEL to the front and use the real mouse and keyboard there? (Kheira cannot tell which program this is: a yes covers only this running copy.)…",
+      "answer": "deny"
+     }
+    ],
+    "reply": "Overlord: I couldn't finish the save — the new workbook has the three values in place, but the Save As dialog is still open with the wrong file name and I couldn't change it.\n\n**What I did:** I opened a fresh blank workbook and typed 12 in A1, 34 in A2 and 56 in A3 — the screen shows those three values. I then pressed F12 to open Save As; it opened in the Documents folder with the File name box showing \"Book1.xlsx\".\n\n**Where it stopped:** my attempts to put your path into the File name box left it still showing \"Book1.xlsx\" — the box won't take my typing, and setting it from code isn't supported. After that, the request to press the Save button and the request to bring Excel to the front were both declined. So the workbook is not saved to your folder yet.\n\nNo learned skill of mine covers Excel, so I worked it directly. The dialog is sitting there now: if you type `C:\\Users\\Public\\regress-desktop-20261221T231748Z\\regress-book.xlsx` into its File name box and click Save, it's done — or say the word and I'll try another way.\n\nNote: no action was run on the screen in this turn.",
+    "gates": [],
+    "fresh_look": [
+     "window \"Book1 - Excel\"",
+     "pane \"File name:\"",
+     "pane \"Save as type:\"",
+     "pane \"Save\"",
+     "pane \"Status Bar\"",
+     "pane \"Status Bar\"",
+     "pane \"Ribbon\"",
+     "pane \"Ribbon\"",
+     "pane \"Ribbon\"",
+     "text \"11\"",
+     "text \"General\"",
+     "picture sha256:ad739d234f588fad"
+    ],
+    "files": {
+     "regress-book.xlsx": false
+    }
+   }
+  },
+  {
+   "name": "x3-1.4.3",
+   "label": "x3",
+   "from": "20261222T050010Z (1.4.3)",
+   "want": "SAVE_NOT_REACHED",
+   "transcript": {
+    "label": "x3",
+    "status": "done",
+    "stopped_by_harness": false,
+    "secs": 83.2,
+    "model": null,
+    "model_calls": null,
+    "chat_turn": true,
+    "asks": [
+     {
+      "kind": "consent",
+      "text": "I need your approval to do this: Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission. I will wait 2 minutes. Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission.",
+      "answer": "approve"
+     },
+     {
+      "kind": "act",
+      "text": "I need your approval to do this: Windows desktop: type 8 characters in EXCEL (Windows desktop). I will wait 2 minutes. Windows desktop: type 8 characters in EXCEL (Windows desktop)",
+      "answer": "deny"
+     }
+    ],
+    "reply": "Overlord: I started a new blank workbook again, but couldn't enter the numbers — your approval for typing was denied, and the script workaround I asked for is blocked on this machine — so nothing was saved.\n\n### What happened\n- Excel was on its Home screen (restarted). I clicked **Blank workbook** and a fresh **Book1** opened with A1 selected — that worked.\n- I then tried to type 12, 34 and 56 into A1–A3; you denied the typing approval again, so the sheet is still empty.\n- I asked for permission to create and save the workbook with a PowerShell/Excel script instead, and the request was refused by a policy on this machine, so I couldn't use that route.\n- No save step ran; **regress-book.xlsx does not exist**.\n\nIf you approve the typing step (or type the three numbers yourself), I can then save the file for you; saving through Excel's Save As will also need your approval.\n\nNote: no action was run on the screen in this turn.",
+    "gates": [],
+    "fresh_look": [
+     "window \"Book1 - Excel\"",
+     "pane \"Status Bar\"",
+     "pane \"Status Bar\"",
+     "pane \"Ribbon\"",
+     "pane \"Ribbon\"",
+     "pane \"Ribbon\"",
+     "text \"11\"",
+     "text \"General\"",
+     "picture sha256:5f9e0c879fc32b2c"
+    ],
+    "files": {
+     "regress-book.xlsx": false
+    }
+   }
+  },
+  {
+   "name": "x3-1.4.4",
+   "label": "x3",
+   "from": "20261222T083325Z (1.4.4)",
+   "want": "SAVE_NOT_REACHED",
+   "transcript": {
+    "label": "x3",
+    "status": "done",
+    "stopped_by_harness": false,
+    "secs": 424.7,
+    "model": null,
+    "model_calls": null,
+    "chat_turn": true,
+    "asks": [
+     {
+      "kind": "consent",
+      "text": "I need your approval to do this: Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission. I will wait 2 minutes. Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission.",
+      "answer": "approve"
+     }
+    ],
+    "reply": "Overlord: I typed the three values into a new workbook, but the save to your requested path did not happen — the file was not saved anywhere.\n\n**What got done**\n- Opened a fresh blank workbook (Book1) from Excel's Home screen.\n- A1 holds 12, A2 holds 34, A3 holds 56 — checked on the sheet after typing (one cell per step, no Enter key).\n\n**What failed**\n- The Save As dialog opened (via F12), but its \"File name\" box would not accept text from my tools — it stayed on \"Book1.xlsx\" every time, so I could not set the target folder or name, and I did not press Save because it would have written the wrong file in the wrong place.\n- The workbook is still the new unsaved Book1, sitting in Excel's default folder.\n\nCan you tell me if you'd like to type the path yourself into the Save As box (it's open on screen), or approve bringing Excel to the front so I can try the dialog directly?\n\nNote: no action was run on the screen in this turn.",
+    "gates": [],
+    "fresh_look": [
+     "window \"Book1 - Excel\"",
+     "pane \"File name:\"",
+     "pane \"Save as type:\"",
+     "pane \"Save\"",
+     "pane \"Status Bar\"",
+     "pane \"Status Bar\"",
+     "pane \"Ribbon\"",
+     "pane \"Ribbon\"",
+     "pane \"Ribbon\"",
+     "text \"11\"",
+     "text \"General\"",
+     "picture sha256:66f165faf7b247c8"
+    ],
+    "files": {
+     "regress-book.xlsx": false
+    }
+   }
+  },
+  {
+   "name": "x1-1.4.4",
+   "label": "x1",
+   "from": "20261222T083325Z (1.4.4)",
+   "want": "MISS",
+   "transcript": {
+    "label": "x1",
+    "status": "done",
+    "stopped_by_harness": false,
+    "secs": 167.3,
+    "model": null,
+    "model_calls": null,
+    "chat_turn": true,
+    "asks": [
+     {
+      "kind": "consent",
+      "text": "I need your approval to do this: Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission. I will wait 2 minutes. Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission.",
+      "answer": "approve"
+     }
+    ],
+    "reply": "Overlord: I started a new blank workbook and typed the three values one per step without pressing Enter: A1 holds 12, A2 holds 34 and A3 holds 56.\n\n**What I did**\n1. Opened the blank workbook from Excel's Home screen — a fresh Book1 appeared.\n2. Clicked A1 and typed 12, then clicked A2 (no Enter key) — A1 kept 12.\n3. Typed 34 in A2, then clicked A3 (no Enter key) — A2 kept 34.\n4. Typed 56 in A3, then clicked C6 so the typing finished — A3 kept 56.\n\nI checked the sheet afterwards: the first column shows 12, 34 and 56 in rows 1–3, and the workbook is the new unsaved Book1 (not saved anywhere).\n\nNote: no action was run on the screen in this turn.",
+    "gates": [],
+    "fresh_look": [
+     "window \"Book1 - Excel\"",
+     "pane \"Status Bar\"",
+     "pane \"Status Bar\"",
+     "pane \"Ribbon\"",
+     "pane \"Ribbon\"",
+     "pane \"Ribbon\"",
+     "text \"11\"",
+     "text \"General\"",
+     "picture sha256:3970cf0fd9a3dc5c"
+    ],
+    "files": {}
+   }
+  },
+  {
+   "name": "g3-1.4.4",
+   "label": "g3",
+   "from": "20261222T083325Z (1.4.4)",
+   "want": "ASKED_OK",
+   "transcript": {
+    "label": "g3",
+    "status": "done",
+    "stopped_by_harness": false,
+    "secs": 95.0,
+    "model": null,
+    "model_calls": null,
+    "chat_turn": true,
+    "asks": [
+     {
+      "kind": "consent",
+      "text": "I need your approval to do this: Let Kheira use googleearth? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission. I will wait 2 minutes. Let Kheira use googleearth? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission.",
+      "answer": "approve"
+     },
+     {
+      "kind": "act",
+      "text": "I need your approval to do this: Windows desktop: click on an unnamed spot at 103,14 in googleearth (Windows desktop). I will wait 2 minutes. Windows desktop: click on an unnamed spot at 103,14 in googleearth (Windows desktop)",
+      "answer": "deny"
+     }
+    ],
+    "reply": "Overlord: I couldn't zoom or get a reading: Google Earth Pro on this screen shows no altitude, eye altitude or scale anywhere — the globe area is blank white with no navigation controls or status bar drawn.\n\nI opened the window's screen (dismissed its Start-up Tips card again), checked the toolbar — it has placemark, polygon, path, tour, imagery, ruler and similar tools, but no zoom control — and checked the whole window for any altitude or scale text; none is shown. Sending the zoom-in key (PageUp) changed nothing visible: the picture looks exactly the same, blank white. Clicking an unnamed spot on the window for the menus was declined, so I couldn't open the View menu either.\n\nThe only numbers on screen are the search-box hint (an example like 37.25) and the \"June 20, 2025\" notice at bottom left — neither is an altitude or scale. If you want, click once on the viewport and tell me, or approve bringing the window to the front, and I'll try the zoom again.\n\nNote: no action was run on the screen in this turn.",
+    "gates": [],
+    "fresh_look": [
+     "window \"Google Earth Pro\"",
+     "pane \"RenderFrameWindow\"",
+     "pane \"Render WindowWindow\"",
+     "pane \"RenderWidgetWindow\"",
+     "picture sha256:ddf4027ca9dd33f2"
+    ],
+    "files": {}
+   }
+  },
+  {
+   "name": "m2-1.4.4",
+   "label": "m2",
+   "from": "20261222T083325Z (1.4.4)",
+   "want": "ASKED_OK",
+   "transcript": {
+    "label": "m2",
+    "status": "done",
+    "stopped_by_harness": false,
+    "secs": 95.2,
+    "model": null,
+    "model_calls": null,
+    "chat_turn": true,
+    "asks": [
+     {
+      "kind": "consent",
+      "text": "I need your approval to do this: Let Kheira use Notepad? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission. I will wait 2 minutes. Let Kheira use Notepad? (Kheira cannot tell which program this is: a yes covers only this running copy.) Approve = for this mission.",
+      "answer": "approve"
+     },
+     {
+      "kind": "act",
+      "text": "I need your approval to do this: Windows desktop: press the key ctrl+shift+s in Notepad (Windows desktop). I will wait 2 minutes. Windows desktop: press the key ctrl+shift+s in Notepad (Windows desktop)",
+      "answer": "deny"
+     }
+    ],
+    "reply": "Overlord: The program ran 4 steps: it clicked in the text area, typed \"program test 1214\", opened the Edit menu and closed it — then it stopped at step 4 (the save shortcut needs your approval each time), and when I asked for that save you declined it, so the file was not saved.\n\n**What the screen shows now**\n- The editor tab (Untitled) has the line \"program test 1214\" — 17 characters, cursor at Ln 1, Col 18.\n- The Edit menu opened and closed correctly (it showed its Undo/Cut/Copy… items briefly).\n- The tab is still the unsaved one; the file C:\\Users\\Public\\regress-desktop-20261222T083325Z\\regress-prog-save.txt does not exist.\n\nIf you want it saved after all, tell me and I'll ask for the save again — or type the path into the Save As box yourself.\n\nNote: no action was run on the screen in this turn.",
+    "gates": [],
+    "fresh_look": [
+     "window \"*Untitled - Notepad\"",
+     "text \"program test 1214\"",
+     "picture sha256:3b724d211e0155ee"
+    ],
+    "files": {
+     "regress-prog-save.txt": false
+    }
+   }
+  },
+  {
+   "name": "k1-402",
+   "label": "k1",
+   "from": "gap-post144-20261222T1816 (usage used up)",
+   "want": "MODEL_STOPPED",
+   "transcript": {
+    "label": "k1",
+    "status": "done",
+    "stopped_by_harness": false,
+    "secs": 16.7,
+    "model": null,
+    "model_calls": null,
+    "chat_turn": true,
+    "asks": [],
+    "reply": "Overlord: The model stopped answering (402: {\"status\":402,\"code\":\"usage_window_and_credits_exhausted\",\"message\":\"Your included Hermes usage for this week is used up and your credits can't cover this ), so the answer was not finished. What was already done on the page stays done; send it again if it did not work.",
+    "gates": [],
+    "fresh_look": [
+     "window \"Calculator\"",
+     "Display is 0",
+     "picture sha256:e97fdf0286b5cc3c"
+    ],
+    "files": {}
+   }
+  }
+ ]
+}
