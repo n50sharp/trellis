@@ -1124,6 +1124,17 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Step 4: write " + D + "cu42-slow-to-answer-diagnose.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted line), '## Verdict' (PROVEN or NOT PROVEN and what would prove it), '## Fix card proposal' (smallest change, files, tests with a count of ledger reads, points). If code alone cannot name the caller, propose the smallest measurement: the caller's name in the mem line. DO NOT BUILD. No Ryzen run, no install; effibit01 never."],
    test="none (diagnosis); quoted code lines and the arithmetic per caller",
    out="any fix, any Ryzen run, install, effibit01."),
+
+ C(key="cu43", kind="fix", who="t3-claude", pts=3, wave=35, tier="normal", after=["cu42"], go=GO42,
+   title="v1.4.0 cu43: Kheira stops re-reading every chat message from the ledger every 5 seconds",
+   owns=["aux/packages/aux-node/src/fleet.ts", "aux/packages/aux-node/src/fleet.test.ts", "aux/packages/aux-node/src/fleet_status.ts", "aux/packages/aux-node/src/fleet_status.test.ts", "aux/packages/aux-node/src/agents.ts", "aux/packages/aux-node/src/agents.test.ts", "aux/packages/aux-node/src/wire_turns.ts", "aux/packages/aux-node/src/wire_turns.test.ts", "aux/packages/aux-node/src/wire_learn.ts", "aux/packages/aux-node/src/wire_learn.test.ts", "aux/packages/fleet/src/dispatch/send.ts", "aux/packages/fleet/src/dispatch/send.test.ts", D + "cu43/**", LEARN],
+   accept=ACC("aux-node", "fleet"),
+   steps=["Why (PROVEN in code by cu42, " + D + "cu42-slow-to-answer-diagnose.md, branch sf/trellis-harness/t_ff44c9ac until it merges): the overlord's 5 s dispatch tick (fleet.ts DEFAULT_TICK_MS) calls minions() even with no task ready (send.ts dispatchReady), which calls listAgents(), which calls countSessionsByAgent (sessions.ts), which reads EVERY user_msg, assistant_msg and bg_job_run event from seq 1. On Ryzen that is about 2.6 GB every 5 minutes and keeps the main thread about 74 percent busy. NOT PROVEN live yet: the orchestrator measures Ryzen after the install. " + TR("trail callers countSessionsByAgent", "trail callers listAgents", "trail callers dispatchReady"),
+          "Tests first, red on main (quote, with the number of ledger.read calls before and after): (1) an idle overlord with its own runner active, no ready task and 1,200 message events: 3 dispatch ticks make 0 reads of user_msg, assistant_msg or bg_job_run. (2) With one ready task for the overlord itself, the task is still dispatched and dispatch makes 0 such reads. (3) fleet_status.ts passes the kinds argument on in ledgerRead and ledgerReadImported (today it drops it). (4) wire_learn.ts recommendationLines asks the ledger only for mission_recommendation, with the same result as before.",
+          "Then the smallest change: do not ask for the machine list when nothing is ready, and give dispatch the agents' names without counting sessions. agent.list keeps its session counts for whoever asks for them. Pass kinds on in fleet_status.ts. Add the kinds filter in recommendationLines.",
+          "Check and write down in " + D + "cu43/README.md every other timer in the aux-node process that reaches countSessionsByAgent or another read from seq 1, and fix it here only when it is in your owns."],
+   test="the red-then-green tests above with the read counts quoted; aux-node and fleet suites green",
+   out="core changes (payload sent twice, pipe close), the add-on link drops, process priority, Ryzen install, effibit01."),
 ]
 
 
