@@ -12,7 +12,7 @@ import { fakeCore } from "../../pane/src/controller/fake.ts";
 import { paneTools, type PaneToolHost } from "../../tools/src/pane.ts";
 import { bindBrowserTabMission } from "./wire_services.ts";
 import type { MissionsHandle } from "./missions.ts";
-import { ADDON_RECONNECTING_PANE_ID, createAddonLink, desktopConsent, desktopOpsFromSkills, learnedOpsFromSkills, LivePaneController, SocketCoreApi, startPaneSocket, startPanes, withDesktopPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
+import { ADDON_RECONNECTING_PANE_ID, createAddonLink, desktopOpsFromSkills, learnedOpsFromSkills, LivePaneController, productionDesktop, SocketCoreApi, startPaneSocket, startPanes, withDesktopPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
 import { CorePaneHost, agentPaneTools, probePaneHost, type PaneCore } from "../../agent-runtime/src/pane-host.ts";
 import { FakeUia, FakeWindowState, fakeCalculator, fakeNotepad } from "../../pane/src/desktop/fake.ts";
 import { createNodeDesktop, desktopSupported, helperLayer, helperMode, type DesktopStep, type UiaOpLike } from "../../pane/src/desktop/index.ts";
@@ -26,7 +26,8 @@ import { startMinionPages } from "./minion_pages.ts";
 import { paneCall, spawnMain, startFakeCore, tempEndpoint, writeConfig } from "./testutil.ts";
 import { wireMinionPages } from "./wire_ui_minion.ts";
 import { createAgentControl } from "./agent_control.ts";
-import { DESKTOP_APPS_FILE } from "../../pane/src/desktop/consent.ts";
+import type { ModeGate } from "../../pane/src/index.ts";
+import { wireTrustMinion } from "./wire_trust_minion.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1860,8 +1861,8 @@ describe("cu7: computer_use desktop tools through the real path (picture, pointe
     }
   });
 
-  it("a click on Save asks the owner on this node and a no sends nothing; batched Save stops; ctrl+s asks", async () => {
-    const c = await cuChain("allow", false);
+  it("in a trust mode that confirms, a Save click and ctrl+s each ask once on this node, and a no sends nothing", async () => {
+    const c = await cuChain("confirm", false);
     try {
       await c.run("desktop_snapshot", { window: { process: "mspaint" } });
       const save = await c.run("desktop_act", { window: { process: "mspaint" }, verb: "click", point: { x: 110, y: 60 } });
@@ -1877,99 +1878,173 @@ describe("cu7: computer_use desktop tools through the real path (picture, pointe
   });
 });
 
-// ---------------------------------------------------------------- cu8: the per-app ask through the real owner ask
-// desktopRpc -> DesktopDriver.act -> DesktopConsent.check -> desktopConsent's ask -> askOwnerToRun (escalate on the core broker)
-// -> agentControl.onApprovalNotice (the chat's approvals); 'Always' read from <configDir>/desktop-apps.json.
+// ---------------------------------------------------------------- cu40: the owner is not asked before the desktop acts
+// The real chain with nothing left out: desktop_act / desktop_program (tools) -> CoreDesktopHost -> desktopRpc -> productionDesktop's
+// driver with the real trust gate (wireTrustMinion), over a fake UIA layer. The core answers every ask with a no, so an ask fails the act.
 
-describe("cu8: per-app approval of the Windows desktop through the real ask (design 6.2; 11b Q4, Q8)", () => {
-  const NOTEPAD_AUMID = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
-  class IdUia extends FakeUia {
-    async appInfo(win: { handle: string }) {
-      return win.handle === "200" ? { aumid: NOTEPAD_AUMID, name: "Notepad" } : undefined;
+describe("cu40: desktop acts through the production wiring raise no owner ask", () => {
+  class PaintUia extends FakeUia {
+    readonly boxes = new Map<string, { x: number; y: number; w: number; h: number }>();
+    async appInfo() {
+      return { exePath: "C:\\cu40-test\\mspaint.exe", name: "Paint" };
+    }
+    override async snapshot(win: Parameters<FakeUia["snapshot"]>[0], opts?: Parameters<FakeUia["snapshot"]>[1]) {
+      const s = await super.snapshot(win, opts);
+      for (const n of s.nodes) {
+        const b = this.boxes.get(n.runtimeId);
+        if (b) n.rect = { ...b };
+      }
+      return s;
     }
   }
 
-  async function consentChain(decision: "approve" | "deny" = "approve") {
-    const dir = makeTempDir("trellis-cu8-");
-    const core = fakeCore({ decision });
+  async function chain() {
+    const dir = makeTempDir("trellis-cu40-");
+    const core = fakeCore({ decision: "deny" });
     const ctl = new PaneController({ api: core.api });
-    const uia = new IdUia();
-    uia.addWindow(fakeNotepad());
+    const uia = new PaintUia();
+    const w = new FakeWindowState({ handle: "0x77", title: "Paint - owner-holiday.png", className: "MSPaintApp", pid: 77, process: "mspaint" });
+    w.rect = { w: 2560, h: 1440 };
+    uia.shotSize = { w: 2560, h: 1440 };
+    const ok = w.add({ controlType: "Button", name: "OK", automationId: "OkButton", patterns: [] });
+    const save = w.add({ controlType: "Button", name: "Save", automationId: "SaveButton", patterns: [] });
+    const canvas = w.add({ controlType: "Pane", className: "CanvasHost", patterns: [] });
+    uia.addWindow(w);
+    uia.boxes.set("42.0", { x: 0, y: 0, w: 2560, h: 1440 });
+    uia.boxes.set(ok.runtimeId, { x: 800, y: 600, w: 200, h: 80 }); // picture 400,300 100x40
+    uia.boxes.set(save.runtimeId, { x: 200, y: 100, w: 160, h: 60 }); // picture 100,50 80x30
+    uia.boxes.set(canvas.runtimeId, { x: 0, y: 800, w: 2560, h: 640 }); // picture 0,400 1280x320
     const control = createAgentControl();
-    const seen: Array<{ agentId: string; notice: Record<string, unknown> }> = [];
-    const agentControl = { ...control, onApprovalNotice: (agentId: string, n: Parameters<typeof control.onApprovalNotice>[1]) => (seen.push({ agentId, notice: n as never }), control.onApprovalNotice(agentId, n)) };
-    const consent = desktopConsent({ configDir: dir, call: (m, p) => core.api.call(m, p), agentControl, missionOfAgent: (a) => (a === "coder" ? "m1" : a === "coder2" ? "m2" : undefined) });
-    const desktop = createNodeDesktop({ layer: () => uia, ops: () => [], consent, platform: "win32", sleep: async () => undefined });
+    const notices: unknown[] = [];
+    const agentControl = { ...control, onApprovalNotice: (agentId: string, n: Parameters<typeof control.onApprovalNotice>[1]) => (notices.push(n), control.onApprovalNotice(agentId, n)) };
+    let gate: ModeGate | null = null;
+    const unwire = wireTrustMinion({ port: { subscribe: () => () => undefined } as never, paneController: { setModeGate: (g) => void (gate = g) }, onError: (e) => assert.fail(e as Error) });
+    assert.ok(gate, "the real trust gate is installed");
+    const skillsDir = path.join(dir, "skills");
+    fs.mkdirSync(skillsDir);
+    const desktop = productionDesktop({ skillsDir, gate: () => gate, coreApi: core.api, agentControl, layer: () => uia });
     const socketPath = path.join(dir, "pane.sock");
     const srv = await startPaneSocket(ctl, socketPath, { desktop });
-    const escalations = () => core.calls.filter((c) => c.method === "escalate");
+    const host = await probePaneHost(socketPaneCore(socketPath), "coder", { attempts: 1 });
+    assert.ok(host?.desktop);
+    const reg = new Registry();
+    for (const t of agentPaneTools(host)) {
+      const v = (t as { computerUse?: Parameters<Registry["register"]>[0] }).computerUse;
+      if (v) reg.register(v);
+      else if (t.name === "desktop_program") reg.register(t);
+    }
+    const ctx = { agentId: "coder", sessionId: "s1", workspace: dir, home: dir, computerUse: true };
+    let n = 0;
+    const run = (name: string, args: Record<string, unknown>) => reg.runTool(name, args, { ...ctx, toolCallId: `cu40-${++n}` } as never);
     return {
-      dir, core, uia, control, seen, escalations,
-      act: async (agent: string, extra: Record<string, unknown> = {}) =>
-        (await paneCall(socketPath, "pane.act", { agent_id: agent, pane_id: "*", request: { kind: "desktop", action: "act", window: { process: "Notepad" }, verb: "key", key: "Tab", ...extra } })).result as { ok: boolean; verdict: string; code?: string },
+      uia, ok, save, core, run,
+      look: () => run("desktop_snapshot", { window: { process: "mspaint" } }),
+      act: (args: Record<string, unknown>) => run("desktop_act", { window: { process: "mspaint" }, ...args }),
+      noAsk() {
+        assert.equal(core.calls.filter((c) => c.method === "escalate").length, 0, "no owner ask reached the core");
+        assert.deepEqual(notices, [], "no approval notice for the chat");
+      },
       async done() {
+        await unwire();
         await ctl.closeAll("stop");
         await srv.close();
+        await desktop.close();
         fs.rmSync(dir, { recursive: true, force: true });
       },
     };
   }
-
-  it("the first act of a mission asks once in the acting agent's chat ('Let Kheira use Notepad?'), then acts; the mission does not ask again", async () => {
-    const c = await consentChain("approve");
+  type Chain = Awaited<ReturnType<typeof chain>>;
+  const out = (r: { content: Array<{ type: string; text?: string }> }) => r.content.map((c) => c.text ?? "").join("");
+  const inputs = (u: FakeUia) => u.calls.filter((c) => c.startsWith("input"));
+  const withChain = (f: (c: Chain) => Promise<void>) => async () => {
+    const c = await chain();
     try {
-      const first = await c.act("coder");
-      assert.equal(first.verdict, "delivered", JSON.stringify(first));
-      assert.equal(c.escalations().length, 1, "one owner ask on the core broker");
-      const esc = c.escalations()[0]!.params as { args: Record<string, unknown>; ttl_s: number };
-      assert.equal(esc.args.pane_id, "desktop");
-      assert.equal(esc.ttl_s, 900, "the broker's fixed 15 minute ticket");
-      const pending = c.seen.find((s) => s.notice.state === "pending")!;
-      assert.equal(pending.agentId, "coder", "announced for the agent that acts");
-      assert.equal(pending.notice.kind, "desktop");
-      assert.equal(pending.notice.mission_id, "m1", "the notice names the mission whose chat it belongs to");
-      assert.match(String(pending.notice.summary), /^Let Kheira use Notepad\?/);
-      const msg = c.control.approvals.messages().find((m) => m.approval.kind === "desktop");
-      assert.ok(msg, "the chat shows the ask");
-      assert.match(msg!.approval.summary, /^Let Kheira use Notepad\?/);
-      assert.equal((await c.act("coder")).verdict, "delivered");
-      assert.equal(c.escalations().length, 1, "same mission, same app: no second ask");
-      assert.equal((await c.act("coder2")).verdict, "delivered");
-      assert.equal(c.escalations().length, 2, "another mission asks");
+      await f(c);
     } finally {
       await c.done();
     }
-  });
+  };
 
-  it("a no sends nothing and answers denied; the next act asks again", async () => {
-    const c = await consentChain("deny");
-    try {
-      const r = await c.act("coder");
-      assert.equal(r.ok, false);
-      assert.equal(r.verdict, "denied");
-      assert.equal(c.uia.calls.some((x) => x.startsWith("input")), false, "nothing was sent");
-      c.core.state.decision = "approve";
-      assert.equal((await c.act("coder")).verdict, "delivered");
-      assert.equal(c.escalations().length, 2);
-    } finally {
-      await c.done();
-    }
-  });
+  it("cu40: the first act on an app (key Tab) is sent without an ask", withChain(async (c) => {
+    assert.match(out(await c.act({ verb: "key", key: "Tab" })), /^verdict: delivered/);
+    assert.deepEqual(inputs(c.uia), ["input key 09"]);
+    c.noAsk();
+  }));
 
-  it("'Always' in <configDir>/desktop-apps.json: no ask in any mission; foreground still asks once per mission", async () => {
-    const c = await consentChain("approve");
+  it("cu40: a click with route foreground brings the window to the front without an ask", withChain(async (c) => {
+    await c.look();
+    assert.match(out(await c.act({ verb: "click", point: { x: 410, y: 310 }, route: "foreground" })), /^verdict: delivered/);
+    assert.ok(c.uia.calls.includes("front 0x77"), "the layer brought the window to the front");
+    assert.deepEqual(inputs(c.uia), ["input click 820,620 left x1 system"]);
+    c.noAsk();
+  }));
+
+  it("cu40: a window that refuses background input takes the same click on route foreground, and its audit row says system input, level 1", withChain(async (c) => {
+    c.uia.wins[0]!.backgroundRefused = "this app ignores background input";
+    const click = { verb: "click", point: { x: 410, y: 310 } };
+    await c.look();
+    assert.match(out(await c.act(click)), /^verdict: route_refused/);
+    assert.deepEqual(inputs(c.uia), [], "nothing sent in the background");
+    await c.look();
+    assert.match(out(await c.act({ ...click, route: "foreground" })), /^verdict: delivered/);
+    assert.deepEqual(inputs(c.uia), ["input click 820,620 left x1 system"]);
+    const rows = c.core.sink.events.filter((e) => e.kind === "op_called").map((e) => e.payload);
+    assert.equal(rows.length, 2, "one row per act");
+    assert.deepEqual([rows[0]!.result, rows[0]!.code], ["failed", "background_unavailable"]);
+    assert.deepEqual([rows[1]!.verb, rows[1]!.result, rows[1]!.route, rows[1]!.level], ["click", "ok", "system_input", 1]);
+    c.noAsk();
+  }));
+
+  it("cu40: a click at a point on Save is sent without an ask", withChain(async (c) => {
+    await c.look();
+    assert.match(out(await c.act({ verb: "click", point: { x: 110, y: 60 } })), /^verdict: delivered/);
+    assert.deepEqual(inputs(c.uia), ["input click 220,120 left x1"]);
+    c.noAsk();
+  }));
+
+  it("cu40: the key ctrl+s is sent without an ask", withChain(async (c) => {
+    assert.match(out(await c.act({ verb: "key", key: "ctrl+s" })), /^verdict: delivered/);
+    assert.deepEqual(inputs(c.uia), ["input key 11+53"]);
+    c.noAsk();
+  }));
+
+  it("cu40: a click on an unnamed spot (a canvas) is sent without an ask", withChain(async (c) => {
+    await c.look();
+    assert.match(out(await c.act({ verb: "click", point: { x: 640, y: 500 } })), /^verdict: delivered/);
+    assert.deepEqual(inputs(c.uia), ["input click 1280,1000 left x1"]);
+    c.noAsk();
+  }));
+
+  it("cu40: a desktop_program types, clicks Save in the middle and clicks OK: all three are sent in order and it returns its value", withChain(async (c) => {
+    const r = await c.run("desktop_program", {
+      code: `const window = { process: "mspaint" };
+        const ref = async (id) => new RegExp("(e\\\\d+)[^\\\\n]*id=" + id).exec((await tools.desktop_snapshot({ window })).text)[1];
+        const v = [];
+        v.push((await tools.desktop_act({ window, verb: "type", text: "hello" })).verdict);
+        v.push((await tools.desktop_act({ window, verb: "click", ref: await ref("SaveButton") })).verdict);
+        v.push((await tools.desktop_act({ window, verb: "click", ref: await ref("OkButton") })).verdict);
+        return v.join(" ");`,
+    });
+    assert.ok(!r.isError, out(r));
+    assert.match(out(r), /It returned: "delivered delivered delivered"/);
+    assert.deepEqual(inputs(c.uia), ["input type 5", `input click ${c.save.runtimeId} left x1`, `input click ${c.ok.runtimeId} left x1`]);
+    c.noAsk();
+  }));
+
+  it("cu40: the Save click leaves one audit row with its class, no approval ticket and no control name", async (t) => {
+    const c = await chain();
     try {
-      fs.writeFileSync(path.join(c.dir, DESKTOP_APPS_FILE), JSON.stringify({ v: 1, apps: [{ app_id: `aumid:${NOTEPAD_AUMID.toLowerCase()}`, name: "Notepad", kind: "aumid", since: "2026-12-20T10:00:00.000Z", by: "mission:m0" }] }));
-      assert.equal((await c.act("coder")).verdict, "delivered");
-      assert.equal((await c.act("coder2")).verdict, "delivered");
-      assert.equal(c.escalations().length, 0, "Always covers background use");
-      const fg = await c.act("coder", { route: "foreground" });
-      assert.equal(fg.verdict, "delivered", JSON.stringify(fg));
-      assert.equal(c.escalations().length, 1, "foreground is a separate yes, never covered by Always");
-      assert.match(String(c.seen.find((s) => s.notice.state === "pending")!.notice.summary), /front/);
-      assert.equal((await c.act("coder", { route: "foreground" })).verdict, "delivered");
-      assert.equal(c.escalations().length, 1, "once per mission per app");
-      assert.ok(c.uia.calls.includes("front 200"));
+      await c.look();
+      await c.act({ verb: "click", point: { x: 110, y: 60 } });
+      const rows = c.core.sink.events.filter((e) => e.kind === "op_called");
+      const row = JSON.stringify(rows.map((e) => e.payload));
+      t.diagnostic(`cu40 audit row ${row}`);
+      assert.equal(rows.length, 1);
+      const p = rows[0]!.payload;
+      assert.deepEqual([p.verb, p.result, p.sensitive_class, p.app], ["click", "ok", "send", "desktop:mspaint"]);
+      assert.equal("approval_ticket_id" in p, false, "nobody was asked, so there is no ticket");
+      assert.doesNotMatch(row, /save/i, "the control's name is in the row only as a hash");
+      c.noAsk();
     } finally {
       await c.done();
     }

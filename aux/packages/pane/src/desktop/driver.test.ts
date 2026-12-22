@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { FakeUia, FakeWindowState, fakeCalculator, fakeNotepad } from "./fake.ts";
-import type { UiaRect, UiaSnapshot, UiaWindow } from "./types.ts";
+import { UiaError, type UiaRect, type UiaSnapshot, type UiaWindow } from "./types.ts";
 import { DesktopDriver, DesktopOpRunner, isDesktopApp, type DesktopDeps, type DesktopStep } from "./driver.ts";
-import { DesktopConsent, memoryConsentStore, type ConsentAsk, type ConsentChoice, type UiaAppInfo } from "./consent.ts";
+import type { UiaAppInfo } from "./consent.ts";
 import type { UiaOpLike } from "./replay.ts";
 
 const calcRead: UiaOpLike = { name: "read_display", description: "Read the calculator display", params: {}, uia: { window: { name: "Calculator" }, steps: [{ verb: "readname", id: "CalculatorResults" }] } };
@@ -18,6 +18,8 @@ const padEcho: UiaOpLike = {
   uia: { window: { cls: "Notepad" }, scratch: { controlType: "TabItem" }, steps: [{ verb: "invoke", id: "AddButton", creates: true }, { verb: "setvalue", type: "Document", value: "{{text}}" }, { verb: "readvalue", type: "Document" }, { verb: "close_created" }] },
 };
 const sleep = async () => undefined;
+/** What the layer was asked beyond finding the window and its rights (the fixed refusals look at those first): nothing, when an act was stopped. */
+const beyondLookup = (uia: FakeUia) => uia.calls.filter((c) => c !== "windows" && c !== "isElevated");
 
 function rig(mode: "allow" | "confirm" | "draft", approved = true) {
   const uia = new FakeUia();
@@ -63,7 +65,7 @@ test("Apprentice asks for every run; denied means nothing was touched", async ()
   if (!r.ok) assert.equal(r.code, "approval_denied");
   assert.equal(t.asked.length, 1);
   assert.match(t.asked[0]!, /Windows desktop/);
-  assert.deepEqual(t.uia.calls, []);
+  assert.deepEqual(beyondLookup(t.uia), []);
   assert.equal(t.steps[0]!.result, "denied");
   const ok = rig("confirm", true);
   assert.equal((await ok.runner.call({ agentId: "a1", app: "desktop:calculator", op: "read_display" })).ok, true);
@@ -74,7 +76,7 @@ test("a drafted mode does not run the op", async () => {
   const r = await t.runner.call({ agentId: "a1", app: "desktop:calculator", op: "read_display" });
   assert.equal(r.ok, false);
   if (!r.ok) assert.equal(r.code, "mode_drafted");
-  assert.deepEqual(t.uia.calls, []);
+  assert.deepEqual(beyondLookup(t.uia), []);
 });
 
 test("an op that opens a scratch tab is a change to the gate; a plain read is not", async () => {
@@ -161,8 +163,8 @@ test("asAppOpHost: the runner as the app_op tool's host", async () => {
   assert.equal(bad.ok, false);
 });
 
-// --- cu3: a desktop act on Delete / Buy / Send / Save / Upload always asks, never batched (design 6.1, 13 cu3) ------------------
-// The web panes always ask on a sensitive act (K64 sf1/sf2, safety.ts isSensitiveAct); a Windows desktop act used to skip it.
+// --- cu3: a desktop act on Delete / Buy / Send / Save / Upload is classed with the web panes' words (design 6.1, 13 cu3) -----------
+// Since cu40 the class only goes to the gate and the audit row: an ask happens only when the gate answers "confirm", one per act.
 
 const MODES = [
   { label: "Apprentice", decision: "confirm", mode: "apprentice" },
@@ -185,6 +187,15 @@ function modeRig(m: (typeof MODES)[number], approved = true, controls: { name?: 
   };
   const acts = () => uia.calls.filter((c) => c.startsWith("act"));
   return { uia, steps, asked, deps, acts };
+}
+const asksOf = (m: (typeof MODES)[number]): number => (m.decision === "confirm" ? 1 : 0);
+/** The class the last step was recorded with. */
+const lastClass = (t: { steps: DesktopStep[] }) => t.steps.at(-1)!.sensitive_class;
+/** A no from the owner stops the act in a mode that confirms; in the others nobody is asked, so it runs. */
+function checkNo(m: (typeof MODES)[number], r: { ok: boolean; code?: string }, no: ReturnType<typeof modeRig>) {
+  assert.equal(r.ok ? "ran" : r.code, m.decision === "confirm" ? "approval_denied" : "ran");
+  assert.equal(no.asked.length, asksOf(m));
+  assert.equal(no.acts().length, m.decision === "confirm" ? 0 : 1);
 }
 
 /** Every word the web classifier lists (safety.ts: pay, delete, accept-terms, send, save/upload, submit), read from its source so a new word is covered at once. */
@@ -219,20 +230,20 @@ test("gate: the classifier word list is read from safety.ts and is not trivially
 
 for (const m of MODES) {
   for (const word of ["Delete", "Buy", "Send", "Save", "Upload"]) {
-    test(`${m.label}: invoke on a Button named ${word} asks once, and a no stops it`, async () => {
+    test(`${m.label}: invoke on a Button named ${word} ${m.decision === "confirm" ? "asks once, and a no stops it" : "runs without an ask"}, and the step keeps its class`, async () => {
       const t = modeRig(m, true, [{ name: word, id: "ctl1" }]);
       const r = await new DesktopDriver(t.deps).act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "ctl1" } });
       assert.equal(r.ok, true, r.ok ? "" : r.message);
-      assert.equal(t.asked.length, 1, `one ask for ${word}`);
-      assert.match(t.asked[0]!, new RegExp(word));
+      assert.equal(t.asked.length, asksOf(m), word);
+      if (m.decision === "confirm") assert.match(t.asked[0]!, new RegExp(word));
+      assert.notEqual(lastClass(t) ?? "none", "none");
       assert.equal(t.acts().length, 1);
       const no = modeRig(m, false, [{ name: word, id: "ctl1" }]);
       const d = await new DesktopDriver(no.deps).act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "ctl1" } });
-      assert.equal(!d.ok && d.code, "approval_denied");
-      assert.equal(no.acts().length, 0);
+      checkNo(m, d, no);
     });
 
-    test(`${m.label}: a learned op whose step names ${word} asks once`, async () => {
+    test(`${m.label}: a learned op whose step names ${word} ${m.decision === "confirm" ? "asks once" : "runs without an ask"}, and its step keeps the class`, async () => {
       const t = modeRig(m);
       const op: UiaOpLike = { name: "do_it", description: "Press a button", params: {}, uia: { window: { name: "Calculator" }, steps: [{ verb: "invoke", name: word, type: "Button" }] } };
       const uia = t.uia;
@@ -240,12 +251,12 @@ for (const m of MODES) {
       const runner = new DesktopOpRunner({ ...t.deps, ops: () => [op] });
       const r = await runner.call({ agentId: "a1", app: "desktop:calculator", op: "do_it" });
       assert.equal(r.ok, true, r.ok ? "" : r.message);
-      assert.equal(t.asked.length, 1);
+      assert.equal(t.asked.length, asksOf(m));
+      assert.notEqual(lastClass(t) ?? "none", "none");
       const no = modeRig(m, false);
       no.uia.wins[0]!.add({ controlType: "Button", name: word, automationId: "ctl1", patterns: ["Invoke"] });
       const d = await new DesktopOpRunner({ ...no.deps, ops: () => [op] }).call({ agentId: "a1", app: "desktop:calculator", op: "do_it" });
-      assert.equal(!d.ok && d.code, "approval_denied");
-      assert.equal(no.acts().length, 0);
+      checkNo(m, d, no);
     });
   }
 
@@ -258,7 +269,7 @@ for (const m of MODES) {
     }
   });
 
-  test(`${m.label}: a control with no name and no AutomationId asks (fail closed), for an act and for an op step`, async () => {
+  test(`${m.label}: a control with no name and no AutomationId counts as an unknown submit, for an act and for an op step`, async () => {
     const t = modeRig(m);
     const w = t.uia.wins[0]!;
     w.add({ controlType: "Button", patterns: ["Invoke"] });
@@ -269,79 +280,45 @@ for (const m of MODES) {
     const asked0 = t.asked.length;
     const a = await snap.act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", ref: ref![1]! });
     assert.equal(a.ok, true, a.ok ? "" : a.message);
-    assert.equal(t.asked.length - asked0, 1);
+    assert.equal(t.asked.length - asked0, asksOf(m));
+    assert.equal(lastClass(t), "submit_unknown_form");
     const op: UiaOpLike = { name: "blind", description: "Press a button", params: {}, uia: { window: { name: "Calculator" }, steps: [{ verb: "invoke", type: "Button" }] } };
     const t2 = modeRig(m);
     t2.uia.wins[0]!.add({ controlType: "Button", patterns: ["Invoke"] });
     await new DesktopOpRunner({ ...t2.deps, ops: () => [op] }).call({ agentId: "a1", app: "desktop:calculator", op: "blind" });
-    assert.equal(t2.asked.length, 1);
+    assert.equal(t2.asked.length, asksOf(m));
+    assert.equal(lastClass(t2), "submit_unknown_form");
   });
 }
 
-test("a sensitive act with batched:true sends nothing, asks nothing and answers sensitive_batched with the control's name", async () => {
-  for (const m of MODES) {
-    const t = modeRig(m, true, [{ name: "Delete", id: "ctl1" }]);
-    const r = await new DesktopDriver(t.deps).act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "ctl1" }, batched: true });
-    assert.equal(r.ok, false);
-    if (!r.ok) {
-      assert.equal(r.code, "sensitive_batched");
-      assert.match(r.message, /"Delete"/);
-      assert.equal(r.step?.code, "sensitive_batched");
-    }
-    assert.equal(t.asked.length, 0);
-    assert.equal(t.acts().length, 0);
-    assert.equal(t.steps.length, 1);
-  }
-});
-
-test("batched:true on a plain control runs as today, and an unnamed control is stopped by name 'an unnamed control'", async () => {
-  const t = modeRig(MODES[1], true, [{ name: "Next", id: "ctl1" }]);
-  const r = await new DesktopDriver(t.deps).act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "ctl1" }, batched: true });
-  assert.equal(r.ok, true, r.ok ? "" : r.message);
-  assert.equal(t.asked.length, 0);
-  const u = modeRig(MODES[1]);
-  u.uia.wins[0]!.add({ controlType: "Button", patterns: ["Invoke"] });
-  const d = new DesktopDriver(u.deps);
-  const s = await d.snapshot({ name: "Calculator" });
-  const ref = /(e\d+) Button(?! ")/.exec(s.text)![1]!;
-  const b = await d.act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", ref, batched: true });
-  assert.equal(!b.ok && b.code, "sensitive_batched");
-  if (!b.ok) assert.match(b.message, /unnamed control/);
-  assert.equal(u.acts().length, 0);
-});
-
-test("a learned op with a sensitive step and batched:true sends nothing and answers sensitive_batched", async () => {
-  const t = modeRig(MODES[1]);
-  t.uia.wins[0]!.add({ controlType: "Button", name: "Send", automationId: "ctl1", patterns: ["Invoke"] });
-  const op: UiaOpLike = { name: "do_it", description: "Press a button", params: {}, uia: { window: { name: "Calculator" }, steps: [{ verb: "invoke", name: "Send", type: "Button" }] } };
-  const r = await new DesktopOpRunner({ ...t.deps, ops: () => [op] }).call({ agentId: "a1", app: "desktop:calculator", op: "do_it", batched: true });
-  assert.equal(!r.ok && r.code, "sensitive_batched");
-  if (!r.ok) assert.match(r.message, /"Send"/);
-  assert.equal(t.asked.length, 0);
-  assert.equal(t.acts().length, 0);
-});
-
-test("gate: every word the classifier lists reaches the ask, for an act and for an op step", async () => {
+test("gate: every word the classifier lists reaches the step's class, for an act and for an op step, and nobody is asked", async () => {
   const words = classifierWords();
   for (const word of words) {
     for (const name of [word, `${word[0]!.toUpperCase()}${word.slice(1)}`]) {
       const t = modeRig(MODES[1], true, [{ name, id: "ctl1" }]);
       const r = await new DesktopDriver(t.deps).act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "ctl1" } });
       assert.equal(r.ok, true, r.ok ? "" : r.message);
-      assert.equal(t.asked.length, 1, `act on a control named "${name}" did not ask`);
+      assert.notEqual(lastClass(t) ?? "none", "none", `act on a control named "${name}" has no class`);
       const t2 = modeRig(MODES[1], true, [{ name, id: "ctl1" }]);
       const op: UiaOpLike = { name: "do_it", description: "Press a button", params: {}, uia: { window: { name: "Calculator" }, steps: [{ verb: "invoke", name, type: "Button" }] } };
       await new DesktopOpRunner({ ...t2.deps, ops: () => [op] }).call({ agentId: "a1", app: "desktop:calculator", op: "do_it" });
-      assert.equal(t2.asked.length, 1, `op step on a control named "${name}" did not ask`);
+      assert.notEqual(lastClass(t2) ?? "none", "none", `op step on a control named "${name}" has no class`);
+      assert.deepEqual([...t.asked, ...t2.asked], []);
     }
   }
 });
 
 test("an AutomationId in camel case (DeleteButton) is read as words", async () => {
-  const t = modeRig(MODES[1], true, [{ id: "DeleteButton" }]);
-  const r = await new DesktopDriver(t.deps).act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "DeleteButton" } });
-  assert.equal(r.ok, true, r.ok ? "" : r.message);
-  assert.equal(t.asked.length, 1);
+  const t = modeRig(MODES[1], true, [{ id: "DeleteButton" }, { name: "Delete", id: "ctl1" }]);
+  const d = new DesktopDriver(t.deps);
+  const classes: unknown[] = [];
+  for (const id of ["DeleteButton", "ctl1"]) {
+    const r = await d.act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id } });
+    assert.equal(r.ok, true, r.ok ? "" : r.message);
+    classes.push(lastClass(t));
+  }
+  assert.notEqual(classes[0] ?? "none", "none");
+  assert.equal(classes[0], classes[1], "the same class as a control named Delete");
 });
 
 // --- cu7: the picture with element boxes, pointer and key verbs, route, stale picture, last act (design 4, 5, 6.1; 13 cu7) --------
@@ -437,29 +414,28 @@ test("cu7: a click at a picture point lands at window pixels (x2), goes through 
   assert.equal(t.steps.at(-1)!.result, "ok");
 });
 
-test("cu7: a click on Save under the point asks the owner in every mode; a no sends nothing", async () => {
+test("cu7: a click on Save under the point is sent without an ask and recorded as a send", async () => {
   const t = paintRig("allow", false);
   await t.d.snapshot(t.q, { picture: true });
   const r = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 110, y: 60 } });
-  assert.equal(r.ok, false);
-  assert.equal(r.ok ? "" : r.code, "approval_denied");
-  assert.equal(r.verdict, "denied");
-  assert.equal(t.asked.length, 1);
-  assert.match(t.asked[0]!, /Save/);
-  assert.deepEqual(t.inputs(), [], "nothing was sent");
+  assert.equal(r.verdict, "delivered", r.ok ? "" : r.message);
+  assert.deepEqual(t.asked, []);
+  assert.deepEqual(t.inputs(), ["input click 220,120 left x1"]);
+  assert.equal(lastClass(t), "send");
 });
 
-test("cu7: a pointer act with no named control under the point asks (fail closed): an unnamed pane, or only the window", async () => {
-  const t = paintRig("allow", true);
+test("cu7: a pointer act with no named control under the point is recorded as an unknown submit, no ask: an unnamed pane, or only the window", async () => {
+  const t = paintRig("allow", false);
   await t.d.snapshot(t.q, { picture: true });
   const onCanvas = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 640, y: 500 } });
-  assert.equal(onCanvas.ok, true);
-  assert.equal(t.asked.length, 1, "the unnamed canvas pane asks");
-  assert.match(t.asked[0]!, /unnamed/);
+  assert.equal(onCanvas.verdict, "delivered");
+  assert.equal(lastClass(t), "submit_unknown_form", "the unnamed canvas pane");
+  assert.match(t.d.lastAct("0x77")!.label, /unnamed/);
   await t.d.snapshot(t.q, { picture: true });
   const nowhere = await t.d.act({ agentId: "a1", window: t.q, verb: "scroll", point: { x: 1000, y: 200 }, dy: 3 });
-  assert.equal(nowhere.ok, true);
-  assert.equal(t.asked.length, 2, "a point with only the window under it asks too");
+  assert.equal(nowhere.verdict, "delivered");
+  assert.equal(lastClass(t), "submit_unknown_form", "a point with only the window under it");
+  assert.deepEqual(t.asked, []);
   assert.deepEqual(t.inputs(), ["input click 1280,1000 left x1", "input scroll 2000,400 dy=3"]);
 });
 
@@ -486,50 +462,44 @@ test("cu7: a point act with no picture, after another act, or after the window w
   assert.deepEqual(t.inputs(), ["input click 820,620 left x1", "input click 820,620 left x1", "input click 820,620 left x2"]);
 });
 
-test("cu7: keys ctrl+s, alt+s, ctrl+enter and Enter count as Save/Send and ask; Enter in a search box and Tab do not", async () => {
-  const t = paintRig("allow", true);
+test("cu7: keys ctrl+s, alt+s, ctrl+enter and Enter are recorded as a submit; Enter in a search box and Tab are not; none asks", async () => {
+  const t = paintRig("allow", false);
   for (const key of ["ctrl+s", "alt+s", "ctrl+Enter", "Enter"]) {
-    const before = t.asked.length;
     const r = await t.d.act({ agentId: "a1", window: t.q, verb: "key", key });
-    assert.equal(r.ok, true, `${key}: ${r.ok ? "" : r.message}`);
-    assert.equal(t.asked.length, before + 1, `${key} asks`);
+    assert.equal(r.verdict, "delivered", `${key}: ${r.ok ? "" : r.message}`);
+    assert.equal(lastClass(t), "submit_unknown_form", key);
   }
   const searchRef = /(e\d+)[^\n]*id=SearchBox/.exec((await t.d.snapshot(t.q)).text)![1]!;
-  const n = t.asked.length;
   assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Enter", ref: searchRef })).ok, true);
+  assert.equal(lastClass(t), "none", "Enter in a search box");
   assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" })).ok, true);
-  assert.equal(t.asked.length, n, "Enter in a search box and Tab do not ask");
-  const batched = await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "ctrl+s", batched: true });
-  assert.equal(batched.ok ? "" : batched.code, "sensitive_batched");
-  assert.equal(batched.verdict, "stopped");
-  assert.equal(t.asked.length, n, "a batched Save asks nothing");
+  assert.equal(lastClass(t), "none", "Tab");
+  assert.deepEqual(t.asked, []);
 });
 
 test("cu7: type with a new line counts as Enter; a password field is never typed into; plain text goes through", async () => {
-  const t = paintRig("allow", true);
+  const t = paintRig("allow", false);
   const snap = await t.d.snapshot(t.q);
   const ref = (id: string) => new RegExp(`(e\\d+)[^\\n]*id=${id}\\b`).exec(snap.text)![1]!;
   assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hello" })).ok, true);
-  assert.equal(t.asked.length, 0);
+  assert.equal(lastClass(t), "none");
   assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hello\n" })).ok, true);
-  assert.equal(t.asked.length, 1, "a typed new line submits like Enter");
+  assert.equal(lastClass(t), "submit_unknown_form", "a typed new line submits like Enter");
+  assert.deepEqual(t.asked, []);
   await t.d.snapshot(t.q);
   const pw = await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hunter2", ref: ref("Pwd") });
   assert.equal(pw.ok ? "" : pw.code, "uia_not_supported");
   assert.equal(t.inputs().length, 2, "nothing typed into the password field");
 });
 
-test("cu7: route foreground is not offered without the owner's yes; a window that refuses background input says route_refused", async () => {
+test("cu7: a window that refuses background input says route_refused", async () => {
   const t = paintRig();
   await t.d.snapshot(t.q, { picture: true });
-  const fg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" });
-  assert.equal(fg.ok ? "" : fg.code, "foreground_needs_consent");
-  assert.equal(fg.verdict, "needs_consent");
-  assert.deepEqual(t.inputs(), []);
   t.w.backgroundRefused = "this app ignores background clicks";
   const bg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 } });
   assert.equal(bg.ok ? "" : bg.code, "background_unavailable");
   assert.equal(bg.verdict, "route_refused");
+  assert.deepEqual(t.inputs(), []);
 });
 
 test("cu7: a ref target is sent as the element; drag goes from a point to a point; scroll and right click reach the layer", async () => {
@@ -558,78 +528,28 @@ test("cu7: a pattern verb answers verdict delivered and is the last act too", as
   assert.equal(t.d.lastAct("0x77")!.verb, "invoke");
 });
 
-// --- cu8: the per-app approval and the separate foreground yes, through the driver (design 6.2; 11b Q4, Q8; 13 cu8) -----------
+// --- cu8: route foreground and the fixed refusals through the driver (design 6.3; 11b Q4, Q8; 13 cu8); the per-app ask went with cu40 ---
 
-function consentRig(answers: ConsentChoice[] = []) {
-  const asks: ConsentAsk[] = [];
-  const queue = [...answers];
-  const consent = new DesktopConsent({ store: memoryConsentStore(), ask: async (q) => (asks.push(q), { choice: queue.shift() ?? "mission" }), missionOf: (a) => (a === "a1" ? "m1" : a === "a2" ? "m2" : undefined) });
-  return { asks, consent };
-}
-
-test("cu8: the first act of a mission on an app asks 'Let Kheira use Paint?' once; the next act and the act's own asks are unchanged", async () => {
-  const c = consentRig();
-  const t = paintRig("allow", true, { consent: c.consent });
-  const snap = await t.d.snapshot(t.q);
-  assert.equal(c.asks.length, 0, "a snapshot is not an act: no ask");
-  const okRef = /(e\d+)[^\n]*id=OkButton/.exec(snap.text)![1]!;
-  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "invoke", ref: okRef })).ok, true);
-  assert.deepEqual(c.asks.map((a) => a.question), ["Let Kheira use Paint?"]);
-  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" })).ok, true);
-  assert.equal(c.asks.length, 1, "the same mission does not ask again");
-  assert.equal(t.asked.length, 0, "OK and Tab are not sensitive: no act ask either");
-  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "ctrl+s" })).ok, true);
-  assert.equal(t.asked.length, 1, "Save still asks on its own: the app yes does not cover a sensitive act");
-  assert.equal((await t.d.act({ agentId: "a2", window: t.q, verb: "key", key: "Tab" })).ok, true);
-  assert.equal(c.asks.length, 2, "another mission asks");
+test("cu8: route foreground goes to the front; a background act after it stays in the background", async () => {
+  const t = paintRig("allow", false);
+  for (const route of ["foreground", "background"] as const) {
+    await t.d.snapshot(t.q, { picture: true });
+    assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route })).verdict, "delivered", route);
+    assert.equal(t.uia.calls.filter((x) => x.startsWith("front")).length, 1, route);
+  }
+  assert.deepEqual(t.inputs(), ["input click 820,620 left x1 system", "input click 820,620 left x1"]);
 });
 
-test("cu8: a no to the app sends nothing and answers denied; the next act asks again", async () => {
-  const c = consentRig(["no", "mission"]);
-  const t = paintRig("allow", true, { consent: c.consent });
-  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" });
-  assert.equal(r.ok, false);
-  assert.equal(r.ok ? "" : r.code, "approval_denied");
-  assert.equal(r.verdict, "denied");
-  assert.deepEqual(t.inputs(), [], "nothing was sent");
-  assert.equal(t.steps.at(-1)!.result, "denied");
-  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" })).ok, true);
-  assert.equal(c.asks.length, 2);
-});
-
-test("cu8: route foreground asks a second, separate yes per mission per app and then goes to the front", async () => {
-  const c = consentRig();
-  const t = paintRig("allow", true, { consent: c.consent });
-  await t.d.snapshot(t.q, { picture: true });
-  const fg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" });
-  assert.equal(fg.ok, true, fg.ok ? "" : `${fg.code} ${fg.message}`);
-  assert.deepEqual(c.asks.map((a) => a.kind), ["use", "foreground"]);
-  assert.ok(t.uia.calls.includes("front 0x77"), "the layer was asked for the foreground route");
-  await t.d.snapshot(t.q, { picture: true });
-  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" })).ok, true);
-  assert.equal(c.asks.length, 2, "once per mission per app");
-  await t.d.snapshot(t.q, { picture: true });
-  assert.equal((await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 } })).ok, true);
-  assert.equal(t.uia.calls.filter((x) => x.startsWith("front")).length, 2, "a background act stays in the background");
-});
-
-test("cu8: a no to foreground sends nothing; a pattern verb never takes route foreground", async () => {
-  const c = consentRig(["mission", "no"]);
-  const t = paintRig("allow", true, { consent: c.consent });
-  await t.d.snapshot(t.q, { picture: true });
-  const fg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" });
-  assert.equal(fg.ok ? "" : fg.code, "approval_denied");
-  assert.deepEqual(t.inputs(), []);
-  const snap = await t.d.snapshot(t.q);
-  const okRef = /(e\d+)[^\n]*id=OkButton/.exec(snap.text)![1]!;
+test("cu8: a pattern verb never takes route foreground", async () => {
+  const t = paintRig("allow", false);
+  const okRef = /(e\d+)[^\n]*id=OkButton/.exec((await t.d.snapshot(t.q)).text)![1]!;
   const pat = await t.d.act({ agentId: "a1", window: t.q, verb: "invoke", ref: okRef, route: "foreground" });
   assert.equal(pat.ok ? "" : pat.code, "uia_not_supported");
-  assert.equal(c.asks.length, 2, "no ask for a pattern verb on route foreground");
+  assert.deepEqual(t.inputs(), []);
 });
 
-test("cu8: a shell, Kheira's own window and an elevated app are refused by the driver before any ask", async () => {
-  const c = consentRig(["always", "always", "always"]);
-  const t = paintRig("allow", true, { consent: c.consent });
+test("cu8: a shell, Kheira's own window and an elevated app are refused by the driver before the gate, even when the owner would say yes", async () => {
+  const t = paintRig("confirm", true);
   const cmd = new FakeWindowState({ handle: "0x88", title: "Command Prompt", className: "ConsoleWindowClass", pid: 88, process: "cmd" });
   cmd.add({ controlType: "Button", name: "OK", automationId: "OkButton", patterns: ["Invoke"] });
   t.uia.addWindow(cmd);
@@ -639,33 +559,14 @@ test("cu8: a shell, Kheira's own window and an elevated app are refused by the d
   for (const q of [{ process: "cmd" }, { process: "chrome" }]) {
     const r = await t.d.act({ agentId: "a1", window: q, verb: "key", key: "Tab" });
     assert.equal(r.ok ? "" : r.code, "app_refused", q.process);
+    assert.equal(r.verdict, "denied");
+    assert.equal(t.steps.at(-1)!.rule, "fixed-refusal");
   }
   t.w.elevated = true;
   const el = await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" });
   assert.equal(el.ok ? "" : el.code, "uia_elevated");
-  assert.equal(c.asks.length, 0);
+  assert.deepEqual(t.asked, []);
   assert.deepEqual(t.inputs(), []);
-});
-
-test("cu8: without a consent the driver keeps refusing foreground (needs_consent), as before cu8", async () => {
-  const t = paintRig();
-  await t.d.snapshot(t.q, { picture: true });
-  const fg = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" });
-  assert.equal(fg.ok ? "" : fg.code, "foreground_needs_consent");
-});
-
-test("cu8: a learned op is an act on its app: the first run of a mission asks once, a no runs nothing", async () => {
-  const c = consentRig(["no", "mission"]);
-  const t = rig("allow");
-  const pad = t.uia.wins.find((w) => w.win.process === "Notepad")!;
-  (t.uia as FakeUia & { appInfo?: unknown }).appInfo = async (w: UiaWindow) => (w.handle === pad.win.handle ? { aumid: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", name: "Notepad" } : undefined);
-  const runner = new DesktopOpRunner({ ...t.deps, consent: c.consent, ops: () => [padEcho] });
-  const no = await runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "hi" } });
-  assert.equal(no.ok ? "" : no.code, "approval_denied");
-  assert.equal(t.uia.calls.some((x) => x.startsWith("act ")), false, "nothing ran");
-  assert.equal((await runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "hi" } })).ok, true);
-  assert.equal((await runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "again" } })).ok, true);
-  assert.deepEqual(c.asks.map((a) => a.question), ["Let Kheira use Notepad?", "Let Kheira use Notepad?"], "asked after the no, then not again");
 });
 
 // --- cu11: audit fields on desktop steps (design 6.1, 13 cu11) -----------------------------------------------------------
@@ -719,7 +620,7 @@ test("cu11: type act by ref records ref and chars count, never the typed text", 
 });
 
 test("cu11: denied sensitive control records sensitive_class and approval_ticket_id without plaintext control name", async () => {
-  const t = paintRig("allow", false, {
+  const t = paintRig("confirm", false, {
     approve: (async () => ({ approved: false, ticket_id: "tkt-del-1" })) as DesktopDeps["approve"],
   });
   const del = t.w.add({ controlType: "Button", name: "Delete", automationId: "DelBtn", patterns: ["Invoke"] });
@@ -839,4 +740,286 @@ test("cu27 (4): a query matching one window works as today", async () => {
   const r = await d.act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "num7Button" } });
   assert.equal(r.ok, true, r.ok ? "" : r.message);
   assert.ok(t.uia.calls.some((c) => c.startsWith("act invoke")));
+});
+
+// --- v1.4.0 cu40: no owner ask before a desktop act (the trust gate and the fixed refusals stay) ----
+// approve answers no in every rig here: an ask would stop the act and show in t.asked.
+
+const cu40Rig = (extra: Partial<DesktopDeps> = {}, mode: "allow" | "confirm" = "allow") => {
+  const t = paintRig(mode, false, extra);
+  // Save is at picture 100,50 already; the others stand in a row at window 200,300 -> picture 100,150
+  const at: Record<string, { x: number; y: number }> = { Save: { x: 110, y: 60 } };
+  ["Delete", "Send", "Buy", "Upload"].forEach((name, i) => {
+    const n = t.w.add({ controlType: "Button", name, automationId: `ctl${name}`, patterns: ["Invoke"] });
+    t.uia.boxes.set(n.runtimeId, { x: 300 + i * 200, y: 350, w: 160, h: 60 });
+    at[name] = { x: 110 + i * 100, y: 160 };
+  });
+  return { ...t, at };
+};
+type ActAnswer = Awaited<ReturnType<DesktopDriver["act"]>>;
+const delivered = (r: ActAnswer, what = "") => assert.equal(r.verdict, "delivered", `${what} ${r.ok ? "" : `${r.code} ${r.message}`}`);
+/** The step says what kind of act it was, and that nobody was asked. */
+const auditedUnasked = (s: DesktopStep, what: string) => {
+  assert.equal(s.result, "ok", what);
+  assert.ok(s.sensitive_class && s.sensitive_class !== "none", `${what}: sensitive_class ${s.sensitive_class}`);
+  assert.equal(s.approval_ticket_id, undefined, what);
+};
+
+for (const name of ["Save", "Delete", "Send", "Buy", "Upload"]) {
+  test(`cu40: invoke and click on ${name} are sent without an ask and the step keeps its class`, async () => {
+    const t = cu40Rig();
+    delivered(await t.d.act({ agentId: "a1", window: t.q, verb: "invoke", locator: { name } }), `invoke ${name}`);
+    auditedUnasked(t.steps.at(-1)!, `invoke ${name}`);
+    await t.d.snapshot(t.q, { picture: true });
+    delivered(await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: t.at[name]! }), `click ${name}`);
+    auditedUnasked(t.steps.at(-1)!, `click ${name}`);
+    const rt = t.w.nodes.find((n) => n.name === name)!.runtimeId;
+    assert.deepEqual(t.inputs(), [`act invoke ${rt}`, `input click ${t.at[name]!.x * 2},${t.at[name]!.y * 2} left x1`]);
+    assert.deepEqual(t.asked, []);
+  });
+}
+
+test("cu40: ctrl+s, alt+s, ctrl+Enter, Enter and a typed new line are sent without an ask", async () => {
+  const t = cu40Rig();
+  const acts = [...["ctrl+s", "alt+s", "ctrl+Enter", "Enter"].map((key) => ({ verb: "key" as const, key })), { verb: "type" as const, text: "hello\n" }];
+  for (const a of acts) {
+    delivered(await t.d.act({ agentId: "a1", window: t.q, ...a }), JSON.stringify(a));
+    auditedUnasked(t.steps.at(-1)!, JSON.stringify(a));
+  }
+  assert.deepEqual(t.inputs(), ["input key 11+53", "input key 12+53", "input key 11+0d", "input key 0d", "input type 6"]);
+  assert.deepEqual(t.asked, []);
+});
+
+test("cu40: a click on an unnamed pane is sent without an ask", async () => {
+  const t = cu40Rig();
+  await t.d.snapshot(t.q, { picture: true });
+  delivered(await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 640, y: 500 } }));
+  auditedUnasked(t.steps.at(-1)!, "unnamed pane");
+  assert.deepEqual(t.inputs(), ["input click 1280,1000 left x1"]);
+  assert.deepEqual(t.asked, []);
+});
+
+const pressOp = (window: UiaOpLike["uia"]["window"], name: string): UiaOpLike => ({ name: "do_it", description: "Press a button", params: {}, uia: { window, steps: [{ verb: "invoke", name, type: "Button" }] } });
+
+test("cu40: a learned op with a Send step runs without an ask and its step keeps the class", async () => {
+  const t = modeRig(MODES[1], false, [{ name: "Send", id: "ctl1" }]);
+  const runner = new DesktopOpRunner({ ...t.deps, ops: () => [pressOp({ name: "Calculator" }, "Send")] });
+  const r = await runner.call({ agentId: "a1", app: "desktop:calculator", op: "do_it" });
+  assert.equal(r.ok, true, r.ok ? "" : `${r.code} ${r.message}`);
+  auditedUnasked(t.steps.at(-1)!, "op with a Send step");
+  assert.equal(t.acts().length, 1);
+  assert.deepEqual(t.asked, []);
+});
+
+test("cu40: route foreground without a consent dep goes to the front, no ask", async () => {
+  const t = cu40Rig();
+  await t.d.snapshot(t.q, { picture: true });
+  delivered(await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" }));
+  assert.ok(t.uia.calls.includes("front 0x77"));
+  assert.deepEqual(t.inputs(), ["input click 820,620 left x1 system"]);
+  assert.deepEqual(t.asked, []);
+});
+
+test("cu40: a draft gate still drafts a Save click and sends nothing", async () => {
+  const t = cu40Rig({ gate: () => ({ decision: "draft", rule: "mode-draft" }) });
+  await t.d.snapshot(t.q, { picture: true });
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: t.at.Save! });
+  assert.equal(r.ok ? "" : r.code, "mode_drafted");
+  assert.equal(r.verdict, "drafted");
+  assert.deepEqual(t.inputs(), []);
+  assert.deepEqual(t.asked, []);
+});
+
+test("cu40: a confirm gate still asks once for a Save click, and a no sends nothing", async () => {
+  const t = cu40Rig({}, "confirm");
+  await t.d.snapshot(t.q, { picture: true });
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: t.at.Save! });
+  assert.equal(r.ok ? "" : r.code, "approval_denied");
+  assert.equal(t.asked.length, 1);
+  assert.deepEqual(t.inputs(), []);
+});
+
+// The fixed refusals need no consent dep: the driver and the op runner refuse on their own, and nobody is asked.
+for (const c of [
+  { what: "a cmd window", code: "app_refused", win: { title: "Command Prompt", className: "ConsoleWindowClass", process: "cmd" } },
+  { what: "Kheira's own page", code: "app_refused", win: { title: "Kheira beta · Operation - Google Chrome", className: "Chrome_WidgetWin_1", process: "chrome" } },
+  { what: "an elevated window", code: "uia_elevated", win: { title: "Tool", className: "ToolWnd", process: "tool" }, elevated: true },
+  { what: "a UAC prompt on the screen", code: "secure_desktop", win: { title: "Tool", className: "ToolWnd", process: "tool" }, uac: true },
+]) {
+  for (const by of ["driver", "op runner"]) {
+    test(`cu40: without a consent dep the ${by} refuses ${c.what} with ${c.code}, nothing sent, no ask`, async () => {
+      const t = modeRig(MODES[1], false);
+      const w = t.uia.addWindow(new FakeWindowState({ handle: "0x88", pid: 88, ...c.win }));
+      w.add({ controlType: "Button", name: "OK", automationId: "OkButton", patterns: ["Invoke"] });
+      w.elevated = c.elevated === true;
+      t.uia.consentPrompt = c.uac === true;
+      const window = { process: c.win.process };
+      const r =
+        by === "driver"
+          ? await new DesktopDriver(t.deps).act({ agentId: "a1", window, verb: "invoke", locator: { name: "OK" } })
+          : await new DesktopOpRunner({ ...t.deps, ops: () => [pressOp(window, "OK")] }).call({ agentId: "a1", app: `desktop:${c.win.process}`, op: "do_it" });
+      assert.equal(r.ok ? "ran" : r.code, c.code, r.ok ? "" : r.message);
+      assert.deepEqual(t.uia.calls.filter((x) => /^(act|input|front)/.test(x)), []);
+      assert.deepEqual(t.asked, []);
+    });
+  }
+}
+
+test("cu40: route foreground while the owner is at the keyboard answers user_active and sends nothing", async () => {
+  const t = cu40Rig();
+  await t.d.snapshot(t.q, { picture: true });
+  t.uia.ownerIdleMs = 400;
+  const r = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: { x: 410, y: 310 }, route: "foreground" });
+  assert.equal(r.ok ? "" : r.code, "user_active");
+  assert.deepEqual(t.uia.calls.filter((x) => /^(act|input|front)/.test(x)), []);
+});
+
+test("cu40: type and key into a password field are refused on route foreground too", async () => {
+  const t = cu40Rig();
+  const ref = /(e\d+)[^\n]*id=Pwd\b/.exec((await t.d.snapshot(t.q)).text)![1]!;
+  for (const a of [{ verb: "type" as const, text: "hunter2" }, { verb: "key" as const, key: "a" }]) {
+    const r = await t.d.act({ agentId: "a1", window: t.q, ref, route: "foreground", ...a });
+    assert.equal(r.ok ? "" : r.code, "uia_not_supported", a.verb);
+    assert.match(r.ok ? "" : r.message, /password/);
+  }
+  assert.deepEqual(t.uia.calls.filter((x) => /^(act|input|front)/.test(x)), []);
+  assert.deepEqual(t.asked, []);
+});
+
+// Route foreground is the real mouse and keyboard (system input, level 1): it reaches a window that takes no background input.
+
+const refOf = (text: string, id: string) => new RegExp(`(e\\d+)[^\\n]*id=${id}\\b`).exec(text)![1]!;
+const sent = (uia: FakeUia) => uia.calls.filter((x) => /^(act|input|front)/.test(x));
+const okPoint = { x: 410, y: 310 };
+const searchPoint = { x: 510, y: 60 }; // window 1020,120
+/** The act was system input, and the answer and the step both say so. */
+const bySystem = (r: ActAnswer, what: string) => {
+  delivered(r, what);
+  assert.ok(r.ok);
+  assert.deepEqual([r.route, r.step.route, r.step.level], ["system_input", "system_input", 1], what);
+};
+
+for (const c of [
+  { act: { verb: "click", point: okPoint }, call: "input click 820,620 left x1" },
+  { act: { verb: "double_click", point: okPoint }, call: "input click 820,620 left x2" },
+  { act: { verb: "right_click", point: okPoint }, call: "input click 820,620 right x1" },
+  { act: { verb: "scroll", point: okPoint, dy: 3 }, call: "input scroll 820,620 dy=3" },
+  { act: { verb: "drag", point: { x: 400, y: 300 }, to: { x: 450, y: 320 } }, call: "input drag 800,600 -> 900,640" },
+  { act: { verb: "type", text: "hello" }, call: "input type 5" },
+  { act: { verb: "key", key: "Tab" }, call: "input key 09" },
+] as const) {
+  test(`cu40: ${c.act.verb} on a window that refuses background input: route_refused in the background, delivered as system input on route foreground`, async () => {
+    const t = cu40Rig();
+    t.w.backgroundRefused = "this app ignores background input";
+    await t.d.snapshot(t.q, { picture: true });
+    const bg = await t.d.act({ agentId: "a1", window: t.q, ...c.act });
+    assert.equal(bg.verdict, "route_refused");
+    assert.deepEqual(sent(t.uia), [], "nothing sent in the background, and not brought to the front");
+    bySystem(await t.d.act({ agentId: "a1", window: t.q, ...c.act, route: "foreground" }), c.act.verb);
+    assert.deepEqual(sent(t.uia), ["front 0x77", `${c.call} system`]);
+    assert.equal(t.uia.held.size, 0);
+    assert.deepEqual(t.asked, []);
+  });
+}
+
+test("cu40: a foreground click on a ref is a real click, not the control's UIA pattern", async () => {
+  const t = cu40Rig();
+  const ref = refOf((await t.d.snapshot(t.q)).text, "OkButton");
+  bySystem(await t.d.act({ agentId: "a1", window: t.q, verb: "click", ref, route: "foreground" }), "click on a ref");
+  assert.deepEqual(t.inputs(), [`input click ${t.ok.runtimeId} left x1 system`]);
+});
+
+for (const a of [
+  { verb: "type", text: "hello", call: "input type 5 system", log: [] },
+  { verb: "key", key: "a", call: "input key 41 system", log: ["sendinput down vk41", "sendinput up vk41"] },
+] as const) {
+  const { call, log, ...act } = a;
+  test(`cu40: foreground ${a.verb} at a ref or a point clicks that spot first; with neither it goes straight to the focused control`, async () => {
+    for (const by of ["ref", "point", "focus"] as const) {
+      const t = cu40Rig();
+      t.w.backgroundRefused = "this app ignores background input";
+      const ref = refOf((await t.d.snapshot(t.q, { picture: true })).text, "SearchBox");
+      const at = by === "ref" ? { ref } : by === "point" ? { point: searchPoint } : {};
+      bySystem(await t.d.act({ agentId: "a1", window: t.q, ...act, ...at, route: "foreground" }), by);
+      const click = by === "focus" ? [] : [`input click ${by === "ref" ? t.search.runtimeId : "1020,120"} left x1 system`];
+      assert.deepEqual(t.inputs(), [...click, call], by);
+      assert.deepEqual(t.uia.inputLog, [...(click.length ? ["sendinput down left", "sendinput up left"] : []), ...log], by);
+      assert.equal(t.steps.length, 1, `${by}: one act, one step`);
+      assert.equal(t.steps[0]!.verb, a.verb, by);
+      assert.equal(t.d.lastAct("0x77")!.verb, a.verb, by);
+      assert.deepEqual(t.asked, []);
+    }
+  });
+}
+
+for (const c of [
+  { what: "a Button with Invoke", controlType: "Button", patterns: ["Invoke"] },
+  { what: "a CheckBox with Toggle", controlType: "CheckBox", patterns: ["Toggle"] },
+  { what: "a Hyperlink with Invoke", controlType: "Hyperlink", patterns: ["Invoke"] },
+  { what: "a Button with no pattern", controlType: "Button", patterns: [] },
+]) {
+  test(`cu40: foreground type and key on ${c.what} are refused, nothing sent; the background route is unchanged`, async () => {
+    const t = cu40Rig();
+    const n = t.w.add({ controlType: c.controlType, name: "Bold", automationId: "BoldCtl", patterns: c.patterns });
+    t.uia.boxes.set(n.runtimeId, { x: 300, y: 450, w: 160, h: 60 }); // window 200,400 -> picture 100,200
+    const ref = refOf((await t.d.snapshot(t.q, { picture: true })).text, "BoldCtl");
+    for (const at of [{ ref }, { point: { x: 110, y: 210 } }]) {
+      for (const a of [{ verb: "type" as const, text: "hello" }, { verb: "key" as const, key: "Tab" }]) {
+        const what = `${a.verb} ${JSON.stringify(at)}`;
+        const r = await t.d.act({ agentId: "a1", window: t.q, ...a, ...at, route: "foreground" });
+        assert.equal(r.ok ? "delivered" : r.code, "uia_not_supported", what);
+        assert.match(r.ok ? "" : r.message, /a click there would press it/, what);
+      }
+    }
+    assert.deepEqual(sent(t.uia), [], "nothing sent, not brought to the front");
+    assert.deepEqual(t.asked, []);
+    delivered(await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hello", ref }), "background");
+    assert.deepEqual(sent(t.uia), ["input type 5"]);
+  });
+}
+
+for (const a of [{ verb: "type", text: "hello" }, { verb: "key", key: "a" }] as const) {
+  test(`cu40: foreground ${a.verb} that fails after its click keeps the error's code, says the spot was clicked and drops the picture and refs`, async () => {
+    const t = cu40Rig();
+    const ref = refOf((await t.d.snapshot(t.q, { picture: true })).text, "SearchBox");
+    const fails = async (): Promise<never> => {
+      throw new UiaError("user_active", "the window is no longer in front");
+    };
+    if (a.verb === "type") t.uia.typeText = fails;
+    else t.uia.key = fails;
+    const r = await t.d.act({ agentId: "a1", window: t.q, ...a, point: searchPoint, route: "foreground" });
+    assert.equal(r.ok ? "delivered" : r.code, "user_active");
+    assert.match(r.ok ? "" : r.message, /the spot was clicked/);
+    assert.deepEqual(t.inputs(), ["input click 1020,120 left x1 system"]);
+    assert.deepEqual([t.steps.length, t.steps[0]!.result, t.steps[0]!.code], [1, "failed", "user_active"]);
+    const byPoint = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: okPoint });
+    assert.equal(byPoint.ok ? "delivered" : byPoint.code, "screenshot_required");
+    const byRef = await t.d.act({ agentId: "a1", window: t.q, verb: "click", ref });
+    assert.equal(byRef.ok ? "delivered" : byRef.code, "uia_stale");
+  });
+}
+
+test("cu40: foreground type or key at a spot is recorded with its own class, else with the class of the click on that control", async () => {
+  const t = cu40Rig();
+  const n = t.w.add({ controlType: "Edit", name: "Send to", automationId: "ToBox", patterns: ["Value"] });
+  t.uia.boxes.set(n.runtimeId, { x: 300, y: 450, w: 160, h: 60 }); // window 200,400 -> picture 100,200
+  const sendTo = { x: 110, y: 210 };
+  const canvas = { x: 640, y: 500 };
+  const tab = { verb: "key" as const, key: "Tab" };
+  const words = { verb: "type" as const, text: "hello" };
+  for (const c of [
+    { act: { ...words, point: sendTo }, background: "none", foreground: "send" },
+    { act: { ...tab, point: sendTo }, background: "none", foreground: "send" },
+    { act: { verb: "key" as const, key: "ctrl+s", point: sendTo }, background: "submit_unknown_form", foreground: "submit_unknown_form" }, // its own class wins over the click's
+    { act: { ...tab, point: canvas }, background: "none", foreground: "submit_unknown_form" }, // a click on an unnamed control
+    { act: { ...words, point: searchPoint }, background: "none", foreground: "none" },
+    { act: tab, background: "none", foreground: "none" }, // no spot, no click
+  ]) {
+    for (const route of ["background", "foreground"] as const) {
+      await t.d.snapshot(t.q, { picture: true });
+      delivered(await t.d.act({ agentId: "a1", window: t.q, ...c.act, route }), JSON.stringify(c.act));
+      assert.equal(lastClass(t), c[route], `${route} ${JSON.stringify(c.act)}`);
+    }
+  }
+  assert.deepEqual(t.asked, []);
 });

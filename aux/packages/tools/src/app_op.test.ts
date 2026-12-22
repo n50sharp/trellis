@@ -366,7 +366,7 @@ test("cu7: the act answer says its verdict; capture_after adds the picture; a st
     req.captureAfter
       ? { ok: true, verdict: "delivered", route: "window_message", via: "WM_LBUTTONDOWN/UP", picture: { jpeg: FAKE_JPEG, w: 1280, h: 720 } }
       : req.verb === "key"
-        ? { ok: false, code: "sensitive_batched", message: "\"the key ctrl+s\" needs the owner's yes every time", verdict: "stopped" }
+        ? { ok: true, verdict: "delivered", route: "window_message" }
         : { ok: false, code: "screenshot_required", message: "the window changed since your last picture; take desktop_snapshot again", verdict: "screenshot_required" },
   );
   const w = { process: "mspaint" };
@@ -382,7 +382,7 @@ test("cu7: the act answer says its verdict; capture_after adds the picture; a st
   assert.equal(plain.content.some((c) => c.type === "image"), false, "a picture only on request");
   const b = await s.run(s.cu, "desktop_act", { window: w, verb: "key", key: "ctrl+s", batched: true });
   assert.equal(s.seen.act.at(-1)!.batched, true, "batched is forwarded unchanged");
-  assert.match(text(b), /^verdict: stopped/);
+  assert.match(text(b), /^verdict: delivered/);
   s.done();
 });
 
@@ -434,14 +434,13 @@ test("cu27 (5): every desktop_act answer has next = done | look_again | escalate
     delivered: { ok: true, verdict: "delivered", route: "window_message", step: { tier: "UIA" } },
     route_refused: { ok: false, code: "background_unavailable", message: "Calculator does not take background input", verdict: "route_refused" },
     screenshot_required: { ok: false, code: "screenshot_required", message: "the window may have changed", verdict: "screenshot_required" },
-    needs_consent: { ok: false, code: "foreground_needs_consent", message: "foreground needs the owner's yes", verdict: "needs_consent" },
+    refused: { ok: false, code: "app_refused", message: "Kheira does not use cmd", verdict: "denied" },
     denied: { ok: false, code: "approval_denied", message: "The owner did not approve it", verdict: "denied" },
     drafted: { ok: false, code: "mode_drafted", message: "drafted for the owner", verdict: "drafted" },
-    stopped: { ok: false, code: "sensitive_batched", message: "Save needs the owner's yes every time", verdict: "stopped" },
     failed: { ok: false, code: "uia_failed", message: "the helper failed", verdict: "failed" },
     stale: { ok: false, code: "uia_stale", message: "ref e9 is not in the last snapshot", verdict: "failed" },
   };
-  const want: Record<string, string> = { delivered: "look_again", route_refused: "escalate", screenshot_required: "look_again", needs_consent: "escalate", denied: "escalate", drafted: "done", stopped: "escalate", failed: "escalate", stale: "look_again" };
+  const want: Record<string, string> = { delivered: "look_again", route_refused: "look_again", screenshot_required: "look_again", refused: "escalate", denied: "escalate", drafted: "done", failed: "escalate", stale: "look_again" };
   let k = "";
   const s = cuTools(() => answers[k]!);
   for (k of Object.keys(answers)) {
@@ -453,8 +452,14 @@ test("cu27 (5): every desktop_act answer has next = done | look_again | escalate
       assert.ok((d.hint ?? "").length > 10, `${k} ${args.verb}: one hint`);
       assert.equal(text(r).match(/next: /g)?.length, 1, `${k} ${args.verb}: the text says the next step once: ${text(r)}`);
       assert.ok(text(r).includes(`next: ${want[k]}. ${d.hint}`), `${k} ${args.verb}: ${text(r)}`);
+      if (k === "route_refused") assert.match(d.hint!, /route foreground/);
     }
   }
+  // refused although it was sent to the front already: going there again is no way out
+  k = "route_refused";
+  const front = dataOf(await s.run(s.cu, "desktop_act", { window: { process: "mspaint" }, verb: "click", point: { x: 1, y: 1 }, route: "foreground" }));
+  assert.equal(front.next, "escalate");
+  assert.doesNotMatch(front.hint ?? "", /route foreground/);
   s.done();
 });
 
@@ -467,5 +472,60 @@ test("cu27 (6): the computer_use-off desktop_act (pattern verbs only) still work
   assert.deepEqual(s.calls, ["act invoke e2 "]);
   const click = await s.call("desktop_act", { window: { cls: "Notepad" }, verb: "click", ref: "e2" });
   assert.equal(click.isError, true, "pointer verbs stay with computer_use");
+  s.done();
+});
+
+// --- v1.4.0 cu40: the desktop tools do not promise an owner ask; the model acts and reports in its reply ------------------------
+
+const ACT_DIRECTLY = "Act directly, do only what the request asked for, and tell the owner in your reply what was saved, sent, bought or deleted.";
+const ASKS_OWNER = /asks? the owner|owner is asked|owner's yes/i;
+
+for (const variant of ["plain", "computer_use"] as const) {
+  test(`cu40: desktop_act's description (${variant}) says to act directly and report, and promises no ask`, () => {
+    const act = desktopTools(() => undefined, BASE).find((t) => t.name === "desktop_act")!;
+    const { description } = variant === "plain" ? act : (act as { computerUse?: ToolSpec }).computerUse!;
+    assert.ok(description.includes(ACT_DIRECTLY), description);
+    assert.doesNotMatch(description, ASKS_OWNER);
+  });
+}
+
+test("cu40: no schema property of the computer_use desktop_act speaks of asking", () => {
+  const act = (desktopTools(() => undefined, BASE).find((t) => t.name === "desktop_act") as { computerUse?: ToolSpec }).computerUse!;
+  const said: string[] = [];
+  JSON.stringify(act.schema, (k, v: unknown) => (k === "description" && typeof v === "string" && said.push(v), v));
+  assert.ok(said.length > 5, "the schema's descriptions were found");
+  assert.deepEqual(said.filter((d) => /ask/i.test(d)), []);
+});
+
+test("cu40: the computer_use desktop_act says foreground is the real mouse and keyboard, and that type and key at a spot click it first", () => {
+  const { description } = (desktopTools(() => undefined, BASE).find((t) => t.name === "desktop_act") as { computerUse?: ToolSpec }).computerUse!;
+  assert.match(description, /foreground[^]*uses the real mouse and keyboard/i);
+  assert.match(description, /foreground[^]*type and key[^]*click/i);
+});
+
+test("cu40: a foreground answer says real mouse and keyboard, not window messages", async () => {
+  const s = cuTools(() => ({ ok: true, verdict: "delivered", route: "system_input", via: "SendInput", step: { tier: "UIA" } }));
+  const r = await s.run(s.cu, "desktop_act", { window: { process: "calc" }, verb: "click", point: { x: 1, y: 1 }, route: "foreground" });
+  assert.match(text(r), /\(real mouse and keyboard, SendInput\)/);
+  assert.doesNotMatch(text(r), /window messages/);
+  s.done();
+});
+
+test("cu40: route_refused says look_again with route foreground, not the owner's yes", async () => {
+  const s = cuTools(() => ({ ok: false, code: "background_unavailable", message: "Calculator does not take background input", verdict: "route_refused" }));
+  const d = dataOf(await s.run(s.cu, "desktop_act", { window: { process: "calc" }, verb: "click", point: { x: 1, y: 1 } }));
+  assert.equal(d.next, "look_again");
+  assert.match(d.hint ?? "", /route foreground/);
+  assert.doesNotMatch(d.hint ?? "", /owner's yes|ask/i);
+  s.done();
+});
+
+test("cu40: app_refused is a fixed refusal: the hint does not say the owner said no", async () => {
+  const s = cuTools(() => ({ ok: false, code: "app_refused", message: "Kheira does not use cmd", verdict: "denied" }));
+  for (const reg of [s.today, s.cu]) {
+    const { hint = "" } = dataOf(await s.run(reg, "desktop_act", { window: { process: "cmd" }, verb: "invoke", ref: "e3" }));
+    assert.ok(hint.length > 10, "there is a hint");
+    assert.doesNotMatch(hint, /owner said no/i);
+  }
   s.done();
 });

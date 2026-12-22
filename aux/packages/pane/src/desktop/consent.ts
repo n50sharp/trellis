@@ -1,14 +1,11 @@
-// v1.4.0 cu8 (design 6.2 per-app approval, 6.3 what the agent can never do; 11b Cheng 20 Dec: Q4 no fixed ban list, Q8
-// foreground offered, off by default, a second yes per mission per app; 13 cu8). DSH's consent model, ported:
-//  - The first act of a mission on an app asks once, in the chat of the agent that acts (its mission's chat):
-//    "Let Kheira use Notepad?" with Allow for this mission / Always allow / No.
-//  - App identity = the package's AUMID for a packaged app, else the full exe path. Never the name, the title or the icon.
-//  - "No" refuses only that request (nothing is kept). "Always" is stored in a small file (fileConsentStore) that lists and
-//    forgets apps (Ask again, cu8e's page). Only id, name, kind, date and who: never typed text, never window content.
-//  - Foreground (the window brought to the front, the real pointer) asks a second time, once per mission per app, and is
-//    never covered by Always.
-//  - Fixed refusals no approval opens: shells and system tools (launch.ts's list), elevated apps, the secure desktop (a UAC
-//    prompt), Kheira's own windows. No list of password managers or banks (Q4).
+// v1.4.0 cu40 (Cheng 22 Dec 2026: "when i using there is no need to ask for permission"; it replaces design 6.2's per-app approval
+// of cu8): what Kheira never touches on the Windows desktop, whoever asks. No act on the desktop asks the owner any more.
+//  - Fixed refusals (design 6.3), windowRefusal(): shells and system tools (launch.ts's list), elevated apps, the secure desktop
+//    (a UAC prompt), Kheira's own windows. No list of password managers or banks (11b Q4).
+//  - App identity = the package's AUMID for a packaged app, else the full exe path. Never the name, the title or the icon. The
+//    audit row carries it (cu11).
+//  - fileConsentStore is the file behind the "Apps Kheira may use" list (aux-node desktop_apps_http.ts, cu8e). Nothing asks or
+//    looks an app up there now, so the node does not offer the list (docs/v1.4.0/cu40/README.md).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -24,7 +21,7 @@ export interface UiaAppInfo {
   aumid?: string;
   /** The full path of the process's program file (QueryFullProcessImageName). */
   exePath?: string;
-  /** The app's display name, for the owner's card only; it never decides. */
+  /** The app's display name, for the words of a refusal; it never identifies the app. */
   name?: string;
 }
 /** A UIA layer that may tell a window's program. */
@@ -68,22 +65,32 @@ export function isShellOrSystemTool(name: string): boolean {
 const KHEIRA_PROCESSES: ReadonlySet<string> = new Set(["trellisd", "trellis-boot", "trellis-aux", "kheira"]);
 const KHEIRA_TITLE = /^\s*kheira\b/i;
 
-const SHELL_REFUSED = (n: string): string => `Kheira does not use ${n}: shells and system tools are not allowed, and no approval changes that`;
-const OWN_REFUSED = "this is one of Kheira's own windows (its pages and approvals); an agent never acts on them, and no approval changes that";
-const SECURE_REFUSED = "a Windows administrator prompt (UAC) is on the screen; Kheira never touches it, and no approval changes that";
+const SHELL_REFUSED = (n: string): string => `Kheira does not use ${n}: shells and system tools are not allowed`;
+const OWN_REFUSED = "this is one of Kheira's own windows (its pages and approvals); an agent never acts on them";
+const SECURE_REFUSED = "a Windows administrator prompt (UAC) is on the screen; Kheira never touches it";
 
-function fixedRefusal(win: UiaWindow, info: UiaAppInfo | undefined, id: AppIdentity | undefined): string | undefined {
+function appRefusal(win: UiaWindow, info: UiaAppInfo | undefined): string | undefined {
   const exe = info?.exePath?.trim().replace(/\//g, "\\");
   const names = [win.process, exe ? leafOf(exe) : "", info?.name ?? ""].map(clean).filter(Boolean);
   const shell = names.find(isShellOrSystemTool);
-  if (shell) return SHELL_REFUSED(id?.name ?? shell);
+  if (shell) return SHELL_REFUSED(appIdentity(info, win)?.name ?? shell);
   if (names.some((n) => KHEIRA_PROCESSES.has(n.toLowerCase())) || KHEIRA_TITLE.test(win.title)) return OWN_REFUSED;
   return undefined;
 }
 
-// --- the store of Always -------------------------------------------------------------------------------------------------
+export type RefusalCode = "app_refused" | "secure_desktop" | "uia_elevated";
 
-/** One app the owner chose Always allow for (the row cu8e's page lists). */
+/** Why Kheira never acts on this window, or undefined when it may. Checked before every act and learned op (driver.ts). */
+export async function windowRefusal(layer: IdentifyingLayer, win: UiaWindow): Promise<{ code: RefusalCode; message: string } | undefined> {
+  if ((await layer.isElevated?.(win).catch(() => undefined)) === true) return { code: "uia_elevated", message: `${win.process || win.className}: ${ELEVATED_REASON}` };
+  if ((await layer.inputDesktop?.().catch(() => undefined))?.state === "secure_desktop") return { code: "secure_desktop", message: SECURE_REFUSED };
+  const refused = appRefusal(win, await layer.appInfo?.(win).catch(() => undefined));
+  return refused ? { code: "app_refused", message: refused } : undefined;
+}
+
+// --- the file of the allowed-apps list (cu8e) ----------------------------------------------------------------------------
+
+/** One app the owner had chosen Always allow for (the row cu8e's page lists). */
 export interface AllowedApp {
   app_id: string;
   name: string;
@@ -102,37 +109,15 @@ export interface ConsentStore {
   forget(app_id: string): boolean;
 }
 
-/** The file name under the node's aux config dir. */
-export const DESKTOP_APPS_FILE = "desktop-apps.json";
-
 const isRow = (x: unknown): x is AllowedApp => {
   const r = x as Record<string, unknown>;
   return typeof x === "object" && x !== null && typeof r.app_id === "string" && (r.kind === "aumid" || r.kind === "exe") && typeof r.name === "string" && typeof r.since === "string" && typeof r.by === "string" && r.app_id.startsWith(`${r.kind}:`);
 };
 const rowOf = (a: AllowedApp): AllowedApp => ({ app_id: a.app_id, name: a.name, kind: a.kind, since: a.since, by: a.by });
 
-function storeOver(load: () => AllowedApp[], save: (apps: AllowedApp[]) => void): ConsentStore {
-  return {
-    list: () => load().map(rowOf),
-    has: (id) => load().some((a) => a.app_id === id),
-    allow(app) {
-      const apps = load();
-      if (apps.some((a) => a.app_id === app.app_id)) return;
-      save([...apps, rowOf(app)]);
-    },
-    forget(id) {
-      const apps = load();
-      const left = apps.filter((a) => a.app_id !== id);
-      if (left.length === apps.length) return false;
-      save(left);
-      return true;
-    },
-  };
-}
-
 /**
- * Always, in `{v:1, apps:[...]}` at `file`, read on every call (the page may have forgotten one). A missing, unreadable or broken
- * file lists nothing: the app is asked about again (fail closed). Written whole to a temp file, then renamed over it.
+ * The list, in `{v:1, apps:[...]}` at `file`, read on every call. A missing, unreadable or broken file lists nothing. Written
+ * whole to a temp file, then renamed over it.
  */
 export function fileConsentStore(file: string): ConsentStore {
   const load = (): AllowedApp[] => {
@@ -149,112 +134,20 @@ export function fileConsentStore(file: string): ConsentStore {
     fs.writeFileSync(tmp, `${JSON.stringify({ v: 1, apps })}\n`, { mode: 0o600 });
     fs.renameSync(tmp, file);
   };
-  return storeOver(load, save);
-}
-
-/** The same store in memory (tests; a node with no config dir keeps Always until it stops). */
-export function memoryConsentStore(): ConsentStore {
-  let apps: AllowedApp[] = [];
-  return storeOver(() => apps, (a) => (apps = a));
-}
-
-// --- the ask -------------------------------------------------------------------------------------------------------------
-
-export type ConsentChoice = "mission" | "always" | "no";
-
-/** One question for the owner. */
-export interface ConsentAsk {
-  /** use: the first act of a mission on the app. foreground: the separate yes for the front and the real pointer. */
-  kind: "use" | "foreground";
-  /** The agent that acts: its chat (its mission's chat) shows the ask. */
-  agentId: string;
-  /** The mission, when the agent works in one. */
-  missionId?: string;
-  /** `desktop:<name>`, what the act's step names. */
-  origin: string;
-  app?: AppIdentity;
-  /** The question in plain words: "Let Kheira use Notepad?" */
-  question: string;
-  /** The answers the card offers: Always only for use, and only when the program is known. */
-  choices: ConsentChoice[];
-}
-export interface ConsentAnswer {
-  choice: ConsentChoice;
-  /** Why not, for the agent (a timeout, an expired ticket). */
-  message?: string;
-}
-
-export interface DesktopConsentDeps {
-  store: ConsentStore;
-  /** Puts the question in the chat and waits for the owner. A throw is a no. */
-  ask(q: ConsentAsk): Promise<ConsentAnswer>;
-  /** The mission an agent works in (undefined: the Agent Chat it came from). */
-  missionOf?(agentId: string): string | undefined;
-  now?: () => number;
-}
-
-export type ConsentCode = "approval_denied" | "app_refused" | "secure_desktop" | "uia_elevated";
-export type ConsentResult = { ok: true } | { ok: false; code: ConsentCode; message: string; rule: "app-consent" | "fixed-refusal" };
-
-/**
- * The owner's yes per app, per mission. The yeses for this mission and for foreground are kept in memory for the node's life
- * (a mission's id is not reused); Always is in the store. A window whose program the helper cannot tell is known by its
- * process (pid) for this mission only: the yes covers that running copy, and Always is not offered for it.
- */
-export class DesktopConsent {
-  private readonly d: DesktopConsentDeps;
-  private readonly used = new Map<string, Set<string>>();
-  private readonly front = new Map<string, Set<string>>();
-  constructor(d: DesktopConsentDeps) {
-    this.d = d;
-  }
-
-  private static seen(m: Map<string, Set<string>>, scope: string): Set<string> {
-    let s = m.get(scope);
-    if (!s) m.set(scope, (s = new Set()));
-    return s;
-  }
-
-  private async asked(q: ConsentAsk): Promise<ConsentAnswer> {
-    try {
-      return await this.d.ask(q);
-    } catch (e) {
-      return { choice: "no", message: `could not ask the owner (${(e as Error)?.message ?? String(e)})` };
-    }
-  }
-
-  /** May the agent act on this window now? The fixed refusals first (no ask), then the app's yes, then the foreground yes. */
-  async check(r: { agentId: string; layer: IdentifyingLayer; win: UiaWindow; foreground?: boolean }): Promise<ConsentResult> {
-    const refuse = (code: ConsentCode, message: string): ConsentResult => ({ ok: false, code, message, rule: "fixed-refusal" });
-    if ((await r.layer.isElevated?.(r.win).catch(() => undefined)) === true) return refuse("uia_elevated", `${r.win.process || r.win.className}: ${ELEVATED_REASON}`);
-    if ((await r.layer.inputDesktop?.().catch(() => undefined))?.state === "secure_desktop") return refuse("secure_desktop", SECURE_REFUSED);
-    const info = await r.layer.appInfo?.(r.win).catch(() => undefined);
-    const app = appIdentity(info, r.win);
-    const fixed = fixedRefusal(r.win, info, app);
-    if (fixed) return refuse("app_refused", fixed);
-
-    const missionId = this.d.missionOf?.(r.agentId);
-    const scope = missionId ? `mission:${missionId}` : `agent:${r.agentId}`;
-    const name = app?.name ?? (clean(r.win.process) || clean(r.win.className) || "this app");
-    const key = app?.app_id ?? `pid:${r.win.pid}`;
-    const unknown = app ? "" : " (Kheira cannot tell which program this is: a yes covers only this running copy.)";
-    const base = { agentId: r.agentId, ...(missionId ? { missionId } : {}), origin: `desktop:${clean(r.win.process) || name}`, ...(app ? { app } : {}) };
-    // a.message says why when it was no answer at all (a timeout, an expired ticket, the core unreachable)
-    const denied = (what: string, a: ConsentAnswer): ConsentResult => ({ ok: false, code: "approval_denied", message: a.message ? `No yes from the owner for ${what}: ${a.message}` : `The owner said no to ${what}; this act was not done.`, rule: "app-consent" });
-
-    const used = DesktopConsent.seen(this.used, scope);
-    if (!used.has(key) && !(app && this.d.store.has(app.app_id))) {
-      const a = await this.asked({ ...base, kind: "use", question: `Let Kheira use ${name}?${unknown}`, choices: app ? ["mission", "always", "no"] : ["mission", "no"] });
-      if (a.choice !== "mission" && a.choice !== "always") return denied(`Kheira using ${name}`, a);
-      if (a.choice === "always" && app) this.d.store.allow({ ...app, since: new Date((this.d.now ?? Date.now)()).toISOString(), by: scope });
-      used.add(key);
-    }
-    if (!r.foreground) return { ok: true };
-    const front = DesktopConsent.seen(this.front, scope);
-    if (front.has(key)) return { ok: true };
-    const f = await this.asked({ ...base, kind: "foreground", question: `Let Kheira bring ${name} to the front and use the real mouse and keyboard there?${unknown}`, choices: ["mission", "no"] });
-    if (f.choice !== "mission" && f.choice !== "always") return denied(`Kheira bringing ${name} to the front`, f);
-    front.add(key); // an "always" here is this mission only: foreground is never stored
-    return { ok: true };
-  }
+  return {
+    list: () => load().map(rowOf),
+    has: (id) => load().some((a) => a.app_id === id),
+    allow(app) {
+      const apps = load();
+      if (apps.some((a) => a.app_id === app.app_id)) return;
+      save([...apps, rowOf(app)]);
+    },
+    forget(id) {
+      const apps = load();
+      const left = apps.filter((a) => a.app_id !== id);
+      if (left.length === apps.length) return false;
+      save(left);
+      return true;
+    },
+  };
 }

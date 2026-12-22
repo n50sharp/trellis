@@ -1,24 +1,20 @@
 // The desktop source of the app-driver ladder: learned `uia` ops (rung 0, DesktopOpRunner) and the UIA tree
 // snapshot with refs plus act through UIA patterns (rungs 2 and 1, DesktopDriver). Both sit on a UiaLayer, run the node's
-// trust-mode gate (the same ActInfo the pane tools use: Apprentice asks for every run, Operator and Supervisor allow a
-// read), refuse an elevated app with a plain reason, and record one timeline step with hashes and counts only.
-// Prototype rules (Cheng): no fixed ban list of apps (11b Q4); since cu8 the owner's per-app yes (consent.ts) comes first,
-// and the fixed refusals are the ones physics gives (elevated app, UAC prompt), launch.ts's shells and system tools, and
-// Kheira's own windows, plus the op format's (no writing into the owner's own documents).
-// v1.4.0 cu3 (design 6.1, 13): an act on a control named Delete, Buy, Send, Save, Upload ... (or a control that cannot be named)
-// always asks the owner, in every trust mode, one ask per act, and never inside a batch (`batched:true` stops with
-// `sensitive_batched`). The words are the web panes' own (driver/safety.ts classifyAction + isSensitiveAct), imported, not copied.
+// trust-mode gate (the same ActInfo the pane tools use) and record one timeline step with hashes and counts only.
+// v1.4.0 cu40 (Cheng 22 Dec 2026: "when i using there is no need to ask for permission"): no act asks the owner, in or outside a
+// program: not the first use of an app, not route foreground, not Save, Send, Delete, Buy, Enter or an unnamed spot. What stays:
+// the fixed refusals (consent.ts windowRefusal: elevated app, UAC prompt, shells and system tools, Kheira's own windows), the op
+// format's (no writing into the owner's own documents), password fields, and the trust-mode gate (a draft stays a draft).
+// v1.4.0 cu3 (design 6.1, 13): every act is classed (Delete, Buy, Send, Save, Upload ..., or a control that cannot be named) with
+// the web panes' own words (driver/safety.ts classifyAction + isSensitiveAct), imported, not copied. Since cu40 the class only
+// goes to the gate and to the audit row (sensitive_class), so the owner can see afterwards what was done.
 
-// v1.4.0 cu7 (design 4, 5, 6.1; 13 cu7): for a computer_use model the snapshot also gives ONE picture of the window and every
-// element's box in picture pixels (the point space of desktop_act), and act takes pointer and key verbs (click, double_click,
-// right_click, type, key, scroll, drag) at a picture point or a ref, over cu6a's background input. A point act needs a picture
-// taken after the last act on that window (else `screenshot_required`); a point with no named control under it asks (fail
-// closed); ctrl+s, alt+s, ctrl+enter and Enter that submits ask like Save/Send. The last act per window is kept for the canvas.
-
-// v1.4.0 cu8 (design 6.2, 6.3; 11b Q4, Q8; 13 cu8): with a DesktopConsent (consent.ts) every act and learned op first passes
-// the per-app approval: fixed refusals (shell or system tool, elevated, UAC prompt, Kheira's own window) with no ask, then the
-// mission's yes for the app (asked once, or Always), then for route foreground a second, separate yes per mission per app.
-// Only then does a foreground act reach the layer with route foreground. A snapshot is not an act and does not ask.
+// v1.4.0 cu7 (design 4, 5, 6.1; 13 cu7): the snapshot also gives ONE picture of the window and every element's box in picture
+// pixels (the point space of desktop_act), and act takes pointer and key verbs (click, double_click, right_click, type, key,
+// scroll, drag) at a picture point or a ref, over cu6a's background input or (route foreground) the real mouse and keyboard: the driver
+// asks the helper for system input (SendInput) on every foreground act, so a window that ignores window messages takes it too. A
+// point act needs a picture taken after the last act on that window (else `screenshot_required`). The last act per window is kept
+// for the canvas.
 // v1.4.0 cu27 (docs/v1.4.0/cu26-hermes-vs-kheira-computer-use.md option A, Hermes's target rule): snapshot and act work on one
 // exact window. The snapshot's first line gives the window handle; window {handle} matches only that window, and a query that
 // matches more than one window acts on none and answers uia_ambiguous_window with their handles (pick()).
@@ -28,7 +24,7 @@ import type { ActInfo, ModeDecision } from "../driver/actions.ts";
 import { resolveKeyPress } from "../driver/keys.ts";
 import type { OpApprovalRequest } from "../driver/op_call.ts";
 import { classifyAction, isSensitiveAct, type AppActClass } from "../driver/safety.ts";
-import { appIdentity, type ConsentCode, type DesktopConsent, type IdentifyingLayer } from "./consent.ts";
+import { appIdentity, type IdentifyingLayer, type RefusalCode, windowRefusal } from "./consent.ts";
 import { locateIn, describeLocator } from "./locate.ts";
 import { checkArgs, planOf, runUiaOp, type UiaOpLike, type UiaRunCode } from "./replay.ts";
 import { formatSnapshot, looksElevated, matchWindow } from "./snapshot.ts";
@@ -46,72 +42,57 @@ async function resolveAppId(layer: UiaLayer, win: UiaWindow): Promise<string | u
   return appIdentity(info, win)?.app_id;
 }
 
-// --- the sensitive-act check (cu3) ---------------------------------------------------------------------------------------
+// --- the class of an act (cu3) -------------------------------------------------------------------------------------------
 
 /** The verbs that press, switch or pick a control: the web `click`. Expand, collapse, focus and setvalue do not activate it. */
 const ACTIVATING_VERBS: ReadonlySet<string> = new Set(["invoke", "toggle", "select"]);
 
-export interface SensitiveAct {
-  /** Always asked, whatever the trust mode says. */
-  sensitive: boolean;
-  irreversible_class: AppActClass;
-  /** The control's plain name for the owner: its name, else its AutomationId, else "an unnamed control". */
-  name: string;
-}
-
-const NOT_SENSITIVE: SensitiveAct = { sensitive: false, irreversible_class: "none", name: "" };
-
 /** An AutomationId such as DeleteButton or send_btn read as words, so the classifier's word boundaries see them. */
 const asWords = (id: string): string => id.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_.\-]+/g, " ");
 
+const classOf = (c: ReturnType<typeof classifyAction>): AppActClass => (isSensitiveAct(c) ? c.irreversibleClass : "none");
+
 /**
- * Is acting on this control one the owner is always asked about? The control's type, Name and AutomationId go through the
- * web panes' classifier (a Delete, Buy, Pay, Send, Accept-terms, Save, Upload or form submit by its words). A control with
- * neither a Name nor an AutomationId cannot be told from a Delete, so it asks too (fail closed).
+ * The class of acting on this control, "none" for a plain one. The control's type, Name and AutomationId go through the web
+ * panes' classifier (a Delete, Buy, Pay, Send, Accept-terms, Save, Upload or form submit by its words). A control with neither a
+ * Name nor an AutomationId cannot be told from a Delete, so it is recorded as submit_unknown_form.
  */
-export function sensitiveAct(verb: string, c: { controlType?: string; name?: string; automationId?: string }): SensitiveAct {
+export function sensitiveAct(verb: string, c: { controlType?: string; name?: string; automationId?: string }): AppActClass {
   const name = (c.name ?? "").trim();
   const id = (c.automationId ?? "").trim();
-  const plain = name || id || "an unnamed control";
-  if (!name && !id) return { sensitive: true, irreversible_class: "submit_unknown_form", name: plain };
-  if (!ACTIVATING_VERBS.has(verb)) return { ...NOT_SENSITIVE, name: plain };
-  const cls = classifyAction({ kind: "click", target: { role: c.controlType ?? "", name, label: asWords(id) } });
-  return isSensitiveAct(cls) ? { sensitive: true, irreversible_class: cls.irreversibleClass, name: plain } : { ...NOT_SENSITIVE, name: plain };
+  if (!name && !id) return "submit_unknown_form";
+  if (!ACTIVATING_VERBS.has(verb)) return "none";
+  return classOf(classifyAction({ kind: "click", target: { role: c.controlType ?? "", name, label: asWords(id) } }));
 }
-
-/** The answer of a batched sensitive act: plain words for the owner and for the program that stops here. */
-const batchedStop = (name: string): string => `${name === "an unnamed control" ? name : `"${name}"`} needs the owner's yes every time, so it cannot run inside a batch. The program stops here; ask for this one act on its own.`;
 
 /** A control as the web classifier reads it (its type as the role, its AutomationId as words). */
 const asTarget = (n: UiaNode) => ({ role: n.controlType, name: n.name, label: asWords(n.automationId) });
 
 /**
- * cu7: is this key one the owner is always asked about? ctrl+s and alt+s (Save, Send) by their letters; Enter, ctrl+enter and
- * any Enter that submits through the web classifier (Enter in a search box does not). `focus` is the control the key goes to,
- * when the agent named one; with none the focus is unknown and an Enter asks (fail closed).
+ * cu7: the class of a key. ctrl+s and alt+s (Save, Send) by their letters; Enter, ctrl+enter and any Enter that submits through
+ * the web classifier (Enter in a search box is "none"). `focus` is the control the key goes to, when the agent named one; with
+ * none the focus is unknown and an Enter counts as a submit.
  */
-export function sensitiveKey(key: string, focus?: UiaNode): SensitiveAct {
+export function sensitiveKey(key: string, focus?: UiaNode): AppActClass {
   let r: ReturnType<typeof resolveKeyPress>;
   try {
     r = resolveKeyPress({ key });
   } catch {
-    return { sensitive: true, irreversible_class: "submit_unknown_form", name: `the key ${key}` }; // a key we cannot read is not let through unasked
+    return "submit_unknown_form"; // a key we cannot read
   }
-  const name = `the key ${key}`;
   const mods = new Set(r.modifiers);
-  if ((mods.has("ctrl") || mods.has("alt")) && r.keyName === "s") return { sensitive: true, irreversible_class: "submit_unknown_form", name };
-  const cls = classifyAction({ kind: "key", key, ...(focus ? { focused: asTarget(focus), target: asTarget(focus) } : {}) });
-  return isSensitiveAct(cls) ? { sensitive: true, irreversible_class: cls.irreversibleClass, name } : { ...NOT_SENSITIVE, name };
+  if ((mods.has("ctrl") || mods.has("alt")) && r.keyName === "s") return "submit_unknown_form";
+  return classOf(classifyAction({ kind: "key", key, ...(focus ? { focused: asTarget(focus), target: asTarget(focus) } : {}) }));
 }
 
 // --- cu7 verbs ------------------------------------------------------------------------------------------------------------
 
-/** The pointer and key verbs (cu6a's background input); the UIA pattern verbs stay as they were. */
+/** The pointer and key verbs (cu6a's background input, cu6b's system input); the UIA pattern verbs stay as they were. */
 export type DesktopInputVerb = "click" | "double_click" | "right_click" | "type" | "key" | "scroll" | "drag";
 export type DesktopActVerb = UiaActVerb | DesktopInputVerb;
 const INPUT_VERBS: ReadonlySet<string> = new Set<DesktopInputVerb>(["click", "double_click", "right_click", "type", "key", "scroll", "drag"]);
 export const isInputVerb = (v: string): v is DesktopInputVerb => INPUT_VERBS.has(v);
-/** background: UIA pattern or window messages (cu6a). foreground: the window brought to the front first (cu6b), only with the owner's yes for this app in this mission (cu8). */
+/** background: UIA pattern or window messages (cu6a). foreground: the window brought to the front, then SendInput, the real mouse and keyboard (cu6b level 1). */
 export type DesktopRoute = "background" | "foreground";
 /** A point in PICTURE pixels: the picture the last desktop_snapshot (or capture_after) of that window gave. */
 export interface DesktopPoint {
@@ -126,12 +107,12 @@ export interface DesktopPicture {
 }
 /**
  * What an act's answer says, like Hermes's computer_use `verdict`: delivered (Windows took it; not proof the app reacted),
- * route_refused (the window ignores background input; foreground needs the owner's yes), needs_consent (foreground asked
- * without that yes), screenshot_required, denied, drafted, stopped (a sensitive act inside a batch), failed.
+ * route_refused (the window ignores background input; route foreground may reach it), screenshot_required, denied (a window
+ * Kheira never touches, or a no in a trust mode that confirms), drafted, failed.
  */
-export type DesktopVerdict = "delivered" | "route_refused" | "needs_consent" | "screenshot_required" | "denied" | "drafted" | "stopped" | "failed";
+export type DesktopVerdict = "delivered" | "route_refused" | "screenshot_required" | "denied" | "drafted" | "failed";
 const verdictOf = (code: string): DesktopVerdict =>
-  code === "background_unavailable" ? "route_refused" : code === "foreground_needs_consent" ? "needs_consent" : code === "screenshot_required" ? "screenshot_required" : code === "approval_denied" || code === "app_refused" ? "denied" : code === "mode_drafted" ? "drafted" : code === "sensitive_batched" ? "stopped" : "failed";
+  code === "background_unavailable" ? "route_refused" : code === "screenshot_required" ? "screenshot_required" : code === "approval_denied" || code === "app_refused" ? "denied" : code === "mode_drafted" ? "drafted" : "failed";
 
 /** The last act on a window, for the canvas overlay (cu9 reads it): where (window pixels from the frame's top-left), what, when. */
 export interface DesktopLastAct {
@@ -181,7 +162,9 @@ function inWindow(s: UiaSnapshot | undefined, n: UiaNode | undefined): UiaRect |
   return r && n?.rect ? { x: n.rect.x - r.x, y: n.rect.y - r.y, w: n.rect.w, h: n.rect.h } : undefined;
 }
 
-/** A control in plain words for the owner's card and the canvas label. */
+/** A control in plain words, for the canvas label and the words of a trust-mode ask. */
+/** A mouse click on this control does something by itself (a button, a check box, a link), so it is no way to give it the focus. */
+const pressedByClick = (n: UiaNode | undefined): boolean => n !== undefined && (n.controlType === "Button" || n.patterns.includes("Invoke") || n.patterns.includes("Toggle"));
 const plainOf = (n: UiaNode | undefined): string => (!n ? "an unnamed spot" : n.name ? `${n.controlType} "${n.name}"` : n.automationId ? `${n.controlType} ${n.automationId}` : `an unnamed ${n.controlType}`);
 
 export interface DesktopStep {
@@ -223,8 +206,6 @@ export interface DesktopDeps {
   gate?: (info: ActInfo) => ModeDecision | null;
   approve?: (req: OpApprovalRequest) => Promise<{ approved: boolean; message?: string; ticket_id?: string; request_id?: string }>;
   record?: (step: DesktopStep) => void | Promise<void>;
-  /** cu8: the owner's per-app yes (the node passes one, panes.ts). Absent: no per-app ask, and route foreground is refused. */
-  consent?: DesktopConsent;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -239,20 +220,18 @@ async function emit(d: DesktopDeps, s: DesktopStep): Promise<void> {
   }
 }
 
-/** The gate and the approval. Returns the refusal, or the rule that allowed it (plus any approval ticket id). */
-async function allow(d: DesktopDeps, info: ActInfo, who: Omit<OpApprovalRequest, "rule" | "mode" | "summary"> & { summary: string }, sensitive = false): Promise<{ ok: true; rule?: string; approval_ticket_id?: string } | { ok: false; code: "mode_drafted" | "approval_denied"; message: string; rule: string; approval_ticket_id?: string }> {
-  const verdict = d.gate?.(info) ?? null;
-  if (verdict?.decision === "draft") return { ok: false, code: "mode_drafted", message: `Drafted, not run (${verdict.rule}).`, rule: verdict.rule };
-  let approval_ticket_id: string | undefined;
-  // The gate adds asks, but never drops a sensitive act's ask (the web panes' rule, actions.ts needsApproval): one ask per act.
-  if (sensitive || verdict?.decision === "confirm") {
-    const rule = verdict?.rule ?? "sensitive-act";
-    const q: OpApprovalRequest = { ...who, rule, ...(verdict?.mode ? { mode: verdict.mode } : {}), summary: who.summary };
-    const a = d.approve ? await d.approve(q).catch((e: unknown) => ({ approved: false, message: (e as Error)?.message })) : { approved: false, message: "no approval handler" };
-    approval_ticket_id = a.ticket_id ?? a.request_id;
-    if (!a.approved) return { ok: false, code: "approval_denied", message: `The owner did not approve ${who.summary}${a.message ? `: ${a.message}` : ""}`, rule, ...(approval_ticket_id ? { approval_ticket_id } : {}) };
-  }
-  return { ok: true, ...(verdict ? { rule: verdict.rule } : sensitive ? { rule: "sensitive-act" } : {}), ...(approval_ticket_id ? { approval_ticket_id } : {}) };
+/** The trust-mode gate: a draft stops the act, only a mode that confirms asks. Returns the refusal, or the rule that allowed it. */
+async function allow(d: DesktopDeps, info: ActInfo, who: Omit<OpApprovalRequest, "rule" | "mode">): Promise<{ ok: true; rule?: string; approval_ticket_id?: string } | { ok: false; code: "mode_drafted" | "approval_denied"; message: string; rule: string; approval_ticket_id?: string }> {
+  const verdict = d.gate?.(info);
+  if (!verdict) return { ok: true };
+  const { rule, mode } = verdict;
+  if (verdict.decision === "draft") return { ok: false, code: "mode_drafted", message: `Drafted, not run (${rule}).`, rule };
+  if (verdict.decision !== "confirm") return { ok: true, rule };
+  const q: OpApprovalRequest = { ...who, rule, ...(mode ? { mode } : {}) };
+  const a = d.approve ? await d.approve(q).catch((e: unknown) => ({ approved: false, message: (e as Error)?.message })) : { approved: false, message: "no approval handler" };
+  const ticket = a.ticket_id ?? a.request_id;
+  const approval = ticket ? { approval_ticket_id: ticket } : {};
+  return a.approved ? { ok: true, rule, ...approval } : { ok: false, code: "approval_denied", message: `The owner did not approve ${who.summary}${a.message ? `: ${a.message}` : ""}`, rule, ...approval };
 }
 
 // --- learned ops ---------------------------------------------------------------------------------------------------------
@@ -268,7 +247,7 @@ export interface DesktopOpInfo {
   auth: "pane-profile";
   params: Record<string, { type?: string; description?: string; required?: boolean; default?: string | number | boolean; enum?: (string | number)[] }>;
 }
-export type DesktopOpCode = UiaRunCode | ConsentCode | "op_not_found" | "op_unavailable" | "mode_drafted" | "sensitive_batched";
+export type DesktopOpCode = UiaRunCode | RefusalCode | "op_not_found" | "op_unavailable" | "mode_drafted" | "approval_denied";
 export type DesktopOpResult =
   | { ok: true; tagged: { trust: "untrusted"; source: "app-op"; op: string; kind: "uia"; data: unknown }; step: DesktopStep }
   | { ok: false; code: DesktopOpCode; message: string; step?: DesktopStep };
@@ -278,14 +257,14 @@ function opChanges(op: UiaOpLike): boolean {
   return planOf(op).steps.some((s) => s.verb === "setvalue" || s.verb === "toggle" || s.creates);
 }
 
-/** The first step of the op that presses a sensitive (or unnameable) control, if any. */
-function opSensitivity(op: UiaOpLike): SensitiveAct {
+/** The class of the first step of the op that presses a sensitive (or unnameable) control, "none" without one. */
+function opClass(op: UiaOpLike): AppActClass {
   for (const st of planOf(op).steps) {
     if (!ACTIVATING_VERBS.has(st.verb)) continue; // only the verbs that press a control; a read or a setvalue does not
-    const sa = sensitiveAct(st.verb, { ...(st.type ? { controlType: st.type } : {}), ...(st.name ? { name: st.name } : {}), ...(st.id ? { automationId: st.id } : {}) });
-    if (sa.sensitive) return sa;
+    const cls = sensitiveAct(st.verb, { ...(st.type ? { controlType: st.type } : {}), ...(st.name ? { name: st.name } : {}), ...(st.id ? { automationId: st.id } : {}) });
+    if (cls !== "none") return cls;
   }
-  return NOT_SENSITIVE;
+  return "none";
 }
 
 export class DesktopOpRunner {
@@ -306,7 +285,7 @@ export class DesktopOpRunner {
   asAppOpHost(): {
     handles(app: string): boolean;
     list(app: string, agentId: string): DesktopOpInfo[];
-    call(req: { agentId: string; app: string; op: string; args: Record<string, unknown>; batched?: boolean; signal?: AbortSignal }): Promise<
+    call(req: { agentId: string; app: string; op: string; args: Record<string, unknown>; signal?: AbortSignal }): Promise<
       { ok: true; tagged: { trust: "untrusted"; source: "app-op"; op: string; kind: "uia"; data: unknown }; step: { tier: string; ms: number } } | { ok: false; code: string; message: string; step: { tier: string } }
     >;
   } {
@@ -314,13 +293,13 @@ export class DesktopOpRunner {
       handles: (app) => this.handles(app),
       list: (app) => this.list(app),
       call: async (req) => {
-        const r = await this.call({ agentId: req.agentId, app: req.app, op: req.op, args: req.args, ...(req.batched ? { batched: true } : {}), ...(req.signal ? { signal: req.signal } : {}) });
+        const r = await this.call({ agentId: req.agentId, app: req.app, op: req.op, args: req.args, ...(req.signal ? { signal: req.signal } : {}) });
         return r.ok ? { ok: true, tagged: r.tagged, step: { tier: "UIA", ms: r.step.ms } } : { ok: false, code: r.code, message: r.message, step: { tier: "UIA" } };
       },
     };
   }
 
-  async call(r: { agentId: string; app: string; op: string; args?: Record<string, unknown>; batched?: boolean; signal?: AbortSignal }): Promise<DesktopOpResult> {
+  async call(r: { agentId: string; app: string; op: string; args?: Record<string, unknown>; signal?: AbortSignal }): Promise<DesktopOpResult> {
     const now = this.d.now ?? Date.now;
     const t0 = now();
     const ops = this.d.ops(r.app);
@@ -347,21 +326,17 @@ export class DesktopOpRunner {
     const layer = await this.d.layer();
     if (!layer) return fail("op_unavailable", NO_DESKTOP);
 
-    const sens = opSensitivity(op);
-    audit.sensitive_class = sens.irreversible_class;
-    if (sens.sensitive && r.batched) return fail("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
-    let win: UiaWindow | undefined;
-    if (this.d.consent) {
-      // cu8: an op is an act on its app. No open window: nothing to ask about, the run answers uia_no_window.
-      win = matchWindow(await layer.windows(), planOf(op).window)[0];
-      if (win) {
-        const appId = await resolveAppId(layer, win);
-        if (appId) audit.app_id = appId;
-      }
-      const c = win ? await this.d.consent.check({ agentId: r.agentId, layer, win }) : ({ ok: true } as const);
-      if (!c.ok) return fail(c.code, c.message, { rule: c.rule });
+    const cls = opClass(op);
+    audit.sensitive_class = cls;
+    // an op is an act on its app's window; with none open there is nothing to check, and the run answers uia_no_window
+    const win = matchWindow(await layer.windows(), planOf(op).window)[0];
+    if (win) {
+      const appId = await resolveAppId(layer, win);
+      if (appId) audit.app_id = appId;
+      const no = await windowRefusal(layer, win);
+      if (no) return fail(no.code, no.message, { rule: "fixed-refusal" });
     }
-    const info: ActInfo = { kind: "page_tool", label: `op:${op.name}`, origin: `${DESKTOP_APP_PREFIX}${r.app.slice(DESKTOP_APP_PREFIX.length)}`, irreversible: sens.sensitive, irreversible_class: sens.irreversible_class, state_changing: opChanges(op) };
+    const info: ActInfo = { kind: "page_tool", label: `op:${op.name}`, origin: `${DESKTOP_APP_PREFIX}${r.app.slice(DESKTOP_APP_PREFIX.length)}`, irreversible: cls !== "none", irreversible_class: cls, state_changing: opChanges(op) };
     const g = await allow(this.d, info, {
       agent_id: r.agentId,
       app: r.app,
@@ -371,17 +346,10 @@ export class DesktopOpRunner {
       origin: info.origin,
       arg_names: Object.keys(args),
       summary: `Run learned op ${op.name} on ${r.app} (Windows desktop): ${op.description}`,
-    }, sens.sensitive);
+    });
     if (g.approval_ticket_id) audit.approval_ticket_id = g.approval_ticket_id;
     if (!g.ok) return fail(g.code, g.message, { rule: g.rule });
 
-    if (!win) {
-      win = matchWindow(await layer.windows(), planOf(op).window)[0];
-      if (win) {
-        const appId = await resolveAppId(layer, win);
-        if (appId) audit.app_id = appId;
-      }
-    }
     const res = await runUiaOp({ layer, ...(this.d.sleep ? { sleep: this.d.sleep } : {}), ...(this.d.now ? { now: this.d.now } : {}), ...(r.signal ? { signal: r.signal } : {}) }, op, args);
     if (!res.ok) return fail(res.code, res.message, { ms: res.ms, healed: res.healed, ...(g.rule ? { rule: g.rule } : {}) });
     const s: DesktopStep = { ...base, ...audit, route: "uia_pattern", level: 4, at: new Date().toISOString(), result: "ok", ms: res.ms, healed: res.healed, result_sha256: sha(JSON.stringify(res.data ?? null)), ...(g.rule ? { rule: g.rule } : {}), summary: `UIA ${op.name}` };
@@ -422,10 +390,8 @@ export interface DesktopActRequest {
   /** cu7: scroll's wheel notches: dy > 0 down, dx > 0 right. */
   dy?: number;
   dx?: number;
-  /** cu7: background (default) or foreground (only with the owner's yes for this app in this mission, cu8). */
+  /** cu7: background (default) or foreground (the window in front, the real mouse and keyboard; type and key at a spot click it first). */
   route?: DesktopRoute;
-  /** cu3: inside a program (code mode): a sensitive act stops instead of asking. */
-  batched?: boolean;
   /** cu7: answer with a fresh picture of the window after the act (only then: pictures cost tokens). */
   captureAfter?: boolean;
   signal?: AbortSignal;
@@ -525,8 +491,8 @@ export class DesktopDriver {
   /**
    * Acts on one control through a UIA pattern (rung 1: invoke, select, toggle, expand, collapse, focus, setvalue), or (cu7)
    * sends background pointer and key input (click, double_click, right_click, type, key, scroll, drag) at a picture point or a
-   * ref. The control is a ref from the last snapshot of that window or a locator. The owner's trust mode decides (Apprentice asks
-   * for every act); a sensitive control or key always asks, and inside a batch stops instead.
+   * ref. The control is a ref from the last snapshot of that window or a locator. The fixed refusals come first, then the
+   * trust-mode gate; a sensitive control or key is not asked about, only recorded with its class (cu40).
    */
   async act(req: DesktopActRequest): Promise<DesktopActResult> {
     const now = this.d.now ?? Date.now;
@@ -545,9 +511,7 @@ export class DesktopDriver {
       return { ok: false, verdict: verdictOf(code), code, message, step: s };
     };
     try {
-      const foreground = req.route === "foreground";
-      if (foreground && !isInputVerb(req.verb)) return await stop("uia_not_supported", `route foreground is for the pointer and key verbs (click, type, key ...); ${req.verb} goes through its UIA pattern, use route background`);
-      if (foreground && !this.d.consent) return await stop("foreground_needs_consent", "foreground input (bringing the window to the front or moving the real pointer) needs the owner's yes for this app in this mission, and this node cannot ask for it; use route background");
+      if (req.route === "foreground" && !isInputVerb(req.verb)) return await stop("uia_not_supported", `route foreground is for the pointer and key verbs (click, type, key ...); ${req.verb} goes through its UIA pattern, use route background`);
       const layer = await this.layer();
       const win = await this.pick(layer, req.window);
       if (!req.window.process && !req.window.cls && !req.window.name) base.app = `${DESKTOP_APP_PREFIX}${win.process || win.className}`; // cu27: named by handle only
@@ -555,10 +519,8 @@ export class DesktopDriver {
       if (appId) audit.app_id = appId;
       const beforeShot = this.pics.get(win.handle)?.sha256;
       if (beforeShot) audit.before_shot_sha256 = beforeShot;
-      if (this.d.consent) {
-        const c = await this.d.consent.check({ agentId: req.agentId, layer, win, foreground });
-        if (!c.ok) return await stop(c.code, c.message, c.rule);
-      }
+      const no = await windowRefusal(layer, win);
+      if (no) return await stop(no.code, no.message, "fixed-refusal");
       if (isInputVerb(req.verb)) return await this.input(layer, win, req, base, audit, stop);
       let snap = this.last.get(win.handle);
       let node = req.ref ? snap?.nodes.find((n) => n.ref === req.ref) : snap && req.locator ? locateIn(snap.nodes, req.locator, false)?.node : undefined;
@@ -571,10 +533,9 @@ export class DesktopDriver {
       audit.target_type = node.controlType;
       audit.target_name_sha256 = sha(node.name);
       if (node.password && req.verb === "setvalue") return await stop("uia_not_supported", "a password field is never written by an agent; the owner types it");
-      const sens = sensitiveAct(req.verb, node);
-      audit.sensitive_class = sens.irreversible_class;
-      if (sens.sensitive && req.batched) return await stop("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
-      const info: ActInfo = { kind: "page_tool", label: `uia:${req.verb} ${node.controlType} ${node.name || node.automationId}`.slice(0, 120), origin: base.app, irreversible: sens.sensitive, irreversible_class: sens.irreversible_class, state_changing: true };
+      const cls = sensitiveAct(req.verb, node);
+      audit.sensitive_class = cls;
+      const info: ActInfo = { kind: "page_tool", label: `uia:${req.verb} ${node.controlType} ${node.name || node.automationId}`.slice(0, 120), origin: base.app, irreversible: cls !== "none", irreversible_class: cls, state_changing: true };
       const g = await allow(this.d, info, {
         agent_id: req.agentId,
         app: base.app,
@@ -584,7 +545,7 @@ export class DesktopDriver {
         origin: base.app,
         arg_names: req.value !== undefined ? ["value"] : [],
         summary: `${req.verb} ${node.controlType} ${node.name ? `"${node.name}" ` : ""}on ${win.process || win.className} (Windows desktop)`,
-      }, sens.sensitive);
+      });
       if (g.approval_ticket_id) audit.approval_ticket_id = g.approval_ticket_id;
       if (!g.ok) return await stop(g.code, g.message, g.rule);
       await layer.act(win, node.runtimeId, req.verb as UiaActVerb, req.value);
@@ -638,7 +599,7 @@ export class DesktopDriver {
     return { ok: true, verdict: "delivered", step: s, ...(input ? { route: input.route, via: input.via, focusChanged: input.focusChanged } : {}), ...(picture ? { picture } : {}) };
   }
 
-  /** cu7: one pointer or key verb through cu6a's background input. */
+  /** cu7: one pointer or key verb, through cu6a's background input or (route foreground) cu6b's system input. */
   private async input(
     layer: UiaLayer,
     win: UiaWindow,
@@ -702,24 +663,28 @@ export class DesktopDriver {
     if (verb === "type" && !req.text) return stop("uia_not_supported", "type needs the text to send");
     if (verb === "key" && !req.key) return stop("uia_not_supported", "key needs the key to press");
     if ((verb === "type" || verb === "key") && from?.node?.password) return stop("uia_not_supported", "a password field is never written by an agent; the owner types it");
+    // System typing goes to the control that has the focus (helper.ts routeFields), so a spot is clicked first. Not a button: that would press it.
+    const front = req.route === "foreground";
+    const clickFirst = front && (verb === "type" || verb === "key") ? from : undefined;
+    if (clickFirst && pressedByClick(clickFirst.node)) return stop("uia_not_supported", `route foreground clicks the spot before it sends ${verb}, and a click there would press it (${plainOf(clickFirst.node)}); nothing was sent. Send click to press it, or ${verb} without a ref or point for the control that has the focus`);
 
-    // Is it one the owner is always asked about? A pointer act with no named control under it asks (fail closed, cu3 'unnamed').
-    const named = (v: string, s: Spot | undefined): SensitiveAct => sensitiveAct(v, s?.node ?? {});
-    let sens: SensitiveAct;
-    if (verb === "click" || verb === "double_click") sens = named("invoke", from as Spot);
-    else if (verb === "right_click" || verb === "scroll") sens = named("focus", from as Spot);
+    // The act's class, for the gate and the audit row. A pointer act with no named control under it is submit_unknown_form.
+    const named = (v: string, s: Spot | undefined): AppActClass => sensitiveAct(v, s?.node ?? {});
+    let cls: AppActClass;
+    if (verb === "click" || verb === "double_click") cls = named("invoke", from);
+    else if (verb === "right_click" || verb === "scroll") cls = named("focus", from);
     else if (verb === "drag") {
-      const a = named("focus", from as Spot);
-      sens = a.sensitive ? a : named("invoke", to as Spot);
-    } else if (verb === "key") sens = sensitiveKey(req.key!, from?.node);
-    else sens = /[\r\n]/.test(req.text!) ? sensitiveKey("Enter", from?.node) : from ? named("setvalue", from) : NOT_SENSITIVE; // a new line submits like Enter
-    audit.sensitive_class = sens.irreversible_class;
-    if (sens.sensitive && req.batched) return stop("sensitive_batched", batchedStop(sens.name)); // nothing sent, nothing asked
+      const start = named("focus", from);
+      cls = start !== "none" ? start : named("invoke", to as Spot);
+    } else if (verb === "key") cls = sensitiveKey(req.key!, from?.node);
+    else cls = /[\r\n]/.test(req.text!) ? sensitiveKey("Enter", from?.node) : from ? named("setvalue", from) : "none"; // a new line submits like Enter
+    if (clickFirst && cls === "none") cls = named("invoke", clickFirst);
+    audit.sensitive_class = cls;
 
     const where = from?.point ? ` at ${from.point.x},${from.point.y}` : "";
     const target = verb === "key" ? `the key ${req.key}` : verb === "type" ? `${req.text!.length} characters` : `${plainOf(from?.node)}${where}`;
     const words = verb === "key" ? `press ${target}` : verb === "type" ? `type ${target}${from ? ` into ${plainOf(from.node)}${where}` : ""}` : verb === "drag" ? `drag from ${target} to ${plainOf((to as Spot).node)}` : `${verb.replace("_", " ")} on ${target}`;
-    const info: ActInfo = { kind: "page_tool", label: `input:${words}`.slice(0, 120), origin: base.app, irreversible: sens.sensitive, irreversible_class: sens.irreversible_class, state_changing: true };
+    const info: ActInfo = { kind: "page_tool", label: `input:${words}`.slice(0, 120), origin: base.app, irreversible: cls !== "none", irreversible_class: cls, state_changing: true };
     const g = await allow(this.d, info, {
       agent_id: req.agentId,
       app: base.app,
@@ -729,20 +694,31 @@ export class DesktopDriver {
       origin: base.app,
       arg_names: verb === "type" ? ["text"] : verb === "key" ? ["key"] : [],
       summary: `${words} in ${win.process || win.className} (Windows desktop)`,
-    }, sens.sensitive);
+    });
     if (g.approval_ticket_id) audit.approval_ticket_id = g.approval_ticket_id;
     if (!g.ok) return stop(g.code, g.message, g.rule);
 
-    // route foreground only here: consent.check gave the owner's foreground yes for this app in this mission (act())
-    const o = { ...(req.signal ? { signal: req.signal } : {}), ...(req.route === "foreground" ? { route: "foreground" as const } : {}) };
+    const o = { ...(req.signal ? { signal: req.signal } : {}), ...(front ? { route: "foreground" as const, system: true } : {}) };
+    const at = from && !clickFirst ? { at: from.at } : {};
+    if (clickFirst) {
+      await layer.click!(win, clickFirst.at, o);
+      this.last.delete(win.handle); // the click may have changed the window, whatever becomes of the typing
+      this.pics.delete(win.handle);
+    }
     let r: UiaInputResult;
     if (verb === "click") r = await layer.click!(win, from!.at, o);
     else if (verb === "double_click") r = await layer.doubleClick!(win, from!.at, o);
     else if (verb === "right_click") r = await layer.rightClick!(win, from!.at, o);
     else if (verb === "scroll") r = await layer.scroll!(win, from!.at, { ...(req.dy ? { dy: req.dy } : {}), ...(req.dx ? { dx: req.dx } : {}) }, o);
     else if (verb === "drag") r = await layer.drag!(win, from!.at, (to as Spot).at, o);
-    else if (verb === "type") r = await layer.typeText!(win, req.text!, { ...o, ...(from ? { at: from.at } : {}) });
-    else r = await layer.key!(win, req.key!, { ...o, ...(from ? { at: from.at } : {}) });
+    else {
+      try {
+        r = verb === "type" ? await layer.typeText!(win, req.text!, { ...o, ...at }) : await layer.key!(win, req.key!, { ...o, ...at });
+      } catch (e) {
+        if (clickFirst && e instanceof UiaError) throw new UiaError(e.code, `the spot was clicked, but the ${verb} after it did not go through: ${e.message}`);
+        throw e;
+      }
+    }
     return this.done(layer, win, req, base, audit, t0, g.rule, { label: words, ...(from?.point ? { point: from.point } : {}), rect: from?.rect }, r);
   }
 }

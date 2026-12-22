@@ -1,9 +1,8 @@
 // v1.4.0 cu14b (docs/v1.4.0/cu0-computer-use-design.md section 13 row cu14b, section 11b Q5; docs/v1.4.0/cu14a-codemode-spike.md
 // "## Cards"): desktop_program runs a short JavaScript program in the vendored pi-codemode sandbox. Its only capability is
-// desktop_snapshot and desktop_act (the computer_use variants, the same host and per-act gate as a single call); every nested act is
-// sent batched:true, so a sensitive act answers sensitive_batched with nothing sent and the program STOPS there. The model sees only
-// the program's text output and return value. The desktop host is a fake at the node edge that behaves like the driver
-// (pane/src/desktop/driver.ts: a sensitive act with batched answers sensitive_batched and sends nothing; without it, it asks).
+// desktop_snapshot and desktop_act (the computer_use variants, the same host and per-act gate as a single call). Since cu40 every act
+// runs, Save and ctrl+s too: nothing stops to ask the owner; only the act cap (act_cap) and the time limit end a program early. The
+// model sees only the program's text output and return value. The desktop host is a fake at the node edge that takes every act.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,10 +12,9 @@ import { makeCtx, rmrf, tempDir, text } from "./testutil.ts";
 
 type ActReq = Parameters<DesktopToolHost["act"]>[0];
 
-/** e2 is the "Save" button and ctrl+s the save key: sensitive. With batched the fake answers like the driver and sends nothing. */
+/** Takes every act, like the driver under a gate that allows; e2 is the "Save" button. */
 function fakeDesktop(opts: { slowAct?: number } = {}) {
   const sent: ActReq[] = [];
-  const asked: ActReq[] = [];
   const signals: AbortSignal[] = [];
   let acts = 0;
   const desktop: DesktopToolHost = {
@@ -31,19 +29,16 @@ function fakeDesktop(opts: { slowAct?: number } = {}) {
     async act(req) {
       acts++;
       if (req.signal) signals.push(req.signal);
-      const sensitive = req.ref === "e2" || req.key === "ctrl+s";
-      if (sensitive && req.batched) return { ok: false, code: "sensitive_batched", message: '"Save" needs the owner\'s yes every time', verdict: "stopped" };
       if (opts.slowAct !== undefined && acts === opts.slowAct)
         await new Promise<void>((done) => {
           if (req.signal?.aborted) return done();
           req.signal?.addEventListener("abort", () => done(), { once: true });
         });
-      if (sensitive) asked.push(req); // the driver asks the owner; this fake owner says yes
       sent.push(req);
       return { ok: true, verdict: "delivered", route: "window_message" };
     },
   };
-  return { desktop, sent, asked, signals };
+  return { desktop, sent, signals };
 }
 
 function setup(o: { computerUse?: boolean; desktop?: boolean; slowAct?: number; program?: { timeoutMs?: number; maxActs?: number } } = {}) {
@@ -132,55 +127,38 @@ test("app content the program prints stays marked untrusted", async () => {
   }
 });
 
-test("a program with 3 safe clicks then a Save click runs the 3, stops before the Save, sends no Save; the single desktop_act Save then asks", async () => {
+test("a program with 3 clicks, a Save click and one more click runs all 5 in order and returns its value", async () => {
   const t = setup();
   try {
     const r = await t.call("desktop_program", {
       code: `for (const x of [20, 25, 30]) await tools.desktop_act({ window: ${W}, verb: "click", point: { x, y: 15 } });
-        try { await tools.desktop_act({ window: ${W}, verb: "click", ref: "e2" }); } catch (e) { text("caught " + e.message); }
+        const save = await tools.desktop_act({ window: ${W}, verb: "click", ref: "e2" });
         await tools.desktop_act({ window: ${W}, verb: "click", point: { x: 40, y: 15 } });
-        return "finished";`,
+        return "finished, save " + save.verdict;`,
     });
-    assert.equal(r.isError, true);
-    assert.equal(t.sent.length, 3, "the 3 safe clicks ran and nothing after the stop");
-    assert.ok(!t.sent.some((s) => s.ref === "e2"), "no Save was sent");
-    assert.equal(t.asked.length, 0, "nothing is asked inside a program");
-    const out = text(r);
-    assert.match(out, /stopped before act 4/);
-    assert.match(out, /click on e2/);
-    assert.match(out, /Save/);
-    assert.match(out, /act 1: click at 20,15/);
-    assert.match(out, /act 3: click at 30,15/);
-    assert.doesNotMatch(out, /"finished"/, "the program did not go on");
-    assert.doesNotMatch(out, /act 5/);
-    assert.match(out, /desktop_act/, "says how to do the act: on its own through desktop_act");
-    const d = r.details?.data as { acts: number; stopped?: { before: number; code: string } };
-    assert.equal(d.acts, 3);
-    assert.deepEqual({ before: d.stopped?.before, code: d.stopped?.code }, { before: 4, code: "sensitive_batched" });
-
-    const single = await t.call("desktop_act", { window: { process: "notepad" }, verb: "click", ref: "e2" });
-    assert.equal(single.isError, undefined, text(single));
-    assert.equal(t.asked.length, 1, "the one act on its own asks the owner");
-    assert.equal(t.asked[0]!.batched, undefined);
-    assert.equal(t.sent.length, 4);
+    assert.equal(r.isError, undefined, text(r));
+    assert.deepEqual(t.sent.map((s) => s.ref ?? s.point?.x), [20, 25, 30, "e2", 40]);
+    assert.match(text(r), /It returned: "finished, save delivered"/);
+    assert.doesNotMatch(text(r), /stopped|asked/);
+    const d = r.details?.data as { acts: number; stopped?: unknown };
+    assert.equal(d.acts, 5);
+    assert.equal(d.stopped, undefined);
   } finally {
     t.done();
   }
 });
 
-test("a sensitive key (ctrl+s) also stops the program; a program cannot unset batched", async () => {
+test("the key ctrl+s runs inside a program like any other act", async () => {
   const t = setup();
   try {
     const r = await t.call("desktop_program", {
-      code: `await tools.desktop_act({ window: ${W}, verb: "type", text: "hello", batched: false });
-        await tools.desktop_act({ window: ${W}, verb: "key", key: "ctrl+s", batched: false });
+      code: `await tools.desktop_act({ window: ${W}, verb: "type", text: "hello" });
+        await tools.desktop_act({ window: ${W}, verb: "key", key: "ctrl+s" });
         return "saved";`,
     });
-    assert.equal(r.isError, true);
-    assert.equal(t.sent.length, 1);
-    assert.equal(t.sent[0]!.batched, true, "batched is forced on, whatever the program says");
-    assert.match(text(r), /stopped before act 2: key ctrl\+s/);
-    assert.equal(t.asked.length, 0);
+    assert.equal(r.isError, undefined, text(r));
+    assert.deepEqual(t.sent.map((s) => s.text ?? s.key), ["hello", "ctrl+s"]);
+    assert.match(text(r), /It returned: "saved"/);
   } finally {
     t.done();
   }
@@ -222,6 +200,8 @@ test("limits: acts past the cap are not sent and the program stops", async () =>
     assert.equal(t.sent.length, 2);
     assert.match(text(r), /stopped before act 3/);
     assert.match(text(r), /at most 2 acts/);
+    const { stopped } = r.details?.data as { stopped?: { before: number; code: string } };
+    assert.deepEqual([stopped?.before, stopped?.code], [3, "act_cap"]);
   } finally {
     t.done();
   }
@@ -274,3 +254,24 @@ test("the owner stopping the mission kills the program: the act in flight sees t
   }
 });
 
+
+// --- v1.4.0 cu40: a program runs sensitive acts like any other; the model reports them in its reply ------------------------------
+
+test("cu40: desktop_program's description says to act directly and report, and promises no ask", () => {
+  const { description } = paneTools(() => undefined).find((t) => t.name === "desktop_program")!;
+  assert.ok(description.includes("Act directly, do only what the request asked for, and tell the owner in your reply what was saved, sent, bought or deleted."), description);
+  assert.doesNotMatch(description, /asks? the owner|owner is asked|owner's yes/i);
+});
+
+test("cu40: with a host that accepts every act, click, Save click, click all run and the program returns its value", async () => {
+  const t = setup();
+  t.desktop.act = async (req) => (t.sent.push(req), { ok: true, verdict: "delivered", route: "window_message" });
+  try {
+    const r = await t.call("desktop_program", { code: `for (const ref of ["e1", "e2", "e3"]) await tools.desktop_act({ window: ${W}, verb: "click", ref }); return "finished";` });
+    assert.equal(r.isError, undefined, text(r));
+    assert.deepEqual(t.sent.map((s) => s.ref), ["e1", "e2", "e3"]);
+    assert.match(text(r), /It returned: "finished"/);
+  } finally {
+    t.done();
+  }
+});
