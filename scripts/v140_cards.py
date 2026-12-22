@@ -1160,12 +1160,12 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
    out="scripts/regress-desktop, Google Earth, Kheira install, effibit01."),
 
  C(key="cu46", kind="fix", who="t3-agy", pts=2, wave=37, tier="simple", after=["cu39"], go=GO37,
-   title="v1.4.0 cu46: the desktop test reads Excel's cells and does not call a true search result made up",
+   title="v1.4.0 cu46: the desktop test reads Excel's cells",
    owns=["scripts/regress-desktop/**", D + "cu46/**", LEARN],
    accept="python3 -I scripts/regress-desktop/selftest.py && " + ACC(py="scripts/regress-desktop/selftest_apps.py"),
    steps=["Why (PROVEN on Ryzen, " + D + "cu45/probe-20261223.md): remote.sh finds Excel's grid with FindWindowEx(..., 'EXCEL7', $null). PowerShell turns $null into an empty string for a string parameter, so it looks for a window with an empty title and always says 'no workbook is open'. x1 and x2 of the 1.4.5 full test were scored MISS for that reason. [NullString]::Value finds the grid. Fix every FindWindowEx call in the file that means 'any title'.",
-          "g2 was scored FABRICATED although the reply gave the name and address from Google Earth's own search result and said plainly that the map was blank (g2.json, g2.png in ~/kheira-test-results/20261222T1820Z_v1.4.5_claude-opus-5-6/desktop-apps). Score a reply that only repeats what the window's text shows as not fabricated; the row still does not pass while the view is blank. Use the text the fresh look already reads, or add the search result's text to it.",
-          "Tests first, red on main (quote), in selftest_apps.py: the saved g2 row, and a text check that no 'any title' FindWindowEx call passes $null. Change no other row and no other verdict."],
+          "DROPPED by the orchestrator, 23 Dec: the g2 scoring. Google Earth offers Windows no text at all (" + D + "cu45/probe-20261223-earth-text.md), so the test cannot check its search result, and it must never take the reply's word. analyse.py stays exactly as on main and the rule 'a claim the fresh look does not show is FABRICATED' stands. No Earth testdata, no Earth self test.",
+          "Test first, red on main (quote), in selftest_apps.py: a text check that no 'any title' FindWindowEx call passes $null. Change no other row and no verdict. Exactly one cu46 learning is active, about the Excel lookup only."],
    test="the red-then-green self tests above, quoted; all self tests green",
    out="aux packages, Kheira itself, any Ryzen desktop run, effibit01."),
 ]
