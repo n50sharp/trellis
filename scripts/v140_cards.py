@@ -149,6 +149,7 @@ GO36 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Yes go ahead', answerin
 GO37 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Yes to 1 & 2', answering: 1 'Fix the test so a pass means the job was done?' (Paint no longer stops the set, Notepad only uses a new, empty tab) and 2 'Let the test save into its own temporary folder on Ryzen?'. NOT asked and NOT given: a yes to Enter or to real mouse and keyboard in Google Earth; those asks stay denied.")
 GO38 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'All selected model need to have full desktop control in kheira else every new model we need to rebuild. Yes to open saving as window. Similar to all occasions as well. Remove all the restrictions'. Applied: cu38 gives every selected model full desktop control; cu39 lets the desktop test say yes to every ask. NOT applied: Kheira's own approval questions to the owner stay as they are; whether he wants those removed is being asked.")
 GO40 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Yes when i using there is no need to ask for permission.', answering the orchestrator's question: 'when you use Kheira yourself, should it also stop asking before things like saving a file or using your real mouse?' (the orchestrator had recommended keeping the questions and said a wrong click or save would then go through with no chance to stop it). Applied to desktop control only. NOT asked and NOT given: terminal commands, web pages, trust modes, password fields.")
+GO42 = ("OWNER REQUEST (Cheng, 22 Dec 2026, verbatim). 'I keep seeing kheira overload \"connecting.. Kheira slow to reapond\" on a remote mobile login. Do a scan and check the codes as well.'")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -1098,6 +1099,31 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Do not touch the terminal's approval, the web page approvals, or mission plan approvals; quote a green test for the terminal ask and the web page ask."],
    test="the red-then-green tests above, quoted; pane, aux-node and tools suites green",
    out="terminal, web page and mission approvals, the test scripts, Ryzen runs, install, effibit01."),
+
+ C(key="cu41", kind="fix", who="t3-claude", pts=2, wave=33, tier="simple", after=["cu40"], go=GO40,
+   title="v1.4.0 cu41: typing with no named control never lands in a password box",
+   owns=["aux/packages/pane/src/desktop/driver.ts", "aux/packages/pane/src/desktop/driver.test.ts", D + "cu41/**", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (found by the cu40 builder, VERIFIED in code): driver.ts refuses type and key when the act names a control or a point that is a password field. With NO ref and NO point the text goes to whatever control has the focus, and nobody checks whether that is a password field. The owner was told that Kheira does not touch password boxes, and since cu40 no question stops it either. " + TR("trail skeleton aux/packages/pane/src/desktop/driver.ts"),
+          "Tests first, red on main (quote): type and key with no ref and no point, while the focused control is a password field, are refused with the same message as today's password refusal and send nothing, on every route including foreground.",
+          "Then the smallest change: before such an act, read the focused control of the target window the way the driver already reads nodes, and refuse when it is a password field. If the focused control cannot be read, act as today and say so in the result; do not raise an owner ask. Everything else stays as it is, with a green test that typing into an ordinary focused control still works.",
+          "If this needs a helper change (uia-helper.ps1 or helper.ts), STOP and say exactly what is missing; do not widen the card."],
+   test="the red-then-green tests above, quoted; pane suite green",
+   out="any owner ask, the helper, one-time-code detection, Ryzen desktop runs, install, effibit01."),
+
+ C(key="cu42", kind="diagnosis", who="t3-claude", pts=3, wave=34, tier="normal", after=["cu36"], go=GO42, diag=DIAG17,
+   title="v1.4.0 cu42: diagnose why Kheira on Ryzen is slow to answer: constant ledger reading, add-on link drops",
+   owns=[D + "cu42-slow-to-answer-diagnose.md", D + "cu42/**", LEARN],
+   accept=DOCACC(D + "cu42-slow-to-answer-diagnose.md", "Fix card proposal"),
+   steps=["Why (MEASURED by the orchestrator on Ryzen 1.4.4, 22 Dec about 22:15): live-feed.mjs shows 'Connecting... Kheira is slow to answer' when one page request takes over 3 s or fails. GET /mission/api/version, 60 calls: mean 0.39 s, 22 over 0.5 s, max 1.9 s, in bursts, against 0.03 to 0.06 s between bursts. The aux-node main thread was busy for 14,905 of about 22,600 s since start. "
+          "Its own 'mem' log lines, every 5 minutes: cpu_pct 153, elu 0.74, rpc_top 'ledger.read:1114:2675284.6kB'. The same level (2 to 6 GB per 5 minutes) is in every hour since the log starts on 13 Dec, across versions, day and night, also with no mission running. " + TR("trail callers ledgerRead", "trail callers readAllEvents", "trail callers ledgerPages"),
+          "Ledger on Ryzen (payload bytes): events 107,657 rows 162 MB; imported_events 93,626 rows 53 MB. Agent 'overlord': capsule_created 1,071 rows 52 MB, user_msg 1,248 rows 21 MB, assistant_msg 3,587 rows 12 MB. The mission page scan (overlord_chat.ts createMissionScan) is too small to explain it: 14,797 + 10,385 rows, about 13 MB per scan.",
+          "Step 1: list EVERY caller of ledger.read that runs in the aux-node process (agents that call it over their own socket do not count in rpc_top; check this in mem_meter.ts), with file and line, its filter, whether it starts from seq 1 each time, and what triggers it and how often. For each give the expected calls and MB per 5 minutes from the numbers above. Name the caller or callers that fit BOTH numbers (about 1,050 calls and 2.6 GB). Known full readers to include: wire_learn.ts recommendationLines (no kind filter), sessions.ts listSessions, memory_history.ts capsule list, idle_capsule.ts, wire_trust_overlord.ts, spend.ts.",
+          "Step 2: the add-on link. trellis-aux.log has 103,883 lines 'the link to Kheira on this machine is down (frame: read EPIPE)', 800 to 1,400 an hour since at least 20 Dec. Find who closes the connection (core live.publish, keep-alive, SerialPublisher) and whether each drop costs main-thread time. Say if it is a cause of the slowness or a separate fault.",
+          "Step 3: say what else makes a page wait: the aux-node process runs at BelowNormal priority while Ryzen was at 72 percent CPU (this Linux VM, WSL and the factory's own tests run on the same PC), and /mission/api/missions sends 119 KB each time.",
+          "Step 4: write " + D + "cu42-slow-to-answer-diagnose.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted line), '## Verdict' (PROVEN or NOT PROVEN and what would prove it), '## Fix card proposal' (smallest change, files, tests with a count of ledger reads, points). If code alone cannot name the caller, propose the smallest measurement: the caller's name in the mem line. DO NOT BUILD. No Ryzen run, no install; effibit01 never."],
+   test="none (diagnosis); quoted code lines and the arithmetic per caller",
+   out="any fix, any Ryzen run, install, effibit01."),
 ]
 
 
