@@ -25,48 +25,6 @@ export interface ModelLimits {
   max_output: number;
 }
 
-export interface ModelCapabilities {
-  image: boolean;
-  computer_use: boolean;
-}
-
-const CU_MIN_MMDD = 1214;
-const CU_MIN_YYYYMMDD = 20261214;
-
-function isValidMonthDay(mm: number, dd: number): boolean {
-  return mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31;
-}
-
-function isDateAtLeast1214(digits: string): boolean {
-  if (digits.length === 4) {
-    const mm = Number(digits.slice(0, 2));
-    const dd = Number(digits.slice(2, 4));
-    return isValidMonthDay(mm, dd) && Number(digits) >= CU_MIN_MMDD;
-  }
-  if (digits.length === 8) {
-    const mm = Number(digits.slice(4, 6));
-    const dd = Number(digits.slice(6, 8));
-    return isValidMonthDay(mm, dd) && Number(digits) >= CU_MIN_YYYYMMDD;
-  }
-  return false;
-}
-
-/**
- * Capabilities known from the built-in table (v1.4.0 cu5, design section 5).
- * DeepSeek-V4.1-Flash-1214 (and later dated 1214+ ids) and deepseek-flash are trained
- * for computer use. `image` is true for every id (cu16, owner 20 Dec 2026: all models take pictures; it is what Welcome writes,
- * nothing gates on it).
- */
-export function lookupModelCapabilities(id: string): ModelCapabilities {
-  const trimmed = id.trim().toLowerCase();
-  const slash = trimmed.lastIndexOf("/");
-  const bare = (slash >= 0 ? trimmed.slice(slash + 1) : trimmed).replace(/:.*$/, "");
-  if (bare === "deepseek-flash") return { image: true, computer_use: true };
-  const m = /^(?:deepseek-v4\.1-flash|deepseek-flash)-(\d{4}|\d{8})$/.exec(bare);
-  const cu = m !== null && isDateAtLeast1214(m[1]!);
-  return { image: true, computer_use: cu };
-}
-
 const K = 1000;
 const M = 1_000_000;
 const MI = 1_048_576;

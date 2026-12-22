@@ -345,16 +345,18 @@ test("mr1 with no agent file holding a model, get shows the saved model (fallbac
   assert.deepEqual([g.provider, g.model], ["openrouter", "free/model-x"]);
 });
 
-// cu5: image + computer_use capability flags written on save, preserved safely, and reported as computer_use_models.
-const CU5_CAPS = 'capabilities = ["text", "tools", "reasoning", "image", "computer_use"]';
+// cu38 (owner 22 Dec 2026): every model with a models.toml section has desktop control. computer_use_models lists them all;
+// the old "computer_use" word is accepted in a section, never read and never written.
+const CU5_CAPS = 'capabilities = ["text", "tools", "reasoning", "image"]';
 const cu5Models = (s: unknown) => (s as { computer_use_models?: string[] }).computer_use_models;
+const capLineOf = (sec: string) => sec.split("\n").find((l) => l.startsWith("capabilities = ")) ?? "";
 
-for (const id of ["deepseek/deepseek-v4.1-flash-1214", "deepseek-flash"]) {
-  test(`cu5: saving ${id} on openrouter writes image and computer_use capabilities`, async () => {
+for (const id of ["deepseek/deepseek-v4.1-flash-1214", "deepseek-flash", "zz-future-9", "claude-opus-5-6"]) {
+  test(`cu38: saving ${id} without live info writes [text, tools, image] and lists it in computer_use_models`, async () => {
     const { w, cfg } = setup();
     const saved = await w.save({ name: "Ada", provider: "openrouter", model: id, by: "human:ada" });
     const sec = v13jSection(cfg, id);
-    assert.ok(sec.split("\n").includes(CU5_CAPS), sec);
+    assert.equal(capLineOf(sec), 'capabilities = ["text", "tools", "image"]', sec);
     assert.ok(cu5Models(saved)?.includes(id), `save() computer_use_models should include ${id}: ${JSON.stringify(cu5Models(saved))}`);
     assert.ok(cu5Models(await w.get())?.includes(id), `get() computer_use_models should include ${id}`);
   });
@@ -364,7 +366,7 @@ for (const [label, info] of [
   ["input", { input: ["text", "image"] }],
   ["input_modalities", { input_modalities: ["text", "image"] }],
 ] as const) {
-  test(`cu5: live modelInfo reporting ${label}: [text, image] writes image and computer_use capabilities`, async () => {
+  test(`cu5: live modelInfo reporting ${label}: [text, image] writes reasoning and image, no computer_use word`, async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "welcome-cu5-"));
     const cfg = path.join(dir, "cfg");
     const state = path.join(dir, "state");
@@ -383,7 +385,7 @@ for (const [label, info] of [
   });
 }
 
-test("cu16: saving a non-computer-use model writes the image flag (every model takes pictures) and no computer_use", async () => {
+test("cu38: saving a preset model writes the image flag and no computer_use word, and lists it", async () => {
   for (const [provider, id] of [
     ["nous", "deepseek/deepseek-v4-flash-0731"],
     ["openrouter", "deepseek/deepseek-v4-pro"],
@@ -392,11 +394,10 @@ test("cu16: saving a non-computer-use model writes the image flag (every model t
   ] as const) {
     const { w, cfg } = setup();
     const saved = await w.save({ name: "Ada", provider, model: id, by: "human:ada" });
-    const sec = v13jSection(cfg, id);
-    const capLine = sec.split("\n").find((l) => l.startsWith("capabilities = ")) ?? "";
-    assert.match(capLine, /"image"/, `${provider}/${id}: ${sec}`);
-    assert.doesNotMatch(capLine, /"computer_use"/, `${provider}/${id}: ${sec}`);
-    assert.equal(cu5Models(saved)?.includes(id) ?? false, false, `${id} must not be in computer_use_models`);
+    const capLine = capLineOf(v13jSection(cfg, id));
+    assert.match(capLine, /"image"/, `${provider}/${id}: ${capLine}`);
+    assert.doesNotMatch(capLine, /"computer_use"/, `${provider}/${id}: ${capLine}`);
+    assert.ok(cu5Models(saved)?.includes(id), `${id} must be in computer_use_models: ${JSON.stringify(cu5Models(saved))}`);
   }
 });
 
@@ -436,36 +437,31 @@ test("cu5: existing 1214 section without computer_use is not rewritten by saving
   assert.equal(v13jSection(cfg, id), before);
 });
 
-test("cu5: non-1214 custom model hand-flagged with image keeps image on re-save without adding computer_use", async () => {
+const handSection = (id: string, caps: string) =>
+  `\n[model.${JSON.stringify(id)}]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 128000\nmax_output = 8192\ncapabilities = ${caps}\n`;
+
+test("cu38: a section holding the old computer_use word is accepted; a re-save does not write the word again", async () => {
   const { w, cfg } = setup();
   const id = "custom/hand-vision";
-  fs.appendFileSync(
-    path.join(cfg, "models.toml"),
-    `\n[model.${JSON.stringify(id)}]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 128000\nmax_output = 8192\ncapabilities = ["text", "tools", "image"]\n`,
-  );
-  await w.save({ name: "Ada", provider: "openrouter", model: id, by: "human:ada" });
+  fs.appendFileSync(path.join(cfg, "models.toml"), handSection(id, '["text", "tools", "image", "computer_use"]'));
+  assert.ok(cu5Models(await w.get())?.includes(id));
+  const saved = await w.save({ name: "Ada", provider: "openrouter", model: id, by: "human:ada" });
   const sec = v13jSection(cfg, id);
-  const capLine = sec.split("\n").find((l) => l.startsWith("capabilities = ")) ?? "";
-  assert.match(capLine, /"image"/, sec);
-  assert.doesNotMatch(capLine, /"computer_use"/, sec);
-  assert.equal(cu5Models(await w.get())?.includes(id) ?? false, false);
+  assert.match(capLineOf(sec), /"image"/, sec);
+  assert.doesNotMatch(capLineOf(sec), /"computer_use"/, sec);
+  assert.ok(cu5Models(saved)?.includes(id));
 });
 
-test("cu5: get() and save() report computer_use_models only for sections with computer_use", async () => {
+test("cu38: get() and save() list every model that has a models.toml section, whatever its capabilities", async () => {
   const { w, cfg } = setup();
   fs.appendFileSync(
     path.join(cfg, "models.toml"),
-    `\n[model."hand/cu-model"]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 128000\nmax_output = 8192\ncapabilities = ["text", "tools", "image", "computer_use"]\n\n[model."hand/plain-model"]\nprovider = "openrouter"\napi = "openai-completions"\negress_profile = "openrouter"\ncontext_window = 128000\nmax_output = 8192\ncapabilities = ["text", "tools", "image"]\n`,
+    handSection("hand/cu-model", '["text", "tools", "image", "computer_use"]') + handSection("hand/plain-model", '["text", "tools"]'),
   );
-  const g = await w.get();
-  assert.ok(Array.isArray(cu5Models(g)), "get() must include computer_use_models array");
-  assert.ok(cu5Models(g)!.includes("hand/cu-model"));
-  assert.equal(cu5Models(g)!.includes("hand/plain-model"), false);
-  const s = await w.save({ name: "Ada", provider: "openai", model: "gpt-4.1", by: "human:ada" });
-  assert.ok(Array.isArray(cu5Models(s)), "save() must include computer_use_models array");
-  assert.ok(cu5Models(s)!.includes("hand/cu-model"));
-  assert.equal(cu5Models(s)!.includes("hand/plain-model"), false);
-  assert.equal(cu5Models(s)!.includes("gpt-4.1"), false);
+  for (const state of [await w.get(), await w.save({ name: "Ada", provider: "openai", model: "gpt-4.1", by: "human:ada" })]) {
+    for (const id of ["hand/cu-model", "hand/plain-model"]) assert.ok(cu5Models(state)?.includes(id), `${id}: ${JSON.stringify(cu5Models(state))}`);
+  }
+  assert.ok(cu5Models(await w.get())?.includes("gpt-4.1"));
 });
 
 test("cu5 (Cheng Q7): PROVIDER_PRESETS has no deepseek provider and nous preset stays unchanged", () => {

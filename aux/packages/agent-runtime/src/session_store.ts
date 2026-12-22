@@ -34,7 +34,7 @@ import { trimPageHistory } from "./page_history.ts";
 import { injectSteers } from "./steer.ts";
 import { afterTool, beforeTool, finishCheck, stopTurn, type TurnStop } from "./turn_stop.ts";
 import { buildProvenance, FLEET_TRIGGER, fenceToolContent, ProvenanceTable, UNTRUSTED_TOOLS, type ProvenanceEntry } from "./untrusted.ts";
-import { resolveCatalogModel, supportsComputerUse, toPiModel, type CatalogModel, type TurnUsageSummary } from "./types.ts";
+import { resolveCatalogModel, toPiModel, type CatalogModel, type TurnUsageSummary } from "./types.ts";
 import { addTurnUsage, computeCallUsage } from "./usage.ts";
 
 /**
@@ -262,12 +262,12 @@ async function createSession(rt: AgentRuntime, sessionId: string, mission?: Miss
     get mission() {
       return toolCtxState.mission;
     },
-    // v1.4.0 cu7 step 5: the running turn's model is flagged computer_use (models.toml, cu5); read at each schema read and
-    // each tool call, so desktop_snapshot / desktop_act offer and run their computer_use variant (tools registry.ts variantFor)
-    // only on such a turn. Outside a turn: false (today's tools).
+    // v1.4.0 cu38 (owner 22 Dec 2026: every selected model has full desktop control): true while a turn runs, whatever the
+    // model, with no capability word and no list of names (the way cu16 did pictures). Read at each schema read and each tool
+    // call, so desktop_snapshot / desktop_act offer and run their computer_use variant (tools registry.ts variantFor).
+    // Outside a turn: false (the plain tools).
     get computerUse() {
-      const m = (entry as SessionEntry | undefined)?.activeTurn?.effectiveModel;
-      return m ? supportsComputerUse(m) : false;
+      return (entry as SessionEntry | undefined)?.activeTurn !== undefined;
     },
     pageViews: toolCtxState.pageViews,
     workspace: rt.workspace,
@@ -349,7 +349,7 @@ async function createSession(rt: AgentRuntime, sessionId: string, mission?: Miss
     agent,
     ctxState: rebuilt.ctxState,
     viewSeq: rebuilt.maxSeq,
-    // cu7: read when used (a computer_use turn declares the variant schemas), not frozen at session start
+    // cu7: read when used (a running turn declares the computer_use variant schemas), not frozen at session start
     get toolDeclarations() {
       return tools.map(toToolDeclaration);
     },

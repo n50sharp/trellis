@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync, CoreError } from "@trellis/aux-sdk";
-import { lookupModelCapabilities, lookupModelLimits } from "../../../agent-runtime/src/model_table.ts";
+import { lookupModelLimits } from "../../../agent-runtime/src/model_table.ts";
 import { ensureOverlordAgentProfiles, mainModelProfiles } from "../../../aux-node/src/agent_profiles.ts";
 import { loadAgentProfile, parseTomlSubset, rewriteAgentModel } from "../../../aux-node/src/config.ts";
 import { PROVIDER_PRESETS, type ProviderPreset } from "./providers.ts";
@@ -29,7 +29,7 @@ export interface WelcomeState {
   reasoning_efforts: Record<string, string>;
   /** The model in use when it is neither in the catalogue nor flagged as reasoning (we cannot tell if it reasons); else "". */
   reasoning_unknown: string;
-  /** Models whose models.toml section carries the "computer_use" capability (v1.4.0 cu5). */
+  /** The models with desktop control: every model that has a models.toml section (v1.4.0 cu38). */
   computer_use_models: string[];
 }
 
@@ -190,11 +190,6 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
     return { provider: def?.id ?? "", model: def?.models[0]?.id ?? "" };
   };
 
-  const computerUseModels = (): string[] =>
-    Object.entries(modelSections())
-      .filter(([, section]) => modelHasCap(section, "computer_use"))
-      .map(([id]) => id);
-
   const view = (s: Saved | null): WelcomeState => {
     const { provider, model } = current(s);
     const preset = presets.find((p) => p.id === provider);
@@ -209,7 +204,7 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       role,
       providers: presets,
       ...reasoningEfforts(provider, model),
-      computer_use_models: computerUseModels(),
+      computer_use_models: Object.keys(modelSections()),
     };
   };
 
@@ -245,16 +240,14 @@ export function createWelcome(deps: WelcomeDeps): Welcome {
       const effort = (canReason || flagged) && EFFORTS.includes(chosen) ? (chosen as string) : "";
       // a model known to reason is flagged only while it has an effort, so Default sends what it always sent
       const reasons = effort !== "" || (flagged && !canReason);
-      const tableCaps = lookupModelCapabilities(model);
       const liveImage =
         (Array.isArray(live?.input) && live.input.includes("image")) ||
         (Array.isArray(live?.input_modalities) && live.input_modalities.includes("image"));
-      const enableCu = tableCaps.computer_use || liveImage;
       const caps = ["text", "tools"];
-      if (reasons || enableCu) caps.push("reasoning");
-      // cu16: every model takes pictures (the table says so for every id); the flag is written, read by nothing as a gate
-      if (tableCaps.image) caps.push("image");
-      if (enableCu || modelHasCap(before, "computer_use")) caps.push("computer_use");
+      // a model the live list says takes images is written as reasoning too, as since cu5
+      if (reasons || liveImage) caps.push("reasoning");
+      // cu16: every model takes pictures; the flag is written, read by nothing as a gate
+      caps.push("image");
       const section =
         `[model.${JSON.stringify(model)}]\n` +
         `provider = ${JSON.stringify(preset.id)}\n` +

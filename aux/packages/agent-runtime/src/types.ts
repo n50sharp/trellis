@@ -77,7 +77,7 @@ export interface CatalogModel {
   context_window: number;
   max_output: number;
   cost: CatalogModelCost;
-  /** Model capabilities from models.toml (e.g. "text", "tools", "reasoning", "image", "computer_use"). "image" is accepted and not read: every model takes pictures (cu16). */
+  /** Model capabilities from models.toml (e.g. "text", "tools", "reasoning", "image"). "image" and "computer_use" are accepted and not read: every model takes pictures (cu16) and has desktop control (cu38). */
   capabilities?: string[];
   reasoning_effort?: string;
   name?: string;
@@ -173,11 +173,6 @@ const DEFAULT_BASE_URLS: Record<SupportedApi, string> = {
 };
 
 const canReason = (caps: readonly string[]): boolean => caps.includes("reasoning") || caps.includes("thinking");
-
-/** True when the model's capabilities include "computer_use" (pointer verbs and window pictures; v1.4.0 cu5). */
-export function supportsComputerUse(entry: CatalogModel): boolean {
-  return (entry.capabilities ?? []).includes("computer_use");
-}
 
 /** The effort to ask this model for, or undefined: none chosen, not a known level, or the model cannot reason. */
 export function reasoningEffortOf(entry: CatalogModel): "low" | "medium" | "high" | undefined {

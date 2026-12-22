@@ -71,10 +71,7 @@ test("V13J toPiModel without an effective effort is exactly as before (no compat
   }
 });
 
-// cu5: computer_use and image capabilities on CatalogModel, toPiModel, supportsComputerUse, and resolveCatalogModel.
-const supportsComputerUse = (entry: CatalogModel): boolean =>
-  (types as unknown as { supportsComputerUse: (e: CatalogModel) => boolean }).supportsComputerUse(entry);
-
+// cu5/cu16: capabilities on CatalogModel, toPiModel and resolveCatalogModel. cu38: desktop control is not read from them.
 test("cu16: toPiModel sets input to [text, image] for every entry, with or without an image flag", () => {
   const future = model("zz-future-9", "openai-completions");
   delete future.capabilities;
@@ -87,15 +84,6 @@ test("cu16: toPiModel sets input to [text, image] for every entry, with or witho
     ["image and computer_use", model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "reasoning", "image", "computer_use"])],
   ];
   for (const [name, entry] of cases) assert.deepEqual(types.toPiModel(entry).input, ["text", "image"], name);
-});
-
-test("cu5: supportsComputerUse checks computer_use in capabilities", () => {
-  assert.equal(supportsComputerUse(model("deepseek/deepseek-v4.1-flash-1214", "openai-completions", undefined, ["text", "tools", "reasoning", "image", "computer_use"])), true);
-  assert.equal(supportsComputerUse(model("m", "openai-completions", undefined, ["computer_use"])), true);
-  assert.equal(supportsComputerUse(model("deepseek/deepseek-v4-flash-0731", "openai-completions", undefined, ["text", "tools", "reasoning", "image"])), false);
-  const bare = model("m", "openai-completions");
-  delete bare.capabilities;
-  assert.equal(supportsComputerUse(bare), false);
 });
 
 test("cu5: catalog entry retains computer_use and image through resolveCatalogModel", () => {

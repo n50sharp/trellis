@@ -65,7 +65,7 @@ function setup(o: { computerUse?: boolean; desktop?: boolean; slowAct?: number; 
 
 const W = `{ process: "notepad" }`;
 
-test("desktop_program is offered on a node with a desktop even before a turn (computerUse false), and refused at run time without computer_use", async () => {
+test("desktop_program is offered on a node with a desktop even before a turn (computerUse false), and refused at run time outside a model's turn", async () => {
   const cu = setup();
   const plain = setup({ computerUse: false });
   const none = setup({ desktop: false });
@@ -81,6 +81,8 @@ test("desktop_program is offered on a node with a desktop even before a turn (co
     const r = await plain.call("desktop_program", { code: "return 1" });
     assert.equal(r.isError, true);
     assert.match(text(r), /E_UNAVAILABLE/);
+    assert.match(text(r), /during a model's turn/, "plain words: it works only during a model's turn");
+    assert.doesNotMatch(text(r), /computer_use/, "cu38: no model is left out");
     assert.equal(plain.sent.length, 0);
   } finally {
     cu.done();

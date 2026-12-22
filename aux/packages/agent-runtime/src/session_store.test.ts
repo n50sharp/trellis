@@ -13,7 +13,7 @@ import { test, type TestContext } from "node:test";
 
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { CoreClient } from "@trellis/aux-sdk";
-import type { ToolSpec } from "@trellis/tools";
+import type { DesktopToolHost, PaneToolHost, ToolSpec } from "@trellis/tools";
 import { connectBus } from "./bus.ts";
 import { AgentRuntime } from "./loop.ts";
 import { startFakeCoreAndUpstream, type RecordedUpstreamRequest } from "./test-harness.ts";
@@ -75,7 +75,7 @@ const snapTool: ToolSpec = {
   },
 };
 
-async function harness(t: TestContext, model = "claude-test") {
+async function harness(t: TestContext, model = "claude-test", o: { catalog?: CatalogModel[]; paneHost?: PaneToolHost } = {}) {
   const workspace = mkdtempSync(join(tmpdir(), "trellis-cu4-ws-"));
   const home = mkdtempSync(join(tmpdir(), "trellis-cu4-home-"));
   const fake = await startFakeCoreAndUpstream();
@@ -83,16 +83,16 @@ async function harness(t: TestContext, model = "claude-test") {
     persona: "You are a helpful test agent.",
     role: "worker",
     model,
-    toolsets: ["files"],
+    toolsets: o.paneHost ? ["files", "pane"] : ["files"],
     caps: { turns: 50, tool_calls: 50, input_tokens: 100_000_000, wall_s: 300 },
     learning: { review: false, curator: false },
   };
   const core = new CoreClient({ endpoint: fake.coreEndpoint });
   await core.hello();
   const [auxBus, bus] = await Promise.all([fake.attachBus("test-agent", "launch-1"), connectBus(fake.coreEndpoint)]);
-  auxBus.onHello(() => ({ profile, catalog: CATALOG }));
+  auxBus.onHello(() => ({ profile, catalog: o.catalog ?? CATALOG }));
   const hello = await bus.request<{ profile: AgentProfile; catalog: CatalogModel[] }>("bus.hello", { agent: "test-agent", launch_id: "launch-1", version: "0.0.0" });
-  const runtime = new AgentRuntime({ agentId: "test-agent", workspace, home, stateDir: home, coreEndpoint: fake.coreEndpoint, core, bus, profile: hello.profile, catalog: hello.catalog });
+  const runtime = new AgentRuntime({ agentId: "test-agent", workspace, home, stateDir: home, coreEndpoint: fake.coreEndpoint, core, bus, profile: hello.profile, catalog: hello.catalog, ...(o.paneHost ? { paneHost: o.paneHost } : {}) });
   runtime.registry.register(snapTool);
   runtime.registry.register(dualTool);
   t.after(async () => {
@@ -105,7 +105,7 @@ async function harness(t: TestContext, model = "claude-test") {
     rmSync(home, { recursive: true, force: true });
   });
   const run = (turnId: string, text: string) => auxBus.call<TurnRunResult>("turn.run", { session_id: "s-cu4", turn_id: turnId, text });
-  return { fake, run };
+  return { fake, run, runtime };
 }
 
 type Block = { type?: string; text?: string; content?: string | Block[]; source?: { data?: string } };
@@ -202,14 +202,71 @@ test("cu7: a turn on a computer_use model sends the variant's schema and runs th
   assert.match(JSON.stringify(res?.payload), /cu a at 10,20/, "the variant's validator and run answered");
 });
 
-test("cu7: a turn on a model without the flag sends today's schema and runs today's tool", TIMEOUT, async (t) => {
+test("cu38: a model without the computer_use word gets the variant too; outside a turn the context says no desktop control", TIMEOUT, async (t) => {
   const h = await harness(t, "claude-test");
-  h.fake.enqueueStep({ type: "anthropic_tool_calls", calls: [{ id: "tc-1", name: "dual_act", input: { v: "a" } }] });
+  h.fake.enqueueStep({ type: "anthropic_tool_calls", calls: [{ id: "tc-1", name: "dual_act", input: { v: "a", point: "10,20" } }] });
   h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Done"] });
   assert.equal((await h.run("t1", "do it")).stop_reason, "end");
   const w = wireTool(h.fake.upstreamRequests[0]!);
-  assert.equal(w?.description, "Plain act.");
-  assert.ok(!(w?.input_schema?.properties && "point" in w.input_schema.properties), "no variant field for a plain model");
+  assert.equal(w?.description, "Computer use act.");
+  assert.ok(w?.input_schema?.properties && "point" in w.input_schema.properties, "the variant's schema reaches the model");
   const res = h.fake.ledgerEvents.find((e) => e.kind === "tool_result");
-  assert.match(JSON.stringify(res?.payload), /plain a/);
+  assert.match(JSON.stringify(res?.payload), /cu a at 10,20/);
+  const session = h.runtime.sessions.get("s-cu4");
+  assert.ok(session, "the session is kept after the turn");
+  assert.equal(session.toolCtx.computerUse, false, "outside a turn: today's tools");
 });
+
+// cu38 (owner 22 Dec 2026): every selected model has full desktop control; no list of names, no flag in models.toml.
+const PICTURE = png(800, 600, 0x44);
+
+const bareModel = (id: string, capabilities?: string[]): CatalogModel => ({
+  id,
+  provider: "anthropic",
+  api: "anthropic-messages",
+  egress_profile: "anthropic",
+  context_window: 200_000,
+  max_output: 4096,
+  cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+  ...(capabilities ? { capabilities } : {}),
+});
+
+for (const [label, entry] of [
+  ["claude-opus-5-6 with [text, tools, image]", bareModel("claude-opus-5-6", ["text", "tools", "image"])],
+  ["zz-future-9 with [text, tools]", bareModel("zz-future-9", ["text", "tools"])],
+  ["zz-future-9 with no capabilities", bareModel("zz-future-9")],
+] as const) {
+  test(`cu38: a turn on ${label} is offered the computer-use desktop tools and desktop_program runs`, TIMEOUT, async (t) => {
+    const acts: Array<{ verb: string; batched?: boolean }> = [];
+    const snapshots: Array<boolean | undefined> = [];
+    const desktop: DesktopToolHost = {
+      async snapshot(_window, o) {
+        snapshots.push(o?.picture);
+        return { text: 'e1 Button "Open"', nodes: 1, truncated: false, ...(o?.picture ? { picture: { jpeg: PICTURE.toString("base64"), w: 800, h: 600 }, rects: { e1: { x: 10, y: 10, w: 50, h: 20 } } } : {}) };
+      },
+      async act(req) {
+        acts.push(req);
+        return { ok: true, verdict: "delivered", route: "window_message" };
+      },
+    };
+    const h = await harness(t, entry.id, { catalog: [entry], paneHost: { desktop } as unknown as PaneToolHost });
+    const call = (id: string, name: string, input: Record<string, unknown>) => ({ type: "anthropic_tool_calls" as const, calls: [{ id, name, input }] });
+    h.fake.enqueueStep(call("tc-1", "desktop_snapshot", { window: { process: "notepad" } }));
+    h.fake.enqueueStep(call("tc-2", "desktop_program", { code: 'const a = await tools.desktop_act({ window: { process: "notepad" }, verb: "click", point: { x: 20, y: 15 } }); return { clicked: a.ok };' }));
+    h.fake.enqueueStep({ type: "anthropic_text", chunks: ["Done"] });
+    assert.equal((await h.run("t1", "open it in notepad")).stop_reason, "end");
+
+    const tools = (h.fake.upstreamRequests[0]!.parsedBody as { tools?: WireTool[] }).tools ?? [];
+    const offered = (name: string) => tools.find((w) => w.name === name);
+    assert.match(offered("desktop_snapshot")?.description ?? "", /one picture of its window/, "desktop_snapshot is the computer-use variant");
+    assert.ok("point" in (offered("desktop_act")?.input_schema?.properties ?? {}), "desktop_act has the pointer verbs' point");
+    assert.ok(offered("desktop_program"), "desktop_program is offered");
+
+    assert.deepEqual(snapshots, [true], "the snapshot asks for the window picture");
+    assert.deepEqual(images(h.fake.upstreamRequests[1]!).map((b) => b.source?.data), [PICTURE.toString("base64")], "the picture reaches the model");
+    assert.deepEqual(acts.map((a) => [a.verb, a.batched]), [["click", true]], "desktop_program ran its act");
+    const results = JSON.stringify(h.fake.ledgerEvents.filter((e) => e.kind === "tool_result").map((e) => e.payload));
+    assert.doesNotMatch(results, /E_UNAVAILABLE/);
+    assert.match(results, /clicked/);
+  });
+}
