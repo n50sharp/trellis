@@ -1898,11 +1898,13 @@ public class TrellisUiaNative { public static int Elevated(int pid) { return pid
 public class FakeWin {
   public int H, Parent, Owner, Pid, L, T, R, B, Style; public string Cls, Title, Text = "";
   public bool Disabled, Hidden, Iconic, Deaf;   // Deaf: takes messages and does nothing with them
+  public bool Hasty;   // a letter less than 12 ms after the one before it is also written over that one (Notepad checking spelling)
 }
 public static class FakeOs {
   public static List<FakeWin> Z = new List<FakeWin>();   // front to back
   public static List<string> Log = new List<string>();
   public static int Fg, Focus, IdleMs = 600000, Keys, MoveAt, MoveTo, Cx, Cy;   // after MoveAt keys, window MoveTo comes to the front
+  public static int TouchAt, HeldKey; public static string Touch; public static long LastKey;   // after TouchAt keys the owner touches the machine; LastKey: when the last letter came
   public static FakeWin Get(IntPtr h) { int n = (int)h.ToInt64(); return Z.Find(delegate(FakeWin w) { return w.H == n; }); }
   public static bool Shown(FakeWin w) { return w != null && !w.Hidden; }
   public static FakeWin Root(FakeWin w) { while (w != null && w.Parent != 0) w = Get((IntPtr)w.Parent); return w; }
@@ -1924,8 +1926,12 @@ public static class FakeOs {
   public static void Kbd(ushort vk, ushort scan, uint f) {
     if ((f & 2) != 0) return;
     FakeWin w = Get((IntPtr)Focus);
-    if ((f & 4) != 0) { if (w != null) w.Text += (char)scan; } else Log.Add("key " + vk + " to " + Focus);
+    if ((f & 4) != 0) {
+      long now = System.Diagnostics.Stopwatch.GetTimestamp(); bool soon = LastKey != 0 && (now - LastKey) * 1000 < 12 * System.Diagnostics.Stopwatch.Frequency; LastKey = now;
+      if (w != null) { if (w.Hasty && soon && w.Text.Length > 0) w.Text = w.Text.Substring(0, w.Text.Length - 1) + (char)scan; w.Text += (char)scan; }
+    } else Log.Add("key " + vk + " to " + Focus);
     if (++Keys == MoveAt) { Fg = MoveTo; Focus = MoveTo; }
+    if (Keys == TouchAt) { if (Touch == "pointer") Cx += 2; else if (Touch == "key") HeldKey = 0x41; else IdleMs = 0; }   // pointer, key: in the same clock step as our own letter, so the time of the last input does not tell
   }
   public static bool Post(IntPtr h, uint m, IntPtr w) {
     FakeWin x = Get(h);
@@ -1948,6 +1954,8 @@ const OS_CALLS: Record<string, string> = {
   GetClassName: "FakeWin w = FakeOs.Get(h); if (w != null) s.Append(w.Cls); return s.Length;",
   GetWindowText: "FakeWin w = FakeOs.Get(h); if (w != null) s.Append(w.Title); return s.Length;",
   GetWindowTextLength: "return FakeOs.Get(h).Title.Length;",
+  GetCursorPos: "p = new POINT(); p.X = FakeOs.Cx; p.Y = FakeOs.Cy; return true;",
+  GetAsyncKeyState: "return vk == FakeOs.HeldKey ? unchecked((short)0x8000) : (short)0;",
   GetForegroundWindow: "return (IntPtr)FakeOs.Fg;",
   GetWindowThreadProcessId: "FakeWin w = FakeOs.Get(h); pid = w == null ? 0u : (uint)w.Pid; return pid;",
   GetGUIThreadInfo: "FakeWin f = FakeOs.Get((IntPtr)FakeOs.Focus); info.hwndFocus = f != null && f.Pid == tid ? (IntPtr)f.H : IntPtr.Zero; return true;",
@@ -1975,8 +1983,13 @@ const OS_CALLS: Record<string, string> = {
   IsWindowVisible: "return FakeOs.Shown(FakeOs.Get(h));",
   DwmGetWindowAttribute: "value = 0; return 0;",
 };
-interface OsWin { h: number; parent?: number; owner?: number; pid?: number; rect: [number, number, number, number]; cls: string; title?: string; text?: string; style?: number; disabled?: boolean; hidden?: boolean; deaf?: boolean }
-interface OsCase { name: string; z: OsWin[]; fg: number; focus?: number; idle?: number; moveAt?: number; moveTo?: number; reqs: { m: string; p: Record<string, unknown> }[] }
+interface OsWin { h: number; parent?: number; owner?: number; pid?: number; rect: [number, number, number, number]; cls: string; title?: string; text?: string; style?: number; disabled?: boolean; hidden?: boolean; deaf?: boolean; hasty?: boolean }
+interface OsCase { name: string; z: OsWin[]; fg: number; focus?: number; idle?: number; moveAt?: number; moveTo?: number; touchAt?: number; touch?: "pointer" | "key"; typeMs?: number; reqs: { m: string; p: Record<string, unknown> }[] }
+import { DesktopDriver } from "./driver.ts";
+import type { UiaErrorCode } from "./types.ts";
+import { desktopTools, type DesktopToolHost } from "../../../tools/src/app_op.ts";
+import type { RunContext } from "../../../tools/src/registry.ts";
+
 interface OsAnswer { answers: { ok: boolean; r?: Record<string, unknown> & { delivered?: boolean }; code?: string; message?: string }[]; log: string[]; fg: number; texts: Record<string, string> }
 
 // Notepad (100) with its text box; its Save As window (200, owned by it) with the File name box and Save; another program (300).
@@ -1992,6 +2005,10 @@ const inp = (verb: string, more: Record<string, unknown>, handle = 100) => ({ m:
 const clickOn = (rid: number, more: Record<string, unknown> = FRONT, handle = 100) => inp("click", { at: { runtimeId: String(rid) }, button: "left", count: 1, ...more }, handle);
 const typed = (text: string, more: Record<string, unknown> = FRONT, handle = 100) => inp("type", { text, ...more }, handle);
 const enter = (more: Record<string, unknown> = FRONT) => inp("key", { key: { mods: [], vk: 13 }, ...more });
+
+const EMPTY_BOX: OsWin = { ...NOTE_TEXT, text: "" };
+const HASTY_BOX: OsWin = { ...EMPTY_BOX, hasty: true };
+const LINES = "first line\nsecond \u{1F600} line\nlast";
 
 const OS_CASES: OsCase[] = [
   { name: "ref", z: saving(), fg: 200, focus: 202, reqs: [clickOn(201), typed("x"), enter()] },
@@ -2012,19 +2029,27 @@ const OS_CASES: OsCase[] = [
   { name: "background", z: [OTHER, ...saving()], fg: 300, focus: 201, reqs: [clickOn(202, {}), typed("x", { at: { runtimeId: "201" } }), typed("y", {})] },
   { name: "deaf box", z: saving({}, { deaf: true }), fg: 200, focus: 201, reqs: [typed("x", {}), typed("x\n", {})] },
   { name: "no dialog", z: [{ ...OTHER, rect: [900, 0, 1200, 300] }, NOTE, NOTE_TEXT], fg: 300, focus: 300, reqs: [clickOn(101), typed("x"), typed("y", {})] },
+  { name: "hasty box", z: [NOTE, HASTY_BOX], fg: 100, focus: 101, reqs: [typed("cu47 live proof")] },
+  { name: "owner touches", z: [NOTE, EMPTY_BOX], fg: 100, focus: 101, touchAt: 2, reqs: [typed("wxyz")] },
+  { name: "owner touches, pointer", z: [NOTE, EMPTY_BOX], fg: 100, focus: 101, touchAt: 2, touch: "pointer", reqs: [typed("wxyz")] },
+  { name: "owner touches, key", z: [NOTE, EMPTY_BOX], fg: 100, focus: 101, touchAt: 2, touch: "key", reqs: [typed("wxyz")] },
+  { name: "too long", z: [NOTE, EMPTY_BOX], fg: 100, focus: 101, typeMs: 100, reqs: [typed("a".repeat(300))] },
+  { name: "hasty lines", z: [NOTE, HASTY_BOX], fg: 100, focus: 101, reqs: [typed(LINES)] },
 ];
 const OS_RUN = String.raw`
 function TopWindows { foreach ($w in [FakeOs]::Z) { if (-not $w.Parent -and -not $w.Owner -and -not $w.Hidden) { $AE::new($w) } } }
 function Get-Process { [CmdletBinding()] param([int]$Id) [pscustomobject]@{ ProcessName = [FakeOs]::Program($Id) } }
+$f = [TrellisUiaFront].GetField('TypeMs'); $ownTypeMs = if ($f) { $f.GetValue($null) } # the helper's own limit, for cases without one
 foreach ($c in (ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@CASES@@'))))) {
   [FakeOs]::Z.Clear(); [FakeOs]::Log.Clear(); $map = @{}
   foreach ($x in $c.z) {
     $w = New-Object FakeWin; $w.H = $x.h; $w.Parent = [int]$x.parent; $w.Owner = [int]$x.owner; $w.Pid = $(if ($x.pid) { $x.pid } else { 10 }); $w.L, $w.T, $w.R, $w.B = $x.rect
-    $w.Cls = $x.cls; $w.Title = [string]$x.title; $w.Text = [string]$x.text; $w.Style = [int]$x.style; $w.Disabled = [bool]$x.disabled; $w.Hidden = [bool]$x.hidden; $w.Deaf = [bool]$x.deaf
+    $w.Cls = $x.cls; $w.Title = [string]$x.title; $w.Text = [string]$x.text; $w.Style = [int]$x.style; $w.Disabled = [bool]$x.disabled; $w.Hidden = [bool]$x.hidden; $w.Deaf = [bool]$x.deaf; $w.Hasty = [bool]$x.hasty
     [FakeOs]::Z.Add($w); $map[[string]$x.h] = $AE::new($w)
   }
   $script:cache = @{ '100' = $map; '200' = $map }
-  [FakeOs]::Fg = $c.fg; [FakeOs]::Focus = [int]$c.focus; [FakeOs]::Keys = 0; [FakeOs]::MoveAt = [int]$c.moveAt; [FakeOs]::MoveTo = [int]$c.moveTo
+  [FakeOs]::Fg = $c.fg; [FakeOs]::Focus = [int]$c.focus; [FakeOs]::Keys = 0; [FakeOs]::MoveAt = [int]$c.moveAt; [FakeOs]::MoveTo = [int]$c.moveTo; [FakeOs]::Touch = [string]$c.touch; [FakeOs]::HeldKey = 0; [FakeOs]::TouchAt = [int]$c.touchAt; [FakeOs]::LastKey = 0
+  if ($f) { $f.SetValue($null, [int]$(if ($c.typeMs) { $c.typeMs } else { $ownTypeMs })) }
   $answers = @(foreach ($q in $c.reqs) {
     [FakeOs]::IdleMs = $(if ($c.idle) { $c.idle } else { 600000 })
     try { [ordered]@{ ok = $true; r = (Handle $q) } } catch {
@@ -2033,7 +2058,9 @@ foreach ($c in (ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::Fro
     }
   })
   $texts = [ordered]@{}; foreach ($w in [FakeOs]::Z) { if ($w.Text) { $texts[[string]$w.H] = $w.Text } }
-  [Console]::Out.WriteLine((ConvertTo-Json -Compress -Depth 8 -InputObject ([ordered]@{ name = $c.name; answers = $answers; log = [string[]][FakeOs]::Log.ToArray(); fg = [FakeOs]::Fg; texts = $texts })))
+  $json = ConvertTo-Json -Compress -Depth 8 -InputObject ([ordered]@{ name = $c.name; answers = $answers; log = [string[]][FakeOs]::Log.ToArray(); fg = [FakeOs]::Fg; texts = $texts })
+  # the console's code page would lose an emoji on the way back: send it as JSON escapes
+  [Console]::Out.WriteLine([regex]::Replace($json, '[^\x00-\x7F]', [System.Text.RegularExpressions.MatchEvaluator]{ param($m) '\u{0:x4}' -f [int][char]$m.Value }))
 }
 `;
 
@@ -2064,8 +2091,8 @@ function osRun(): Map<string, OsAnswer> {
   assert.equal(lines.length, OS_CASES.length, `the harness itself failed (${r.status} ${r.error ?? ""}): ${r.stdout}\n${r.stderr}`);
   return (osAnswers = new Map(lines.map((l) => [l.name, l])));
 }
-const osTest = (name: string, fn: (of: (c: string) => OsAnswer) => void): void => {
-  test(`cu45: ${name}`, (t) => (launchShell() === "powershell.exe" ? fn((c) => osRun().get(c)!) : t.skip("no Windows PowerShell on this machine, so the helper's input code cannot run")));
+const osTest = (name: string, fn: (of: (c: string) => OsAnswer) => void | Promise<void>, unit = "cu45"): void => {
+  test(`${unit}: ${name}`, (t) => (launchShell() === "powershell.exe" ? fn((c) => osRun().get(c)!) : t.skip("no Windows PowerShell on this machine, so the helper's input code cannot run")));
 };
 const allSent = (a: OsAnswer): void => assert.deepEqual(a.answers.map((x) => x.r?.delivered ?? `${x.code}: ${x.message}`), a.answers.map(() => true));
 const allRefused = (a: OsAnswer, code: string): void => assert.deepEqual(a.answers.map((x) => (x.ok ? "sent" : x.code)), a.answers.map(() => code), JSON.stringify(a.answers));
@@ -2148,3 +2175,72 @@ osTest("an app without a dialog works as before", (of) => {
   allSent(a);
   assert.deepEqual([a.log, a.texts["101"], a.texts["300"]], [["front 100", "click 101"], "docxy", undefined]);
 });
+
+// cu47: letters sent with no gap came out wrong in Notepad while it checked spelling (docs/v1.4.0/cu47/README.md).
+osTest("text typed on route foreground arrives letter for letter in a box that cannot take them too fast", (of) => {
+  const a = of("hasty box");
+  allSent(a);
+  assert.equal(a.texts["101"], "cu47 live proof");
+}, "cu47");
+osTest("the owner touching mouse or keyboard while it types stops it, and the answer says how far it got", (of) => {
+  // the last two: noticed by the pointer or the key itself. By time alone 2 of 7 real key presses went unnoticed (docs/v1.4.0/cu47/live/18-touch.txt)
+  for (const c of ["owner touches", "owner touches, pointer", "owner touches, key"]) {
+    allRefused(of(c), "user_active");
+    assert.equal(of(c).texts["101"], "wx", c);
+    assert.match(of(c).answers[0]!.message!, /first 2 of 4/);
+  }
+}, "cu47");
+osTest("a text too long for one go stops at the time limit and says how many characters were typed", (of) => {
+  const a = of("too long");
+  allRefused(a, "uia_timeout");
+  const said = /only the first (\d+) of 300 characters were typed/.exec(a.answers[0]!.message!);
+  assert.ok(said, a.answers[0]!.message);
+  const n = (a.texts["101"] ?? "").length;
+  assert.equal(Number(said[1]), n, "the number in the message is what the box holds");
+  assert.ok(n > 0 && n < 300, `${n}`);
+}, "cu47");
+
+// The helper's "too long" answer is of use only if it arrives before the caller stops waiting for the input request.
+test("cu47: typing stops at least 5 s before the caller gives up on an input request", () => {
+  const read = (file: string): string => fs.readFileSync(new URL(file, import.meta.url), "utf8");
+  const waits = /this\.request<[^>]*>\("input",[^\n]*,\s*([\d_]+)\);/.exec(read("./helper.ts"));
+  const types = /\bTypeMs\s*=\s*([\d_]+)\s*;/.exec(read("./helper/uia-helper.ps1"));
+  assert.ok(waits, "the input request's timeout was found in helper.ts");
+  assert.ok(types, "TypeMs was found in uia-helper.ps1");
+  const [inputTimeout, typeMs] = [waits[1]!, types[1]!].map((n) => Number(n.replaceAll("_", ""))) as [number, number];
+  assert.ok(typeMs <= inputTimeout - 5000, `the helper types for up to TypeMs = ${typeMs} ms, the caller gives up after ${inputTimeout} ms; TypeMs must be at most ${inputTimeout - 5000}`);
+});
+
+osTest("the model is told how many characters were typed and to type the rest from there", async (of) => {
+  const said = of("too long").answers[0]!;
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const note = { handle: "100", title: "a.txt - Notepad", className: "Notepad", pid: 10, process: "Notepad" };
+  const s = standIn(port, "t", (m) => {
+    if (m === "input") throw new UiaError(said.code as UiaErrorCode, said.message!);
+    if (m === "windows") return [note];
+    if (m === "isElevated") return false;
+    if (m === "release") return 0;
+    return null;
+  });
+  try {
+    const client = await hub.helper(2000);
+    const driver = new DesktopDriver({ layer: () => client, gate: () => ({ decision: "allow", rule: "mode-allow", mode: "operator" }), sleep: async () => undefined });
+    const host: DesktopToolHost = { snapshot: (w, o) => driver.snapshot(w, o), act: (req) => driver.act(req) };
+    const act = desktopTools(() => host, { toolset: "pane", policy: undefined, parallelSafe: false }).find((t) => t.name === "desktop_act")!.computerUse!;
+    const ctx = { agentId: "a1", sessionId: "s1", workspace: "." } as RunContext;
+    const out = await act.run({ window: { process: "Notepad" }, verb: "type", text: "a".repeat(300), route: "foreground" }, ctx, new AbortController().signal);
+    assert.ok(typeof out !== "string");
+    assert.equal(out.isError, true, out.text);
+    assert.ok(out.text.includes(said.message!), out.text);
+    assert.match(out.text, /only the first \d+ of 300 characters were typed\. Type the rest from there, not the whole text again/);
+  } finally {
+    s.destroy();
+    await hub.close();
+  }
+}, "cu47");
+osTest("several lines with an emoji arrive complete", (of) => {
+  const a = of("hasty lines");
+  allSent(a);
+  assert.deepEqual([a.log, a.texts["101"]], [["key 13 to 101", "key 13 to 101"], LINES.replaceAll("\n", "")]);
+}, "cu47");

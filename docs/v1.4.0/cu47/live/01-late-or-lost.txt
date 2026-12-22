@@ -1,0 +1,19 @@
+2026-12-23T05:05:16.4079387+08:00 notepad, [cu47 live proof] x 20 each, variants: base; owner idle 13 s; helper sha256 29b80645afe0534a
+    base 1: LATE [cu47 liv] -> right
+    base 4: LATE [cu47 live] -> right
+    base 5: LATE [cu47 live] -> right
+    base 6: LATE [cu47 live] -> right
+    base 8: LATE [cu47 liv] -> right
+    base 9: LATE [cu47 li] -> right
+    base 10: LATE [cu47 live] -> right
+    base 11: LATE [cu47 live] -> right
+    base 12: LATE [cu47 live ] -> right
+    base 13: LATE [cu47 li] -> right
+    base 14: LATE [cu47 live] -> right
+    base 16: LATE [cu47 liv] -> right
+    base 17: LATE [cu47 liv] -> right
+    base 20: LATE [cu47 li] -> right
+  base: WRONG 0 of 20, late but right 14; request took 472 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done
+waited 0 s

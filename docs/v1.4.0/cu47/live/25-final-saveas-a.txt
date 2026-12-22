@@ -1,0 +1,7 @@
+folder ready
+2026-12-23T06:04:04.5901311+08:00 notepad, [cu47 live proof] x 10 each, variants: asis+saveas; owner idle 21 s; helper sha256 8274a8af1c43038a
+    (ms after the text: key sent 421, window up 977, Esc sent 1954, closed 2072)
+  loop took 52 s
+  asis+saveas: WRONG 0 of 10, late but right 0; request took 898 ms
+  this run's tab is gone: True; tabs before 16, now 16
+done

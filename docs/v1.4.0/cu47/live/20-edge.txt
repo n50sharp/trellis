@@ -1,0 +1,18 @@
+folder ready
+2026-12-23T05:57:15.3809145+08:00 edge, [cu47 live proof] x 20 each, variants: old base; owner idle 18 s; helper sha256 917fa8d5912aeeb9
+    old 1: [] 0  ->  [] 0
+    base 1: [] 0  ->  [] 0
+    old 2: [] 0  ->  [] 0
+    base 2: [] 0  ->  [] 0
+    old 3: [] 0  ->  [] 0
+    base 3: [] 0  ->  [] 0
+    old 4: [] 0  ->  [] 0
+    base 4: [] 0  ->  [] 0
+    old 5: [] 0  ->  [] 0
+    base 5: [] 0  ->  [] 0
+    old 6: [] 0  ->  [] 0
+FAILED: input refused: user_active the window is no longer in front (the focus moved); nothing more was sent at Ask, C:\Users\Public\cu47-proof\probe.ps1: line 50
+at Inp, C:\Users\Public\cu47-proof\probe.ps1: line 52
+at Key, C:\Users\Public\cu47-proof\probe.ps1: line 53
+at <ScriptBlock>, C:\Users\Public\cu47-proof\probe.ps1: line 133
+done

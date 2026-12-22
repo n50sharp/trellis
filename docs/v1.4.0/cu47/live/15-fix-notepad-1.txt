@@ -1,0 +1,27 @@
+folder ready
+2026-12-23T05:42:51.3479796+08:00 file-txt, [cu47 live proof] x 20 each, variants: old base; owner idle 303 s; helper sha256 97e243a14bf50df4
+    old 1: [cu47 ffffffffff] 15
+    old 2: [cu47 ffffffffff] 15
+    old 3: [cu47 ffffffffff] 15
+    old 4: [cu47 ffffffffff] 15
+    old 5: [cu47 ooooooooof] 15
+    old 6: [cu47 ffffffffff] 15
+    old 7: [cu47 ffffffffff] 15
+    old 8: [cu47 ffffffffff] 15
+    old 9: [cu47 ffffffffff] 15
+    old 10: [cu47 ] 5  ->  [cu47 ] 5
+    old 11: [cu47 ffffffffff] 15
+    old 12: [cu47 ffffffffff] 15
+    old 13: [cu47 ffffffffff] 15
+    old 14: [cu47 ffffffffff] 15
+    old 15: [cu47 rrrrrrroof] 15
+    old 16: [cu47 ffffffffff] 15
+    old 17: [cu47 ffffffffff] 15
+    old 18: [cu47 ffffffffff] 15
+    old 19: [cu47 ffffffffff] 15
+    old 20: [cu47 live fffff] 15
+  loop took 60 s
+  old: WRONG 20 of 20, late but right 0; request took 477 ms
+  base: WRONG 0 of 20, late but right 0; request took 751 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

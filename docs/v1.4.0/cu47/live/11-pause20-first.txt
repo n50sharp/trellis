@@ -1,0 +1,27 @@
+folder ready
+2026-12-23T05:24:56.8068072+08:00 file-txt, [cu47 live proof] x 20 each, variants: base pause20; owner idle 36 s; helper sha256 2ecb8984d5e433c7
+    base 1: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 2: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 3: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 4: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 5: [cu47 live ] 10  ->  [cu47 live ] 10
+    base 6: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 7: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 8: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 9: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 10: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 11: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 12: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 13: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 14: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 15: [cu47 ] 5  ->  [cu47 ] 5
+    base 16: [cu47 live fffff] 15  ->  [cu47 live fffff] 15
+    base 17: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 18: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 19: [cu47 ] 5  ->  [cu47 ] 5
+    base 20: [cu47 ooooooooof] 15  ->  [cu47 ooooooooof] 15
+  loop took 78 s
+  base: WRONG 20 of 20, late but right 0; request took 470 ms
+  pause20: WRONG 0 of 20, late but right 0; request took 768 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

@@ -1,0 +1,37 @@
+RED, tests on the code before the fix (0b973d32): 612 pass, 4 fail, all four cu47:
+✖ cu47: a text too long for one go stops at the time limit and says how many characters were typed (0.308753ms)
+✖ cu47: several lines with an emoji arrive complete (0.506955ms)
+✖ cu47: text typed on route foreground arrives letter for letter in a box that cannot take them too fast (2.350842ms)
+✖ cu47: the owner touching mouse or keyboard while it types stops it, and the answer says how far it got (1.09055ms)
+ℹ fail 4
+ℹ pass 612
+ℹ skipped 2
+
+RED, the owner's touch in the same clock step (56309695):
+✖ cu47: the owner touching mouse or keyboard while it types stops it, and the answer says how far it got (4.518177ms)
+ℹ fail 1
+ℹ pass 615
+ℹ skipped 2
+
+GREEN, the finished code (9b397bcb):
+✔ cu47: a text too long for one go stops at the time limit and says how many characters were typed (0.287942ms)
+✔ cu47: several lines with an emoji arrive complete (0.157231ms)
+✔ cu47: text typed on route foreground arrives letter for letter in a box that cannot take them too fast (0.08745ms)
+✔ cu47: the owner touching mouse or keyboard while it types stops it, and the answer says how far it got (2.268359ms)
+ℹ fail 0
+ℹ pass 616
+ℹ skipped 2
+
+RED, after the review (1c66c1e1), the code still typed for up to 50 s:
+✖ cu47: typing stops at least 5 s before the caller gives up on an input request
+  AssertionError: the helper types for up to TypeMs = 50000 ms, the caller gives up after 30000 ms; TypeMs must be at most 25000
+ℹ fail 1
+ℹ pass 617
+ℹ skipped 2
+
+GREEN (04c986d4), TypeMs = 25000:
+✔ cu47: typing stops at least 5 s before the caller gives up on an input request (0.98183ms)
+✔ cu47: the model is told how many characters were typed and to type the rest from there (46.061711ms)
+ℹ fail 0
+ℹ pass 618
+ℹ skipped 2

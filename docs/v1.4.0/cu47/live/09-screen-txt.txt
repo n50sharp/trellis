@@ -1,0 +1,37 @@
+folder ready
+2026-12-23T05:21:25.1236561+08:00 file-txt, [cu47 live proof] x 4 each, variants: base one pair noguard pause5 pause30 ack scan; owner idle 27 s; helper sha256 2ecb8984d5e433c7
+    base 1: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    one 1: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pair 1: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    noguard 1: [cu47 ooooooooof] 15  ->  [cu47 ooooooooof] 15
+    ack 1: LATE [cu47 live] -> right
+    base 2: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    one 2: [cu47 ] 5  ->  [cu47 ] 5
+    pair 2: [cu47 of] 7  ->  [cu47 of] 7
+    noguard 2: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pause5 2: [cu47 live oof] 13  ->  [cu47 live oof] 13
+    ack 2: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 3: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    one 3: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pair 3: [cu47 ] 5  ->  [cu47 ] 5
+    noguard 3: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pause5 3: [cu47 ve ooof] 12  ->  [cu47 ve ooof] 12
+    ack 3: [cu47      proof] 15  ->  [cu47      proof] 15
+    base 4: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    one 4: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pair 4: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    noguard 4: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pause5 4: [cu47 live roof] 14  ->  [cu47 live roof] 14
+    ack 4: [cu47 pppppproof] 15  ->  [cu47 pppppproof] 15
+    scan 4: [cu47 live poof] 14  ->  [cu47 live poof] 14
+  loop took 69 s
+  base: WRONG 4 of 4, late but right 0; request took 486 ms
+  one: WRONG 4 of 4, late but right 0; request took 464 ms
+  pair: WRONG 4 of 4, late but right 0; request took 480 ms
+  noguard: WRONG 4 of 4, late but right 0; request took 492 ms
+  pause5: WRONG 3 of 4, late but right 0; request took 591 ms
+  pause30: WRONG 0 of 4, late but right 0; request took 913 ms
+  ack: WRONG 3 of 4, late but right 1; request took 488 ms
+  scan: WRONG 1 of 4, late but right 0; request took 514 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

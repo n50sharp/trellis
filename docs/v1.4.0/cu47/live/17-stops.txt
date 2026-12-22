@@ -1,0 +1,8 @@
+folder ready
+2026-12-23T05:45:42.6385050+08:00 stops, [cu47 the quick brown fox jumps over the lazy dog and runs far away] x 1 each, variants: base; owner idle 20 s; helper sha256 97e243a14bf50df4
+  nothing: sent | the box holds 66 of 66 characters, the start of the text: True
+  mouse: sent | the box holds 66 of 66 characters, the start of the text: True
+  front: input refused: user_active the window is no longer in front (the focus moved); nothing more was sent | the box holds 26 of 66 characters, the start of the text: True
+  password: input refused: uia_not_supported a password field is never written by an agent; the owner types it | the box holds 0 of 66 characters
+  loop took 23 s
+done

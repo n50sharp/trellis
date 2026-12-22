@@ -1,0 +1,46 @@
+folder ready
+2026-12-23T05:36:49.3136774+08:00 file-txt, [cu47 live proof] x 20 each, variants: noguard base; owner idle 20 s; helper sha256 2ecb8984d5e433c7
+    noguard 1: [cu47 fffffffff] 14  ->  [cu47 fffffffff] 14
+    base 1: [cu47 ] 5  ->  [cu47 ] 5
+    noguard 2: [cu47 fffff] 10  ->  [cu47 fffff] 10
+    base 2: [cu47 live fffff] 15
+    base 3: [cu47 ffffffffff] 15
+    noguard 4: [cu47 fffffffff] 14  ->  [cu47 fffffffff] 14
+    base 4: [cu47 ffffffffff] 15
+    noguard 5: [cu47 fffffff] 12  ->  [cu47 fffffff] 12
+    base 5: [cu47 ffffffffff] 15
+    noguard 6: [cu47 ffffffffff] 15
+    base 6: [cu47 ffffffffff] 15
+    noguard 7: [cu47 ooooooooof] 15
+    base 7: [cu47 ffffffffff] 15
+    noguard 8: [cu47 ffffffffff] 15
+    base 8: [cu47 ffffffffff] 15
+    noguard 9: [cu47 ffffffffff] 15
+    base 9: [cu47 ffffffffff] 15
+    noguard 10: [cu47 ffffffffff] 15
+    base 10: [cu47 ooooooooof] 15
+    noguard 11: [cu47 ffffffffff] 15
+    base 11: [cu47 ] 5  ->  [cu47 ] 5
+    noguard 12: [cu47 live fffff] 15
+    base 12: [cu47 ooooooooof] 15
+    noguard 13: [cu47 live fffff] 15
+    base 13: [cu47 ffffffffff] 15
+    noguard 14: [cu47 ffffffffff] 15
+    base 14: [cu47 ffffffffff] 15
+    noguard 15: [cu47 ffffffffff] 15
+    base 15: [cu47 ffffffffff] 15
+    noguard 16: [cu47 ffffffffff] 15
+    base 16: [cu47 live fffff] 15
+    noguard 17: [cu47 ffffffffff] 15
+    base 17: [cu47 live fffff] 15
+    noguard 18: [cu47 ffffffffff] 15
+    base 18: [cu47 ffffffffff] 15
+    noguard 19: [cu47 ffffffffff] 15
+    base 19: [cu47 live fffff] 15
+    noguard 20: [cu47 ffffffffff] 15
+    base 20: [cu47 ffffffffff] 15
+  loop took 59 s
+  noguard: WRONG 19 of 20, late but right 0; request took 475 ms
+  base: WRONG 20 of 20, late but right 0; request took 472 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

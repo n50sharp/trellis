@@ -1,0 +1,6 @@
+folder ready
+2026-12-23T05:26:55.6086874+08:00 file-txt, [cu47 live proof] x 20 each, variants: pause20; owner idle 41 s; helper sha256 2ecb8984d5e433c7
+  loop took 36 s
+  pause20: WRONG 0 of 20, late but right 0; request took 779 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

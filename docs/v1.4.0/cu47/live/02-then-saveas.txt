@@ -1,0 +1,9 @@
+folder ready
+2026-12-23T05:11:16.1394025+08:00 notepad, [cu47 live proof] x 20 each, variants: base+saveas; owner idle 38 s; helper sha256 29b80645afe0534a
+    base+saveas 10: [cu47 live oooof] 15  ->  [cu47 live oooof] 15
+    base+saveas 14: [cu47 eeee fffff] 15  ->  [cu47 eeee fffff] 15
+    base+saveas 16: [cu47 live fffff] 15  ->  [cu47 live fffff] 15
+  loop took 81 s
+  base+saveas: WRONG 3 of 20, late but right 0; request took 470 ms
+  this run's tab is gone: True; tabs before 16, now 16
+done

@@ -1,0 +1,8 @@
+folder ready
+2026-12-23T05:44:11.0793868+08:00 dialog, [cu47 live proof] x 20 each, variants: old base; owner idle 19 s; helper sha256 97e243a14bf50df4
+  File name box found: True
+  loop took 70 s
+  old: WRONG 0 of 20, late but right 0; request took 497 ms
+  base: WRONG 0 of 20, late but right 0; request took 767 ms
+  this run's tab is gone: True; tabs before 16, now 16
+done

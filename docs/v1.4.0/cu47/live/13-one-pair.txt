@@ -1,0 +1,46 @@
+folder ready
+2026-12-23T05:35:25.7329388+08:00 file-txt, [cu47 live proof] x 20 each, variants: one pair; owner idle 330 s; helper sha256 2ecb8984d5e433c7
+    one 1: [cu47 ffffffffff] 15
+    pair 1: [cu47 ffffffffff] 15
+    one 2: [cu47 ] 5  ->  [cu47 ] 5
+    pair 2: [cu47 ffffffffff] 15
+    one 3: [cu47 live ] 10  ->  [cu47 live ] 10
+    pair 3: [cu47 live fffff] 15
+    one 4: [cu47 ffffffffff] 15
+    pair 4: [cu47 ffffffffff] 15
+    one 5: [cu47 ffffffffff] 15
+    pair 5: [cu47 ffffffffff] 15
+    one 6: [cu47 ffffffffff] 15
+    one 7: [cu47 f] 6  ->  [cu47 f] 6
+    pair 7: [cu47 ffffffffff] 15
+    one 8: [cu47 ] 5  ->  [cu47 ] 5
+    pair 8: [cu47 ffffffffff] 15
+    one 9: [cu47 live fffff] 15
+    pair 9: [cu47 ffffffffff] 15
+    one 10: [cu47 ffffffffff] 15
+    pair 10: [cu47 ffffffffff] 15
+    one 11: [cu47 ffffffffff] 15
+    pair 11: [cu47 ] 5  ->  [cu47 ] 5
+    one 12: [cu47 ffffffffff] 15
+    pair 12: [cu47 live fffff] 15
+    one 13: [cu47 ] 5  ->  [cu47 ] 5
+    pair 13: [cu47 ffffffffff] 15
+    one 14: [cu47 live ] 10  ->  [cu47 live ] 10
+    pair 14: [cu47 ffffffffff] 15
+    one 15: [cu47 ffffffffff] 15
+    pair 15: [cu47 ffffffffff] 15
+    one 16: [cu47 ] 5  ->  [cu47 ] 5
+    pair 16: [cu47 ] 5  ->  [cu47 ] 5
+    one 17: [cu47 ffffffffff] 15
+    pair 17: [cu47 ffffffffff] 15
+    one 18: [cu47 ffffffffff] 15
+    pair 18: [cu47 ffffffffff] 15
+    one 19: [cu47 ] 5  ->  [cu47 ] 5
+    pair 19: [cu47 ffffffffff] 15
+    one 20: [cu47 ffffffffff] 15
+    pair 20: [cu47 ffffffffff] 15
+  loop took 63 s
+  one: WRONG 20 of 20, late but right 0; request took 468 ms
+  pair: WRONG 19 of 20, late but right 0; request took 470 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

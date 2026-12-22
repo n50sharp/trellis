@@ -1,0 +1,10 @@
+folder ready
+2026-12-23T05:20:24.1938689+08:00 file-log, [cu47 live proof] x 20 each, variants: base; owner idle 31 s; helper sha256 2ecb8984d5e433c7
+    base 1: LATE [cu47 l] -> right
+    base 5: LATE [cu47 ] -> right
+    base 10: LATE [cu47 ] -> right
+    base 20: LATE [cu47 l] -> right
+  loop took 33 s
+  base: WRONG 0 of 20, late but right 4; request took 469 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

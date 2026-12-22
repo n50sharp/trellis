@@ -1,0 +1,11 @@
+folder ready
+2026-12-23T05:14:27.4647678+08:00 notepad, [cu47 live proof] x 5 each, variants: F-base+wait F-one+wait F-pair+wait F-pause20+wait F-ack+wait F-scan+wait; owner idle 47 s; helper sha256 2ecb8984d5e433c7
+  loop took 75 s
+  F-base+wait: WRONG 0 of 5, late but right 0; request took 467 ms
+  F-one+wait: WRONG 0 of 5, late but right 0; request took 449 ms
+  F-pair+wait: WRONG 0 of 5, late but right 0; request took 452 ms
+  F-pause20+wait: WRONG 0 of 5, late but right 0; request took 788 ms
+  F-ack+wait: WRONG 0 of 5, late but right 0; request took 1098 ms
+  F-scan+wait: WRONG 0 of 5, late but right 0; request took 471 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

@@ -1,0 +1,9 @@
+folder ready
+2026-12-23T05:16:25.9713988+08:00 notepad, [cu47 live proof] x 10 each, variants: base+saveas base+restsaveas; owner idle 43 s; helper sha256 2ecb8984d5e433c7
+    (ms after the text: key sent 415, window up 915, Esc sent 1862, closed 1918)
+    base+saveas 2: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    (ms after the text: key sent 1644, window up 2142, Esc sent 3094, closed 3159)
+    base+restsaveas 8: [cu47 ] 5  ->  [cu47 ] 5
+FAILED: 85 s are over at time 10 of 10; no result counts at <ScriptBlock>, C:\Users\Public\cu47-proof\probe.ps1: line 69
+  this run's tab is gone: True; tabs before 2, now 2
+done

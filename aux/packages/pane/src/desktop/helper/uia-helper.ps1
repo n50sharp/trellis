@@ -529,12 +529,37 @@ public class TrellisUiaFront {
     for (int i = 0; i < Math.Abs(dx); i++) { Guard(top); Send(Mouse(0x1000, 0, 0, unchecked((uint)(dx > 0 ? 120 : -120)))); }
     return "SendInput";
   }
-  /// <summary>Each UTF-16 unit as a Unicode key press to the focused control; a line break is Enter.</summary>
+  // cu47: letters sent faster than about one per 15 ms come out wrong in Notepad while it checks spelling: "proof" became "fffff",
+  // 20 of 20 times; with 20 ms between them 0 of 20, twice (docs/v1.4.0/cu47/README.md). helper.ts `input` gives up after
+  // 30 s, so a text that takes longer than TypeMs stops 5 s before that (room for Front and the focus check) and the answer still says how much was typed.
+  const int LetterGapMs = 20;
+  public static int TypeMs = 25000;
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  static bool[] KeysDown() { bool[] d = new bool[255]; for (int vk = 1; vk < 255; vk++) d[vk] = GetAsyncKeyState(vk) < 0; return d; }
+  /// <summary>Did the owner touch mouse or keyboard since typing began: the pointer moved, a key or button is down that was not, or
+  /// there is input newer than our own last send. The time alone is not enough: Windows' clock steps by about 16 ms, and 2 of 7 real
+  /// key presses fell in the same step as our own letter (cu47).</summary>
+  static bool OwnerTouched(POINT at, bool[] down) {
+    POINT now; if (GetCursorPos(out now) && (now.X != at.X || now.Y != at.Y)) return true;
+    bool[] keys = KeysDown(); for (int vk = 1; vk < 255; vk++) if (keys[vk] && !down[vk]) return true;
+    LASTINPUTINFO li = new LASTINPUTINFO(); li.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+    lock (gate) { return GetLastInputInfo(ref li) && unchecked((int)(li.dwTime - ownTo)) > 0; }
+  }
+  /// <summary>Each UTF-16 unit as a Unicode key press to the focused control; a line break is Enter. Stops when another window comes
+  /// to the front or the owner touches mouse or keyboard.</summary>
   public static string Type(IntPtr top, string text) {
-    IntPtr front = Guard(top);
+    IntPtr front = Guard(top); Stopwatch clock = Stopwatch.StartNew(); bool first = true;
+    POINT at; GetCursorPos(out at); bool[] down = KeysDown();
     for (int i = 0; i < text.Length; i++) {
       char ch = text[i];
       if (ch == '\r') continue;
+      if (!first) {
+        Thread.Sleep(LetterGapMs);
+        if (OwnerTouched(at, down)) throw Err("user_active", "the owner used the keyboard or mouse while Kheira was typing; only the first " + i + " of " + text.Length + " characters were sent");
+        if (clock.ElapsedMilliseconds > TypeMs) throw Err("uia_timeout", "the text is too long for one go: only the first " + i + " of " + text.Length + " characters were typed. Type the rest from there, not the whole text again");
+      }
+      first = false;
       INPUT d = ch == '\n' ? Kbd(0x0D, 0, 0) : Kbd(0, ch, 0x0004);
       INPUT u = ch == '\n' ? Kbd(0x0D, 0, 0x0002) : Kbd(0, ch, 0x0004 | 0x0002);
       Still(front); Down(d, u, "char"); Up(u, "char");

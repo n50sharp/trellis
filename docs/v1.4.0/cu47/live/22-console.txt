@@ -1,0 +1,7 @@
+folder ready
+2026-12-23T06:02:07.5994114+08:00 console, [cu47 live proof] x 20 each, variants: old base; owner idle 34 s; helper sha256 dacd9a28792e37f7
+  conhost ConsoleWindowClass
+  loop took 43 s
+  old: WRONG 0 of 20, late but right 0; request took 475 ms
+  base: WRONG 0 of 20, late but right 0; request took 934 ms
+done

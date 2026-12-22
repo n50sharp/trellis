@@ -1,0 +1,6 @@
+folder ready
+2026-12-23T06:00:53.1939913+08:00 file-txt, [cu47 live proof] x 20 each, variants: asis; owner idle 19 s; helper sha256 8274a8af1c43038a
+  loop took 39 s
+  asis: WRONG 0 of 20, late but right 0; request took 897 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

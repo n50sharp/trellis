@@ -1,0 +1,24 @@
+folder ready
+2026-12-23T05:09:12.3102764+08:00 notepad, [cu47 the quick brown fox jumps over the lazy dog and runs away] x 20 each, variants: base+wait vk+wait; owner idle 43 s; helper sha256 29b80645afe0534a
+    base+wait 1: LATE [cu47 the quick brown fox jumps over the] -> right
+    vk+wait 1: [cu47 the quick brown fox jumps over the ] 40  ->  [cu47 the quick brown fox jumps over the lazy dog n runs away] 60
+    base+wait 2: LATE [cu47 the quick brown fox jumps over the lazy d] -> right
+    vk+wait 2: [cu47 he quick bro wnfox jmps overthe lazy dog ud rs ] 52  ->  [cu47 he quick bro wnfox jmps overthe lazy dog ud rs ay] 54
+    base+wait 3: LATE [cu47 the quick brown fox jumps over th] -> right
+    vk+wait 3: [cu47 the quick brown fox jumps over the] 39  ->  [cu47 the quick brown fox jumps over the lazy dog andr unaway] 60
+    base+wait 4: LATE [cu47 the quick brown fox jumps ov] -> right
+    vk+wait 4: LATE [cu47 the quick brown fox jumps over the] -> right
+    base+wait 5: LATE [cu47 the quick brown fox jumps over the lazy dog ] -> right
+    vk+wait 5: [cu4 the quick brown fox jumps over the l] 40  ->  [cu4 the quick brown fox jumps over the lazy dog and runs away] 61
+    base+wait 6: [cu47 the  jumps over the lazy dog and] 37  ->  [cu47 the  jumps over the lazy dog and runs away] 47
+    vk+wait 6: LATE [cu47 the quick brown fox jumps over the ] -> right
+    base+wait 7: LATE [cu47 the quick brown fox jumps over t] -> right
+    vk+wait 7: [cu47 the quick brown fox jumps over the ] 40  ->  [cu47 the quick brown fox jumps over the laz ydog and rus aay] 60
+    base+wait 8: [cu47 x jumps over the lazy dog and runs away] 44  ->  [cu47 x jumps over the lazy dog and runs away] 44
+    vk+wait 8: LATE [cu47 the quick brown fox jumps over the] -> right
+    base+wait 9: [cu47 the quick brown fox jumps over the ] 40  ->  [cu47 the quick brown fox jumps over the lazy dog nnd yyyyyyyyy] 62
+    vk+wait 9: [cu47 th quick brown fox jums oer theazy ] 40  ->  [cu47 th quick brown fox jums oer theazy dog andruns away] 56
+    base+wait 10: LATE [cu47 the quick brown fox jumps over] -> right
+FAILED: 85 s are over at time 10 of 20; no result counts at <ScriptBlock>, C:\Users\Public\cu47-proof\probe.ps1: line 69
+  this run's tab is gone: True; tabs before 2, now 2
+done

@@ -1,0 +1,24 @@
+folder ready
+2026-12-23T05:23:05.1832677+08:00 file-txt, [cu47 live proof] x 8 each, variants: base pause10 pause15 pause20 pause30; owner idle 30 s; helper sha256 2ecb8984d5e433c7
+    base 1: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 2: [cu47 ooooooooof] 15  ->  [cu47 ooooooooof] 15
+    pause10 2: [cu47 ive proof] 14  ->  [cu47 ive proof] 14
+    base 3: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pause10 3: [cu47 live oooof] 15  ->  [cu47 live oooof] 15
+    base 4: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    base 5: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pause10 5: [cu47 ive rroof] 14  ->  [cu47 ive rroof] 14
+    base 6: [cu47 ffffffff] 13  ->  [cu47 ffffffff] 13
+    pause10 6: [cu47 live roof] 14  ->  [cu47 live roof] 14
+    base 7: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pause10 7: [cu47 ive oof] 12  ->  [cu47 ive oof] 12
+    base 8: [cu47 ffffffffff] 15  ->  [cu47 ffffffffff] 15
+    pause10 8: [cu47 ve proof] 13  ->  [cu47 ve proof] 13
+  loop took 75 s
+  base: WRONG 8 of 8, late but right 0; request took 468 ms
+  pause10: WRONG 6 of 8, late but right 0; request took 630 ms
+  pause15: WRONG 0 of 8, late but right 0; request took 698 ms
+  pause20: WRONG 0 of 8, late but right 0; request took 776 ms
+  pause30: WRONG 0 of 8, late but right 0; request took 921 ms
+  this run's tab is gone: True; tabs before 2, now 2
+done

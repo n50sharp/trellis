@@ -1,0 +1,7 @@
+folder ready
+2026-12-23T05:56:01.5918760+08:00 touch, [cu47 the quick brown fox jumps over the lazy dog and runs far away] x 7 each, variants: base; owner idle 497 s; helper sha256 917fa8d5912aeeb9
+  mouse: stopped 7 of 7; characters in the box: 8 17 26 35 44 54 63 of 66
+  hand: stopped 7 of 7; characters in the box: 71 81 91 100 109 119 128 of 66
+  key: stopped 7 of 7; characters in the box: 137 146 155 164 173 182 192 of 66
+  loop took 57 s
+done
