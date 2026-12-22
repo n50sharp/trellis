@@ -613,7 +613,7 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
     stateDir: opts.stateDir,
     machine: opts.machine ?? (() => os.hostname()),
     // A shared skill's hidden test pane opens for an agent this node has ("overlord" on the overlord node, a minion's own default agent)
-    defaultAgent: () => nodePaneAgent({ listAgents: () => lazy.listAgents(), onError: opts.onError ?? (() => {}), ...(fleetAgent ? { configAgent: fleetAgent } : {}) }),
+    defaultAgent: () => learnDefaultAgent({ listAgents: () => lazy.listAgents(), onError: opts.onError, configAgent: fleetAgent }),
     onStop: onLearnStop,
     // Every new learned skill is test-run right away (looked for every 2 s), never while a mission step runs on this node
     newSkillTestMs: 2_000,
@@ -704,6 +704,19 @@ export async function startServices(opts: ServicesOptions): Promise<ServicesHand
 }
 
 export { createAuxTurns };
+
+/** Resolves the default agent for a shared skill's hidden test pane on this node. */
+export function learnDefaultAgent(o: {
+  listAgents: () => Promise<string[]>;
+  onError?: (err: unknown) => void;
+  configAgent?: string;
+}): Promise<string | undefined> {
+  return nodePaneAgent({
+    listAgents: async () => (await o.listAgents()).map((agent) => ({ agent })),
+    onError: o.onError ?? (() => {}),
+    ...(o.configAgent ? { configAgent: o.configAgent } : {}),
+  });
+}
 
 /** Where the skills store keeps its skills: the shared folder when the node set one (prepareSkillsHome), else <state>/skills. */
 function skillsRoot(stateDir: string): string {

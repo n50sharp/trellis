@@ -411,3 +411,23 @@ test("R75-3 proposeThroughNode: on the overlord (no change.propose bus method) t
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("cu44: skill test defaultAgent on a node without 'overlord' maps string agent names for nodePaneAgent", async () => {
+  const { createAuxTurns, learnDefaultAgent } = await import("./wire_services.ts");
+  const turns = await createAuxTurns({
+    call: async (m: string) => (m === "agent.list" ? { agents: [{ agent: "coder" }] } : {}),
+    onNotification: () => {},
+  } as never);
+  // Calls the real defaultAgent helper wired into startServices (wire_services.ts:616).
+  // Without .map((agent) => ({ agent })), nodePaneAgent returns undefined and learn_trials.ts falls back to 'overlord'.
+  assert.equal(await learnDefaultAgent({ listAgents: () => turns.listAgents() }), "coder");
+
+  const multi = await createAuxTurns({
+    call: async (m: string) => (m === "agent.list" ? { agents: [{ agent: "coder" }, { agent: "ops" }] } : {}),
+    onNotification: () => {},
+  } as never);
+  assert.equal(
+    await learnDefaultAgent({ listAgents: () => multi.listAgents(), configAgent: "ops" }),
+    "ops",
+  );
+});
