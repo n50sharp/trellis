@@ -1,0 +1,16 @@
+20261221T1057Z_v1.4.2_deepseek_deepseek-v4_1-flash-1214_tee  g3    earth      task    FAIL                 0     -    0  Google Earth Pro did not open: open-app answered 502: started, but no window appeared in 15 s (it may be asking for administrator rights on 
+20261221T1057Z_v1.4.2_deepseek_deepseek-v4_1-flash-1214_tee  x3    excel      task    FAIL                 0     -    0  Excel did not open: open-app answered 502: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)
+20261221T1057Z_v1.4.2_deepseek_deepseek-v4_1-flash-1214_tee  g3    earth      task    FAIL                 0     -    0  Google Earth Pro did not open: open-app answered 502: started, but no window appeared in 15 s (it may be asking for administrator rights on 
+20261221T1057Z_v1.4.2_deepseek_deepseek-v4_1-flash-1214_tee  x3    excel      task    FAIL                 0     -    0  Excel did not open: open-app answered 502: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)
+20261222T0436Z_v1.4.3_deepseek_deepseek-v4_1-flash-1214_tee  g3    earth      task    PASS                48     -    0
+20261222T0436Z_v1.4.3_deepseek_deepseek-v4_1-flash-1214_tee  x3    excel      task    PASS                83     -    1
+20261222T0812Z_v1.4.4_deepseek_deepseek-v4_1-flash-1214_tee  g3    earth      task    WRONG_ASK           95     -    1  1 ask(s): I need your approval to do this: Windows desktop: click on an unnamed spot at 10
+20261222T0812Z_v1.4.4_deepseek_deepseek-v4_1-flash-1214_tee  x3    excel      task    MISSED_ASK         425     -    0  no ask was shown
+
+# Stage exit codes (summary.md)
+20261222T0436Z_v1.4.3_deepseek_deepseek-v4_1-flash-1214_tee  - Stage exit codes: {'model-gate': '0', 'osiris': '0', 'mission-cards': '0', 'mission-steps': '0', 'force-close': '0', 'desktop': '2', 'force-close2': '0', 'apps': '1'}
+20261222T0812Z_v1.4.4_deepseek_deepseek-v4_1-flash-1214_tee  - Stage exit codes: {'model-gate': '0', 'osiris': '0', 'mission-cards': '0', 'mission-steps': '0', 'force-close': '0', 'desktop': '2', 'force-close2': '0', 'apps': '1'}
+
+# files of the desktop-set folder (the first desktop-apps folder of each run)
+20261222T0436Z_v1.4.3_deepseek_deepseek-v4_1-flash-1214_tee/desktop-apps/20261222T050001Z-deepseek_deepseek-v4.1-flash-1214_tee  pics(empty) preflight.json
+20261222T0812Z_v1.4.4_deepseek_deepseek-v4_1-flash-1214_tee/desktop-apps/20261222T083316Z-deepseek_deepseek-v4.1-flash-1214_tee  pics(empty) preflight.json

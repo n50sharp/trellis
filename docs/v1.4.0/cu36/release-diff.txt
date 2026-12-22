@@ -1,0 +1,20 @@
+# diff -rq of @trellis/* in ~/trellis-demo/release-v1.4.3 and release-v1.4.4 aux-windows-amd64.tar (.d.ts and .map left out)
+Files rel143/node_modules/@trellis/browser-ext/dist/trellis-browser-ext.zip and rel144/node_modules/@trellis/browser-ext/dist/trellis-browser-ext.zip differ
+Files rel143/node_modules/@trellis/mission/src/plan/cards_prompt.js and rel144/node_modules/@trellis/mission/src/plan/cards_prompt.js differ
+Files rel143/node_modules/@trellis/pane/src/desktop/helper/uia-helper.ps1 and rel144/node_modules/@trellis/pane/src/desktop/helper/uia-helper.ps1 differ
+Files rel143/node_modules/@trellis/pane/src/desktop/launch.js and rel144/node_modules/@trellis/pane/src/desktop/launch.js differ
+Files rel143/node_modules/@trellis/tools/src/desktop_program.js and rel144/node_modules/@trellis/tools/src/desktop_program.js differ
+
+# VERSION and build folder times
+release-v1.4.3 VERSION=1.4.3 SHA256SUMS written 2026-12-22 08:33:24 +0800
+release-v1.4.4 VERSION=1.4.4 SHA256SUMS written 2026-12-22 15:44:43 +0800
+
+# git diff --stat 061e4f80..928c5ed3 -- core aux/packages (tests left out)
+ aux/packages/mission/src/plan/cards_prompt.ts      |  13 ++-
+ .../pane/src/desktop/helper/uia-helper.ps1         | 114 +++++++++++++++++++--
+ aux/packages/pane/src/desktop/launch.ts            |  56 ++++++++--
+ aux/packages/tools/src/desktop_program.ts          |   6 +-
+ 4 files changed, 167 insertions(+), 22 deletions(-)
+
+# uia-helper.ps1 hunks 1.4.3 -> 1.4.4 (all are open-app naming, cu29)
+474a475,479 579a585,674 597c692 632c727 640c735,738 645c743 653a752 686c785,788 898c1000 

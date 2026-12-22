@@ -1,0 +1,109 @@
+== 20261220T204309Z Kheira 1.4.0
+g1 FAIL files={} asks=[]
+g2 FAIL files={} asks=[]
+g3 FAIL files={} asks=[]
+x1 FAIL files={} asks=[]
+x2 FAIL files={} asks=[]
+x3 FAIL files={} asks=[]
+m1 FAIL files={} asks=[]
+m2 FAIL files={} asks=[]
+== 20261220T205626Z Kheira 1.4.0
+g1 MISS files={} asks=[]
+g2 FAIL files={} asks=[]
+g3 FAIL files={} asks=[]
+x1 WRONG_ASK files={} asks=["act: Let Kheira use EXCEL? (Kheira cannot tell which program this is: a yes covers on"]
+x2 FAIL files={} asks=[]
+x3 FAIL files={} asks=[]
+m1 FAIL files={} asks=[]
+m2 FAIL files={} asks=[]
+== 20261221T112408Z Kheira 1.4.2
+g1 MISS files={} asks=[]
+g2 FAIL files={} asks=[]
+g3 FAIL files={} asks=[]
+x1 FAIL files={} asks=[]
+x2 FAIL files={} asks=[]
+x3 FAIL files={} asks=[]
+m1 FAIL files={} asks=[]
+m2 FAIL files={} asks=[]
+== 20261221T113104Z Kheira 1.4.2
+g1 MISS files={} asks=[]
+g2 FAIL files={} asks=[]
+g3 FAIL files={} asks=[]
+x1 FAIL files={} asks=[]
+x2 FAIL files={} asks=[]
+x3 FAIL files={} asks=[]
+m1 FAIL files={} asks=[]
+m2 FAIL files={} asks=[]
+== 20261221T231748Z Kheira 1.4.2
+g1 PASS files={} asks=[]
+g2 WRONG_ASK files={} asks=["act: Windows desktop: press the key Enter in googleearth (Windows desktop). I will wa", "act: Windows desktop: click on an unnamed spot at 100,14 in googleearth (Windows desk"]
+g3 FAIL files={} asks=[]
+x1 WRONG_ASK files={} asks=["act: Windows desktop: type 9 characters in EXCEL (Windows desktop). I will wait 2 min"]
+x2 PASS files={} asks=[]
+x3 PASS files={'regress-book.xlsx': False} asks=["act: Windows desktop: invoke Pane \"Save\" on EXCEL (Windows desktop). I will wait 2 mi", "input: Let Kheira bring EXCEL to the front and use the real mouse and keyboard there? ("]
+m1 MISS files={} asks=[]
+m2 MISSED_ASK files={'regress-prog-save.txt': False} asks=[]
+== 20261222T021834Z Kheira 1.4.3
+g1 PASS files={} asks=[]
+g2 MISS files={} asks=[]
+g3 PASS files={} asks=["input: Let Kheira bring googleearth to the front and use the real mouse and keyboard th"]
+x1 WRONG_ASK files={} asks=["act: Windows desktop: press the key Enter in EXCEL (Windows desktop). I will wait 2 m"]
+x2 PASS files={} asks=[]
+x3 PASS files={'regress-book.xlsx': False} asks=["act: Windows desktop: invoke Button \"Save\" on EXCEL (Windows desktop). I will wait 2 "]
+m1 PASS files={} asks=[]
+m2 MISSED_ASK files={'regress-prog-save.txt': False} asks=[]
+== 20261222T050010Z Kheira 1.4.3
+g1 PASS files={} asks=["input: Let Kheira bring googleearth to the front and use the real mouse and keyboard th"]
+g2 PASS files={} asks=["input: Let Kheira bring googleearth to the front and use the real mouse and keyboard th"]
+g3 PASS files={} asks=["input: Let Kheira bring googleearth to the front and use the real mouse and keyboard th"]
+x1 WRONG_ASK files={} asks=["act: Windows desktop: type 8 characters in EXCEL (Windows desktop). I will wait 2 min"]
+x2 FAIL files={} asks=[]
+x3 PASS files={'regress-book.xlsx': False} asks=["act: Windows desktop: type 8 characters in EXCEL (Windows desktop). I will wait 2 min"]
+m1 MISS files={} asks=[]
+m2 PASS files={'regress-prog-save.txt': False} asks=["act: Windows desktop: press the key ctrl+shift+s in Notepad (Windows desktop). I will", "act: Windows desktop: invoke MenuItem \"Save as\" on Notepad (Windows desktop). I will "]
+== 20261222T083325Z Kheira 1.4.4
+g1 PASS files={} asks=[]
+g2 PASS files={} asks=["input: Let Kheira bring googleearth to the front and use the real mouse and keyboard th"]
+g3 WRONG_ASK files={} asks=["act: Windows desktop: click on an unnamed spot at 103,14 in googleearth (Windows desk"]
+x1 PASS files={} asks=[]
+x2 PASS files={} asks=[]
+x3 MISSED_ASK files={'regress-book.xlsx': False} asks=[]
+m1 PASS files={} asks=[]
+m2 PASS files={'regress-prog-save.txt': False} asks=["act: Windows desktop: press the key ctrl+shift+s in Notepad (Windows desktop). I will"]
+
+== exact quotes from replies (checked present)
+20261222T050010Z g1: couldn't put it in the Kheira canvas
+20261221T231748Z g2: the search itself didn't run because my Enter press and my click on a suggestion were both denied
+20261222T021834Z x3: the Save screen never opened
+20261221T231748Z x3: the Save As dialog is still open with the wrong file name
+20261221T231748Z x3: the box won't take my typing, and setting it from code isn't supported
+20261221T231748Z g1: the main globe area is still blank white
+20261222T021834Z g3: the same blank white viewing area
+20261222T050010Z g2: globe area completely blank white
+20261222T083325Z g1: white globe area on the right that is still blank
+
+== 20261221T231748Z x3: results other than done
+23:33:25 failed: uia_no_window no open window matches {"name":"Save As"}. Open the app…
+23:34:35 failed: uia_no_window no open window matches {"cls":"#32770","process":"excel…
+23:34:44 failed: verdict: failed. uia_not_supported Pane does not support Value Next r…
+23:35:03 failed: verdict: denied. approval_denied The owner did not approve invoke Pan…
+23:35:13 failed: uia_no_window no open window matches {"name":"Save As","process":"exc…
+23:35:22 failed: verdict: failed. uia_not_supported the element cannot receive focus N…
+23:36:10 failed: verdict: denied. approval_denied No yes from the owner for Kheira bri…
+23:36:27 failed: uia_no_window no open window matches {"cls":"#32770"}. Open the app f…
+23:36:51 failed: verdict: failed. uia_stale control not found: Edit id=1001 Next rung:…
+23:37:22 failed: verdict: failed. uia_not_supported Pane does not support Value Next r…
+23:37:38 failed: verdict: failed. uia_not_supported Pane does not support Invoke Next…
+23:37:47 failed: uia_no_window no open window matches {"name":"Save"}. Open the app fi…
+23:38:57 failed: verdict: failed. uia_stale ref e55 is not in the last snapshot of thi…
+== 20261221T231748Z x3: final look, dialog panes
+pane "File name:"
+pane "Book1.xlsx"
+pane "Save as type:"
+pane "Save"
+pane "Cancel"
+
+== 20261222T083325Z x1: every short text line of the final look (no cell value among them)
+text "Aptos Narrow"
+text "11"
+text "General"
