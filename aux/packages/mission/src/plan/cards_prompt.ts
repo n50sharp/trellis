@@ -55,7 +55,7 @@ export function cardsPromptLines(_ctx: PlanContext): string[] {
     "  - apps: only apps from Allowed apps, each {\"app_origin\":...,\"where\":...}: attached_tab is the owner's own browser tab (never close it, never leave the app), canvas is Kheira's own pane, either lets the machine choose.",
     "  - constraints: only the owner's own rules; never mode, tab, reload or time limits (the runner says those).",
     "  - information: what the agent needs and cannot read from the page: inputs (values from the mission text), owner_notes (the owner's notes).",
-    "  - returns: the result fields the card reports, {name: kind}; a kind ending in ? may be left out. The machine checks them against the page itself.",
+    "  - returns: the result fields the card reports, {name: kind}; a kind ending in ? may be left out. Only values shown word for word on the page (no prose, summary, or report fields). The machine checks them against the page itself.",
     "  - criterion_refs: the numbers of the success criteria this card serves.",
     "A card no machine can do yet is still planned, assigned by the capability it needs.",
     "If the objective or sub-objectives name an online machine (by name), give the cards for it to that machine (minion:<id>).",
@@ -102,12 +102,17 @@ function rowOrigin(rec: AppRecord): string {
   return o ?? rec.app_id;
 }
 
+/** Fields whose names ask for a prose summary or source note rather than a verbatim page value; checked by G1 only, not G2. */
+const PROSE_RETURN_FIELD = /(?:^|_)(?:report|summary|source|notes?|explanation|message|prose|description)$/i;
+
 /** The done check the code gives a card whose planner wrote no gates (cz0 B): the report gives every returns field (G1) and the page shows
- * them, inside the lines the agent quoted, with the card's inputs (G2). A card with no returns: G1 is that page check alone. Both required,
- * so a stored card stays a valid v1 card (1-4 gates) that an older build also checks with checkAnswer + checkMatch. */
+ * them, inside the lines the agent quoted, with the card's inputs (G2). Prose summary fields stay in G1 only so G2 does not block on
+ * paraphrased text. A card with no returns: G1 is that page check alone. Both required, so a stored card stays a valid v1 card (1-4 gates)
+ * that an older build also checks with checkAnswer + checkMatch. */
 function codeGates(returns: unknown): CardGate[] {
   const fields = Object.keys(asRecord(returns) ?? {});
-  const page = (id: string): CardGate => ({ id, says: "The page shows the reported result", check: "page_matches_answer", ...(fields.length > 0 ? { fields } : {}), required: true });
+  const pageFields = fields.filter((f) => !PROSE_RETURN_FIELD.test(f));
+  const page = (id: string): CardGate => ({ id, says: "The page shows the reported result", check: "page_matches_answer", ...(pageFields.length > 0 ? { fields: pageFields } : {}), required: true });
   if (fields.length === 0) return [page("G1")];
   return [{ id: "G1", says: `The report gives ${fields.join(", ")}`, check: "answer", fields, required: true }, page("G2")];
 }

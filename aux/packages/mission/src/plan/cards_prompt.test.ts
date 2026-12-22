@@ -403,3 +403,41 @@ test("cardsPromptLines: the cut rules, the field rules, 1-3 cards, no watches; n
   }
   assert.equal(cardsPromptLines(cardsCtx({ app_abilities: [] })).join("\n"), text, "the machine's skills no longer change the cards prompt");
 });
+
+// cu34: replay the two saved 22 Dec runs that blocked on prose return fields (20261222T125408-cards and 20261222T003814-cards).
+test("cu34: codeGates leaves prose summary fields (chat_report, route_source) out of G2 while keeping route values", () => {
+  const run143 = parseCardsReply(
+    reply([
+      cz0Card({
+        title: "Get the fastest driving route from Marina Bay Sands to Sentosa in OSIRIS and report its minutes and kilometres",
+        returns: { fastest_route_minutes: "number", fastest_route_kilometres: "number", chat_report: "string" },
+      }),
+    ]),
+    cardsCtx(),
+  );
+  assert.equal(run143.ok, true, JSON.stringify(run143));
+  const c143 = (run143 as { steps: PlanStep[] }).steps[0]!.card!;
+  assert.deepEqual(c143.gates, [
+    { id: "G1", says: "The report gives fastest_route_minutes, fastest_route_kilometres, chat_report", check: "answer", fields: ["fastest_route_minutes", "fastest_route_kilometres", "chat_report"], required: true },
+    { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["fastest_route_minutes", "fastest_route_kilometres"], required: true },
+  ]);
+
+  const run003814 = parseCardsReply(
+    reply([
+      cz0Card({
+        title: "Get the fastest driving route from Marina Bay Sands to Sentosa in OSIRIS and report its minutes and kilometres",
+        returns: { route_minutes: "number", route_km: "number", route_source: "string", chat_report: "string" },
+      }),
+    ]),
+    cardsCtx(),
+  );
+  assert.equal(run003814.ok, true, JSON.stringify(run003814));
+  const c003814 = (run003814 as { steps: PlanStep[] }).steps[0]!.card!;
+  assert.deepEqual(c003814.gates, [
+    { id: "G1", says: "The report gives route_minutes, route_km, route_source, chat_report", check: "answer", fields: ["route_minutes", "route_km", "route_source", "chat_report"], required: true },
+    { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["route_minutes", "route_km"], required: true },
+  ]);
+
+  const prompt = cardsPromptLines(cardsCtx()).join("\n");
+  assert.match(prompt, /returns:.*word for word on the page/i);
+});

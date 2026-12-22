@@ -890,3 +890,53 @@ test("cu10: a web card's look that fails is still 'the page could not be read' (
   await r.run();
   assert.equal(gateOf(r.result(), "G1").evidence, "the page could not be read");
 });
+
+// cu34: replay 20261222T125408-cards (prose chat_report) and confirm wrong minutes are still blocked.
+test("cu34: card_loop passes prose chat_report when route values match page, and still blocks wrong minutes", async () => {
+  const card = cardOf({
+    returns: { fastest_route_minutes: "number", fastest_route_kilometres: "number", chat_report: "string" },
+    gates: [
+      { id: "G1", says: "The report gives fastest_route_minutes, fastest_route_kilometres, chat_report", check: "answer", fields: ["fastest_route_minutes", "fastest_route_kilometres", "chat_report"], required: true },
+      { id: "G2", says: "The page shows the reported result", check: "page_matches_answer", fields: ["fastest_route_minutes", "fastest_route_kilometres"], required: true },
+    ],
+  });
+
+  const ok = rig({
+    agent: async () =>
+      said({
+        card_id: "mis-1/c1",
+        status: "done",
+        summary: "OSIRIS shows 18 min and 8.1 km.",
+        result: {
+          fastest_route_minutes: 18,
+          fastest_route_kilometres: 8.1,
+          chat_report: "OSIRIS shows the fastest driving route as 18 min and 8.1 km, via Keppel Road.",
+        },
+        evidence: ["18 min", "8.1 km"],
+        gates: [],
+      }),
+  });
+  await ok.run(card);
+  assert.equal(ok.blocked(), undefined, ok.progress().join("\n"));
+  assert.equal(gateOf(ok.result(), "G1").met, "yes");
+  assert.equal(gateOf(ok.result(), "G2").met, "yes");
+
+  const wrong = rig({
+    agent: async () =>
+      said({
+        card_id: "mis-1/c1",
+        status: "done",
+        summary: "OSIRIS shows 99 min and 8.1 km.",
+        result: {
+          fastest_route_minutes: 99,
+          fastest_route_kilometres: 8.1,
+          chat_report: "OSIRIS shows the fastest driving route as 99 min and 8.1 km.",
+        },
+        evidence: ["18 min", "8.1 km"],
+        gates: [],
+      }),
+  });
+  await wrong.run(card);
+  assert.equal(wrong.blocked()?.["block_reason"], "gate_unmet", wrong.progress().join("\n"));
+  assert.match(String(wrong.blocked()?.["detail"]), /fastest_route_minutes=99 is not in any line you quoted/);
+});
