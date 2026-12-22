@@ -142,6 +142,8 @@ GO27 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Why is it work for herm
         "Applied: option A of " + D + "cu26-hermes-vs-kheira-computer-use.md, take Hermes's exact window target and next-step verdict; no Cua Driver here (that is cu15).")
 GO28 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'For the computer use test instead of paint, can use blender. Check if blender is installed in ryzen. Also update the version of blender to the latest.' then 'That my issue we cant move far from it test, the unit tests are not well spec n don't capture basic stuff, like full path n name'. "
         "Applied: diagnose first (owner rule 14 Dec: no fix card until the cause is reproduced), and write the missing live checklist: every way an owner names a program.")
+GO29 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'That my issue we cant move far from it test, the unit tests are not well spec n don't capture basic stuff, like full path n name'. Applied: fix what cu28 proved (full path with spaces, stale Start list, exe names, Store stub window), tests first from the cu28 checklist.")
+GO31 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'the unit tests are not well spec n don't capture basic stuff, like full path n name'. Applied: the live test gets one row per way a program is named, so a gap shows up in the test and not in the owner's hands.")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -950,6 +952,28 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Step 3, write " + D + "cu28-open-app-names-diagnose.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted reply or line), '## Verdict' (per cause PROVEN or NOT PROVEN), '## Live checklist' (a table: every naming form x app x expected answer, to become scripts/regress-desktop checks and a unit-test list), '## Fix card proposal' (smallest cards, owns, cost; the owner decides; do not create them). Raw replies in " + D + "cu28/."],
    test="none (diagnosis); raw open-app answers for every naming form and the live checklist table",
    out="any fix, install, Paint, effibit01."),
+
+ C(key="cu29", kind="fix", who="t3-claude", pts=5, wave=25, tier="complex", after=["cu28"], go=GO29,
+   title="v1.4.0 cu29: open-app finds a program by name, exe name and full path, even when Windows' Start list is stale",
+   owns=["aux/packages/pane/src/desktop/launch.ts", "aux/packages/pane/src/desktop/launch.test.ts", "aux/packages/pane/src/desktop/helper/uia-helper.ps1",
+         "aux/packages/pane/src/desktop/helper.test.ts", D + "cu29/**", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (VERIFIED, " + D + "cu28-open-app-names-diagnose.md Evidence B1-B4): (1) the helper's Start list is Get-StartApps in the owner's session and that session's Windows list is stale (Blender 3.5 uninstalled but listed, 5.3 installed but missing), so 'Blender' starts a missing program and 'Blender 5.3' is not found; (2) an unquoted full path with a space is cut at the first space (launch.ts splitCommandLine), so C:\\Program Files\\...\\blender.exe is refused; (3) exe names (blender.exe, excel.exe) are only searched as Start menu NAMES; (4) a path to a Store app stub (calc.exe) starts the app but finds no window. NOT PROVEN: why the Windows list is stale (cu28 V6). " + TR("trail skeleton aux/packages/pane/src/desktop/launch.ts"),
+          "Tests FIRST, red on main (quote the red run): the checklist rows nf01 nf02 nf04 nf05 nf06 nf07 nf08 nf10 nf11 nf18 nf29 nf34 of " + D + "cu28-open-app-names-diagnose.md, each with the typed text from the table and a list that holds the awkward case (a stale entry whose program is gone; a program missing from Get-StartApps but present as a Start menu shortcut file; a quoted and an unquoted path with spaces; a window of a Store app started from its stub). Rows marked 'keep' get a test only if the table says 'add'.",
+          "Build to green: (a) an unquoted text that starts with a drive letter and ends in .exe is ONE path (the quoted form and arguments keep working); (b) the helper's apps list adds the shortcut files of both Start menu folders (per-user and common, read as files, not through the shell cache) and drops an entry whose program file is missing, so the list is right even when the shell's is not; (c) a typed name ending in .exe matches the program file of a list entry, and an App Paths entry; (d) a path launch of a Store app stub finds the app's window by the program that opened it; (e) an explorer-owned window that appears after an AppID start is reported with its own words, and 'administrator rights' is said only when the elevated check says so. Never answer a shell question for the owner, never Yes.",
+          "Run the accept (ryzen-test.sh . pane), quote red then green. Live gate after a later install (orchestrator, owner's yes): scripts/regress-desktop apps checks nf01 nf02 nf05 nf10 nf11 nf12 nf18 on Ryzen with Blender 5.3 installed, Blender and the other apps force-closed first and after; every nf row of the checklist 'Expected' column holds."],
+   test="the twelve checks of step 2, red on main, green after; the live gate rows",
+   out="any shell restart or sign-out; a Windows setting; install; Paint; the desktop test files of cu21; effibit01."),
+
+ C(key="cu31", kind="fix", who="t3-agy", pts=2, wave=26, tier="simple", after=["cu29", "cu21"], go=GO31,
+   title="v1.4.0 cu31: the live apps test checks every way a program is named (checklist rows nf01-nf34)",
+   owns=["scripts/regress-desktop/driver.py", "scripts/regress-desktop/README.md", D + "cu31/**", LEARN],
+   accept=DOCACC(D + "cu31/README.md", "nf"),
+   steps=["Why (VERIFIED, " + D + "cu28-open-app-names-diagnose.md '## Live checklist'): the live test never typed a program the way an owner does, so Blender's name and path both failed unseen, and Paint passes unit tests (cu23) but open-app still cannot find it live (22 Dec). " + TR("trail skeleton scripts/regress-desktop/driver.py"),
+          "Add checks nf01 to nf34 to the apps set of scripts/regress-desktop: each types the exact text of its row, expects the answer in the 'Expected' column, force-closes the app before and after (owner rule), and reports a row as PASS or FAIL with the raw reply. Add Paint by plain name, 'mspaint.exe' and its full path as three more rows. Change nothing in product code.",
+          "Prove it on the real node: run the new rows once against Ryzen 1.4.3 (before cu29 is installed) and save the raw output in " + D + "cu31/; rows the checklist marks 'today 502' must show FAIL there, which proves the test can fail. Write " + D + "cu31/README.md with the pass/fail table (include the word nf in it)."],
+   test="the new rows run live on Ryzen: known-broken rows FAIL, known-good rows PASS; raw output saved",
+   out="product code, install, effibit01."),
 ]
 
 
