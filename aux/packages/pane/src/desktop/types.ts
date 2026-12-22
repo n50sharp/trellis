@@ -40,6 +40,8 @@ export interface UiaWindow {
   className: string;
   pid: number;
   process: string;
+  /** cu45: only on the window list, for a dialog an app opened (Save As, Open): the handle of the listed window that owns it. */
+  owner?: string;
 }
 
 /**
@@ -183,7 +185,7 @@ export interface UiaInputResult {
   front: boolean;
   /** cu6b: the ladder level that delivered it (inputLevel in helper.ts). */
   level: UiaInputLevel;
-  /** cu41: set when the focused control could not be read before typing without a point or ref. */
+  /** cu41: set when the focused control could not be read before typing without a point or ref; cu45: or when a box reads unchanged after a typed new line. */
   focusWarning?: string;
 }
 

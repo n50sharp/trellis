@@ -8,7 +8,8 @@
 # moves the real pointer, never types on the system keyboard and never brings a window to the front. v1.4.0 cu6b (design
 # docs/v1.4.0/cu0-computer-use-design.md sections 4 and 6.4) adds, ONLY when a request asks for route 'foreground': the
 # quiet-input check, bringing the window to the front (level 2) and, with system, SendInput (level 1); and the input desktop
-# check (locked screen, UAC prompt) before every act and picture.
+# check (locked screen, UAC prompt) before every act and picture. v1.4.0 cu45 (docs/v1.4.0/cu45/README.md): an app's own dialog
+# (Save As, Open) is a window of its own that the app's window OWNS; it counts as that app's window here.
 param([Parameter(Mandatory)][int]$Port, [string]$TokenFile = '', [string]$Token = '')
 $ErrorActionPreference = 'Stop'
 if (-not $Token -and $TokenFile) { $Token = (Get-Content -Raw -Path $TokenFile).Trim(); Remove-Item -Path $TokenFile -ErrorAction SilentlyContinue }
@@ -105,6 +106,8 @@ public class TrellisUiaInput {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
   [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+  [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)] static extern IntPtr GetTextTimeout(IntPtr h, uint msg, IntPtr w, StringBuilder text, uint flags, uint ms, out IntPtr result);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
 
   // cu2: a UWP frame (Calculator: suspended in the background, post-failed err=183) and a WinUI island (Notepad's File menu:
@@ -157,6 +160,22 @@ public class TrellisUiaInput {
     RECT r; GetWindowRect(f, out r);
     TrellisUiaHit hit = new TrellisUiaHit(); hit.Top = top; hit.Child = f; hit.Cls = ClassOf(f); hit.ScreenX = r.Left; hit.ScreenY = r.Top;
     return hit;
+  }
+  static bool IsTextBox(IntPtr h) { string c = ClassOf(h).ToLowerInvariant(); return c.Contains("edit") || c.Contains("textbox"); }
+  /// <summary>cu45: a classic Windows password box, by its own style. UI Automation as this helper reads it shows a classic box as
+  /// a plain Pane (docs/v1.4.0/cu36-fulltest-144-diagnose.md E2), so its IsPassword alone does not tell.</summary>
+  public static bool IsPasswordBox(IntPtr h) {
+    if (h == IntPtr.Zero || !IsTextBox(h)) return false;
+    if ((GetWindowLong(h, -16) & 0x20) != 0) return true;   // GWL_STYLE, ES_PASSWORD
+    IntPtr ch; return SendMessageTimeout(h, 0xD2, IntPtr.Zero, IntPtr.Zero, 0x2, 500, out ch) != IntPtr.Zero && ch != IntPtr.Zero;   // EM_GETPASSWORDCHAR
+  }
+  static void NoPassword(TrellisUiaHit t) { if (IsPasswordBox(t.Child)) throw Err("uia_not_supported", "a password field is never written by an agent; the owner types it"); }
+  /// <summary>cu45: what a classic text box holds now; null when this is no such box, a password box, or longer than 64 K.</summary>
+  public static string BoxText(IntPtr h) {
+    if (h == IntPtr.Zero || !IsTextBox(h) || IsPasswordBox(h)) return null;
+    IntPtr n; if (SendMessageTimeout(h, 0xE, IntPtr.Zero, IntPtr.Zero, 0x2, 1000, out n) == IntPtr.Zero || n.ToInt64() > 65536) return null;
+    StringBuilder b = new StringBuilder((int)n.ToInt64() + 1);
+    return GetTextTimeout(h, 0xD, new IntPtr(b.Capacity), b, 0x2, 1000, out n) == IntPtr.Zero ? null : b.ToString();
   }
   /// <summary>Refuses what cu2 measured as not delivered, and a window that does not answer, instead of posting into the void.</summary>
   public static void Check(TrellisUiaHit t) {
@@ -234,6 +253,7 @@ public class TrellisUiaInput {
   }
   /// <summary>WM_CHAR per UTF-16 unit; a line break is sent as Enter's character (CR).</summary>
   public static string Type(TrellisUiaHit t, string text) {
+    NoPassword(t);
     for (int i = 0; i < text.Length; i++) {
       char ch = text[i];
       if (ch == '\r') continue;
@@ -252,6 +272,7 @@ public class TrellisUiaInput {
   }
   /// <summary>Modifiers down, the key down/up, modifiers up (last first). With alt the SYS key messages, as Windows sends them.</summary>
   public static string Key(TrellisUiaHit t, int[] mods, int vk) {
+    NoPassword(t);
     bool alt = Array.IndexOf(mods, 0x12) >= 0;
     uint down = alt ? 0x104u : 0x100u; uint up = alt ? 0x105u : 0x101u;
     foreach (int m in mods) Press(t.Child, down, up, new IntPtr(m), KeyL(m, false, alt), new IntPtr(m), KeyL(m, true, alt), "vk" + m);
@@ -294,6 +315,18 @@ public class TrellisUiaFront {
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+  delegate bool EachWindow(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EachWindow f, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
   [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
   [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr h, int index, StringBuilder info, int len, out int needed);
   [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr h);
@@ -349,11 +382,74 @@ public class TrellisUiaFront {
     if (idle >= 0 && idle < ms) throw Err("user_active", "the owner used the keyboard or mouse in the last " + (ms / 1000) + " s; Kheira does not take the pointer or the focus from the owner. It tries again when the machine is quiet");
   }
 
+  // --- cu45: an app's own dialogs (Save As, Open) ---
+  // A dialog is a top-level window of its own, OWNED by the app's window. The owner chain decides, never the process id alone: a
+  // packaged app's picker may run in another process, and two windows of one program are not each other's.
+  static readonly string[] Prompts = { "consent", "credentialuibroker", "logonui", "smartscreen" };
+  /// <summary>TrellisUiaNative.Elevated (another assembly); not set when the helper itself is elevated.</summary>
+  public static Func<int, int> Admin;
+  static string ProgramOf(uint pid) { try { using (Process p = Process.GetProcessById((int)pid)) return p.ProcessName; } catch { return ""; } }
+  static bool Chain(IntPtr h, IntPtr top) {
+    for (int i = 0; i < 32 && h != IntPtr.Zero; i++) { if (h == top) return true; h = GetWindow(h, 4); }   // GW_OWNER
+    return false;
+  }
+  /// <summary>Why Kheira never touches this window although the app owns it, or null: a Windows security prompt, or a window of
+  /// another process that runs as administrator (or whose rights Windows does not tell).</summary>
+  static Exception Refusal(IntPtr h, IntPtr top) {
+    uint p, t; GetWindowThreadProcessId(h, out p); GetWindowThreadProcessId(top, out t);
+    if (Array.IndexOf(Prompts, ProgramOf(p).ToLowerInvariant()) >= 0) return Err("secure_desktop", "a Windows security prompt is on the screen; nothing was sent, and Kheira never answers it");
+    if (p != t && Admin != null && Admin((int)p) != 0) return Err("uia_elevated", "the app shows a window that runs as administrator; Kheira cannot drive it");
+    return null;
+  }
+  /// <summary>Is h the app's window `top` or a window it owns (its dialog, that dialog's own question)? Throws for one Kheira never touches.</summary>
+  static bool Own(IntPtr h, IntPtr top) {
+    h = GetAncestor(h, 2);
+    if (!Chain(h, top)) return false;
+    Exception no = Refusal(h, top); if (no != null) throw no;
+    return true;
+  }
+  /// <summary>The window of the app that takes the input now: the one in front when it is the app's; else `top`, or, when a dialog
+  /// has disabled that, its last active popup.</summary>
+  public static IntPtr Acting(IntPtr top) {
+    IntPtr w = GetAncestor(GetForegroundWindow(), 2);
+    if (!Own(w, top)) w = top;
+    for (int i = 0; i < 32 && !IsWindowEnabled(w); i++) {
+      IntPtr p = GetLastActivePopup(w);
+      if (p == w || !IsWindowVisible(p) || !Own(p, top)) break;
+      w = p;
+    }
+    return w;
+  }
+  /// <summary>The top-level window a child or an element's window sits in when it is the app's, else `top`.</summary>
+  public static IntPtr WindowOf(IntPtr h, IntPtr top) { IntPtr r = GetAncestor(h, 2); return Own(r, top) ? r : top; }
+  /// <summary>The window of the app a point of `top` lands on: its open dialog where that lies over the point, else `top`.</summary>
+  public static IntPtr WindowAt(IntPtr top, int sx, int sy) {
+    IntPtr w = Acting(top); RECT r;
+    return w != top && GetWindowRect(w, out r) && sx >= r.Left && sy >= r.Top && sx < r.Right && sy < r.Bottom ? w : top;
+  }
+  public static IntPtr OwnerOf(IntPtr h) { return GetWindow(h, 4); }
+  /// <summary>The owned windows on the screen a person would call a window: a dialog (#32770) or one with a title, not a tooltip
+  /// or another window that never takes the focus, not a hidden (cloaked) one and not one Kheira never touches.</summary>
+  public static IntPtr[] Dialogs() {
+    List<IntPtr> got = new List<IntPtr>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      int cloaked;
+      if (!IsWindowVisible(h) || GetWindow(h, 4) == IntPtr.Zero || (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0)) return true;
+      StringBuilder c = new StringBuilder(256); GetClassName(h, c, 256); string cls = c.ToString();
+      if (cls != "#32770" && (GetWindowTextLength(h) == 0 || cls == "tooltips_class32" || (GetWindowLong(h, -20) & 0x08000020) != 0)) return true;   // WS_EX_NOACTIVATE, WS_EX_TRANSPARENT
+      if (Refusal(h, GetAncestor(h, 3)) == null) got.Add(h);
+      return true;
+    }, IntPtr.Zero);
+    return got.ToArray();
+  }
+
   // --- level 2: bring the window to the front ---
-  /// <summary>Restores a minimised window and brings it to the front; refuses plainly when Windows does not let it.</summary>
-  public static void Front(IntPtr top) {
-    if (!IsWindow(top)) throw Err("uia_no_window", "the window is gone");
-    if (IsIconic(top)) ShowWindow(top, 9);   // SW_RESTORE
+  /// <summary>Restores a minimised window and brings it to the front (cu45: the app's open dialog when that has disabled it); refuses
+  /// plainly when Windows does not let it. A dialog of the app that is in front already stays there.</summary>
+  public static void Front(IntPtr target) {
+    if (!IsWindow(target)) throw Err("uia_no_window", "the window is gone");
+    if (IsIconic(target)) ShowWindow(target, 9);   // SW_RESTORE
+    IntPtr top = Acting(target);
     if (GetForegroundWindow() != top && !SetForegroundWindow(top)) {
       // Windows lets only the foreground thread hand the front over: join its input queue for the call, then leave it
       uint pid; uint ft = GetWindowThreadProcessId(GetForegroundWindow(), out pid); uint me = GetCurrentThreadId();
@@ -374,10 +470,14 @@ public class TrellisUiaFront {
     lock (gate) { if (!ownSet || unchecked(t0 - ownTo) > 2000u) ownFrom = t0; ownTo = Now(); ownSet = true; }
     if (n != 1) throw Err("background_unavailable", "Windows did not take the system input (error " + Marshal.GetLastWin32Error() + ")");
   }
-  /// <summary>The window must still be in front before each piece of input; otherwise the rest is not sent.</summary>
-  static void Guard(IntPtr top) { if (GetForegroundWindow() != top) throw Err("user_active", "the window is no longer in front (the focus moved); nothing more was sent"); }
-  static void Down(IntPtr top, INPUT down, INPUT up, string name) {
-    Guard(top);
+  /// <summary>The app (its window or a dialog it owns) must still be in front before each piece of input; otherwise the rest is not
+  /// sent. Answers the window that is in front.</summary>
+  static IntPtr Guard(IntPtr top) { IntPtr f = GetForegroundWindow(); if (!Own(f, top)) throw Moved(); return f; }
+  static Exception Moved() { return Err("user_active", "the window is no longer in front (the focus moved); nothing more was sent"); }
+  /// <summary>Keys go to whatever has the focus, so a text or key stops as soon as ANY other window comes to the front, also a
+  /// question of the same app: the rest of a text must not answer it.</summary>
+  static void Still(IntPtr front) { if (GetForegroundWindow() != front) throw Moved(); }
+  static void Down(INPUT down, INPUT up, string name) {
     Held x = new Held(); x.Up = up; x.Name = name;
     lock (gate) { held.Add(x); }
     Send(down);
@@ -393,11 +493,11 @@ public class TrellisUiaFront {
     for (int i = all.Count - 1; i >= 0; i--) { try { SendInput(1, new INPUT[] { all[i].Up }, Marshal.SizeOf(typeof(INPUT))); } catch { } }
     return all.Count;
   }
-  /// <summary>A screen point to absolute SendInput units over the whole virtual screen; the window itself must be on top there.</summary>
+  /// <summary>A screen point to absolute SendInput units over the whole virtual screen; the app (its window or a dialog it owns) must be on top there.</summary>
   static INPUT MoveTo(IntPtr top, int sx, int sy) {
     POINT p; p.X = sx; p.Y = sy;
     IntPtr under = WindowFromPoint(p);
-    if (under == IntPtr.Zero || GetAncestor(under, 2) != top) throw Err("background_unavailable", "another window covers that point; Kheira does not click into it");
+    if (under == IntPtr.Zero || !Own(under, top)) throw Err("background_unavailable", "another window covers that point; Kheira does not click into it");
     int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
     if (vw < 2 || vh < 2) throw Err("background_unavailable", "could not read the screen size");
     return Mouse(0x0001 | 0x4000 | 0x8000, (int)(((long)(sx - vx) * 65535) / (vw - 1)), (int)(((long)(sy - vy) * 65535) / (vh - 1)), 0);   // MOVE | VIRTUALDESK | ABSOLUTE
@@ -405,14 +505,14 @@ public class TrellisUiaFront {
   public static string Click(IntPtr top, int sx, int sy, string button, int count) {
     bool right = button == "right"; uint down = right ? 0x0008u : 0x0002u; uint up = right ? 0x0010u : 0x0004u;
     Guard(top); Send(MoveTo(top, sx, sy));
-    for (int i = 0; i < (count == 2 ? 2 : 1); i++) { Down(top, Mouse(down, 0, 0, 0), Mouse(up, 0, 0, 0), button); Up(Mouse(up, 0, 0, 0), button); }
+    for (int i = 0; i < (count == 2 ? 2 : 1); i++) { Guard(top); Down(Mouse(down, 0, 0, 0), Mouse(up, 0, 0, 0), button); Up(Mouse(up, 0, 0, 0), button); }
     return "SendInput";
   }
   public static string Drag(IntPtr top, int ax, int ay, int bx, int by, int steps, int stepMs) {
     if (steps < 1) steps = 1; if (steps > 50) steps = 50; if (stepMs < 0) stepMs = 0; if (stepMs > 100) stepMs = 100;
     MoveTo(top, bx, by);   // both ends on the window, before anything is pressed
     Guard(top); Send(MoveTo(top, ax, ay));
-    Down(top, Mouse(0x0002, 0, 0, 0), Mouse(0x0004, 0, 0, 0), "left");
+    Guard(top); Down(Mouse(0x0002, 0, 0, 0), Mouse(0x0004, 0, 0, 0), "left");
     for (int i = 1; i <= steps; i++) {
       Thread.Sleep(stepMs); Guard(top);
       int x = ax + (bx - ax) * i / steps; int y = ay + (by - ay) * i / steps;
@@ -431,20 +531,22 @@ public class TrellisUiaFront {
   }
   /// <summary>Each UTF-16 unit as a Unicode key press to the focused control; a line break is Enter.</summary>
   public static string Type(IntPtr top, string text) {
+    IntPtr front = Guard(top);
     for (int i = 0; i < text.Length; i++) {
       char ch = text[i];
       if (ch == '\r') continue;
       INPUT d = ch == '\n' ? Kbd(0x0D, 0, 0) : Kbd(0, ch, 0x0004);
       INPUT u = ch == '\n' ? Kbd(0x0D, 0, 0x0002) : Kbd(0, ch, 0x0004 | 0x0002);
-      Down(top, d, u, "char"); Up(u, "char");
+      Still(front); Down(d, u, "char"); Up(u, "char");
     }
     return "SendInput";
   }
   static uint KeyFlags(int vk) { return ((vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E) ? 0x0001u : 0u; }   // EXTENDEDKEY
   /// <summary>Modifiers down, the key down/up, modifiers up (last first).</summary>
   public static string Key(IntPtr top, int[] mods, int vk) {
-    foreach (int m in mods) Down(top, Kbd((ushort)m, 0, KeyFlags(m)), Kbd((ushort)m, 0, KeyFlags(m) | 0x0002), "vk" + m);
-    Down(top, Kbd((ushort)vk, 0, KeyFlags(vk)), Kbd((ushort)vk, 0, KeyFlags(vk) | 0x0002), "vk" + vk);
+    IntPtr front = Guard(top);
+    foreach (int m in mods) { Still(front); Down(Kbd((ushort)m, 0, KeyFlags(m)), Kbd((ushort)m, 0, KeyFlags(m) | 0x0002), "vk" + m); }
+    Still(front); Down(Kbd((ushort)vk, 0, KeyFlags(vk)), Kbd((ushort)vk, 0, KeyFlags(vk) | 0x0002), "vk" + vk);
     Up(Kbd((ushort)vk, 0, KeyFlags(vk) | 0x0002), "vk" + vk);
     for (int i = mods.Length - 1; i >= 0; i--) Up(Kbd((ushort)mods[i], 0, KeyFlags(mods[i]) | 0x0002), "vk" + mods[i]);
     return "SendInput";
@@ -455,6 +557,7 @@ public class TrellisUiaFront {
 
 $script:cache = @{}      # handle -> @{ runtimeId -> element } from the last snapshot of that window
 $script:selfElevated = ([TrellisUiaNative]::Elevated($PID) -eq 1)
+if (-not $script:selfElevated) { [TrellisUiaFront]::Admin = [System.Delegate]::CreateDelegate([System.Func[int, int]], [TrellisUiaNative].GetMethod('Elevated')) }
 $script:rec = $null
 $script:recId = $null
 
@@ -468,9 +571,29 @@ function WinInfo($w) {
   [ordered]@{ handle = [string]$c.NativeWindowHandle; title = $c.Name; className = $c.ClassName; pid = $c.ProcessId; process = $proc }
 }
 function TopWindows { $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition) }
+# cu45: the open dialogs of apps (Save As, Open). UI Automation lists an owned window below its owner, not among the top windows.
+function DialogWindows { foreach ($h in [TrellisUiaFront]::Dialogs()) { try { $AE::FromHandle($h) } catch { } } }   # it closed while we looked
 function FindWin([string]$handle) {
   foreach ($w in (TopWindows)) { if ([string]$w.Current.NativeWindowHandle -eq $handle) { return $w } }
+  foreach ($w in (DialogWindows)) { try { if ([string]$w.Current.NativeWindowHandle -eq $handle) { return $w } } catch { } }
   UiaErr 'uia_no_window' "window $handle is gone"
+}
+# The `windows` answer: the top windows, then the dialogs; a window another one on the list owns says so (`owner`, its handle).
+function WindowList {
+  $list = [System.Collections.ArrayList]::new(); $seen = @{}
+  foreach ($w in @(@(TopWindows) + @(DialogWindows))) {
+    try { $i = WinInfo $w } catch { continue }
+    if ((-not $i.title -and -not $i.className) -or $seen.ContainsKey($i.handle)) { continue }
+    $seen[$i.handle] = $true; [void]$list.Add($i)
+  }
+  foreach ($i in $list) {
+    $o = [TrellisUiaFront]::OwnerOf([IntPtr][int64]$i.handle)
+    for ($n = 0; $n -lt 32 -and $o -ne [IntPtr]::Zero; $n++) {
+      if ($seen.ContainsKey([string]$o.ToInt64())) { $i['owner'] = [string]$o.ToInt64(); break }
+      $o = [TrellisUiaFront]::OwnerOf($o)
+    }
+  }
+  $list.ToArray()
 }
 # v1.4.0 cu29: the words a window shows (its Text elements, in order), to tell the owner what a window of Windows' own shell says
 function WindowWords($w) {
@@ -490,7 +613,7 @@ function Snap($win, [int]$maxNodes, [int]$maxDepth) {
     if ($parent) { $o['parent'] = $parent }
     $r = $c.BoundingRectangle; if (-not $r.IsEmpty) { $o['rect'] = [ordered]@{ x = [int]$r.X; y = [int]$r.Y; w = [int]$r.Width; h = [int]$r.Height } }
     if ($pats -contains 'SelectionItem') { try { $o['selected'] = $el.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } catch { } }
-    try { if ($c.IsPassword) { $o['password'] = $true } } catch { }
+    try { if ($c.IsPassword -or ($c.NativeWindowHandle -and [TrellisUiaInput]::IsPasswordBox([IntPtr][int64]$c.NativeWindowHandle))) { $o['password'] = $true } } catch { }
     [void]$nodes.Add($o); $map[$rid] = $el
     $k = try { $walker.GetFirstChild($el) } catch { $null }
     while ($k) { Walk $k ($depth + 1) $ref; $k = try { $walker.GetNextSibling($k) } catch { $null } }
@@ -901,10 +1024,42 @@ function ElemCentre([string]$handle, [string]$rid) {
   if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { UiaErr 'uia_outside_window' 'the element has no place on the screen (hidden or scrolled away)' }
   @{ x = [int][Math]::Floor($r.X + $r.Width / 2); y = [int][Math]::Floor($r.Y + $r.Height / 2) }
 }
+# cu45: the app's window an element sits in: a dialog's controls are in the tree of the window that owns it. Throws for a Windows
+# security prompt or an administrator's window. An element whose window is not the app's by its owner stays with $top, as before.
+function WindowOfElem($top, $el) {
+  $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+  for ($i = 0; $i -lt 32 -and $el; $i++) {
+    $h = 0; try { $h = [int64]$el.Current.NativeWindowHandle } catch { break }
+    if ($h) { return [TrellisUiaFront]::WindowOf([IntPtr]$h, $top) }
+    $el = try { $walker.GetParent($el) } catch { $null }
+  }
+  $top
+}
 function HitOf($top, [string]$handle, $at) {
   if (-not $at) { UiaErr 'uia_outside_window' 'no point given' }
-  if ($at.runtimeId) { $c = ElemCentre $handle ([string]$at.runtimeId); return [TrellisUiaInput]::AtScreen($top, $c.x, $c.y) }
-  [TrellisUiaInput]::At($top, [int]$at.x, [int]$at.y)
+  if ($at.runtimeId) {
+    $rid = [string]$at.runtimeId; $w = WindowOfElem $top (Elem $handle $rid); $c = ElemCentre $handle $rid
+    return [TrellisUiaInput]::AtScreen($w, $c.x, $c.y)
+  }
+  $hit = [TrellisUiaInput]::At($top, [int]$at.x, [int]$at.y)
+  $w = [TrellisUiaFront]::WindowAt($top, $hit.ScreenX, $hit.ScreenY)
+  if ($w -ne $top) { return [TrellisUiaInput]::AtScreen($w, $hit.ScreenX, $hit.ScreenY) }
+  $hit
+}
+# cu45: background typing into a box whose text can be read back is not called sent when the text did not arrive.
+function BoxText($hit, $el) {
+  $t = [TrellisUiaInput]::BoxText($hit.Child); if ($null -ne $t) { return $t }
+  if (-not $el) { return $null }
+  try { if (-not $el.Current.IsPassword -and (Patterns $el) -contains 'Value') { return [string](ReadOf $el 'Value') } } catch { }
+  $null
+}
+function BackgroundType($hit, $el, [string]$text, [ref]$warning) {
+  $was = BoxText $hit $el; $via = [TrellisUiaInput]::Type($hit, $text)
+  if ($null -eq $was -or $was -ceq $text) { return $via }
+  for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 75; if ((BoxText $hit $el) -cne $was) { return $via } }
+  # a new line may have sent the text and emptied the box: not called failed, or the model would send it twice
+  if ($text -match '[\r\n]') { $warning.Value = 'The box reads as it did before the typing: look again before you type it a second time.'; return $via }
+  UiaErr 'background_unavailable' 'the text did not arrive: the box still reads as before, so it does not take typing in the background. Click the box with route foreground, then type with route foreground and no ref'
 }
 function PatternClick($el) {
   $pats = Patterns $el
@@ -931,6 +1086,7 @@ function DesktopGate { [TrellisUiaFront]::Gate() }
 function FocusPasswordCheck($top, $fallbackHwnd) {
   $unread = 'Kheira could not read which box had the focus, so this was sent without the password-box check.'
   $refused = 'a password field is never written by an agent; the owner types it'
+  if ([TrellisUiaInput]::IsPasswordBox($fallbackHwnd)) { UiaErr 'uia_not_supported' $refused }   # cu45: a classic box, which UI Automation may show as a plain Pane
   $el = $null
   try {
     $fe = [System.Windows.Automation.AutomationElement]::FocusedElement
@@ -980,15 +1136,16 @@ function SystemInput($top, [string]$handle, $p, [ref]$focusWarning) {
     $h = HitOf $top $handle $p.at; return [TrellisUiaFront]::Scroll($top, $h.ScreenX, $h.ScreenY, $dy, $dx)
   }
   if ($verb -eq 'type' -or $verb -eq 'key') { if ($p.at) { UiaErr 'uia_not_supported' 'system typing goes to the control that has the focus; click the spot first' } }
+  $w = [TrellisUiaFront]::Acting($top)   # cu45: the keys go to the app's open dialog, else to its window
   if ($verb -eq 'type') {
     $t = [string]$p.text; if (-not $t -or $t.Length -gt 4000) { UiaErr 'uia_not_supported' 'there is no text to type, or more than 4000 characters' }
-    $focusWarning.Value = FocusPasswordCheck $top ([TrellisUiaInput]::Focus($top).Child)
+    $focusWarning.Value = FocusPasswordCheck $w ([TrellisUiaInput]::Focus($w).Child)
     return [TrellisUiaFront]::Type($top, $t)
   }
   if ($verb -eq 'key') {
     $vk = [int]$p.key.vk; $mods = [int[]]@(@($p.key.mods) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
     if ($vk -lt 1 -or $vk -gt 254 -or @($mods | Where-Object { @(0x10, 0x11, 0x12) -notcontains $_ }).Count) { UiaErr 'uia_not_supported' 'that key is not one Kheira sends' }
-    $focusWarning.Value = FocusPasswordCheck $top ([TrellisUiaInput]::Focus($top).Child)
+    $focusWarning.Value = FocusPasswordCheck $w ([TrellisUiaInput]::Focus($w).Child)
     return [TrellisUiaFront]::Key($top, $mods, $vk)
   }
   UiaErr 'uia_not_supported' "unknown input $verb"
@@ -998,6 +1155,7 @@ function InputAct($p) {
   $handle = [string]$p.handle; $win = FindWin $handle; $top = [IntPtr][int64]$handle
   # UIPI: a non-elevated helper cannot post to an elevated app (Windows drops it silently or refuses with error 5)
   if ((-not $script:selfElevated) -and ([TrellisUiaNative]::Elevated([int]$win.Current.ProcessId) -eq 1)) { UiaErr 'uia_elevated' 'app runs as administrator; Kheira cannot drive it' }
+  [void][TrellisUiaFront]::WindowOf($top, $top)   # cu45: a Windows security prompt is refused here
   # cu6b: the background (no route field) is the default; the front and SendInput only when the request asks (owner's yes: cu8)
   $fgRoute = ([string]$p.route -eq 'foreground'); $sys = ($p.system -eq $true)
   if ($p.route -and -not $fgRoute -and [string]$p.route -ne 'background') { UiaErr 'uia_not_supported' "unknown input route $($p.route)" }
@@ -1007,7 +1165,7 @@ function InputAct($p) {
     if ($fgRoute) { [TrellisUiaFront]::Quiet(1000); [TrellisUiaFront]::Front($top); $front = $true }
     if ($sys) { $via = SystemInput $top $handle $p ([ref]$focusWarning); $route = 'system_input' }
     if ((-not $via) -and $verb -eq 'click' -and $p.at -and $p.at.runtimeId -and [string]$p.button -eq 'left' -and [int]$p.count -eq 1) {
-      $via = PatternClick (Elem $handle ([string]$p.at.runtimeId)); if ($via) { $route = 'uia_pattern' }
+      $el = Elem $handle ([string]$p.at.runtimeId); [void](WindowOfElem $top $el); $via = PatternClick $el; if ($via) { $route = 'uia_pattern' }
     }
     if (-not $via) {
       # TrellisUiaInput.Check answers background_unavailable for a UWP frame, a WinUI island, Earth's 3D view and a window that does not answer
@@ -1022,14 +1180,15 @@ function InputAct($p) {
         $hit = HitOf $top $handle $p.at; [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Scroll($hit, $dy, $dx)
       } elseif ($verb -eq 'type') {
         $t = [string]$p.text; if (-not $t -or $t.Length -gt 4000) { UiaErr 'uia_not_supported' 'there is no text to type, or more than 4000 characters' }
-        $hit = if ($p.at) { HitOf $top $handle $p.at } else { [TrellisUiaInput]::Focus($top) }
-        if (-not $p.at) { $focusWarning = FocusPasswordCheck $top $hit.Child }
-        [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Type($hit, $t)
+        $hit = if ($p.at) { HitOf $top $handle $p.at } else { [TrellisUiaInput]::Focus([TrellisUiaFront]::Acting($top)) }
+        if (-not $p.at) { $focusWarning = FocusPasswordCheck $hit.Top $hit.Child }
+        $el = if ($p.at -and $p.at.runtimeId) { Elem $handle ([string]$p.at.runtimeId) } else { $null }
+        [TrellisUiaInput]::Check($hit); $via = BackgroundType $hit $el $t ([ref]$focusWarning)
       } elseif ($verb -eq 'key') {
         $vk = [int]$p.key.vk; $mods = [int[]]@(@($p.key.mods) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
         if ($vk -lt 1 -or $vk -gt 254 -or @($mods | Where-Object { @(0x10, 0x11, 0x12) -notcontains $_ }).Count) { UiaErr 'uia_not_supported' 'that key is not one Kheira sends' }
-        $hit = if ($p.at) { HitOf $top $handle $p.at } else { [TrellisUiaInput]::Focus($top) }
-        if (-not $p.at) { $focusWarning = FocusPasswordCheck $top $hit.Child }
+        $hit = if ($p.at) { HitOf $top $handle $p.at } else { [TrellisUiaInput]::Focus([TrellisUiaFront]::Acting($top)) }
+        if (-not $p.at) { $focusWarning = FocusPasswordCheck $hit.Top $hit.Child }
         [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Key($hit, $mods, $vk)
       } else { UiaErr 'uia_not_supported' "unknown input $verb" }
     }
@@ -1046,14 +1205,14 @@ function Handle($req) {
   $p = $req.p
   switch ($req.m) {
     'ping' { return [ordered]@{ pid = $PID; session = (Get-Process -Id $PID).SessionId; user = $env:USERNAME; elevated = ([TrellisUiaNative]::Elevated($PID) -eq 1); version = 1 } }
-    'windows' { return @(foreach ($w in (TopWindows)) { if ($w.Current.Name -or $w.Current.ClassName) { WinInfo $w } }) }
+    'windows' { return ,@(WindowList) }   # a list also when it holds one window
     'snapshot' { $w = FindWin ([string]$p.handle); return Snap $w ([int]($(if ($p.maxNodes) { $p.maxNodes } else { 500 }))) ([int]($(if ($p.maxDepth) { $p.maxDepth } else { 24 }))) }
     'apps' { return ,@(StartAppsList) }
     'launch' { return (LaunchApp $p) }
     'desktop' { return [ordered]@{ name = [TrellisUiaFront]::InputDesktop(); state = [TrellisUiaFront]::DesktopState() } }
     'capture' { DesktopGate; return (Shot ([string]$p.handle) ([int]($(if ($p.maxW) { $p.maxW } else { 1280 }))) ([int]($(if ($p.quality) { $p.quality } else { 70 })))) }
     'isElevated' { $w = FindWin ([string]$p.handle); $e = [TrellisUiaNative]::Elevated([int]$w.Current.ProcessId); if ($e -eq -1) { return $null } else { return ($e -eq 1) } }
-    'act' { DesktopGate; $el = Elem ([string]$p.handle) ([string]$p.runtimeId); Act $el ([string]$p.verb) $p.value; return $null }
+    'act' { DesktopGate; $el = Elem ([string]$p.handle) ([string]$p.runtimeId); [void](WindowOfElem ([IntPtr][int64]$p.handle) $el); Act $el ([string]$p.verb) $p.value; return $null }
     'read' { $el = Elem ([string]$p.handle) ([string]$p.runtimeId); return [string](ReadOf $el ([string]$p.what)) }
     'closeCreated' { DesktopGate; $w = FindWin ([string]$p.handle); $el = Elem ([string]$p.handle) ([string]$p.runtimeId); CloseCreated $w $el; return $null }
     'close' { DesktopGate; return (CloseWindow $p) }

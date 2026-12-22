@@ -1,0 +1,15 @@
+✔ cu45: an app without a dialog works as before (0.154552ms)
+✖ cu45: a password box in a dialog is refused on every way of typing, although UI Automation shows it as a plain Pane (0.655137ms)
+✖ cu45: a question a dialog asks (dialog of a dialog) is the app's window too (0.253892ms)
+✖ cu45: a Windows security prompt and an administrator's window stay refused although the app owns them (0.314273ms)
+✖ cu45: a window the app does not own that covers the point is still refused, also one of the same program (0.431054ms)
+✖ cu45: in the background a dialog's button is clicked and its box typed into, without coming to the front (0.225692ms)
+✖ cu45: text that did not arrive in a box that can be read is not called sent: the answer says click it, then type on route foreground (0.362732ms)
+✖ cu45: the dialog is on the window list with its owner, and is found by its handle; tooltips and hidden windows are not (0.774187ms)
+✖ cu45: the open dialog comes to the front, not the window it has disabled (0.340523ms)
+✖ cu45: the owner chain decides, not the program: a picker in another process is the app's window (0.336033ms)
+✖ cu45: the owner's own mouse, keyboard or another window in front still stops the act, and so does the app's own next question (0.261632ms)
+✖ cu45: with a Save As window open, click, type and Enter at its File name box go through on route foreground (7088.776816ms)
+ℹ fail 11
+ℹ pass 594
+ℹ tests 607

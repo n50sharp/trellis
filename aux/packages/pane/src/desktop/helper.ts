@@ -235,7 +235,7 @@ export class UiaHelperClient implements UiaLayer {
   }
 
   async windows(): Promise<UiaWindow[]> {
-    return ((await this.request<UiaWindow[] | null>("windows")) ?? []).map((w) => ({ ...w, pid: Number(w.pid), handle: String(w.handle) }));
+    return ((await this.request<UiaWindow[] | null>("windows")) ?? []).map((w) => ({ ...w, pid: Number(w.pid), handle: String(w.handle), ...(w.owner ? { owner: String(w.owner) } : {}) }));
   }
   async snapshot(win: UiaWindow, opts: { maxNodes?: number; maxDepth?: number } = {}): Promise<UiaSnapshot> {
     const s = await this.request<UiaSnapshot>("snapshot", { handle: win.handle, ...opts });

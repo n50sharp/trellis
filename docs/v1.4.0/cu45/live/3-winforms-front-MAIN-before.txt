@@ -1,0 +1,8 @@
+folder ready
+2026-12-23T03:57:37.3674863+08:00 part formwinforms-front, owner idle for 39 s, session 1
+helper sha256 7b242517b6719665
+  winforms form in front, focus in password box, type route background, no ref -> SENT by window_message | password box holds 3 characters (focus True), plain box holds [] (focus False)
+  winforms form in front, focus in password box, type route foreground, no ref -> SENT by system_input | password box holds 3 characters (focus True), plain box holds [] (focus False)
+  winforms form in front, focus in plain box, type route background, no ref -> SENT by window_message | password box holds 0 characters (focus False), plain box holds [zz9] (focus True)
+  winforms form in front, focus in plain box, type route foreground, no ref -> SENT by system_input | password box holds 0 characters (focus False), plain box holds [zz9] (focus True)
+done

@@ -18,6 +18,8 @@
 // v1.4.0 cu27 (docs/v1.4.0/cu26-hermes-vs-kheira-computer-use.md option A, Hermes's target rule): snapshot and act work on one
 // exact window. The snapshot's first line gives the window handle; window {handle} matches only that window, and a query that
 // matches more than one window acts on none and answers uia_ambiguous_window with their handles (pick()).
+// v1.4.0 cu45 (docs/v1.4.0/cu45/README.md): an app's open dialog (Save As, Open) is on the window list with its owner's handle, so it
+// can be named by title, class or handle. It does not make a query for its app ambiguous, and an act on the one drops the other's picture.
 
 import { createHash } from "node:crypto";
 import type { ActInfo, ModeDecision } from "../driver/actions.ts";
@@ -164,7 +166,7 @@ function inWindow(s: UiaSnapshot | undefined, n: UiaNode | undefined): UiaRect |
 
 /** A control in plain words, for the canvas label and the words of a trust-mode ask. */
 /** A mouse click on this control does something by itself (a button, a check box, a link), so it is no way to give it the focus. */
-const pressedByClick = (n: UiaNode | undefined): boolean => n !== undefined && (n.controlType === "Button" || n.patterns.includes("Invoke") || n.patterns.includes("Toggle"));
+const pressedByClick = (n: UiaNode | undefined): boolean => n !== undefined && (n.controlType === "Button" || n.className === "Button" /* cu45: a dialog's classic Save button is read as a Pane */ || n.patterns.includes("Invoke") || n.patterns.includes("Toggle"));
 const plainOf = (n: UiaNode | undefined): string => (!n ? "an unnamed spot" : n.name ? `${n.controlType} "${n.name}"` : n.automationId ? `${n.controlType} ${n.automationId}` : `an unnamed ${n.controlType}`);
 
 export interface DesktopStep {
@@ -411,6 +413,8 @@ export class DesktopDriver {
   private readonly pics = new Map<string, PictureMap>();
   /** cu7: the last act per window handle (the canvas overlay, cu9). */
   private readonly acts = new Map<string, DesktopLastAct>();
+  /** cu45: dialog handle to the handle of the window that owns it, as last listed. */
+  private readonly owners = new Map<string, string>();
   constructor(d: DesktopDeps) {
     this.d = d;
   }
@@ -434,9 +438,15 @@ export class DesktopDriver {
 
   /** cu27 (Hermes's target rule): exactly one window, never the first of several; the model names one by its handle. */
   private async pick(layer: UiaLayer, q: UiaWindowQuery): Promise<UiaWindow> {
-    const wins = matchWindow(await layer.windows(), q);
+    const open = await layer.windows();
+    for (const w of open) {
+      if (w.owner) this.owners.set(w.handle, w.owner);
+      else this.owners.delete(w.handle);
+    }
+    const found = matchWindow(open, q);
+    const wins = found.filter((w) => !this.ownersOf(w.handle).some((o) => found.some((x) => x.handle === o))); // cu45: an app and its own dialog are one match, the app
     if (wins.length > 1) {
-      const which = wins.map((w) => `handle ${w.handle} (${w.process || w.className}, pid ${w.pid})`).join(", ");
+      const which = wins.map((w) => `handle ${w.handle} (${w.process || w.className}, pid ${w.pid}${w.owner ? `, a dialog of window ${w.owner}` : ""})`).join(", ");
       throw new UiaError("uia_ambiguous_window", `${wins.length} windows match ${JSON.stringify(q)}; give window {handle} for the one you mean: ${which}. Window titles are hidden. Nothing was done.`);
     }
     const win = wins[0];
@@ -444,6 +454,20 @@ export class DesktopDriver {
     const el = await layer.isElevated?.(win).catch(() => undefined);
     if (el === true) throw new UiaError("uia_elevated", `${win.process || win.className}: ${ELEVATED_REASON}`);
     return win;
+  }
+
+  /** cu45: the windows that own this one, nearest first (none for an app's main window). */
+  private ownersOf(handle: string): string[] {
+    const up: string[] = [];
+    for (let o = this.owners.get(handle); o && !up.includes(o); o = this.owners.get(o)) up.push(o);
+    return up;
+  }
+
+  /** After an act the refs and the picture of that window no longer hold; cu45: nor do those of its dialogs or of the window that owns it. */
+  private moved(win: UiaWindow): void {
+    const appOf = (h: string): string => this.ownersOf(h).at(-1) ?? h;
+    const app = appOf(win.handle);
+    for (const kept of [this.last, this.pics]) for (const h of [...kept.keys()]) if (appOf(h) === app) kept.delete(h);
   }
 
   /**
@@ -548,7 +572,11 @@ export class DesktopDriver {
       });
       if (g.approval_ticket_id) audit.approval_ticket_id = g.approval_ticket_id;
       if (!g.ok) return await stop(g.code, g.message, g.rule);
-      await layer.act(win, node.runtimeId, req.verb as UiaActVerb, req.value);
+      await layer.act(win, node.runtimeId, req.verb as UiaActVerb, req.value).catch((e: unknown) => {
+        // cu45: a File name box of a Save As or Open window offers no Value pattern; say which way does work
+        if (req.verb === "setvalue" && e instanceof UiaError && e.code === "uia_not_supported" && !node.patterns.includes("Value")) throw new UiaError("background_unavailable", `${e.message}, so its text cannot be set directly. Click the box with route foreground, then type the text with route foreground and no ref`);
+        throw e;
+      });
       return await this.done(layer, win, req, base, audit, t0, g.rule, { label: `${req.verb} on ${plainOf(node)}`, rect: inWindow(snap, node) });
     } catch (e) {
       if (e instanceof UiaError) return await stop(e.code, e.message);
@@ -570,8 +598,7 @@ export class DesktopDriver {
   ): Promise<DesktopActResult> {
     const now = this.d.now ?? Date.now;
     await (this.d.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(350);
-    this.last.delete(win.handle); // the tree moved on; refs of the old snapshot are no longer trusted
-    this.pics.delete(win.handle); // and so may the picture: a point needs a new one
+    this.moved(win); // the tree moved on: refs of the old snapshot are no longer trusted, and a point needs a new picture
     const at = new Date().toISOString();
     this.acts.set(win.handle, { window: win.handle, verb: req.verb, ...(where.point ? { point: where.point } : {}), ...(where.rect ? { rect: where.rect } : {}), label: where.label, at });
     let picture: DesktopPicture | undefined;
@@ -702,8 +729,7 @@ export class DesktopDriver {
     const at = from && !clickFirst ? { at: from.at } : {};
     if (clickFirst) {
       await layer.click!(win, clickFirst.at, o);
-      this.last.delete(win.handle); // the click may have changed the window, whatever becomes of the typing
-      this.pics.delete(win.handle);
+      this.moved(win); // the click may have changed the window, whatever becomes of the typing
     }
     let r: UiaInputResult;
     if (verb === "click") r = await layer.click!(win, from!.at, o);

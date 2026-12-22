@@ -1,0 +1,5 @@
+folder ready
+2026-12-23T04:10:07.4092281+08:00 part list, owner idle for 16 s, session 1
+helper sha256 2a0b684fde8cd24f
+  14 windows in 764 ms; owned by another one on the list:
+done

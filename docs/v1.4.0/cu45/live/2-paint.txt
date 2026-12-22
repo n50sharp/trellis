@@ -1,0 +1,17 @@
+folder ready
+2026-12-23T04:07:09.4927011+08:00 part paint, owner idle for 12 s, session 1
+helper sha256 2a0b684fde8cd24f
+  opened mspaint 89657702, title [Untitled - Paint]
+  ctrl+o (File, Open) -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  dialog on the list: {"handle":"3019668","title":"Open","className":"#32770","pid":55904,"process":"mspaint","owner":"89657702"}
+  File name box: Pane class=Edit id=1148 patterns=[] password=False; button: Pane "Open"
+  type "bg" at the box, BACKGROUND -> {"ok":true,"r":{"delivered":true,"route":"window_message","via":"WM_CHAR","child":"Edit","focusChanged":false,"front":false}}
+  the same box in the app window's own tree: True
+  click the box, foreground, asked on the app window -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  ctrl+a -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  type the path, no ref, asked on the app window -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  click the button, foreground, asked on the dialog itself -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  dialog still on the list: False
+  Paint's title now: [cu45-red.bmp - Paint]
+  close the Paint window this run opened -> {"ok":true,"r":{"state":"closed"}}
+done

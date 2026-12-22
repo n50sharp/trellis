@@ -1089,3 +1089,104 @@ test("cu41: when the focused box cannot be read, type and key without a ref or p
   assert.equal("focusWarning" in read, false);
   assert.deepEqual(t.asked, []);
 });
+
+// --- v1.4.0 cu45: an app's own dialog (a top-level window owned by the app's window) counts as the app's window -------------
+
+const dialogWindow = (handle: string, owner: string, title: string, pid = 9001, process = "Notepad") => new FakeWindowState({ handle, title, className: "#32770", pid, process, owner });
+
+/** Notepad (200) with its Save as dialog (300), and an unrelated window (500). Every picture maps 1:1 onto its window. */
+function dialogRig() {
+  const uia = new FakeUia();
+  uia.shotSize = { w: 800, h: 600 };
+  const app = uia.addWindow(fakeNotepad());
+  const dialog = uia.addWindow(dialogWindow("300", "200", "Save as"));
+  const other = uia.addWindow(new FakeWindowState({ handle: "500", title: "Paint", className: "MSPaintApp", pid: 77, process: "mspaint" }));
+  const deps = {
+    layer: () => uia,
+    gate: () => ({ decision: "allow" as const, rule: "mode-allow", mode: "operator" }),
+    approve: async () => ({ approved: true }),
+    record: () => undefined,
+    sleep,
+  };
+  return { uia, app, dialog, other, d: new DesktopDriver(deps) };
+}
+
+test("cu45: with its Save as dialog open, a query for the app means the app's window; class, title and handle give the dialog", async () => {
+  const t = dialogRig();
+  assert.equal((await t.d.snapshot({ process: "notepad" })).window.handle, "200");
+  const r = await t.d.act({ agentId: "a1", window: { process: "notepad" }, verb: "invoke", locator: { id: "AddButton" } });
+  assert.equal(r.ok, true, r.ok ? "" : `${r.code} ${r.message}`);
+  assert.ok(t.app.nodes.some((n) => n.name === "Untitled"), "the Notepad window took the act");
+  for (const q of [{ cls: "#32770" }, { name: "save as" }, { handle: "300" }]) assert.equal((await t.d.snapshot(q)).window.handle, "300", JSON.stringify(q));
+});
+
+test("cu45: a dialog of the dialog counts with it, so a query both match gives the outer dialog", async () => {
+  const t = dialogRig();
+  t.uia.addWindow(dialogWindow("301", "300", "Confirm Save As"));
+  assert.equal((await t.d.snapshot({ process: "notepad" })).window.handle, "200");
+  assert.equal((await t.d.snapshot({ cls: "#32770" })).window.handle, "300");
+  assert.equal((await t.d.snapshot({ name: "save as" })).window.handle, "300");
+  assert.equal((await t.d.snapshot({ handle: "301" })).window.handle, "301");
+});
+
+test("cu45: two windows of one program that do not own each other, and the dialogs of two apps, are still ambiguous", async () => {
+  const t = dialogRig();
+  t.uia.addWindow(new FakeWindowState({ handle: "201", title: "owner-second.txt - Notepad", className: "Notepad", pid: 9001, process: "Notepad" }));
+  await assert.rejects(t.d.snapshot({ process: "notepad" }), (e: UiaError) => e.code === "uia_ambiguous_window" && /handle 200\b/.test(e.message) && /handle 201\b/.test(e.message));
+
+  const two = dialogRig();
+  two.uia.addWindow(dialogWindow("400", "500", "owner-picture.png Save as", 77, "mspaint"));
+  await assert.rejects(two.d.snapshot({ cls: "#32770" }), (e: UiaError) => {
+    assert.equal(e.code, "uia_ambiguous_window");
+    assert.match(e.message, /handle 300 \(Notepad, pid 9001, a dialog of window 200\)/);
+    assert.match(e.message, /handle 400 \(mspaint, pid 77, a dialog of window 500\)/);
+    assert.doesNotMatch(e.message, /owner-picture|Untitled|owner-notes/);
+    return true;
+  });
+});
+
+test("cu45: an act on the dialog drops the picture of the window that owns it, and an act on that window drops the dialog's; an unrelated picture stays", async () => {
+  const t = dialogRig();
+  const shoot = async (...handles: string[]) => {
+    for (const handle of handles) await t.d.snapshot({ handle }, { picture: true });
+  };
+  const click = (handle: string) => t.d.act({ agentId: "a1", window: { handle }, verb: "click", point: { x: 10, y: 10 } });
+  const key = async (handle: string) => delivered(await t.d.act({ agentId: "a1", window: { handle }, verb: "key", key: "Tab" }), `key on ${handle}`);
+  for (const [acted, stale] of [["300", "200"], ["200", "300"]] as const) {
+    await shoot("200", "300", "500");
+    await key(acted);
+    const r = await click(stale);
+    assert.equal(!r.ok && r.code, "screenshot_required", `act on ${acted}, then a point on ${stale}`);
+    delivered(await click("500"), `the unrelated window after an act on ${acted}`);
+  }
+});
+
+test("cu45: setvalue on a File name box that has no Value pattern says to click and type with route foreground; a box with Value is still set", async () => {
+  const t = dialogRig();
+  t.dialog.add({ controlType: "Pane", name: "File name:", automationId: "FileName", className: "Edit" });
+  const plain = t.dialog.add({ controlType: "Edit", name: "Tags", automationId: "Tags", patterns: ["Value"] });
+  const set = (id: string) => t.d.act({ agentId: "a1", window: { handle: "300" }, verb: "setvalue", locator: { id }, value: "a.txt" });
+  const r = await set("FileName");
+  assert.equal(r.ok, false);
+  if (!r.ok) {
+    assert.equal(r.code, "background_unavailable");
+    assert.equal(r.verdict, "route_refused");
+    assert.match(r.message, /Click the box with route foreground, then type the text with route foreground/);
+  }
+  const ok = await set("Tags");
+  assert.equal(ok.ok, true, ok.ok ? "" : `${ok.code} ${ok.message}`);
+  assert.equal(plain.value, "a.txt");
+});
+
+test("cu45: foreground type at a classic button read as a Pane is refused with nothing sent; at a classic Edit read as a Pane it clicks and types", async () => {
+  const t = dialogRig();
+  t.dialog.add({ controlType: "Pane", name: "Save", automationId: "SaveButton", className: "Button" });
+  const box = t.dialog.add({ controlType: "Pane", name: "File name:", automationId: "FileName", className: "Edit" });
+  const text = (await t.d.snapshot({ handle: "300" })).text;
+  const type = (id: string) => t.d.act({ agentId: "a1", window: { handle: "300" }, verb: "type", text: "a.txt", ref: refOf(text, id), route: "foreground" });
+  const no = await type("SaveButton");
+  assert.equal(!no.ok && no.code, "uia_not_supported");
+  assert.deepEqual(sent(t.uia), []);
+  delivered(await type("FileName"), "type into the File name box");
+  assert.deepEqual(t.uia.calls.filter((c) => /^(act|input)/.test(c)), [`input click ${box.runtimeId} left x1 system`, "input type 5 system"]);
+});

@@ -1,0 +1,12 @@
+folder ready
+2026-12-23T04:08:15.4131206+08:00 part formwinforms-behind, owner idle for 12 s, session 1
+helper sha256 2a0b684fde8cd24f
+    (a window of another program at 300,300, 89723238)
+  winforms form behind, focus in password box, type route background, no ref -> SENT by window_message, WARNED: Kheira could not read which box had the focus, so this was sent without the password-box check. | password box holds 0 characters (focus False), plain box holds [] (focus False)
+    (a window of another program at 300,300, 3936492)
+  winforms form behind, focus in password box, type route foreground, no ref -> REFUSED uia_not_supported: a password field is never written by an agent; the owner types it | password box holds 0 characters (focus True), plain box holds [] (focus False)
+    (a window of another program at 300,300, 14749436)
+  winforms form behind, focus in plain box, type route background, no ref -> SENT by window_message, WARNED: Kheira could not read which box had the focus, so this was sent without the password-box check. | password box holds 0 characters (focus False), plain box holds [] (focus False)
+    (a window of another program at 300,300, 1839484)
+  winforms form behind, focus in plain box, type route foreground, no ref -> SENT by system_input | password box holds 0 characters (focus False), plain box holds [zz9] (focus True)
+done

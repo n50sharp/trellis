@@ -45,6 +45,20 @@ test("the hub takes only a helper that opens with its token", async () => {
   await hub.close();
 });
 
+test("cu45: the client keeps a window's owner as text from the helper's windows answer, and a window without one has no owner key", async () => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const app = { handle: "100", title: "Untitled - Notepad", className: "Notepad", pid: 10, process: "Notepad" };
+  const dialog = { handle: "200", title: "Save as", className: "#32770", pid: 10, process: "Notepad" };
+  const s = standIn(port, "t", (m) => (m === "windows" ? [app, { ...dialog, owner: 100 }] : null));
+  const c = await hub.helper(2000);
+  const wins = await c.windows();
+  assert.deepEqual(wins, [app, { ...dialog, owner: "100" }]);
+  assert.equal("owner" in wins[0]!, false);
+  s.destroy();
+  await hub.close();
+});
+
 test("errors keep their code; a silent helper times out; a dropped helper fails the call plainly", async () => {
   const hub = new UiaHelperHub("t");
   const port = await hub.listen();
@@ -1779,6 +1793,7 @@ namespace System.Windows.Automation {
 }
 public static class TrellisUiaInput {
   public static bool IsChild(IntPtr parent, IntPtr h) { return parent.ToInt64() == 100 && h.ToInt64() > 100 && h.ToInt64() < 200; }
+  public static bool IsPasswordBox(IntPtr h) { return h.ToInt64() == 150; }
 }
 '@
 } catch { [Console]::Error.WriteLine("the fakes did not compile: $($_.Exception.Message)"); exit 9 }
@@ -1811,6 +1826,8 @@ foreach ($t in 'Window', 'Pane', 'Group', 'Custom', 'Document') { Run-Case "fall
 Run-Case 'fallback edit without keyboard focus' $null 102 @($frame, (New-El 102 $false $false 'Edit' $null))
 Run-Case 'fallback edit with keyboard focus' $null 102 @($frame, (New-El 102 $false $true 'Edit' $null))
 Run-Case 'fallback password box without keyboard focus' $null 102 @($frame, (New-El 102 $true $false 'Edit' $null))
+# cu45: the window itself says it is a password box; UI Automation shows only a focused Pane that is not marked as one
+Run-Case 'classic password box that UI Automation shows as a plain Pane' $null 150 @($frame, (New-El 150 $false $true 'Pane' $null))
 `;
 
 test("cu41: FocusPasswordCheck itself, run in PowerShell over a faked UI Automation, refuses a password box and says when the focus was not read", (t) => {
@@ -1840,5 +1857,294 @@ test("cu41: FocusPasswordCheck itself, run in PowerShell over a faked UI Automat
     { name: "fallback edit without keyboard focus", ...unread },
     { name: "fallback edit with keyboard focus", ...clean },
     { name: "fallback password box without keyboard focus", ...refused },
+    { name: "classic password box that UI Automation shows as a plain Pane", ...refused },
   ], r.stderr);
+});
+
+// --- v1.4.0 cu45: an app's own Save As, Open and other dialogs ---------------------------------------------------------------
+// Why: the 1.4.5 full test failed at the File name box of every Save As and Open window (docs/v1.4.0/cu45/README.md). The helper's
+// request handling RUNS here whole, with its real C# (TrellisUiaInput, TrellisUiaFront), in Windows PowerShell; only Windows itself is
+// faked: every [DllImport] of those classes goes to FakeOs, a small desktop of windows with owners, a front window, a focus and texts.
+// No real window is looked at, no real key or button is sent.
+const OS_TYPES = String.raw`
+namespace System.Windows.Automation {
+  public class ControlType {
+    public readonly string Name; ControlType(string n) { Name = n; }
+    public string ProgrammaticName { get { return "ControlType." + Name; } }
+    public static readonly ControlType Window = new ControlType("Window"), Pane = new ControlType("Pane"), Group = new ControlType("Group"), Custom = new ControlType("Custom"), Document = new ControlType("Document");
+  }
+  public class ValuePattern { public static readonly object Pattern = "Value"; }
+  public struct Box { public double X, Y, Width, Height; public bool IsEmpty { get { return Width <= 0; } } }
+  // every control is a Pane with no pattern, as the helper reads a classic dialog (docs/v1.4.0/cu36-fulltest-144-diagnose.md E2)
+  public class Info {
+    FakeWin w; public Info(FakeWin x) { w = x; }
+    public int NativeWindowHandle { get { return w.H; } } public string Name { get { return w.Title; } } public string ClassName { get { return w.Cls; } }
+    public int ProcessId { get { return w.Pid; } } public bool IsPassword { get { return false; } } public bool HasKeyboardFocus { get { return FakeOs.Focus == w.H; } }
+    public ControlType ControlType { get { return w.Parent == 0 ? ControlType.Window : ControlType.Pane; } }
+    public Box BoundingRectangle { get { Box b = new Box(); b.X = w.L; b.Y = w.T; b.Width = w.R - w.L; b.Height = w.B - w.T; return b; } }
+  }
+  public class AutomationElement {
+    public FakeWin W; public AutomationElement(FakeWin w) { W = w; }
+    public Info Current { get { return new Info(W); } }
+    public static AutomationElement FromHandle(IntPtr h) { FakeWin w = FakeOs.Get(h); if (w == null) throw new ArgumentException("no window"); return new AutomationElement(w); }
+    public static AutomationElement FocusedElement { get { FakeWin w = FakeOs.Get((IntPtr)FakeOs.Focus); return w == null ? null : new AutomationElement(w); } }
+  }
+  public class TreeWalker {
+    public static readonly TreeWalker RawViewWalker = new TreeWalker();
+    public AutomationElement GetParent(AutomationElement e) { FakeWin w = FakeOs.Get((IntPtr)e.W.Parent); return w == null ? null : new AutomationElement(w); }
+  }
+}
+public class TrellisUiaNative { public static int Elevated(int pid) { return pid == 66 ? 1 : 0; } }   // program 66 runs as administrator
+public class FakeWin {
+  public int H, Parent, Owner, Pid, L, T, R, B, Style; public string Cls, Title, Text = "";
+  public bool Disabled, Hidden, Iconic, Deaf;   // Deaf: takes messages and does nothing with them
+}
+public static class FakeOs {
+  public static List<FakeWin> Z = new List<FakeWin>();   // front to back
+  public static List<string> Log = new List<string>();
+  public static int Fg, Focus, IdleMs = 600000, Keys, MoveAt, MoveTo, Cx, Cy;   // after MoveAt keys, window MoveTo comes to the front
+  public static FakeWin Get(IntPtr h) { int n = (int)h.ToInt64(); return Z.Find(delegate(FakeWin w) { return w.H == n; }); }
+  public static bool Shown(FakeWin w) { return w != null && !w.Hidden; }
+  public static FakeWin Root(FakeWin w) { while (w != null && w.Parent != 0) w = Get((IntPtr)w.Parent); return w; }
+  public static int RootOf(IntPtr h, uint how) { FakeWin w = Root(Get(h)); while (how == 3 && w != null && w.Owner != 0) w = Get((IntPtr)w.Owner); return w == null ? 0 : w.H; }
+  static bool In(FakeWin w, int x, int y) { return x >= w.L && y >= w.T && x < w.R && y < w.B; }
+  public static int Child(IntPtr h, int x, int y) { FakeWin p = Get(h); FakeWin k = Z.Find(delegate(FakeWin w) { return w.Parent == p.H && Shown(w) && !w.Disabled && In(w, x, y); }); return k == null ? p.H : k.H; }
+  public static int At(int x, int y) {
+    FakeWin w = Z.Find(delegate(FakeWin t) { return t.Parent == 0 && Shown(t) && !t.Iconic && In(t, x, y); });
+    if (w == null) return 0; int h = w.H; for (;;) { int k = Child((IntPtr)h, x, y); if (k == h) return h; h = k; }
+  }
+  public static bool Front(IntPtr h) { FakeWin w = Get(h); Fg = w.H; Log.Add("front " + w.H); if (Root(Get((IntPtr)Focus)) != w) { FakeWin k = Z.Find(delegate(FakeWin c) { return c.Parent == w.H; }); Focus = w.Disabled ? 0 : k == null ? w.H : k.H; } return true; }
+  // the last window of the app that was active: here the one nearest the front that is owned by it
+  public static int Popup(IntPtr h) { int n = (int)h.ToInt64(); FakeWin p = Z.Find(delegate(FakeWin w) { return w.Owner == n && Shown(w); }); return p == null ? n : p.H; }
+  public static void Mouse(uint f, int dx, int dy) {
+    if ((f & 1) != 0) { Cx = (int)Math.Round(dx * 1999.0 / 65535); Cy = (int)Math.Round(dy * 1999.0 / 65535); return; }
+    if ((f & 2) == 0) return;
+    int h = At(Cx, Cy); Log.Add("click " + h); FakeWin r = Root(Get((IntPtr)h)); if (r != null && !r.Disabled) { Fg = r.H; Focus = h; }
+  }
+  public static void Kbd(ushort vk, ushort scan, uint f) {
+    if ((f & 2) != 0) return;
+    FakeWin w = Get((IntPtr)Focus);
+    if ((f & 4) != 0) { if (w != null) w.Text += (char)scan; } else Log.Add("key " + vk + " to " + Focus);
+    if (++Keys == MoveAt) { Fg = MoveTo; Focus = MoveTo; }
+  }
+  public static bool Post(IntPtr h, uint m, IntPtr w) {
+    FakeWin x = Get(h);
+    if (m == 0x102) { if (!x.Deaf) x.Text += (char)w.ToInt64(); } else if (m == 0x201) Log.Add("post click " + x.H); else if (m == 0x100) Log.Add("post key " + w + " to " + x.H);
+    return true;
+  }
+  public static IntPtr Ask(IntPtr h, uint m) { FakeWin w = Get(h); return (IntPtr)(m == 0xE ? w.Text.Length : 0); }
+  public static string Program(int pid) { return pid == 40 ? "PickerHost" : pid == 50 ? "CredentialUIBroker" : pid == 30 ? "other" : "Notepad"; }
+}
+`;
+/** What each user32 call of the two classes becomes, by name. A call that is not here fails the harness, it never reaches Windows. */
+const OS_CALLS: Record<string, string> = {
+  PostMessage: "return FakeOs.Post(h, msg, w);",
+  ChildWindowFromPointEx: "FakeWin p = FakeOs.Get(parent); return (IntPtr)FakeOs.Child(parent, p.L + pt.X, p.T + pt.Y);",
+  ScreenToClient: "FakeWin w = FakeOs.Get(h); pt.X -= w.L; pt.Y -= w.T; return true;",
+  GetWindowRect: "FakeWin w = FakeOs.Get(h); r = new RECT(); if (w == null) return false; r.Left = w.L; r.Top = w.T; r.Right = w.R; r.Bottom = w.B; return true;",
+  IsWindow: "return FakeOs.Get(h) != null;",
+  IsIconic: "return FakeOs.Get(h).Iconic;",
+  IsChild: "return FakeOs.Get(h) != null && FakeOs.Get(h).Parent != 0 && FakeOs.RootOf(h, 2) == (int)parent.ToInt64();",
+  GetClassName: "FakeWin w = FakeOs.Get(h); if (w != null) s.Append(w.Cls); return s.Length;",
+  GetWindowText: "FakeWin w = FakeOs.Get(h); if (w != null) s.Append(w.Title); return s.Length;",
+  GetWindowTextLength: "return FakeOs.Get(h).Title.Length;",
+  GetForegroundWindow: "return (IntPtr)FakeOs.Fg;",
+  GetWindowThreadProcessId: "FakeWin w = FakeOs.Get(h); pid = w == null ? 0u : (uint)w.Pid; return pid;",
+  GetGUIThreadInfo: "FakeWin f = FakeOs.Get((IntPtr)FakeOs.Focus); info.hwndFocus = f != null && f.Pid == tid ? (IntPtr)f.H : IntPtr.Zero; return true;",
+  SendMessageTimeout: "result = FakeOs.Ask(h, msg); return (IntPtr)1;",
+  GetTextTimeout: "text.Append(FakeOs.Get(h).Text); result = IntPtr.Zero; return (IntPtr)1;",
+  GetWindowLong: "return index == -16 ? FakeOs.Get(h).Style : 0;",
+  MapVirtualKey: "return 0;",
+  SendInput: "foreach (INPUT x in inputs) { if (x.type == 0) FakeOs.Mouse(x.u.mi.dwFlags, x.u.mi.dx, x.u.mi.dy); else FakeOs.Kbd(x.u.ki.wVk, x.u.ki.wScan, x.u.ki.dwFlags); } return n;",
+  GetLastInputInfo: "li.dwTime = unchecked((uint)(Environment.TickCount - FakeOs.IdleMs)); return true;",
+  SetForegroundWindow: "return FakeOs.Front(h);",
+  BringWindowToTop: "return true;",
+  ShowWindow: "FakeOs.Get(h).Iconic = false; return true;",
+  AttachThreadInput: "return true;",
+  GetCurrentThreadId: "return 1;",
+  WindowFromPoint: "return (IntPtr)FakeOs.At(p.X, p.Y);",
+  GetAncestor: "return (IntPtr)FakeOs.RootOf(h, flags);",
+  GetSystemMetrics: "return i >= 78 ? 2000 : 0;",
+  OpenInputDesktop: "return (IntPtr)1;",
+  GetUserObjectInformation: 'info.Append("Default"); needed = 0; return true;',
+  CloseDesktop: "return true;",
+  EnumWindows: "foreach (FakeWin w in FakeOs.Z.ToArray()) if (w.Parent == 0) f((IntPtr)w.H, l); return true;",
+  GetWindow: 'if (cmd != 4) throw new Exception("only GW_OWNER"); FakeWin w = FakeOs.Get(h); return w == null ? IntPtr.Zero : (IntPtr)w.Owner;',
+  GetLastActivePopup: "return (IntPtr)FakeOs.Popup(h);",
+  IsWindowEnabled: "FakeWin w = FakeOs.Get(h); return w != null && !w.Disabled;",
+  IsWindowVisible: "return FakeOs.Shown(FakeOs.Get(h));",
+  DwmGetWindowAttribute: "value = 0; return 0;",
+};
+interface OsWin { h: number; parent?: number; owner?: number; pid?: number; rect: [number, number, number, number]; cls: string; title?: string; text?: string; style?: number; disabled?: boolean; hidden?: boolean; deaf?: boolean }
+interface OsCase { name: string; z: OsWin[]; fg: number; focus?: number; idle?: number; moveAt?: number; moveTo?: number; reqs: { m: string; p: Record<string, unknown> }[] }
+interface OsAnswer { answers: { ok: boolean; r?: Record<string, unknown> & { delivered?: boolean }; code?: string; message?: string }[]; log: string[]; fg: number; texts: Record<string, string> }
+
+// Notepad (100) with its text box; its Save As window (200, owned by it) with the File name box and Save; another program (300).
+const NOTE: OsWin = { h: 100, rect: [0, 0, 800, 600], cls: "Notepad", title: "a.txt - Notepad" };
+const NOTE_TEXT: OsWin = { h: 101, parent: 100, rect: [0, 50, 800, 600], cls: "RichEditD2DPT", text: "doc" };
+const DLG: OsWin = { h: 200, owner: 100, rect: [100, 100, 900, 700], cls: "#32770", title: "Save as" };
+const NAME_BOX: OsWin = { h: 201, parent: 200, rect: [200, 500, 600, 520], cls: "Edit", text: "a.txt" };
+const SAVE: OsWin = { h: 202, parent: 200, rect: [820, 640, 880, 670], cls: "Button", title: "Save" }; // outside Notepad's own frame
+const OTHER: OsWin = { h: 300, pid: 30, rect: [150, 450, 700, 560], cls: "Chrome_WidgetWin_1", title: "Mail" };
+const saving = (over: Partial<OsWin> = {}, box: Partial<OsWin> = {}): OsWin[] => [{ ...DLG, ...over }, { ...NAME_BOX, ...box, pid: over.pid }, { ...SAVE, pid: over.pid }, { ...NOTE, disabled: true }, NOTE_TEXT];
+const FRONT = { route: "foreground", system: true };
+const inp = (verb: string, more: Record<string, unknown>, handle = 100) => ({ m: "input", p: { handle: String(handle), verb, ...more } });
+const clickOn = (rid: number, more: Record<string, unknown> = FRONT, handle = 100) => inp("click", { at: { runtimeId: String(rid) }, button: "left", count: 1, ...more }, handle);
+const typed = (text: string, more: Record<string, unknown> = FRONT, handle = 100) => inp("type", { text, ...more }, handle);
+const enter = (more: Record<string, unknown> = FRONT) => inp("key", { key: { mods: [], vk: 13 }, ...more });
+
+const OS_CASES: OsCase[] = [
+  { name: "ref", z: saving(), fg: 200, focus: 202, reqs: [clickOn(201), typed("x"), enter()] },
+  { name: "by handle", z: saving(), fg: 200, focus: 202, reqs: [clickOn(201, FRONT, 200), typed("x", FRONT, 200)] },
+  { name: "point", z: saving(), fg: 200, focus: 202, reqs: [inp("click", { at: { x: 300, y: 510 }, button: "left", count: 1, ...FRONT })] },
+  { name: "windows", z: [{ ...OTHER }, ...saving(), { h: 400, owner: 100, rect: [0, 0, 9, 9], cls: "tooltips_class32", title: "Close" }, { h: 401, owner: 100, rect: [0, 0, 9, 9], cls: "#32770", hidden: true }], fg: 300, reqs: [{ m: "windows", p: {} }, { m: "isElevated", p: { handle: "200" } }] },
+  { name: "behind", z: [OTHER, ...saving()], fg: 300, focus: 300, reqs: [typed("x")] },
+  { name: "covered", z: [OTHER, ...saving()], fg: 200, focus: 201, reqs: [clickOn(201)] },
+  { name: "covered same program", z: [{ ...OTHER, pid: 10 }, ...saving()], fg: 200, focus: 201, reqs: [clickOn(201)] },
+  { name: "picker process", z: saving({ pid: 40 }), fg: 200, focus: 202, reqs: [clickOn(201), typed("x")] },
+  { name: "security prompt", z: saving({ pid: 50 }), fg: 200, focus: 201, reqs: [clickOn(201), typed("x"), enter(), typed("x", {}), clickOn(201, {}), { m: "act", p: { handle: "100", runtimeId: "201", verb: "focus" } }, { m: "windows", p: {} }] },
+  { name: "administrator", z: saving({ pid: 66 }), fg: 200, focus: 201, reqs: [clickOn(201), typed("x"), enter()] },
+  { name: "password", z: saving({}, { style: 0x20 }), fg: 200, focus: 201, reqs: [typed("x"), enter(), typed("x", {}), typed("x", { at: { runtimeId: "201" } }), enter({ at: { runtimeId: "201" } })] },
+  { name: "owner active", z: saving(), fg: 200, focus: 201, idle: 300, reqs: [typed("x")] },
+  { name: "owner takes the front", z: [...saving(), OTHER], fg: 200, focus: 201, moveAt: 2, moveTo: 300, reqs: [typed("wxyz")] },
+  { name: "own question comes up", z: [{ h: 210, owner: 200, rect: [300, 300, 500, 400], cls: "#32770", title: "Confirm" }, ...saving()], fg: 200, focus: 201, moveAt: 2, moveTo: 210, reqs: [typed("wxyz")] },
+  { name: "nested", z: [{ h: 210, owner: 200, rect: [300, 300, 500, 400], cls: "#32770", title: "Confirm" }, { h: 211, parent: 210, rect: [310, 350, 350, 370], cls: "Button", title: "No" }, ...saving({ disabled: true }), OTHER], fg: 300, focus: 300, reqs: [clickOn(211), enter()] },
+  { name: "background", z: [OTHER, ...saving()], fg: 300, focus: 201, reqs: [clickOn(202, {}), typed("x", { at: { runtimeId: "201" } }), typed("y", {})] },
+  { name: "deaf box", z: saving({}, { deaf: true }), fg: 200, focus: 201, reqs: [typed("x", {}), typed("x\n", {})] },
+  { name: "no dialog", z: [{ ...OTHER, rect: [900, 0, 1200, 300] }, NOTE, NOTE_TEXT], fg: 300, focus: 300, reqs: [clickOn(101), typed("x"), typed("y", {})] },
+];
+const OS_RUN = String.raw`
+function TopWindows { foreach ($w in [FakeOs]::Z) { if (-not $w.Parent -and -not $w.Owner -and -not $w.Hidden) { $AE::new($w) } } }
+function Get-Process { [CmdletBinding()] param([int]$Id) [pscustomobject]@{ ProcessName = [FakeOs]::Program($Id) } }
+foreach ($c in (ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@CASES@@'))))) {
+  [FakeOs]::Z.Clear(); [FakeOs]::Log.Clear(); $map = @{}
+  foreach ($x in $c.z) {
+    $w = New-Object FakeWin; $w.H = $x.h; $w.Parent = [int]$x.parent; $w.Owner = [int]$x.owner; $w.Pid = $(if ($x.pid) { $x.pid } else { 10 }); $w.L, $w.T, $w.R, $w.B = $x.rect
+    $w.Cls = $x.cls; $w.Title = [string]$x.title; $w.Text = [string]$x.text; $w.Style = [int]$x.style; $w.Disabled = [bool]$x.disabled; $w.Hidden = [bool]$x.hidden; $w.Deaf = [bool]$x.deaf
+    [FakeOs]::Z.Add($w); $map[[string]$x.h] = $AE::new($w)
+  }
+  $script:cache = @{ '100' = $map; '200' = $map }
+  [FakeOs]::Fg = $c.fg; [FakeOs]::Focus = [int]$c.focus; [FakeOs]::Keys = 0; [FakeOs]::MoveAt = [int]$c.moveAt; [FakeOs]::MoveTo = [int]$c.moveTo
+  $answers = @(foreach ($q in $c.reqs) {
+    [FakeOs]::IdleMs = $(if ($c.idle) { $c.idle } else { 600000 })
+    try { [ordered]@{ ok = $true; r = (Handle $q) } } catch {
+      $ex = $_.Exception; while (-not $ex.Data['code'] -and $ex.InnerException) { $ex = $ex.InnerException }
+      [ordered]@{ ok = $false; code = [string]$ex.Data['code']; message = $ex.Message }
+    }
+  })
+  $texts = [ordered]@{}; foreach ($w in [FakeOs]::Z) { if ($w.Text) { $texts[[string]$w.H] = $w.Text } }
+  [Console]::Out.WriteLine((ConvertTo-Json -Compress -Depth 8 -InputObject ([ordered]@{ name = $c.name; answers = $answers; log = [string[]][FakeOs]::Log.ToArray(); fg = [FakeOs]::Fg; texts = $texts })))
+}
+`;
+
+let osAnswers: Map<string, OsAnswer> | undefined;
+function osRun(): Map<string, OsAnswer> {
+  if (osAnswers) return osAnswers;
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const classOf = (name: string): string => {
+    const at = ps.indexOf(`public class ${name} {`);
+    const code = ps.slice(at, ps.indexOf("\n'@", at)).replace(/\[DllImport\([^\n]*?\)\] ((?:public )?static) extern ([^;(]+?)(\w+)\(([^;]*)\);/g, (_all, mods: string, type: string, fn: string, args: string) => {
+      assert.ok(OS_CALLS[fn], `the fake desktop has no ${fn}`);
+      return `${mods} ${type}${fn}(${args}) { ${OS_CALLS[fn]} }`;
+    });
+    assert.doesNotMatch(code, /DllImport|\bextern\b/, "nothing left that calls Windows");
+    return code.replaceAll("Process.GetProcessById((int)pid)", "Process.GetCurrentProcess()").replaceAll("return p.ProcessName;", "return FakeOs.Program((int)pid);");
+  };
+  const usings = "using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Threading;";
+  const functions = ps.slice(ps.indexOf("\n$script:cache = @{}"), ps.indexOf("\n$client = New-Object"));
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `Add-Type -TypeDefinition @'\n${usings}\n${OS_TYPES}\n${classOf("TrellisUiaInput")}\n${classOf("TrellisUiaFront")}\n'@`,
+    "$AE = [System.Windows.Automation.AutomationElement]",
+    functions,
+    OS_RUN.replace("@@CASES@@", Buffer.from(JSON.stringify(OS_CASES)).toString("base64")),
+  ].join("\n");
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$s=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($s))"], { input: script, encoding: "utf8", timeout: 120_000, ...PS_WHERE });
+  const lines = (r.stdout ?? "").trim().split(/\r?\n/).filter((l) => l.startsWith("{")).map((l) => JSON.parse(l) as OsAnswer & { name: string });
+  assert.equal(lines.length, OS_CASES.length, `the harness itself failed (${r.status} ${r.error ?? ""}): ${r.stdout}\n${r.stderr}`);
+  return (osAnswers = new Map(lines.map((l) => [l.name, l])));
+}
+const osTest = (name: string, fn: (of: (c: string) => OsAnswer) => void): void => {
+  test(`cu45: ${name}`, (t) => (launchShell() === "powershell.exe" ? fn((c) => osRun().get(c)!) : t.skip("no Windows PowerShell on this machine, so the helper's input code cannot run")));
+};
+const allSent = (a: OsAnswer): void => assert.deepEqual(a.answers.map((x) => x.r?.delivered ?? `${x.code}: ${x.message}`), a.answers.map(() => true));
+const allRefused = (a: OsAnswer, code: string): void => assert.deepEqual(a.answers.map((x) => (x.ok ? "sent" : x.code)), a.answers.map(() => code), JSON.stringify(a.answers));
+
+osTest("with a Save As window open, click, type and Enter at its File name box go through on route foreground", (of) => {
+  const a = of("ref");
+  allSent(a);
+  assert.deepEqual([a.log, a.texts["201"], a.texts["101"]], [["click 201", "key 13 to 201"], "a.txtx", "doc"], "the box got it, the document behind did not");
+  const h = of("by handle");
+  allSent(h);
+  assert.deepEqual([h.log, h.texts["201"]], [["click 201"], "a.txtx"]);
+  const p = of("point");
+  allSent(p);
+  assert.deepEqual(p.log, ["click 201"], "a point of the app's window that its dialog covers is the dialog's");
+});
+osTest("the dialog is on the window list with its owner, and is found by its handle; tooltips and hidden windows are not", (of) => {
+  const [list, elevated] = of("windows").answers;
+  const wins = list!.r as unknown as Record<string, unknown>[];
+  assert.deepEqual(wins.map((w) => [w["handle"], w["owner"]]), [["300", undefined], ["100", undefined], ["200", "100"]], JSON.stringify(list));
+  assert.deepEqual(wins[2], { handle: "200", title: "Save as", className: "#32770", pid: 10, process: "Notepad", owner: "100" });
+  assert.deepEqual(elevated, { ok: true, r: false }, "asking for the dialog itself no longer answers uia_no_window");
+});
+osTest("the open dialog comes to the front, not the window it has disabled", (of) => {
+  const a = of("behind");
+  allSent(a);
+  assert.deepEqual([a.log, a.fg, a.texts["201"] ?? "", a.texts["101"]], [["front 200"], 200, "a.txtx", "doc"]);
+});
+osTest("a window the app does not own that covers the point is still refused, also one of the same program", (of) => {
+  for (const c of ["covered", "covered same program"]) {
+    allRefused(of(c), "background_unavailable");
+    assert.match(of(c).answers[0]!.message!, /another window covers that point/);
+    assert.deepEqual(of(c).log, [], "nothing was clicked");
+  }
+});
+osTest("the owner chain decides, not the program: a picker in another process is the app's window", (of) => {
+  allSent(of("picker process"));
+  assert.equal(of("picker process").texts["201"], "a.txtx");
+});
+osTest("a Windows security prompt and an administrator's window stay refused although the app owns them", (of) => {
+  const s = of("security prompt");
+  const list = s.answers.pop()!;
+  allRefused(s, "secure_desktop");
+  assert.deepEqual([s.log, s.texts["201"]], [[], "a.txt"]);
+  assert.deepEqual((list.r as unknown as { handle: string }[]).map((w) => w.handle), ["100"], "nor is it listed");
+  allRefused(of("administrator"), "uia_elevated");
+  assert.deepEqual([of("administrator").log, of("administrator").texts["201"]], [[], "a.txt"]);
+});
+osTest("a password box in a dialog is refused on every way of typing, although UI Automation shows it as a plain Pane", (of) => {
+  allRefused(of("password"), "uia_not_supported");
+  for (const x of of("password").answers) assert.match(x.message!, /a password field is never written by an agent/);
+  assert.deepEqual([of("password").log, of("password").texts["201"]], [[], "a.txt"]);
+});
+osTest("the owner's own mouse, keyboard or another window in front still stops the act, and so does the app's own next question", (of) => {
+  allRefused(of("owner active"), "user_active");
+  assert.equal(of("owner active").texts["201"], "a.txt");
+  for (const [c, w] of [["owner takes the front", "300"], ["own question comes up", "210"]] as const) {
+    allRefused(of(c), "user_active");
+    assert.deepEqual([of(c).texts["201"], of(c).texts[w]], ["a.txtwx", undefined], `${c}: the rest of the text went nowhere`);
+  }
+});
+osTest("a question a dialog asks (dialog of a dialog) is the app's window too", (of) => {
+  const a = of("nested");
+  allSent(a);
+  assert.deepEqual(a.log, ["front 210", "click 211", "key 13 to 211"]);
+});
+osTest("in the background a dialog's button is clicked and its box typed into, without coming to the front", (of) => {
+  const a = of("background");
+  allSent(a);
+  assert.deepEqual([a.log, a.texts["201"], a.fg], [["post click 202"], "a.txtxy", 300]);
+});
+osTest("text that did not arrive in a box that can be read is not called sent: the answer says click it, then type on route foreground", (of) => {
+  const [plain, line] = of("deaf box").answers;
+  assert.equal(plain!.code, "background_unavailable", JSON.stringify(plain));
+  assert.match(plain!.message!, /did not arrive.*Click the box with route foreground, then type with route foreground/);
+  assert.equal(line!.r?.delivered, true, "a new line may have sent the text and emptied the box, so it is not called failed");
+  assert.match(String(line!.r?.["focusWarning"]), /look again before you type it a second time/);
+});
+osTest("an app without a dialog works as before", (of) => {
+  const a = of("no dialog");
+  allSent(a);
+  assert.deepEqual([a.log, a.texts["101"], a.texts["300"]], [["front 100", "click 101"], "docxy", undefined]);
 });

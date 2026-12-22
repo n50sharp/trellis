@@ -1,0 +1,25 @@
+
+helper sha256 2a0b684fde8cd24f
+  Notepad running before: 0
+  opened Notepad 10158382
+  click the text area, foreground -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  type the text -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  ctrl+shift+s (Save as) -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  dialog on the list: {"handle":"3805308","title":"Save as","className":"#32770","pid":63864,"process":"Notepad","owner":"10158382"}
+  File name box: Pane class=Edit id=1001 patterns=[] password=False; button: Pane "Save"
+  type "bg" at the box, BACKGROUND -> {"ok":true,"r":{"delivered":true,"route":"window_message","via":"WM_CHAR","child":"Edit","focusChanged":false,"front":false}}
+  the same box in the app window's own tree: True
+    (a window of another program at 678,902, 1510448)
+  another program's always-on-top window lies over the box: click -> {"ok":false,"e":{"code":"background_unavailable","message":"another window covers that point; Kheira does not click into it"}}
+    (a window of another program at 0,0, 21891248)
+  another program is in front: True
+  click the box, foreground, asked on the app window -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":true,"front":true}}
+  in front now: the dialog True
+  ctrl+a -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  type the path, no ref, asked on the app window -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  click the button, foreground, asked on the dialog itself -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  dialog still on the list: False
+  FILE exists: True; text: [cu45      proof]
+  ctrl+w on this run's own saved tab -> {"ok":true,"r":{"delivered":true,"route":"system_input","via":"SendInput","focusChanged":false,"front":true}}
+  this run's tab is gone: True
+done

@@ -1,0 +1,9 @@
+folder ready
+helper sha256 2a0b684fde8cd24f
+    time 4: [cu45 li]
+    time 8: [cu45 li]
+    time 10: [cu45 liv]
+    time 13: [cu45 oof]
+  typed 20 times on route foreground, wrong 4 times
+  this run's tab is gone: True; tabs before 2, now 2
+done

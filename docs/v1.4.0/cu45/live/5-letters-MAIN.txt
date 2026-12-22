@@ -1,0 +1,17 @@
+folder ready
+helper sha256 7b242517b6719665
+    time 2: [cu45 live]
+    time 3: [cu45 liv]
+    time 5: [cu45 live ]
+    time 6: [cu45 li]
+    time 8: [cu45 live ]
+    time 10: [cu45 live proo]
+    time 11: [cu45 liv]
+    time 13: [cu45 li]
+    time 17: [cu45 live]
+    time 18: [cu45 ]
+    time 19: [cu45 live]
+    time 20: [cu45 liv]
+  typed 20 times on route foreground, wrong 12 times
+  this run's tab is gone: True; tabs before 16, now 16
+done
