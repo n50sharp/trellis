@@ -17,6 +17,7 @@ import { actionWords, outcomeWords, type MissionAgentPort } from "../../mission/
 // session.warm reaches the agent via AuxTurns.warm and overlordRunTurn.
 import { registerWarmSession, shortCache } from "../../mission/src/assist/assist.ts";
 import { STILL_ANSWERING_LINE } from "../../mission/src/assist/turn_queue.ts";
+import { nodeAgentNames } from "./agents.ts";
 
 /** The slice of the aux.v1 client the turn runner needs (a JsonRpcPeer in production, a fake in tests). */
 export interface AuxRpc {
@@ -258,8 +259,12 @@ export async function createAuxTurns(rpc: AuxRpc): Promise<AuxTurns> {
       await rpc.call("session.warm", { agent, session_id });
     },
     async listAgents() {
-      const r = await rpc.call<{ agents?: Array<{ agent: string }> }>("agent.list", {});
       lastListWarmer = (agent, session_id) => rpc.call("session.warm", { agent, session_id }).then(() => undefined);
+      // cu43: only the names are wanted here, and agent.list also reads every chat message in the ledger to count
+      // sessions. This process's own profiles answer; agent.list is asked only where there are none.
+      const local = nodeAgentNames();
+      if (local.length > 0) return local;
+      const r = await rpc.call<{ agents?: Array<{ agent: string }> }>("agent.list", {});
       return (r.agents ?? []).map((a) => a.agent);
     },
     async close() {

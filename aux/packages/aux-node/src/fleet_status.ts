@@ -165,8 +165,8 @@ export function wrapMissionsCoreWithPageUrls(
     subscribe: (kinds, cb) => base.subscribe(kinds, cb),
     ledgerAppend: (events) => base.ledgerAppend(events),
     reply: (corrId, payload) => base.reply(corrId, payload),
-    ledgerRead: (from_seq, limit) => base.ledgerRead(from_seq, limit),
-    ...(base.ledgerReadImported ? { ledgerReadImported: (from_seq, limit) => base.ledgerReadImported!(from_seq, limit) } : {}),
+    ledgerRead: (from_seq, limit, kinds) => base.ledgerRead(from_seq, limit, kinds),
+    ...(base.ledgerReadImported ? { ledgerReadImported: (from_seq, limit, kinds) => base.ledgerReadImported!(from_seq, limit, kinds) } : {}),
     async call<T = unknown>(method: string, params?: unknown): Promise<T> {
       const res = await base.call<T>(method, params);
       if (method === "fleet.status") {

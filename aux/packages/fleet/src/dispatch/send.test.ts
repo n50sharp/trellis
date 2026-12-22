@@ -248,3 +248,12 @@ test("bodyFor: null keeps the task ready for a later pass (skipped with a reason
   const next = await d.dispatchReady();
   assert.deepEqual(next.sent.map((s) => s.task_id), ["t1"]);
 });
+
+test("cu43: with no ready task a pass does not ask for the minion list", async () => {
+  const q = new FakeQueue();
+  q.add({ task_id: "t1", assignee: "minion:n-b", state: "done" });
+  let asked = 0;
+  const d = new Dispatcher({ queue: q, fleet: new FakeSend(), minions: () => (asked++, minions) });
+  await d.dispatchReady();
+  assert.equal(asked, 0, `minions() called ${asked} times`);
+});

@@ -965,8 +965,9 @@ async function recommendationLines(ledger: AdviceLedger, mission_id: string, sin
       if (batch.length < ADVICE_BATCH) return;
     }
   };
-  await readAll((from, limit) => ledger.ledgerRead(from, limit), (e) => e.seq);
-  if (ledger.ledgerReadImported) await readAll((from, limit) => ledger.ledgerReadImported!(from, limit), (e) => e.import_seq ?? 0);
+  const kinds = ["mission_recommendation"]; // cu43: without this the core sends the whole ledger
+  await readAll((from, limit) => ledger.ledgerRead(from, limit, kinds), (e) => e.seq);
+  if (ledger.ledgerReadImported) await readAll((from, limit) => ledger.ledgerReadImported!(from, limit, kinds), (e) => e.import_seq ?? 0);
   return found
     .sort((a, b) => a.at - b.at)
     .slice(-ADVICE_LINES)

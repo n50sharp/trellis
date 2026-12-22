@@ -63,6 +63,20 @@ export interface AgentListItem {
 }
 
 /** Options of one launch (the background agent: CPU cap and its own runtime entrypoint). */
+/** The config dir of this process's AgentManager (the one that answers agent.list), for nodeAgentNames. */
+let managedConfigDir: string | undefined;
+
+/**
+ * The names of this node's agents: its AgentManager's profiles on disk, the background agent last (so "the first agent"
+ * is never it). Reads no ledger: agent.list also counts every agent's sessions from the whole chat history
+ * (docs/v1.4.0/cu43/README.md). Empty when this process runs no AgentManager.
+ */
+export function nodeAgentNames(): string[] {
+  if (managedConfigDir === undefined) return [];
+  const names = listAgentProfiles(managedConfigDir).map((p) => p.agent);
+  return [...names.filter((a) => a !== BACKGROUND_AGENT), ...names.filter((a) => a === BACKGROUND_AGENT)];
+}
+
 export interface StartAgentOptions {
   caps?: { cpu_pct?: number; mem_bytes?: number; procs?: number };
   entrypoint?: string;
@@ -399,6 +413,7 @@ export class AgentManager {
   constructor(opts: AgentManagerOptions) {
     this.core = opts.core;
     this.configDir = opts.configDir;
+    managedConfigDir = opts.configDir;
     this.memory = opts.memory ?? null;
     this.busExtensions = opts.busExtensions;
     this.agentEntrypoint = opts.agentEntrypoint ?? DEFAULT_AGENT_ENTRYPOINT;
@@ -983,6 +998,7 @@ export class AgentManager {
   }
 
   closeAll(): void {
+    if (managedConfigDir === this.configDir) managedConfigDir = undefined;
     this.stopIdleTimer();
     for (const entry of this.active.values()) {
       entry.peer.close();

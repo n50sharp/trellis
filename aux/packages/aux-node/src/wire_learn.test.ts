@@ -3521,3 +3521,25 @@ test("wire_learn keeps every name it exported before the N16b split (the explore
   const names = /const \{([^}]*)\} = await imp\("aux-node\/src\/wire_learn\.ts"\)/.exec(bench)![1]!.split(",").map((n) => n.trim());
   for (const name of names) assert.equal(typeof wl[name], "function", `run-explore.mjs needs ${name} from wire_learn.ts`);
 });
+
+test("cu43: the step advice asks the ledger only for mission_recommendation events and returns the same lines", async () => {
+  const ev = (n: number, kind: string, payload: Record<string, unknown>, imported = false): MissionLedgerEvent =>
+    ({ seq: n, ...(imported ? { import_seq: n } : {}), kind, ts: `2026-12-01T00:00:0${n}Z`, payload }) as unknown as MissionLedgerEvent;
+  const rec = (n: number, text: string, mission_id = "m1", imported = false) => ev(n, "mission_recommendation", { mission_id, text }, imported);
+  const own = [ev(1, "user_msg", { text: "hi" }), rec(2, " open the menu "), rec(3, "other mission", "m2"), ev(4, "assistant_msg", { mission_id: "m1", text: "no" }), rec(5, "press save")];
+  const imported = [ev(1, "user_msg", { text: "hi" }, true), rec(4, "scroll down", "m1", true), rec(6, "close the dialog", "m1", true)];
+  const asked: Array<[string, string[] | undefined]> = [];
+  const read = (name: string, list: MissionLedgerEvent[]) => async (from: number, limit: number, kinds?: string[]) => {
+    asked.push([name, kinds]);
+    return list.filter((e) => e.seq >= from && (!kinds || kinds.includes(e.kind))).slice(0, limit);
+  };
+  const ledger = { ledgerRead: read("own", own), ledgerReadImported: read("imported", imported) } as unknown as MissionsCorePort;
+
+  const lines = await nodeStepPort(ledger).advice!({ mission_id: "m1", since_ms: 0 });
+
+  assert.deepEqual(lines, ["open the menu", "scroll down", "press save", "close the dialog"]);
+  assert.deepEqual(asked, [
+    ["own", ["mission_recommendation"]],
+    ["imported", ["mission_recommendation"]],
+  ]);
+});

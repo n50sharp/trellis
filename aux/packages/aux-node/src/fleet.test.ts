@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
+import { generateUuidV7, type CoreClient } from "@trellis/aux-sdk";
+
+import { AgentManager } from "./agents.ts";
 import { assignPayload } from "../../fleet/src/dispatch/index.ts";
 import { loadFleetConfig, nodeDefaultAgent, nodePaneAgent, startFleet, type FleetCorePort, type FleetDelivery, type FleetHandle } from "./fleet.ts";
+import { createAuxTurns, minionAgentsPort, overlordRunTurn, type AuxRpc } from "./wire_turns.ts";
 
 function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "t106-"));
@@ -373,4 +377,158 @@ test("D32: a minion forwards its chat approvals to the overlord as terminal.out,
   assert.equal(got[0]!.request_id, "ap-1");
   assert.equal(got[0]!.summary, "effibit01 (Windows): Run in the terminal: hostname; uptime");
   await oh.close();
+});
+
+// cu43: no look for an agent name may read the message ledger (agent.list counts sessions from seq 1).
+/**
+ * The production chain: a real AgentManager over a counting core with 1,200 message events, served as agent.list to
+ * createAuxTurns; minionAgentsPort(turns) is what startFleet gets as ctx.agents.
+ */
+async function cu43Chain(t: TestContext, profiles: string[]) {
+  const configDir = tmp();
+  fs.mkdirSync(path.join(configDir, "agents"));
+  for (const name of profiles) {
+    fs.writeFileSync(path.join(configDir, "agents", `${name}.toml`), 'schema_version = 1\npersona = "Helper"\nrole = "coder"\nmodel = "claude-sonnet-4-6"\n');
+  }
+  const events = Array.from({ length: 1200 }, (_, i) => ({
+    seq: i + 1,
+    event_id: `m-${i + 1}`,
+    kind: i % 2 ? "assistant_msg" : "user_msg",
+    agent_id: "overlord",
+    session_id: `s-${i % 7}`,
+    ts: "2026-12-01T00:00:00Z",
+    payload: {},
+  }));
+  type Filter = { kinds?: string[]; agent_id?: string };
+  const reads: Filter[] = [];
+  const client = {
+    invoke: async () => ({ launches: [] }),
+    ledgerRead: async (p: { from_seq?: number; limit?: number; filter?: Filter }) => {
+      reads.push(p.filter ?? {});
+      const hit = events.filter(
+        (e) => e.seq >= (p.from_seq ?? 1) && (!p.filter?.kinds || p.filter.kinds.includes(e.kind)) && (!p.filter?.agent_id || p.filter.agent_id === e.agent_id),
+      );
+      return { events: hit.slice(0, p.limit ?? hit.length) };
+    },
+  };
+  const manager = new AgentManager({ core: client as unknown as CoreClient, configDir, idleCheckMs: 0 });
+  t.after(() => manager.closeAll());
+  const turnAgents: string[] = [];
+  let notify: (params: unknown) => void = () => {};
+  const rpc: AuxRpc = {
+    async call<T = unknown>(method: string, params?: unknown): Promise<T> {
+      if (method === "events.subscribe") return { ok: true } as T;
+      if (method === "agent.list") return { agents: await manager.listAgents() } as T;
+      if (method === "chat.send") {
+        const p = params as { agent: string; session_id?: string };
+        turnAgents.push(p.agent);
+        const ids = { agent: p.agent, session_id: p.session_id ?? `s-${turnAgents.length}`, turn_id: `turn-${turnAgents.length}` };
+        setImmediate(() => {
+          notify({ ...ids, type: "message_end", data: { content: [{ type: "text", text: "clicked" }] } });
+          notify({ ...ids, type: "turn_end", data: { stop_reason: "end" } });
+        });
+        return ids as T;
+      }
+      throw new Error(`unexpected RPC method: ${method}`);
+    },
+    onNotification(method, cb) {
+      if (method === "event") notify = cb;
+    },
+  };
+  const turns = await createAuxTurns(rpc);
+  const messageReads = (): number => {
+    const n = reads.filter((f) => f.kinds?.some((k) => k === "user_msg" || k === "assistant_msg" || k === "bg_job_run")).length;
+    t.diagnostic(`${n} ledger.read calls for message kinds`);
+    return n;
+  };
+  return { configDir, turns, turnAgents, reads, messageReads };
+}
+
+async function cu43Overlord(t: TestContext) {
+  const chain = await cu43Chain(t, ["overlord", "background"]);
+  const core = new FakeCore("overlord", { node_id: "ryzen", nodes: [], health: [] });
+  const h = (await startFleet({ core: null, fleetCore: core, stateDir: tmp(), configDir: chain.configDir, tickMs: 60_000, agents: minionAgentsPort(chain.turns), paneController: {} })) as FleetHandle;
+  t.after(() => h.close());
+  await settle();
+  chain.reads.length = 0;
+  const create = async (assignee: string): Promise<string> =>
+    ((await h.handlers["fleet.tasks.create"]!({ idempotency_key: "cu43", title: "look", body: "click the button", assignee, app: { origin: "http://app.test:4173" } })) as { task: { task_id: string } }).task.task_id;
+  const state = async (task_id: string): Promise<string> => ((await h.handlers["fleet.tasks.get"]!({ task_id })) as { task: { state: string } }).task.state;
+  return { ...chain, h, core, create, state };
+}
+
+test("cu43: an idle overlord's ticks read no message events from the ledger", async (t) => {
+  const { h, messageReads } = await cu43Overlord(t);
+  for (let i = 0; i < 3; i++) await h.tick();
+  await settle();
+  const count = messageReads();
+  assert.equal(count, 0, `${count} ledger.read calls`);
+});
+
+test("cu43: selfAgent - a step assigned to the main machine runs on the overlord agent without reading message events", async (t) => {
+  const { h, turnAgents, messageReads, create, state } = await cu43Overlord(t);
+  const task_id = await create("minion:ryzen");
+  await h.tick();
+  for (let i = 0; i < 200 && (await state(task_id)) !== "review"; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(await state(task_id), "review");
+  assert.deepEqual(turnAgents, ["overlord"]);
+  await settle(); // reads started after the step finished count too
+  const count = messageReads();
+  assert.equal(count, 0, `${count} ledger.read calls`);
+});
+
+test("cu43: a ready task that waits for an offline minion causes no message reads on the ticks", async (t) => {
+  const { h, messageReads, create, state } = await cu43Overlord(t);
+  const task_id = await create("minion:gone");
+  for (let i = 0; i < 3; i++) await h.tick();
+  await settle();
+  assert.equal(await state(task_id), "ready");
+  const count = messageReads();
+  assert.equal(count, 0, `${count} ledger.read calls`);
+});
+
+test("cu43: nodeDefaultAgent - a minion's task.assign with no agent runs on the default agent without reading message events", async (t) => {
+  const { configDir, turns, turnAgents, reads, messageReads } = await cu43Chain(t, ["coder", "background"]);
+  const core = new FakeCore("minion");
+  const h = (await startFleet({ core: null, fleetCore: core, stateDir: tmp(), configDir, agents: minionAgentsPort(turns) })) as FleetHandle;
+  t.after(() => h.close());
+  await settle();
+  reads.length = 0;
+  const task = { task_id: generateUuidV7(), title: "look", body: "click the button", skills: [], caps: null, model: null, mission_id: null, app: null };
+  core.deliver("task.assign", "overlord", assignPayload(task as never, generateUuidV7(), generateUuidV7()));
+  const done = () => core.sent.some((s) => s.kind === "task.result");
+  for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(done(), JSON.stringify(core.sent));
+  assert.deepEqual(turnAgents, ["coder"]);
+  await settle();
+  const count = messageReads();
+  assert.equal(count, 0, `${count} ledger.read calls`);
+});
+
+test("cu43: nodePaneAgent - the pane agent is found without reading message events", async (t) => {
+  const { turns, messageReads } = await cu43Chain(t, ["overlord", "background"]);
+  // wire_services.ts:616 passes the strings straight through (an older bug on main, not fixed by cu43)
+  assert.equal(await nodePaneAgent({ listAgents: async () => (await turns.listAgents()).map((agent) => ({ agent })) }), "overlord");
+  const count = messageReads();
+  assert.equal(count, 0, `${count} ledger.read calls`);
+});
+
+test("cu43: overlordRunTurn - the first and second turn run on the overlord agent without reading message events", async (t) => {
+  const { turns, turnAgents, messageReads } = await cu43Chain(t, ["overlord", "background"]);
+  const run = overlordRunTurn(turns);
+  for (let i = 0; i < 2; i++) {
+    const out = await run({ mission_id: "m1", prompt: "plan" } as never);
+    assert.equal(out.text, "clicked");
+  }
+  assert.deepEqual(turnAgents, ["overlord", "overlord"]);
+  const count = messageReads();
+  assert.equal(count, 0, `${count} ledger.read calls`);
+});
+
+test("cu43: a process with no AgentManager profiles still gets the agent names from agent.list", async () => {
+  const turns = await createAuxTurns({
+    call: async <T>(method: string) => (method === "agent.list" ? { agents: [{ agent: "remote-a" }] } : {}) as T,
+    onNotification() {},
+  });
+  assert.deepEqual(await turns.listAgents(), ["remote-a"]);
 });

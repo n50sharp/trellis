@@ -119,3 +119,25 @@ test("announceMinionPageUrl re-announces on the refresh timer so an overlord res
   handle.close();
   assert.ok(n >= 3, `expected repeated announces, got ${n}`);
 });
+
+test("cu43: wrapMissionsCoreWithPageUrls passes kinds through on ledgerRead and ledgerReadImported", async () => {
+  const seen: unknown[][] = [];
+  const base = {
+    hello: async () => ({ role: "overlord" }),
+    call: async () => ({}),
+    subscribe: () => () => {},
+    ledgerAppend: async () => [],
+    reply: async () => {},
+    ledgerRead: async (...args: unknown[]) => (seen.push(["own", ...args]), []),
+    ledgerReadImported: async (...args: unknown[]) => (seen.push(["imported", ...args]), []),
+  } as unknown as MissionsCorePort;
+  type Read = (from_seq: number, limit: number, kinds: string[]) => Promise<unknown>;
+  const wrapped = wrapMissionsCoreWithPageUrls(base) as unknown as { ledgerRead: Read; ledgerReadImported: Read; close(): void };
+  await wrapped.ledgerRead(3, 10, ["mission_recommendation"]);
+  await wrapped.ledgerReadImported(4, 20, ["mission_recommendation"]);
+  wrapped.close();
+  assert.deepEqual(seen, [
+    ["own", 3, 10, ["mission_recommendation"]],
+    ["imported", 4, 20, ["mission_recommendation"]],
+  ]);
+});

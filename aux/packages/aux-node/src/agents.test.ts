@@ -330,3 +330,17 @@ test("the agent-runtime entry sits next to this file: main.js in the bundle, mai
   assert.equal(DEFAULT_AGENT_ENTRYPOINT, path.resolve(here, "../../agent-runtime/src/main.ts"));
   assert.ok(fs.existsSync(DEFAULT_AGENT_ENTRYPOINT), DEFAULT_AGENT_ENTRYPOINT);
 });
+
+test("cu43: nodeAgentNames gives the live manager's profile names with background last, [] once closed or without an agents folder", async (t) => {
+  // imported here, so that a missing export fails this test only
+  const { nodeAgentNames } = (await import("./agents.ts")) as unknown as { nodeAgentNames: () => string[] };
+  const manager = (configDir: string) => new AgentManager({ core: {} as unknown as CoreClient, configDir, idleCheckMs: 0 });
+  const full = manager(writeConfig(tempDir(t), Object.fromEntries(["worker", "background", "overlord"].map((n) => [`agents/${n}.toml`, TOML]))));
+  t.after(() => full.closeAll());
+  assert.deepEqual(nodeAgentNames(), ["overlord", "worker", "background"]);
+  full.closeAll();
+  assert.deepEqual(nodeAgentNames(), []);
+  const empty = manager(tempDir(t));
+  t.after(() => empty.closeAll());
+  assert.deepEqual(nodeAgentNames(), []);
+});

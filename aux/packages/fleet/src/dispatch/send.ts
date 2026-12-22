@@ -170,6 +170,7 @@ export class Dispatcher {
       .sort((a, b) => b.priority - a.priority || a.created_seq - b.created_seq || (a.task_id < b.task_id ? -1 : 1));
     const readyIds = new Set(ready.map((t) => t.task_id));
     for (const id of [...this.pending.keys()]) if (!readyIds.has(id)) this.pending.delete(id);
+    if (ready.length === 0) return out; // cu43: this pass runs every 5 s; the machine list is asked only when a task needs one
     const minions = await this.minions();
     const load = runningCounts(this.queue);
     for (const p of this.pending.values()) load.set(p.node_id, (load.get(p.node_id) ?? 0) + 1);
