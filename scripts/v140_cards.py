@@ -1168,6 +1168,17 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Test first, red on main (quote), in selftest_apps.py: a text check that no 'any title' FindWindowEx call passes $null. Change no other row and no verdict. Exactly one cu46 learning is active, about the Excel lookup only."],
    test="the red-then-green self tests above, quoted; all self tests green",
    out="aux packages, Kheira itself, any Ryzen desktop run, effibit01."),
+
+ C(key="cu47", kind="fix", who="t3-claude", pts=5, wave=38, after=["cu45"], go=GO38,
+   title="v1.4.0 cu47: typed letters no longer get lost on route foreground (cause first, then the fix)",
+   owns=["aux/packages/pane/src/desktop/helper/uia-helper.ps1", "aux/packages/pane/src/desktop/helper.test.ts", D + "cu47/**", LEARN],
+   accept=ACC("pane"),
+   steps=["Why (REPRODUCED live by cu45 on Ryzen, " + D + "cu45/README.md 'A third fault', live/5-letters-MAIN.txt and 5-letters-cu45.txt): the same 15-character text typed 20 times into a new Notepad tab on route foreground came out wrong 12 of 20 times with 1.4.5's helper and 4 of 20 with cu45's, and once a SAVED file held 'cu45      proof' instead of 'cu45 live proof'. The helper answered 'sent' every time. The cause is UNKNOWN. " + TR("trail skeleton aux/packages/pane/src/desktop/helper/uia-helper.ps1"),
+          "Step 1, prove the cause live before any product change (Ryzen only, effibit01 never; the owner's session by a one-off task as " + D + "cu45/tools does; only after 5 minutes without owner input, wait and retry; only in a new tab or window you made; delete what you made). First separate LATE from LOST: read the text back at 0.25, 1 and 3 s. Then change one thing at a time, 20 runs each, same window: one SendInput call for the whole text against one call per key; key down and up in one call; a short pause per key; Notepad's own text correction and suggestions; the foreground check between keys. Do the same in one classic edit box (a Save As File name box or your own form) and in one other app. Quote a table: what was changed, wrong of 20.",
+          "Step 2, only when one change makes it 0 wrong of 20 twice in a row and undoing it brings the fault back: put that smallest change in, with a test first, red on main (quote). Typing still stops at once when another window comes to the front or the owner touches mouse or keyboard, and a password box is still refused. Then 20 of 20 right in Notepad and in the File name box, live, quoted.",
+          "If no single cause is proven, change nothing, write what was ruled out in " + D + "cu47/README.md and stop. A guess is not a fix."],
+   test="the live table of step 1, the red-then-green test, the live 20 of 20; pane suite green",
+   out="driver.ts, background typing, scripts/regress-desktop, Kheira install, effibit01."),
 ]
 
 
