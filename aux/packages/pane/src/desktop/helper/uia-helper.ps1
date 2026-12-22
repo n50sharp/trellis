@@ -98,7 +98,7 @@ public class TrellisUiaInput {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
-  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -924,7 +924,50 @@ function ReleaseHeld { [TrellisUiaInput]::ReleaseAll() + [TrellisUiaFront]::Rele
 function DesktopGate { [TrellisUiaFront]::Gate() }
 # cu6b, level 1: system input (SendInput) to the window, which InputAct has just brought to the front. Points are screen points
 # (an element's centre, or window pixels checked inside the window by TrellisUiaInput.At); typing goes to the focused control.
-function SystemInput($top, [string]$handle, $p) {
+# cu41: refuse type/key without a point or ref when the focused control is a password field.
+# Two answers count: FocusedElement inside $top, or the focused window of $top's thread ($fallbackHwnd) when its own element
+# has keyboard focus and is not a container. A password box is refused even without keyboard focus. Anything else returns the
+# warning and typing goes on as before. Not seen on a real desktop: a window behind another may report no keyboard focus.
+function FocusPasswordCheck($top, $fallbackHwnd) {
+  $unread = 'Kheira could not read which box had the focus, so this was sent without the password-box check.'
+  $refused = 'a password field is never written by an agent; the owner types it'
+  $el = $null
+  try {
+    $fe = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($fe) {
+      $fh = [int64]$fe.Current.NativeWindowHandle
+      if ($fh -ne 0 -and ($fh -eq $top.ToInt64() -or [TrellisUiaInput]::IsChild($top, [IntPtr]$fh))) { $el = $fe }
+      elseif ($fh -eq 0) {
+        $tw = $fe
+        for ($i = 0; $i -lt 32 -and $tw; $i++) {
+          $th = 0; try { $th = [int64]$tw.Current.NativeWindowHandle } catch { break }
+          if ($th -eq $top.ToInt64()) { $el = $fe; break }
+          if ($th -ne 0 -and [TrellisUiaInput]::IsChild($top, [IntPtr]$th)) { $el = $fe; break }
+          try { $tw = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($tw) } catch { break }
+        }
+      }
+    }
+  } catch { }
+  if (-not $el -and $fallbackHwnd -and $fallbackHwnd -ne [IntPtr]::Zero -and $fallbackHwnd -ne $top) {
+    try {
+      $cand = [System.Windows.Automation.AutomationElement]::FromHandle($fallbackHwnd)
+      if ($cand) {
+        if ([bool]$cand.Current.IsPassword) { $el = $cand }
+        elseif ([bool]$cand.Current.HasKeyboardFocus) {
+          $ct = $cand.Current.ControlType
+          $isContainer = ($ct -eq [System.Windows.Automation.ControlType]::Window -or $ct -eq [System.Windows.Automation.ControlType]::Pane -or $ct -eq [System.Windows.Automation.ControlType]::Group -or $ct -eq [System.Windows.Automation.ControlType]::Custom -or $ct -eq [System.Windows.Automation.ControlType]::Document)
+          if (-not $isContainer) { $el = $cand }
+        }
+      }
+    } catch { }
+  }
+  if (-not $el) { return $unread }
+  $pw = $false
+  try { $pw = [bool]$el.Current.IsPassword } catch { return $unread }
+  if ($pw) { UiaErr 'uia_not_supported' $refused }
+  return $null
+}
+function SystemInput($top, [string]$handle, $p, [ref]$focusWarning) {
   $verb = [string]$p.verb
   if ($verb -eq 'click') {
     $b = [string]$p.button; if ($b -ne 'right') { $b = 'left' }; $n = [int]$p.count; if ($n -ne 2) { $n = 1 }
@@ -937,10 +980,15 @@ function SystemInput($top, [string]$handle, $p) {
     $h = HitOf $top $handle $p.at; return [TrellisUiaFront]::Scroll($top, $h.ScreenX, $h.ScreenY, $dy, $dx)
   }
   if ($verb -eq 'type' -or $verb -eq 'key') { if ($p.at) { UiaErr 'uia_not_supported' 'system typing goes to the control that has the focus; click the spot first' } }
-  if ($verb -eq 'type') { $t = [string]$p.text; if (-not $t -or $t.Length -gt 4000) { UiaErr 'uia_not_supported' 'there is no text to type, or more than 4000 characters' }; return [TrellisUiaFront]::Type($top, $t) }
+  if ($verb -eq 'type') {
+    $t = [string]$p.text; if (-not $t -or $t.Length -gt 4000) { UiaErr 'uia_not_supported' 'there is no text to type, or more than 4000 characters' }
+    $focusWarning.Value = FocusPasswordCheck $top ([TrellisUiaInput]::Focus($top).Child)
+    return [TrellisUiaFront]::Type($top, $t)
+  }
   if ($verb -eq 'key') {
     $vk = [int]$p.key.vk; $mods = [int[]]@(@($p.key.mods) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
     if ($vk -lt 1 -or $vk -gt 254 -or @($mods | Where-Object { @(0x10, 0x11, 0x12) -notcontains $_ }).Count) { UiaErr 'uia_not_supported' 'that key is not one Kheira sends' }
+    $focusWarning.Value = FocusPasswordCheck $top ([TrellisUiaInput]::Focus($top).Child)
     return [TrellisUiaFront]::Key($top, $mods, $vk)
   }
   UiaErr 'uia_not_supported' "unknown input $verb"
@@ -954,10 +1002,10 @@ function InputAct($p) {
   $fgRoute = ([string]$p.route -eq 'foreground'); $sys = ($p.system -eq $true)
   if ($p.route -and -not $fgRoute -and [string]$p.route -ne 'background') { UiaErr 'uia_not_supported' "unknown input route $($p.route)" }
   if ($sys -and -not $fgRoute) { UiaErr 'uia_not_supported' 'system keyboard and mouse input (level 1) is only sent with route foreground' }
-  $fg = [TrellisUiaInput]::Foreground(); $verb = [string]$p.verb; $route = 'window_message'; $via = $null; $hit = $null; $front = $false
+  $fg = [TrellisUiaInput]::Foreground(); $verb = [string]$p.verb; $route = 'window_message'; $via = $null; $hit = $null; $front = $false; $focusWarning = $null
   try {
     if ($fgRoute) { [TrellisUiaFront]::Quiet(1000); [TrellisUiaFront]::Front($top); $front = $true }
-    if ($sys) { $via = SystemInput $top $handle $p; $route = 'system_input' }
+    if ($sys) { $via = SystemInput $top $handle $p ([ref]$focusWarning); $route = 'system_input' }
     if ((-not $via) -and $verb -eq 'click' -and $p.at -and $p.at.runtimeId -and [string]$p.button -eq 'left' -and [int]$p.count -eq 1) {
       $via = PatternClick (Elem $handle ([string]$p.at.runtimeId)); if ($via) { $route = 'uia_pattern' }
     }
@@ -975,16 +1023,19 @@ function InputAct($p) {
       } elseif ($verb -eq 'type') {
         $t = [string]$p.text; if (-not $t -or $t.Length -gt 4000) { UiaErr 'uia_not_supported' 'there is no text to type, or more than 4000 characters' }
         $hit = if ($p.at) { HitOf $top $handle $p.at } else { [TrellisUiaInput]::Focus($top) }
+        if (-not $p.at) { $focusWarning = FocusPasswordCheck $top $hit.Child }
         [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Type($hit, $t)
       } elseif ($verb -eq 'key') {
         $vk = [int]$p.key.vk; $mods = [int[]]@(@($p.key.mods) | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
         if ($vk -lt 1 -or $vk -gt 254 -or @($mods | Where-Object { @(0x10, 0x11, 0x12) -notcontains $_ }).Count) { UiaErr 'uia_not_supported' 'that key is not one Kheira sends' }
         $hit = if ($p.at) { HitOf $top $handle $p.at } else { [TrellisUiaInput]::Focus($top) }
+        if (-not $p.at) { $focusWarning = FocusPasswordCheck $top $hit.Child }
         [TrellisUiaInput]::Check($hit); $via = [TrellisUiaInput]::Key($hit, $mods, $vk)
       } else { UiaErr 'uia_not_supported' "unknown input $verb" }
     }
     $r = [ordered]@{ delivered = $true; route = $route; via = $via }
     if ($hit) { $r['child'] = $hit.Cls }
+    if ($focusWarning) { $r['focusWarning'] = $focusWarning }
     $r['focusChanged'] = ([TrellisUiaInput]::Foreground() -ne $fg)
     $r['front'] = $front
     return $r

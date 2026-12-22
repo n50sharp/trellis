@@ -398,7 +398,7 @@ export interface DesktopActRequest {
 }
 
 export type DesktopActResult =
-  | { ok: true; verdict: "delivered"; step: DesktopStep; route?: UiaInputResult["route"]; via?: string; focusChanged?: boolean; picture?: DesktopPicture }
+  | { ok: true; verdict: "delivered"; step: DesktopStep; route?: UiaInputResult["route"]; via?: string; focusChanged?: boolean; focusWarning?: string; picture?: DesktopPicture }
   | { ok: false; verdict: DesktopVerdict; code: string; message: string; step?: DesktopStep };
 
 const SCREENSHOT_REQUIRED = "the window may have changed since your last picture of it (an act ran, or it was resized); take desktop_snapshot again and give the point on the new picture";
@@ -596,7 +596,7 @@ export class DesktopDriver {
       summary: `UIA ${req.verb}${input ? ` (${input.route})` : ""}`,
     } as DesktopStep;
     await emit(this.d, s);
-    return { ok: true, verdict: "delivered", step: s, ...(input ? { route: input.route, via: input.via, focusChanged: input.focusChanged } : {}), ...(picture ? { picture } : {}) };
+    return { ok: true, verdict: "delivered", step: s, ...(input ? { route: input.route, via: input.via, focusChanged: input.focusChanged, ...(input.focusWarning ? { focusWarning: input.focusWarning } : {}) } : {}), ...(picture ? { picture } : {}) };
   }
 
   /** cu7: one pointer or key verb, through cu6a's background input or (route foreground) cu6b's system input. */

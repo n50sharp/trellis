@@ -36,6 +36,7 @@ export interface FakeNodeInit {
   selected?: boolean;
   value?: string;
   password?: boolean;
+  focused?: boolean;
 }
 
 interface FakeNode extends FakeNodeInit {
@@ -85,6 +86,11 @@ export class FakeUia implements UiaLayer {
   readonly calls: string[] = [];
   /** Every launch request the layer received (program path and arguments included). */
   readonly launches: Array<UiaLaunchRequest & { args?: string[] }> = [];
+  /** cu41: the helper cannot read which box has the focus, so a type or key without a point goes out with its warning. */
+  focusUnreadable = false;
+  private unread(at: UiaInputTarget | undefined): { focusWarning?: string } {
+    return !at && this.focusUnreadable ? { focusWarning: "Kheira could not read which box had the focus, so this was sent without the password-box check." } : {};
+  }
   /** Throw `uia_stale` from the next N acts (a control that vanished mid-walk). */
   staleActs = 0;
   /** Events the next record() delivers when `emit` is called. */
@@ -316,20 +322,27 @@ export class FakeUia implements UiaLayer {
   rightClick(win: UiaWindow, at: UiaInputTarget, opts?: UiaInputOpts): Promise<UiaInputResult> {
     return this.pointer(win, at, "right", 1, opts);
   }
+  private checkFocusedPassword(w: FakeWindowState): void {
+    const f = w.nodes.find((n) => n.focused);
+    if (f?.password) throw new UiaError("uia_not_supported", "a password field is never written by an agent; the owner types it");
+  }
   async typeText(win: UiaWindow, text: string, opts: UiaInputOpts & { at?: UiaInputTarget } = {}): Promise<UiaInputResult> {
     const b = this.begin(win, "type", opts);
     if (opts.at) this.spot(b.w, opts.at);
+    else this.checkFocusedPassword(b.w);
     if (!text) throw new UiaError("uia_not_supported", "there is no text to type");
-    return this.post(b, `input type ${text.length}`, [], "WM_CHAR");
+    return { ...this.post(b, `input type ${text.length}`, [], "WM_CHAR"), ...this.unread(opts.at) };
   }
   async key(win: UiaWindow, key: string, opts: UiaInputOpts & { at?: UiaInputTarget } = {}): Promise<UiaInputResult> {
     const combo = parseKeyCombo(key);
     const b = this.begin(win, "key", opts);
     if (opts.at) this.spot(b.w, opts.at);
+    else this.checkFocusedPassword(b.w);
     const hex = (v: number) => v.toString(16).padStart(2, "0");
     const mods: Record<number, string> = { 0x11: "ctrl", 0x10: "shift", 0x12: "alt" };
     const name = (v: number) => mods[v] ?? `vk${hex(v)}`;
-    return this.post(b, `input key ${[...combo.mods, combo.vk].map(hex).join("+")}`, [...combo.mods, combo.vk].map(name), "WM_KEYDOWN/UP");
+    const sent = this.post(b, `input key ${[...combo.mods, combo.vk].map(hex).join("+")}`, [...combo.mods, combo.vk].map(name), "WM_KEYDOWN/UP");
+    return { ...sent, ...this.unread(opts.at) };
   }
   async scroll(win: UiaWindow, at: UiaInputTarget, by: { dy?: number; dx?: number }, opts?: UiaInputOpts): Promise<UiaInputResult> {
     const b = this.begin(win, "scroll", { ...opts, at });

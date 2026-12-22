@@ -2049,4 +2049,61 @@ describe("cu40: desktop acts through the production wiring raise no owner ask", 
       await c.done();
     }
   });
+
+  const UNREAD = "Kheira could not read which box had the focus, so this was sent without the password-box check.";
+  const dataOf = (r: unknown) => ((r as { details: { data?: unknown } }).details.data ?? {}) as { focus_warning?: string };
+
+  it("cu41: desktop_act type and key with no ref say in the answer that the focused box could not be read", withChain(async (c) => {
+    c.uia.focusUnreadable = true;
+    for (const a of [{ verb: "type", text: "hello" }, { verb: "key", key: "Tab" }]) {
+      for (const route of ["background", "foreground"]) {
+        const r = await c.act({ ...a, route });
+        assert.match(out(r), /^verdict: delivered/);
+        assert.ok(out(r).includes(`. ${UNREAD} Sent is not proof`), `${route} ${a.verb}: ${out(r)}`);
+        assert.equal(dataOf(r).focus_warning, UNREAD, `${route} ${a.verb}`);
+      }
+    }
+    c.uia.focusUnreadable = false;
+    const plain = await c.act({ verb: "type", text: "hello" });
+    assert.match(out(plain), /^verdict: delivered/);
+    assert.doesNotMatch(out(plain), /could not read|password-box/);
+    assert.equal("focus_warning" in dataOf(plain), false);
+    c.noAsk();
+  }));
+
+  it("cu41: a desktop_program that prints a nested act's text carries the unread-focus warning into its answer", withChain(async (c) => {
+    c.uia.focusUnreadable = true;
+    const r = await c.run("desktop_program", {
+      code: `const r = await tools.desktop_act({ window: { process: "mspaint" }, verb: "type", text: "hello" });
+        text(r.text);
+        return r.verdict;`,
+    });
+    assert.ok(!r.isError, out(r));
+    assert.match(out(r), /It returned: "delivered"/);
+    assert.ok(out(r).includes(UNREAD), out(r));
+    assert.deepEqual(inputs(c.uia), ["input type 5"]);
+    c.noAsk();
+  }));
+
+  it("cu41: with a password box focused, type and key with no ref are refused through the whole chain and nothing is sent", withChain(async (c) => {
+    c.uia.wins[0]!.add({ controlType: "Edit", name: "Password", automationId: "Pwd", patterns: ["Value"], password: true }).focused = true;
+    const refusal = /a password field is never written by an agent; the owner types it/;
+    for (const a of [{ verb: "type", text: "hunter2" }, { verb: "key", key: "a" }]) {
+      for (const route of ["background", "foreground"]) {
+        const r = await c.act({ ...a, route });
+        assert.ok(r.isError, `${route} ${a.verb}: ${out(r)}`);
+        assert.match(out(r), refusal, `${route} ${a.verb}`);
+      }
+    }
+    const p = await c.run("desktop_program", {
+      code: `const r = await tools.desktop_act({ window: { process: "mspaint" }, verb: "type", text: "hunter2" });
+        text(r.text);
+        return r.ok;`,
+    });
+    assert.match(out(p), /It returned: false/);
+    assert.match(out(p), refusal);
+    assert.deepEqual(inputs(c.uia), []);
+    assert.deepEqual(c.uia.inputLog, []);
+    c.noAsk();
+  }));
 });

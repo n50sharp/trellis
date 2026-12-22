@@ -183,6 +183,8 @@ export interface UiaInputResult {
   front: boolean;
   /** cu6b: the ladder level that delivered it (inputLevel in helper.ts). */
   level: UiaInputLevel;
+  /** cu41: set when the focused control could not be read before typing without a point or ref. */
+  focusWarning?: string;
 }
 
 /** A key with its modifiers, as virtual-key codes (parseKeyCombo in helper.ts makes it from text such as "ctrl+shift+Left"). */

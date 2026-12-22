@@ -308,7 +308,7 @@ export class UiaHelperClient implements UiaLayer {
         : await req;
       if (!r || r.delivered !== true) throw new UiaError("uia_failed", "the helper did not confirm the input");
       const front = r.front === true;
-      return { delivered: true, route: r.route, via: String(r.via ?? ""), ...(r.child ? { child: String(r.child) } : {}), focusChanged: r.focusChanged === true, front, level: inputLevel(r.route, front) };
+      return { delivered: true, route: r.route, via: String(r.via ?? ""), ...(r.child ? { child: String(r.child) } : {}), focusChanged: r.focusChanged === true, front, level: inputLevel(r.route, front), ...(r.focusWarning ? { focusWarning: String(r.focusWarning) } : {}) };
     } catch (e) {
       await this.releaseInput().catch(() => 0);
       if (e instanceof UiaError && /unknown method input/.test(e.message)) throw new UiaError("uia_not_supported", "this machine's desktop helper cannot send input (it needs the newer helper)");

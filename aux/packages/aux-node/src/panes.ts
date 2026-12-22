@@ -1025,7 +1025,7 @@ async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: stri
     ...(signal ? { signal } : {}),
   });
   return r.ok
-    ? { ok: true, verdict: r.verdict, step: { tier: "UIA" }, ...(r.route ? { route: r.route, via: r.via, focus_changed: r.focusChanged === true } : {}), ...(r.picture ? { picture: r.picture } : {}) }
+    ? { ok: true, verdict: r.verdict, step: { tier: "UIA" }, ...(r.route ? { route: r.route, via: r.via, focus_changed: r.focusChanged === true } : {}), ...(r.focusWarning ? { focus_warning: r.focusWarning } : {}), ...(r.picture ? { picture: r.picture } : {}) }
     : { ok: false, verdict: r.verdict, code: r.code, message: r.message, step: { tier: "UIA" } };
 }
 

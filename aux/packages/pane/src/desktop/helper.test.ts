@@ -1711,3 +1711,134 @@ appsTest("'administrator rights' is said only when Windows says the started prog
   noWindow(runLaunch({ req: { exe: tool, args: [] }, startedPid: 9300, procs: [{ id: 9300, name: "admin-tool", path: tool, elevated: 0 }], windows: [] }));
   noWindow(runLaunch({ req: { exe: tool, args: [] }, startedPid: 9300, procs: [{ id: 9300, name: "admin-tool", path: tool, elevated: -1 }], windows: [] }));
 });
+
+test("cu41: uia-helper.ps1 checks focused control for IsPassword before typing or sending keys without a point or ref", () => {
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8");
+  assert.match(ps, /function FocusPasswordCheck\b/, "helper defines FocusPasswordCheck");
+  const fn = ps.slice(ps.indexOf("function FocusPasswordCheck"), ps.indexOf("\nfunction ", ps.indexOf("function FocusPasswordCheck") + 10));
+  assert.match(fn, /AutomationElement\]::FocusedElement/, "reads AutomationElement.FocusedElement");
+  assert.match(fn, /Current\.IsPassword/, "checks Current.IsPassword");
+  assert.match(fn, /\$fallbackHwnd -ne \$top/, "does not read window frame when Focus($top).Child falls back to $top");
+  assert.match(fn, /HasKeyboardFocus/, "fallback element must have keyboard focus");
+  assert.match(fn, /ControlType\]::Pane/, "fallback element must not be a container");
+  assert.match(fn, /\$refused = 'a password field is never written by an agent; the owner types it'/, "refuses with the same wording");
+  assert.match(fn, /UiaErr 'uia_not_supported' \$refused/, "refuses with the same code");
+
+  const sysFn = ps.slice(ps.indexOf("function SystemInput"), ps.indexOf("\nfunction ", ps.indexOf("function SystemInput") + 10));
+  assert.ok(sysFn.indexOf("FocusPasswordCheck") > 0, "SystemInput checks focused control");
+  assert.ok(sysFn.indexOf("FocusPasswordCheck") < sysFn.indexOf("[TrellisUiaFront]::Type"), "checked before SystemInput Type");
+  assert.ok(sysFn.indexOf("FocusPasswordCheck") < sysFn.indexOf("[TrellisUiaFront]::Key"), "checked before SystemInput Key");
+
+  const inFn = ps.slice(ps.indexOf("function InputAct"), ps.indexOf("\nfunction ", ps.indexOf("function InputAct") + 10));
+  assert.match(inFn, /FocusPasswordCheck/, "InputAct checks focused control for background type/key");
+  assert.match(inFn, /focusWarning/, "InputAct returns focusWarning when focus cannot be read");
+});
+
+// cu41: FocusPasswordCheck as it stands in uia-helper.ps1, run in PowerShell. It reads .NET statics, so those are faked in C#
+// (C# 5: the compiler of Windows PowerShell 5.1); the real UI Automation assemblies are never loaded. Window 100 is the
+// target, 101..199 are its children.
+const PS_FOCUS_FAKES = `
+$ErrorActionPreference = 'Stop'
+try {
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+namespace System.Windows.Automation {
+  public class ControlType {
+    public readonly string Name;
+    ControlType(string name) { Name = name; }
+    public static readonly ControlType Window = new ControlType("Window");
+    public static readonly ControlType Pane = new ControlType("Pane");
+    public static readonly ControlType Group = new ControlType("Group");
+    public static readonly ControlType Custom = new ControlType("Custom");
+    public static readonly ControlType Document = new ControlType("Document");
+    public static readonly ControlType Edit = new ControlType("Edit");
+  }
+  public class AutomationElementInformation {
+    public int NativeWindowHandle;
+    public bool IsPassword;
+    public bool HasKeyboardFocus;
+    public ControlType ControlType;
+  }
+  public class AutomationElement {
+    public static bool Fake = true;
+    public static AutomationElement FocusedElement;
+    public static Dictionary<long, AutomationElement> Windows = new Dictionary<long, AutomationElement>();
+    public AutomationElementInformation Current = new AutomationElementInformation();
+    public AutomationElement Parent;
+    public static AutomationElement FromHandle(IntPtr h) {
+      AutomationElement e;
+      if (!Windows.TryGetValue(h.ToInt64(), out e)) throw new ArgumentException("no element for this window");
+      return e;
+    }
+  }
+  public class TreeWalker {
+    public static readonly TreeWalker RawViewWalker = new TreeWalker();
+    public AutomationElement GetParent(AutomationElement e) { return e.Parent; }
+  }
+}
+public static class TrellisUiaInput {
+  public static bool IsChild(IntPtr parent, IntPtr h) { return parent.ToInt64() == 100 && h.ToInt64() > 100 && h.ToInt64() < 200; }
+}
+'@
+} catch { [Console]::Error.WriteLine("the fakes did not compile: $($_.Exception.Message)"); exit 9 }
+if (-not [System.Windows.Automation.AutomationElement]::Fake) { [Console]::Error.WriteLine('UI Automation is not the fake'); exit 9 }
+`;
+const PS_FOCUS_CASES = `
+function New-El([int]$handle, [bool]$password, [bool]$focus, [string]$type, $parent) {
+  $e = New-Object System.Windows.Automation.AutomationElement
+  $e.Current.NativeWindowHandle = $handle; $e.Current.IsPassword = $password; $e.Current.HasKeyboardFocus = $focus
+  $e.Current.ControlType = [System.Windows.Automation.ControlType]::$type; $e.Parent = $parent
+  return $e
+}
+function Run-Case([string]$name, $focused, [int]$fallback, $windows) {
+  [System.Windows.Automation.AutomationElement]::FocusedElement = $focused
+  [System.Windows.Automation.AutomationElement]::Windows.Clear()
+  foreach ($e in $windows) { [System.Windows.Automation.AutomationElement]::Windows[[int64]$e.Current.NativeWindowHandle] = $e }
+  $o = [ordered]@{ name = $name; code = $null; message = $null; warning = $null }
+  try { $o.warning = FocusPasswordCheck ([IntPtr]100) ([IntPtr]$fallback) } catch { $o.code = [string]$_.Exception.Data['code']; $o.message = $_.Exception.Message }
+  [Console]::Out.WriteLine((ConvertTo-Json -InputObject $o -Compress))
+}
+# the target's own frame says "password" and "has the focus": reading it would show as a refusal
+$frame = New-El 100 $true $true 'Window' $null
+Run-Case 'focused password box' (New-El 101 $true $true 'Edit' $null) 100 @($frame)
+Run-Case 'focused ordinary box' (New-El 101 $false $true 'Edit' $null) 100 @($frame)
+Run-Case 'windowless password box under the window' (New-El 0 $true $true 'Edit' (New-El 0 $false $false 'Group' $frame)) 100 @($frame)
+Run-Case 'windowless password box under a child window' (New-El 0 $true $true 'Edit' (New-El 101 $false $false 'Pane' $null)) 100 @($frame)
+Run-Case 'another window has the focus' (New-El 900 $false $true 'Edit' $null) 100 @($frame)
+Run-Case 'no child window has the focus' $null 0 @($frame)
+foreach ($t in 'Window', 'Pane', 'Group', 'Custom', 'Document') { Run-Case "fallback container $t" $null 102 @($frame, (New-El 102 $false $true $t $null)) }
+Run-Case 'fallback edit without keyboard focus' $null 102 @($frame, (New-El 102 $false $false 'Edit' $null))
+Run-Case 'fallback edit with keyboard focus' $null 102 @($frame, (New-El 102 $false $true 'Edit' $null))
+Run-Case 'fallback password box without keyboard focus' $null 102 @($frame, (New-El 102 $true $false 'Edit' $null))
+`;
+
+test("cu41: FocusPasswordCheck itself, run in PowerShell over a faked UI Automation, refuses a password box and says when the focus was not read", (t) => {
+  const exe = launchShell();
+  if (!exe) return t.skip("no PowerShell on this machine, so the helper's password-box check cannot run");
+  const ps = fs.readFileSync(new URL("./helper/uia-helper.ps1", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const uiaErr = ps.split("\n").find((l) => l.startsWith("function UiaErr("));
+  const a = ps.indexOf("\nfunction FocusPasswordCheck");
+  const b = ps.indexOf("\nfunction ", a + 1);
+  assert.ok(uiaErr && a > 0 && b > a, "uia-helper.ps1 has UiaErr and FocusPasswordCheck");
+  const script = `${PS_FOCUS_FAKES}\n${uiaErr}\n${ps.slice(a, b)}\n${PS_FOCUS_CASES}`;
+  const r = spawnSync(exe, ["-NoProfile", "-NonInteractive", "-Command", "$s=[Console]::In.ReadToEnd(); & ([scriptblock]::Create($s))"], { input: script, encoding: "utf8", timeout: 60_000, ...PS_WHERE });
+  assert.equal(r.status, 0, `the harness itself failed (${r.status} ${r.error ?? ""}): ${r.stdout}\n${r.stderr}`);
+  const got = (r.stdout ?? "").trim().split(/\r?\n/).filter((l) => l.startsWith("{")).map((l) => JSON.parse(l) as { name: string; code: string | null; message: string | null; warning: unknown });
+
+  const refused = { code: "uia_not_supported", message: "a password field is never written by an agent; the owner types it", warning: null };
+  const unread = { code: null, message: null, warning: "Kheira could not read which box had the focus, so this was sent without the password-box check." };
+  const clean = { code: null, message: null, warning: null };
+  assert.deepEqual(got, [
+    { name: "focused password box", ...refused },
+    { name: "focused ordinary box", ...clean },
+    { name: "windowless password box under the window", ...refused },
+    { name: "windowless password box under a child window", ...refused },
+    { name: "another window has the focus", ...unread },
+    { name: "no child window has the focus", ...unread },
+    ...["Window", "Pane", "Group", "Custom", "Document"].map((c) => ({ name: `fallback container ${c}`, ...unread })),
+    { name: "fallback edit without keyboard focus", ...unread },
+    { name: "fallback edit with keyboard focus", ...clean },
+    { name: "fallback password box without keyboard focus", ...refused },
+  ], r.stderr);
+});

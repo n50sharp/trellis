@@ -1023,3 +1023,69 @@ test("cu40: foreground type or key at a spot is recorded with its own class, els
   }
   assert.deepEqual(t.asked, []);
 });
+
+test("cu41: type and key with no ref or point refuse when the focused control is a password field, and allow ordinary focused controls", async () => {
+  const t = cu40Rig();
+  const snap = await t.d.snapshot(t.q);
+  const pwdNode = t.w.nodes.find((n) => n.password);
+  const ordinaryNode = t.w.nodes.find((n) => !n.password && n.controlType === "Edit");
+  assert.ok(pwdNode && ordinaryNode && snap.text);
+
+  // 1. Focused password field: refused on both background and foreground, for type and key
+  pwdNode.focused = true;
+  for (const route of ["background", "foreground"] as const) {
+    for (const a of [{ verb: "type" as const, text: "hunter2" }, { verb: "key" as const, key: "a" }]) {
+      const r = await t.d.act({ agentId: "a1", window: t.q, route, ...a });
+      assert.equal(r.ok ? "" : r.code, "uia_not_supported", `${route} ${a.verb}`);
+      assert.match(r.ok ? "" : r.message, /a password field is never written by an agent; the owner types it/);
+    }
+  }
+  assert.deepEqual(t.uia.calls.filter((x) => /^(act|input)/.test(x)), [], "nothing sent to focused password field");
+  assert.deepEqual(t.asked, []);
+
+  // 2. Click-then-type on foreground when focus lands in a password field: refused with uia_not_supported
+  await t.d.snapshot(t.q, { picture: true });
+  const rClickType = await t.d.act({ agentId: "a1", window: t.q, route: "foreground", verb: "type", point: searchPoint, text: "hunter2" });
+  assert.equal(rClickType.ok ? "" : rClickType.code, "uia_not_supported", "foreground click-then-type into focused password");
+  assert.match(rClickType.ok ? "" : rClickType.message, /a password field is never written by an agent; the owner types it/);
+  assert.deepEqual(t.asked, []);
+
+  // 3. Ordinary focused control: typing and key still work
+  pwdNode.focused = false;
+  ordinaryNode.focused = true;
+  delivered(await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hello" }), "ordinary focused type");
+  delivered(await t.d.act({ agentId: "a1", window: t.q, verb: "key", key: "Tab" }), "ordinary focused key");
+  assert.deepEqual(t.asked, []);
+});
+
+test("cu41: when the focused box cannot be read, type and key without a ref or point go out and the result carries the warning", async () => {
+  const warning = "Kheira could not read which box had the focus, so this was sent without the password-box check.";
+  const t = cu40Rig();
+  t.uia.focusUnreadable = true;
+  const warned = (r: ActAnswer, what: string) => {
+    delivered(r, what);
+    assert.equal(r.ok ? r.focusWarning : undefined, warning, what);
+  };
+  for (const route of ["background", "foreground"] as const) {
+    warned(await t.d.act({ agentId: "a1", window: t.q, route, verb: "type", text: "hello" }), `${route} type`);
+    warned(await t.d.act({ agentId: "a1", window: t.q, route, verb: "key", key: "Tab" }), `${route} key`);
+  }
+  await t.d.snapshot(t.q, { picture: true });
+  warned(await t.d.act({ agentId: "a1", window: t.q, route: "foreground", verb: "type", point: searchPoint, text: "hello" }), "click then type");
+
+  // a named control, and a pointer act, have nothing to warn about
+  const ref = refOf((await t.d.snapshot(t.q)).text, "SearchBox");
+  const named = await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hello", ref });
+  delivered(named, "type with a ref");
+  assert.equal("focusWarning" in named, false);
+  await t.d.snapshot(t.q, { picture: true });
+  const click = await t.d.act({ agentId: "a1", window: t.q, verb: "click", point: searchPoint });
+  delivered(click, "click");
+  assert.equal("focusWarning" in click, false);
+
+  t.uia.focusUnreadable = false;
+  const read = await t.d.act({ agentId: "a1", window: t.q, verb: "type", text: "hello" });
+  delivered(read, "readable focus");
+  assert.equal("focusWarning" in read, false);
+  assert.deepEqual(t.asked, []);
+});

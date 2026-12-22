@@ -529,3 +529,21 @@ test("cu40: app_refused is a fixed refusal: the hint does not say the owner said
   }
   s.done();
 });
+
+test("cu41: focus_warning reaches the desktop_act answer text and details", async () => {
+  const warning = "Kheira could not read which box had the focus, so this was sent without the password-box check.";
+  let warn = true;
+  const s = cuTools(() => ({ ok: true, verdict: "delivered", route: "window_message", via: "WM_CHAR", ...(warn ? { focus_warning: warning } : {}), step: { tier: "UIA" } }));
+  const act = (a: Record<string, unknown>) => s.run(s.cu, "desktop_act", { window: { process: "calc" }, ...a });
+  for (const a of [{ verb: "type", text: "hi" }, { verb: "key", key: "Tab" }]) {
+    const r = await act(a);
+    assert.ok(text(r).includes(`${a.verb} sent (window messages, WM_CHAR). ${warning} Sent is not proof`), text(r));
+    assert.equal((dataOf(r) as { focus_warning?: string }).focus_warning, warning);
+  }
+  warn = false;
+  const plain = await act({ verb: "type", text: "hi" });
+  assert.ok(text(plain).includes("type sent (window messages, WM_CHAR). Sent is not proof"), text(plain));
+  assert.doesNotMatch(text(plain), /could not read|password-box/);
+  assert.equal("focus_warning" in dataOf(plain), false);
+  s.done();
+});

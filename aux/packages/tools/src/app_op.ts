@@ -216,7 +216,7 @@ export interface DesktopPictureView {
   h: number;
 }
 export type DesktopActView =
-  | { ok: true; verdict?: string; route?: string; via?: string; picture?: DesktopPictureView; step?: { tier?: string; event_id?: string } }
+  | { ok: true; verdict?: string; route?: string; via?: string; focus_warning?: string; picture?: DesktopPictureView; step?: { tier?: string; event_id?: string } }
   | { ok: false; code: string; message: string; verdict?: string; step?: { tier?: string; event_id?: string } };
 /** What the desktop tools need of the node (the pane controller's DesktopDriver, behind the same host as the pane tools). */
 export interface DesktopToolHost {
@@ -464,11 +464,12 @@ function computerUseAct(need: Need, available: ToolSpec["available"], base: Base
       const verdict = r.verdict ?? "delivered";
       const n = nextOf(verdict);
       const how = r.route ? ` (${r.route === "uia_pattern" ? "UIA pattern" : r.route === "system_input" ? "real mouse and keyboard" : "window messages"}${r.via ? `, ${r.via}` : ""})` : "";
+      const warn = r.focus_warning ? ` ${r.focus_warning}` : "";
       const pic = r.picture;
       const after = pic ? ` The picture after the act is attached (${pic.w} x ${pic.h}); points on it are valid for the next act.` : " Take desktop_snapshot (or pass capture_after) before the next point act.";
       return {
-        text: `verdict: ${verdict}. ${v} sent${a.ref ? ` on ${a.ref}` : a.point ? ` at ${a.point.x},${a.point.y}` : ""}${how}. Sent is not proof: look again before you trust it.${after}${nextLine(n)}`,
-        details: { ok: true, tier, verdict, ...n, ...(r.route ? { route: r.route } : {}), ...(r.step?.event_id ? { event_id: r.step.event_id } : {}) },
+        text: `verdict: ${verdict}. ${v} sent${a.ref ? ` on ${a.ref}` : a.point ? ` at ${a.point.x},${a.point.y}` : ""}${how}.${warn} Sent is not proof: look again before you trust it.${after}${nextLine(n)}`,
+        details: { ok: true, tier, verdict, ...n, ...(r.route ? { route: r.route } : {}), ...(r.focus_warning ? { focus_warning: r.focus_warning } : {}), ...(r.step?.event_id ? { event_id: r.step.event_id } : {}) },
         ...(pic ? { image: { base64: pic.jpeg, mediaType: "image/jpeg", window: pictureName(a.window) } } : {}),
       };
     },
