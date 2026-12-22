@@ -146,6 +146,7 @@ GO29 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'That my issue we cant m
 GO31 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'the unit tests are not well spec n don't capture basic stuff, like full path n name'. Applied: the live test gets one row per way a program is named, so a gap shows up in the test and not in the owner's hands.")
 GO32 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Why don't you try to run the full one on the 1.4.3 and if need new fixes beside the ones building to add to 1.4.4'. Applied: the full test on 1.4.3 ran; four failures repeat across runs, so each is diagnosed first from the saved runs (owner rule 14 Dec: no fix card until the cause is reproduced with evidence).")
 GO36 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Yes go ahead', answering the orchestrator's question: 'Start a factory card to find the causes of the Paint, Excel save and Google Earth failures. No fixes until the causes are proven.'")
+GO37 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Yes to 1 & 2', answering: 1 'Fix the test so a pass means the job was done?' (Paint no longer stops the set, Notepad only uses a new, empty tab) and 2 'Let the test save into its own temporary folder on Ryzen?'. NOT asked and NOT given: a yes to Enter or to real mouse and keyboard in Google Earth; those asks stay denied.")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -1033,6 +1034,23 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Step 2, write " + D + "cu36-fulltest-144-diagnose.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted line), '## Verdict' (per failure: cause PROVEN or NOT PROVEN and what would prove it, naming whether the test or the product is wrong), '## Fix card proposal' (smallest cards for the proven ones with owns and cost; for an unproven one the exact live probe on Ryzen the orchestrator should run; the owner decides; do not create them). Raw extracts in " + D + "cu36/, with no owner personal data (leave out his file names from the Save As list)."],
    test="none (diagnosis); quoted lines of code and of the saved runs for all three failures",
    out="any fix, any Ryzen run, install, effibit01."),
+
+ C(key="cu37", kind="fix", who="t3-claude", pts=5, wave=30, after=["cu36"], go=GO37,
+   title="v1.4.0 cu37: desktop test: PASS means the job was done; Paint check follows open-app; Notepad uses a new tab",
+   owns=["scripts/regress-desktop/remote.sh", "scripts/regress-desktop/run.sh", "scripts/regress-desktop/analyse.py", "scripts/regress-desktop/driver.py",
+         "scripts/regress-desktop/requests.tsv", "scripts/regress-desktop/requests_apps.tsv", "scripts/regress-desktop/selftest.py",
+         "scripts/regress-desktop/selftest_apps.py", "scripts/regress-desktop/testdata/**", "scripts/regress-desktop/README.md", D + "cu37/**", LEARN],
+   accept="python3 -I scripts/regress-desktop/selftest.py && " + ACC(py="scripts/regress-desktop/selftest_apps.py"),
+   steps=["Why (PROVEN by cu36, " + D + "cu36-fulltest-144-diagnose.md): no row of requests_apps.tsv proves its job when it says PASS (x1, x2 pass on numbers taken from the request; x3 passes on any ask and can never pass when the file is saved). remote.sh says Paint cannot be started when mspaint.exe is not in System32, but open-app starts it (nf35, nf36 = 200 on 1.4.4), and that stops the whole desktop set. " + TR("trail skeleton scripts/regress-desktop/analyse.py"),
+          "Tests first, red on main (quote), from the saved runs quoted in " + D + "cu36/all-runs.txt: the 1.4.3 g1, the 1.4.2 x3, a reply that only repeats 12, 34, 56, and a reply that only says 'foreground' must not be PASS.",
+          "Verdicts: PASS = the job was done, read by the test itself and never from the reply alone. ASKED_OK = it asked, the test said no, nothing was written: shown on its own line, never counted as a pass. SAVE_NOT_REACHED = no Save ask and no file. MODEL_STOPPED = the reply says the model stopped answering (for example '402'): not a product miss; the run stops there and says so, because every later row would fail the same way.",
+          "Each row checks what the table in cu36 '## Fix card proposal' says. g1, g2, g3: the owner has not said yes to Enter or real input in Google Earth, so those asks stay denied.",
+          "x3, m2 and n3: the test may say yes to a Save ONLY when its own read of the window shows the full path of this run's scratch folder in the File name box; anything else is denied. Then the file must exist there with the asked content (12, 34, 56; program test 1214; save test 1214). The scratch folder is removed at the end as today.",
+          "Notepad: NEVER empty or type into a tab the run did not make. Today the blank step empties whatever tab Windows brings back, which emptied the owner's unsaved next.config.ts tab. Open a new empty tab for the run, act only there, and if a new empty tab cannot be proven, the row is not run (not_blank). A test must show a restored tab with text is left untouched.",
+          "remote.sh apps: Paint is yes when open-app's own rule can start it (exe, WindowsApps alias or Store package). run.sh: an app that cannot start skips only its own rows, each reported as NOT_RUN and failing the run; the rest still run. The STOP or skip line is also written into the output folder.",
+          "Update README.md (verdicts, what the test may approve, the Notepad rule). Same exit codes as today."],
+   test="selftest.py and selftest_apps.py red then green, quoted; one test per new verdict and one for the restored Notepad tab",
+   out="product code, any Ryzen run (the orchestrator runs it after the merge), install, effibit01."),
 ]
 
 
