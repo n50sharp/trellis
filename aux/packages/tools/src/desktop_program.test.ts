@@ -65,15 +65,16 @@ function setup(o: { computerUse?: boolean; desktop?: boolean; slowAct?: number; 
 
 const W = `{ process: "notepad" }`;
 
-test("desktop_program is offered only to a computer_use model on a node with a desktop", async () => {
+test("desktop_program is offered on a node with a desktop even before a turn (computerUse false), and refused at run time without computer_use", async () => {
   const cu = setup();
   const plain = setup({ computerUse: false });
   const none = setup({ desktop: false });
   try {
     assert.ok((await cu.reg.availability(cu.ctx)).available.some((t) => t.name === "desktop_program"));
-    const p = (await plain.reg.availability(plain.ctx)).hidden.find((t) => t.name === "desktop_program");
-    assert.ok(p, "hidden for a model without computer_use");
-    assert.match(p.reason, /computer_use/);
+    assert.ok(
+      (await plain.reg.availability(plain.ctx)).available.some((t) => t.name === "desktop_program"),
+      "offered when computerUse is false (session starts before any turn)",
+    );
     const n = (await none.reg.availability(none.ctx)).hidden.find((t) => t.name === "desktop_program");
     assert.ok(n, "hidden on a node without a desktop");
     assert.match(n.reason, /desktop/);
