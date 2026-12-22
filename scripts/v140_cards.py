@@ -140,6 +140,8 @@ GO26 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Separately can get chie
         "Applied: a design review by chiefengineer, reviewed by Reach; read-only, no product change; Hermes's computer_use is cua-driver based (tools/computer_use/), Kheira's is its own build (cu0 design, Cheng Q1).")
 GO27 = ("OWNER DECISION (Cheng, 21 Dec 2026, verbatim). 'Why is it work for hermes and not for kheira' and, on the cu26 review's two options (cu27 and cu15), 'Both'. "
         "Applied: option A of " + D + "cu26-hermes-vs-kheira-computer-use.md, take Hermes's exact window target and next-step verdict; no Cua Driver here (that is cu15).")
+GO28 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'For the computer use test instead of paint, can use blender. Check if blender is installed in ryzen. Also update the version of blender to the latest.' then 'That my issue we cant move far from it test, the unit tests are not well spec n don't capture basic stuff, like full path n name'. "
+        "Applied: diagnose first (owner rule 14 Dec: no fix card until the cause is reproduced), and write the missing live checklist: every way an owner names a program.")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -936,6 +938,18 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Build to green; change nothing else (no helper, no open-app, no close-app). Run the accept (ryzen-test.sh . pane tools), quote red then green. Live gate after a later install (orchestrator, owner's yes): two Calculators open, a chat request names one by handle; read back which changed."],
    test="the six checks of step 2, red on main, green after",
    out="open-app, close-app, the helper (cu22-cu25); renaming the tools; Cua Driver (cu15); install; effibit01."),
+
+ C(key="cu28", kind="diagnosis", who="t3-claude", pts=3, wave=24, tier="normal", after=["cu27"], go=GO28, diag=DIAG17,
+   title="v1.4.0 cu28: diagnose why open-app cannot open Blender, and write the live checklist of every way a program is named",
+   owns=[D + "cu28-open-app-names-diagnose.md", D + "cu28/**", LEARN],
+   accept=DOCACC(D + "cu28-open-app-names-diagnose.md", "Fix card proposal"),
+   steps=["Why (VERIFIED by the orchestrator, 22 Dec, Ryzen, Kheira 1.4.3; Blender 5.3.1 installed at C:/Program Files/Blender Foundation/Blender 5.3, 3.5.0 uninstalled). POST /mission/api/missions/_none/open-app {node_id:overlord, desktop_app:X}: X='Blender' -> 502 uia_no_window 'started, but no window appeared in 15 s', and NO blender process appeared on Ryzen during 28 s (polled every 0.7 s); X='Blender 5.3' -> 502 uia_failed 'found no app called Blender 5.3. Closest in the Start menu: Blender 3.5, Blend for Visual Studio 2022, Calendar, Ledger Wallet, Claude' (3.5 was already uninstalled); X='C:/Program Files/.../blender.exe' -> 502 'A program to start must be a .exe file'. Windows' own Get-StartApps over ssh lists only 'Blender 5.3'. blender.exe --version runs (5.3.1). "
+          "NOT KNOWN (GUESS only): why the helper's Start menu list differs from Get-StartApps, and why a started app produced no process. DO NOT BUILD. " + TR("trail skeleton aux/packages/pane/src/desktop/launch.ts", "trail callers resolveDesktopApp", "trail callers launchDesktopApp"),
+          "Step 1, read the code, no run: every way an owner can name a program (plain name, exact Start menu name, name with version, exe file name, full path, App Paths entry, two matches, no match) and what open-app does for each; quote file and line. Cheng says full path and name are basic: say which of them work today, with the test that proves it or 'no test'.",
+          "Step 2, Ryzen, tell the orchestrator on topic 27249 before and after; no install, restart or model change; effibit01 never; no lock or unlock; force-close Blender first and after (owner rule). Reproduce each of the three answers above and save the raw reply; find where the helper's list comes from (which user, which session, which Start menu folders) and compare it with Get-StartApps run in that same session; find what 'started' means for 'Blender' (which AppID, which process, which exit). Do the same for Notepad, Calculator, Google Earth Pro and Excel by plain name, exact name and (where allowed) path, so the table covers apps that work too.",
+          "Step 3, write " + D + "cu28-open-app-names-diagnose.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted reply or line), '## Verdict' (per cause PROVEN or NOT PROVEN), '## Live checklist' (a table: every naming form x app x expected answer, to become scripts/regress-desktop checks and a unit-test list), '## Fix card proposal' (smallest cards, owns, cost; the owner decides; do not create them). Raw replies in " + D + "cu28/."],
+   test="none (diagnosis); raw open-app answers for every naming form and the live checklist table",
+   out="any fix, install, Paint, effibit01."),
 ]
 
 
@@ -1023,7 +1037,7 @@ def check():
         assert len(c["title"]) <= 118 and c["title"].startswith("v1.4.0 "), (k, len(c["title"]))
         assert c["accept"].endswith("&& echo accept-ok") and "effibit" not in c["accept"], k
         assert LEARN in c["owns"], k
-        assert c["go"] and re.search(r"Cheng, 2[01] Dec 2026", c["go"]), (k, "every card quotes the owner's decisions it applies")
+        assert c["go"] and re.search(r"Cheng, 2[012] Dec 2026", c["go"]), (k, "every card quotes the owner's decisions it applies")
         if c["kind"] in ("diagnosis", "design"):
             prod = [o for o in c["owns"] if o != LEARN and not o.startswith(D)]
             assert not prod, (k, "diagnosis/design owns no product file", prod)
