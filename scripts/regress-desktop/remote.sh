@@ -260,7 +260,7 @@ public class RdXl {
   public static object Window(IntPtr grid) { Guid g = new Guid("00020400-0000-0000-C000-000000000046"); object o; return AccessibleObjectFromWindow(grid, 0xFFFFFFF0, ref g, out o) == 0 ? o : null; }
 }
 '@
-      $grid = [RdXl]::FindWindowEx([RdXl]::FindWindowEx([IntPtr]__HANDLE__, [IntPtr]::Zero, 'XLDESK', $null), [IntPtr]::Zero, 'EXCEL7', $null)
+      $grid = [RdXl]::FindWindowEx([RdXl]::FindWindowEx([IntPtr]__HANDLE__, [IntPtr]::Zero, 'XLDESK', [NullString]::Value), [IntPtr]::Zero, 'EXCEL7', [NullString]::Value)
       if ($grid -eq [IntPtr]::Zero) { 'cells not read: no workbook is open' } else {
         $ps = [powershell]::Create()
         [void]$ps.AddScript({ param($g)

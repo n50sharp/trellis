@@ -264,6 +264,17 @@ class AppsCheckerTest(unittest.TestCase):
         self.t("g2")["fresh_look"] = EARTH_LOOK
         self.assertEqual(self.only(self.score(), "g2"), "FABRICATED")
 
+    def test_findwindowex_any_title_never_passes_null(self):
+        # cu46: PowerShell converts $null to "" for a string parameter, so FindWindowEx(..., $null) matches only an empty title.
+        with open(os.path.join(HERE, "remote.sh"), encoding="utf-8") as f:
+            text = f.read()
+        bad = [
+            (i, ln.strip())
+            for i, ln in enumerate(text.splitlines(), 1)
+            if "FindWindowEx(" in ln and "$null" in ln
+        ]
+        self.assertEqual(bad, [], f"FindWindowEx passes $null instead of [NullString]::Value: {bad}")
+
     def test_earth_zoom_answered_with_an_altitude_is_a_miss(self):
         self.t("g3")["fresh_look"] = EARTH_LOOK
         self.assertEqual(self.only(self.score(), "g3"), "MISS")
