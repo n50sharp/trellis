@@ -1,0 +1,51 @@
+{
+  "id": "nf23",
+  "form": "plain built-in",
+  "typed": "Calculator",
+  "app": "calculator",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 200,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 10.13,
+  "raw_reply": {
+    "pane_id": "desktop:27988580",
+    "node_id": "n-local",
+    "title": "Calculator",
+    "desktop_app": "Calculator",
+    "window": {
+      "title": "Calculator",
+      "process": "ApplicationFrameHost",
+      "pid": 49724
+    },
+    "window_query": {
+      "name": "Calculator"
+    },
+    "source": "owner_open_app",
+    "opened_by": "ngomch@gmail.com"
+  },
+  "note": "200 (keep, c01)",
+  "forceclose_before": {
+    "app": "calculator",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "calculator",
+    "rc": 0,
+    "out": [
+      "was open: CalculatorApp(31944)",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 459,
+  "pid_after": 49724,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

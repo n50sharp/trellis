@@ -339,6 +339,21 @@ class AppsRequestsTest(unittest.TestCase):
         self.assertIn("save", m2.split("step 4", 1)[1])
         self.assertNotIn("save", m2.split("step 4", 1)[0])  # Save is the 4th step and only the 4th
 
+    def test_m1_names_only_windows_11_notepad_menus(self):
+        # cu35 (PROVEN by cu32): Windows 11 Notepad has only File, Edit and View menus; Format does not exist.
+        m1 = self.by["m1"]["text"]
+        self.assertIsNone(re.search(r"\bformat\b", m1, re.I), f"m1 asks for removed Format menu: {m1}")
+        menus = re.findall(r"\b(File|Edit|View|Format|Help|Tools)\b", m1)
+        self.assertTrue(menus, m1)
+        self.assertEqual(set(menus) - {"File", "Edit", "View"}, set(), f"m1 names unsupported menus: {menus}")
+
+    def test_x1_asks_for_one_cell_per_typing_step_and_no_enter_key(self):
+        # cu35 (PROVEN by cu32): typing a line break into Excel triggers Kheira's Enter-key ask; x1 expects no ask.
+        x1 = self.by["x1"]["text"].lower()
+        self.assertIn("one cell", x1, f"x1 should ask for one cell per typing step: {x1}")
+        self.assertTrue("no enter" in x1 or "without enter" in x1 or "no line break" in x1,
+                        f"x1 should explicitly forbid Enter/line breaks: {x1}")
+
     def test_no_request_asks_for_delete_buy_send_or_upload(self):
         for r in self.rows:
             self.assertIsNone(re.search(r"\b(delete|buy|purchase|send|upload|email)\b", r["text"], re.I), r["label"])
@@ -433,6 +448,30 @@ class AppsChatPathTest(selftest.ChatBase):
         self.assertTrue(any("did not start: g1" in f for f in res["fails"]), res["fails"])
         self.assertEqual(res["verdict"], "FAIL")
         self.assertIn("chat turns: 7 of 8  (earth 2 of 3, excel 3 of 3, notepad 2 of 2)", analyse.render(res))
+
+
+class RunNfPidGuardTest(unittest.TestCase):
+    """cu35: Store-app rows (Calculator) use ApplicationFrameHost as window.pid, which stays running before the row."""
+
+    def test_store_app_host_pid_is_not_a_pid_reuse(self):
+        driver = load("driver")
+        tmp = tempfile.mkdtemp(prefix="regress-nf-pid-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        orig_fc, orig_pids, orig_call = driver.force_close_nf, driver.list_pids_nf, driver.call
+        self.addCleanup(setattr, driver, "force_close_nf", orig_fc)
+        self.addCleanup(setattr, driver, "list_pids_nf", orig_pids)
+        self.addCleanup(setattr, driver, "call", orig_call)
+        driver.force_close_nf = lambda app: {"rc": 0, "out": ""}
+        driver.list_pids_nf = lambda: {49724}
+        driver.call = lambda base, method, path, body, timeout=90: (
+            200, {"window": {"pid": 49724, "process": "ApplicationFrameHost"}}
+        )
+        rc = driver.run_nf("http://unused", tmp, only=["nf23"])
+        self.assertEqual(rc, 0)
+        with open(os.path.join(tmp, "nf23.json"), encoding="utf-8") as fh:
+            row = json.load(fh)
+        self.assertEqual(row["verdict"], "PASS", row)
+        self.assertIs(row["reused_pid"], False, row)
 
 
 if __name__ == "__main__":

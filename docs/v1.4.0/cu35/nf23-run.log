@@ -1,0 +1,2 @@
+nf23	PASS	exp=200	got=200	10.13s	'Calculator'	{"pane_id": "desktop:27988580", "node_id": "n-local", "title": "Calculator", "desktop_app": "Calculator", "window": {"title": "Calculator", "process": "ApplicationFrameHost", "pid"
+NF SUMMARY: 1 PASS, 0 FAIL, 1 total

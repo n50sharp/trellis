@@ -674,7 +674,10 @@ def run_nf(base, out_dir, only=None):
         after = force_close_nf(row["app"])
         raw_text = json.dumps(resp, ensure_ascii=False)
         pid_after = resp.get("window", {}).get("pid") if isinstance(resp, dict) and isinstance(resp.get("window"), dict) else None
-        reused_pid = bool(st == 200 and row["app"] and pid_after is not None and pids_before is not None and pid_after in pids_before)
+        window_proc = str(resp.get("window", {}).get("process") or "") if isinstance(resp, dict) and isinstance(resp.get("window"), dict) else ""
+        # Store apps (e.g. Calculator) are hosted by ApplicationFrameHost, which may already be running before the row.
+        is_store_host = window_proc.lower() in ("applicationframehost", "applicationframehost.exe")
+        reused_pid = bool(not is_store_host and st == 200 and row["app"] and pid_after is not None and pids_before is not None and pid_after in pids_before)
         pid_guard_failed = False
         if row["app"]:
             if pids_before is None:
