@@ -1135,6 +1135,16 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Check and write down in " + D + "cu43/README.md every other timer in the aux-node process that reaches countSessionsByAgent or another read from seq 1, and fix it here only when it is in your owns."],
    test="the red-then-green tests above with the read counts quoted; aux-node and fleet suites green",
    out="core changes (payload sent twice, pipe close), the add-on link drops, process priority, Ryzen install, effibit01."),
+
+ C(key="cu44", kind="fix", who="t3-agy", pts=2, wave=36, tier="simple", after=["cu42"], go=GO42,
+   title="v1.4.0 cu44: a skill test on another machine opens its pane under that machine's own agent",
+   owns=["aux/packages/aux-node/src/wire_services.ts", "aux/packages/aux-node/src/wire_services.test.ts", D + "cu44/**", LEARN],
+   accept=ACC("aux-node"),
+   steps=["Why (found by the cu43 builder in code, not seen live): wire_services.ts, where the skill tests get their default agent, passes agent NAMES (strings) to nodePaneAgent (fleet.ts), which expects objects with an agent field. It always answers undefined, so learn_trials.ts falls back to 'overlord'; a machine without an overlord agent then cannot open the test pane. " + TR("trail callers nodePaneAgent"),
+          "Test first, red on main (quote): on a node whose agents are not named overlord, the default agent for a skill test is that node's own agent. Put it in wire_services.test.ts (new file if there is none).",
+          "Then the smallest change at the call. Check every other caller of nodePaneAgent for the same mistake and write down what you found. Change nothing else."],
+   test="the red-then-green test above, quoted; aux-node suite green",
+   out="learn_trials.ts, fleet.ts, Ryzen install, effibit01."),
 ]
 
 
