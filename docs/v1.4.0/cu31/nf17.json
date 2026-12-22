@@ -1,0 +1,30 @@
+{
+  "id": "nf17",
+  "form": "full path of a program that is gone",
+  "typed": "\"C:\\Program Files\\Blender Foundation\\Blender 3.5\\blender.exe\"",
+  "app": null,
+  "expected_status": 502,
+  "expect_words": [
+    "not on this machine"
+  ],
+  "actual_status": 502,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 0.51,
+  "raw_reply": {
+    "error": {
+      "code": "uia_failed",
+      "message": "C:\\Program Files\\Blender Foundation\\Blender 3.5\\blender.exe is not on this machine",
+      "retryable": false
+    }
+  },
+  "note": "502 'is not on this machine' (keep, n15)",
+  "forceclose_before": null,
+  "forceclose_after": null,
+  "pid_before_count": null,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

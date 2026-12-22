@@ -58,7 +58,11 @@ REGRESS_BASE=... bash scripts/regress-desktop/run.sh --model <id> --set apps --d
 | `--set` | Request file | Labels | Pictures and control | Apps (with `--only`: just those of the chosen requests) |
 |---|---|---|---|---|
 | `desktop` (default, today's behaviour) | `requests.tsv` | n1 n2 n3 k1 k2 k3 p1-p5 c1 | yes (5 pictures, 1 control) | Notepad, Calculator, Paint (until cu23 open-app cannot start Paint on Ryzen: use `--only n1,n2,n3,k1,k2,k3`) |
-| `apps` | `requests_apps.tsv` | g1 g2 g3 x1 x2 x3 m1 m2 | none: no picture plan, no copy, and the checker does not fail the run for "control run not scored" | Google Earth Pro, Excel, Notepad |
+| `apps` | `requests_apps.tsv` | g1 g2 g3 x1 x2 x3 m1 m2 (plus `driver.py nf` for nf01–nf37) | none: no picture plan, no copy, and the checker does not fail the run for "control run not scored" | Google Earth Pro, Excel, Notepad (and Blender, Calculator, Paint for `nf`) |
+
+### Naming-form checks (`driver.py nf`, v1.4.0 cu31)
+
+`driver.py nf <base> <out-dir> [--only nf01,nf02,...]` runs the 34 checklist rows from `docs/v1.4.0/cu28-open-app-names-diagnose.md` (`## Live checklist`, `nf01`–`nf34`) plus three Paint rows (`nf35` `Paint`, `nf36` `mspaint.exe`, `nf37` `"C:\Windows\System32\mspaint.exe"`). Each row force-closes the app before and after (owner rule), posts `{"node_id": ..., "desktop_app": <typed>}` to `POST /mission/api/missions/_none/open-app`, and reports `PASS` or `FAIL` with the raw reply. Per-row JSON and `nf-summary.json` are written to `<out-dir>`.
 
 Any other `--set` is refused (`STOP:` naming both sets, exit 2). `--only` takes labels of the chosen set; a label from the other set
 is refused before anything is sent. `analyse.py <out> <tsv>` (run.sh passes the set's file) skips the picture and control criteria

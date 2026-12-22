@@ -1,0 +1,52 @@
+{
+  "id": "nf26",
+  "form": "contains",
+  "typed": "earth",
+  "app": "earth",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 200,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 9.35,
+  "raw_reply": {
+    "pane_id": "desktop:791398",
+    "node_id": "n-local",
+    "title": "Google Earth Crash Detected",
+    "desktop_app": "earth",
+    "window": {
+      "title": "Google Earth Crash Detected",
+      "process": "googleearth",
+      "pid": 64572
+    },
+    "window_query": {
+      "name": "Google Earth Crash Detected",
+      "process": "googleearth"
+    },
+    "source": "owner_open_app",
+    "opened_by": "ngomch@gmail.com"
+  },
+  "note": "200 (keep, e03)",
+  "forceclose_before": {
+    "app": "earth",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "earth",
+    "rc": 0,
+    "out": [
+      "was open: googleearth(64572)",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 453,
+  "pid_after": 64572,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

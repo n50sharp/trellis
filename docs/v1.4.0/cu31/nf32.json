@@ -1,0 +1,28 @@
+{
+  "id": "nf32",
+  "form": "empty",
+  "typed": "",
+  "app": null,
+  "expected_status": 400,
+  "expect_words": [],
+  "actual_status": 400,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 0.05,
+  "raw_reply": {
+    "error": {
+      "code": "E_BAD_REQUEST",
+      "message": "Say which app to start, for example notepad.",
+      "retryable": false
+    }
+  },
+  "note": "400 (n06)",
+  "forceclose_before": null,
+  "forceclose_after": null,
+  "pid_before_count": null,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

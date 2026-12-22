@@ -1,0 +1,40 @@
+{
+  "id": "nf04",
+  "form": "stale name",
+  "typed": "Blender 3.5",
+  "app": "blender",
+  "expected_status": 502,
+  "expect_words": [
+    "not installed"
+  ],
+  "actual_status": 502,
+  "missing_words": [
+    "not installed"
+  ],
+  "verdict": "FAIL",
+  "secs": 22.18,
+  "raw_reply": {
+    "error": {
+      "code": "uia_no_window",
+      "message": "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)",
+      "retryable": false
+    }
+  },
+  "note": "502 plain 'Blender 3.5 is not installed on this machine' and NO start",
+  "forceclose_before": {
+    "app": "blender",
+    "rc": 0,
+    "out": "ok\n** WARNING: connection is not using a post-quantum key exchange algorithm.\n** This session may be vulnerable to \"store now, decrypt later\" attacks.\n** The server may need to be upgraded. See https://openssh.com/pq.html"
+  },
+  "forceclose_after": {
+    "app": "blender",
+    "rc": 0,
+    "out": "ok\n** WARNING: connection is not using a post-quantum key exchange algorithm.\n** This session may be vulnerable to \"store now, decrypt later\" attacks.\n** The server may need to be upgraded. See https://openssh.com/pq.html"
+  },
+  "pid_before_count": 451,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

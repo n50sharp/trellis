@@ -1,0 +1,42 @@
+{
+  "id": "nf28",
+  "form": "long product name",
+  "typed": "Microsoft Excel",
+  "app": "excel",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 502,
+  "missing_words": [],
+  "verdict": "FAIL",
+  "secs": 2.54,
+  "raw_reply": {
+    "error": {
+      "code": "uia_failed",
+      "message": "Kheira found no app called Microsoft Excel. Closest in the Start menu: Microsoft Edge, Microsoft Defender, Microsoft Azure Command Prompt - v2.9, Microsoft Azure Compute Emulator - v2.9, Microsoft Azure HPC Scheduler SDK Content.",
+      "retryable": false
+    }
+  },
+  "note": "200 or 'closest: Excel' owner (today 502 n11)",
+  "forceclose_before": {
+    "app": "excel",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "excel",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 455,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

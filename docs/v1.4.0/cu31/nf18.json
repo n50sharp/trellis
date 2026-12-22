@@ -1,0 +1,42 @@
+{
+  "id": "nf18",
+  "form": "full path of a Store app stub",
+  "typed": "\"C:\\Windows\\System32\\calc.exe\"",
+  "app": "calculator",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 502,
+  "missing_words": [],
+  "verdict": "FAIL",
+  "secs": 19.63,
+  "raw_reply": {
+    "error": {
+      "code": "uia_no_window",
+      "message": "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)",
+      "retryable": false
+    }
+  },
+  "note": "200, Calculator window (today 502 c03)",
+  "forceclose_before": {
+    "app": "calculator",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "calculator",
+    "rc": 0,
+    "out": [
+      "was open: CalculatorApp(61836)",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 448,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

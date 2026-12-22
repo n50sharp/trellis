@@ -1,0 +1,52 @@
+{
+  "id": "nf22",
+  "form": "plain built-in",
+  "typed": "Notepad",
+  "app": "notepad",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 200,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 12.15,
+  "raw_reply": {
+    "pane_id": "desktop:6558632",
+    "node_id": "n-local",
+    "title": "*next.config.ts - Notepad",
+    "desktop_app": "Notepad",
+    "window": {
+      "title": "*next.config.ts - Notepad",
+      "process": "Notepad",
+      "pid": 56920
+    },
+    "window_query": {
+      "name": "*next.config.ts - Notepad",
+      "process": "Notepad"
+    },
+    "source": "owner_open_app",
+    "opened_by": "ngomch@gmail.com"
+  },
+  "note": "200 (keep, p01)",
+  "forceclose_before": {
+    "app": "notepad",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "notepad",
+    "rc": 0,
+    "out": [
+      "was open: Notepad(56920)",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 450,
+  "pid_after": 56920,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "nf21",
+  "form": "path to a shortcut file",
+  "typed": "\"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Blend for Visual Studio 2022.lnk\"",
+  "app": null,
+  "expected_status": 502,
+  "expect_words": [
+    "must be a .exe file"
+  ],
+  "actual_status": 502,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 1.17,
+  "raw_reply": {
+    "error": {
+      "code": "uia_failed",
+      "message": "A program to start must be a .exe file.",
+      "retryable": false
+    }
+  },
+  "note": "502 (keep, n16)",
+  "forceclose_before": null,
+  "forceclose_after": null,
+  "pid_before_count": null,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

@@ -532,6 +532,215 @@ def run(base, out_dir, label, tsv=None):
                          **({"left_open": f"desktop:{stay[0]['handle']}"} if stay else {})})
 
 
+# ---- v1.4.0 cu31: open-app naming-form checklist (nf01-nf34 + Paint nf35-nf37) ----
+# Source: docs/v1.4.0/cu28-open-app-names-diagnose.md '## Live checklist'
+NF_ROWS = [
+    {"id": "nf01", "form": "plain name", "typed": "Blender", "app": "blender", "expected_status": 200, "expect_words": [], "note": "200, Blender window (today 502 b01)"},
+    {"id": "nf02", "form": "exact Start menu name", "typed": "Blender 5.3", "app": "blender", "expected_status": 200, "expect_words": [], "note": "200 (today 502 n01)"},
+    {"id": "nf03", "form": "name with a version it does not have", "typed": "Blender 5.3.1", "app": "blender", "expected_status": 200, "expect_words": [], "note": "200 owner (today 502 n18)"},
+    {"id": "nf04", "form": "stale name", "typed": "Blender 3.5", "app": "blender", "expected_status": 502, "expect_words": ["not installed"], "note": "502 plain 'Blender 3.5 is not installed on this machine' and NO start"},
+    {"id": "nf05", "form": "exe file name", "typed": "blender.exe", "app": "blender", "expected_status": 200, "expect_words": [], "note": "200 (today 502 n02)"},
+    {"id": "nf06", "form": "exe file name", "typed": "blender-launcher.exe", "app": "blender", "expected_status": 200, "expect_words": [], "note": "200 (today 502 n03)"},
+    {"id": "nf07", "form": "exe file name", "typed": "excel.exe", "app": "excel", "expected_status": 200, "expect_words": [], "note": "200 (today 502 n10)"},
+    {"id": "nf08", "form": "exe file name", "typed": "googleearth.exe", "app": "earth", "expected_status": 200, "expect_words": [], "note": "200 (today 502 n12)"},
+    {"id": "nf09", "form": "exe file name", "typed": "notepad.exe", "app": "notepad", "expected_status": 200, "expect_words": [], "note": "200 (keep, p02)"},
+    {"id": "nf10", "form": "full path, spaces, NO quotes, backslash", "typed": r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe", "app": "blender", "expected_status": 200, "expect_words": [], "note": "200 (today 502 n08)"},
+    {"id": "nf11", "form": "full path, spaces, NO quotes, forward slash", "typed": "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe", "app": "blender", "expected_status": 200, "expect_words": [], "note": "200 (today 502 n07)"},
+    {"id": "nf12", "form": "full path, spaces, quotes", "typed": r'"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"', "app": "blender", "expected_status": 200, "expect_words": [], "note": "200 (keep, l01)"},
+    {"id": "nf13", "form": "full path, quotes, forward slash", "typed": '"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"', "app": "blender", "expected_status": 200, "expect_words": [], "note": "200 (keep, l03)"},
+    {"id": "nf14", "form": "full path to the launcher", "typed": r'"C:\Program Files\Blender Foundation\Blender 5.3\blender-launcher.exe"', "app": "blender", "expected_status": 200, "expect_words": [], "note": "200 (keep, l02)"},
+    {"id": "nf15", "form": "full path, no space, no quotes", "typed": r"C:\Windows\System32\notepad.exe", "app": "notepad", "expected_status": 200, "expect_words": [], "note": "200 (keep, p03)"},
+    {"id": "nf16", "form": "full path, quotes", "typed": r'"C:\Windows\System32\notepad.exe"', "app": "notepad", "expected_status": 200, "expect_words": [], "note": "200 (keep, p04)"},
+    {"id": "nf17", "form": "full path of a program that is gone", "typed": r'"C:\Program Files\Blender Foundation\Blender 3.5\blender.exe"', "app": None, "expected_status": 502, "expect_words": ["not on this machine"], "note": "502 'is not on this machine' (keep, n15)"},
+    {"id": "nf18", "form": "full path of a Store app stub", "typed": r'"C:\Windows\System32\calc.exe"', "app": "calculator", "expected_status": 200, "expect_words": [], "note": "200, Calculator window (today 502 c03)"},
+    {"id": "nf19", "form": "full path, quotes", "typed": r'"C:\Program Files\Microsoft Office\Root\Office16\EXCEL.EXE"', "app": "excel", "expected_status": 200, "expect_words": [], "note": "200 (keep, x02)"},
+    {"id": "nf20", "form": "full path, quotes", "typed": r'"C:\Program Files\Google\Google Earth Pro\client\googleearth.exe"', "app": "earth", "expected_status": 200, "expect_words": [], "note": "200 (keep, e04)"},
+    {"id": "nf21", "form": "path to a shortcut file", "typed": r'"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Blend for Visual Studio 2022.lnk"', "app": None, "expected_status": 502, "expect_words": ["must be a .exe file"], "note": "502 (keep, n16)"},
+    {"id": "nf22", "form": "plain built-in", "typed": "Notepad", "app": "notepad", "expected_status": 200, "expect_words": [], "note": "200 (keep, p01)"},
+    {"id": "nf23", "form": "plain built-in", "typed": "Calculator", "app": "calculator", "expected_status": 200, "expect_words": [], "note": "200 (keep, c01)"},
+    {"id": "nf24", "form": "exact name", "typed": "Google Earth Pro", "app": "earth", "expected_status": 200, "expect_words": [], "note": "200 (keep, e01)"},
+    {"id": "nf25", "form": "starts with", "typed": "Google Earth", "app": "earth", "expected_status": 200, "expect_words": [], "note": "200 (keep, e02)"},
+    {"id": "nf26", "form": "contains", "typed": "earth", "app": "earth", "expected_status": 200, "expect_words": [], "note": "200 (keep, e03)"},
+    {"id": "nf27", "form": "exact name", "typed": "Excel", "app": "excel", "expected_status": 200, "expect_words": [], "note": "200 (keep, x01)"},
+    {"id": "nf28", "form": "long product name", "typed": "Microsoft Excel", "app": "excel", "expected_status": 200, "expect_words": [], "note": "200 or 'closest: Excel' owner (today 502 n11)"},
+    {"id": "nf29", "form": "two matches", "typed": "Blend", "app": None, "expected_status": 502, "expect_words": ["More than one app fits"], "note": "502 naming the two real ones (no stale Blender 3.5)"},
+    {"id": "nf30", "form": "no match", "typed": "zzqx", "app": None, "expected_status": 502, "expect_words": ["found no app called"], "note": "502 not found + 5 closest (n05)"},
+    {"id": "nf31", "form": "refused", "typed": "cmd", "app": None, "expected_status": 502, "expect_words": ["does not start"], "note": "502 refused (n13)"},
+    {"id": "nf32", "form": "empty", "typed": "", "app": None, "expected_status": 400, "expect_words": [], "note": "400 (n06)"},
+    {"id": "nf33", "form": "relative path", "typed": r"Blender Foundation\Blender 5.3\blender.exe", "app": None, "expected_status": 502, "expect_words": ["plain words only"], "note": "502 plain words only (n09)"},
+    {"id": "nf34", "form": "shell asks a question instead of starting", "typed": "Blender 3.5", "app": "blender", "expected_status": 502, "expect_words": ["Problem with Shortcut"], "note": "Kheira reports dialog text, never 'administrator rights'"},
+    # Three additional Paint rows requested by cu31:
+    {"id": "nf35", "form": "Paint plain name", "typed": "Paint", "app": "paint", "expected_status": 200, "expect_words": [], "note": "200 Paint window"},
+    {"id": "nf36", "form": "Paint exe file name", "typed": "mspaint.exe", "app": "paint", "expected_status": 200, "expect_words": [], "note": "200 Paint window"},
+    {"id": "nf37", "form": "Paint full path", "typed": r'"C:\Windows\System32\mspaint.exe"', "app": "paint", "expected_status": 200, "expect_words": [], "note": "200 Paint window"},
+]
+
+
+def force_close_nf(app):
+    """Force-close the app before/after an nf row (owner rule). Uses remote.sh for the 5 known apps and SSH taskkill for blender."""
+    if not app:
+        return None
+    if app in ("notepad", "calculator", "excel", "earth", "paint"):
+        rc, out = _remote("forceclose", app, timeout=30)
+        return {"app": app, "rc": rc, "out": out}
+    host = os.environ.get("REGRESS_SSH_HOST", "")
+    if not host:
+        return {"app": app, "rc": -1, "out": "REGRESS_SSH_HOST unset"}
+    p = subprocess.run(["ssh", host, "powershell", "-NoProfile", "-Command",
+                        f"Stop-Process -Name {app} -Force -ErrorAction SilentlyContinue; 'ok'"],
+                       capture_output=True, text=True, timeout=30)
+    return {"app": app, "rc": p.returncode, "out": (p.stdout + p.stderr).strip()}
+
+
+_LAST_LIST_PIDS_ERR = ""
+
+
+def list_pids_nf():
+    """Return the set of currently running PIDs on the Windows node via SSH, or None if unavailable."""
+    global _LAST_LIST_PIDS_ERR
+    host = os.environ.get("REGRESS_SSH_HOST", "")
+    if not host:
+        _LAST_LIST_PIDS_ERR = "REGRESS_SSH_HOST unset"
+        return None
+    p = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
+         'powershell -NoProfile -Command "Get-Process | Select-Object -ExpandProperty Id"'],
+        capture_output=True, text=True, timeout=30
+    )
+    if p.returncode != 0:
+        _LAST_LIST_PIDS_ERR = f"rc={p.returncode}: {(p.stdout + p.stderr).strip()}"
+        return None
+    pids = set()
+    for line in p.stdout.splitlines():
+        line = line.strip()
+        if line.isdigit():
+            pids.add(int(line))
+    if not pids:
+        _LAST_LIST_PIDS_ERR = f"rc=0 but no PIDs parsed: {(p.stdout + p.stderr).strip()[:200]}"
+        return None
+    _LAST_LIST_PIDS_ERR = ""
+    return pids
+
+
+def run_nf(base, out_dir, only=None):
+    """Run nf01-nf37 open-app naming-form checks directly against OPEN_APP, reporting PASS/FAIL with the raw reply."""
+    os.makedirs(out_dir, exist_ok=True)
+    machine = os.environ.get("REGRESS_MACHINE", "overlord")
+    wanted = set(only) if only else None
+    rows = [r for r in NF_ROWS if wanted is None or r["id"] in wanted]
+    if not rows:
+        print("STOP: no nf rows matched")
+        return 2
+    results = []
+    passed = 0
+    failed = 0
+    stopped = False
+    for row in rows:
+        before = force_close_nf(row["app"])
+        if before is not None and before["rc"] != 0:
+            failed += 1
+            entry = {
+                "id": row["id"],
+                "form": row["form"],
+                "typed": row["typed"],
+                "app": row["app"],
+                "expected_status": row["expected_status"],
+                "expect_words": row["expect_words"],
+                "actual_status": None,
+                "missing_words": [],
+                "verdict": "FAIL",
+                "secs": 0.0,
+                "raw_reply": None,
+                "note": row["note"],
+                "forceclose_before": before,
+                "forceclose_after": None,
+                "pid_before": None,
+                "pid_after": None,
+                "reused_pid": False,
+                "stop_reason": f"forceclose_before failed rc={before['rc']}: {before['out']}",
+            }
+            results.append(entry)
+            with open(os.path.join(out_dir, f"{row['id']}.json"), "w", encoding="utf-8") as fh:
+                json.dump(entry, fh, indent=2, ensure_ascii=False)
+            print(f"{row['id']}\tFAIL\tforceclose_before rc={before['rc']}\t{before['out']}")
+            print(f"STOP: force-close before {row['id']} ({row['app']}) failed")
+            stopped = True
+            break
+        pids_before = list_pids_nf() if row["app"] else None
+        pid_err = _LAST_LIST_PIDS_ERR if (row["app"] and pids_before is None) else ""
+        t0 = time.monotonic()
+        st, resp = call(base, "POST", OPEN_APP, {"node_id": machine, "desktop_app": row["typed"]}, timeout=90)
+        secs = round(time.monotonic() - t0, 2)
+        after = force_close_nf(row["app"])
+        raw_text = json.dumps(resp, ensure_ascii=False)
+        pid_after = resp.get("window", {}).get("pid") if isinstance(resp, dict) and isinstance(resp.get("window"), dict) else None
+        reused_pid = bool(st == 200 and row["app"] and pid_after is not None and pids_before is not None and pid_after in pids_before)
+        pid_guard_failed = False
+        if row["app"]:
+            if pids_before is None:
+                pid_guard_failed = True
+                if not pid_err:
+                    pid_err = "pid_before snapshot is None"
+            elif st == 200 and pid_after is None:
+                pid_guard_failed = True
+                pid_err = "200 response missing window.pid"
+        ok_status = (st == row["expected_status"])
+        missing_words = [w for w in row["expect_words"] if w.lower() not in raw_text.lower()]
+        after_failed = (after is not None and after["rc"] != 0)
+        stop_reason = None
+        if after_failed:
+            stop_reason = f"forceclose_after failed rc={after['rc']}: {after['out']}"
+        elif reused_pid:
+            stop_reason = None
+        verdict = "PASS" if (ok_status and not missing_words and not after_failed and not reused_pid and not pid_guard_failed) else "FAIL"
+        if verdict == "PASS":
+            passed += 1
+        else:
+            failed += 1
+        entry = {
+            "id": row["id"],
+            "form": row["form"],
+            "typed": row["typed"],
+            "app": row["app"],
+            "expected_status": row["expected_status"],
+            "expect_words": row["expect_words"],
+            "actual_status": st,
+            "missing_words": missing_words,
+            "verdict": verdict,
+            "secs": secs,
+            "raw_reply": resp,
+            "note": row["note"],
+            "forceclose_before": before,
+            "forceclose_after": after,
+            "pid_before_count": len(pids_before) if pids_before is not None else None,
+            "pid_after": pid_after,
+            "reused_pid": reused_pid,
+            "pid_guard_failed": pid_guard_failed,
+            "pid_error": pid_err or None,
+            "stop_reason": stop_reason,
+        }
+        results.append(entry)
+        with open(os.path.join(out_dir, f"{row['id']}.json"), "w", encoding="utf-8") as fh:
+            json.dump(entry, fh, indent=2, ensure_ascii=False)
+        extra = ""
+        if reused_pid:
+            extra = f"\tREUSED_PID={pid_after}"
+        elif pid_guard_failed:
+            extra = f"\tPID_GUARD_FAIL={pid_err}"
+        elif after_failed:
+            extra = f"\tforceclose_after rc={after['rc']}"
+        print(f"{row['id']}\t{verdict}\texp={row['expected_status']}\tgot={st}\t{secs}s\t{row['typed']!r}{extra}\t{raw_text[:180]}")
+        if after_failed:
+            print(f"STOP: force-close after {row['id']} ({row['app']}) failed: {after['out']}")
+            stopped = True
+            break
+    summary = {"passed": passed, "failed": failed, "total": len(results), "stopped": stopped, "rows": results}
+    with open(os.path.join(out_dir, "nf-summary.json"), "w", encoding="utf-8") as fh:
+        json.dump(summary, fh, indent=2, ensure_ascii=False)
+    print(f"NF SUMMARY: {passed} PASS, {failed} FAIL, {len(results)} total" + (" (STOPPED)" if stopped else ""))
+    return 0 if (failed == 0 and not stopped) else 1
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 3 and a[0] == "preflight":
@@ -540,5 +749,10 @@ if __name__ == "__main__":
         sys.exit(leftcheck(a[1]))
     if len(a) in (4, 5) and a[0] == "run":
         sys.exit(run(a[1], a[2], a[3], a[4] if len(a) == 5 else None))
+    if len(a) >= 3 and a[0] == "nf":
+        only = None
+        if len(a) == 5 and a[3] == "--only":
+            only = [x.strip() for x in a[4].split(",") if x.strip()]
+        sys.exit(run_nf(a[1], a[2], only))
     print(__doc__)
     sys.exit(2)

@@ -1,0 +1,52 @@
+{
+  "id": "nf27",
+  "form": "exact name",
+  "typed": "Excel",
+  "app": "excel",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 200,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 9.94,
+  "raw_reply": {
+    "pane_id": "desktop:1573156",
+    "node_id": "n-local",
+    "title": "Excel",
+    "desktop_app": "Excel",
+    "window": {
+      "title": "Excel",
+      "process": "EXCEL",
+      "pid": 69696
+    },
+    "window_query": {
+      "name": "Excel",
+      "process": "EXCEL"
+    },
+    "source": "owner_open_app",
+    "opened_by": "ngomch@gmail.com"
+  },
+  "note": "200 (keep, x01)",
+  "forceclose_before": {
+    "app": "excel",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "excel",
+    "rc": 0,
+    "out": [
+      "was open: EXCEL(69696)",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 453,
+  "pid_after": 69696,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

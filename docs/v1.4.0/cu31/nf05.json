@@ -1,0 +1,36 @@
+{
+  "id": "nf05",
+  "form": "exe file name",
+  "typed": "blender.exe",
+  "app": "blender",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 502,
+  "missing_words": [],
+  "verdict": "FAIL",
+  "secs": 3.38,
+  "raw_reply": {
+    "error": {
+      "code": "uia_failed",
+      "message": "Kheira found no app called blender.exe. Closest in the Start menu: Blender 3.5, Uninstall Crucial Storage Executive, Crucial Storage Executive, Crucial Storage Executive User Guide, Blend for Visual Studio 2022.",
+      "retryable": false
+    }
+  },
+  "note": "200 (today 502 n02)",
+  "forceclose_before": {
+    "app": "blender",
+    "rc": 0,
+    "out": "ok\n** WARNING: connection is not using a post-quantum key exchange algorithm.\n** This session may be vulnerable to \"store now, decrypt later\" attacks.\n** The server may need to be upgraded. See https://openssh.com/pq.html"
+  },
+  "forceclose_after": {
+    "app": "blender",
+    "rc": 0,
+    "out": "ok\n** WARNING: connection is not using a post-quantum key exchange algorithm.\n** This session may be vulnerable to \"store now, decrypt later\" attacks.\n** The server may need to be upgraded. See https://openssh.com/pq.html"
+  },
+  "pid_before_count": 452,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

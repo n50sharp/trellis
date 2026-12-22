@@ -1,0 +1,30 @@
+{
+  "id": "nf30",
+  "form": "no match",
+  "typed": "zzqx",
+  "app": null,
+  "expected_status": 502,
+  "expect_words": [
+    "found no app called"
+  ],
+  "actual_status": 502,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 2.06,
+  "raw_reply": {
+    "error": {
+      "code": "uia_failed",
+      "message": "Kheira found no app called zzqx. Closest in the Start menu: ADExplorer, Jaxx Liberty, NZXT CAM, Proxy Settings, Sequator.",
+      "retryable": false
+    }
+  },
+  "note": "502 not found + 5 closest (n05)",
+  "forceclose_before": null,
+  "forceclose_after": null,
+  "pid_before_count": null,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

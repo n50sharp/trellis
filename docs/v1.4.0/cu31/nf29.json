@@ -1,0 +1,30 @@
+{
+  "id": "nf29",
+  "form": "two matches",
+  "typed": "Blend",
+  "app": null,
+  "expected_status": 502,
+  "expect_words": [
+    "More than one app fits"
+  ],
+  "actual_status": 502,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 3.19,
+  "raw_reply": {
+    "error": {
+      "code": "uia_failed",
+      "message": "More than one app fits Blend: Blend for Visual Studio 2022, Blender 3.5. Say which one.",
+      "retryable": false
+    }
+  },
+  "note": "502 naming the two real ones (no stale Blender 3.5)",
+  "forceclose_before": null,
+  "forceclose_after": null,
+  "pid_before_count": null,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

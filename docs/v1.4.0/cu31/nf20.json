@@ -1,0 +1,52 @@
+{
+  "id": "nf20",
+  "form": "full path, quotes",
+  "typed": "\"C:\\Program Files\\Google\\Google Earth Pro\\client\\googleearth.exe\"",
+  "app": "earth",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 200,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 7.98,
+  "raw_reply": {
+    "pane_id": "desktop:7211704",
+    "node_id": "n-local",
+    "title": "Google Earth Crash Detected",
+    "desktop_app": "\"C:\\Program Files\\Google\\Google Earth Pro\\client\\googleearth.exe\"",
+    "window": {
+      "title": "Google Earth Crash Detected",
+      "process": "googleearth",
+      "pid": 28360
+    },
+    "window_query": {
+      "name": "Google Earth Crash Detected",
+      "process": "googleearth"
+    },
+    "source": "owner_open_app",
+    "opened_by": "ngomch@gmail.com"
+  },
+  "note": "200 (keep, e04)",
+  "forceclose_before": {
+    "app": "earth",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "earth",
+    "rc": 0,
+    "out": [
+      "was open: googleearth(28360)",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 452,
+  "pid_after": 28360,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

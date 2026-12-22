@@ -1,0 +1,52 @@
+{
+  "id": "nf16",
+  "form": "full path, quotes",
+  "typed": "\"C:\\Windows\\System32\\notepad.exe\"",
+  "app": "notepad",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 200,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 12.35,
+  "raw_reply": {
+    "pane_id": "desktop:856504",
+    "node_id": "n-local",
+    "title": "Untitled - Notepad",
+    "desktop_app": "\"C:\\Windows\\System32\\notepad.exe\"",
+    "window": {
+      "title": "Untitled - Notepad",
+      "process": "Notepad",
+      "pid": 13568
+    },
+    "window_query": {
+      "name": "Untitled - Notepad",
+      "process": "Notepad"
+    },
+    "source": "owner_open_app",
+    "opened_by": "ngomch@gmail.com"
+  },
+  "note": "200 (keep, p04)",
+  "forceclose_before": {
+    "app": "notepad",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "notepad",
+    "rc": 0,
+    "out": [
+      "was open: Notepad(13568)",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 448,
+  "pid_after": 13568,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

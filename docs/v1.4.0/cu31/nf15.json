@@ -1,0 +1,52 @@
+{
+  "id": "nf15",
+  "form": "full path, no space, no quotes",
+  "typed": "C:\\Windows\\System32\\notepad.exe",
+  "app": "notepad",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 200,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 13.18,
+  "raw_reply": {
+    "pane_id": "desktop:3740660",
+    "node_id": "n-local",
+    "title": "*next.config.ts - Notepad",
+    "desktop_app": "C:\\Windows\\System32\\notepad.exe",
+    "window": {
+      "title": "*next.config.ts - Notepad",
+      "process": "Notepad",
+      "pid": 65688
+    },
+    "window_query": {
+      "name": "*next.config.ts - Notepad",
+      "process": "Notepad"
+    },
+    "source": "owner_open_app",
+    "opened_by": "ngomch@gmail.com"
+  },
+  "note": "200 (keep, p03)",
+  "forceclose_before": {
+    "app": "notepad",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "notepad",
+    "rc": 0,
+    "out": [
+      "was open: Notepad(65688)",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 451,
+  "pid_after": 65688,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

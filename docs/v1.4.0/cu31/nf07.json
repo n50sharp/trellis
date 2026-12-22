@@ -1,0 +1,42 @@
+{
+  "id": "nf07",
+  "form": "exe file name",
+  "typed": "excel.exe",
+  "app": "excel",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 502,
+  "missing_words": [],
+  "verdict": "FAIL",
+  "secs": 4.01,
+  "raw_reply": {
+    "error": {
+      "code": "uia_failed",
+      "message": "Kheira found no app called excel.exe. Closest in the Start menu: Excel, Crucial Storage Executive, Crucial Storage Executive User Guide, Uninstall Crucial Storage Executive, AccessEnum.",
+      "retryable": false
+    }
+  },
+  "note": "200 (today 502 n10)",
+  "forceclose_before": {
+    "app": "excel",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "excel",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 450,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

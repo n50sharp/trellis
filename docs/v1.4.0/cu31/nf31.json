@@ -1,0 +1,30 @@
+{
+  "id": "nf31",
+  "form": "refused",
+  "typed": "cmd",
+  "app": null,
+  "expected_status": 502,
+  "expect_words": [
+    "does not start"
+  ],
+  "actual_status": 502,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 0.06,
+  "raw_reply": {
+    "error": {
+      "code": "uia_not_supported",
+      "message": "Kheira does not start cmd: shells and system tools are not allowed",
+      "retryable": false
+    }
+  },
+  "note": "502 refused (n13)",
+  "forceclose_before": null,
+  "forceclose_after": null,
+  "pid_before_count": null,
+  "pid_after": null,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

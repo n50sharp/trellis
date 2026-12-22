@@ -1,0 +1,52 @@
+{
+  "id": "nf35",
+  "form": "Paint plain name",
+  "typed": "Paint",
+  "app": "paint",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 200,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 7.31,
+  "raw_reply": {
+    "pane_id": "desktop:22154192",
+    "node_id": "n-local",
+    "title": "Untitled - Paint",
+    "desktop_app": "Paint",
+    "window": {
+      "title": "Untitled - Paint",
+      "process": "mspaint",
+      "pid": 63344
+    },
+    "window_query": {
+      "name": "Untitled - Paint",
+      "process": "mspaint"
+    },
+    "source": "owner_open_app",
+    "opened_by": "ngomch@gmail.com"
+  },
+  "note": "200 Paint window",
+  "forceclose_before": {
+    "app": "paint",
+    "rc": 0,
+    "out": [
+      "was open: none",
+      "now open: none"
+    ]
+  },
+  "forceclose_after": {
+    "app": "paint",
+    "rc": 0,
+    "out": [
+      "was open: mspaint(63344)",
+      "now open: none"
+    ]
+  },
+  "pid_before_count": 452,
+  "pid_after": 63344,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}

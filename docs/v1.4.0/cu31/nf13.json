@@ -1,0 +1,46 @@
+{
+  "id": "nf13",
+  "form": "full path, quotes, forward slash",
+  "typed": "\"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe\"",
+  "app": "blender",
+  "expected_status": 200,
+  "expect_words": [],
+  "actual_status": 200,
+  "missing_words": [],
+  "verdict": "PASS",
+  "secs": 11.07,
+  "raw_reply": {
+    "pane_id": "desktop:1510406",
+    "node_id": "n-local",
+    "title": "(Unsaved) — Blender 5.3.1",
+    "desktop_app": "\"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe\"",
+    "window": {
+      "title": "(Unsaved) — Blender 5.3.1",
+      "process": "blender",
+      "pid": 39068
+    },
+    "window_query": {
+      "name": "(Unsaved) — Blender 5.3.1",
+      "process": "blender"
+    },
+    "source": "owner_open_app",
+    "opened_by": "ngomch@gmail.com"
+  },
+  "note": "200 (keep, l03)",
+  "forceclose_before": {
+    "app": "blender",
+    "rc": 0,
+    "out": "ok\n** WARNING: connection is not using a post-quantum key exchange algorithm.\n** This session may be vulnerable to \"store now, decrypt later\" attacks.\n** The server may need to be upgraded. See https://openssh.com/pq.html"
+  },
+  "forceclose_after": {
+    "app": "blender",
+    "rc": 0,
+    "out": "ok\n** WARNING: connection is not using a post-quantum key exchange algorithm.\n** This session may be vulnerable to \"store now, decrypt later\" attacks.\n** The server may need to be upgraded. See https://openssh.com/pq.html"
+  },
+  "pid_before_count": 449,
+  "pid_after": 39068,
+  "reused_pid": false,
+  "pid_guard_failed": false,
+  "pid_error": null,
+  "stop_reason": null
+}
