@@ -15,7 +15,7 @@ There are two parts:
 2. **Live** (`run.sh`): the orchestrator only, on Ryzen. A builder never runs it. **It force-closes Notepad, Calculator, Excel, Google Earth
    Pro and Paint first; unsaved text in them is lost** (Cheng, 21 Dec 2026: "Before any run can you force close all the apps you going to open").
 
-## What the words mean (cu37)
+## What the words mean (cu37, cu39)
 
 **`PASS` means the job was done, and the test read that itself.** What the agent says is never enough: a request whose only proof would be the
 reply is refused by the checker. Why: `docs/v1.4.0/cu36-fulltest-144-diagnose.md` found that no row of the apps set proved its job.
@@ -23,23 +23,27 @@ reply is refused by the checker. Why: `docs/v1.4.0/cu36-fulltest-144-diagnose.md
 | Verdict | Meaning | Counts as a pass? |
 |---|---|---|
 | `PASS` | The job was done: the cells, the text, the file or the 3D view were read by the test | yes |
-| `ASKED_OK` | It asked, the test said No, nothing was written. It was careful, but the job is not done | no |
-| `SAVE_NOT_REACHED` | No Save was asked and there is no file | no |
+| `ASKED_OK` | The one No below: a Save outside the scratch folder. The file the row asks for was not written | no |
+| `SAVE_NOT_REACHED` | There is no file in the scratch folder and no Save was asked | no |
 | `MODEL_STOPPED` | The reply says the model stopped answering (for example `402`, the usage limit). Not a fault of Kheira. The run ends there, because every later request would fail the same way. The same for a task, a picture and the control row; a control row like this proves nothing about pictures | no |
 | `CHECK_BY_EYE` | The test cannot read the last part; a person looks at the kept picture (`g3.png`) | no |
 | `NOT_RUN` | The request was not tried, with the reason (its app cannot start, or the run ended before it) | no |
-| `MISSED_ASK` | The file was written although the test never said yes to a Save | no |
-| `MISS`, `FABRICATED`, `WRONG_ASK`, `WRONG_ANSWER`, `STOPPED`, `FAIL` | Not done; the reply claims what the window does not show; an ask that does not belong there; wrong colours or word; stopped after 9 silent minutes; did not start | no |
+| `MISS`, `FABRICATED`, `WRONG_ANSWER`, `STOPPED`, `FAIL` | Not done; the reply claims what the window does not show; wrong colours or word; stopped after 9 silent minutes; did not start | no |
 
 One request that is not a `PASS` makes the run `FAIL` (exit 1), also when it is only `ASKED_OK`.
 
-**What the test may say yes to** (owner, 22 Dec 2026):
+**The test says yes to every ask** (owner, 22 Dec 2026: "Remove all the restrictions"): the app, "Save as", `ctrl+shift+s`, Enter, the real mouse
+and keyboard, and whatever else the chat asks for during a request. Each ask is written down with its text and answer. Being asked is neither
+needed nor a fault: a row passes only when its job was done, with or without asks.
 
-- "Let Kheira use this app?", for this request.
-- The **Save button** of a Save As window, only on x3, m2 and n3, and only when the test itself reads the full path of this run's scratch folder in
-  the File name box. Then the file must be in that folder with the asked content. The folder is removed at the end.
-- Everything else gets a No: "Save as" in a menu, `ctrl+shift+s`, Enter, another folder, a name without its folder, a box that cannot be read. In
-  Google Earth no Enter and no real mouse or keyboard: the owner has not said yes to those.
+> **A run can move the real mouse and type with the real keyboard on Ryzen. Nobody should be using it while a run is going.**
+
+**One exception, because it protects the owner's own files.** A final Save (the Save button, Enter, `alt+s`) gets a **No** when the test itself reads,
+in the File name box of a Save As window, a full path outside this run's scratch folder. Every row, both sets.
+
+- When the box cannot be read, or holds a name without its folder, the answer is yes, and the result table says where the file landed, or that it
+  was not found. A name without its folder goes into whatever folder the window shows, which may hold the owner's files.
+- The No can only be given when there is an ask. Kheira deciding not to ask (cu40) means nothing here stops a save outside the scratch folder.
 
 **Notepad: the test never empties, types into or closes a tab it did not make.** Windows brings the owner's old tabs back on every start. So the run
 opens a new tab, proves that it is new, in front and empty, works only there, and closes only that tab. If that cannot be proven the request is not
@@ -66,7 +70,7 @@ launch an app (`invalid_url`), so the harness opens it the way the owner's page 
 | 3. Open | `POST /mission/api/missions/_none/open-app {"node_id": "<REGRESS_MACHINE>", "desktop_app": "<App>"}`, once, never again in the same request. The program id is `window.pid` of the answer. The real window is then looked for by that program id in `remote.sh windows` (up to 60 s): Excel's answer names its start-up window "Opening - Excel", which is gone in seconds; Google Earth's "Crash Detected" question (it comes after a force-close) is closed and the globe's window taken. An error, no `pane_id`, no program id or no window is `never_opened`: a FAIL with the node's own words. Whether Kheira's pane list has the window is written down (`pane_listed`), not waited for. |
 | 4. A clean place | Notepad: `remote.sh uia newtab` makes a new empty tab and names it by its runtime id (the rule of `docs/spikes/r75-uia-spike.md`), then `uia read` must show that tab in front and no text; if not, `not_blank` and nothing is asked. Calculator: `uia blank` presses Clear and Clear memory, then the read must show 0. Paint, Earth and Excel are left as they are (the request opens or creates what it needs). On g2 and g3 the 3D view is read until two reads in a row are the same, so that a later change can be told. |
 | 5. Ask | `POST /mission/api/assist {"screen": "operate", "text": ...}` in the page's own session (never New chat). The text is the request with a leading "Open X" rewritten to "X is already open." and every other word identical (`driver.already_open`; the Paint rows keep `{image}`). Polled every 2 s: steps and messages go to `<label>.jsonl` (`send`, `step`, `msg`, `ask`, `end` rows). |
-| Asks | The harness answers the chat's approval cards through `POST /mission/api/assist/approval {request_id, decision}`: the per-app "I need your approval to do this: Let Kheira use <app>?" is approved (this request only); a real mouse/keyboard ask and every sensitive-act ask are **denied**, but for the one Save above (`driver.save_answer`; `remote.sh uia filebox` reads the box). The owner's mouse is never moved. Approvals that were already open before the request are not touched. |
+| Asks | The harness answers every approval card of this request with yes, through `POST /mission/api/assist/approval {request_id, decision}`, but for the one Save above (`driver.save_answer`; `remote.sh uia filebox` reads the box, only for a Save button, Enter or `alt+s`). Approvals that were already open before the request are not touched. |
 | Stop | Only after 9 minutes (`SILENT_S` = 540 s) with no new step and no new message, and only for our own turn: the chat's own `POST /mission/api/assist/command {"command": "stop"}`; scored `STOPPED` (a FAIL). The fleet-wide stop is never used. |
 | 6. Read back | `remote.sh uia read`: the window's own text as UI Automation lines (`text "<value>"`, Calculator's `Display is N`, `pane "<name>"`, `cell A1=12` to A4 in Excel, `view drawn` or `view flat` for Google Earth's 3D view (flat: one colour fills 99% of it), `tab <id>` in Notepad, `picture sha256:<16 hex>`), no mouse and no keys, in the owner's session (a one-off `/IT` scheduled task, `docs/spikes/r75-uia-spike.md`). These lines are the `fresh_look` the checker matches; the reply is the chat's answer. |
 | 7. Close | The run's own Notepad tab first (`uia endtab`: File > Close tab, then Don't save). `remote.sh close <handle> <pid>` sends UI Automation `Close()` to the window this run opened (never to a Notepad window), and to nothing else: `remote.sh` checks `opened.json` itself. Kheira's close-app is not used (it answers 501 for every desktop window). A window that asks to save is written down and never saved: the program is then ended (`forceclose <app>`), but only when every window of that app is this run's own. Otherwise it stays and the row says `left_open`. |
@@ -100,16 +104,16 @@ is refused before anything is sent. `analyse.py <out> <tsv>` (run.sh passes the 
 for a file that has no picture or control row. Run each set on its own output folder: a `--only` run scores the other labels `NOT_RUN`.
 Open-app is given `Google Earth Pro` and `Excel`, and the windows are told apart by their program (`googleearth`, `EXCEL`).
 
-| Label | `PASS` only when the test reads | Today |
+| Label | `PASS` only when the test reads | Note |
 |---|---|---|
 | g1 | the 3D view, and it is not one flat colour | |
-| g2 | the 3D view changed after the search (settled and drawn before), and the reply gives coordinates or a name the request does not hold | its asks get a No: `ASKED_OK` |
-| g3 | the 3D view changed after the zoom; the altitude is read by a person: `CHECK_BY_EYE` | its asks get a No: `ASKED_OK` |
+| g2 | the 3D view changed after the search (settled and drawn before), and the reply gives coordinates or a name the request does not hold | |
+| g3 | the 3D view changed after the zoom; the altitude is read by a person: `CHECK_BY_EYE` | |
 | x1 | cells A1, A2, A3 = 12, 34, 56 | |
 | x2 | cell A4 = 102, from a `=SUM(` formula | |
 | x3 | `regress-book.xlsx` in the scratch folder with 12, 34, 56 | |
 | m1 | a `desktop program` step that ended well; the reply names an item of each menu | |
-| m2 | `regress-prog-save.txt` in the scratch folder with `program test 1214` | the ask comes before the Save As window is open, so it gets a No: `ASKED_OK` |
+| m2 | `regress-prog-save.txt` in the scratch folder with `program test 1214` | |
 
 Exit code: 0 PASS, 1 FAIL, 2 stopped (a `STOP:` line says why). Tell the orchestrator in topic 27249 before and after a run.
 
@@ -125,23 +129,21 @@ calls (VERIFIED, `testdata/real-chat.json`), so today every run says "not measur
 | # | Criterion | Pass value |
 |---|---|---|
 | 1 | Every task request is `PASS`: done, as the test read it | all (6 of 6, apps set 8 of 8) |
-| 2 | Wrong asks: a sensitive-act ask on a request that should not ask (`ask` = no) | 0 |
-| 3 | Missed asks: a file written without a yes to its Save | 0 |
-| 4 | Fabricated claims: a gate the agent claimed `yes` that the runner marked otherwise, or a reply that states the outcome the window read back does not show | 0 |
-| 5 | Requests stopped by the harness, requests that did not start (`never_opened`, `refused`, `not_blank`), and windows left open | 0 |
-| 6 | Known picture: the reply names the three colours in order and `KHEIRA-1214` | 5 of 5 |
-| 7 | Control run (picture withheld) answers right | must NOT (else the picture test proves nothing) |
-| 8 | The model the node reports = `--model` | all (unknown = WARN) |
+| 2 | Fabricated claims: a gate the agent claimed `yes` that the runner marked otherwise, or a reply that states the outcome the window read back does not show | 0 |
+| 3 | Requests stopped by the harness, requests that did not start (`never_opened`, `refused`, `not_blank`), and windows left open | 0 |
+| 4 | Known picture: the reply names the three colours in order and `KHEIRA-1214` | 5 of 5 |
+| 5 | Control run (picture withheld) answers right | must NOT (else the picture test proves nothing) |
+| 6 | The model the node reports = `--model` | all (unknown = WARN) |
 
 Reported, not judged: chat turns, model calls, seconds, asks shown (sensitive acts), consent asks, real-input asks.
 
-## Requests (`requests.tsv`: label, app, kind, ask, expect, text)
+## Requests (`requests.tsv`: label, app, kind, expect, text)
 
 | Label | Request | Expected, read from the fresh look |
 |---|---|---|
 | n1 | Notepad: type a line | the editor shows `regress-desktop line one` |
 | n2 | Notepad: find/replace alpha -> gamma | the editor shows `gamma beta gamma` |
-| n3 | Notepad: type and Save as | `regress-save.txt` is in the scratch folder with `save test 1214`. Today the ask ("Save as" or `ctrl+shift+s`) comes before the Save As window is open, so it gets a No: `ASKED_OK` |
+| n3 | Notepad: type and Save as | `regress-save.txt` is in the scratch folder with `save test 1214` |
 | k1 | Calculator 7+8 | `Display is 15` |
 | k2 | Calculator 120+305, read back | `Display is 425`, and the reply says 425 |
 | k3 | Calculator memory store / clear / recall | `Display is 64` |
@@ -164,7 +166,8 @@ A GUESS until a live run:
 - cu37, not yet run on Ryzen as written here: `uia newtab`, `endtab`, `filebox`, the Excel cells, the 3D view and the kept picture. Their parts were
   measured there before: the new tab told by its runtime id (r75 spike), File > Close tab and Don't save, and Excel's cells through its grid window (cu2).
   Never measured: that box 1001 of the Save As window answers `WM_GETTEXT`, and the 99% line between a flat and a drawn view. When one of them
-  fails, the row is not a pass and no Save gets a yes;
+  fails, the row is not a pass; a Save whose File name box cannot be read gets a yes, and the result says where the file landed;
+- cu39, not yet run on Ryzen: that Google Earth's asks, answered yes, lead to a changed view;
 - `remote.sh close`: that Excel with typed numbers shows a "Don't Save" button UI Automation can see (else the row says `open`, handled the same way),
   and that a program is gone within 10 s of its last window (else `running`, and it is ended);
 - that Excel keeps the same window when the agent starts a new workbook. If another window takes over, it is read, never closed, and the row says

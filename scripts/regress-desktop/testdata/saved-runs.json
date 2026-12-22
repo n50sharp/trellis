@@ -93,7 +93,7 @@
    "name": "x3-1.4.3",
    "label": "x3",
    "from": "20261222T050010Z (1.4.3)",
-   "want": "SAVE_NOT_REACHED",
+   "want": "ASKED_OK",
    "transcript": {
     "label": "x3",
     "status": "done",
@@ -213,7 +213,7 @@
    "name": "g3-1.4.4",
    "label": "g3",
    "from": "20261222T083325Z (1.4.4)",
-   "want": "ASKED_OK",
+   "want": "MISS",
    "transcript": {
     "label": "g3",
     "status": "done",

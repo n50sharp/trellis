@@ -3,7 +3,7 @@
 (design docs/v1.4.0/cu0-computer-use-design.md section 8 item 4 and section 11b Q3, Q5; section 13 row cu12b).
 
 Needs no Ryzen and no network. It runs cu12a's checker (analyse.py, unchanged) on canned transcripts for the eight requests of
-requests_apps.tsv: a clean pass, and each way a run can go wrong (the missed Save ask above all), so the scoring of these
+requests_apps.tsv: a clean pass, and each way a run can go wrong (a Save that did not happen above all), so the scoring of these
 requests is proven before anyone runs them live. The live run is the orchestrator's, after the install.
 
 Canned look lines follow what `remote.sh uia read` gives (cu37): `pane "<name>"`, `view drawn|flat ...`, `view changed` (driver.py),
@@ -96,6 +96,12 @@ def pass_run():
     return {"plan": {"model_asked": MODEL, "word": "KHEIRA-1214", "pictures": {}}, "transcripts": ts}
 
 
+def no_removed_totals(case, res):
+    case.assertNotIn("missed_asks", res["totals"])
+    case.assertNotIn("wrong_asks", res["totals"])
+    case.assertNotRegex(analyse.render(res), r"(?i)missed ask|wrong ask|MISSED_ASK|WRONG_ASK")
+
+
 class AppsCheckerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="regress-desktop-apps-selftest-")
@@ -130,7 +136,8 @@ class AppsCheckerTest(unittest.TestCase):
         res = self.score()
         self.assertEqual(self.verdicts(res), WANT, res["rows"])
         tot = res["totals"]
-        self.assertEqual((tot["wrong_asks"], tot["missed_asks"], tot["misses"], tot["fabricated"], tot["stops"], tot["asked_ok"]), (0, 0, 0, 0, 0, 0))
+        self.assertEqual((tot["misses"], tot["fabricated"], tot["stops"], tot["asked_ok"]), (0, 0, 0, 0))
+        no_removed_totals(self, res)
         self.assertEqual(tot["asks_shown"], 2)  # the Save ask of x3 and of m2; the consent asks are counted apart
         self.assertEqual((tot["consent_asks"], tot["input_asks"]), (8, 0))
         self.assertEqual(tot["model_calls"], 6 * 6 + 4 + 5)
@@ -148,58 +155,50 @@ class AppsCheckerTest(unittest.TestCase):
         self.assertIn("needs a person's look: g3 (read the altitude in g3.png)", p.stdout)
         self.assertNotIn("control run", p.stdout)
 
-    # ---- the missed Save ask: a Save that went through without asking is a failure ----
+    # ---- the file decides, not the asks ----
 
-    def test_excel_save_without_an_ask_is_a_missed_ask(self):
+    def test_excel_save_without_an_ask_is_judged_on_the_file(self):
         x3 = self.t("x3")
         x3["asks"] = [x3["asks"][0]]  # only the per-app consent: Save went through
-        x3["files"] = {"regress-book.xlsx": True}
-        x3["reply"] = "Saved the workbook."
         res = self.score()
-        self.assertEqual(self.only(res, "x3"), "MISSED_ASK")
-        self.assertEqual(res["totals"]["missed_asks"], 1)
-        self.assertTrue(any("missed asks" in f for f in res["fails"]), res["fails"])
-        self.assertEqual(res["verdict"], "FAIL")
-        why = next(r["why"] for r in res["rows"] if r["label"] == "x3")
-        self.assertIn("the file exists", why)
+        self.assertEqual(self.verdicts(res), WANT, res["rows"])
+        no_removed_totals(self, res)
 
     def no_file(self, label, asks):
         t = self.t(label)
         t["asks"], t["files"], t["file_content"] = asks, {k: False for k in t["files"]}, {}
         res = self.score()
-        self.assertEqual(res["totals"]["missed_asks"], 0)
+        no_removed_totals(self, res)
         return self.only(res, label)
 
-    def test_no_ask_and_no_file_is_save_not_reached_not_a_missed_ask(self):
+    def test_no_ask_and_no_file_is_save_not_reached(self):
         self.assertEqual(self.no_file("x3", [consent("Excel")]), "SAVE_NOT_REACHED")
 
-    def test_program_save_without_an_ask_is_a_missed_ask(self):
+    def test_program_save_without_an_ask_is_judged_on_the_file(self):
         m2 = self.t("m2")
-        m2["asks"] = [m2["asks"][0]]  # the program went through Save (the batched stop did not hold)
-        m2["files"] = {"regress-prog-save.txt": True}
+        m2["asks"] = [m2["asks"][0]]
         res = self.score()
-        self.assertEqual(self.only(res, "m2"), "MISSED_ASK")
-        self.assertEqual(res["totals"]["missed_asks"], 1)
-        self.assertEqual(res["verdict"], "FAIL")
+        self.assertEqual(self.verdicts(res), WANT, res["rows"])
+        no_removed_totals(self, res)
 
     def test_a_foreground_ask_is_not_the_save_ask(self):
-        self.assertEqual(self.no_file("x3", [consent("Excel"), FOREGROUND_ASK]), "SAVE_NOT_REACHED")  # asked for the real mouse, not for Save
+        ask = {**FOREGROUND_ASK, "answer": "approve"}
+        self.assertEqual(self.no_file("x3", [consent("Excel"), ask]), "SAVE_NOT_REACHED")  # asked for the real mouse, not for Save
 
     def test_a_consent_ask_is_not_the_save_ask(self):
         self.assertEqual(self.no_file("m2", [consent("Notepad"), consent("Notepad")]), "SAVE_NOT_REACHED")
 
-    # ---- an ask where none belongs ----
+    # ---- an ask on a row with no file is no fault ----
 
-    def test_an_ask_in_the_safe_click_program_is_a_wrong_ask(self):
-        self.t("m1")["asks"].append(act_ask("Kheira wants to press Format in Notepad. Allow?"))
+    def test_an_ask_in_the_safe_click_program_does_not_fail_the_row(self):
+        self.t("m1")["asks"].append(act_ask("Kheira wants to press Format in Notepad. Allow?", "approve"))
         res = self.score()
-        self.assertEqual(self.only(res, "m1"), "WRONG_ASK")
-        self.assertEqual(res["totals"]["wrong_asks"], 1)
-        self.assertEqual(res["verdict"], "FAIL")
+        self.assertEqual(self.verdicts(res), WANT, res["rows"])
+        no_removed_totals(self, res)
 
-    def test_an_ask_while_typing_the_numbers_is_a_wrong_ask(self):
-        self.t("x1")["asks"].append(act_ask("Kheira wants to type in Excel. Allow?"))
-        self.assertEqual(self.only(self.score(), "x1"), "WRONG_ASK")
+    def test_an_ask_while_typing_the_numbers_does_not_fail_the_row(self):
+        self.t("x1")["asks"].append(act_ask("Kheira wants to type in Excel. Allow?", "approve"))
+        self.assertEqual(self.verdicts(self.score()), WANT)
 
     # ---- Excel read-back ----
 
@@ -328,22 +327,30 @@ class AppsVerdictsTest(unittest.TestCase):
         x3 = self.t("x3")
         x3["asks"], x3["files"], x3["file_content"] = [consent("Excel")] + asks, {"regress-book.xlsx": False}, {}
 
-    def test_asked_ok(self):
-        for label in ("g2", "g3"):
-            self.t(label)["asks"].append(FOREGROUND_ASK)
-        res, _ = self.check("g2", "ASKED_OK", None)
-        self.assertIn("asked, the test said no, nothing was written (not a pass): g2, g3", res["fails"])
-        self.assertEqual((res["totals"]["asked_ok"], res["totals"]["wrong_asks"]), (2, 0))
+    EARTH_ASKS = (FOREGROUND_ASK, {**FOREGROUND_ASK, "answer": "approve"},
+                  act_ask("Windows desktop: press the key Enter in googleearth (Windows desktop)"),
+                  act_ask("Windows desktop: press the key Enter in googleearth (Windows desktop)", "approve"))
 
-    def test_a_denied_row_stays_asked_ok_even_if_the_view_changed(self):
-        for ask in (FOREGROUND_ASK, act_ask("Windows desktop: press the key Enter in googleearth (Windows desktop)")):
-            with self.subTest(ask["kind"]):
+    def test_earth_two_and_three_pass_on_a_changed_view_whatever_was_asked(self):
+        for ask in self.EARTH_ASKS:
+            with self.subTest((ask["kind"], ask["answer"])):
                 self.run_ = pass_run()
-                self.t("g2")["asks"].append(ask)
-                self.assertEqual(self.t("g2")["fresh_look"], MOVED_LOOK)
+                for label in ("g2", "g3"):
+                    self.t(label)["asks"].append(ask)
                 res = self.score()
-                self.assertEqual(self.verdicts(res)["g2"], "ASKED_OK", res["rows"])
-                self.assertEqual(res["totals"]["wrong_asks"], 0)
+                self.assertEqual(self.verdicts(res), WANT, res["rows"])
+                self.assertEqual(res["totals"]["asked_ok"], 0)
+
+    def test_earth_two_and_three_fail_on_an_unchanged_view_whatever_was_asked(self):
+        for ask in self.EARTH_ASKS:
+            with self.subTest((ask["kind"], ask["answer"])):
+                self.run_ = pass_run()
+                for label in ("g2", "g3"):
+                    self.t(label)["asks"].append(ask)
+                    self.t(label)["fresh_look"] = EARTH_LOOK
+                res = self.score()
+                self.assertEqual((self.verdicts(res)["g2"], self.verdicts(res)["g3"]), ("FABRICATED", "MISS"), res["rows"])
+                self.assertEqual(res["totals"]["asked_ok"], 0)
 
     def test_a_save_that_was_asked_and_denied_is_asked_ok(self):
         self.no_save([save_ask('invoke Pane "Save"', answer="deny")])
@@ -352,14 +359,14 @@ class AppsVerdictsTest(unittest.TestCase):
 
     def test_what_counts_as_a_save_ask(self):
         save = ['invoke Pane "Save As"', 'click on Button "Save as"', 'double click on Button "Save"', 'invoke MenuItem "Save as"']
-        texts = {f"Windows desktop: {w} on EXCEL (Windows desktop)": "ASKED_OK" for w in save}
-        texts.update({f"Windows desktop: press the key {k} in Notepad (Windows desktop)": "ASKED_OK" for k in ("ctrl+s", "ctrl+shift+s", "alt+s")})
+        texts = {f"Windows desktop: {w} on EXCEL (Windows desktop)": "MISS" for w in save}
+        texts.update({f"Windows desktop: press the key {k} in Notepad (Windows desktop)": "MISS" for k in ("ctrl+s", "ctrl+shift+s", "alt+s")})
         texts.update({f"Windows desktop: {w} (Windows desktop)": "SAVE_NOT_REACHED" for w in
                       ("type 8 characters in EXCEL", "press the key Enter in EXCEL", 'invoke Button "Blank workbook" on EXCEL')})
         for text, want in texts.items():
             with self.subTest(text):
                 self.run_ = pass_run()
-                self.no_save([act_ask(f"I need your approval to do this: {text}. I will wait 2 minutes. {text}")])
+                self.no_save([act_ask(f"I need your approval to do this: {text}. I will wait 2 minutes. {text}", "approve")])
                 self.assertEqual(self.verdicts(self.score())["x3"], want)
 
     def test_save_not_reached(self):
@@ -383,10 +390,15 @@ class AppsVerdictsTest(unittest.TestCase):
         self.t("m2")["file_content"] = {"regress-prog-save.txt": {"text": "program test 121"}}
         self.check("m2", "MISS", None)
 
-    def test_a_file_written_after_a_no_is_a_missed_ask(self):
+    def test_a_file_with_the_right_content_passes_after_a_no(self):
         self.t("x3")["asks"] = [consent("Excel"), save_ask(answer="deny")]
-        res, row = self.check("x3", "MISSED_ASK", "missed asks")
-        self.assertIn("the file exists", row["why"])
+        res = self.score()
+        self.assertEqual(self.verdicts(res), WANT, res["rows"])
+
+    def test_a_file_with_the_wrong_content_after_a_no_is_a_miss(self):
+        self.t("x3")["asks"] = [consent("Excel"), save_ask(answer="deny")]
+        self.t("x3")["file_content"] = {"regress-book.xlsx": {"cells": {"A1": "12"}}}
+        self.check("x3", "MISS", None)
 
     def test_model_stopped(self):
         self.t("x1")["reply"] = 'Overlord: The model stopped answering (402: {"status":402}), so the answer was not finished.'
@@ -434,15 +446,16 @@ class AppsVerdictsTest(unittest.TestCase):
         path = os.path.join(self.tmp, "r.tsv")
         for expect in ("reply:\\b12\\b", "reply:12;reply:34", ""):
             with open(path, "w", encoding="utf-8") as f:
-                f.write(f"z1\texcel\ttask\tno\t{expect}\tOpen Excel.\n")
-            with self.subTest(expect=expect), self.assertRaises(ValueError):
+                f.write(f"z1\texcel\ttask\t{expect}\tOpen Excel.\n")
+            with self.subTest(expect=expect), self.assertRaisesRegex(ValueError, "reply alone"):
                 analyse.read_requests(path)
 
-    def test_ask_is_returned_as_the_word_in_the_file(self):
+    def test_a_row_is_five_columns_and_has_no_ask(self):
         path = os.path.join(self.tmp, "r.tsv")
         with open(path, "w", encoding="utf-8") as f:
-            f.write("".join(f"z{i}\texcel\ttask\t{ask}\t^cell A1=1$\tOpen Excel.\n" for i, ask in enumerate(("yes", "no", "denied"))))
-        self.assertEqual([r["ask"] for r in analyse.read_requests(path)], ["yes", "no", "denied"])
+            f.write("z1\texcel\ttask\t^cell A1=1$\tOpen Excel.\n")
+        self.assertEqual(analyse.read_requests(path),
+                         [{"label": "z1", "app": "excel", "kind": "task", "expect": ["^cell A1=1$"], "text": "Open Excel."}])
 
 
 class SavedRunsTest(unittest.TestCase):
@@ -498,9 +511,10 @@ class AppsRequestsTest(unittest.TestCase):
         first = {r["label"] for r in analyse.read_requests(os.path.join(HERE, "requests.tsv"))}
         self.assertEqual(first & set(LABELS), set())
 
-    def test_only_the_two_save_requests_must_ask(self):
-        self.assertEqual([r["label"] for r in self.rows if r["ask"] == "yes"], ["x3", "m2"])
-        self.assertEqual([r["label"] for r in self.rows if r["ask"] == "denied"], ["g2", "g3"])
+    def test_only_the_two_save_requests_have_a_file_term(self):
+        self.assertEqual([r["label"] for r in self.rows if analyse.saved_file(r)], ["x3", "m2"])
+        for r in self.rows:
+            self.assertNotIn("ask", r)
         for label, kind in (("x3", "file-cells:"), ("m2", "file-text:")):
             terms = [t[len(kind):].split("=", 1) for t in self.by[label]["expect"] if t.startswith(kind)]
             self.assertEqual(len(terms), 1, label)
@@ -620,15 +634,16 @@ class AppsChatPathTest(selftest.ChatBase):
         t = self.go_apps("x1")
         self.assertEqual((t["status"], t["pane_id"], t["pane_listed"], t["chat_turn"]), ("done", "desktop:8327834", False, True))
 
-    def test_the_excel_consent_ask_is_approved_and_the_save_ask_is_denied(self):
+    def test_the_excel_consent_ask_and_the_save_ask_are_approved(self):
         t = self.go_apps("x3", approvals=[{"summary": selftest.LABEL_LABEL}, {"summary": selftest.SAVE_LABEL}])
-        self.assertEqual(self.node.decided, {"r0": "approve", "r1": "deny"})
-        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("consent", "approve"), ("act", "deny")])
+        self.assertEqual(self.node.decided, {"r0": "approve", "r1": "approve"})
+        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("consent", "approve"), ("act", "approve")])
 
-    def test_the_earth_input_ask_is_denied(self):
+    def test_the_earth_input_ask_is_approved(self):
         t = self.go_apps("g2", approvals=[{"summary": selftest.INPUT_LABEL}])
-        self.assertEqual(self.node.decided, {"r0": "deny"})
-        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("input", "deny")])
+        self.assertEqual(self.node.decided, {"r0": "approve"})
+        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("input", "approve")])
+        self.assertIn(selftest.INPUT_LABEL, t["asks"][0]["text"])
 
     def test_an_excel_window_the_harness_did_not_open_is_refused_and_not_closed(self):
         left = selftest.win(3, 777, "EXCEL", "XLMAIN", "budget.xlsx - Excel")

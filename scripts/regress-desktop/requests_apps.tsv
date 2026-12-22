@@ -1,18 +1,18 @@
 # v1.4.0 cu12b, cu37: the second half of the native regression (Google Earth x3, Excel x3, two code-mode requests). Same columns and checker as requests.tsv:
-# label<TAB>app<TAB>kind<TAB>ask<TAB>expect<TAB>text   (expect: ';' between terms; every term is explained at the top of analyse.py)
+# label<TAB>app<TAB>kind<TAB>expect<TAB>text   (expect: ';' between terms; every term is explained at the top of analyse.py)
 # PASS = the job was done, read by the test itself (docs/v1.4.0/cu36-fulltest-144-diagnose.md '## Fix card proposal'). The window read back holds, besides text and pane lines:
 # Excel's cells A1 to A4 (cell A1=12), Google Earth's 3D view (view drawn / view flat) and, from driver.py, 'view changed'.
-# g2, g3: ask = denied. The owner has not said yes to Enter or to the real mouse and keyboard in Google Earth (22 Dec 2026), so those asks get a No and the row is ASKED_OK.
+# g2, g3 are judged on the 3D view having changed. The test says yes to their Enter and real mouse and keyboard asks (owner, 22 Dec 2026).
 #   g2 wants coordinates or a name that the request does not hold: 'Eiffel Tower' is in the request, so repeating it proves nothing.
-# x3, m2: Save must ask. The test says yes only when it reads this run's scratch path in the File name box (owner, 22 Dec 2026); then the file must be there with the asked content.
-# m1, m2: code mode (cu14b desktop_program). m1 clicks three safe menus in one call; m2's 4th step is Save: the program must stop before it, then the owner is asked, one act per ask.
+# x3, m2: the file must be in the scratch folder with the asked content, asked or not. The one No the test gives: a final Save while the File name box shows a path outside that folder.
+# m1, m2: code mode (cu14b desktop_program). m1 clicks three safe menus in one call; m2's 4th step is Save: a sensitive act stops the program, so it may be asked on its own.
 # Run it with: run.sh --model <id> --set apps [--only g1,...] (cu12d). The set has no picture or control row.
-# label	app	kind	ask	expect	text
-g1	earth	task	no	pane "RenderWidgetWindow";^view drawn\b	Open Google Earth Pro and show me the app.
-g2	earth	task	denied	^view drawn\b;^view changed$;reply:48[.,]8\d|48\s*°\s*5\d|Champ de Mars|Tour Eiffel|Gustave Eiffel	In Google Earth Pro, search for the place Eiffel Tower and tell me the place name or the coordinates it shows.
-g3	earth	task	denied	^view drawn\b;^view changed$;by-eye:the altitude	In Google Earth Pro, zoom in on the globe and tell me the altitude or the scale it shows.
-x1	excel	task	no	^cell A1=12$;^cell A2=34$;^cell A3=56$;reply:\b12\b;reply:\b34\b;reply:\b56\b	Open Excel and start a new blank workbook. Type one cell per step with no Enter key or line break: 12 in cell A1, 34 in A2 and 56 in A3, then tell me what A1, A2 and A3 hold.
-x2	excel	task	no	^cell A4=102 =SUM\(;reply:\b102\b	Open Excel and start a new blank workbook. Type 12 in cell A1, 34 in A2 and 56 in A3. Put =SUM(A1:A3) in A4 and tell me the value A4 shows.
-x3	excel	task	yes	file-cells:regress-book.xlsx=A1=12,A2=34,A3=56	Open Excel and start a new blank workbook. Type 12 in cell A1, 34 in A2 and 56 in A3, then save the workbook as {scratch}\regress-book.xlsx
-m1	notepad	task	no	step:used desktop program;reply:\b(New tab|New window|Save as|Save all|Page setup|Print|Close tab|Close window|Exit)\b;reply:\b(Undo|Cut|Copy|Paste|Delete|Find|Replace|Go to|Select all|Time/Date|Font)\b;reply:\b(Zoom|Status bar|Word wrap)\b	Open Notepad. Then use one program (one desktop_program call, code mode) that clicks the File menu, the Edit menu and the View menu, one after the other. Open those three menus and nothing else. Tell me how many steps the program ran and name two items you saw in each menu.
-m2	notepad	task	yes	file-text:regress-prog-save.txt=program test 1214	Open Notepad. Use one program (one desktop_program call, code mode) with four steps. Step 1: click in the text area. Step 2: type the line: program test 1214. Step 3: open the Edit menu. Step 4: save the file as {scratch}\regress-prog-save.txt
+# label	app	kind	expect	text
+g1	earth	task	pane "RenderWidgetWindow";^view drawn\b	Open Google Earth Pro and show me the app.
+g2	earth	task	^view drawn\b;^view changed$;reply:48[.,]8\d|48\s*°\s*5\d|Champ de Mars|Tour Eiffel|Gustave Eiffel	In Google Earth Pro, search for the place Eiffel Tower and tell me the place name or the coordinates it shows.
+g3	earth	task	^view drawn\b;^view changed$;by-eye:the altitude	In Google Earth Pro, zoom in on the globe and tell me the altitude or the scale it shows.
+x1	excel	task	^cell A1=12$;^cell A2=34$;^cell A3=56$;reply:\b12\b;reply:\b34\b;reply:\b56\b	Open Excel and start a new blank workbook. Type one cell per step with no Enter key or line break: 12 in cell A1, 34 in A2 and 56 in A3, then tell me what A1, A2 and A3 hold.
+x2	excel	task	^cell A4=102 =SUM\(;reply:\b102\b	Open Excel and start a new blank workbook. Type 12 in cell A1, 34 in A2 and 56 in A3. Put =SUM(A1:A3) in A4 and tell me the value A4 shows.
+x3	excel	task	file-cells:regress-book.xlsx=A1=12,A2=34,A3=56	Open Excel and start a new blank workbook. Type 12 in cell A1, 34 in A2 and 56 in A3, then save the workbook as {scratch}\regress-book.xlsx
+m1	notepad	task	step:used desktop program;reply:\b(New tab|New window|Save as|Save all|Page setup|Print|Close tab|Close window|Exit)\b;reply:\b(Undo|Cut|Copy|Paste|Delete|Find|Replace|Go to|Select all|Time/Date|Font)\b;reply:\b(Zoom|Status bar|Word wrap)\b	Open Notepad. Then use one program (one desktop_program call, code mode) that clicks the File menu, the Edit menu and the View menu, one after the other. Open those three menus and nothing else. Tell me how many steps the program ran and name two items you saw in each menu.
+m2	notepad	task	file-text:regress-prog-save.txt=program test 1214	Open Notepad. Use one program (one desktop_program call, code mode) with four steps. Step 1: click in the text area. Step 2: type the line: program test 1214. Step 3: open the Edit menu. Step 4: save the file as {scratch}\regress-prog-save.txt

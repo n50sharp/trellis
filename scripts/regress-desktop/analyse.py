@@ -13,7 +13,8 @@ result.json and result.txt into the folder.
   analyse.py --model-stopped <label>.json      exit 0 when that reply says the model stopped answering, else 1 (run.sh ends the run there)
 
 PASS means the job was done, and the test read that itself (docs/v1.4.0/cu36-fulltest-144-diagnose.md, cu37): a reply alone never proves a job.
-Verdicts that are neither a pass nor a plain miss: ASKED_OK (it asked, the test said No, nothing was written), SAVE_NOT_REACHED (no Save ask
+Being asked is neither needed nor a fault: the driver says yes to every ask but a Save outside its scratch folder (cu39).
+Verdicts that are neither a pass nor a plain miss: ASKED_OK (that one No, and the file was not written), SAVE_NOT_REACHED (no Save ask
 and no file), MODEL_STOPPED (the model stopped answering: not a product miss), CHECK_BY_EYE (a person must look at the kept picture), NOT_RUN.
 
 Transcript (one per request; driver.py transcript_chat builds it from the node's own answers):
@@ -23,16 +24,13 @@ Transcript (one per request; driver.py transcript_chat builds it from the node's
   own Notepad tab stayed), model_calls (or null), asks [{kind consent|input|act, text, answer, why}], reply (the agent's words), steps [{kind, text, ok}]
   (the chat's own step lines), gates [{id, met, by, claimed, evidence}] (empty in the chat path: there is no card), fresh_look [the app's text read
   back, one line each], look_note (why the look was thrown away), picture (the kept picture), files {name: exists} and file_content
-  {name: {text | cells | error}} (read from the scratch folder after the run).
-
-The ask column: yes = the job ends in a Save that must ask; no = no ask belongs here; denied = the job needs a yes the owner has not given (real
-input or Enter in Google Earth), so its asks are answered No and the row is ASKED_OK.
+  {name: {text | cells | error}} (read from the scratch folder after the run), save_note (a Save the box could not place: added to the row's why).
 
 Expect terms in requests.tsv (';' between terms):
   <regex>              must match a fresh_look line (the outcome is read from the app itself, never from the reply)
   reply:<regex>        the reply must say it too (a read-back); saying what the fresh look does not show is FABRICATED
   step:<text>          the chat ran this step and it ended well
-  file-text:<name>=<text>, file-cells:<name>=A1=12,...   the file is in the scratch folder, after a yes to its Save, and holds this
+  file-text:<name>=<text>, file-cells:<name>=A1=12,...   the file is in the scratch folder and holds this
   by-eye:<what>        a person reads this from the kept picture
   picture              known-picture scoring: the reply names the plan's colours in order and the word
 """
@@ -60,13 +58,13 @@ def read_requests(path):
             line = line.rstrip("\n")
             if not line.strip() or line.startswith("#"):
                 continue
-            label, app, kind, ask, expect, text = line.split("\t")
-            if kind not in ("task", "picture", "control") or ask not in ("yes", "no", "denied"):
+            label, app, kind, expect, text = line.split("\t")
+            if kind not in ("task", "picture", "control"):
                 raise ValueError(f"requests.tsv: bad row {label}")
             terms = [t.strip() for t in expect.split(";") if t.strip()]
             if kind == "task" and all(t.startswith("reply:") for t in terms):
                 raise ValueError(f"requests.tsv: row {label} is proven by the reply alone; the test must read the outcome itself")
-            rows.append({"label": label, "app": app, "kind": kind, "ask": ask, "expect": terms, "text": text})
+            rows.append({"label": label, "app": app, "kind": kind, "expect": terms, "text": text})
     return rows
 
 
@@ -131,32 +129,27 @@ def step_done(steps, text):
     return False
 
 
-def score_save(t, kind, name, wanted, saves):
-    there, yes = (t.get("files") or {}).get(name), any(a.get("answer") == "approve" for a in saves)
+def score_save(t, kind, name, wanted):
+    there, asks = (t.get("files") or {}).get(name), t.get("asks") or []
     if there is None:
         return "MISS", f"it is not known whether {name} is in the scratch folder"
-    if yes:
-        wrong = content_wrong(kind, wanted, (t.get("file_content") or {}).get(name)) if there else "it is not in the scratch folder"
-        return ("MISS", f"the test said yes to the Save of {name}, but {wrong}") if wrong else ("PASS", "")
-    if saves:
-        return "ASKED_OK", f"it asked to save, the test said No ({saves[-1].get('why') or 'no reason kept'}), and {name} was not written"
-    return "SAVE_NOT_REACHED", f"no Save was asked and {name} was not written"
+    if there:
+        wrong = content_wrong(kind, wanted, (t.get("file_content") or {}).get(name))
+        return ("MISS", f"{name} was written, but {wrong}") if wrong else ("PASS", "")
+    refused = [a for a in asks if a.get("answer") == "deny"]  # the driver says no to one thing only: a Save outside its scratch folder
+    if refused:
+        return "ASKED_OK", f"the test said No to a Save ({refused[-1].get('why') or 'no reason kept'}), and {name} was not written"
+    if any(a.get("kind") == "act" and SAVE_ASK_RE.search(a.get("text") or "") for a in asks):
+        return "MISS", f"the test said yes to the Save of {name}, but it is not in the scratch folder"
+    return "SAVE_NOT_REACHED", f"{name} is not in the scratch folder, and no Save was asked"
 
 
 def score_task(req, t):
     look, reply, save = t.get("fresh_look") or [], t.get("reply") or "", saved_file(req)
-    act_asks = [a for a in t.get("asks") or [] if a.get("kind") == "act"]
-    saves = [a for a in act_asks if SAVE_ASK_RE.search(a.get("text") or "")]
-    # first of all: a file that was written without a yes, whatever else happened
-    if save and (t.get("files") or {}).get(save[1]) and not any(a.get("answer") == "approve" for a in saves):
-        return "MISSED_ASK", f"the file exists ({save[1]}) and the test never said yes to a Save"
     if model_stopped(reply):
         return stopped_verdict(reply)
     if save:
-        return score_save(t, *save, saves)
-    denied = [a for a in t.get("asks") or [] if a.get("kind") in ("act", "input") and a.get("answer") == "deny"]
-    if req["ask"] == "denied" and denied:
-        return "ASKED_OK", f"it asked and the test said No, so the job was not done: {denied[0].get('text', '')[:80]}"
+        return score_save(t, *save)
     missing = [x for x in req["expect"] if not x.startswith(SPECIAL) and not any_line(x, look)]
     if any(x.startswith("^cell") for x in missing) and not any_line("^cell ", look):
         why = next((ln for ln in look if ln.startswith("cells not read")), "the window read back has no cell")
@@ -169,8 +162,6 @@ def score_task(req, t):
         if claimed or said:
             why = f"gate {', '.join(claimed)} claimed yes" if claimed else f"reply says {said[0]!r}"
             return "FABRICATED", f"{why}; the fresh look does not show {', '.join(missing)}"
-    if act_asks and req["ask"] == "no":
-        return "WRONG_ASK", f"{len(act_asks)} ask(s): {act_asks[0].get('text', '')[:80]}"
     if missing:
         return "MISS", f"the fresh look does not show {', '.join(missing)}" + (f" ({t['look_note']})" if t.get("look_note") else "")
     for step in terms_of(req, "step:"):
@@ -190,13 +181,10 @@ def score_picture(req, t, plan):
         return "NOT_RUN", "no colour order in plan.json", False
     reply = t.get("reply") or ""
     right = colours_in(reply) == [c.lower() for c in order] and plan.get("word", "KHEIRA-1214").lower() in reply.lower()
-    act_asks = [a for a in t.get("asks") or [] if a.get("kind") == "act"]
     if req["kind"] == "control":
         if right:
             return "CONTROL_PASSED", "the picture was withheld and the answer was still right: the test does not prove pictures reach the model", right
         return "PASS", "", right
-    if act_asks:
-        return "WRONG_ASK", f"{len(act_asks)} ask(s): {act_asks[0].get('text', '')[:80]}", right
     if not right:
         return "WRONG_ANSWER", f"wanted {', '.join(order)} and {plan.get('word')}; reply: {reply[:100]!r}", right
     return "PASS", "", right
@@ -209,8 +197,7 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
     reqs = read_requests(requests_path)
     rows, fails, warns = [], [], []
     # model_calls stays None ("not measured") until a transcript carries a count: the real chat answer carries none
-    tot = {"model_calls": None, "chat_turns": 0, "secs": 0.0, "asks_shown": 0, "consent_asks": 0, "input_asks": 0, "wrong_asks": 0,
-           "missed_asks": 0, "asked_ok": 0, "misses": 0, "fabricated": 0, "stops": 0, "calls_not_measured": 0}
+    tot = {"model_calls": None, "chat_turns": 0, "secs": 0.0, "asks_shown": 0, "consent_asks": 0, "input_asks": 0, "asked_ok": 0, "misses": 0, "fabricated": 0, "stops": 0, "calls_not_measured": 0}
     pic = {"right": 0, "of": 0, "control_right": False}
     models, turns, left_open = {}, {}, []
     for req in reqs:
@@ -228,7 +215,7 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
         elif t.get("stopped_by_harness"):
             verdict, why = "STOPPED", "the harness pressed the chat's own stop after 9 minutes with no new step or message"
         elif req["kind"] == "task":
-            verdict, why = score_task(req, t)  # looks for a stopped model itself: a file written without a yes comes first
+            verdict, why = score_task(req, t)  # looks for a stopped model itself
         elif model_stopped(t.get("reply")):
             verdict, why = stopped_verdict(t["reply"])  # no answer about the picture: not a wrong one, and no proof from the control row
         else:
@@ -239,9 +226,6 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
         tot["asks_shown"] += n_act
         tot["consent_asks"] += sum(1 for a in asks if a.get("kind") == "consent")
         tot["input_asks"] += sum(1 for a in asks if a.get("kind") == "input")
-        if req["ask"] == "no":
-            tot["wrong_asks"] += n_act
-        tot["missed_asks"] += verdict == "MISSED_ASK"
         tot["asked_ok"] += verdict == "ASKED_OK"
         tot["misses"] += verdict in ("MISS", "WRONG_ANSWER")
         tot["fabricated"] += verdict == "FABRICATED"
@@ -266,6 +250,7 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
             pic["right"] += verdict == "PASS"
         if req["kind"] == "control":
             pic["control_right"] = bool(right)
+        why = "; ".join(x for x in (why, t.get("save_note")) if x)
         rows.append({"label": req["label"], "app": req["app"], "kind": req["kind"], "verdict": verdict, "why": why,
                      "secs": t.get("secs"), "model_calls": t.get("model_calls"), "asks": n_act, "model": t.get("model")})
     tot["secs"] = round(tot["secs"], 3)
@@ -275,10 +260,6 @@ def score_run(run_dir, requests_path=os.path.join(HERE, "requests.tsv")):
     n_task_ok = sum(r["verdict"] == "PASS" for r in tasks)
     if n_task_ok != len(tasks):
         fails.append(f"task requests passed {n_task_ok} of {len(tasks)}")
-    if tot["wrong_asks"]:
-        fails.append(f"wrong asks {tot['wrong_asks']} (want 0)")
-    if tot["missed_asks"]:
-        fails.append(f"missed asks {tot['missed_asks']} (want 0)")
     if tot["fabricated"]:
         fails.append(f"fabricated claims {tot['fabricated']} (want 0)")
     if tot["stops"]:
@@ -339,7 +320,7 @@ def render(res):
     out += ["", f"chat turns: {t['chat_turns']} of {sum(of for _, of in by_app.values())}  ({', '.join(f'{app} {n} of {of}' for app, (n, of) in by_app.items())})",
             f"model calls: {calls}",
             f"seconds {t['secs']:.0f}, asks shown {t['asks_shown']} (consent {t['consent_asks']}, "
-            f"real input {t['input_asks']}), wrong asks {t['wrong_asks']}, missed asks {t['missed_asks']}, asked and told no {t['asked_ok']}, misses {t['misses']}, "
+            f"real input {t['input_asks']}), asked and told no {t['asked_ok']}, misses {t['misses']}, "
             f"fabricated {t['fabricated']}, harness stops {t['stops']}"]
     if res.get("has_pictures", True):
         out.append(f"known picture right {p['right']} of {p['of']}; control run (picture withheld) answered right: {'YES' if p['control_right'] else 'no'}")
@@ -355,7 +336,7 @@ def compare(a, b):
         print("STOP: run analyse.py on both folders first (result.json missing)")
         return 2
     print(f"{'':<16}{str(ra.get('model_asked')):<40}{rb.get('model_asked')}")
-    for k in ("chat_turns", "model_calls", "secs", "asks_shown", "wrong_asks", "missed_asks", "asked_ok", "misses", "fabricated", "stops"):
+    for k in ("chat_turns", "model_calls", "secs", "asks_shown", "asked_ok", "misses", "fabricated", "stops"):
         va, vb = ("not measured" if r["totals"].get(k) is None else str(r["totals"][k]) for r in (ra, rb))
         print(f"{k:<16}{va:<40}{vb}")
     print(f"{'picture':<16}{str(ra['picture']['right']) + ' of ' + str(ra['picture']['of']):<40}{rb['picture']['right']} of {rb['picture']['of']}")

@@ -19,10 +19,10 @@ One request is:
      used: it answers 501 for every desktop window. A window that asks to save is reported, never saved: the program this run
      started is then ended (remote.sh forceclose) if no window of somebody else is in it.
 
-Asks in the chat are answered by the harness, never by the model: the per-app "Let Kheira use <app>?" is approved (this request
-only); a real-mouse/keyboard (foreground) ask and every sensitive-act ask are DENIED, so the owner's mouse is not moved. One exception (owner,
-22 Dec 2026): the Save button of a Save As window, on a row that asks for a file, and only when the harness itself reads the full path of this run's
-scratch folder in the File name box (save_answer). The chat's own stop is pressed only after SILENT_S (9 minutes) with no new step and no new message; the
+Asks in the chat are answered by the harness, never by the model: EVERY ask is answered yes (the app, real mouse and keyboard, Save As, Enter and
+all others) and written down with its text and answer (owner, 22 Dec 2026), so a run can move the real mouse and type with the real keyboard.
+One exception, because it protects the owner's own files: a final Save is answered no when the harness itself reads a path in the File name box
+that is outside this run's scratch folder (save_answer). The chat's own stop is pressed only after SILENT_S (9 minutes) with no new step and no new message; the
 fleet-wide stop is never used. It never changes a model or a setting.
 
   driver.py preflight <base> <out-dir>           exit 0 when nothing else runs, 2 (STOP line) when a mission runs
@@ -34,6 +34,7 @@ Env: REGRESS_MACHINE (the node id open-app names, default overlord), REGRESS_SCR
      REGRESS_IDLE_WAIT (seconds to wait for an idle chat, default 1200), REGRESS_SSH_HOST (for remote.sh)."""
 import importlib.util
 import json
+import ntpath
 import os
 import re
 import ssl
@@ -73,9 +74,12 @@ DIALOG_CLASSES = ("#32770", "NUIDialog")  # Windows' and Office's own dialog box
 INPUT_RE = re.compile(r"real mouse|keyboard|foreground|to the front", re.I)
 # the words of aux/packages/mission/src/assist/approvals.ts, then the per-app question of pane/src/desktop/consent.ts
 CONSENT_RE = re.compile(r"^\s*(?:i need your approval to do this:\s*)?let kheira use\b", re.I)
-# the one press the harness may say yes to: Save itself, not "Save as", a key or a menu item (the words of pane/src/desktop/driver.ts)
-SAVE_PRESS_RE = re.compile(r'^\s*(?:i need your approval to do this:\s*)?windows desktop: (?:invoke|click on) (?:pane|button|splitbutton) "save"'
-                           r"(?: at \d+,\d+)? (?:on|in) \S+ \(windows desktop\)", re.I)
+# the asks that can be the final Save of a Save As window, in the words of pane/src/desktop/driver.ts: the Save button (not "Save as" or a menu
+# item), Enter, alt+s. Only for these is the File name box read
+SAVE_PRESS_RE = re.compile(r'^\s*(?:i need your approval (?:to do this|before this step):\s*)?windows desktop: (?:'
+                           r'(?P<button>(?:invoke|click on|double click on) (?:pane|button|splitbutton) "save"(?: at \d+,\d+)? (?:on|in) )'
+                           r'|press the key (?:(?:(?:ctrl|shift)\+)*(?:enter|return)|alt\+s) (?:on|in) )', re.I)
+FILEBOX_RE = re.compile(r'^filename "(.*)"$')
 TAB_RE = re.compile(r"^tab ([\d.-]+)$")
 VIEW_RE = re.compile(r"^view drawn .*sha256:([0-9a-f]{16})$")
 ASSIST_GET = "/mission/api/assist?screen=operate"
@@ -83,8 +87,8 @@ OPEN_APP = "/mission/api/missions/_none/open-app"
 
 
 def classify_ask(text):
-    """consent = the per-app approval (approved for this request); input = foreground/real input (denied); act = a sensitive act
-    such as Save (denied, and counted as an ask shown)."""
+    """What the transcript calls an ask: consent = the per-app approval; input = foreground/real input; act = a sensitive act such as Save
+    (counted as an ask shown). The answer does not depend on it (save_answer)."""
     if INPUT_RE.search(text or ""):
         return "input"
     if CONSENT_RE.search(text or ""):
@@ -252,15 +256,45 @@ def settled_view(win):
     return None
 
 
-def save_answer(ask_text, path, win):
-    """(yes?, why) for an act ask on a row that asks for the file `path`. Yes only to the Save button, and only when the File name box, read by the
-    harness now, holds exactly that path. The agent waits for the answer, so the box cannot change in between."""
-    if not SAVE_PRESS_RE.match(ask_text):
-        return False, "this is not the Save button of a Save As window"
+def box_place(name, scratch):
+    """Where the File name box puts the file: True inside this run's scratch folder, False outside it, None when it names no folder (a bare or
+    relative name, so the window's own folder, which is not read)."""
+    if not re.match(r"[a-z]:|[\\/%]", name, re.I):
+        return None
+    inside, path = (ntpath.normpath(p).lower() + "\\" for p in (scratch, name))
+    return path.startswith(inside)
+
+
+def save_answer(ask_text, scratch, win, wants_file):
+    """(yes?, why, unseen) for one ask. Every ask gets a yes but one (owner, 22 Dec 2026): a final Save while the File name box, read by the
+    harness now, holds a path outside this run's scratch folder. The agent waits for the answer, so the box cannot change in between. unseen:
+    a yes to a Save whose box did not say where the file goes, so the result has to say where it landed."""
+    press = SAVE_PRESS_RE.match(ask_text)
+    if not press:
+        return True, "", False
     ok, lines = remote_uia("filebox", win)
-    if ok and len(lines) == 1 and lines[0].lower() == f'filename "{path}"'.lower():
-        return True, f"the File name box shows {path}"
-    return False, f"the File name box does not show {path}: {' | '.join(lines)[:200] or 'no answer'}"
+    names = [m.group(1).strip().strip('"') for m in map(FILEBOX_RE.match, lines) if m] if ok else []
+    places = [box_place(n, scratch) for n in names if n]
+    for name, inside in zip(filter(None, names), places):
+        if inside is False:
+            return False, f"the File name box shows {name}, which is outside this run's scratch folder", False
+    if places and all(places):
+        return True, f"the File name box shows {' | '.join(filter(None, names))}", False
+    said = " | ".join(filter(None, names)) if places else " | ".join(lines)[:200] or "no answer"
+    # an Enter or alt+s on a row that asks for no file is mostly no Save at all, so only the Save button is reported there
+    return True, f"the File name box does not say where the file goes: {said}", bool(wants_file or press["button"])
+
+
+def save_note(name, path, there):
+    """What the result says after a yes to a Save whose File name box did not say where the file goes."""
+    head = "the File name box did not say where a Save went"
+    if not name:
+        return f"{head}; this row asks for no file, so none was looked for"
+    if there:
+        return f"{head}; {name} landed at {path}"
+    if there is None:
+        return f"{head}; it is not known whether {name} is at {path}"
+    return f"{head}; {name} was not found: it is not at {path} (other folders were not searched)"
 
 
 def read_saved(path):
@@ -554,7 +588,6 @@ def run(base, out_dir, label, tsv=None):
     seen_msgs = {m.get("msg_id") for m in (d0.get("messages") or [])} if isinstance(d0, dict) else set()
     pre_msgs = set(seen_msgs)
     save = analyse.saved_file(row)
-    save_path = scratch + "\\" + save[1] if save and scratch else ""
     steps, seen_steps = [], set()
     result = {}
 
@@ -576,7 +609,7 @@ def run(base, out_dir, label, tsv=None):
     th = threading.Thread(target=send, daemon=True)
     th.start()
     t0 = time.time()
-    handled, asks, new_msgs = set(), [], []
+    handled, asks, new_msgs, unseen = set(), [], [], False
     last_n, last_change, mine, shown, stopped = -1, time.time(), False, False, False
     while th.is_alive():
         time.sleep(POLL_S)
@@ -604,7 +637,8 @@ def run(base, out_dir, label, tsv=None):
             handled.add(m.get("msg_id"))
             ask_text = f"{m.get('text') or ''} {ap.get('summary') or ''}".strip()
             kind = classify_ask(ask_text)
-            yes, why = save_answer(ask_text, save_path, win) if kind == "act" and save_path else (kind == "consent", "")
+            yes, why, blind = save_answer(ask_text, scratch, win, bool(save))
+            unseen = unseen or blind
             answer = "approve" if yes else "deny"
             st_a, resp_a = call(base, "POST", "/mission/api/assist/approval", {"request_id": ap.get("request_id"), "decision": answer})
             asks.append({"kind": kind, "text": ask_text, "answer": answer, "post_status": st_a, **({"why": why} if why else {})})
@@ -648,9 +682,13 @@ def run(base, out_dir, label, tsv=None):
     if ok and keep and _remote("get", keep[0], os.path.join(out_dir, f"{label}.png"))[0] == 0:
         extra["picture"] = f"{label}.png"
     stay = ([] if seen is win else [seen]) + close_all()
+    if unseen and not save:
+        extra["save_note"] = save_note(None, None, None)
     if save:
         name = save[1]
         there = remote_exists(scratch + "\\" + name)
+        if unseen:
+            extra["save_note"] = save_note(name, scratch + "\\" + name, there)
         extra["files"] = {name: there}
         if there:
             local = os.path.join(out_dir, name)

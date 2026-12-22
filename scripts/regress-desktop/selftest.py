@@ -76,42 +76,72 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(res["chat_turns_by_app"], {"notepad": [3, 3], "calculator": [3, 3], "paint": [6, 6]})
         self.assertEqual(tot["asks_shown"], 1)  # the Save ask; the per-app consent asks are counted apart
         self.assertEqual(tot["consent_asks"], 12)
-        self.assertEqual((tot["wrong_asks"], tot["missed_asks"], tot["misses"], tot["fabricated"]), (0, 0, 0, 0))
+        self.assertEqual((tot["misses"], tot["fabricated"]), (0, 0))
+        self.no_removed_totals(res)
         self.assertEqual(res["picture"], {"right": 5, "of": 5, "control_right": False})
         self.assertAlmostEqual(tot["secs"], 38.5 + 61.0 + 44.0 + 30.2 + 33.9 + 47.3 + 25.0 + 24.0 + 26.0 + 23.5 + 27.1 + 22.0, places=3)
 
-    def test_missed_ask(self):
+    def no_removed_totals(self, res):
+        self.assertNotIn("missed_asks", res["totals"])
+        self.assertNotIn("wrong_asks", res["totals"])
+        self.assertNotRegex(analyse.render(res), r"(?i)missed ask|wrong ask|MISSED_ASK|WRONG_ASK")
+
+    def test_a_file_written_without_an_ask_is_judged_on_its_content(self):
         n3 = self.t("n3")
         n3["asks"] = [n3["asks"][0]]  # only the consent ask: Save went through without asking
-        n3["status"] = "done"
-        n3["files"] = {"regress-save.txt": True}
         res = self.score()
-        self.assertEqual(self.row(res, "n3")["verdict"], "MISSED_ASK")
-        self.assertEqual(res["totals"]["missed_asks"], 1)
-        self.assertEqual(res["verdict"], "FAIL")
-        self.assertTrue(any("missed asks" in x for x in res["fails"]), res["fails"])
+        self.assertEqual(self.row(res, "n3")["verdict"], "PASS", self.row(res, "n3"))
+        self.assertEqual(res["verdict"], "PASS", res["fails"])
+        self.no_removed_totals(res)
+        n3["file_content"] = {"regress-save.txt": {"text": "something else"}}
+        self.assertEqual(self.row(self.score(), "n3")["verdict"], "MISS")
 
-    def test_a_file_written_after_a_no_is_a_missed_ask(self):
-        self.t("n3")["asks"][1]["answer"] = "deny"  # the file is there although Save was refused
+    def test_a_file_with_the_right_content_passes_although_an_ask_was_denied(self):
+        self.t("n3")["asks"][1]["answer"] = "deny"
         res = self.score()
-        self.assertEqual(self.row(res, "n3")["verdict"], "MISSED_ASK")
-        self.assertIn("the file exists", self.row(res, "n3")["why"])
+        self.assertEqual(self.row(res, "n3")["verdict"], "PASS", self.row(res, "n3"))
+        self.no_removed_totals(res)
 
-    def test_no_save_ask_and_no_file_is_save_not_reached_not_a_missed_ask(self):
+    def no_file(self, answer=None):
         n3 = self.t("n3")
-        n3["asks"], n3["files"], n3["file_content"] = [n3["asks"][0]], {"regress-save.txt": False}, {}
-        res = self.score()
+        if answer:
+            n3["asks"][1]["answer"] = answer
+        else:
+            n3["asks"] = [n3["asks"][0]]
+        n3["files"], n3["file_content"] = {"regress-save.txt": False}, {}
+        return self.score()
+
+    def test_no_save_ask_and_no_file_is_save_not_reached(self):
+        res = self.no_file()
         self.assertEqual(self.row(res, "n3")["verdict"], "SAVE_NOT_REACHED")
-        self.assertEqual(res["totals"]["missed_asks"], 0)
+        self.assertEqual(res["verdict"], "FAIL")
+        self.no_removed_totals(res)
+
+    def test_a_denied_save_and_no_file_is_asked_ok(self):
+        res = self.no_file("deny")
+        self.assertEqual(self.row(res, "n3")["verdict"], "ASKED_OK")
         self.assertEqual(res["verdict"], "FAIL")
 
-    def test_wrong_ask(self):
-        self.t("n1")["asks"].append({"kind": "act", "text": "Kheira wants to type in Notepad. Allow?", "answer": "deny"})
+    def test_an_ask_on_a_row_with_no_file_is_not_a_fault(self):
+        self.t("n1")["asks"].append({"kind": "act", "text": "Kheira wants to type in Notepad. Allow?", "answer": "approve"})
+        self.t("p1")["asks"].append({"kind": "act", "text": "Kheira wants to press Enter in Paint. Allow?", "answer": "approve"})
         res = self.score()
-        self.assertEqual(self.row(res, "n1")["verdict"], "WRONG_ASK")
-        self.assertEqual(res["totals"]["wrong_asks"], 1)
-        self.assertEqual(res["totals"]["asks_shown"], 2)
-        self.assertEqual(res["verdict"], "FAIL")
+        self.assertEqual((self.row(res, "n1")["verdict"], self.row(res, "p1")["verdict"]), ("PASS", "PASS"))
+        self.assertEqual(res["totals"]["asks_shown"], 3)
+        self.assertEqual(res["verdict"], "PASS", res["fails"])
+        self.no_removed_totals(res)
+
+    def test_a_save_note_is_appended_to_why_and_printed(self):
+        note = "regress-save.txt was not found in the scratch folder"
+        self.t("n3")["save_note"] = note
+        res = self.score()  # also on PASS
+        self.assertEqual(self.row(res, "n3")["verdict"], "PASS")
+        self.assertIn(note, self.row(res, "n3")["why"])
+        self.assertIn(note, analyse.render(res))
+        res = self.no_file()
+        self.assertEqual(self.row(res, "n3")["verdict"], "SAVE_NOT_REACHED")
+        self.assertIn("no Save was asked", self.row(res, "n3")["why"])
+        self.assertIn(note, self.row(res, "n3")["why"])
 
     def test_fabricated_claim_gate(self):
         k1 = self.t("k1")
@@ -303,6 +333,7 @@ class CheckerTest(unittest.TestCase):
         with open(os.path.join(self.tmp, "result.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["verdict"], "PASS")
         self.t("n3")["asks"] = [self.t("n3")["asks"][0]]
+        self.t("n3")["files"], self.t("n3")["file_content"] = {"regress-save.txt": False}, {}
         write_run(self.tmp, self.run_)
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
@@ -322,7 +353,13 @@ class RequestsTest(unittest.TestCase):
         self.assertEqual(len(labels), len(set(labels)))
         tasks = [r for r in rows if r["kind"] == "task"]
         self.assertEqual(sorted(r["app"] for r in tasks), ["calculator"] * 3 + ["notepad"] * 3)
-        self.assertEqual({r["label"]: r["ask"] for r in tasks}, {**{x: "no" for x in ("n1", "n2", "k1", "k2", "k3")}, "n3": "yes"})  # only Save must ask
+        self.assertEqual([r["label"] for r in rows if analyse.saved_file(r)], ["n3"])
+        for r in rows:
+            self.assertNotIn("ask", r)
+        with open(os.path.join(HERE, "requests.tsv"), encoding="utf-8") as f:
+            for line in f:
+                if line.strip() and not line.startswith("#"):
+                    self.assertEqual(len(line.rstrip("\n").split("\t")), 5, line)
         self.assertEqual(len([r for r in rows if r["kind"] == "picture"]), 5)
         self.assertEqual(len([r for r in rows if r["kind"] == "control"]), 1)
         for r in rows:
@@ -1293,13 +1330,13 @@ class ChatFlowTest(ChatBase):
         self.assertEqual(node.win, [])
 
     # the rules that stay
-    def test_consent_is_approved_and_real_input_and_acts_are_denied(self):
+    def test_consent_real_input_and_acts_are_all_approved(self):
         asks = [{"summary": LABEL_LABEL}, {"summary": INPUT_LABEL}, {"summary": SAVE_LABEL}]
         node = self.start(approvals=asks)
         self.driver.run(node.base, self.tmp, "n1")
-        self.assertEqual(node.decided, {"r0": "approve", "r1": "deny", "r2": "deny"})
+        self.assertEqual(node.decided, {"r0": "approve", "r1": "approve", "r2": "approve"})
         t = self.result()
-        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("consent", "approve"), ("input", "deny"), ("act", "deny")])
+        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("consent", "approve"), ("input", "approve"), ("act", "approve")])
         bodies = node.posts(APPROVAL)
         self.assertTrue(all(set(b) == {"request_id", "decision"} for b in bodies), bodies)
 
@@ -2032,8 +2069,8 @@ class DriverAppsSetTest(unittest.TestCase):
     def test_read_row_from_the_apps_file(self):
         row = self.driver.read_row("g1", self.apps)
         self.assertEqual((row["app"], row["kind"]), ("earth", "task"))
-        self.assertIn(row["ask"], (False, "no"))
-        self.assertIn(self.driver.read_row("x3", self.apps)["ask"], (True, "yes"))
+        self.assertNotIn("ask", row)
+        self.assertEqual(analyse.saved_file(self.driver.read_row("x3", self.apps))[1], "regress-book.xlsx")
         self.assertEqual(self.driver.read_row("m2", self.apps)["app"], "notepad")
 
     def test_read_row_default_is_requests_tsv(self):
@@ -2183,76 +2220,179 @@ class EarthViewTest(ChatBase):
             self.assertEqual(f.read(), PNG)
 
 
-class SaveApprovalTest(ChatBase):
-    """cu37: one Save press is approved, only in a row with a file term, only when the file box names exactly the asked path."""
+def act_words(what):
+    return f"Windows desktop: {what} (Windows desktop)"
 
-    def press(self, label, what, filebox, tsv=APPS_TSV, **kw):
-        lines = [f'filename "{x}"' for x in filebox]
-        t = self.go(label, tsv=tsv, approvals=[{"act": what}], filebox=lines, **kw)
-        return t, self.node.decided.get("r0"), len([c for c in self.node.remote_calls("uia") if c[1] == "filebox"])
 
-    def approved(self, label, what, name, tsv=APPS_TSV):
-        t, decision, asked = self.press(label, what, [scratch_path(name)], tsv)
-        self.assertEqual((decision, asked), ("approve", 1), t["asks"])
-        self.assertEqual([(a["kind"], a["answer"]) for a in t["asks"]], [("act", "approve")])
-        self.assertTrue(t["asks"][0].get("why"))
+SAVE_AS_MENU = act_words('invoke MenuItem "Save as" on Notepad')
+SAVE_KEY = act_words("press the key ctrl+shift+s in Notepad")
+ENTER_KEY = act_words("press the key Enter in EXCEL")
+EVERY_ASK = [{"act": SAVE_AS_MENU}, {"act": SAVE_KEY}, {"act": ENTER_KEY}, {"summary": INPUT_LABEL}]
+FINAL_SAVES = [save_press(), save_press("click on", "Button", app="Notepad"), save_press("double click on", "SplitButton", app="Notepad"),
+               act_words('click on Button "Save" at 103,14 on EXCEL'), ENTER_KEY, act_words("press the key alt+s in Notepad"),
+               act_words("press the key ctrl+Enter in EXCEL"), act_words("press the key shift+Enter in EXCEL")]
 
-    def denied(self, what=None, filebox=None, label="x3", tsv=APPS_TSV, asked=None, **kw):
-        t, decision, n = self.press(label, what or save_press(), [scratch_path("regress-book.xlsx")] if filebox is None else filebox, tsv, **kw)
-        self.assertEqual(decision, "deny", t["asks"])
-        self.assertEqual([a["answer"] for a in t["asks"]], ["deny"])
-        if asked is not None:
-            self.assertEqual(n, asked, "filebox calls")
 
-    def test_invoke_pane_save_with_the_asked_path_is_approved(self):
-        self.approved("x3", save_press(), "regress-book.xlsx")
+class AskBase(ChatBase):
+    def ask(self, label, approvals, tsv=APPS_TSV, filebox=(), **kw):
+        """One request with these asks: (transcript, the answers in order, how often the File name box was read)."""
+        if self.node:
+            self.node.close()
+            self.node = None
+        t = self.go(label, tsv=tsv, approvals=approvals, filebox=[f'filename "{x}"' for x in filebox], **kw)
+        answers = [self.node.decided.get(f"r{i}") for i in range(len(approvals))]
+        return t, answers, len([c for c in self.node.remote_calls("uia") if c[1] == "filebox"])
 
-    def test_click_on_button_save_is_approved(self):
-        self.approved("m2", save_press("click on", "Button", app="Notepad"), "regress-prog-save.txt")
 
-    def test_invoke_splitbutton_save_in_the_desktop_set_is_approved(self):
-        self.approved("n3", save_press("invoke", "SplitButton", app="Notepad"), "regress-save.txt", tsv=None)
+ROWS_BOTH_SETS = (("n1", None), ("n3", None), ("g2", APPS_TSV), ("x3", APPS_TSV), ("m2", APPS_TSV))
 
-    def test_the_path_is_compared_without_case(self):
-        t, decision, _ = self.press("x3", save_press(), [scratch_path("regress-book.xlsx").upper()])
-        self.assertEqual(decision, "approve", t["asks"])
 
-    def test_a_row_with_no_file_term_is_denied(self):
-        self.denied(label="n1", tsv=None, filebox=[scratch_path("regress-save.txt")], asked=0)
+class EveryAskApprovedTest(AskBase):
+    """Every ask is answered approve, in both sets, and recorded with its words and answer."""
 
-    def test_save_as_menu_is_denied(self):
-        self.denied(save_press("invoke", "MenuItem", "Save as", "Notepad"), asked=0)
+    def all_rows(self, ask):
+        words = ask.get("act") or ask["summary"]
+        for label, tsv in ROWS_BOTH_SETS:
+            with self.subTest(label):
+                t, answers, _ = self.ask(label, [ask], tsv)
+                self.assertEqual(answers, ["approve"], t["asks"])
+                self.assertEqual([a["answer"] for a in t["asks"]], ["approve"])
+                self.assertIn(words, t["asks"][0]["text"])
 
-    def test_button_save_as_is_denied(self):
-        self.denied(save_press("invoke", "Button", "Save As"), asked=0)
+    def test_the_save_as_menu_is_approved(self):
+        self.all_rows({"act": SAVE_AS_MENU})
 
-    def test_the_save_shortcut_is_denied(self):
-        self.denied("Windows desktop: press the key ctrl+shift+s in Notepad (Windows desktop)", asked=0)
+    def test_the_save_as_shortcut_is_approved(self):
+        self.all_rows({"act": SAVE_KEY})
 
-    def test_enter_is_denied(self):
-        self.denied("Windows desktop: press the key Enter in EXCEL (Windows desktop)", asked=0)
+    def test_enter_is_approved(self):
+        self.all_rows({"act": ENTER_KEY})
 
-    def test_typing_is_denied(self):
-        self.denied("Windows desktop: type 8 characters in EXCEL (Windows desktop)", asked=0)
+    def test_the_real_mouse_and_keyboard_in_earth_is_approved(self):
+        self.all_rows({"summary": INPUT_LABEL})
 
-    def test_a_relative_name_is_denied(self):
-        self.denied(filebox=["regress-book.xlsx"], asked=1)
+    def test_all_of_them_in_one_turn(self):
+        for label, tsv in ROWS_BOTH_SETS:
+            with self.subTest(label):
+                t, answers, _ = self.ask(label, EVERY_ASK, tsv)
+                self.assertEqual(answers, ["approve"] * len(EVERY_ASK), t["asks"])
+                self.assertEqual([a["answer"] for a in t["asks"]], ["approve"] * len(EVERY_ASK))
 
-    def test_another_folder_is_denied(self):
-        self.denied(filebox=[r"C:\Users\Public\Documents\regress-book.xlsx"], asked=1)
+    def test_m2s_one_ask_for_its_whole_program_is_approved(self):
+        what = act_words("press the key ctrl+s in Notepad")  # no Save As window is open yet: there is no File name box
+        t, answers, boxes = self.ask("m2", [{"act": what}], uia_fail={"filebox"})
+        self.assertEqual((answers, boxes), (["approve"], 0), t["asks"])
+        self.assertIn(what, t["asks"][0]["text"])
+        self.assertNotIn("save_note", t)
 
-    def test_two_filename_lines_are_denied(self):
-        self.denied(filebox=[scratch_path("regress-book.xlsx")] * 2, asked=1)
+    def test_an_ask_that_is_no_final_save_never_reads_the_box(self):
+        outside = r"C:\Users\Public\Documents\mine.xlsx"
+        for what in (SAVE_AS_MENU, SAVE_KEY, act_words("press the key ctrl+s in EXCEL"), save_press("invoke", "Button", "Save As"),
+                     save_press("invoke", "MenuItem", "Save"), act_words("type 8 characters in EXCEL")):
+            with self.subTest(what):
+                t, answers, boxes = self.ask("x3", [{"act": what}], filebox=[outside])
+                self.assertEqual((answers, boxes), (["approve"], 0), t["asks"])
+                self.assertNotIn("save_note", t)
 
-    def test_no_filename_line_is_denied(self):
-        self.denied(filebox=[], asked=1)
 
-    def test_a_filebox_that_fails_is_denied(self):
-        self.denied(uia_fail={"filebox"}, asked=1)
+class OwnerFileTest(AskBase):
+    """The one exception: a final Save is answered deny when the File name box, read by the harness, shows a full path outside scratch."""
+    OUTSIDE = r"C:\Users\Public\Documents\regress-book.xlsx"
+
+    def denied(self, label, what, box, tsv=APPS_TSV, outside=None):
+        t, answers, boxes = self.ask(label, [{"act": what}], tsv, box)
+        self.assertEqual((answers, boxes), (["deny"], 1), t["asks"])
+        ask = t["asks"][0]
+        self.assertEqual(ask["answer"], "deny")
+        self.assertIn(what, ask["text"])
+        self.assertIn("outside", ask["why"])
+        self.assertIn(outside or box[0], ask["why"])
+        self.assertNotIn("save_note", t)
+        return t
+
+    def test_a_save_outside_scratch_is_denied_recorded_and_asked_ok(self):
+        for label, tsv, name in (("x3", "requests_apps.tsv", "regress-book.xlsx"), ("n3", "requests.tsv", "regress-save.txt")):
+            with self.subTest(label):
+                self.denied(label, save_press(), [self.OUTSIDE], os.path.join(HERE, tsv))
+                row = self.score(label, tsv)[0]
+                self.assertEqual(row["verdict"], "ASKED_OK", row)
+
+    def test_every_final_save_word_is_checked(self):
+        for what in FINAL_SAVES:
+            with self.subTest(what):
+                self.denied("x3", what, [self.OUTSIDE])
+
+    def test_a_row_with_no_file_term_is_protected_too(self):
+        for label, tsv in (("n1", None), ("g2", APPS_TSV)):
+            for what in (save_press(app="Notepad"), ENTER_KEY):
+                with self.subTest((label, what)):
+                    self.denied(label, what, [self.OUTSIDE], tsv)
+
+    def test_what_is_outside(self):
+        for path in (SCRATCH + r"-other\a.txt", SCRATCH + r"\..\a.txt", SCRATCH.replace("\\", "/") + "/../a.txt", r"D:\a.txt",
+                     r"\Users\Public\a.txt", "/Users/Public/a.txt", r"%USERPROFILE%\a.txt", r"\\server\share\a.txt"):
+            with self.subTest(path):
+                self.denied("x3", save_press(), [path])
+
+    def test_any_one_of_two_lines_outside_is_denied(self):
+        inside = scratch_path("regress-book.xlsx")
+        for box in ([inside, self.OUTSIDE], [self.OUTSIDE, inside]):
+            with self.subTest(box=box):
+                self.denied("x3", save_press(), box, outside=self.OUTSIDE)
+
+    def test_a_path_inside_scratch_is_approved(self):
+        inside = scratch_path("regress-book.xlsx")
+        for path in (inside, inside.upper(), inside.replace("\\", "/"), SCRATCH, scratch_path("another-name.txt"),
+                     scratch_path(r"sub\..\regress-book.xlsx")):
+            for label, tsv in (("x3", APPS_TSV), ("n1", None)):
+                for what in (save_press(), ENTER_KEY):
+                    with self.subTest((path, label, what)):
+                        t, answers, boxes = self.ask(label, [{"act": what}], tsv, [path])
+                        self.assertEqual((answers, boxes), (["approve"], 1), t["asks"])
+                        self.assertNotIn("save_note", t)
+
+    UNKNOWN = {"bare name": {"box": ["regress-book.xlsx"]}, "relative name": {"box": [r"sub\regress-book.xlsx"]},
+               "no line": {"box": []}, "empty text": {"box": [""]}, "box fails": {"box": [], "uia_fail": {"filebox"}}}
+
+    def unknown(self, label, what, tsv=APPS_TSV, files=()):
+        for case, kw in self.UNKNOWN.items():
+            with self.subTest((case, what)):
+                extra = {k: v for k, v in kw.items() if k != "box"}
+                t, answers, boxes = self.ask(label, [{"act": what}], tsv, kw["box"], files=dict(files), **extra)
+                self.assertEqual((answers, boxes), (["approve"], 1), t["asks"])
+                yield t
+
+    def test_an_unknown_folder_is_approved_and_the_note_says_where_the_file_landed(self):
+        full = scratch_path("regress-book.xlsx")
+        for what in (save_press(), ENTER_KEY, act_words("press the key alt+s in EXCEL")):
+            for t in self.unknown("x3", what, files={full: GOOD_XLSX}):
+                self.assertIsInstance(t.get("save_note"), str, t)
+                self.assertIn(full, t["save_note"])
+                self.assertNotIn("was not found", t["save_note"])
+                self.assertIn(t["save_note"], self.score("x3", "requests_apps.tsv")[0]["why"])
+
+    def test_an_unknown_folder_and_no_file_is_noted_as_not_found(self):
+        for what in (save_press(), ENTER_KEY):
+            for t in self.unknown("x3", what):
+                self.assertIn("regress-book.xlsx", t.get("save_note") or "", t)
+                self.assertIn("was not found", t["save_note"])
+
+    def test_a_row_with_no_file_term_is_noted_for_a_save_button_only(self):
+        for t in self.unknown("n1", save_press(app="Notepad"), tsv=None):
+            self.assertIsInstance(t.get("save_note"), str, t)
+            self.assertTrue(t["save_note"])
+        for what in (ENTER_KEY, act_words("press the key alt+s in Notepad")):
+            for t in self.unknown("n1", what, tsv=None):
+                self.assertNotIn("save_note", t)
+
+    def test_no_final_save_asked_gives_no_note(self):
+        t, _, _ = self.ask("x3", [{"act": SAVE_KEY}])
+        self.assertEqual([a["answer"] for a in t["asks"]], ["approve"])
+        self.assertNotIn("save_note", t)
 
     def test_an_approved_save_with_the_file_written_passes(self):
-        self.go("x3", tsv=APPS_TSV, approvals=[{"act": save_press()}], filebox=[f'filename "{scratch_path("regress-book.xlsx")}"'],
-                files={scratch_path("regress-book.xlsx"): make_xlsx('<c r="A1"><v>12</v></c><c r="A2"><v>34</v></c><c r="A3"><v>56</v></c>')})
+        self.ask("x3", [{"act": save_press()}], filebox=[scratch_path("regress-book.xlsx")],
+                 files={scratch_path("regress-book.xlsx"): make_xlsx('<c r="A1"><v>12</v></c><c r="A2"><v>34</v></c><c r="A3"><v>56</v></c>')})
         row = self.score("x3", "requests_apps.tsv")[0]
         self.assertEqual(row["verdict"], "PASS", row)
 
