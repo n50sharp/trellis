@@ -306,7 +306,7 @@ test("cu7: a model without computer_use keeps today's desktop tools: same schema
   assert.equal(text(snap).includes("picture pixels"), false);
   assert.deepEqual(s.seen.snap, [[{ process: "mspaint" }, { agentId: "agent-test" }]], "today's snapshot call, no picture asked");
   const r = await s.run(s.today, "desktop_act", { window: { process: "mspaint" }, verb: "invoke", ref: "e3" });
-  assert.equal(text(r), "invoke done on e3. Take a new desktop_snapshot before the next act: the refs moved on.");
+  assert.match(text(r), /^invoke done on e3\. Take a new desktop_snapshot before the next act: the refs moved on\./); // cu27 adds the next step after it
   assert.deepEqual(Object.keys(s.seen.act[0]!).sort(), ["agentId", "ref", "verb", "window"]);
   const click = await s.run(s.today, "desktop_act", { window: { process: "mspaint" }, verb: "click", point: { x: 1, y: 2 } });
   assert.equal(click.isError, true, "click is not a verb for this model");
@@ -383,5 +383,89 @@ test("cu7: the act answer says its verdict; capture_after adds the picture; a st
   const b = await s.run(s.cu, "desktop_act", { window: w, verb: "key", key: "ctrl+s", batched: true });
   assert.equal(s.seen.act.at(-1)!.batched, true, "batched is forwarded unchanged");
   assert.match(text(b), /^verdict: stopped/);
+  s.done();
+});
+
+// --- v1.4.0 cu27: one exact window (Hermes's target rule) and the next step on every desktop_act answer ----------------
+
+type Data = { next?: string; hint?: string; verdict?: string; code?: string };
+const dataOf = (r: { details: { data?: unknown } }): Data => (r.details.data ?? {}) as Data;
+
+test("cu27 (1): desktop_snapshot takes window {handle} and says the handle is how to name one exact window", async () => {
+  const s = cuTools();
+  for (const reg of [s.today, s.cu]) {
+    const r = await s.run(reg, "desktop_snapshot", { window: { handle: "1313890" } });
+    assert.ok(!r.isError, text(r));
+  }
+  assert.deepEqual(s.seen.snap.map((x) => (x as unknown[])[0]), [{ handle: "1313890" }, { handle: "1313890" }], "the handle reaches the node unchanged");
+  for (const t of [s.specs.find((x) => x.name === "desktop_snapshot")!, (s.specs.find((x) => x.name === "desktop_snapshot") as { computerUse?: ToolSpec }).computerUse!]) {
+    assert.match(t.description, /handle/, `${t.name}: the description names the handle`);
+  }
+  s.done();
+});
+
+test("cu27 (2): desktop_act with window {handle} sends exactly that window, for both models", async () => {
+  const s = cuTools();
+  const a = await s.run(s.today, "desktop_act", { window: { handle: "1313890" }, verb: "invoke", ref: "e3" });
+  assert.ok(!a.isError, text(a));
+  const b = await s.run(s.cu, "desktop_act", { window: { handle: "1313890" }, verb: "click", point: { x: 4, y: 5 } });
+  assert.ok(!b.isError, text(b));
+  assert.deepEqual(s.seen.act.map((x) => x.window), [{ handle: "1313890" }, { handle: "1313890" }]);
+  s.done();
+});
+
+test("cu27 (3): two matching windows answer uia_ambiguous_window with the handles, next look_again and a hint to name one", async () => {
+  const msg = "2 windows match {\"name\":\"Calculator\"}; give window {handle} for the one you mean: handle 6620954 (ApplicationFrameHost, pid 49724), handle 1313890 (ApplicationFrameHost, pid 49724). Window titles are hidden. Nothing was done.";
+  const s = cuTools(() => ({ ok: false, code: "uia_ambiguous_window", message: msg, verdict: "failed" }));
+  for (const reg of [s.today, s.cu]) {
+    const r = await s.run(reg, "desktop_act", { window: { name: "Calculator" }, verb: "invoke", ref: "e3" });
+    assert.equal(r.isError, true);
+    assert.match(text(r), /6620954/);
+    assert.match(text(r), /1313890/);
+    assert.match(text(r), /next: look_again/);
+    assert.equal(dataOf(r).next, "look_again");
+    assert.match(dataOf(r).hint ?? "", /handle/);
+  }
+  s.done();
+});
+
+test("cu27 (5): every desktop_act answer has next = done | look_again | escalate and one hint", async () => {
+  const answers: Record<string, Awaited<ReturnType<DesktopToolHost["act"]>>> = {
+    delivered: { ok: true, verdict: "delivered", route: "window_message", step: { tier: "UIA" } },
+    route_refused: { ok: false, code: "background_unavailable", message: "Calculator does not take background input", verdict: "route_refused" },
+    screenshot_required: { ok: false, code: "screenshot_required", message: "the window may have changed", verdict: "screenshot_required" },
+    needs_consent: { ok: false, code: "foreground_needs_consent", message: "foreground needs the owner's yes", verdict: "needs_consent" },
+    denied: { ok: false, code: "approval_denied", message: "The owner did not approve it", verdict: "denied" },
+    drafted: { ok: false, code: "mode_drafted", message: "drafted for the owner", verdict: "drafted" },
+    stopped: { ok: false, code: "sensitive_batched", message: "Save needs the owner's yes every time", verdict: "stopped" },
+    failed: { ok: false, code: "uia_failed", message: "the helper failed", verdict: "failed" },
+    stale: { ok: false, code: "uia_stale", message: "ref e9 is not in the last snapshot", verdict: "failed" },
+  };
+  const want: Record<string, string> = { delivered: "look_again", route_refused: "escalate", screenshot_required: "look_again", needs_consent: "escalate", denied: "escalate", drafted: "done", stopped: "escalate", failed: "escalate", stale: "look_again" };
+  let k = "";
+  const s = cuTools(() => answers[k]!);
+  for (k of Object.keys(answers)) {
+    for (const [reg, args] of [[s.cu, { verb: "click", point: { x: 1, y: 1 } }], [s.today, { verb: "invoke", ref: "e3" }]] as const) {
+      const r = await s.run(reg, "desktop_act", { window: { process: "mspaint" }, ...args });
+      const d = dataOf(r);
+      assert.ok(["done", "look_again", "escalate"].includes(d.next ?? ""), `${k} ${args.verb}: next is one of three, got ${d.next}`);
+      assert.equal(d.next, want[k], `${k} ${args.verb}`);
+      assert.ok((d.hint ?? "").length > 10, `${k} ${args.verb}: one hint`);
+      assert.equal(text(r).match(/next: /g)?.length, 1, `${k} ${args.verb}: the text says the next step once: ${text(r)}`);
+      assert.ok(text(r).includes(`next: ${want[k]}. ${d.hint}`), `${k} ${args.verb}: ${text(r)}`);
+    }
+  }
+  s.done();
+});
+
+test("cu27 (6): the computer_use-off desktop_act (pattern verbs only) still works with a query", async () => {
+  const s = deskTools();
+  const r = await s.call("desktop_act", { window: { cls: "Notepad" }, verb: "invoke", ref: "e2" });
+  assert.ok(!r.isError, text(r));
+  assert.match(text(r), /^invoke done on e2\./);
+  assert.equal(dataOf(r).next, "look_again");
+  assert.deepEqual(s.calls, ["act invoke e2 "]);
+  const click = await s.call("desktop_act", { window: { cls: "Notepad" }, verb: "click", ref: "e2" });
+  assert.equal(click.isError, true, "pointer verbs stay with computer_use");
   s.done();
 });

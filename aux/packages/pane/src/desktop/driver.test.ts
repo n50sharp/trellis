@@ -758,3 +758,85 @@ test("cu11: DesktopOpRunner.call records app_id, approval_ticket_id, sensitive_c
   assert.equal(step.level, 4);
   assert.equal(JSON.stringify(step).includes("op-secret-text"), false);
 });
+
+// --- v1.4.0 cu27: one exact window (Hermes's target rule) ---------------------------------------------------------------
+// docs/v1.4.0/cu26-hermes-vs-kheira-computer-use.md E2 "Two matching windows"; cu20 B2: two Calculators, one title, one pid.
+
+/** Two Calculators as on Ryzen (cu20 B2): the same title and the same pid, two handles. The title carries owner text. */
+function twoCalculators() {
+  const uia = new FakeUia();
+  const a = uia.addWindow(fakeCalculator());
+  const b = uia.addWindow(fakeCalculator());
+  a.win = { ...a.win, handle: "6620954", title: "Calculator - owner-tax-2026" };
+  b.win = { ...b.win, handle: "1313890", title: "Calculator - owner-tax-2026" };
+  uia.addWindow(fakeNotepad());
+  const gates: boolean[] = [];
+  const deps = {
+    layer: () => uia,
+    gate: (info: { state_changing: boolean }) => (gates.push(info.state_changing), { decision: "allow" as const, rule: "mode-allow", mode: "operator" }),
+    approve: async () => ({ approved: true }),
+    record: () => undefined,
+    sleep,
+  };
+  const display = (w: FakeWindowState) => w.nodes.find((n) => n.automationId === "CalculatorResults")!.name;
+  return { uia, a, b, gates, deps, display };
+}
+
+test("cu27 (1): desktop_snapshot's answer carries the window handle", async () => {
+  const t = rig("allow");
+  const s = await new DesktopDriver(t.deps).snapshot({ cls: "Notepad" });
+  assert.equal(s.window.handle, "200");
+  assert.match(s.text.split("\n")[0]!, /handle 200\b/, "the first line names the handle the model passes back");
+});
+
+test("cu27 (2): window {handle} matches only that window, even when another has the same title and pid", async () => {
+  const t = twoCalculators();
+  const d = new DesktopDriver(t.deps);
+  const s = await d.snapshot({ handle: "1313890" });
+  assert.equal(s.window.handle, "1313890");
+  const r = await d.act({ agentId: "a1", window: { handle: "1313890" }, verb: "invoke", locator: { id: "num7Button" } });
+  assert.equal(r.ok, true, r.ok ? "" : r.message);
+  assert.equal(t.display(t.b), "Display is 7", "the named window changed");
+  assert.equal(t.display(t.a), "Display is 0", "the other one did not");
+  // a handle with a name that also fits both still means only that handle
+  const r2 = await d.act({ agentId: "a1", window: { handle: "6620954", name: "Calculator" }, verb: "invoke", locator: { id: "num3Button" } });
+  assert.equal(r2.ok, true, r2.ok ? "" : r2.message);
+  assert.equal(t.display(t.a), "Display is 3");
+  assert.equal(t.display(t.b), "Display is 7");
+  // a handle no window has: no window, nothing sent
+  const gone = await d.act({ agentId: "a1", window: { handle: "999" }, verb: "invoke", locator: { id: "num1Button" } });
+  assert.equal(gone.ok, false);
+  if (!gone.ok) assert.equal(gone.code, "uia_no_window");
+});
+
+test("cu27 (3): a query matching two windows answers uia_ambiguous_window with both handles and processes, titles hidden, and acts on neither", async () => {
+  const t = twoCalculators();
+  const d = new DesktopDriver(t.deps);
+  const r = await d.act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "num7Button" } });
+  assert.equal(r.ok, false);
+  if (!r.ok) {
+    assert.equal(r.code, "uia_ambiguous_window");
+    assert.equal(r.verdict, "failed");
+    assert.match(r.message, /6620954/);
+    assert.match(r.message, /1313890/);
+    assert.match(r.message, /ApplicationFrameHost/);
+    assert.equal(r.message.includes("owner-tax-2026"), false, "window titles are the owner's: hidden");
+  }
+  assert.equal(t.uia.calls.some((c) => c.startsWith("act")), false, "nothing sent");
+  assert.deepEqual([t.display(t.a), t.display(t.b)], ["Display is 0", "Display is 0"]);
+  assert.deepEqual(t.gates, [], "nothing asked");
+  await assert.rejects(d.snapshot({ process: "ApplicationFrameHost" }), (e: unknown) => {
+    const x = e as { code?: string; message?: string };
+    return x.code === "uia_ambiguous_window" && /6620954/.test(x.message ?? "") && /1313890/.test(x.message ?? "") && !(x.message ?? "").includes("owner-tax-2026");
+  });
+});
+
+test("cu27 (4): a query matching one window works as today", async () => {
+  const t = rig("allow");
+  const d = new DesktopDriver(t.deps);
+  const s = await d.snapshot({ name: "Calculator" });
+  assert.equal(s.window.handle, "100");
+  const r = await d.act({ agentId: "a1", window: { name: "Calculator" }, verb: "invoke", locator: { id: "num7Button" } });
+  assert.equal(r.ok, true, r.ok ? "" : r.message);
+  assert.ok(t.uia.calls.some((c) => c.startsWith("act invoke")));
+});

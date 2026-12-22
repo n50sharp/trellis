@@ -13,7 +13,7 @@ export function matchWindow(wins: readonly UiaWindow[], q: UiaWindowQuery): UiaW
   const name = q.name?.toLowerCase();
   const proc = q.process?.toLowerCase().replace(/\.exe$/, "");
   return wins.filter(
-    (w) => (!name || w.title.toLowerCase().includes(name)) && (!q.cls || w.className === q.cls) && (!proc || w.process.toLowerCase().replace(/\.exe$/, "") === proc),
+    (w) => (q.handle === undefined || w.handle === q.handle) && (!name || w.title.toLowerCase().includes(name)) && (!q.cls || w.className === q.cls) && (!proc || w.process.toLowerCase().replace(/\.exe$/, "") === proc),
   );
 }
 
@@ -41,7 +41,8 @@ export function redactSnapshot(snap: UiaSnapshot): UiaSnapshot {
 export function formatSnapshot(snap: UiaSnapshot, o: { redact?: boolean; maxNodes?: number } = {}): string {
   const s = o.redact === false ? snap : redactSnapshot(snap);
   const cap = o.maxNodes ?? UIA_MAX_NODES;
-  const lines = [`window ${s.window.className}${s.window.process ? ` (${s.window.process}, pid ${s.window.pid})` : ""}${o.redact === false ? ` "${s.window.title}"` : ""}: ${s.nodes.length} controls${s.truncated ? ", list cut short" : ""}`];
+  // cu27: the handle is in the first line, so the model can name this exact window back (window {handle})
+  const lines = [`window ${s.window.className}${s.window.process ? ` (${s.window.process}, pid ${s.window.pid})` : ""} handle ${s.window.handle}${o.redact === false ? ` "${s.window.title}"` : ""}: ${s.nodes.length} controls${s.truncated ? ", list cut short" : ""}`];
   for (const n of s.nodes.slice(0, cap)) {
     const pats = n.patterns.length ? ` [${n.patterns.join(",")}]` : "";
     const flags = `${n.enabled ? "" : " disabled"}${n.offscreen ? " offscreen" : ""}${n.selected ? " selected" : ""}`;

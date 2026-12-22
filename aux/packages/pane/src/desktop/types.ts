@@ -42,8 +42,13 @@ export interface UiaWindow {
   process: string;
 }
 
-/** Which window an op works in: the first that matches every given part. */
+/**
+ * Which window an op works in: the window that matches every given part. v1.4.0 cu27 (Hermes's target rule): `handle` names one
+ * exact window; snapshot and act refuse a query that matches more than one (uia_ambiguous_window) instead of taking the first.
+ */
 export interface UiaWindowQuery {
+  /** cu27: this exact window (the handle desktop_snapshot gives); no other window matches it. */
+  handle?: string;
   /** Title contains this (case-insensitive). */
   name?: string;
   cls?: string;
@@ -88,6 +93,8 @@ export interface UiaEvent {
 export type UiaErrorCode =
   | "uia_unavailable"
   | "uia_no_window"
+  /** cu27: the window query matches more than one window; the message lists their handles and processes (never their titles). */
+  | "uia_ambiguous_window"
   | "uia_elevated"
   | "uia_stale"
   | "uia_not_supported"

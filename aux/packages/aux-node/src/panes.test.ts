@@ -976,6 +976,26 @@ describe("desktop ops and tools through the production wiring (R75-8b)", () => {
     }
   });
 
+  it("cu27: a window given only by its handle reaches the driver with that handle; the other Calculator stays as it was", async () => {
+    const c = await chain();
+    try {
+      // two Calculators with one title and one pid (cu20 B2); only the handle tells them apart
+      const a = c.uia.addWindow(fakeCalculator());
+      a.win = { ...a.win, handle: "6620954" };
+      const b = c.uia.wins.find((w) => w !== a && w.win.title === a.win.title) ?? assert.fail("the chain's Calculator");
+      b.win = { ...b.win, handle: "1313890", pid: a.win.pid };
+      const display = (w: FakeWindowState) => w.nodes.find((n) => n.automationId === "CalculatorResults")!.name;
+      const snap = await paneCall(c.socketPath, "pane.act", { agent_id: "coder", pane_id: "*", request: { kind: "desktop", action: "snapshot", window: { handle: "1313890" } } });
+      assert.equal((snap.result as { ok?: boolean; code?: string })?.ok, true, JSON.stringify(snap));
+      const act = await c.run("desktop_act", { window: { handle: "1313890" }, verb: "invoke", locator: { id: "num7Button" } });
+      assert.match(out(act), /invoke done on/);
+      assert.equal(display(b), "Display is 7", "the named window changed");
+      assert.equal(display(a), "Display is 0", "the other one did not");
+    } finally {
+      await c.done();
+    }
+  });
+
   it("a node without a desktop (Linux): the tools are not offered, and a desktop:<app> call refuses cleanly", async () => {
     const c = await chain({ desktop: "off" });
     try {

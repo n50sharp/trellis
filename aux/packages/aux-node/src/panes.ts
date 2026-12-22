@@ -1021,7 +1021,7 @@ async function desktopRpc(desktop: NodeDesktop | null | undefined, agentId: stri
   if (!desktop) throw new PaneRpcError("E_UNAVAILABLE", NO_DESKTOP_MESSAGE);
   if (action === "shot") return desktopShotRpc(desktop, strField(rq, "pane_id") ?? paneId);
   const w = rq.window && typeof rq.window === "object" && !Array.isArray(rq.window) ? rq.window : {};
-  const window = { ...(strField(w, "name") ? { name: strField(w, "name")! } : {}), ...(strField(w, "cls") ? { cls: strField(w, "cls")! } : {}), ...(strField(w, "process") ? { process: strField(w, "process")! } : {}) };
+  const window = { ...(strField(w, "name") ? { name: strField(w, "name")! } : {}), ...(strField(w, "cls") ? { cls: strField(w, "cls")! } : {}), ...(strField(w, "process") ? { process: strField(w, "process")! } : {}), ...(strField(w, "handle") ? { handle: strField(w, "handle")! } : {}) };
   if (action === "snapshot") {
     try {
       const r = await desktop.driver.snapshot(window, rq.picture === true ? { picture: true } : {});

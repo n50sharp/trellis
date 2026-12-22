@@ -19,6 +19,9 @@
 // the per-app approval: fixed refusals (shell or system tool, elevated, UAC prompt, Kheira's own window) with no ask, then the
 // mission's yes for the app (asked once, or Always), then for route foreground a second, separate yes per mission per app.
 // Only then does a foreground act reach the layer with route foreground. A snapshot is not an act and does not ask.
+// v1.4.0 cu27 (docs/v1.4.0/cu26-hermes-vs-kheira-computer-use.md option A, Hermes's target rule): snapshot and act work on one
+// exact window. The snapshot's first line gives the window handle; window {handle} matches only that window, and a query that
+// matches more than one window acts on none and answers uia_ambiguous_window with their handles (pick()).
 
 import { createHash } from "node:crypto";
 import type { ActInfo, ModeDecision } from "../driver/actions.ts";
@@ -463,8 +466,14 @@ export class DesktopDriver {
     return a ? { ...a } : undefined;
   }
 
+  /** cu27 (Hermes's target rule): exactly one window, never the first of several; the model names one by its handle. */
   private async pick(layer: UiaLayer, q: UiaWindowQuery): Promise<UiaWindow> {
-    const win = matchWindow(await layer.windows(), q)[0];
+    const wins = matchWindow(await layer.windows(), q);
+    if (wins.length > 1) {
+      const which = wins.map((w) => `handle ${w.handle} (${w.process || w.className}, pid ${w.pid})`).join(", ");
+      throw new UiaError("uia_ambiguous_window", `${wins.length} windows match ${JSON.stringify(q)}; give window {handle} for the one you mean: ${which}. Window titles are hidden. Nothing was done.`);
+    }
+    const win = wins[0];
     if (!win) throw new UiaError("uia_no_window", `no open window matches ${JSON.stringify(q)}. Open the app first`);
     const el = await layer.isElevated?.(win).catch(() => undefined);
     if (el === true) throw new UiaError("uia_elevated", `${win.process || win.className}: ${ELEVATED_REASON}`);
@@ -541,6 +550,7 @@ export class DesktopDriver {
       if (foreground && !this.d.consent) return await stop("foreground_needs_consent", "foreground input (bringing the window to the front or moving the real pointer) needs the owner's yes for this app in this mission, and this node cannot ask for it; use route background");
       const layer = await this.layer();
       const win = await this.pick(layer, req.window);
+      if (!req.window.process && !req.window.cls && !req.window.name) base.app = `${DESKTOP_APP_PREFIX}${win.process || win.className}`; // cu27: named by handle only
       const appId = await resolveAppId(layer, win);
       if (appId) audit.app_id = appId;
       const beforeShot = this.pics.get(win.handle)?.sha256;
