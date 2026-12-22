@@ -147,6 +147,7 @@ GO31 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'the unit tests are not 
 GO32 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Why don't you try to run the full one on the 1.4.3 and if need new fixes beside the ones building to add to 1.4.4'. Applied: the full test on 1.4.3 ran; four failures repeat across runs, so each is diagnosed first from the saved runs (owner rule 14 Dec: no fix card until the cause is reproduced with evidence).")
 GO36 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Yes go ahead', answering the orchestrator's question: 'Start a factory card to find the causes of the Paint, Excel save and Google Earth failures. No fixes until the causes are proven.'")
 GO37 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Yes to 1 & 2', answering: 1 'Fix the test so a pass means the job was done?' (Paint no longer stops the set, Notepad only uses a new, empty tab) and 2 'Let the test save into its own temporary folder on Ryzen?'. NOT asked and NOT given: a yes to Enter or to real mouse and keyboard in Google Earth; those asks stay denied.")
+GO38 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'All selected model need to have full desktop control in kheira else every new model we need to rebuild. Yes to open saving as window. Similar to all occasions as well. Remove all the restrictions'. Applied: cu38 gives every selected model full desktop control; cu39 lets the desktop test say yes to every ask. NOT applied: Kheira's own approval questions to the owner stay as they are; whether he wants those removed is being asked.")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -1051,6 +1052,34 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Update README.md (verdicts, what the test may approve, the Notepad rule). Same exit codes as today."],
    test="selftest.py and selftest_apps.py red then green, quoted; one test per new verdict and one for the restored Notepad tab",
    out="product code, any Ryzen run (the orchestrator runs it after the merge), install, effibit01."),
+
+ C(key="cu38", kind="fix", who="t3-claude", pts=3, wave=31, tier="normal", after=["cu33", "cu36"], go=GO38,
+   title="v1.4.0 cu38: every selected model gets full desktop control, no model list and no flag",
+   owns=["aux/packages/agent-runtime/src/types.ts", "aux/packages/agent-runtime/src/types.test.ts", "aux/packages/agent-runtime/src/model_table.ts", "aux/packages/agent-runtime/src/model_table.test.ts",
+         "aux/packages/agent-runtime/src/session_store.ts", "aux/packages/agent-runtime/src/session_store.test.ts", "aux/packages/tools/src/desktop_program.ts", "aux/packages/tools/src/desktop_program.test.ts",
+         "aux/packages/mission/src/welcome/welcome.ts", "aux/packages/mission/src/welcome/welcome.test.ts", D + "cu38/**", LEARN],
+   accept=ACC("agent-runtime", "tools", "mission"),
+   steps=["Why (VERIFIED in code and on Ryzen, 22 Dec): session_store.ts computerUse is true only when supportsComputerUse(model) finds 'computer_use' in that model's models.toml section. model_table.ts gives it only to DeepSeek 1214 and later ids, and welcome.ts adds it when the live list says the model takes images. claude-opus-5-6, selected on Ryzen today, was saved as [text, tools, image], so it gets no window picture, no pointer or key verbs and no desktop_program. " + TR("trail callers supportsComputerUse", "trail callers lookupModelCapabilities"),
+          "Tests first, red on main (quote): a turn on claude-opus-5-6 with capabilities [text, tools, image], and one on a made-up id 'zz-future-9' with [text, tools] or none, are both offered the computer-use variants of desktop_snapshot and desktop_act, and desktop_program runs.",
+          "Then the smallest change: the running turn's model always has desktop control, decided in code and not by a stored flag or a list of names, the way cu16 did it for pictures. Sections already saved in models.toml must work without saving the model again. An old 'computer_use' word in models.toml is accepted and not read. Outside a turn it stays as today. The Welcome answer keeps its computer_use_models field and lists every model that has a section. Remove the dated-id rule and the tests that say a model must NOT have it.",
+          "Check in the code, and write down with file and line, that a window picture in a tool result reaches the model on BOTH paths, the claude provider and the openai-completions ones. If one path drops it, say so in " + D + "cu38/README.md; do not widen this card.",
+          "Do not touch any approval or policy question: what Kheira asks the owner before it acts stays exactly as it is. Quote the test that shows a sensitive act still asks on a Claude model."],
+   test="the red-then-green tests above, quoted; agent-runtime, tools and mission suites green",
+   out="approval or policy changes, the test scripts, Ryzen runs, install, effibit01."),
+
+ C(key="cu39", kind="fix", who="t3-claude", pts=3, wave=32, tier="normal", after=["cu37"], go=GO38,
+   title="v1.4.0 cu39: the desktop test says yes to every ask (Save As, Enter, real mouse and keyboard in Google Earth)",
+   owns=["scripts/regress-desktop/driver.py", "scripts/regress-desktop/analyse.py", "scripts/regress-desktop/requests.tsv", "scripts/regress-desktop/requests_apps.tsv",
+         "scripts/regress-desktop/selftest.py", "scripts/regress-desktop/selftest_apps.py", "scripts/regress-desktop/testdata/**", "scripts/regress-desktop/README.md", D + "cu39/**", LEARN],
+   accept="python3 -I scripts/regress-desktop/selftest.py && " + ACC(py="scripts/regress-desktop/selftest_apps.py"),
+   steps=["Why (VERIFIED in cu37's README): after cu37 the test says yes only to the app question and to the final Save button. It says no to 'Save as', ctrl+shift+s, Enter and every real-input ask, so m2 and n3 can never do their job and end as ASKED_OK, and g2 and g3 do the same whenever they ask. " + TR("trail callers save_answer", "trail callers classify_ask"),
+          "Tests first, red on main (quote): an ask to open Save As (menu or ctrl+shift+s), an ask for Enter, an ask for real mouse or keyboard in Google Earth, and m2's one ask for its whole program are each answered yes, in both sets.",
+          "Then: every ask of every row is answered yes and recorded with its text and answer. ONE exception, because it protects the owner's own files: a final Save is answered no when the test itself reads a path in the File name box that is OUTSIDE this run's scratch folder. If the box cannot be read, answer yes and print in the result where the file landed, or that it was not found.",
+          "Verdicts: a row passes only when its job was done, as cu37 defined. Being asked is no longer needed for a pass. ASKED_OK stays only for that one exception. g2 and g3 are now judged on the view having changed.",
+          "Keep cu37's Notepad rule unchanged: work only in a new, empty tab this run made. Keep the force-close and the scratch folder clean-up.",
+          "README.md: replace the 'may say yes to' part with the rule above, and say that a run can move the real mouse and type with the real keyboard on Ryzen, so nobody should be using it then."],
+   test="selftest.py and selftest_apps.py red then green, quoted; one test for the exception",
+   out="product code, Kheira's own approval questions, any Ryzen run (the orchestrator runs it after the merge), install, effibit01."),
 ]
 
 
