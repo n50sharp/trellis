@@ -1,0 +1,17 @@
+{
+ "label": "x2",
+ "pane_id": null,
+ "model": null,
+ "status": "never_opened",
+ "stopped_by_harness": false,
+ "secs": 0.0,
+ "model_calls": null,
+ "asks": [],
+ "reply": "",
+ "gates": [],
+ "fresh_look": [],
+ "files": {},
+ "reason": "Excel did not open: open-app answered 502: ",
+ "chat_turn": false,
+ "pane_listed": false
+}

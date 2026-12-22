@@ -1,0 +1,18 @@
+cu15 state: done at 00:25:34
+Kheira 1.4.2
+selected deepseek/deepseek-v4.1-flash-1214:tee http=200
+deepseek/deepseek-v4.1-flash-1214:tee run 1: 00:29:20 END state=done elapsed 213s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T002545-cards
+deepseek/deepseek-v4.1-flash-1214:tee run 2: 00:32:05 END state=done elapsed 156s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T002925-cards
+deepseek/deepseek-v4.1-flash-1214:tee run 3: 00:36:02 END state=done elapsed 231s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 2 cards | gate:  | dir 20261222T003210-cards
+deepseek/deepseek-v4.1-flash-1214:tee run 4: 00:38:09 END state=done elapsed 120s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T003608-cards
+deepseek/deepseek-v4.1-flash-1214:tee run 5: 00:40:37 END state=blocked elapsed 141s; mission.json mentions 'card' 2 times, ' | cards: 1 | Running 1 card | gate: not done: G1 ✓ The report gives route_minutes, route_km, route_source, chat_report, G2 ✗ The page shows the reported result (route_source=OSIRIS Directions pane | dir 20261222T003814-cards
+deepseek/deepseek-v4.1-flash-1214:tee run 6: 00:43:18 END state=done elapsed 153s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T004042-cards
+selected deepseek/deepseek-v4-flash-0731 http=200
+deepseek/deepseek-v4-flash-0731 run 1: 00:45:40 END state=done elapsed 129s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T004329-cards
+deepseek/deepseek-v4-flash-0731 run 2: 00:47:55 END state=done elapsed 128s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T004545-cards
+deepseek/deepseek-v4-flash-0731 run 3: 00:50:34 END state=done elapsed 149s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T004803-cards
+deepseek/deepseek-v4-flash-0731 run 4: 00:52:58 END state=done elapsed 136s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T005039-cards
+deepseek/deepseek-v4-flash-0731 run 5: 00:55:43 END state=done elapsed 159s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T005303-cards
+deepseek/deepseek-v4-flash-0731 run 6: 00:58:28 END state=done elapsed 155s; mission.json mentions 'card' 2 times, 'car | cards: 1 | Running 1 card | gate:  | dir 20261222T005549-cards
+selected deepseek/deepseek-v4.1-flash-1214:tee http=200
+CARDS_RATE_DONE 00:58:33

@@ -1,0 +1,70 @@
+{
+ "id": "20261222T0436Z_v1.4.3_deepseek_deepseek-v4_1-flash-1214_tee",
+ "kheira_version": "1.4.3",
+ "selected_provider": "nous",
+ "selected_model": "deepseek/deepseek-v4.1-flash-1214:tee",
+ "started_utc": "2026-12-22T04:36:23Z",
+ "recorded_utc": "2026-12-22T05:22:08Z",
+ "stage_exit_codes": {
+  "model-gate": "0",
+  "osiris": "0",
+  "mission-cards": "0",
+  "mission-steps": "0",
+  "force-close": "0",
+  "desktop": "2",
+  "force-close2": "0",
+  "apps": "1"
+ },
+ "model_calls_total": 165,
+ "model_calls_by_model": {
+  "nous/deepseek/deepseek-v4.1-flash-1214:tee": 157,
+  "nous/deepseek/deepseek-v4.1-flash": 8
+ },
+ "model_usage_detail": [
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash-1214:tee",
+   "lane": "main",
+   "agent": "overlord-assist",
+   "calls": 143
+  },
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash-1214:tee",
+   "lane": "main",
+   "agent": "overlord",
+   "calls": 10
+  },
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash",
+   "lane": "curation",
+   "agent": "background",
+   "calls": 8
+  },
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash-1214:tee",
+   "lane": "main",
+   "agent": "overlord-plan",
+   "calls": 2
+  },
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash-1214:tee",
+   "lane": "vision",
+   "agent": "overlord-assist",
+   "calls": 1
+  },
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash-1214:tee",
+   "lane": "compaction",
+   "agent": "overlord-assist",
+   "calls": 1
+  }
+ ],
+ "fallback_or_model_change_rows": [],
+ "note": "",
+ "baseline_osiris": "~/.hermes/scripts/trellis/osiris_ryzen_BASELINE_20261217.txt (RYZEN 1.3.1, 17 Dec 2026)"
+}

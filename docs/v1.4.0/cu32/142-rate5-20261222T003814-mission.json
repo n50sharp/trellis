@@ -1,0 +1,49 @@
+{
+ "mission": {
+  "mission_id": "m-01MACQFKASVV4EQXGQ7C51MN9H",
+  "text": "Route Marina Bay Sands to Sentosa in OSIRIS (http://127.0.0.1:3000/) and report the fastest driving route: its minutes and kilometres exactly as the OSIRIS page shows them. Do not use any other site.",
+  "name": "Cards test cards 22 Dec 00:38",
+  "objective": "Route Marina Bay Sands to Sentosa in OSIRIS (http://127.0.0.1:3000/) and report the fastest driving route: its minutes and kilometres exactly as the OSIRIS page shows them. Do not use any other site.",
+  "success_criteria": [],
+  "scope": null,
+  "area_asset": null,
+  "apps": [
+   "http://127.0.0.1:3000"
+  ],
+  "time_window": null,
+  "constraints": [],
+  "interests": [],
+  "sub_objectives": [
+   "Run it on NGOM-RYZEN5800X, in the OSIRIS app."
+  ],
+  "roles": [
+   {
+    "name": "NGOM-RYZEN5800X",
+    "does": "runs the OSIRIS app"
+   }
+  ],
+  "machines": [
+   "NGOM-RYZEN5800X"
+  ],
+  "state": "blocked",
+  "mode": "supervisor",
+  "sops": [],
+  "mode_by": "human:[owner]",
+  "mode_at": "2026-12-21T16:38:15.650Z",
+  "plan_revision": 2,
+  "planned_by": "overlord",
+  "created_by": "human:[owner]",
+  "report_ref": null,
+  "plan_style": "cards",
+  "created_at": "2026-12-21T16:38:15.130Z",
+  "updated_at": "2026-12-21T16:40:31.237Z",
+  "block": {
+   "kind": "error",
+   "text": "Card 1 not done: G1 \u2713 The report gives route_minutes, route_km, route_source, chat_report, G2 \u2717 The page shows the reported result (route_source=OSIRIS Directions panel, DRIVE tab, via Keppel Road/\u5409\u5b9d\u8def is not in any line you quoted; chat_report=The OSIRIS driving route fr\u2026)",
+   "task_id": "01a29978-214d-7022-a482-587aaea52b46",
+   "node": "n-local",
+   "step": 1,
+   "steps": 1
+  }
+ }
+}

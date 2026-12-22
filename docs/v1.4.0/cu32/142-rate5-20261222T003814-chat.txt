@@ -1,0 +1,8 @@
+[None] Asked n-local: Get the fastest driving route from Marina Bay Sands to Sentosa in OSIRIS and report its minutes and kilometres
+[None] Plan started at 00:38. Running 1 card:  Plan for Cards test cards 22 Dec 00:38 (1 card, in this order): 1. NGOM-RYZEN5800X · http://127.0.0.1:3000 · Get the fastest driving route from Marina Bay Sands to Sentosa in OSIRIS and report its min
+[None] Card 1 of 1 on this machine: Get the fastest driving route from Marina Bay Sands to Sentosa in OSIRIS and report its minutes and kilometres
+[None] Card 1 · used skills_list -> ok: fleet-console-read v16: Read a named agent's model (e.g. #Scout) from the fleet console at https://ngom-virtualbox.taile6e66b.ts.net:51763/…
+[None] Card 1 · read the page -> ok
+[None] Card 1: still working on it (1:00 so far; last: page view of x-225255442-cc5072 at 00:40:13 [view a800c5-1] The content b…).
+[None] Card 1 not done: G1 ✓ The report gives route_minutes, route_km, route_source, chat_report, G2 ✗ The page shows the reported result (route_source=OSIRIS Directions panel, DRIVE tab, via Keppel Road/吉宝路 is not in any line you quoted; chat_rep
+[None] task 01a29978-214d-7022-a482-587aaea52b46 blocked: gate_unmet (Card 1 not done: G1 ✓ The report gives route_minutes, route_km, route_source, chat_report, G2 ✗ The page shows the reported result (route_source=OSIRIS Directions panel, DRIVE t

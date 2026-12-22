@@ -1,0 +1,22 @@
+node version 1.4.3, found model deepseek/deepseek-v4.1-flash-1214:tee (nous), selected for this run deepseek/deepseek-v4.1-flash-1214:tee (nous)
+agent files before:
+  agents/background.toml: deepseek/deepseek-v4.1-flash (keeps its own model)
+  agents/overlord-assist.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/overlord-plan.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/overlord.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/worker.toml: deepseek/deepseek-v4.1-flash-1214:tee
+agent files after the Welcome save of deepseek/deepseek-v4.1-flash-1214:tee:
+  agents/background.toml: deepseek/deepseek-v4.1-flash (keeps its own model)
+  agents/overlord-assist.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/overlord-plan.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/overlord.toml: deepseek/deepseek-v4.1-flash-1214:tee
+  agents/worker.toml: deepseek/deepseek-v4.1-flash-1214:tee
+chat: HTTP 200, 10 s, answer: Overlord: The gate is on.
+picture: HTTP 200, 22 s, answer: Overlord: It shows the multicolored Google logo on a plain white background; I looked at the picture directly and that is what it shows. What I did: 1. screenshot: the canvas shows the tab live; use pane_snapshot to read it
+which model answered:
+  ledger 102949 2026-12-22T04:36:38.0554944Z usage overlord-assist: deepseek/deepseek-v4.1-flash-1214:tee (nous, lane main)
+  ledger 102956 2026-12-22T04:36:45.2579491Z usage overlord-assist: deepseek/deepseek-v4.1-flash-1214:tee (nous, lane main)
+  ledger 102963 2026-12-22T04:36:52.7421399Z usage overlord-assist: deepseek/deepseek-v4.1-flash-1214:tee (nous, lane main)
+  ledger 102970 2026-12-22T04:36:56.048278Z usage overlord-assist: deepseek/deepseek-v4.1-flash-1214:tee (nous, lane vision)
+  ledger 102974 2026-12-22T04:36:58.9947353Z usage overlord-assist: deepseek/deepseek-v4.1-flash-1214:tee (nous, lane main)
+PASS: deepseek/deepseek-v4.1-flash-1214:tee is in every agent file and answered the chat and the picture

@@ -1,0 +1,53 @@
+{
+ "id": "20261221T1057Z_v1.4.2_deepseek_deepseek-v4_1-flash-1214_tee",
+ "kheira_version": "1.4.2",
+ "selected_provider": "nous",
+ "selected_model": "deepseek/deepseek-v4.1-flash-1214:tee",
+ "started_utc": "2026-12-21T10:57:00Z",
+ "recorded_utc": "2026-12-21T11:28:42Z",
+ "stage_exit_codes": {
+  "osiris": "ok(12/12 sent)",
+  "mission-cards": "blocked(card 2 gate unmet)",
+  "mission-steps": "done",
+  "desktop": "0/6 not started(env)",
+  "apps": "0/8 not started(env)"
+ },
+ "model_calls_total": 134,
+ "model_calls_by_model": {
+  "nous/deepseek/deepseek-v4.1-flash-1214:tee": 96,
+  "nous/deepseek/deepseek-v4.1-flash": 38
+ },
+ "model_usage_detail": [
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash-1214:tee",
+   "lane": "main",
+   "agent": "overlord-assist",
+   "calls": 79
+  },
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash",
+   "lane": "curation",
+   "agent": "background",
+   "calls": 38
+  },
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash-1214:tee",
+   "lane": "main",
+   "agent": "overlord",
+   "calls": 15
+  },
+  {
+   "provider": "nous",
+   "model": "deepseek/deepseek-v4.1-flash-1214:tee",
+   "lane": "main",
+   "agent": "overlord-plan",
+   "calls": 2
+  }
+ ],
+ "fallback_or_model_change_rows": [],
+ "note": "First full run, assembled by hand from ds142.sh+cu142.sh (fulltest.sh did not exist yet). Computer-use NOT measured: harness preconditions failed on Ryzen (leftover Notepad cu2-np.txt, Calculator already open, Paint not installed, Excel/Google Earth no window in 15s). | Second computer-use run 11:30Z after Cheng's yes; same result, see DIAGNOSIS-computer-use.md",
+ "baseline_osiris": "~/.hermes/scripts/trellis/osiris_ryzen_BASELINE_20261217.txt (RYZEN 1.3.1, 17 Dec 2026)"
+}
