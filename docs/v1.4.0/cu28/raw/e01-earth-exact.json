@@ -1,0 +1,26 @@
+{
+ "at": "2026-12-22T11:02:13+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "Google Earth Pro"
+ },
+ "http_status": 200,
+ "secs": 10.58,
+ "answer": {
+  "pane_id": "desktop:6820172",
+  "node_id": "n-local",
+  "title": "Google Earth Pro",
+  "desktop_app": "Google Earth Pro",
+  "window": {
+   "title": "Google Earth Pro",
+   "process": "googleearth",
+   "pid": 13736
+  },
+  "window_query": {
+   "name": "Google Earth Pro",
+   "process": "googleearth"
+  },
+  "source": "owner_open_app",
+  "opened_by": "<owner>"
+ }
+}

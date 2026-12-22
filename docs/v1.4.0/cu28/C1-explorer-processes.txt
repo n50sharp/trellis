@@ -1,0 +1,10 @@
+2026-12-22T10:49:50.6050469+08:00
+explorer pid=19096 parent=19012 started=2026-12-12T16:16:51.9720060+08:00 cmd=C:\WINDOWS\Explorer.EXE
+explorer pid=48028 parent=47844 started=2026-12-22T10:12:17.9869440+08:00 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+explorer pid=66528 parent=2492 started=2026-12-22T10:12:18.2004840+08:00 cmd=C:\WINDOWS\explorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding
+explorer pid=36564 parent=47844 started=2026-12-22T10:13:29.5910650+08:00 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+explorer pid=40372 parent=2492 started=2026-12-22T10:13:29.8310140+08:00 cmd=C:\WINDOWS\explorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding
+explorer pid=64072 parent=47844 started=2026-12-22T10:14:01.1373840+08:00 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+explorer pid=39572 parent=2492 started=2026-12-22T10:14:01.3606160+08:00 cmd=C:\WINDOWS\explorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding
+explorer pid=17732 parent=47844 started=2026-12-22T10:15:52.8107030+08:00 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+explorer pid=65204 parent=2492 started=2026-12-22T10:15:53.0191230+08:00 cmd=C:\WINDOWS\explorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding

@@ -1,0 +1,16 @@
+{
+ "at": "2026-12-22T10:51:59+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"
+ },
+ "http_status": 502,
+ "secs": 0.08,
+ "answer": {
+  "error": {
+   "code": "uia_failed",
+   "message": "A program to start must be a .exe file.",
+   "retryable": false
+  }
+ }
+}

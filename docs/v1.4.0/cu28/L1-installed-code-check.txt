@@ -1,0 +1,2 @@
+C:\ProgramData\Trellis\aux\a\node_modules\@trellis\pane\src\desktop\helper\uia-helper.ps1 sha256=07E7F69F3AA50B15 size=69747
+Kheira version file: 

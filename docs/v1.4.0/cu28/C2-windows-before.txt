@@ -1,0 +1,9 @@
+total_top_level 18
+(owner redaction: 12 other windows of the owner (browser, chat, terminal, ...) removed, titles not kept)
+W handle=66152 pid=19096 proc=explorer class=Shell_TrayWnd title=[]
+W handle=34738036 pid=66528 proc=explorer class=#32770 title=[Problem with Shortcut]
+W handle=22872220 pid=65204 proc=explorer class=#32770 title=[Problem with Shortcut]
+W handle=25102022 pid=39572 proc=explorer class=#32770 title=[Problem with Shortcut]
+W handle=4721496 pid=40372 proc=explorer class=#32770 title=[Problem with Shortcut]
+W handle=66190 pid=19096 proc=explorer class=Progman title=[Program Manager]
+__ok

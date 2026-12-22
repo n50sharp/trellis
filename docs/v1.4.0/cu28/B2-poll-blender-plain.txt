@@ -1,0 +1,30 @@
+start 2026-12-22T10:52:39.7055455+08:00
+t=0 blender_processes=0
+t=0 NEW explorer pid=48028 parent=47844 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+t=0 NEW explorer pid=36564 parent=47844 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+t=0 NEW explorer pid=64072 parent=47844 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+t=0 NEW explorer pid=17732 parent=47844 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+t=1.5 blender_processes=0
+t=2.7 blender_processes=0
+t=4 blender_processes=0
+t=5.3 blender_processes=0
+t=6.7 blender_processes=0
+t=6.7 NEW explorer pid=68004 parent=47844 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+t=8 blender_processes=0
+t=9.3 blender_processes=0
+t=10.7 blender_processes=0
+t=11.9 blender_processes=0
+t=13 blender_processes=0
+t=14.4 blender_processes=0
+t=15.7 blender_processes=0
+t=17 blender_processes=0
+t=18.3 blender_processes=0
+t=19.7 blender_processes=0
+t=21 blender_processes=0
+t=22.2 blender_processes=0
+t=23.5 blender_processes=0
+t=24.8 blender_processes=0
+t=26.2 blender_processes=0
+t=27.5 blender_processes=0
+t=28.9 blender_processes=0
+end

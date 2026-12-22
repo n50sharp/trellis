@@ -1,0 +1,16 @@
+{
+ "at": "2026-12-22T10:52:00+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "excel.exe"
+ },
+ "http_status": 502,
+ "secs": 2.67,
+ "answer": {
+  "error": {
+   "code": "uia_failed",
+   "message": "Kheira found no app called excel.exe. Closest in the Start menu: Excel, Crucial Storage Executive, Crucial Storage Executive User Guide, Uninstall Crucial Storage Executive, AccessEnum.",
+   "retryable": false
+  }
+ }
+}

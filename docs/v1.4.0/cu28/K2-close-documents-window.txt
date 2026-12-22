@@ -1,0 +1,3 @@
+2026-12-22T11:05:00.3742995+08:00
+closing handle=13371562 pid=65956 title=[Documents - File Explorer]
+explorer windows left (not the shell): 0

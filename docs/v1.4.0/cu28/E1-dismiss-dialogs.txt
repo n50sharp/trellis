@@ -1,0 +1,7 @@
+2026-12-22T10:54:00.9817617+08:00
+handle=34738036 pid=66528: clicked No
+handle=22872220 pid=65204: clicked No
+handle=25102022 pid=39572: clicked No
+handle=4721496 pid=40372: clicked No
+left:
+(end)

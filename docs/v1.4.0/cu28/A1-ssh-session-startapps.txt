@@ -1,0 +1,26 @@
+2026-12-22T10:48:32.4616630+08:00
+whoami=<user> session=0 interactive=False
+--- Get-StartApps | Blender|Notepad|Calc|Earth|Excel|Paint
+Blend for Visual Studio 2022 | Blend.c5cb299b
+Blender 5.3 | {6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 5.3\blender-launcher.exe
+Calculator | Microsoft.WindowsCalculator_8wekyb3d8bbwe!App
+Excel | Microsoft.Office.EXCEL.EXE.15
+Google Earth Pro | {6D809377-6AF0-444B-8957-A3773F02200E}\Google\Google Earth Pro\client\googleearth.exe
+Notepad | Microsoft.WindowsNotepad_8wekyb3d8bbwe!App
+Paint | Microsoft.Paint_8wekyb3d8bbwe!App
+Paint 3D | Microsoft.MSPaint_8wekyb3d8bbwe!Microsoft.MSPaint
+--- count of Get-StartApps: 375
+--- Start menu folders: *.lnk matching blend
+dir: C:\ProgramData\Microsoft\Windows\Start Menu\Programs
+C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Blend for Visual Studio 2022.lnk  2026-04-15T10:52:09.0623649+08:00
+dir: C:\Users\<user>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs
+C:\Users\<user>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\blender\Blender 5.3.lnk  2026-12-22T08:57:36.0255334+08:00
+--- Blender in the registry (uninstall, App Paths)
+HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall | Blender | 5.3.1 | C:\Program Files\Blender Foundation\Blender 5.3\
+HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe = C:\Program Files\Microsoft Office\Root\Office16\EXCEL.EXE
+HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\mspaint.exe = C:\Program Files\WindowsApps\Microsoft.Paint_11.2609.441.0_x64__8wekyb3d8bbwe\PaintApp\mspaint.exe
+HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\notepad.exe = C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.2609.11.0_x64__8wekyb3d8bbwe\Notepad\Notepad.exe
+--- Blender folders
+C:\Program Files\Blender Foundation\Blender 5.3
+--- Blender processes
+(end)

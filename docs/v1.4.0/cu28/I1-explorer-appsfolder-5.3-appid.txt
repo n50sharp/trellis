@@ -1,0 +1,16 @@
+2026-12-22T10:59:28.6125773+08:00
+item in shell:AppsFolder (Shell.Application ParseName): NOT FOUND (null)
+3.5 item in shell:AppsFolder: found, target=C:\Program Files\Blender Foundation\Blender 3.5\blender-launcher.exe exists=False
+t=0 blender=0
+t=2.1 blender=0
+t=4.2 blender=0
+t=6.2 blender=0
+t=8.3 blender=0
+t=10.3 blender=0
+t=12.3 blender=0
+t=14.4 blender=0
+t=16.4 blender=0
+t=18.4 blender=0
+t=20.5 blender=0
+t=22.5 blender=0
+t=24.5 blender=0

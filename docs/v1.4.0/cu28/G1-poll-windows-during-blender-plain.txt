@@ -1,0 +1,5 @@
+t=13.3 NEW explorer pid=47876 cmd="C:\WINDOWS\explorer.exe" "shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Blender Foundation\Blender 3.5\blender-launcher.exe"
+t=13.3 NEW explorer pid=67312 cmd=C:\WINDOWS\explorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding
+t=14.5 NEW window pid=67312 handle=7277526 hidden class=Windows.UI.Core.CoreWindow title=[DesktopWindowXamlSource]
+t=14.5 NEW window pid=67312 handle=11604622 hidden class=IME title=[Default IME]
+end

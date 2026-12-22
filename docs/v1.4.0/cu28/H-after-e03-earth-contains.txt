@@ -1,0 +1,3 @@
+2026-12-22T11:02:52.0463310+08:00
+was open: googleearth(20996)
+now open: none

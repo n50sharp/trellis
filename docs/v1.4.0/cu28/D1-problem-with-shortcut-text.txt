@@ -1,0 +1,25 @@
+2026-12-22T10:50:28.2930745+08:00
+WINDOW handle=34738036 pid=66528 class=#32770 title=[Problem with Shortcut]
+   Pane [The item 'blender-launcher.exe' that this shortcut refers to has been changed or moved, so this shortcut will no longer work properly.
+
+Do you want to delete this shortcut?]
+   Pane [Yes]
+   Pane [No]
+WINDOW handle=22872220 pid=65204 class=#32770 title=[Problem with Shortcut]
+   Pane [The item 'blender-launcher.exe' that this shortcut refers to has been changed or moved, so this shortcut will no longer work properly.
+
+Do you want to delete this shortcut?]
+   Pane [Yes]
+   Pane [No]
+WINDOW handle=25102022 pid=39572 class=#32770 title=[Problem with Shortcut]
+   Pane [The item 'blender-launcher.exe' that this shortcut refers to has been changed or moved, so this shortcut will no longer work properly.
+
+Do you want to delete this shortcut?]
+   Pane [Yes]
+   Pane [No]
+WINDOW handle=4721496 pid=40372 class=#32770 title=[Problem with Shortcut]
+   Pane [The item 'blender-launcher.exe' that this shortcut refers to has been changed or moved, so this shortcut will no longer work properly.
+
+Do you want to delete this shortcut?]
+   Pane [Yes]
+   Pane [No]

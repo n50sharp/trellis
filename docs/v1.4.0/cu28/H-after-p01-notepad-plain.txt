@@ -1,0 +1,3 @@
+2026-12-22T11:00:38.0219524+08:00
+was open: Notepad(69788)
+now open: none

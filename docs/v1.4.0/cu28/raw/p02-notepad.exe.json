@@ -1,0 +1,26 @@
+{
+ "at": "2026-12-22T11:00:39+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "notepad.exe"
+ },
+ "http_status": 200,
+ "secs": 8.6,
+ "answer": {
+  "pane_id": "desktop:24184982",
+  "node_id": "n-local",
+  "title": "next.config.ts - Notepad",
+  "desktop_app": "notepad.exe",
+  "window": {
+   "title": "next.config.ts - Notepad",
+   "process": "Notepad",
+   "pid": 38196
+  },
+  "window_query": {
+   "name": "next.config.ts - Notepad",
+   "process": "Notepad"
+  },
+  "source": "owner_open_app",
+  "opened_by": "<owner>"
+ }
+}

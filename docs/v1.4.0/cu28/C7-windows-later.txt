@@ -1,0 +1,5 @@
+total_top_level 14
+(owner redaction: 12 other windows of the owner (browser, chat, terminal, ...) removed, titles not kept)
+W handle=66152 pid=19096 proc=explorer class=Shell_TrayWnd title=[]
+W handle=66190 pid=19096 proc=explorer class=Progman title=[Program Manager]
+__ok

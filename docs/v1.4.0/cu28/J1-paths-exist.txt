@@ -1,0 +1,8 @@
+C:\Windows\System32\notepad.exe exists=True
+C:\Windows\System32\calc.exe exists=True
+C:\Windows\System32\mspaint.exe exists=False
+C:\Program Files\Google\Google Earth Pro\client\googleearth.exe exists=True
+C:\Program Files\Microsoft Office\Root\Office16\EXCEL.EXE exists=True
+C:\Program Files\Blender Foundation\Blender 5.3\blender.exe exists=True
+where notepad: C:\WINDOWS\system32\notepad.exe
+where blender (PATH): 

@@ -1,0 +1,16 @@
+{
+ "at": "2026-12-22T10:57:08+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "Blender"
+ },
+ "http_status": 502,
+ "secs": 22.63,
+ "answer": {
+  "error": {
+   "code": "uia_no_window",
+   "message": "started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)",
+   "retryable": false
+  }
+ }
+}

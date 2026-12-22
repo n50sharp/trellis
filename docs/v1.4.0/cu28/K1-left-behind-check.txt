@@ -1,0 +1,4 @@
+scheduled tasks cu28*: 0
+files C:\Users\Public\cu28-*: 0
+test apps running: 0
+Blender 5.3 shortcut still there: True

@@ -1,0 +1,26 @@
+{
+ "at": "2026-12-22T11:02:53+0800",
+ "request": {
+  "node_id": "overlord",
+  "desktop_app": "\"C:\\Program Files\\Google\\Google Earth Pro\\client\\googleearth.exe\""
+ },
+ "http_status": 200,
+ "secs": 7.4,
+ "answer": {
+  "pane_id": "desktop:7147442",
+  "node_id": "n-local",
+  "title": "Google Earth Crash Detected",
+  "desktop_app": "\"C:\\Program Files\\Google\\Google Earth Pro\\client\\googleearth.exe\"",
+  "window": {
+   "title": "Google Earth Crash Detected",
+   "process": "googleearth",
+   "pid": 21552
+  },
+  "window_query": {
+   "name": "Google Earth Crash Detected",
+   "process": "googleearth"
+  },
+  "source": "owner_open_app",
+  "opened_by": "<owner>"
+ }
+}
