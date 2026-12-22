@@ -144,6 +144,7 @@ GO28 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'For the computer use te
         "Applied: diagnose first (owner rule 14 Dec: no fix card until the cause is reproduced), and write the missing live checklist: every way an owner names a program.")
 GO29 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'That my issue we cant move far from it test, the unit tests are not well spec n don't capture basic stuff, like full path n name'. Applied: fix what cu28 proved (full path with spaces, stale Start list, exe names, Store stub window), tests first from the cu28 checklist.")
 GO31 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'the unit tests are not well spec n don't capture basic stuff, like full path n name'. Applied: the live test gets one row per way a program is named, so a gap shows up in the test and not in the owner's hands.")
+GO32 = ("OWNER DECISION (Cheng, 22 Dec 2026, verbatim). 'Why don't you try to run the full one on the 1.4.3 and if need new fixes beside the ones building to add to 1.4.4'. Applied: the full test on 1.4.3 ran; four failures repeat across runs, so each is diagnosed first from the saved runs (owner rule 14 Dec: no fix card until the cause is reproduced with evidence).")
 BRIEF = ("Kheira v1.4.0 (Cheng 20 Dec: 'focus on computer use to run native apps in the canvas'; install only when he says). Find code with "
          "Trail first (trail ask / callers / skeleton, as shell commands). Tests first. Add a Trail learning with `trail note` (decided / "
          "ruled out / watch out, naming file:line) and stage .trail/learnings in the same commit. No deploy, no install, no push. Commit after "
@@ -974,6 +975,20 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "Prove it on the real node: run the new rows once against Ryzen 1.4.3 (before cu29 is installed) and save the raw output in " + D + "cu31/; rows the checklist marks 'today 502' must show FAIL there, which proves the test can fail. Write " + D + "cu31/README.md with the pass/fail table (include the word nf in it)."],
    test="the new rows run live on Ryzen: known-broken rows FAIL, known-good rows PASS; raw output saved",
    out="product code, install, effibit01."),
+
+ C(key="cu32", kind="diagnosis", who="t3-claude", pts=3, wave=27, tier="normal", after=["cu28"], go=GO32, diag=DIAG17,
+   title="v1.4.0 cu32: diagnose four repeat failures of the 1.4.3 full test from saved runs (G2, Notepad, Excel, 2nd model)",
+   owns=[D + "cu32-fulltest-143-repeats-diagnose.md", D + "cu32/**", LEARN],
+   accept=DOCACC(D + "cu32-fulltest-143-repeats-diagnose.md", "Fix card proposal"),
+   steps=["Why (VERIFIED, saved runs, no new run needed): ~/kheira-test-results/20261222T0436Z_v1.4.3_deepseek_deepseek-v4_1-flash-1214_tee/ (summary.md, meta.json, mission-cards/, desktop-apps/), ~/kheira-test-results/planning-cards-rate-20261222/rate.txt, ~/kheira-test-results/cu-after-cu21-20261222/, ~/.cache/regress-desktop/*, ~/.cache/mission-cards-ryzen/*. "
+          "(1) Planning as cards on DeepSeek 1214 blocked with 'G2 The page shows the reported result ... is not in any line you quoted' in the full test AND in 1 of 6 runs of the rate test, though the agent reported 18 min / 8.1 km that OSIRIS showed; the steps stage printed 'Step 2 of 3 not fully checked: the page does not show it' for the same trip while the state was done. "
+          "(2) Notepad m1 'reply does not read back 3 or three' on 1.4.2 (22 Dec) and again on 1.4.3. (3) Excel x1 'type 8/9 characters in EXCEL' draws an approval the test calls WRONG_ASK, on both versions; also x2 'Excel did not open: open-app answered 502' with an EMPTY message once. "
+          "(4) meta.json ledger shows 8 calls (38 in the 21 Dec run) on nous/deepseek/deepseek-v4.1-flash while the selected model is the 1214 :tee one, with 'fallback rows 0'. "
+          "NOT KNOWN (GUESS only): the cause of each. DO NOT BUILD. No Ryzen run, no install, no model change; effibit01 never. " + TR("trail callers gate_unmet", "trail ask where the G2 page check compares a report with quoted lines", "trail ask where an approval is asked for typing in a desktop app"),
+          "Step 1, per failure, quote the real lines: the G2 gate's code (file and line) beside the saved report and the quoted page lines it compared; for (2) the saved reply and the page text; for (3) the policy rule that asked and the test's expectation in scripts/regress-desktop, and the empty 502 raw reply with the code path that makes an empty message; for (4) the ledger rows (lane, route, time) of the calls on the other model and which code path sent them.",
+          "Step 2, write " + D + "cu32-fulltest-143-repeats-diagnose.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted line), '## Verdict' (per failure: cause PROVEN or NOT PROVEN and what would prove it, naming whether the test or the product is wrong), '## Fix card proposal' (smallest cards for the proven ones with owns and cost; unproven ones become a live diagnosis step; the owner decides; do not create them). Raw extracts in " + D + "cu32/."],
+   test="none (diagnosis); quoted lines of code and of the saved runs for all four failures",
+   out="any fix, any Ryzen run, install, effibit01."),
 ]
 
 
