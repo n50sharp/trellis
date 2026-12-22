@@ -26,8 +26,13 @@ fleet-wide stop is never used. It never changes a model or a setting.
   driver.py run <base> <out-dir> <label> [tsv]   one request of requests.tsv (or of the tsv given: run.sh --set apps passes
                                                  requests_apps.tsv); writes <out-dir>/<label>.json (+ .raw.json, .jsonl)
   driver.py leftcheck <out-dir>                  after the last request: exit 1 when a window this run opened is still there
+  driver.py naming <base> <out-dir> [--only nf01,nf02]  cu31 naming checks: rows nf01-nf34 of docs/v1.4.0/cu28-open-app-names-diagnose.md
+                                                 '## Live checklist' plus three Paint rows; each types the row's exact text into
+                                                 open-app, force-closes the row's app before and after, and prints PASS/FAIL with the
+                                                 raw reply (<out-dir>/naming.json and naming-<id>.json); exit 1 when one failed
 Env: REGRESS_MACHINE (the node id open-app names, default overlord), REGRESS_SCRATCH (the Windows scratch folder on the machine),
      REGRESS_IDLE_WAIT (seconds to wait for an idle chat, default 1200), REGRESS_SSH_HOST (for remote.sh)."""
+import base64
 import json
 import os
 import re
@@ -55,6 +60,118 @@ APP_IDS = {"notepad": ("desktop:notepad", "Notepad"), "calculator": ("desktop:ca
 SHARED_HOST = "applicationframehost"
 APP_PROGRAMS = {"notepad": ("notepad", None), "calculator": (SHARED_HOST, "Calculator"), "paint": ("mspaint", None),
                 "earth": ("googleearth", None), "excel": ("excel", None)}
+# ---- cu31 naming checks: rows nf01-nf34 of docs/v1.4.0/cu28-open-app-names-diagnose.md '## Live checklist' plus three Paint rows ----
+# Card cu28 '## Live checklist' says each row becomes one live apps check nf<NN>: it types the row's exact 'Typed' text into
+# POST /mission/api/missions/_none/open-app {node_id, desktop_app}, expects the row's 'Expected' column, force-closes the row's app
+# BEFORE and AFTER (owner rule, 21 Dec 2026: unsaved text is discarded, never saved) and reports PASS or FAIL with the raw reply.
+# The rows live in driver.py (this card owns driver.py + README.md only; requests_apps.tsv and run.sh, where --set apps is
+# selected, are outside its owns), so they are reached with `driver.py naming <base> <out-dir> [--only ...]`.
+# Expect terms: ';' joins AND terms, ' || ' separates OR alternatives. Each term is key:value, regexes case-insensitive:
+#   status:<code>      HTTP status of the open-app answer
+#   reply:<regex>      the answer's plain words (error.message, or the answer's say + raw JSON) match
+#   noreply:<regex>    they do not match (e.g. never say "administrator rights")
+#   process:<regex>    answer.window.process (the started program) matches
+#   title:<regex>      answer.window.title (or answer.title) matches -- Blender rows check the title "Blender 5.3"
+#   pane:<regex>       answer.pane_id matches (desktop:<handle>)
+#   noprocess:<app>    after the request the machine has no running process of that app (the "NO start" check)
+# 'app' is the row's app for the force-close (blender is not one of remote.sh forceclose's five, so driver.py ends its
+# programs over ssh itself); app None force-closes all six apps.
+# Typed text is copied from the checklist; where a row lists two forms (nf06, nf23, nf31) the first one is typed and the
+# other stays in 'form'. nf28 and nf29/nf34's 'owner' rows keep the checklist's two allowed answers.
+NAMING_PROGRAMS = {"blender": ("blender", "blender-launcher"), "notepad": ("notepad",),
+                   "calculator": ("CalculatorApp", "Calculator"), "paint": ("mspaint", "PaintApp"),
+                   "earth": ("googleearth",), "excel": ("EXCEL",)}
+REMOTE_FORCECLOSE_APPS = ("notepad", "calculator", "excel", "earth", "paint")  # the names remote.sh forceclose knows
+NAMING_ROWS = [
+    {"id": "nf01", "form": "plain name", "app": "blender", "typed": "Blender",
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf02", "form": "exact Start menu name", "app": "blender", "typed": "Blender 5.3",
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf03", "form": "name with a version it does not have (owner)", "app": "blender", "typed": "Blender 5.3.1",
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf04", "form": "stale name", "app": "blender", "typed": "Blender 3.5",
+     "expect": r"status:502;reply:Blender 3\.5 is not installed on this machine;noreply:administrator rights;noprocess:blender"},
+    {"id": "nf05", "form": "exe file name", "app": "blender", "typed": "blender.exe",
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf06", "form": "exe file name (also blender-launcher)", "app": "blender", "typed": "blender-launcher.exe",
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf07", "form": "exe file name", "app": "excel", "typed": "excel.exe",
+     "expect": r"status:200;process:EXCEL;title:Excel"},
+    {"id": "nf08", "form": "exe file name", "app": "earth", "typed": "googleearth.exe",
+     "expect": r"status:200;process:googleearth;title:Google Earth"},
+    {"id": "nf09", "form": "exe file name", "app": "notepad", "typed": "notepad.exe",
+     "expect": r"status:200;process:notepad;title:Notepad"},
+    {"id": "nf10", "form": "full path, spaces, NO quotes, backslash", "app": "blender",
+     "typed": "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe",
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf11", "form": "full path, spaces, NO quotes, forward slash", "app": "blender",
+     "typed": "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe",
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf12", "form": "full path, spaces, quotes", "app": "blender",
+     "typed": '"C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe"',
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf13", "form": "full path, quotes, forward slash", "app": "blender",
+     "typed": '"C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"',
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf14", "form": "full path to the launcher", "app": "blender",
+     "typed": '"C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender-launcher.exe"',
+     "expect": r"status:200;process:blender;title:Blender 5\.3"},
+    {"id": "nf15", "form": "full path, no space, no quotes", "app": "notepad", "typed": "C:\\Windows\\System32\\notepad.exe",
+     "expect": r"status:200;process:notepad;title:Notepad"},
+    {"id": "nf16", "form": "full path, quotes", "app": "notepad", "typed": '"C:\\Windows\\System32\\notepad.exe"',
+     "expect": r"status:200;process:notepad;title:Notepad"},
+    {"id": "nf17", "form": "full path of a program that is gone", "app": "blender",
+     "typed": '"C:\\Program Files\\Blender Foundation\\Blender 3.5\\blender.exe"',
+     "expect": r"status:502;reply:is not on this machine;noprocess:blender"},
+    {"id": "nf18", "form": "full path of a Store app stub", "app": "calculator", "typed": '"C:\\Windows\\System32\\calc.exe"',
+     "expect": r"status:200;process:ApplicationFrameHost;title:Calculator"},
+    {"id": "nf19", "form": "full path, quotes", "app": "excel",
+     "typed": '"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE"',
+     "expect": r"status:200;process:EXCEL;title:Excel"},
+    {"id": "nf20", "form": "full path, quotes", "app": "earth",
+     "typed": '"C:\\Program Files\\Google\\Google Earth Pro\\client\\googleearth.exe"',
+     "expect": r"status:200;process:googleearth;title:Google Earth"},
+    {"id": "nf21", "form": "path to a shortcut file (also: say 'a shortcut file, give the program' - owner)", "app": "blender",
+     "typed": '"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Blend for Visual Studio 2022.lnk"',
+     "expect": r"status:502;reply:must be a \.exe file"},
+    {"id": "nf22", "form": "plain built-in", "app": "notepad", "typed": "Notepad",
+     "expect": r"status:200;process:notepad;title:Notepad"},
+    {"id": "nf23", "form": "plain built-in (also calc.exe)", "app": "calculator", "typed": "Calculator",
+     "expect": r"status:200;process:ApplicationFrameHost;title:Calculator"},
+    {"id": "nf24", "form": "exact name", "app": "earth", "typed": "Google Earth Pro",
+     "expect": r"status:200;process:googleearth;title:Google Earth"},
+    {"id": "nf25", "form": "starts with", "app": "earth", "typed": "Google Earth",
+     "expect": r"status:200;process:googleearth;title:Google Earth"},
+    {"id": "nf26", "form": "contains", "app": "earth", "typed": "earth",
+     "expect": r"status:200;process:googleearth;title:Google Earth"},
+    {"id": "nf27", "form": "exact name", "app": "excel", "typed": "Excel",
+     "expect": r"status:200;process:EXCEL;title:Excel"},
+    {"id": "nf28", "form": "long product name (owner: 200 or the plain answer closest: Excel)", "app": "excel",
+     "typed": "Microsoft Excel",
+     "expect": r"status:200;process:EXCEL;title:Excel || status:502;reply:closest:.*Excel"},
+    {"id": "nf29", "form": "two matches", "app": "blender", "typed": "Blend",
+     "expect": r"status:502;reply:More than one app fits Blend;reply:Blend for Visual Studio 2022;reply:Blender 5\.3;noreply:Blender 3\.5"},
+    {"id": "nf30", "form": "no match", "app": None, "typed": "zzqx",
+     "expect": r"status:502;reply:found no app called zzqx;reply:Closest in the Start menu"},
+    {"id": "nf31", "form": "refused (also \"C:\\Windows\\System32\\cmd.exe\")", "app": None, "typed": "cmd",
+     "expect": r"status:502;reply:shells and system tools are not allowed"},
+    {"id": "nf32", "form": "empty", "app": None, "typed": "",
+     "expect": r"status:400"},
+    {"id": "nf33", "form": "relative path", "app": "blender", "typed": "Blender Foundation\\Blender 5.3\\blender.exe",
+     "expect": r"status:502;reply:plain words only"},
+    {"id": "nf34", "form": "the shell asks a question instead of starting (the stale 3.5 AppID)",
+     "app": "blender", "typed": "{6D809377-6AF0-444B-8957-A3773F02200E}\\Blender Foundation\\Blender 3.5\\blender-launcher.exe",
+     "expect": r"status:502;reply:Problem with Shortcut|changed or moved|no longer work;noreply:administrator rights"},
+    # Three extra Paint rows (card cu31): plain name, exe file name, and the full path of the Store app's program
+    # (HKCU App Paths mspaint.exe, docs/v1.4.0/cu28/A2-interactive-session-startapps.txt). cu23 made open-app start Paint.
+    {"id": "paint1", "form": "Paint plain name", "app": "paint", "typed": "Paint",
+     "expect": r"status:200;process:mspaint|PaintApp;title:Paint"},
+    {"id": "paint2", "form": "Paint exe file name", "app": "paint", "typed": "mspaint.exe",
+     "expect": r"status:200;process:mspaint|PaintApp;title:Paint"},
+    {"id": "paint3", "form": "Paint full path", "app": "paint",
+     "typed": '"C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2609.441.0_x64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe"',
+     "expect": r"status:200;process:mspaint|PaintApp;title:Paint"},
+]
 WINDOW_RE = re.compile(r"^W handle=(\d+) pid=(\d+) proc=(\S*) class=(.*?) title=\[(.*)\]$")
 STARTUP_RE = re.compile(r"^opening - ", re.I)  # Excel's start-up window "Opening - Excel"
 CRASH_RE = re.compile(r"crash detected", re.I)  # Google Earth asks this first after a force-close; closing it shows the real window
@@ -172,6 +289,9 @@ def read_row(label, tsv=None):
             p = line.rstrip("\n").split("\t")
             if p[0] == label:
                 return {"label": p[0], "app": p[1], "kind": p[2], "ask": p[3] == "yes", "expect": [t for t in p[4].split(";") if t], "text": p[5]}
+    if any(r["id"] == label for r in NAMING_ROWS):
+        raise SystemExit(f"STOP: {label} is a naming check row (driver.py NAMING_ROWS), not a row of {os.path.basename(tsv)}: "
+                         f"run `driver.py naming <base> <out-dir> --only {label}`")
     raise SystemExit(f"STOP: no request {label} in {os.path.basename(tsv)}")
 
 
@@ -532,6 +652,152 @@ def run(base, out_dir, label, tsv=None):
                          **({"left_open": f"desktop:{stay[0]['handle']}"} if stay else {})})
 
 
+def _ssh_ps(ps, timeout=120):
+    """Run one PowerShell snippet on the test machine over ssh for the naming checks (same host rule as remote.sh: Ryzen only,
+    BatchMode; effibit01 is refused). Returns (rc, lines). Only Blender's force-close and the NO-start check need it: remote.sh
+    forceclose knows the five apps but not Blender, and remote.sh windows never lists a Blender window."""
+    host = os.environ.get("REGRESS_SSH_HOST") or "ryzen"
+    if "effibit" in host:
+        return 2, [f"STOP: the naming checks never connect to {host} (Ryzen only)"]
+    target = (os.environ["REGRESS_SSH_USER"] + "@" + host) if os.environ.get("REGRESS_SSH_USER") else host
+    enc = base64.b64encode(ps.encode("utf-16le")).decode()
+    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", target,
+           f"powershell -NoProfile -NonInteractive -EncodedCommand {enc}"]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, [f"STOP: ssh {host} gave no answer in {timeout} s"]
+    out = [ln.strip() for ln in p.stdout.replace("\r", "").splitlines() if ln.strip()]
+    return p.returncode, out or [ln.strip() for ln in p.stderr.splitlines() if ln.strip()]
+
+
+def _ssh_forceclose(names):
+    """End the processes by name and say 'was open: ...' / 'now open: none' / 'STILL OPEN: ...' as remote.sh forceclose does."""
+    ps = ("$n = @(" + ",".join(f"'{n}'" for n in names) + "); "
+          "$b = @(Get-Process -Name $n -ErrorAction SilentlyContinue); "
+          "if ($b) { 'was open: ' + (($b | ForEach-Object { $_.Name + '(' + $_.Id + ')' }) -join ', ') } else { 'was open: none' }; "
+          "Stop-Process -Name $n -Force -ErrorAction SilentlyContinue; "
+          "for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 500; $a = @(Get-Process -Name $n -ErrorAction SilentlyContinue); if (-not $a) { break } }; "
+          "if ($a) { 'STILL OPEN: ' + (($a | ForEach-Object { $_.Name }) -join ', ') } else { 'now open: none' }")
+    rc, lines = _ssh_ps(ps)
+    keep = [ln for ln in lines if ln.startswith(("was open", "now open", "STILL OPEN", "STOP"))] or lines
+    return rc == 0 and "now open: none" in keep, keep
+
+
+def naming_forceclose(app):
+    """Force-close a naming row's app before and after its open-app request (owner rule, 21 Dec 2026: unsaved text is discarded,
+    never saved). The five apps use remote.sh forceclose <app>; Blender is not one of them, so its programs are ended here; app
+    None force-closes all six. Returns (ok, lines)."""
+    if app is None:
+        rc, out = _remote("forceclose")
+        if rc != 0 or "now open: none" not in out:
+            return False, out
+        ok_b, lines_b = _ssh_forceclose(NAMING_PROGRAMS["blender"])
+        return ok_b, out + lines_b
+    if app in REMOTE_FORCECLOSE_APPS:
+        rc, out = _remote("forceclose", app)
+        return rc == 0 and "now open: none" in out, out
+    return _ssh_forceclose(NAMING_PROGRAMS[app])
+
+
+def naming_processes(app):
+    """'running: none' or 'running: <names>' for a naming app's programs on the machine (the NO-start check)."""
+    ps = ("$n = @(" + ",".join(f"'{n}'" for n in NAMING_PROGRAMS[app]) + "); "
+          "$a = @(Get-Process -Name $n -ErrorAction SilentlyContinue); "
+          "if ($a) { 'running: ' + (($a | ForEach-Object { $_.Name }) -join ', ') } else { 'running: none' }")
+    rc, lines = _ssh_ps(ps)
+    got = [ln for ln in lines if ln.startswith(("running:", "STOP"))]
+    return got or lines
+
+
+def naming_check(terms, st, resp):
+    """Judge one open-app answer against one alternative of a row's 'expect' terms (see NAMING_ROWS for the term language).
+    Returns the list of terms that did not hold: empty means the alternative passed."""
+    reply = (_message(resp) + " " + str((resp or {}).get("say") or "")).strip()
+    if not _message(resp):
+        reply = (reply + " " + json.dumps(resp or {}, ensure_ascii=False)).strip()
+    win = (resp or {}).get("window") or {}
+    missed = []
+    for term in terms:
+        key, _, val = term.partition(":")
+        if key == "status":
+            if str(st) != val:
+                missed.append(term)
+        elif key in ("reply", "noreply", "process", "title", "pane"):
+            if key == "process":
+                text = str(win.get("process") or "")
+            elif key == "title":
+                text = str(win.get("title") or (resp or {}).get("title") or "")
+            elif key == "pane":
+                text = str((resp or {}).get("pane_id") or "")
+            else:
+                text = reply
+            hit = bool(re.search(val, text, re.I))
+            if (key == "noreply") == hit:  # noreply fails when it matches; the others fail when they do not
+                missed.append(term)
+        elif key == "noprocess":
+            if val not in NAMING_PROGRAMS:
+                missed.append(term)
+            elif not any(ln == "running: none" for ln in naming_processes(val)):
+                missed.append(term)
+        else:
+            missed.append(f"unknown term {term}")
+    return missed
+
+
+def naming(base, out_dir, only=None):
+    """cu31: run the naming-check rows (nf01-nf34 + three Paint rows) live against open-app. Each row force-closes its app BEFORE
+    the request, types the row's exact text as desktop_app, force-closes the app AFTER it, and prints PASS or FAIL with the raw
+    reply. Writes <out-dir>/naming-<id>.json (the raw reply) and <out-dir>/naming.json (all rows); exit 0 when every row passed,
+    1 when one failed (including a force-close that could not end the app), 2 when a row name is unknown."""
+    node_id = os.environ.get("REGRESS_MACHINE") or "overlord"
+    ids = [str(r["id"]) for r in NAMING_ROWS]
+    if only:
+        unknown = [str(x) for x in only if x not in ids]
+        if unknown:
+            print(f"STOP: no naming row {', '.join(unknown)}. The rows are: {' '.join(ids)}")
+            return 2
+    rows = [r for r in NAMING_ROWS if not only or r["id"] in only]
+    os.makedirs(out_dir, exist_ok=True)
+    results, n_pass = [], 0
+    for r in rows:
+        ok_b, before = naming_forceclose(r["app"])
+        rec = {"id": r["id"], "form": r["form"], "typed": r["typed"], "app": r["app"], "expect": r["expect"],
+               "forceclose_before": before}
+        print(f"{r['id']} force-close before: {' | '.join(before)}")
+        if not ok_b:
+            rec.update({"pass": False, "why": "force-close before the request failed; nothing was sent"})
+            print(f"FAIL {r['id']} [{r['form']}] force-close before failed: {' | '.join(before)}")
+            results.append(rec)
+            continue
+        st, resp = call(base, "POST", OPEN_APP, {"node_id": node_id, "desktop_app": r["typed"]}, timeout=120)
+        raw = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "request": {"node_id": node_id, "desktop_app": r["typed"]},
+               "http_status": st, "answer": resp}
+        ok_a, after = naming_forceclose(r["app"])
+        print(f"{r['id']} force-close after: {' | '.join(after)}")
+        alts = [alt.strip() for alt in str(r["expect"]).split(" || ")]
+        fails = [naming_check([t for t in alt.split(";") if t], st, resp) for alt in alts]
+        missed = min(fails, key=len)
+        passed = not missed
+        if not ok_a:
+            passed = False
+            missed.append(f"force-close after the request failed: {' | '.join(after)}")
+        with open(os.path.join(out_dir, f"naming-{r['id']}.json"), "w", encoding="utf-8") as f:
+            json.dump(raw, f, indent=1, ensure_ascii=False)
+        verdict = "PASS" if passed else "FAIL"
+        n_pass += int(passed)
+        print(f"{verdict} {r['id']} [{r['form']}] typed={json.dumps(r['typed'], ensure_ascii=False)} http={st} "
+              f"{'missed: ' + ', '.join(missed) + ' ' if missed else ''}raw={json.dumps(raw, ensure_ascii=False)}")
+        rec.update({"http_status": st, "answer": resp, "forceclose_after": after, "pass": passed, "missed": missed})
+        results.append(rec)
+    summary = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "node_id": node_id, "rows": results,
+               "passed": n_pass, "total": len(results)}
+    with open(os.path.join(out_dir, "naming.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=1, ensure_ascii=False)
+    print(f"naming checks: {n_pass} of {len(results)} PASS")
+    return 0 if n_pass == len(results) else 1
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 3 and a[0] == "preflight":
@@ -540,5 +806,7 @@ if __name__ == "__main__":
         sys.exit(leftcheck(a[1]))
     if len(a) in (4, 5) and a[0] == "run":
         sys.exit(run(a[1], a[2], a[3], a[4] if len(a) == 5 else None))
+    if len(a) in (3, 5) and a[0] == "naming" and (len(a) == 3 or a[3] == "--only"):
+        sys.exit(naming(a[1], a[2], [x for x in str(a[4] if len(a) == 5 else "").split(",") if x] if len(a) == 5 else None))
     print(__doc__)
     sys.exit(2)

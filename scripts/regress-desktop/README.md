@@ -68,6 +68,33 @@ says No, so `regress-book.xlsx` and `regress-prog-save.txt` must not exist; open
 windows are told apart by their program (`googleearth`, `EXCEL`). The reader emits a `picture sha256:` line from the window
 itself, so the apps set's `^picture sha256:` terms can match; see the guesses below.
 
+## Naming checks (`driver.py naming`: nf01-nf34 + three Paint rows, cu31)
+
+The live checklist of `docs/v1.4.0/cu28-open-app-names-diagnose.md` says each naming row becomes one apps check `nf<NN>`: it types the
+row's exact `Typed` text into `POST /mission/api/missions/_none/open-app {node_id, desktop_app}`, expects the row's `Expected`
+column, force-closes the row's app before and after (Cheng, 21 Dec 2026: unsaved text is discarded, never saved) and reports PASS or
+FAIL with the raw reply. cu31 adds those 34 rows plus three Paint rows to `driver.py` as `NAMING_ROWS` (`nf01`..`nf34`, `paint1`
+plain `Paint`, `paint2` `mspaint.exe`, `paint3` the Store app's full path from `docs/v1.4.0/cu28/A2-interactive-session-startapps.txt`).
+The `--set apps` label list of `run.sh`/`requests_apps.tsv` is unchanged (both files are outside cu31's owns), so the naming rows
+run through their own verb:
+
+```bash
+REGRESS_BASE=http://trellis-overlord-ryzen:4443 REGRESS_MACHINE=overlord \
+  python3 -I scripts/regress-desktop/driver.py naming "$REGRESS_BASE" <out-dir> [--only nf01,nf10,paint1]
+```
+
+Per row: force-close the row's app (before) -> one open-app call (`timeout` 120 s) -> force-close the app (after) -> PASS/FAIL.
+Writes `<out-dir>/naming-<id>.json` (the raw request/answer) and `<out-dir>/naming.json` (all rows); prints one PASS/FAIL line per
+row with the raw reply; exit 0 when every row passed, 1 when one failed, 2 for an unknown row name. The five apps of `remote.sh`
+use `remote.sh forceclose <app>`; Blender is not one of them, so its programs (`blender`, `blender-launcher`) are ended by
+`driver.py` over ssh (same Ryzen-only, BatchMode rule as `remote.sh`; effibit01 is refused). `noprocess:<app>` checks over ssh that
+nothing of that app is running after a row that must start nothing (nf04, nf17).
+
+Expect terms (`driver.py NAMING_ROWS` header): `;` joins AND terms, ` || ` separates allowed answers; `status:<code>`,
+`reply:<regex>`, `noreply:<regex>`, `process:<regex>`, `title:<regex>`, `pane:<regex>` (regexes case-insensitive), `noprocess:<app>`.
+Rows where the checklist lists two typed forms (nf06, nf23, nf31) type the first and keep the other in `form`; nf28 accepts 200 or
+the plain `closest: ... Excel` answer, nf29 must not name the stale `Blender 3.5`, nf34 must never say "administrator rights".
+
 Exit code: 0 PASS, 1 FAIL, 2 stopped (a `STOP:` line says why). Tell the orchestrator in topic 27249 before and after a run.
 
 ## The model of a run
@@ -129,7 +156,7 @@ A GUESS until a live run:
 | File | Role |
 |---|---|
 | `run.sh` | Entry point: guard, `--set`, preflight, apps, scratch, pictures (desktop set), force-close, the requests, analysis, the left-open check; `--dry-run` |
-| `driver.py` | `preflight`; one request through the Overlord chat: idle wait, leftovers, open-app, find the window, blank, ask, answers the asks, the chat's own stop, read back, close; `leftcheck`. Writes `<label>.json` (+ `.raw.json`, `.jsonl`, `opened.json`) |
+| `driver.py` | `preflight`; one request through the Overlord chat: idle wait, leftovers, open-app, find the window, blank, ask, answers the asks, the chat's own stop, read back, close; `leftcheck`; `naming`: the cu31 naming-check rows (nf01-nf34 + Paint) | Writes `<label>.json` (+ `.raw.json`, `.jsonl`, `opened.json`) or `naming.json` (+ `naming-<id>.json`) |
 | `analyse.py` | The checker: table, totals, criteria, PASS/FAIL; `--compare` for two runs |
 | `picture.py` | The known pictures (24-bit BMP, no libraries) and the blank control |
 | `remote.sh` | ssh to Ryzen: apps, force-close, scratch folder, file exists, `windows`, `close`, `uia read|blank` (the last three in the owner's session) |
