@@ -1179,6 +1179,17 @@ NOT PROVEN: that extra usage credit makes Claude answer. This card changes MESSA
           "If no single cause is proven, change nothing, write what was ruled out in " + D + "cu47/README.md and stop. A guess is not a fix."],
    test="the live table of step 1, the red-then-green test, the live 20 of 20; pane suite green",
    out="driver.ts, background typing, scripts/regress-desktop, Kheira install, effibit01."),
+ C(key="cu48", kind="fix", who="t3-claude", pts=3, wave=39, after=["cu47"],
+   go="OWNER DECISION (Cheng, 23 Dec 2026, verbatim). 'Fix the wrong line', answering the orchestrator's question after the 1.4.6 full test: may I fix the line 'no action was run on the screen' that ends all 20 desktop replies? NOT given: a yes to install it; that is asked again.",
+   title="v1.4.0 cu48: a reply no longer says 'no action was run on the screen' after desktop work",
+   owns=["aux/packages/mission/src/chat/chat_turn.ts", "aux/packages/mission/src/chat/*.test.ts", "aux/packages/mission/src/assist/evidence.ts", "aux/packages/mission/src/assist/*.test.ts", LEARN],
+   accept=ACC("mission"),
+   steps=["Why (PROVEN in saved runs): ~/kheira-test-results/20261223T0011Z_v1.4.6_claude-opus-5-6/desktop-apps/*/: all 20 replies end with 'Note: no action was run on the screen in this turn.', also x1, x2, x3 and n3, whose steps hold 5 to 10 'used desktop act' that ended ok, and whose files were saved. 1.4.5 did it in 19 of 20. The owner reads a false sentence, and a true warning is worth nothing next to it.",
+          "Cause to confirm first: chat_turn.ts answer() gives evidenceNote only turn.reports (the pane actions of ownerTurns). Desktop work does not appear there, so the list is empty. The turn's own tool events do pass through onEvent in turnOf.",
+          "Fix the cause: the note must know every step of this turn that changed a screen, in a web page or a desktop app, whichever tool ran it (desktop_act, app_op, code mode). Reading only is still not an action. The two notes keep their words and their use: nothing done but claimed or asked for = the no-action note; last action failed but claimed done = the failed note. Do not switch the note off for desktop turns.",
+          "Tests, red on main first (quote): a turn with desktop acts that ended ok gets no note; a turn that only took desktop snapshots but claims it is done still gets the no-action note; a desktop turn whose last act failed but claims done gets the failed note; web page turns behave as before."],
+   test="the red-then-green tests; mission suite green through ryzen-test.sh; no live run",
+   out="how the desktop tools work, scripts/regress-desktop, the reply's wording, Kheira install, effibit01."),
 ]
 
 
@@ -1266,7 +1277,7 @@ def check():
         assert len(c["title"]) <= 118 and c["title"].startswith("v1.4.0 "), (k, len(c["title"]))
         assert c["accept"].endswith("&& echo accept-ok") and "effibit" not in c["accept"], k
         assert LEARN in c["owns"], k
-        assert c["go"] and re.search(r"Cheng, 2[012] Dec 2026", c["go"]), (k, "every card quotes the owner's decisions it applies")
+        assert c["go"] and re.search(r"Cheng, 2[0123] Dec 2026", c["go"]), (k, "every card quotes the owner's decisions it applies")
         if c["kind"] in ("diagnosis", "design"):
             prod = [o for o in c["owns"] if o != LEARN and not o.startswith(D)]
             assert not prod, (k, "diagnosis/design owns no product file", prod)
