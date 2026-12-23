@@ -78,8 +78,9 @@ Choose **New mission**. Only the objective is required.
 | Sub goals, Interests, Scope, Working window | Under *More details*, all optional |
 | How to plan | *Steps*: one ordered list. *Task cards*: separate pieces of work |
 
-A good objective names the place, the action and the result: *"In \<address\>, look up tomorrow's flights from Singapore to
-Bangkok and list the three cheapest with time and price."* To choose the machine, name it: *"On office-pc, open ..."*
+A good objective names the place, the action and the result: *"In the gate board at \<address\>, find
+tonight's flights without a gate and list them with flight number, arrival time and aircraft type."* To choose the machine, name
+it: *"On control-room-2, open ..."*
 
 ### Follow it
 
@@ -149,7 +150,7 @@ Works in Chrome and Edge ([how to install it](INSTALL.md#5-the-browser-add-on)).
 
 ## 9. Windows programs
 
-Ask for the program by name: *"open Excel and ..."*. Kheira reads the window, then clicks and types. Some programs accept only
+Ask for the program by name: *"open the berth planner and ..."*. Kheira reads the window, then clicks and types. Some programs accept only
 the real mouse and keyboard, so **you may see the pointer move**. It holds back while you are typing. You must be signed in to
 Windows on that machine with the screen unlocked.
 
@@ -163,7 +164,7 @@ It never touches:
 
 ## 10. Skills: teaching Kheira
 
-1. Open the app and say *"watch me do 'export the report'"*, or press **Watch/Learn** in the add-on.
+1. Open the app and say *"watch me do 'export the shift report'"*, or press **Watch/Learn** in the add-on.
 2. Do the task once. Passwords are never saved.
 3. Say *"stop learning"*. In the review card choose what to keep.
 
@@ -172,8 +173,8 @@ try again or delete one, on this machine or on every machine. Kheira also saves 
 
 ## 11. Memory
 
-Kheira remembers facts, your preferences and lessons from past missions. To change something, just say it: *"remember that reports go
-to the finance folder"* or *"forget item 12"*. *"What do you remember about invoices?"* searches it. Do not put passwords in the chat.
+Kheira remembers facts, your preferences and lessons from past missions. To change something, just say it: *"remember that shift
+reports go to the duty manager's folder"* or *"forget item 12"*. *"What do you remember about Line 3?"* searches it. Do not put passwords in the chat.
 
 ## 12. Terminal
 
