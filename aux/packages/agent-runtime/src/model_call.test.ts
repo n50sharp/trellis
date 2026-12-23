@@ -17,7 +17,7 @@ import { MAX_PROVIDER_RETRIES } from "./errors.ts";
 import { AgentRuntime } from "./loop.ts";
 import { executeWithRetryAndFallback, modelStream, sanitizeFusedMessage, ZERO_USAGE } from "./model_call.ts";
 import type { ActiveTurnState, SessionEntry } from "./session_store.ts";
-import { startFakeCoreAndUpstream, testEndpoint, type RecordedUpstreamRequest, type StoredLedgerEvent } from "./test-harness.ts";
+import { PERMIT_ALL, RPC_UNHANDLED, startFakeCoreAndUpstream, testEndpoint, type RecordedUpstreamRequest, type StoredLedgerEvent } from "./test-harness.ts";
 import { toPiModel, type AgentProfile, type CatalogModel } from "./types.ts";
 
 const assistant = (stopReason: string, errorMessage?: string) =>
@@ -1531,4 +1531,70 @@ test("V13J anthropic claude-sonnet-5-5[1m] with effort high sends adaptive think
 test("V13J anthropic with no effort sends no thinking key", async () => {
   const body = await v13jBody(ANTHROPIC_MODEL, {});
   assert.equal("thinking" in body, false);
+});
+
+/** A tool that takes a list and an object, and what the core was asked to approve and what ran. */
+function placeMarks(h: Awaited<ReturnType<typeof createRuntimeHarness>>) {
+  const point = { type: "object", properties: { x: { type: "number" }, y: { type: "number" } }, required: ["x", "y"] };
+  const ran: unknown[] = [];
+  h.runtime.registry.register({
+    name: "place_marks",
+    description: "Places marks.",
+    toolset: "files",
+    schema: { type: "object", properties: { steps: { type: "array", items: { type: "string" } }, at: point, note: { type: "string" } } },
+    available: () => true,
+    timeoutMs: 5000,
+    maxResultBytes: 10_000,
+    parallelSafe: false,
+    policy: (a: unknown) => ({ action: "fs.write", resource: { path: h.workspace, attrs: { marks: JSON.stringify(a) } }, risk: 1 }),
+    run: async (a: unknown) => {
+      ran.push(a);
+      return "placed";
+    },
+  });
+  const approved: unknown[] = [];
+  h.fake.setRpcHandler((method, params) => {
+    if (method !== "policy.decide") return RPC_UNHANDLED;
+    approved.push(JSON.parse((params.resource as { attrs: { marks: string } }).attrs.marks));
+    return PERMIT_ALL;
+  });
+  return { ran, approved };
+}
+
+// v1.4.7 nc5: the path every tool call takes (pi's loop, its argument check, the registry, the core's approval), real sockets.
+test("nc5: a list and an object sent as text are approved and run as a list and an object", async () => {
+  const h = await createRuntimeHarness();
+  const { ran, approved } = placeMarks(h);
+  h.fake.enqueueStep({
+    type: "openai_tool_calls",
+    calls: [
+      { id: "tc-list", name: "place_marks", arguments: { steps: '["first","second"]', note: '{"kept":"as text"}' } },
+      { id: "tc-object", name: "place_marks", arguments: { at: '{"x":1,"y":2}' } },
+    ],
+  });
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Placed."] });
+
+  const res = await h.runTurn({ session_id: "s-nc5", turn_id: "t-nc5", text: "Place the marks" });
+  assert.equal(res.stop_reason, "end");
+
+  const want = [{ steps: ["first", "second"], note: '{"kept":"as text"}' }, { at: { x: 1, y: 2 } }];
+  assert.deepEqual(approved, want, "the approval sees what runs");
+  assert.deepEqual(ran, want);
+  // the reply stays on record as the model sent it
+  const sent = assistantBlocks(h.ledgerEvents("assistant_msg")[0]!).filter((b) => b.type === "toolCall");
+  assert.equal(sent[0]!.arguments!.steps, '["first","second"]');
+});
+
+test("nc5: a delegated helper's call is decoded the same way", async () => {
+  const h = await createRuntimeHarness({ toolsets: ["files", "delegate"] });
+  const { ran, approved } = placeMarks(h);
+  h.fake.enqueueStep({ type: "openai_tool_calls", calls: [{ id: "tc-d", name: "delegate_task", arguments: { goal: "Place the marks" } }] });
+  h.fake.enqueueStep({ type: "openai_tool_calls", calls: [{ id: "tc-child", name: "place_marks", arguments: { steps: '["first"]' } }] });
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["Placed."] });
+  h.fake.enqueueStep({ type: "openai_text", chunks: ["The helper placed them."] });
+
+  const res = await h.runTurn({ session_id: "s-nc5-d", turn_id: "t-nc5-d", text: "Have a helper place the marks" });
+  assert.equal(res.stop_reason, "end");
+  assert.deepEqual(approved, [{ steps: ["first"] }]);
+  assert.deepEqual(ran, [{ steps: ["first"] }]);
 });

@@ -30,6 +30,7 @@ import {
   type PaneView,
   type Registry,
 } from "@trellis/tools";
+import { decodingRegistry } from "./arg_text.ts";
 import { busCall, busTools } from "./bus-tools.ts";
 import type { JsonRpcPeer } from "./bus.ts";
 import { isGoAhead, ownerAsk } from "./carry_on.ts";
@@ -219,7 +220,8 @@ export class AgentRuntime {
     this.catalog = opts.catalog;
     this.paneHost = opts.paneHost;
     this.checkpointHook = opts.checkpointHook;
-    this.registry = checkpointedRegistry(createDefaultRegistry(), (ctx) => checkpointerFor(this, ctx.sessionId));
+    // v1.4.7 nc5: every tool this registry hands an agent (chat and helpers) gets a list or object sent as text decoded
+    this.registry = decodingRegistry(checkpointedRegistry(createDefaultRegistry(), (ctx) => checkpointerFor(this, ctx.sessionId)));
     this.retryBackoffsMs = opts.retryBackoffsMs ?? DEFAULT_RETRY_BACKOFFS_MS;
     this.idleCapsuleMs = opts.idleCapsuleMs ?? SESSION_IDLE_MS;
     this.wallGraceMs = opts.wallGraceMs ?? WALL_GRACE_MS;
