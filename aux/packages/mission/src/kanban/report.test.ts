@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import * as reportModule from "./report.ts";
 import { buildMissionReport, type MissionReport } from "./report.ts";
 import { KanbanProjection } from "./project.ts";
 
@@ -76,4 +77,27 @@ test("an ended mission gets one plain report in chat and on its card with steps,
   assert.ok(board.report, "board carries the mission report");
   assert.equal(board.report!.objective, report.objective);
   assert.equal(board.report!.pictures.length, 3);
+});
+
+test("a mission with no goals says it was not checked, and names what was left open", () => {
+  assert.equal(reportModule.unjudgedVerdict([]), "Finished, but not checked: the mission had no goals.");
+  assert.equal(
+    reportModule.unjudgedVerdict(["step 2 (Turn on Live Flights) was skipped", "card 1 of 1 (Read the price) ended without its result"]),
+    "Finished, but not fully checked: step 2 (Turn on Live Flights) was skipped; card 1 of 1 (Read the price) ended without its result. The mission had no goals.",
+  );
+});
+
+test("open steps: doubt, skipped and not confirmed are named; a confirmed step is not", () => {
+  const step = (n: number, instruction: string, over: { confirmed?: boolean; doubt?: boolean; skipped?: boolean } = {}) => ({
+    step: n, instruction, way: "agent" as const, tried: ["agent" as const], confirmed: true, evidence: "seen", ...over,
+  });
+  assert.deepEqual(
+    reportModule.openSteps([
+      step(1, "Open the map"),
+      step(2, "Turn on Live Flights", { doubt: true }),
+      step(3, "Zoom in", { confirmed: false, skipped: true }),
+      step(4, "Follow SQ21", { confirmed: false }),
+    ]),
+    ["step 2 (Turn on Live Flights) was not fully checked", "step 3 (Zoom in) was skipped", "step 4 (Follow SQ21) was not confirmed"],
+  );
 });

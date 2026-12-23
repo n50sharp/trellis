@@ -9,7 +9,10 @@ import { MissionWebError, type BlockedTask, type MissionBlock, type MissionRepor
 import { Alerts, memoryNotifications } from "../../mission/src/chat/alerts.ts";
 import type { MissionChat } from "../../mission/src/chat/api.ts";
 import { GoalJudge, JUDGE_EVENT_KINDS, judgeMission } from "../../mission/src/judge/index.ts";
-import { buildMissionReport } from "../../mission/src/kanban/report.ts";
+import { buildMissionReport, openSteps, unjudgedVerdict } from "../../mission/src/kanban/report.ts";
+import { acceptCard, cardOfBody, reportOf } from "../../mission/src/card/accept.ts";
+import type { CardReport } from "../../mission/src/card/types.ts";
+import { clip } from "../../mission/src/util/text.ts";
 import type { KanbanProjection } from "../../mission/src/kanban/project.ts";
 import { APPROVAL_REFUSAL, blockOf, isStoppedReason, stopReason } from "../../mission/src/plan/resume.ts";
 import { byTime, isOwnerQuestion } from "../../mission/src/findings/consume.ts";
@@ -328,7 +331,42 @@ export function createOverlordJudge(
       return undefined;
     }
   };
-  const lastOutcomeByMission = new Map<string, { met: boolean; verdict: string }>();
+  const lastOutcomeByMission = new Map<string, { met: boolean; verdict: string; noGoals?: boolean }>();
+  // What a report with no goals must still name (v1.4.7 nc2). All of it is read from the ledger, so a restart says the same.
+  const resumedFrom = new Map<string, string>(); // a Continue's task -> the task it took over from
+  const cardReviews = new Map<string, CardReport | null>(); // the report each card task was last reviewed with
+  const openCards = new Map<string, { mission_id: string; said: string }>(); // accepted card tasks that were not fully checked
+  /** An accepted card, judged again from its review: what was left unchecked, or nothing. */
+  const noteCard = (task_id: string): void => {
+    const task = taskStore.get(task_id);
+    const card = task && cardOfBody(task.body)?.card;
+    if (!task?.mission_id || !card) return;
+    const report = cardReviews.get(task_id);
+    cardReviews.delete(task_id);
+    const d = acceptCard(card, report, 1);
+    const says = (misses: Array<{ says: string }>) => misses.map((m) => `"${clip(m.says, 80)}"`).join(" and ");
+    const how =
+      report?.status === "failed" ? "ended without its result"
+      : d.failed.length > 0 ? `did not pass its check ${says(d.failed)} and was taken as it is`
+      : d.unchecked.length > 0 ? `could not check ${says(d.unchecked)}`
+      : "";
+    if (how) openCards.set(task_id, { mission_id: task.mission_id, said: `card ${card.card_no} of ${card.cards} (${clip(card.title, 80)}) ${how}` });
+    else openCards.delete(task_id);
+  };
+  /** The run's cards and steps that were not fully checked. A Continue's steps replace the same steps of the task it took over. */
+  const openInRun = (mission_id: string, run: number): string[] => {
+    const cards = [...openCards].filter(([task_id, c]) => c.mission_id === mission_id && plan.runOfTask(mission_id, task_id) === run).map(([, c]) => c.said);
+    const byTask = runResults(mission_id, run) ?? new Map<string, StepResult[]>();
+    const standing = new Map(byTask);
+    for (const [task_id, results] of byTask) {
+      const again = new Set(results.map((r) => r.step));
+      for (let old = resumedFrom.get(task_id); old; old = resumedFrom.get(old)) {
+        const before = standing.get(old);
+        if (before) standing.set(old, before.filter((r) => !again.has(r.step)));
+      }
+    }
+    return [...cards, ...openSteps([...standing.values()].flat())];
+  };
   let endedCandidates: Array<{ mission_id: string; state: "done" | "failed" | "stopped"; run: number; reason?: string; at?: string }> = [];
   /** After a batch (so a replay sees the report:* lines already there first): one plain report per ended run, in Agent Chat and on its board card. */
   const postEndReports = async (cursor: number): Promise<void> => {
@@ -355,12 +393,13 @@ export function createOverlordJudge(
           : c.state === "stopped"
             ? { met: false, verdict: c.reason ? `Stopped (${c.reason}).` : "Stopped by owner." }
             : { met: false, verdict: c.reason ? `Objective not met: ${c.reason}` : "Objective not met." };
+      const unjudged = c.state === "done" && lastOutcomeByMission.get(c.mission_id)?.noGoals === true;
       const report = buildMissionReport({
         mission_id: c.mission_id,
         state: c.state,
         objective,
         met: outcome.met,
-        verdict: outcome.verdict,
+        verdict: unjudged ? unjudgedVerdict(openInRun(c.mission_id, c.run)) : outcome.verdict,
         stepResults,
         fallbackSteps,
         ...(c.run > 1 ? { run: c.run } : {}),
@@ -479,7 +518,10 @@ export function createOverlordJudge(
       // A Continue's task takes over from the blocked one (also when the ledger is replayed after a restart)
       try {
         const of = (JSON.parse(q.body) as { resume_of?: unknown }).resume_of;
-        if (typeof of === "string" && of) markTakenOver(of);
+        if (typeof of === "string" && of) {
+          markTakenOver(of);
+          if (typeof q.task_id === "string") resumedFrom.set(q.task_id, of);
+        }
       } catch {
         /* not a JSON body */
       }
@@ -493,13 +535,19 @@ export function createOverlordJudge(
       const mid = typeof p.mission_id === "string" ? p.mission_id : taskStore.get(p.task_id)?.mission_id;
       if (mid) recordStepResults(mid, p.task_id, p.step_results as StepResult[], false);
     }
+    if (ev.kind === "task_result" && ev.imported !== 1 && typeof p.task_id === "string") {
+      // as the card lane reads it (mission/src/card/accept.ts): only this node's own ledger, the report rides the review
+      if (p.outcome === "review") cardReviews.set(p.task_id, reportOf(p.report));
+      if (p.outcome === "accepted") noteCard(p.task_id);
+    }
     if (ev.kind === "mission_msg" && typeof p.msg_id === "string" && p.msg_id.startsWith("report:") && typeof p.mission_id === "string") {
       reportedMissions.add(p.msg_id);
       if (p.report && typeof p.report === "object") lastReports.set(p.mission_id, p.report as MissionReport);
     }
     if (ev.kind === "mission_goal_confirmed" && typeof p.mission_id === "string") {
       const met = p.outcome === "done";
-      lastOutcomeByMission.set(p.mission_id, { met, verdict: met ? (p.by === "overlord" ? "Objective met." : "Objective met (confirmed by the owner).") : "Objective not met." });
+      const noGoals = p.by === "overlord" && p.note === "no success goals"; // judge/turn.ts finishByItself
+      lastOutcomeByMission.set(p.mission_id, { met, noGoals, verdict: met ? (p.by === "overlord" ? "Objective met." : "Objective met (confirmed by the owner).") : "Objective not met." });
     }
     if (ev.kind === "notification" && typeof p.id === "string" && !memRows.get(p.id)) {
       // restart: the row was written before; replay it (and its card's open action) without a new event (the payload is the row it wrote)
@@ -527,6 +575,7 @@ export function createOverlordJudge(
   const trim = (held: Set<string>): void => {
     for (const id of [...reportedMissions]) if (!held.has(reportMissionOf(id))) reportedMissions.delete(id);
     for (const m of [...lastReports.keys()]) if (!held.has(m)) lastReports.delete(m);
+    for (const [task_id, c] of openCards) if (!held.has(c.mission_id)) openCards.delete(task_id);
     for (const k of [...stepResultsByMission.keys()]) if (!held.has(k.slice(0, k.lastIndexOf("#")))) stepResultsByMission.delete(k);
   };
 

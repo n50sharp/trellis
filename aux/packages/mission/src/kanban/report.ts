@@ -1,5 +1,7 @@
 // plain-words mission end report for Agent Chat and the mission's board card.
+// docs/v1.4.7/README.md nc2: a mission nothing judged never says "Objective met".
 import { clockText, type StepResult, type WatchResult } from "../runner/steps.ts";
+import { clip } from "../util/text.ts";
 
 export interface ReportPicture {
   label: string;
@@ -135,6 +137,24 @@ function stepFromResult(r: StepResult): ReportStep {
     ...(targets.length > 0 ? { targets } : {}),
     ...(pictures.length > 0 ? { pictures } : {}),
   };
+}
+
+/** Each step of a run that was not fully checked, in the owner's words. */
+export function openSteps(results: StepResult[]): string[] {
+  return results.flatMap((r) => {
+    const how = r.skipped ? "was skipped" : !r.confirmed ? "was not confirmed" : r.doubt ? "was not fully checked" : "";
+    return how ? [`step ${r.step} (${clip(r.instruction, 80)}) ${how}`] : [];
+  });
+}
+
+/**
+ * The verdict of a mission that ended done by itself with no goals: nothing judged the result, so it never says "met".
+ * `open` names each card or step that was not fully checked.
+ */
+export function unjudgedVerdict(open: string[]): string {
+  return open.length === 0
+    ? "Finished, but not checked: the mission had no goals."
+    : `Finished, but not fully checked: ${clip(open.join("; "), 400)}. The mission had no goals.`;
 }
 
 /** Builds one plain-words report for Agent Chat and the mission's board card. */
