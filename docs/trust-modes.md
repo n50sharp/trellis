@@ -1,5 +1,7 @@
 # The three trust modes (owner guide)
 
+> **Older page, kept for reference.** For version 1.4.6 read the [manual, section 5](MANUAL.md#5-modes-and-approvals).
+
 A mission runs in one of three modes. The mode decides what the agents may do on a screen **without you**. It is a setting, not a gate: a mode means exactly what is written here and nothing more.
 
 ## What each mode means

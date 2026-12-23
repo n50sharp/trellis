@@ -1,5 +1,7 @@
 # Trellis setup guide (for the owner)
 
+> **Older page, kept for reference.** For version 1.4.6 read [INSTALL.md](INSTALL.md).
+
 Plain steps to get the overlord and your machines running. Do this from a computer browser.
 
 ## 1. Start setup on the overlord (the Linux box)
