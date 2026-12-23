@@ -322,3 +322,83 @@ test("GET /mission/api/<id>/judgement: rows, outcome, state, waiting_for_owner; 
     }
   });
 });
+
+// --- a met goal counts only with proof recorded for this mission (an evidence ref or a finding id) ---
+
+/** f-2 has no evidence refs, so only its finding id can prove anything. */
+const PROOF_FINDINGS: JudgeFinding[] = [...FINDINGS, { finding_id: "f-2", task_id: "t-2", text: "the delay was 20 min", evidence_refs: [] }];
+
+/** A reply with both goals met, citing the given refs. */
+const met = (one: string[], two: string[]): TurnReply => ({
+  text: JSON.stringify({ rows: [one, two].map((evidence_refs, i) => ({ criterion: i + 1, verdict: "met", evidence_refs, reason: "seen" })) }),
+});
+
+/** Judge one fresh mission with the given replies. */
+async function judgeProof(replies: TurnReply[], findings: JudgeFinding[], check: (r: { out: Awaited<ReturnType<typeof judgeMission>>; prompts: string[]; state: string; core: FakeCore }) => void): Promise<void> {
+  await withMission(async ({ api, core, mission_id }) => {
+    const turn = fakeTurn([...replies]);
+    const out = await judgeMission({ missions: api, findings: () => findings, runTurn: turn.run, append: (e) => core.append(e) }, mission_id);
+    check({ out, prompts: turn.seen.map((s) => s.prompt), state: api.get({ mission_id }).mission.state, core });
+  });
+}
+
+/** Two model turns, the listed goals turned unknown, the others kept, the mission left for the owner. */
+function assertUnproven(r: Parameters<Parameters<typeof judgeProof>[2]>[0], unproven: number[]): void {
+  assert.equal(r.prompts.length, 2, "one correction turn, never more");
+  assert.equal(r.out.state, "judged");
+  assert.equal(r.state, "judging");
+  assert.ok(!r.core.kinds().includes("mission_goal_confirmed"));
+  const rows = r.core.events.find((e) => e.kind === "mission_goal_judgement")!.payload.criteria as { criterion: number; verdict: string; evidence_refs: string[]; reason: string }[];
+  assert.deepEqual(rows.map((x) => x.verdict), [1, 2].map((n) => (unproven.includes(n) ? "unknown" : "met")));
+  for (const x of rows) {
+    if (!unproven.includes(x.criterion)) {
+      assert.deepEqual(x.evidence_refs, ["sha256:aa"]);
+      continue;
+    }
+    assert.deepEqual(x.evidence_refs, []);
+    assert.match(x.reason, /no recorded proof/i);
+  }
+}
+
+/** The second prompt, without the repeated first prompt, names goal 2 and what may be cited. */
+function assertCorrection(prompts: string[]): void {
+  const correction = prompts[1]!.replace(prompts[0]!, "");
+  for (const want of [/goal 2\b/i, /\bf-1\b/, /\bf-2\b/, /sha256:aa/]) assert.match(correction, want);
+}
+
+test("a real evidence ref and a finding id of a finding with no refs both count as proof", async () => {
+  await judgeProof([met(["sha256:aa"], ["f-2"])], PROOF_FINDINGS, (r) => {
+    assert.equal(r.out.state, "done");
+    assert.equal(r.state, "done");
+    assert.equal(r.prompts.length, 1);
+    assert.match(r.prompts[0]!, /finding id/i);
+  });
+});
+
+test("a met goal with no proof is asked again, then becomes unknown", async () => {
+  await judgeProof([met(["sha256:aa"], []), met(["sha256:aa"], [])], PROOF_FINDINGS, (r) => {
+    assertUnproven(r, [2]);
+    assertCorrection(r.prompts);
+  });
+});
+
+test("a met goal citing a made-up reference is asked again, then becomes unknown", async () => {
+  await judgeProof([met(["sha256:aa"], ["sha256:zz"]), met(["sha256:aa"], ["sha256:zz"])], PROOF_FINDINGS, (r) => {
+    assertUnproven(r, [2]);
+    assertCorrection(r.prompts);
+  });
+});
+
+test("with no findings at all no goal can be met", async () => {
+  await judgeProof([met(["sha256:aa"], ["sha256:aa"]), met(["sha256:aa"], ["sha256:aa"])], [], (r) => assertUnproven(r, [1, 2]));
+});
+
+test("a corrected second reply with proof ends the mission done", async () => {
+  for (const proof of ["sha256:aa", "f-2"]) {
+    await judgeProof([met(["sha256:aa"], []), met(["sha256:aa"], [proof])], PROOF_FINDINGS, (r) => {
+      assert.equal(r.prompts.length, 2);
+      assert.equal(r.out.state, "done");
+      assert.equal(r.state, "done");
+    });
+  }
+});

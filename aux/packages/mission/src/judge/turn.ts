@@ -7,8 +7,10 @@
 // - specs/009-missions/tasks.md
 //
 // When a mission is `judging`, one overlord agent turn gets the success criteria and the findings (text plus
-// evidence refs) and answers with JSON rows {criterion, verdict met|unmet|unknown, evidence_refs[], reason}. An
-// invalid reply gets one repair turn. A valid reply is appended as `mission_goal_judgement`; the mission stays
+// evidence refs) and answers with JSON rows {criterion, verdict met|unmet|unknown, evidence_refs[], reason}. A met
+// row counts only when evidence_refs names a finding id or an evidence ref recorded for this mission
+// (docs/v1.4.7/README.md, nc1). An invalid reply, or a met row without that, gets one repair turn; a row still
+// without it then becomes unknown. A valid reply is appended as `mission_goal_judgement`; the mission stays
 // `judging` when a goal is unmet or unclear, until the owner confirms or overrides (confirm.ts). When there are no
 // goals (no model turn at all) or every row is met, the mission ends done at once with no Confirm. The caps apply:
 // a cap hit (or a reply still invalid after the repair) leaves the mission `judging` with an alert, nothing is auto-decided.
@@ -79,8 +81,9 @@ export function judgingPrompt(m: { mission_id: string; objective: string; succes
       : ["  (none)"]),
     "",
     "Answer with JSON only, one row per criterion:",
-    '{"rows":[{"criterion":1,"verdict":"met|unmet|unknown","evidence_refs":["sha256:..."],"reason":"..."}]}',
-    "Use unknown when the findings do not show it either way. Cite only evidence refs listed above.",
+    '{"rows":[{"criterion":1,"verdict":"met|unmet|unknown","evidence_refs":["<finding id or evidence ref>"],"reason":"..."}]}',
+    "Use unknown when the findings do not show it either way.",
+    "A met row must put in evidence_refs at least one finding id or evidence ref listed above. Cite only those.",
   ].join("\n");
 }
 
@@ -122,6 +125,21 @@ export function parseJudgementReply(text: string, criteria: string[]): { ok: tru
   const missing = criteria.map((_, i) => i + 1).filter((n) => !byNo.has(n));
   if (missing.length) return { ok: false, error: `criteria not judged: ${missing.join(", ")}` };
   return { ok: true, rows: [...byNo.values()].sort((a, b) => a.criterion - b.criterion) };
+}
+
+const NO_PROOF = "Not counted as met: no recorded proof was named for this goal.";
+
+/** Met rows that name neither a finding id nor an evidence ref in `recorded`. */
+function unproven(rows: readonly JudgementRow[], recorded: ReadonlySet<string>): JudgementRow[] {
+  return rows.filter((r) => r.verdict === "met" && !r.evidence_refs.some((x) => recorded.has(x)));
+}
+
+/** What the correction turn is told: which goals lack proof and what may be cited. */
+function proofError(rows: readonly JudgementRow[], recorded: ReadonlySet<string>): string {
+  const goals = `${rows.map((r) => `goal ${r.criterion}`).join(", ")}: marked met without recorded proof`;
+  return recorded.size
+    ? `${goals}. A met row must cite at least one of: ${[...recorded].join(", ")}. If none shows it, answer unknown.`
+    : `${goals}. Nothing is recorded for this mission, so answer unknown or unmet.`;
 }
 
 /** The cap that stopped a turn, or null (a thrown E_CAP_REACHED or a budget-stop reply). */
@@ -200,7 +218,9 @@ export async function judgeMission(deps: JudgeTurnDeps, mission_id: string): Pro
     await finishByItself(deps, mission_id, judgement_id, []);
     return { state: "done", judgement_id, event_id, rows: [] };
   }
-  let prompt = judgingPrompt({ mission_id, objective: m.objective ?? m.text ?? "", success_criteria: criteria }, deps.findings(mission_id));
+  const findings = deps.findings(mission_id);
+  const recorded = new Set(findings.flatMap((f) => [f.finding_id, ...f.evidence_refs]));
+  let prompt = judgingPrompt({ mission_id, objective: m.objective ?? m.text ?? "", success_criteria: criteria }, findings);
   let error = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
     let r: { reply?: TurnReply; error?: unknown };
@@ -214,25 +234,28 @@ export async function judgeMission(deps: JudgeTurnDeps, mission_id: string): Pro
     if (cap) return alert(deps, mission_id, `cap_reached: ${cap}`, now().toISOString());
     const text = r.reply?.text ?? "";
     const parsed = parseJudgementReply(text, criteria);
-    if (parsed.ok) {
+    const lacking = parsed.ok ? unproven(parsed.rows, recorded) : [];
+    // A valid reply is taken when every met row has proof, or on the last attempt with those rows turned unknown.
+    if (parsed.ok && (lacking.length === 0 || attempt === 2)) {
+      const rows = parsed.rows.map((r): JudgementRow => (lacking.includes(r) ? { ...r, verdict: "unknown", evidence_refs: [], reason: NO_PROOF } : r));
       const judgement_id = deps.newId?.() ?? `j-${ulid(now().getTime())}`;
       const payload = {
         mission_id,
         judgement_id,
-        criteria: parsed.rows,
-        text: judgementText(parsed.rows),
-        actions: allGoalsMet(parsed.rows) ? [] : ["confirm", "override"],
+        criteria: rows,
+        text: judgementText(rows),
+        actions: allGoalsMet(rows) ? [] : ["confirm", "override"],
         by: "overlord",
         at: now().toISOString(),
       };
       const { event_id } = await appendOne(deps, "mission_goal_judgement", payload);
-      if (allGoalsMet(parsed.rows)) {
-        await finishByItself(deps, mission_id, judgement_id, parsed.rows);
-        return { state: "done", judgement_id, event_id, rows: parsed.rows };
+      if (allGoalsMet(rows)) {
+        await finishByItself(deps, mission_id, judgement_id, rows);
+        return { state: "done", judgement_id, event_id, rows };
       }
-      return { state: "judged", judgement_id, event_id, rows: parsed.rows };
+      return { state: "judged", judgement_id, event_id, rows };
     }
-    error = parsed.error;
+    error = parsed.ok ? proofError(lacking, recorded) : parsed.error;
     prompt = [`Your judgement was refused: ${error}`, "Answer again with the corrected JSON only, in the same format.", "", prompt].join("\n");
   }
   return alert(deps, mission_id, `judgement_invalid: ${error}`, now().toISOString());
