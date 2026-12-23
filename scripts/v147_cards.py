@@ -120,9 +120,10 @@ CARDS = [
    steps=["Why (read in the code, not seen live): when the desktop helper does not answer a click, typing or a control action in time, or the link drops after the request was written, the agent gets a plain failure, and app_op even names the next way to try. The act may have happened, so a second Send or Save can happen twice.",
           "Tell the two cases apart: surely not sent (refused before sending) stays as it is. Possibly done gets its own answer: it may have happened, take a new desktop_snapshot and check before doing it again. No 'next rung' line on it.",
           "After such an answer the kept picture and refs of that window are dropped, as after a delivered act, so the agent has to look first. A lost answer to a read or a picture stays a normal failure.",
-          "app_op: the same for a learned desktop operation that changes something. Never repeat an act by itself."],
+          "app_op: the same for a learned desktop operation that changes something. Never repeat an act by itself.",
+          "ORCHESTRATOR DECISION (24 Dec, after review 1): the helper's limit for the act request MAY be shortened below the tool's 60 s (30 s, as input has), so the 'may have happened' answer reaches the agent before the tool gives up. Count the looks before the act too: if the sum can still pass 60 s, desktop_act and app_op answer it themselves just before their own limit. One test with the real limits and a silent invoke, through the tool. For a lost typing answer drop the words 'did not go through'."],
    test="red on main (quote): a helper that never answers a click, one that closes the link after the request was written, one that refuses before sending, and one that never answers a snapshot",
-   out="web page actions, the helper script (.ps1), time limits, any live Ryzen desktop run."),
+   out="web page actions, the helper script (.ps1), time limits other than the act limit of the last step, any live Ryzen desktop run."),
 
  C(key="nc5", kind="fix", who="t3-claude", pts=3, wave=2, go=GO147,
    title="v1.4.7 nc5: a list or object a model sends as text reaches the tool as a list or object",
