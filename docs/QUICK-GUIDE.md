@@ -1,6 +1,7 @@
 # Kheira quick guide
 
-The basics, for someone whose Kheira is already installed. Everything else is in the [manual](MANUAL.md).
+The basics, for an operations team whose Kheira is already installed. Everything else is in the [manual](MANUAL.md).
+The ships, flights, programs and addresses in the examples are made up. Use the names from your own software.
 
 ## 1. Open it
 
@@ -12,8 +13,10 @@ is on the right.
 
 Type in the chat as you would to a person:
 
-- *"Open notepad and write a shopping list for a barbecue."*
-- *"Open https://news.example.com and tell me the three top stories."*
+- *"Open the berth planner and tell me which berths are free tonight."*
+- *"Open https://gates.example.com and list the flights that have no gate."*
+
+Start with questions like these, which only read. Ask for changes once you have seen it find the right screen.
 
 The agent does the steps, shows them, and tells you the result.
 
@@ -26,7 +29,8 @@ tab, press **Attach this tab** in the add-on, and ask. Only attached tabs are sh
 
 1. Pick **New mission** in the mission list at the top.
 2. Write the objective in one clear sentence. Say which app or address to use and what the finished result looks like:
-   *"In the price list at https://shop.example.com, find the ten cheapest chairs and give me a table with name and price."*
+   *"In the stock system at https://stock.example.com, find the parts below their minimum level and give me a table with
+   part, stock and minimum."*
 3. Read the plan in the chat. Press **Approve**, or **Change** and say what should be different.
 4. Follow it in the chat. A chip at the top tells you when a mission is waiting for you.
 
@@ -48,7 +52,7 @@ deletes, in any mode**, so say clearly what it must not touch.
 
 ## 7. Teach it
 
-Say *"watch me do 'weekly report'"*, do the task once in the app, then say *"stop learning"* and keep what it saved. Kheira can
+Say *"watch me do 'shift handover report'"*, do the task once in the app, then say *"stop learning"* and keep what it saved. Kheira can
 repeat it later. *"Show my skills"* lists what it knows.
 
 ## Handy words
@@ -56,10 +60,10 @@ repeat it later. *"Show my skills"* lists what it knows.
 | Say | To |
 |---|---|
 | `new chat` | start fresh |
-| `/steer use the blue one` | add a hint while it works |
+| `/steer use berth 8, not berth 7` | add a hint while it works |
 | `/btw what have you found so far?` | ask on the side without disturbing it |
 | `show the plan` | see the steps |
-| `what do you remember about ...` | search its memory |
+| `what do you remember about berth 8` | search its memory |
 | `hide the steps` | keep the chat short |
 
 ## When it goes wrong
