@@ -1,4 +1,4 @@
-"""Kheira v1.4.7 cards: five ideas taken from NVIDIA NOCA (docs/v1.4.7/README.md). BUILD ONLY, no install (Cheng 23 Dec 2026).
+"""Kheira v1.4.7 cards: five ideas taken from NVIDIA NOCA, plus nc6 which completes nc1 (docs/v1.4.7/README.md). BUILD ONLY, no install (Cheng 23 Dec 2026).
 
 Same structure, owner-locked tier/lane rules and checks as scripts/v140_cards.py. DRY RUN by default.
 Usage: python3 scripts/v147_cards.py [--wave=N] [--only=k,k] [--md] [--body=key]     dry run (checks + table)
@@ -136,7 +136,18 @@ CARDS = [
    test="red on main (quote): object as text, list as text, nested, text that only looks like JSON in a text field, a field that allows both, broken JSON",
    out="mending broken JSON, changing tool schemas, the vendored pi package."),
 
- C(key="nc3", kind="fix", who="t3-claude", pts=5, wave=2, after=["nc2"], go=GO147,
+ C(key="nc6", kind="fix", who="t3-claude", pts=3, wave=2, after=["nc1", "nc2"], go=GO147,
+   title="v1.4.7 nc6: confirmed steps and accepted cards count as proof when a mission's goals are checked",
+   owns=[AN + "overlord_judge.ts", AN + "judge_auto.test.ts", MI + "judge/turn.ts", MI + "judge/judge.test.ts", MI + "judge/index.ts", MI + "judge/work_proof.ts", LEARN],
+   accept=ACC("mission", "aux-node"),
+   steps=["Why (read in the code by the orchestrator): judgeMission sees only mission_finding rows. The tool text tells agents a finding is never needed to finish a step, so a mission whose steps or cards all went well can have none. Since nc1 every goal of such a mission turns unknown and it waits for the owner. The plan rule is: no new question in a normal run. First a test that shows it on main; if it does not happen, stop and say so.",
+          "Give the judge, beside the findings, what the runner itself confirmed in this run: each step with confirmed true and its evidence line, and each accepted card with its answer fields and its gates that were met. Each has a stable id the judge can cite, listed in the prompt like a finding.",
+          "Say in the prompt how sure it is: a step with doubt or lenient, and a card or gate that was not fully checked, is listed as 'not fully checked' and may not be the only proof of a met goal. Skipped, failed and superseded work is not listed. Only the current run counts, not an earlier run of the mission.",
+          "The nc1 rule stays: a met goal must cite a listed id. The same after a restart of the main machine (step results and card results are rebuilt from the ledger). No extra model call; keep the list short with a cap and say so when lines were left out."],
+   test="red on main (quote): goals and confirmed steps with no finding end the mission done; the same with an accepted card; a goal citing only a doubtful step stays unknown; an earlier run's step cannot be cited; after a restart",
+   out="how steps and cards are checked, the report's words (nc2), the finding tool, any live Ryzen run."),
+
+ C(key="nc3", kind="fix", who="t3-claude", pts=5, wave=3, after=["nc2", "nc6"], go=GO147,
    title="v1.4.7 nc3: after a machine drops out, a mission goes on from its step and does not start over",
    owns=[AN + "fleet.ts", AN + "fleet.test.ts", AN + "overlord_judge.ts", AN + "overlord_chat.ts", AN + "missions.ts", AN + "missions.test.ts", MI + "card/accept.ts", MI + "card/*.test.ts",
          MI + "plan/resume.ts", MI + "plan/*.test.ts", MI + "runner/turn_text.ts", MI + "runner/run.ts", MI + "runner/step_loop.ts", MI + "runner/card_loop.ts", MI + "runner/resume_drop.test.ts",

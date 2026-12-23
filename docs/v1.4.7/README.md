@@ -42,7 +42,12 @@ nc2 was seen live: `~/kheira-test-results/20261223T0011Z_v1.4.6_claude-opus-5-6/
   Ryzen shows no globe (docs/v1.4.0/cu45/probe-20261223.md).
 - NOCA as a package: a research release (0.0.2) whose command line runs on Windows only through WSL2.
 
-## Rules for all five cards
+## Added 24 Dec: nc6
+
+nc1 asks for recorded proof, but the judge saw only findings, which an agent may leave out. nc6 lets confirmed steps and accepted cards count as
+proof too, so a normal run with goals still ends by itself. Found by reading the code while merging nc2; not seen live.
+
+## Rules for all cards
 
 - No new question to the owner in a normal run. A finding with no picture hash still counts as proof when the judge names its finding id
   (`aux-node/src/overlord_web.ts` recordFinding writes `evidence_refs: []`).
