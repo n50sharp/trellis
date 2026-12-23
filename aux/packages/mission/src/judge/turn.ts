@@ -6,10 +6,11 @@
 //   the goal judgement; a cap hit is visible, never a silent retry)
 // - specs/009-missions/tasks.md
 //
-// When a mission is `judging`, one overlord agent turn gets the success criteria and the findings (text plus
-// evidence refs) and answers with JSON rows {criterion, verdict met|unmet|unknown, evidence_refs[], reason}. A met
-// row counts only when evidence_refs names a finding id or an evidence ref recorded for this mission
-// (docs/v1.4.7/README.md, nc1). An invalid reply, or a met row without that, gets one repair turn; a row still
+// When a mission is `judging`, one overlord agent turn gets the success criteria, the findings (text plus
+// evidence refs) and the work the runner confirmed in this run (work_proof.ts) and answers with JSON rows
+// {criterion, verdict met|unmet|unknown, evidence_refs[], reason}. A met row counts only when evidence_refs names a
+// finding id, an evidence ref recorded for this mission, or a fully checked line of that work
+// (docs/v1.4.7/README.md, nc1 and nc6). An invalid reply, or a met row without that, gets one repair turn; a row still
 // without it then becomes unknown. A valid reply is appended as `mission_goal_judgement`; the mission stays
 // `judging` when a goal is unmet or unclear, until the owner confirms or overrides (confirm.ts). When there are no
 // goals (no model turn at all) or every row is met, the mission ends done at once with no Confirm. The caps apply:
@@ -21,6 +22,7 @@ import type { NotificationsPort } from "../chat/alerts.ts";
 import type { RunTurnFn, TurnReply } from "../plan/turn.ts";
 import type { AppendFn } from "../store/api.ts";
 import { ulid } from "../store/api.ts";
+import { capProof, type WorkProof } from "./work_proof.ts";
 
 export type Verdict = "met" | "unmet" | "unknown";
 export const VERDICTS: readonly Verdict[] = ["met", "unmet", "unknown"];
@@ -51,6 +53,8 @@ export interface JudgeMissionsPort {
 export interface JudgeTurnDeps {
   missions: JudgeMissionsPort;
   findings: (mission_id: string) => JudgeFinding[];
+  /** The steps and cards the runner confirmed in the mission's current run. */
+  proof?: (mission_id: string) => WorkProof[];
   runTurn: RunTurnFn;
   append: AppendFn;
   /** The existing notifications table (chat alerts); a cap hit or an unusable reply raises a row here. */
@@ -67,9 +71,9 @@ export type JudgeOutcome =
   | { state: "done"; judgement_id: string; event_id: string; rows: JudgementRow[] }
   | { state: "judging"; alert: string };
 
-export function judgingPrompt(m: { mission_id: string; objective: string; success_criteria: string[] }, findings: JudgeFinding[]): string {
+export function judgingPrompt(m: { mission_id: string; objective: string; success_criteria: string[] }, findings: JudgeFinding[], work: { listed: WorkProof[]; left_out: number }): string {
   return [
-    "You are the overlord judge. Judge each success criterion of this mission against the findings only.",
+    "You are the overlord judge. Judge each success criterion of this mission against the findings and the confirmed work listed below only.",
     "",
     `Mission: ${m.mission_id}`,
     `Objective: ${m.objective}`,
@@ -79,11 +83,19 @@ export function judgingPrompt(m: { mission_id: string; objective: string; succes
     ...(findings.length
       ? findings.map((f) => `  ${f.finding_id}${f.task_id ? ` [${f.task_id}]` : ""}: ${f.text} refs=[${f.evidence_refs.join(", ")}]`)
       : ["  (none)"]),
+    ...(work.listed.length
+      ? [
+          "Confirmed by the runner in this run of the mission (id: what it shows):",
+          ...work.listed.map((w) => `  ${w.id}${w.checked ? "" : " [not fully checked]"}: ${w.text}`),
+          ...(work.left_out ? [`  (${work.left_out} more lines were left out)`] : []),
+          "A line marked [not fully checked] may not be the only proof of a met goal.",
+        ]
+      : []),
     "",
     "Answer with JSON only, one row per criterion:",
     '{"rows":[{"criterion":1,"verdict":"met|unmet|unknown","evidence_refs":["<finding id or evidence ref>"],"reason":"..."}]}',
-    "Use unknown when the findings do not show it either way.",
-    "A met row must put in evidence_refs at least one finding id or evidence ref listed above. Cite only those.",
+    "Use unknown when nothing listed shows it either way.",
+    "A met row must put in evidence_refs at least one finding id, evidence ref or confirmed line id listed above. Cite only those.",
   ].join("\n");
 }
 
@@ -128,8 +140,9 @@ export function parseJudgementReply(text: string, criteria: string[]): { ok: tru
 }
 
 const NO_PROOF = "Not counted as met: no recorded proof was named for this goal.";
+const WEAK_PROOF = "Not counted as met: the only proof named was not fully checked.";
 
-/** Met rows that name neither a finding id nor an evidence ref in `recorded`. */
+/** Met rows that name nothing in `recorded`: no finding id, evidence ref or fully checked line. */
 function unproven(rows: readonly JudgementRow[], recorded: ReadonlySet<string>): JudgementRow[] {
   return rows.filter((r) => r.verdict === "met" && !r.evidence_refs.some((x) => recorded.has(x)));
 }
@@ -138,8 +151,8 @@ function unproven(rows: readonly JudgementRow[], recorded: ReadonlySet<string>):
 function proofError(rows: readonly JudgementRow[], recorded: ReadonlySet<string>): string {
   const goals = `${rows.map((r) => `goal ${r.criterion}`).join(", ")}: marked met without recorded proof`;
   return recorded.size
-    ? `${goals}. A met row must cite at least one of: ${[...recorded].join(", ")}. If none shows it, answer unknown.`
-    : `${goals}. Nothing is recorded for this mission, so answer unknown or unmet.`;
+    ? `${goals}. A met row must cite at least one of: ${[...recorded].join(", ")}. A line not fully checked does not count alone. If none shows it, answer unknown.`
+    : `${goals}. Nothing fully checked is recorded for this mission, so answer unknown or unmet.`;
 }
 
 /** The cap that stopped a turn, or null (a thrown E_CAP_REACHED or a budget-stop reply). */
@@ -219,8 +232,11 @@ export async function judgeMission(deps: JudgeTurnDeps, mission_id: string): Pro
     return { state: "done", judgement_id, event_id, rows: [] };
   }
   const findings = deps.findings(mission_id);
-  const recorded = new Set(findings.flatMap((f) => [f.finding_id, ...f.evidence_refs]));
-  let prompt = judgingPrompt({ mission_id, objective: m.objective ?? m.text ?? "", success_criteria: criteria }, findings);
+  const work = capProof(deps.proof?.(mission_id) ?? []);
+  // What proves a goal by itself, and what is listed but never enough alone
+  const recorded = new Set([...findings.flatMap((f) => [f.finding_id, ...f.evidence_refs]), ...work.listed.filter((w) => w.checked).map((w) => w.id)]);
+  const weak = new Set(work.listed.filter((w) => !w.checked).map((w) => w.id));
+  let prompt = judgingPrompt({ mission_id, objective: m.objective ?? m.text ?? "", success_criteria: criteria }, findings, work);
   let error = "";
   for (let attempt = 1; attempt <= 2; attempt++) {
     let r: { reply?: TurnReply; error?: unknown };
@@ -237,7 +253,7 @@ export async function judgeMission(deps: JudgeTurnDeps, mission_id: string): Pro
     const lacking = parsed.ok ? unproven(parsed.rows, recorded) : [];
     // A valid reply is taken when every met row has proof, or on the last attempt with those rows turned unknown.
     if (parsed.ok && (lacking.length === 0 || attempt === 2)) {
-      const rows = parsed.rows.map((r): JudgementRow => (lacking.includes(r) ? { ...r, verdict: "unknown", evidence_refs: [], reason: NO_PROOF } : r));
+      const rows = parsed.rows.map((r): JudgementRow => (lacking.includes(r) ? { ...r, verdict: "unknown", evidence_refs: [], reason: r.evidence_refs.some((x) => weak.has(x)) ? WEAK_PROOF : NO_PROOF } : r));
       const judgement_id = deps.newId?.() ?? `j-${ulid(now().getTime())}`;
       const payload = {
         mission_id,

@@ -334,10 +334,10 @@ const met = (one: string[], two: string[]): TurnReply => ({
 });
 
 /** Judge one fresh mission with the given replies. */
-async function judgeProof(replies: TurnReply[], findings: JudgeFinding[], check: (r: { out: Awaited<ReturnType<typeof judgeMission>>; prompts: string[]; state: string; core: FakeCore }) => void): Promise<void> {
+async function judgeProof(replies: TurnReply[], findings: JudgeFinding[], check: (r: { out: Awaited<ReturnType<typeof judgeMission>>; prompts: string[]; state: string; core: FakeCore }) => void, proof?: Proof[]): Promise<void> {
   await withMission(async ({ api, core, mission_id }) => {
     const turn = fakeTurn([...replies]);
-    const out = await judgeMission({ missions: api, findings: () => findings, runTurn: turn.run, append: (e) => core.append(e) }, mission_id);
+    const out = await judgeMission({ missions: api, findings: () => findings, runTurn: turn.run, append: (e) => core.append(e), ...(proof ? { proof: () => proof } : {}) }, mission_id);
     check({ out, prompts: turn.seen.map((s) => s.prompt), state: api.get({ mission_id }).mission.state, core });
   });
 }
@@ -401,4 +401,50 @@ test("a corrected second reply with proof ends the mission done", async () => {
       assert.equal(r.state, "done");
     });
   }
+});
+
+// --- nc6: what the runner confirmed (steps, cards) is proof too ---
+
+type Proof = { id: string; text: string; checked: boolean };
+const item = (id: string, checked = true): Proof => ({ id, text: `did ${id}`, checked });
+const rowsOf = (core: FakeCore) => core.events.find((e) => e.kind === "mission_goal_judgement")!.payload.criteria as { verdict: string; reason: string }[];
+
+test("a fully checked proof item counts as proof", async () => {
+  await judgeProof([met(["step:t-1:1"], ["step:t-1:1"])], [], (r) => {
+    assert.match(r.prompts[0]!, /^ {2}step:t-1:1: did step:t-1:1$/m);
+    assert.equal(r.out.state, "done");
+  }, [item("step:t-1:1")]);
+});
+
+test("a proof item not fully checked does not count alone: one repair turn, then unknown", async () => {
+  const reply = met(["step:t-1:1"], ["step:t-2:1"]);
+  await judgeProof([reply, reply], [], (r) => {
+    assert.match(r.prompts[0]!, /^ {2}step:t-2:1 \[not fully checked\]: did step:t-2:1$/m);
+    assert.equal(r.prompts.length, 2);
+    const correction = r.prompts[1]!.replace(r.prompts[0]!, "");
+    assert.match(correction, /step:t-1:1/);
+    assert.doesNotMatch(correction, /at least one of[^\n]*step:t-2:1/);
+    assert.deepEqual(rowsOf(r.core).map((x) => x.verdict), ["met", "unknown"]);
+    assert.match(rowsOf(r.core)[1]!.reason, /not fully checked/i);
+    assert.equal(r.state, "judging");
+  }, [item("step:t-1:1"), item("step:t-2:1", false)]);
+});
+
+test("a proof item not fully checked together with a finding counts", async () => {
+  await judgeProof([met(["step:t-2:1", "f-1"], ["step:t-2:1", "f-1"])], FINDINGS, (r) => {
+    assert.match(r.prompts[0]!, /step:t-2:1 \[not fully checked\]/);
+    assert.equal(r.out.state, "done");
+  }, [item("step:t-2:1", false)]);
+});
+
+test("the proof list is capped: fully checked and newest first, the rest is left out and cannot be cited", async () => {
+  const checked = Array.from({ length: 45 }, (_, i) => item(`step:t-1:${i + 1}`));
+  const unchecked = Array.from({ length: 5 }, (_, i) => item(`step:t-2:${i + 1}`, false));
+  const reply = met(["step:t-1:6"], ["step:t-1:5"]);
+  await judgeProof([reply, reply], [], (r) => {
+    const shown = [...r.prompts[0]!.matchAll(/^ {2}(step:\S+?)(?: \[not fully checked\])?: /gm)].map((m) => m[1]);
+    assert.deepEqual(shown, checked.slice(5).map((p) => p.id));
+    assert.match(r.prompts[0]!, /\b10\b[^\n]*left out/);
+    assert.deepEqual(rowsOf(r.core).map((x) => x.verdict), ["met", "unknown"]);
+  }, [...checked, ...unchecked]);
 });

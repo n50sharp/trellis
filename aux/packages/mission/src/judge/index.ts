@@ -14,6 +14,7 @@ export {
   type JudgementRow,
   type Verdict,
 } from "./turn.ts";
+export { cardProof, stepProof, type WorkProof } from "./work_proof.ts";
 export {
   GoalJudge,
   JudgementBook,

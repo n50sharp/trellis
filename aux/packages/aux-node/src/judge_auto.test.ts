@@ -132,14 +132,14 @@ test("a stuck mission with one unmet goal keeps waiting for the owner; a second 
 });
 
 const GATE = "The price is shown on the page";
-const cardBody = (mission_id: string) => ({
+const cardBody = (mission_id: string, returns: Record<string, string> = {}) => ({
   mission_id,
   card: {
     card_version: 1, card_id: `${mission_id}/c1`, mission_id, mission_name: "Price", card_no: 1, cards: 1, title: "Read the price", objective: "Read the price.",
     apps: [], constraints: [], limits: { wall_s: 600, idle_s: 150, soft_requests: 30 },
     information: { inputs: {}, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
     gates: [{ id: "G1", says: GATE, check: "page", expect: ["$"], required: true }],
-    returns: {}, watch: null, mode: "operator", plan_approved: true, after: [],
+    returns, watch: null, mode: "operator", plan_approved: true, after: [],
   },
 });
 
@@ -153,13 +153,13 @@ interface Work {
 }
 
 /** A card task: each report is one run of it, reviewed by the overlord's own lane. */
-async function addCard(w: Work): Promise<(run_id: string, report: { status?: string; gate?: "yes" | "no" | "unsure" }) => Promise<void>> {
+async function addCard(w: Work, returns: Record<string, string> = {}): Promise<(run_id: string, report: { status?: string; gate?: "yes" | "no" | "unsure"; result?: Record<string, unknown> }) => Promise<void>> {
   const task = { task_id: "t-card", mission_id: w.id };
-  await w.q.record("task_assigned", { op: "create", ...task, idempotency_key: `${w.id}/c1`, title: "Read the price", assignee: "minion:n1", body: JSON.stringify(cardBody(w.id)) });
-  return async (run_id, { status = "done", gate }) => {
+  await w.q.record("task_assigned", { op: "create", ...task, idempotency_key: `${w.id}/c1`, title: "Read the price", assignee: "minion:n1", body: JSON.stringify(cardBody(w.id, returns)) });
+  return async (run_id, { status = "done", gate, result = {} }) => {
     const gates = gate ? [{ id: "G1", met: gate, by: "runner", evidence: "page text read" }] : [];
     await w.q.record("task_claimed", { ...task, run_id, claimed_by: "n1" });
-    await w.q.record("task_result", { ...task, run_id, outcome: "review", report: { card_id: `${w.id}/c1`, status, summary: "Read it", result: {}, gates } });
+    await w.q.record("task_result", { ...task, run_id, outcome: "review", report: { card_id: `${w.id}/c1`, status, summary: "Read it", result, gates } });
   };
 }
 const accepted = (w: Work, by: string) => w.seen("task_result", (p) => p.outcome === "accepted" && p.by === by, `the card is accepted by ${by}`);
@@ -180,7 +180,7 @@ const takenAsItIs = async (w: Work) => {
   await accepted(w, "human:owner");
 };
 
-const step = (n: number, instruction: string, over: { confirmed?: boolean; doubt?: boolean; skipped?: boolean } = {}) => ({
+const step = (n: number, instruction: string, over: { confirmed?: boolean; doubt?: boolean; lenient?: boolean; skipped?: boolean; evidence?: string } = {}) => ({
   step: n, instruction, way: "agent", tried: ["agent"], confirmed: true, evidence: "seen", ...over,
 });
 async function stepTask(w: Work, task_id: string, body: Record<string, unknown> = {}) {
@@ -300,3 +300,192 @@ for (const c of CASES) {
     test(`end report verdict: ${c.name}${restart ? " (after a restart)" : ""}`, () => runMission(c, restart));
   }
 }
+
+// --- v1.4.7 nc6: confirmed steps and accepted cards are proof for the goal check (no mission_finding here) ---
+
+const GOALS = ["the price is read", "the map is open"];
+/** The proof lines a judge prompt lists, as ids. */
+const listed = (prompt: string) => [...prompt.matchAll(/^ {2}((?:step|card):\S+?)( \[not fully checked\])?: /gm)].map((m) => ({ id: m[1]!, checked: !m[2] }));
+const ids = (prompt: string) => listed(prompt).map((p) => p.id).sort();
+
+interface Judged extends Work {
+  missions: Missions;
+  prompts: string[];
+  state(): string;
+  /** The rows of the nth judgement (from 1), once it is on the ledger. */
+  judgement(n?: number): Promise<Array<{ verdict: string; reason: string }>>;
+  /** Closes the running handle, lets `offline` write to the ledger, then starts a new one. */
+  restart(offline: () => Promise<void>): Promise<void>;
+}
+
+/** A running mission with goals and a judge that says every goal is met, citing what the prompt lists (or what `cite` says). */
+async function judged(body: (w: Judged) => Promise<void>, cite?: (listedIds: string[], prompt: string) => string[]): Promise<void> {
+  const core = new FakeCore();
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "judge-proof-"));
+  const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "judge-proof-cfg-"));
+  const prompts: string[] = [];
+  const runTurn = async ({ prompt }: { prompt: string }) => {
+    // The overlord's planner uses the same turn when the mission is made: only the goal check's prompts are the judge's
+    if (!prompt.includes("You are the overlord judge")) return { text: "no plan here" };
+    prompts.push(prompt);
+    const refs = cite ? cite(ids(prompt), prompt) : ids(prompt);
+    return { text: JSON.stringify({ rows: GOALS.map((_, i) => ({ criterion: i + 1, verdict: refs.length ? "met" : "unknown", evidence_refs: refs, reason: "" })) }) };
+  };
+  const start = async () => (await startMissions({ core: null, missionsCore: core, stateDir, configDir, pollMs: 60_000, runTurn })) as MissionsHandle;
+  const missions = new Missions({ store: new MissionStore(path.join(stateDir, "mission.db")), append: (evs) => core.ledgerAppend(evs) });
+  const q = new FleetTasks({ store: new TaskStore(path.join(stateDir, "fleet.db")), append: (evs) => core.ledgerAppend(evs) });
+  const pollUntil = async (ready: () => boolean, what: string) => {
+    for (let i = 0; i < 40 && !ready(); i++) {
+      await w.h.poll();
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(ready(), what);
+  };
+  const judgements = () => core.ledger.filter((e) => e.kind === "mission_goal_judgement");
+  const w: Judged = {
+    id: "",
+    h: await start(),
+    q,
+    core,
+    missions,
+    prompts,
+    seen: (kind, match, what) => pollUntil(() => core.ledger.some((e) => e.kind === kind && match(e.payload)), what),
+    state: () => (w.h.web as any).getPlan(w.id).mission.state as string,
+    judgement: async (n = 1) => {
+      await pollUntil(() => judgements().length >= n, `goal judgement ${n}`);
+      for (let i = 0; i < 3; i++) await w.h.poll();
+      return judgements()[n - 1]!.payload.criteria as Array<{ verdict: string; reason: string }>;
+    },
+    restart: async (offline) => {
+      await w.h.close();
+      await offline();
+      w.h = await start();
+    },
+  };
+  try {
+    const created = (await (w.h.web as any).createMission({ text: "Read the price", fields: { success_criteria: GOALS } }, "human:owner")) as { mission: { mission_id: string } };
+    w.id = created.mission.mission_id;
+    await runIt(w, 1);
+    await body(w);
+  } finally {
+    await w.h.close();
+  }
+}
+
+/** Plan and start one run of the mission. */
+async function runIt(w: Judged, revision: number): Promise<void> {
+  await w.missions.record("mission_planned", { mission_id: w.id, revision, steps: [{ step_no: 1, instruction: "Read the price", assignee: "minion:n1", criterion_refs: [] }], by: "owner" });
+  await w.missions.transition({ mission_id: w.id, to: "planned", reason: "test", by: "owner" });
+  await w.missions.transition({ mission_id: w.id, to: "running", reason: "test", by: "owner" });
+}
+
+type Task = Awaited<ReturnType<typeof stepTask>>;
+const finish = (w: Work, task: Task, step_results: unknown[]) => w.q.record("task_result", { ...task, outcome: "done", step_results });
+const verdicts = (rows: Array<{ verdict: string }>) => rows.map((r) => r.verdict);
+const UNKNOWN = ["unknown", "unknown"];
+
+test("goals with confirmed steps and no finding: the steps are the proof and the mission ends done", () =>
+  judged(async (w) => {
+    await finish(w, await stepTask(w, "t-a"), [step(1, "Open the map", { evidence: "Map: shown" }), step(2, "Zoom in", { evidence: "Zoom: 12" })]);
+    assert.deepEqual(verdicts(await w.judgement()), ["met", "met"]);
+    assert.equal(w.state(), "done");
+    assert.equal(w.prompts.length, 1);
+    assert.deepEqual(ids(w.prompts[0]!), ["step:t-a:1", "step:t-a:2"]);
+    for (const want of ["Open the map", "Map: shown", "Zoom: 12"]) assert.ok(w.prompts[0]!.includes(want), want);
+  }));
+
+test("an accepted card and no finding: the card, its answer and its gate are the proof", () =>
+  judged(async (w) => {
+    await (await addCard(w, { price: "string" }))("run-1", { gate: "yes", result: { price: "$5" } });
+    await accepted(w, "overlord");
+    assert.deepEqual(verdicts(await w.judgement()), ["met", "met"]);
+    assert.equal(w.state(), "done");
+    assert.deepEqual(listed(w.prompts[0]!), [{ id: "card:t-card", checked: true }]);
+    for (const want of ["$5", GATE, "page text read"]) assert.ok(w.prompts[0]!.includes(want), want);
+  }));
+
+const oneStep = (over: Parameters<typeof step>[2]) => async (w: Work) => void (await finish(w, await stepTask(w, "t-a"), [step(1, "Open the map", over)]));
+const NOT_FULLY: Array<[string, (w: Work) => Promise<void>, string]> = [
+  ["a doubted step", oneStep({ doubt: true }), "step:t-a:1"],
+  ["a lenient step", oneStep({ lenient: true }), "step:t-a:1"],
+  ["a card with an unsure gate", oneCard({ gate: "unsure" }), "card:t-card"],
+  ["a card taken as it is", takenAsItIs, "card:t-card"],
+];
+for (const [name, work, id] of NOT_FULLY) {
+  test(`${name} alone proves no goal: it is listed as not fully checked and the mission waits`, () =>
+    judged(async (w) => {
+      await work(w);
+      const rows = await w.judgement();
+      assert.deepEqual(listed(w.prompts[0]!), [{ id, checked: false }]);
+      assert.deepEqual(verdicts(rows), UNKNOWN);
+      for (const r of rows) assert.match(r.reason, /not fully checked/i);
+      assert.equal(w.state(), "judging");
+    }));
+}
+
+const EXCLUDED = ["step:t-a:2", "step:t-a:3", "card:t-card"];
+test("a skipped step, an unconfirmed step and a failed card are not listed and prove nothing", () =>
+  judged(
+    async (w) => {
+      const card = await addCard(w);
+      const task = await stepTask(w, "t-a");
+      await card("run-1", { status: "failed" });
+      await accepted(w, "overlord");
+      await finish(w, task, [step(1, "Open the map"), step(2, "Zoom in", { confirmed: false, skipped: true }), step(3, "Pan left", { confirmed: false })]);
+      assert.deepEqual(verdicts(await w.judgement()), UNKNOWN);
+      assert.deepEqual(ids(w.prompts[0]!), ["step:t-a:1"]);
+      assert.equal(w.state(), "judging");
+    },
+    () => EXCLUDED,
+  ));
+
+test("after a Continue the redone step is the new task's, and steps not redone stay", () =>
+  judged(async (w) => {
+    const old = await stepTask(w, "t-old");
+    await w.q.record("task_blocked", { ...old, block_reason: "step_failed", step_results: [step(1, "Open the map"), step(2, "Zoom in"), step(3, "Pan left", { confirmed: false })] });
+    await w.h.poll();
+    await finish(w, await stepTask(w, "t-new", { resume_of: old.task_id }), [step(2, "Zoom in"), step(3, "Pan left")]);
+    await w.judgement();
+    assert.deepEqual(ids(w.prompts[0]!), ["step:t-new:2", "step:t-new:3", "step:t-old:1"]);
+    assert.equal(w.state(), "done");
+  }));
+
+test("a step of an earlier run cannot be cited after a rerun", () => {
+  let again = false;
+  return judged(
+    async (w) => {
+      await finish(w, await stepTask(w, "t-one"), [step(1, "Open the map")]);
+      await w.judgement();
+      assert.equal(w.state(), "done");
+      again = true;
+      await w.missions.rerun({ mission_id: w.id, by: "owner" });
+      await w.h.poll();
+      await runIt(w, 2);
+      await w.h.poll();
+      await finish(w, await stepTask(w, "t-two"), [step(1, "Open the map", { confirmed: false, skipped: true })]);
+      assert.deepEqual(verdicts(await w.judgement(2)), UNKNOWN);
+      assert.deepEqual(ids(w.prompts[1]!), []);
+      assert.equal(w.state(), "judging");
+    },
+    (listedIds) => (again ? ["step:t-one:1"] : listedIds),
+  );
+});
+
+test("after a restart the judge lists the work done before it and after it", () =>
+  judged(async (w) => {
+    const card = await addCard(w);
+    const a = await stepTask(w, "t-a");
+    const b = await stepTask(w, "t-b");
+    await card("run-1", { gate: "yes" });
+    await accepted(w, "overlord");
+    await finish(w, a, [step(1, "Open the map")]);
+    await w.h.poll();
+    assert.equal(w.state(), "running");
+    await w.restart(async () => {
+      await w.core.ledgerAppend([{ kind: "mission_step_results", payload: { mission_id: w.id, task_id: "t-b", step_results: [step(1, "Zoom in")] } }]);
+      await w.q.record("task_result", { ...b, outcome: "done" });
+    });
+    assert.deepEqual(verdicts(await w.judgement()), ["met", "met"]);
+    assert.deepEqual(ids(w.prompts[0]!), ["card:t-card", "step:t-a:1", "step:t-b:1"]);
+    assert.equal(w.state(), "done");
+  }));
