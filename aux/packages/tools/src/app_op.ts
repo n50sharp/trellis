@@ -61,6 +61,20 @@ export interface AppOpHost {
 }
 
 export const APP_OP_RESULT_CAP = 24_000;
+const DESKTOP_TOOL_TIMEOUT_MS = 60_000;
+/** v1.4.7 nc4: just under DESKTOP_TOOL_TIMEOUT_MS so desktop_act and desktop app_op still answer outcome_unknown when pre-act looks plus act exceed 60 s. */
+const DESKTOP_OUTCOME_GUARD_MS = 58_000;
+const DESKTOP_GUARD_MESSAGE = "the desktop action did not answer before the tool time limit; it may have happened. Take a new desktop_snapshot and check the window before doing it again.";
+
+function withOutcomeGuard<T>(p: Promise<T>, onGuard: () => T, ms = DESKTOP_OUTCOME_GUARD_MS): Promise<T> {
+  p.catch(() => {}); // a late rejection after the guard answers must not be unhandled
+  let timer: NodeJS.Timeout | undefined;
+  const guard = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(onGuard()), ms);
+    timer.unref?.();
+  });
+  return Promise.race([p, guard]).finally(() => clearTimeout(timer));
+}
 
 /** Failures after which the page tools are the next rung (the op did not work, the page might). */
 const DESKTOP_FALL_BACK = new Set(["uia_stale", "uia_no_window", "uia_failed", "uia_timeout", "uia_unavailable", "uia_scratch_failed", "uia_target_not_empty", "uia_not_supported", "op_check_failed", "op_unavailable"]);
@@ -94,6 +108,9 @@ export function formatOpAnswer(t: AppOpTagged): string {
 }
 
 export function formatOpFailure(code: string, message: string): string {
+  if (code === "uia_outcome_unknown") {
+    return `${code} ${message}${/desktop_snapshot/.test(message) ? "" : " It may have happened; take a new desktop_snapshot and check before doing it again."}`;
+  }
   if (code.startsWith("uia_") || code === "op_unavailable") {
     // an elevated app cannot be driven at all (UIPI): there is no next rung to offer
     const next = DESKTOP_FALL_BACK.has(code) && code !== "op_unavailable" ? " Next rung: desktop_snapshot and desktop_act on the window." : "";
@@ -120,7 +137,7 @@ export function appOpTool(
       pane_id: opt(str({ maxLength: 128, description: "the pane to run in, when the app has more than one open" })),
     }),
     available: (ctx) => (appOps(ctx) ? true : "no learned-op support on this node"),
-    timeoutMs: 60_000,
+    timeoutMs: DESKTOP_TOOL_TIMEOUT_MS,
     maxResultBytes: APP_OP_RESULT_CAP,
     replay: "unsafe",
     untrusted: true,
@@ -131,11 +148,14 @@ export function appOpTool(
         const ops = await Promise.resolve(h.list(a.app, ctx.agentId)).catch(hostErr);
         return { text: formatOpList(a.app, ops), details: { ops: ops.map((o) => o.name) } };
       }
-      const r = await h
+      const call = h
         .call({ agentId: ctx.agentId, sessionId: ctx.sessionId, app: a.app, op: a.op, args: a.args ?? {}, ...(a.pane_id ? { paneId: a.pane_id } : {}), ...(ctx.fetch ? { fetch: ctx.fetch } : {}), signal })
         .catch(hostErr);
+      const r = a.app.startsWith("desktop:")
+        ? await withOutcomeGuard(call, () => ({ ok: false as const, code: "uia_outcome_unknown", message: DESKTOP_GUARD_MESSAGE, step: { tier: "UIA" } }))
+        : await call;
       const tier = r.step?.tier ?? "API";
-      if (!r.ok) return { text: formatOpFailure(r.code, r.message), isError: true, details: { ok: false, tier, code: r.code, ...(r.step?.event_id ? { event_id: r.step.event_id } : {}) } };
+      if (!r.ok) return { text: formatOpFailure(r.code, r.message), isError: true, details: { ok: false, tier, code: r.code, ...(r.code === "uia_outcome_unknown" ? { verdict: "outcome_unknown" } : {}), ...(r.step?.event_id ? { event_id: r.step.event_id } : {}) } };
       return { text: formatOpAnswer(r.tagged), details: { ok: true, tier, trust: "untrusted", op: r.tagged.op, ...(r.step?.via ? { via: r.step.via } : {}), ...(r.step?.event_id ? { event_id: r.step.event_id } : {}) } };
     },
   };
@@ -299,18 +319,19 @@ export function desktopTools(
       value: opt(str({ maxLength: 5_000, description: "the text for setvalue" })),
     }),
     available,
-    timeoutMs: 60_000,
+    timeoutMs: DESKTOP_TOOL_TIMEOUT_MS,
     maxResultBytes: 4_000,
     replay: "unsafe",
     async run(a, ctx) {
       if (!a.ref && !a.locator) throw new ToolError("E_BAD_ARGS", "give a ref or locator: which control to act on");
       if (a.verb === "setvalue" && a.value === undefined) throw new ToolError("E_BAD_ARGS", "setvalue needs a value");
-      const r = await need(ctx)
+      const call = need(ctx)
         .act({ agentId: ctx.agentId, window: a.window, verb: a.verb, ...(a.ref ? { ref: a.ref } : {}), ...(a.locator ? { locator: a.locator } : {}), ...(a.value !== undefined ? { value: a.value } : {}) })
         .catch(hostErr);
+      const r = await withOutcomeGuard(call, () => ({ ok: false as const, code: "uia_outcome_unknown", message: DESKTOP_GUARD_MESSAGE, verdict: "outcome_unknown", step: { tier: "UIA" } }));
       if (!r.ok) {
         const n = nextOf(r.verdict ?? "failed", r.code);
-        return { text: `${formatOpFailure(r.code, r.message)}${nextLine(n)}`, isError: true, details: { ok: false, tier: "UIA", code: r.code, ...n, ...(r.step?.event_id ? { event_id: r.step.event_id } : {}) } };
+        return { text: `${formatOpFailure(r.code, r.message)}${nextLine(n)}`, isError: true, details: { ok: false, tier: "UIA", code: r.code, ...(r.code === "uia_outcome_unknown" ? { verdict: "outcome_unknown" } : {}), ...n, ...(r.step?.event_id ? { event_id: r.step.event_id } : {}) } };
       }
       const n = nextOf(r.verdict ?? "delivered");
       return { text: `${a.verb} done on ${a.ref ?? "the control"}. Take a new desktop_snapshot before the next act: the refs moved on.${nextLine(n)}`, details: { ok: true, tier: "UIA", ...n, ...(r.step?.event_id ? { event_id: r.step.event_id } : {}) } };
@@ -382,6 +403,8 @@ function nextOf(verdict: string, code?: string, route?: string): { next: Desktop
   switch (verdict) {
     case "delivered":
       return { next: "look_again", hint: "Windows took the input; that is not proof the app did it. Look again (desktop_snapshot, or capture_after) before you trust it or act again." };
+    case "outcome_unknown":
+      return { next: "look_again", hint: "The action may have happened. Take a new desktop_snapshot and check the window before doing it again." };
     case "screenshot_required":
       return { next: "look_again", hint: "Take desktop_snapshot again and give the point on the new picture." };
     case "route_refused":
@@ -392,6 +415,7 @@ function nextOf(verdict: string, code?: string, route?: string): { next: Desktop
     case "drafted":
       return { next: "done", hint: "The owner's trust mode keeps this act as a draft for the owner; do not send it again." };
   }
+  if (code === "uia_outcome_unknown") return { next: "look_again", hint: "The action may have happened. Take a new desktop_snapshot and check the window before doing it again." };
   if (code === "uia_ambiguous_window") return { next: "look_again", hint: "More than one window matches: pick one handle from the list and give window {handle}." };
   if (code === "uia_stale" || code === "uia_outside_window") return { next: "look_again", hint: "Take desktop_snapshot again and use a ref or point from the new answer." };
   return { next: "escalate", hint: "The act did not work: tell the owner what failed (the code above); do not guess a way around it." };
@@ -422,7 +446,7 @@ function computerUseAct(need: Need, available: ToolSpec["available"], base: Base
       batched: opt(bool({ description: "set by desktop_program on its own acts; it changes nothing" })),
     }),
     available,
-    timeoutMs: 60_000,
+    timeoutMs: DESKTOP_TOOL_TIMEOUT_MS,
     maxResultBytes: 4_000,
     replay: "unsafe",
     async run(a, ctx, signal) {
@@ -435,7 +459,7 @@ function computerUseAct(need: Need, available: ToolSpec["available"], base: Base
       if (v === "drag" && !a.to) throw new ToolError("E_BAD_ARGS", "drag needs `to`: the point to end at");
       if (v === "type" && !a.text) throw new ToolError("E_BAD_ARGS", "type needs the text");
       if (v === "key" && !a.key) throw new ToolError("E_BAD_ARGS", "key needs the key, e.g. Enter or ctrl+a");
-      const r = await need(ctx)
+      const call = need(ctx)
         .act({
           agentId: ctx.agentId,
           window: a.window,
@@ -455,6 +479,7 @@ function computerUseAct(need: Need, available: ToolSpec["available"], base: Base
           signal,
         })
         .catch(hostErr);
+      const r = await withOutcomeGuard(call, () => ({ ok: false as const, code: "uia_outcome_unknown", message: DESKTOP_GUARD_MESSAGE, verdict: "outcome_unknown", step: { tier: "UIA" } }));
       const tier = "UIA";
       if (!r.ok) {
         const verdict = r.verdict ?? "failed";

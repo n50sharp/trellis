@@ -2244,3 +2244,252 @@ osTest("several lines with an emoji arrive complete", (of) => {
   allSent(a);
   assert.deepEqual([a.log, a.texts["101"]], [["key 13 to 101", "key 13 to 101"], LINES.replaceAll("\n", "")]);
 }, "cu47");
+
+// --- v1.4.7 nc4: a click or typing whose answer got lost is looked at before it is tried again ----------------------------
+
+function nc4StandIn(
+  port: number,
+  token: string,
+  onReq: (req: { id: number; m: string; p: Record<string, unknown> }, sock: net.Socket) => void,
+): net.Socket {
+  const s = net.connect(port, "127.0.0.1");
+  s.setEncoding("utf8");
+  s.write(JSON.stringify({ hello: true, token, pid: 77, session: 1, user: "ngomc", elevated: false }) + "\n");
+  let buf = "";
+  s.on("data", (d: string) => {
+    buf += d;
+    let i: number;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const req = JSON.parse(buf.slice(0, i)) as { id: number; m: string; p: Record<string, unknown> };
+      buf = buf.slice(i + 1);
+      onReq(req, s);
+    }
+  });
+  s.on("error", () => undefined);
+  return s;
+}
+
+const isOutcomeUnknown = (e: unknown): boolean => {
+  assert.ok(e instanceof UiaError, `expected UiaError, got ${String(e)}`);
+  assert.equal(e.code, "uia_outcome_unknown");
+  assert.match(e.message, /may have happened/i);
+  assert.match(e.message, /desktop_snapshot/);
+  assert.match(e.message, /before doing it again/i);
+  return true;
+};
+
+test("nc4: a click whose helper never answers rejects with uia_outcome_unknown and asks to check first", async (t) => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: string[] = [];
+  let gotInput!: () => void;
+  const inputSeen = new Promise<void>((r) => {
+    gotInput = r;
+  });
+  const s = nc4StandIn(port, "t", (req, sock) => {
+    seen.push(req.m);
+    if (req.m === "input") {
+      gotInput();
+      return;
+    }
+    if (req.m === "release") sock.write(JSON.stringify({ id: req.id, ok: true, r: 0 }) + "\n");
+  });
+  t.after(async () => {
+    t.mock.timers.reset();
+    s.destroy();
+    await hub.close();
+  });
+  const c = await hub.helper(2000);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const check = assert.rejects(c.click(W5, { x: 1, y: 1 }), isOutcomeUnknown);
+  await inputSeen;
+  t.mock.timers.tick(30_000);
+  await check;
+  assert.deepEqual(seen, ["input", "release"], "input was sent once (no retry) and release was still sent");
+});
+
+test("nc4: a control action (act) or typing (typeText) whose helper never answers rejects with uia_outcome_unknown", async (t) => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: string[] = [];
+  let gotInput!: () => void;
+  const inputSeen = new Promise<void>((r) => {
+    gotInput = r;
+  });
+  const s = nc4StandIn(port, "t", (req, sock) => {
+    seen.push(req.m);
+    if (req.m === "act") return;
+    if (req.m === "input") {
+      gotInput();
+      return;
+    }
+    if (req.m === "release") sock.write(JSON.stringify({ id: req.id, ok: true, r: 0 }) + "\n");
+  });
+  t.after(async () => {
+    t.mock.timers.reset();
+    s.destroy();
+    await hub.close();
+  });
+  const c = await hub.helper(2000);
+  c.timeoutMs = 60;
+  await assert.rejects(c.act(W5, "1.2", "invoke"), isOutcomeUnknown);
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const check = assert.rejects(c.typeText(W5, "hi"), isOutcomeUnknown);
+  await inputSeen;
+  t.mock.timers.tick(30_000);
+  await check;
+  assert.deepEqual(seen, ["act", "input", "release"]);
+});
+
+test("nc4: closing the link after a click or act request was written rejects with uia_outcome_unknown", async (t) => {
+  for (const kind of ["click", "act"] as const) {
+    const hub = new UiaHelperHub("t");
+    const port = await hub.listen();
+    const s = nc4StandIn(port, "t", (req, sock) => {
+      if (req.m === "input" || req.m === "act") sock.destroy();
+    });
+    t.after(async () => {
+      s.destroy();
+      await hub.close();
+    });
+    const c = await hub.helper(2000);
+    const call = kind === "click" ? c.click(W5, { x: 1, y: 1 }) : c.act(W5, "1.2", "invoke");
+    await assert.rejects(call, isOutcomeUnknown, `${kind}: dropped link after send`);
+  }
+});
+
+test("nc4: refusing before sending stays uia_unavailable", async (t) => {
+  // (a) link already closed
+  {
+    const hub = new UiaHelperHub("t");
+    const port = await hub.listen();
+    const s = standIn(port, "t", () => null);
+    t.after(async () => {
+      s.destroy();
+      await hub.close();
+    });
+    const c = await hub.helper(2000);
+    s.destroy();
+    await new Promise<void>((r) => {
+      if (!c.alive) return r();
+      c.onClose(r);
+    });
+    assert.equal(c.alive, false);
+    await assert.rejects(c.click(W5, { x: 1, y: 1 }), (e: unknown) => e instanceof UiaError && e.code === "uia_unavailable");
+    await assert.rejects(c.act(W5, "1.2", "invoke"), (e: unknown) => e instanceof UiaError && e.code === "uia_unavailable");
+  }
+  // (b) socket destroyed synchronously right before sending (write fails before close event runs)
+  {
+    const hub = new UiaHelperHub("t");
+    const port = await hub.listen();
+    const s = standIn(port, "t", () => null);
+    t.after(async () => {
+      s.destroy();
+      await hub.close();
+    });
+    const c = await hub.helper(2000);
+    assert.equal(c.alive, true);
+    (c as unknown as { socket: net.Socket }).socket.destroy();
+    await assert.rejects(c.click(W5, { x: 1, y: 1 }), (e: unknown) => e instanceof UiaError && e.code === "uia_unavailable");
+  }
+});
+
+test("nc4: a silent snapshot, read or capture stays uia_timeout; a dropped link after snapshot stays uia_unavailable", async (t) => {
+  // silent snapshot, read and capture
+  {
+    const hub = new UiaHelperHub("t");
+    const port = await hub.listen();
+    let gotCapture!: () => void;
+    const captureSeen = new Promise<void>((r) => {
+      gotCapture = r;
+    });
+    const s = nc4StandIn(port, "t", (req) => {
+      if (req.m === "capture") gotCapture();
+    });
+    t.after(async () => {
+      t.mock.timers.reset();
+      s.destroy();
+      await hub.close();
+    });
+    const c = await hub.helper(2000);
+    c.timeoutMs = 60;
+    await assert.rejects(c.snapshot(W5), (e: unknown) => e instanceof UiaError && e.code === "uia_timeout");
+    await assert.rejects(c.read(W5, "1.2", "Name"), (e: unknown) => e instanceof UiaError && e.code === "uia_timeout");
+
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const check = assert.rejects(c.capture(W5), (e: unknown) => e instanceof UiaError && e.code === "uia_timeout");
+    await captureSeen;
+    t.mock.timers.tick(30_000);
+    await check;
+  }
+  // dropped link after snapshot
+  {
+    const hub = new UiaHelperHub("t");
+    const port = await hub.listen();
+    const s = nc4StandIn(port, "t", (req, sock) => {
+      if (req.m === "snapshot") sock.destroy();
+    });
+    t.after(async () => {
+      s.destroy();
+      await hub.close();
+    });
+    const c = await hub.helper(2000);
+    await assert.rejects(c.snapshot(W5), (e: unknown) => e instanceof UiaError && e.code === "uia_unavailable");
+  }
+});
+
+test("nc4: an explicit uia_timeout answer from the helper stays uia_timeout", async (t) => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const msg = "only the first 2 of 4 characters were typed";
+  const s = standIn(port, "t", (m) => {
+    if (m === "input") throw new UiaError("uia_timeout", msg);
+    if (m === "release") return 0;
+    return null;
+  });
+  t.after(async () => {
+    s.destroy();
+    await hub.close();
+  });
+  const c = await hub.helper(2000);
+  await assert.rejects(c.typeText(W5, "abcd"), (e: unknown) => e instanceof UiaError && e.code === "uia_timeout" && e.message === msg);
+});
+
+test("nc4: a silent act rejects with uia_outcome_unknown at 30 s under the default 60 s client timeout (before the 60 s tool limit)", async (t) => {
+  const hub = new UiaHelperHub("t");
+  const port = await hub.listen();
+  const seen: string[] = [];
+  let gotAct!: () => void;
+  const actSeen = new Promise<void>((r) => {
+    gotAct = r;
+  });
+  const s = nc4StandIn(port, "t", (req) => {
+    seen.push(req.m);
+    if (req.m === "act") gotAct();
+  });
+  t.after(async () => {
+    t.mock.timers.reset();
+    s.destroy();
+    await hub.close();
+  });
+  const c = await hub.helper(2000);
+  assert.equal(c.timeoutMs, 60_000);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const state: { done: boolean; err?: unknown } = { done: false };
+  c.act(W5, "1.2", "invoke").then(
+    () => {
+      state.done = true;
+    },
+    (err: unknown) => {
+      state.done = true;
+      state.err = err;
+    },
+  );
+  await actSeen;
+  t.mock.timers.tick(30_000);
+  await new Promise<void>((r) => setImmediate(r));
+  assert.equal(state.done, true, "act() must time out as uia_outcome_unknown at 30 s, before desktop_act/app_op's 60 s tool limit");
+  isOutcomeUnknown(state.err);
+  assert.deepEqual(seen, ["act"]);
+});

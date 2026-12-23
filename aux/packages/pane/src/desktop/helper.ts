@@ -48,12 +48,23 @@ export interface HelperHello {
 }
 
 interface Pending {
+  method: string;
+  /** v1.4.7 nc4: true once the request line was written to the socket without a write error. */
+  written: boolean;
   resolve(v: unknown): void;
   reject(e: unknown): void;
   timer: NodeJS.Timeout;
 }
 
-const CODES = new Set<string>(["uia_unavailable", "uia_no_window", "uia_elevated", "uia_stale", "uia_not_supported", "uia_failed", "uia_timeout", "background_unavailable", "uia_outside_window", "user_active", "desktop_locked", "secure_desktop"]);
+const CODES = new Set<string>(["uia_unavailable", "uia_no_window", "uia_elevated", "uia_stale", "uia_not_supported", "uia_failed", "uia_timeout", "uia_outcome_unknown", "background_unavailable", "uia_outside_window", "user_active", "desktop_locked", "secure_desktop"]);
+
+/** v1.4.7 nc4: helper methods that act on a window or control; losing their answer leaves the outcome unknown. */
+const ACT_METHODS = new Set<string>(["act", "input", "closeCreated", "close"]);
+const outcomeUnknown = (m: string, why: string): UiaError =>
+  new UiaError(
+    "uia_outcome_unknown",
+    `${why} for ${m}; the action may have happened. Take a new desktop_snapshot and check the window before doing it again.`,
+  );
 
 // --- v1.4.0 cu6a: background input (design docs/v1.4.0/cu0-computer-use-design.md section 4; cu2-input-spike.md) -------------
 
@@ -177,7 +188,11 @@ export class UiaHelperClient implements UiaLayer {
       this.closed = true;
       for (const [, p] of this.pending) {
         clearTimeout(p.timer);
-        p.reject(new UiaError("uia_unavailable", "the UI Automation helper stopped"));
+        if (p.written && ACT_METHODS.has(p.method)) {
+          p.reject(outcomeUnknown(p.method, "the link to the UI Automation helper dropped after the request was written"));
+        } else {
+          p.reject(new UiaError("uia_unavailable", "the UI Automation helper stopped"));
+        }
       }
       this.pending.clear();
       for (const f of this.onClosed) f();
@@ -215,21 +230,28 @@ export class UiaHelperClient implements UiaLayer {
   }
 
   request<T = unknown>(m: string, p: Record<string, unknown> = {}, timeoutMs = this.timeoutMs): Promise<T> {
-    if (this.closed) return Promise.reject(new UiaError("uia_unavailable", "the UI Automation helper is not running"));
+    if (this.closed || this.socket.destroyed || !this.socket.writable) return Promise.reject(new UiaError("uia_unavailable", "the UI Automation helper is not running"));
     const id = ++this.seq;
     return new Promise<T>((resolve, reject) => {
+      const entry: Pending = { method: m, written: false, resolve: resolve as (v: unknown) => void, reject, timer: undefined as unknown as NodeJS.Timeout };
       const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new UiaError("uia_timeout", `the UI Automation helper did not answer ${m} within ${Math.round(timeoutMs / 1000)} s`));
+        if (!this.pending.delete(id)) return;
+        if (entry.written && ACT_METHODS.has(m)) {
+          reject(outcomeUnknown(m, `the UI Automation helper did not answer ${m} within ${Math.round(timeoutMs / 1000)} s`));
+        } else {
+          reject(new UiaError("uia_timeout", `the UI Automation helper did not answer ${m} within ${Math.round(timeoutMs / 1000)} s`));
+        }
       }, timeoutMs);
       timer.unref?.();
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
+      entry.timer = timer;
+      this.pending.set(id, entry);
       this.socket.write(JSON.stringify({ id, m, p }) + "\n", (err) => {
         if (err) {
           clearTimeout(timer);
-          this.pending.delete(id);
-          reject(new UiaError("uia_unavailable", `cannot reach the UI Automation helper: ${err.message}`));
+          if (this.pending.delete(id)) reject(new UiaError("uia_unavailable", `cannot reach the UI Automation helper: ${err.message}`));
+          return;
         }
+        entry.written = true;
       });
     });
   }
@@ -243,7 +265,8 @@ export class UiaHelperClient implements UiaLayer {
     return { ...s, window: { ...s.window, handle: String(s.window.handle) }, nodes };
   }
   async act(win: UiaWindow, runtimeId: string, verb: UiaActVerb, value?: string): Promise<void> {
-    await this.request("act", { handle: win.handle, runtimeId, verb, ...(value !== undefined ? { value } : {}) });
+    // v1.4.7 nc4: capped at 30 s (matching input/close/closeCreated) so uia_outcome_unknown reaches the agent before desktop_act/app_op's 60 s tool limit.
+    await this.request("act", { handle: win.handle, runtimeId, verb, ...(value !== undefined ? { value } : {}) }, Math.min(this.timeoutMs, 30_000));
   }
   async read(win: UiaWindow, runtimeId: string, what: UiaReadWhat): Promise<string> {
     return String((await this.request("read", { handle: win.handle, runtimeId, what })) ?? "");

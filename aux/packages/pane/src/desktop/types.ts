@@ -102,6 +102,8 @@ export type UiaErrorCode =
   | "uia_not_supported"
   | "uia_failed"
   | "uia_timeout"
+  /** v1.4.7 nc4: the helper did not answer an act (or the link dropped) after the request was written; it may have happened. */
+  | "uia_outcome_unknown"
   /** cu6a: the background routes (UIA pattern, window message) cannot reach this window or this part of it; level 2/1 (cu6b) may. */
   | "background_unavailable"
   /** cu6a: an input point is not inside the window. */

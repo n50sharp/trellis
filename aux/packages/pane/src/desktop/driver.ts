@@ -112,9 +112,9 @@ export interface DesktopPicture {
  * route_refused (the window ignores background input; route foreground may reach it), screenshot_required, denied (a window
  * Kheira never touches, or a no in a trust mode that confirms), drafted, failed.
  */
-export type DesktopVerdict = "delivered" | "route_refused" | "screenshot_required" | "denied" | "drafted" | "failed";
+export type DesktopVerdict = "delivered" | "outcome_unknown" | "route_refused" | "screenshot_required" | "denied" | "drafted" | "failed";
 const verdictOf = (code: string): DesktopVerdict =>
-  code === "background_unavailable" ? "route_refused" : code === "screenshot_required" ? "screenshot_required" : code === "approval_denied" || code === "app_refused" ? "denied" : code === "mode_drafted" ? "drafted" : "failed";
+  code === "uia_outcome_unknown" ? "outcome_unknown" : code === "background_unavailable" ? "route_refused" : code === "screenshot_required" ? "screenshot_required" : code === "approval_denied" || code === "app_refused" ? "denied" : code === "mode_drafted" ? "drafted" : "failed";
 
 /** The last act on a window, for the canvas overlay (cu9 reads it): where (window pixels from the frame's top-left), what, when. */
 export interface DesktopLastAct {
@@ -249,7 +249,7 @@ export interface DesktopOpInfo {
   auth: "pane-profile";
   params: Record<string, { type?: string; description?: string; required?: boolean; default?: string | number | boolean; enum?: (string | number)[] }>;
 }
-export type DesktopOpCode = UiaRunCode | RefusalCode | "op_not_found" | "op_unavailable" | "mode_drafted" | "approval_denied";
+export type DesktopOpCode = UiaRunCode | RefusalCode | "op_not_found" | "op_unavailable" | "mode_drafted" | "approval_denied" | "uia_outcome_unknown";
 export type DesktopOpResult =
   | { ok: true; tagged: { trust: "untrusted"; source: "app-op"; op: string; kind: "uia"; data: unknown }; step: DesktopStep }
   | { ok: false; code: DesktopOpCode; message: string; step?: DesktopStep };
@@ -534,10 +534,11 @@ export class DesktopDriver {
       await emit(this.d, s);
       return { ok: false, verdict: verdictOf(code), code, message, step: s };
     };
+    let win: UiaWindow | undefined;
     try {
       if (req.route === "foreground" && !isInputVerb(req.verb)) return await stop("uia_not_supported", `route foreground is for the pointer and key verbs (click, type, key ...); ${req.verb} goes through its UIA pattern, use route background`);
       const layer = await this.layer();
-      const win = await this.pick(layer, req.window);
+      win = await this.pick(layer, req.window);
       if (!req.window.process && !req.window.cls && !req.window.name) base.app = `${DESKTOP_APP_PREFIX}${win.process || win.className}`; // cu27: named by handle only
       const appId = await resolveAppId(layer, win);
       if (appId) audit.app_id = appId;
@@ -579,7 +580,10 @@ export class DesktopDriver {
       });
       return await this.done(layer, win, req, base, audit, t0, g.rule, { label: `${req.verb} on ${plainOf(node)}`, rect: inWindow(snap, node) });
     } catch (e) {
-      if (e instanceof UiaError) return await stop(e.code, e.message);
+      if (e instanceof UiaError) {
+        if (e.code === "uia_outcome_unknown" && win) this.moved(win);
+        return await stop(e.code, e.message);
+      }
       return await stop("uia_failed", (e as Error)?.message ?? String(e));
     }
   }
@@ -741,7 +745,14 @@ export class DesktopDriver {
       try {
         r = verb === "type" ? await layer.typeText!(win, req.text!, { ...o, ...at }) : await layer.key!(win, req.key!, { ...o, ...at });
       } catch (e) {
-        if (clickFirst && e instanceof UiaError) throw new UiaError(e.code, `the spot was clicked, but the ${verb} after it did not go through: ${e.message}`);
+        if (clickFirst && e instanceof UiaError) {
+          throw new UiaError(
+            e.code,
+            e.code === "uia_outcome_unknown"
+              ? `the spot was clicked, and the outcome of the ${verb} after it is unknown: ${e.message}`
+              : `the spot was clicked, but the ${verb} after it did not go through: ${e.message}`,
+          );
+        }
         throw e;
       }
     }

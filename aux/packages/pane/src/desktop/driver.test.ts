@@ -1190,3 +1190,181 @@ test("cu45: foreground type at a classic button read as a Pane is refused with n
   delivered(await type("FileName"), "type into the File name box");
   assert.deepEqual(t.uia.calls.filter((c) => /^(act|input)/.test(c)), [`input click ${box.runtimeId} left x1 system`, "input type 5 system"]);
 });
+
+// --- v1.4.7 nc4: a click or typing whose answer got lost is looked at before it is tried again ----------------------------
+
+function nc4DialogRig() {
+  const uia = new FakeUia();
+  uia.shotSize = { w: 800, h: 600 };
+  const app = uia.addWindow(fakeNotepad());
+  const dialog = uia.addWindow(dialogWindow("300", "200", "Save as"));
+  const other = uia.addWindow(new FakeWindowState({ handle: "500", title: "Paint", className: "MSPaintApp", pid: 77, process: "mspaint" }));
+  const steps: DesktopStep[] = [];
+  const deps: DesktopDeps = {
+    layer: () => uia,
+    gate: () => ({ decision: "allow" as const, rule: "mode-allow", mode: "operator" }),
+    approve: async () => ({ approved: true }),
+    record: (s) => void steps.push(s),
+    sleep,
+  };
+  return { uia, app, dialog, other, steps, deps, d: new DesktopDriver(deps) };
+}
+
+test("nc4: uia_outcome_unknown on act drops the window's kept picture and refs, returns verdict outcome_unknown, and records code uia_outcome_unknown", async () => {
+  const lostMsg = "the link dropped; the action may have happened. Take a new desktop_snapshot and check the window before doing it again.";
+  // 1. uia.click throws uia_outcome_unknown
+  {
+    const t = nc4DialogRig();
+    const s200 = await t.d.snapshot({ handle: "200" }, { picture: true });
+    await t.d.snapshot({ handle: "300" }, { picture: true });
+    await t.d.snapshot({ handle: "500" }, { picture: true });
+    const addRef = refOf(s200.text, "AddButton");
+
+    const origClick = t.uia.click.bind(t.uia);
+    t.uia.click = async () => {
+      throw new UiaError("uia_outcome_unknown" as never, lostMsg);
+    };
+    const r = await t.d.act({ agentId: "a1", window: { handle: "200" }, verb: "click", point: { x: 10, y: 10 } });
+    assert.equal(r.ok, false);
+    assert.equal(r.verdict, "outcome_unknown");
+    if (!r.ok) assert.equal(r.code, "uia_outcome_unknown");
+    assert.equal(t.steps.at(-1)?.result, "failed");
+    assert.equal(t.steps.at(-1)?.code, "uia_outcome_unknown");
+
+    t.uia.click = origClick;
+    const p200 = await t.d.act({ agentId: "a1", window: { handle: "200" }, verb: "click", point: { x: 10, y: 10 } });
+    assert.equal(!p200.ok && p200.code, "screenshot_required");
+    const r200 = await t.d.act({ agentId: "a1", window: { handle: "200" }, verb: "invoke", ref: addRef });
+    assert.equal(!r200.ok && r200.code, "uia_stale");
+    const p300 = await t.d.act({ agentId: "a1", window: { handle: "300" }, verb: "click", point: { x: 10, y: 10 } });
+    assert.equal(!p300.ok && p300.code, "screenshot_required");
+    delivered(await t.d.act({ agentId: "a1", window: { handle: "500" }, verb: "click", point: { x: 10, y: 10 } }), "unrelated window 500 stays usable");
+  }
+  // 2. uia.act (invoke by ref) throws uia_outcome_unknown
+  {
+    const t = nc4DialogRig();
+    const s200 = await t.d.snapshot({ handle: "200" }, { picture: true });
+    await t.d.snapshot({ handle: "300" }, { picture: true });
+    await t.d.snapshot({ handle: "500" }, { picture: true });
+    const addRef = refOf(s200.text, "AddButton");
+
+    const origAct = t.uia.act.bind(t.uia);
+    t.uia.act = async () => {
+      throw new UiaError("uia_outcome_unknown" as never, lostMsg);
+    };
+    const r = await t.d.act({ agentId: "a1", window: { handle: "200" }, verb: "invoke", ref: addRef });
+    assert.equal(r.ok, false);
+    assert.equal(r.verdict, "outcome_unknown");
+    if (!r.ok) assert.equal(r.code, "uia_outcome_unknown");
+    assert.equal(t.steps.at(-1)?.result, "failed");
+    assert.equal(t.steps.at(-1)?.code, "uia_outcome_unknown");
+
+    t.uia.act = origAct;
+    const p200 = await t.d.act({ agentId: "a1", window: { handle: "200" }, verb: "click", point: { x: 10, y: 10 } });
+    assert.equal(!p200.ok && p200.code, "screenshot_required");
+    const r200 = await t.d.act({ agentId: "a1", window: { handle: "200" }, verb: "invoke", ref: addRef });
+    assert.equal(!r200.ok && r200.code, "uia_stale");
+    const p300 = await t.d.act({ agentId: "a1", window: { handle: "300" }, verb: "click", point: { x: 10, y: 10 } });
+    assert.equal(!p300.ok && p300.code, "screenshot_required");
+    delivered(await t.d.act({ agentId: "a1", window: { handle: "500" }, verb: "click", point: { x: 10, y: 10 } }), "unrelated window 500 stays usable");
+  }
+});
+
+test("nc4: uia_unavailable (refused before sending) keeps the window's picture and refs and returns verdict failed", async () => {
+  const t = nc4DialogRig();
+  await t.d.snapshot({ handle: "200" }, { picture: true });
+  const origClick = t.uia.click.bind(t.uia);
+  t.uia.click = async () => {
+    throw new UiaError("uia_unavailable", "the UI Automation helper is not running");
+  };
+  const r = await t.d.act({ agentId: "a1", window: { handle: "200" }, verb: "click", point: { x: 10, y: 10 } });
+  assert.equal(r.ok, false);
+  assert.equal(r.verdict, "failed");
+  if (!r.ok) assert.equal(r.code, "uia_unavailable");
+  t.uia.click = origClick;
+  delivered(await t.d.act({ agentId: "a1", window: { handle: "200" }, verb: "click", point: { x: 10, y: 10 } }), "picture was not dropped");
+
+  const t2 = nc4DialogRig();
+  const s200 = await t2.d.snapshot({ handle: "200" }, { picture: true });
+  const addRef = refOf(s200.text, "AddButton");
+  t2.uia.click = async () => {
+    throw new UiaError("uia_unavailable", "the UI Automation helper is not running");
+  };
+  const r2 = await t2.d.act({ agentId: "a1", window: { handle: "200" }, verb: "click", point: { x: 10, y: 10 } });
+  assert.equal(r2.ok, false);
+  assert.equal(r2.verdict, "failed");
+  delivered(await t2.d.act({ agentId: "a1", window: { handle: "200" }, verb: "invoke", ref: addRef }), "refs were not dropped");
+});
+
+test("nc4: a lost answer to snapshot stays a normal uia_timeout failure", async () => {
+  const t = nc4DialogRig();
+  t.uia.snapshot = async () => {
+    throw new UiaError("uia_timeout", "timed out");
+  };
+  await assert.rejects(t.d.snapshot({ handle: "200" }), (e: unknown) => e instanceof UiaError && e.code === "uia_timeout");
+});
+
+test("nc4: DesktopOpRunner does not retry a state-changing op on uia_outcome_unknown, and keeps uia_timeout on read ops", async () => {
+  const t = rig("allow");
+  let actCalls = 0;
+  t.uia.act = async () => {
+    actCalls++;
+    throw new UiaError("uia_outcome_unknown" as never, "lost answer");
+  };
+  const writeRes = await t.runner.call({ agentId: "a1", app: "desktop:notepad", op: "pad_echo", args: { text: "hi" } });
+  assert.equal(writeRes.ok, false);
+  if (!writeRes.ok) assert.equal(writeRes.code, "uia_outcome_unknown");
+  assert.equal(actCalls, 1, "state-changing op must never be retried after uia_outcome_unknown");
+
+  const t2 = rig("allow");
+  t2.uia.read = async () => {
+    throw new UiaError("uia_timeout", "timed out");
+  };
+  const readRes = await t2.runner.call({ agentId: "a1", app: "desktop:calculator", op: "read_display" });
+  assert.equal(readRes.ok, false);
+  if (!readRes.ok) assert.equal(readRes.code, "uia_timeout");
+});
+
+test("nc4: foreground type and key at a spot with uia_outcome_unknown do not say 'did not go through' and drop picture/refs", async () => {
+  const lostMsg = "the link dropped; the action may have happened. Take a new desktop_snapshot and check the window before doing it again.";
+  for (const verb of ["type", "key"] as const) {
+    const t = nc4DialogRig();
+    t.dialog.add({ controlType: "Pane", name: "File name:", automationId: "FileName", className: "Edit" });
+    const snap = await t.d.snapshot({ handle: "300" }, { picture: true });
+    const fileRef = refOf(snap.text, "FileName");
+    const origTypeText = t.uia.typeText.bind(t.uia);
+    const origKey = t.uia.key.bind(t.uia);
+    if (verb === "type") {
+      t.uia.typeText = async () => {
+        throw new UiaError("uia_outcome_unknown", lostMsg);
+      };
+    } else {
+      t.uia.key = async () => {
+        throw new UiaError("uia_outcome_unknown", lostMsg);
+      };
+    }
+    const r = await t.d.act({
+      agentId: "a1",
+      window: { handle: "300" },
+      verb,
+      ...(verb === "type" ? { text: "a.txt" } : { key: "Enter" }),
+      ref: fileRef,
+      route: "foreground",
+    });
+    assert.equal(r.ok, false, verb);
+    assert.equal(r.verdict, "outcome_unknown", verb);
+    if (!r.ok) {
+      assert.equal(r.code, "uia_outcome_unknown", verb);
+      assert.doesNotMatch(r.message, /did not go through/i, verb);
+      assert.match(r.message, /outcome.*unknown/i, verb);
+      assert.match(r.message, /may have happened/i, verb);
+      assert.match(r.message, /desktop_snapshot/, verb);
+    }
+    t.uia.typeText = origTypeText;
+    t.uia.key = origKey;
+    const p300 = await t.d.act({ agentId: "a1", window: { handle: "300" }, verb: "click", point: { x: 10, y: 10 } });
+    assert.equal(!p300.ok && p300.code, "screenshot_required", `${verb}: kept picture dropped`);
+    const r300 = await t.d.act({ agentId: "a1", window: { handle: "300" }, verb: "invoke", ref: fileRef });
+    assert.equal(!r300.ok && r300.code, "uia_stale", `${verb}: refs dropped`);
+  }
+});

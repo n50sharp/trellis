@@ -1,0 +1,16 @@
+---
+title: "v1.4.7 nc4: lost desktop act answers return uia_outcome_unknown before tool timeout"
+author: Heng
+date: 2026-12-23
+branch: sf/trellis-harness/t_d1a25a06
+id: l-478393a3
+scope: repo
+status: active
+replaces: l-164ef640
+src: agent
+touches:
+  - aux/packages/pane/src/desktop/types.ts
+  - aux/packages/pane/src/desktop/helper.ts
+---
+
+decided: Added uia_outcome_unknown to UiaErrorCode (aux/packages/pane/src/desktop/types.ts:106), CODES and ACT_METHODS (act, input, closeCreated, close) in aux/packages/pane/src/desktop/helper.ts:59-62. UiaHelperClient.request tracks Pending.written (true only in the socket.write callback with no error) and rejects with uia_unavailable before writing when closed/destroyed/unwritable or on write error. Link drop (helper.ts:191-192) or request timeout (helper.ts:239-240) for a written ACT_METHODS request rejects with uia_outcome_unknown telling the model it may have happened and to take a new desktop_snapshot and check before doing it again; reads/snapshots/captures stay uia_timeout/uia_unavailable, and explicit helper uia_timeout replies pass through unchanged. Following orchestrator decision 751e52a1, UiaHelperClient.act caps its request limit at Math.min(this.timeoutMs, 30_000) (helper.ts:269), matching input/close/closeCreated so a silent act rejects before the 60 s tool timer while respecting lower client timeoutMs. Because pre-act looks plus act can still exceed 60 s, app_op.ts adds withOutcomeGuard at DESKTOP_OUTCOME_GUARD_MS = 58_000 (app_op.ts:64-77) around desktop: calls in appOpTool (app_op.ts:154-156), plain desktop_act (app_op.ts:331), and computer_use desktop_act (app_op.ts:482) so they return uia_outcome_unknown before Registry's 60 s E_TIMEOUT; web app_op stays unguarded. Plain desktop_act also sets details.verdict=outcome_unknown for uia_outcome_unknown (app_op.ts:334), matching appOpTool (app_op.ts:158). DesktopDriver.act maps uia_outcome_unknown to verdict outcome_unknown and calls this.moved(win) (driver.ts:584) to drop kept picture and refs; for clickFirst foreground type/key, uia_outcome_unknown says 'the spot was clicked, and the outcome of the <verb> after it is unknown:' instead of 'did not go through' (driver.ts:748-755). DesktopOpCode includes uia_outcome_unknown (driver.ts:252); replay.ts withHeal only retries uia_stale so state-changing ops never repeat. formatOpFailure omits Next rung for uia_outcome_unknown and nextOf returns look_again with a check-first hint. ruled out: Changing the 30_000 ms input timeout or web app_op timeouts; adding launch to ACT_METHODS; guarding non-desktop app_op calls. watch out: replay.ts UiaRunCode is outside owns: so it does not list uia_outcome_unknown statically (asRunError passes it through at runtime). When the 58 s guard in app_op.ts fires directly (before helper.ts returns), the tool layer cannot drop driver-side picture/refs, though the returned message tells the model to take a new desktop_snapshot first. Also note the cross-package boundary: app_op.test.ts simulates the 30 s host reply and never-answering host under Registry's real 60 s timer while helper.test.ts tests UiaHelperClient.act() under its real default 60 s timeoutMs. NOT done: no live Ryzen desktop run, no install, no deploy, no push, no change to uia-helper.ps1 or web page actions.

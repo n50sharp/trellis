@@ -547,3 +547,230 @@ test("cu41: focus_warning reaches the desktop_act answer text and details", asyn
   assert.equal("focus_warning" in dataOf(plain), false);
   s.done();
 });
+
+// --- v1.4.7 nc4: a click or typing whose answer got lost is looked at before it is tried again ----------------------------
+
+test("nc4: app_op on a desktop op with uia_outcome_unknown has no Next rung line, sets verdict outcome_unknown, and tells the model to check first", async () => {
+  const web: AppOpHost = {
+    list: async () => [],
+    call: async () => ({ ok: true, tagged: { trust: "untrusted", source: "app-op", op: "x", kind: "http", data: "web" } }),
+  };
+  const desk: AppOpHost = {
+    handles: (app) => app.startsWith("desktop:"),
+    list: async () => [],
+    call: async () => ({ ok: false, code: "uia_outcome_unknown", message: "the link dropped", step: { tier: "UIA" } }),
+  };
+  const reg = new Registry();
+  reg.register(appOpTool(() => composeAppOpHosts(web, desk), BASE));
+  const ws = tempDir();
+  try {
+    const r = await reg.runTool("app_op", { app: "desktop:calculator", op: "press" }, { ...makeCtx(ws, {}), toolCallId: "nc4-1" });
+    assert.equal(r.isError, true);
+    assert.doesNotMatch(text(r), /Next rung/i);
+    assert.match(text(r), /may have happened/i);
+    assert.match(text(r), /desktop_snapshot/);
+    assert.match(text(r), /before doing it again/i);
+    assert.equal(dataOf(r).verdict, "outcome_unknown");
+  } finally {
+    rmrf(ws);
+  }
+  assert.doesNotMatch(formatOpFailure("uia_outcome_unknown", "the link dropped"), /Next rung/i);
+  assert.match(formatOpFailure("uia_timeout", "timed out"), /Next rung: desktop_snapshot and desktop_act/);
+});
+
+test("nc4: desktop_act (plain and computer_use) on outcome_unknown says look_again, has no Next rung, and says to check before doing it again", async () => {
+  const s = cuTools(() => ({ ok: false, code: "uia_outcome_unknown", message: "lost answer", verdict: "outcome_unknown" }));
+  try {
+    for (const [label, reg, args] of [
+      ["plain", s.today, { verb: "invoke", ref: "e3" }],
+      ["computer_use", s.cu, { verb: "click", point: { x: 1, y: 1 } }],
+    ] as const) {
+      const r = await s.run(reg, "desktop_act", { window: { process: "mspaint" }, ...args });
+      assert.equal(r.isError, true, label);
+      assert.equal(dataOf(r).next, "look_again", label);
+      assert.doesNotMatch(text(r), /Next rung/i, label);
+      assert.match(text(r), /may have happened/i, label);
+      assert.match(text(r), /desktop_snapshot/, label);
+      assert.match(text(r), /before doing it again/i, label);
+      if (label === "computer_use") assert.ok(text(r).startsWith("verdict: outcome_unknown."), text(r));
+    }
+  } finally {
+    s.done();
+  }
+});
+
+test("nc4: desktop_act and app_op return uia_outcome_unknown when a silent act times out at 30 s under the real 60 s tool limit", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+  const msg = "the UI Automation helper did not answer act within 30 s for act; the action may have happened. Take a new desktop_snapshot and check the window before doing it again.";
+  let onStarted = () => {};
+  const nextStarted = () =>
+    new Promise<void>((r) => {
+      onStarted = r;
+    });
+  const s = cuTools(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve({ ok: false, code: "uia_outcome_unknown", message: msg, verdict: "outcome_unknown", step: { tier: "UIA" } }), 30_000);
+        onStarted();
+      }),
+  );
+  const desk: AppOpHost = {
+    handles: (app) => app.startsWith("desktop:"),
+    list: async () => [],
+    call: () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve({ ok: false, code: "uia_outcome_unknown", message: msg, step: { tier: "UIA" } }), 30_000);
+        onStarted();
+      }),
+  };
+  const reg = new Registry();
+  reg.register(appOpTool(() => composeAppOpHosts(undefined, desk), BASE));
+  const ws = tempDir();
+  const ctx = makeCtx(ws, {});
+  const flush = async () => {
+    for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r));
+  };
+  const settle = async (launch: () => Promise<Awaited<ReturnType<Registry["runTool"]>>>) => {
+    const started = nextStarted();
+    const state: { done: boolean; res?: Awaited<ReturnType<Registry["runTool"]>>; err?: unknown } = { done: false };
+    launch().then(
+      (res) => {
+        state.done = true;
+        state.res = res;
+      },
+      (err: unknown) => {
+        state.done = true;
+        state.err = err;
+      },
+    );
+    await started;
+    t.mock.timers.tick(30_000);
+    await flush();
+    if (!state.done) {
+      t.mock.timers.tick(2_000);
+      await flush();
+    }
+    assert.equal(state.done, true);
+    if (state.err !== undefined) throw state.err;
+    return state.res!;
+  };
+  try {
+    const cases: Array<[string, () => Promise<Awaited<ReturnType<Registry["runTool"]>>>, boolean]> = [
+      ["plain desktop_act", () => s.run(s.today, "desktop_act", { window: { process: "mspaint" }, verb: "invoke", ref: "e3" }), true],
+      ["app_op", () => reg.runTool("app_op", { app: "desktop:calculator", op: "press" }, { ...ctx, toolCallId: "nc4-30s" }), false],
+    ];
+    for (const [label, launch, isDesktopAct] of cases) {
+      const r = await settle(launch);
+      assert.equal(r.isError, true, label);
+      assert.doesNotMatch(text(r), /E_TIMEOUT|timed out after 60s/i, label);
+      assert.doesNotMatch(text(r), /Next rung/i, label);
+      assert.match(text(r), /uia_outcome_unknown/, label);
+      assert.match(text(r), /may have happened/i, label);
+      assert.match(text(r), /desktop_snapshot/, label);
+      assert.match(text(r), /before doing it again/i, label);
+      assert.equal(dataOf(r).verdict, "outcome_unknown", label);
+      if (isDesktopAct) assert.equal(dataOf(r).next, "look_again", label);
+    }
+  } finally {
+    s.done();
+    rmrf(ws);
+  }
+});
+
+test("nc4: desktop_act (plain and computer_use) and desktop app_op answer outcome_unknown before the 60 s tool timeout when the host never answers (looks + act exceed 60 s)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+  let onStarted = () => {};
+  const nextStarted = () =>
+    new Promise<void>((r) => {
+      onStarted = r;
+    });
+  const s = cuTools(() => {
+    onStarted();
+    return new Promise(() => {});
+  });
+  const web: AppOpHost = {
+    list: async () => [],
+    call: () => {
+      onStarted();
+      return new Promise(() => {});
+    },
+  };
+  const desk: AppOpHost = {
+    handles: (app) => app.startsWith("desktop:"),
+    list: async () => [],
+    call: () => {
+      onStarted();
+      return new Promise(() => {});
+    },
+  };
+  const reg = new Registry();
+  reg.register(appOpTool(() => composeAppOpHosts(web, desk), BASE));
+  const ws = tempDir();
+  const ctx = makeCtx(ws, {});
+  const flush = async () => {
+    for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r));
+  };
+  const start = (p: Promise<Awaited<ReturnType<Registry["runTool"]>>>) => {
+    const state: { done: boolean; res?: Awaited<ReturnType<Registry["runTool"]>>; err?: unknown } = { done: false };
+    p.then(
+      (res) => {
+        state.done = true;
+        state.res = res;
+      },
+      (err: unknown) => {
+        state.done = true;
+        state.err = err;
+      },
+    );
+    return state;
+  };
+  try {
+    const cases: Array<[string, () => Promise<Awaited<ReturnType<Registry["runTool"]>>>, boolean]> = [
+      ["plain desktop_act", () => s.run(s.today, "desktop_act", { window: { process: "mspaint" }, verb: "invoke", ref: "e3" }), true],
+      ["computer_use desktop_act", () => s.run(s.cu, "desktop_act", { window: { process: "mspaint" }, verb: "invoke", ref: "e3" }), true],
+      ["desktop app_op", () => reg.runTool("app_op", { app: "desktop:calculator", op: "press" }, { ...ctx, toolCallId: "nc4-59s-desk" }), false],
+    ];
+    for (const [label, launch, isDesktopAct] of cases) {
+      const started = nextStarted();
+      const state = start(launch());
+      await started;
+      t.mock.timers.tick(59_000);
+      await flush();
+      if (!state.done) {
+        t.mock.timers.tick(2_000);
+        await flush();
+      }
+      assert.equal(state.done, true, `${label}: must settle`);
+      if (state.err !== undefined) throw state.err;
+      const r = state.res!;
+      assert.equal(r.isError, true, label);
+      assert.doesNotMatch(text(r), /E_TIMEOUT|timed out after 60s/i, label);
+      assert.doesNotMatch(text(r), /Next rung/i, label);
+      assert.match(text(r), /uia_outcome_unknown/, label);
+      assert.match(text(r), /may have happened/i, label);
+      assert.match(text(r), /desktop_snapshot/, label);
+      assert.match(text(r), /before doing it again/i, label);
+      assert.equal(dataOf(r).verdict, "outcome_unknown", label);
+      if (isDesktopAct) assert.equal(dataOf(r).next, "look_again", label);
+    }
+    const webStarted = nextStarted();
+    const webState = start(reg.runTool("app_op", { app: "example.com", op: "get" }, { ...ctx, toolCallId: "nc4-59s-web" }));
+    await webStarted;
+    t.mock.timers.tick(59_000);
+    await flush();
+    assert.equal(webState.done, false, "web app_op must still be waiting at 59 s");
+    t.mock.timers.tick(2_000);
+    await flush();
+    assert.equal(webState.done, true, "web app_op must time out at 60 s");
+    if (webState.err !== undefined) throw webState.err;
+    const webRes = webState.res!;
+    assert.equal(webRes.isError, true);
+    assert.match(text(webRes), /E_TIMEOUT app_op timed out after 60s/);
+    assert.doesNotMatch(text(webRes), /uia_outcome_unknown/);
+  } finally {
+    s.done();
+    rmrf(ws);
+  }
+});
