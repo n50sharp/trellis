@@ -5,7 +5,7 @@
 // Callers: the minion page chat (aux-node wire_ui_minion.ts) and, since CC6, the Overlord chat's operate and browser screens (assist.ts).
 import { applyNamePrefix } from "../../../agent-runtime/src/default_rules.ts";
 import { cleanReply } from "../../../agent-runtime/src/reply_clean.ts";
-import { evidenceNote } from "../assist/evidence.ts";
+import { evidenceNote, screenSteps, type ToolEvent } from "../assist/evidence.ts";
 import type { StepEvent } from "../assist/steps.ts";
 import { withTaskContext } from "./task_context.ts";
 
@@ -72,7 +72,7 @@ export interface ChatTurn {
 export function createChatTurn(ports: ChatTurnPorts): ChatTurn {
   const named = (say: string): string => (ports.agentName ? applyNamePrefix(say, ports.agentName(), ports.ownerNames?.()) : say);
 
-  const turnOf = async (agent: string, text: string, session_id: string, stepsOf: string): Promise<TurnResult> => {
+  const turnOf = async (agent: string, text: string, session_id: string, stepsOf: string, seen?: (ev: ToolEvent) => void): Promise<TurnResult> => {
     let out: TurnResult | undefined;
     const run = async (req: TurnRequest): Promise<string> => {
       const note = ports.taskContext ? await ports.taskContext(req.prompt).catch(() => "") : "";
@@ -81,6 +81,7 @@ export function createChatTurn(ports: ChatTurnPorts): ChatTurn {
       const onEvent = (ev: StepEvent): void => {
         step(ev);
         watcher?.(ev);
+        seen?.(ev);
       };
       out = await ports.turn(agent, withTaskContext(req.prompt, note, req.session_id, { plain: false }), { session_id: req.session_id, onEvent });
       return out.text ?? "";
@@ -106,10 +107,11 @@ export function createChatTurn(ports: ChatTurnPorts): ChatTurn {
       // The owner asked for whatever the agent does in this turn: its pane actions pass the trust-mode gate
       // (owner_chat_request) and are reported back below.
       const turn = ports.ownerTurns?.begin(agent);
+      const screen = screenSteps();
       let out: TurnResult | undefined;
       let why = ""; // K31: the model's own words for a turn that ended in error, when it gave them
       try {
-        out = await turnOf(agent, text, session_id, session_id);
+        out = await turnOf(agent, text, session_id, session_id, screen.see);
       } catch (err) {
         why = String((err as { message?: unknown } | null)?.message ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
       } finally {
@@ -124,8 +126,9 @@ export function createChatTurn(ports: ChatTurnPorts): ChatTurn {
       if (!turn) return { say, finished: true };
       const did = reportLines(turn.reports);
       if (did.length) say += `\n\nWhat I did:\n${did.join("\n")}`;
-      // The reply is checked against the pane steps this turn really ran (only when the turn is observed).
-      const note = evidenceNote(text, say, turn.reports.map((r) => ({ ok: r.ok, kind: /^\W*(snapshot|read)\b/i.test(r.summary) ? "snapshot" : "act" })));
+      // The reply is checked against the screen steps this turn really ran, web and desktop (only when the turn is observed).
+      const reported = turn.reports.map((r) => ({ ok: r.ok, kind: /^\W*(snapshot|read)\b/i.test(r.summary) ? "snapshot" : "act" }));
+      const note = evidenceNote(text, say, screen.steps(reported));
       if (note) say += `\n\n${note}`;
       const addon = ports.addonNotice?.() ?? "";
       if (addon && turn.reports.some((r) => !r.ok) && !say.includes(addon)) say += `\n\n${addon}`;
