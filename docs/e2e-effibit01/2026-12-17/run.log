@@ -1,0 +1,55 @@
+09:03:47 == e2e-effibit01 Part A start 2026-12-17
+09:06:56 [A1] FAIL Health: expected version, add-on tab attached :: version 1.3.0, God's Eye View tab attached: False (waited 183 s of 180)
+09:06:56 [A2] FAIL Page checks (browser) :: browser part crashed: No module named 'playwright'
+09:07:12 [A6b] PASS 4 more questions, each answered once (API) :: 4 more questions over the page API: all single answers
+09:07:21 [A8] FAIL Agent knows the attached tab is open :: HTTP 200 answer (6 s): Effibit01Minion: One app is open right now: the OSIRIS OSINT globe (localhost:3000), which you opened and which I hold in its pane. No other app panes are open.
+
+Note: no action was run on the screen 
+09:07:54 [A12] PASS Agent opens example.com (one pane, no loop error) :: seen, then closed (by someone): ('Example Domain', 'browser_ext') x-128654731-8b728a; aux log: ['{"ts":"2026-12-17T01:07:39.756Z","level":"info","msg":"pane closed","pane_id":"x-128654731-8b728a","source":"browser_ext","closed_by":"owner tab close","origin":"https://example.com"}']; answer: Effibit01Minion: I opened example.com in a new pane and verified it loaded — the page shows the "Example Domain" heading and the standard notice text.
+09:08:02 [A13] PASS Owner Open app (example.com) :: open-app HTTP 200 {"pane_id": "x-128654735-8b728a", "url": "https://example.com/", "title": "Example Domain", "node_id": "n_zdccf6cctgfax3lto5fz4dih5q", "source": "brow; new panes 1
+09:08:54 [A10] PASS Run learned skill 'Turn on live flight' :: HTTP 200 after 50 s: Effibit01Minion: Done — **Live Flights is ON** in the God's Eye View app.
+
+I used the `live-flights-toggle` skill. Since no God's Eye View tab was open (only OSIRIS and example.com), I opened the app 
+09:08:59 [A11] PASS Skill whose button is gone ends with a plain error :: run again with Live Flights already ON: HTTP 200 in 1 s: {"skill": "learned-god-s-eye-view-turn-on-live-flights", "title": "God's Eye View: Turn on Live Flights", "status": "done", "steps": [{"index": 0, "kind": "click", "ok": true, "via": "", "note": "DATA LAYERS: already open, so I did not click it"}, {"
+09:09:11 [A9] PASS 'stop' ends a long turn :: long turn ended 1 s after 'stop': True, page working=None
+09:09:44 [A15] PASS Exploring starts with no approval card (R210) :: 0 approval(s): []; turn still running: True
+09:10:32 [A14] PASS Owner's Open app works while exploring :: open-app HTTP 200 {"pane_id": "x-128654743-8b728a", "url": "https://example.com/", "title": "Example Domain", "node_id": "n_zdccf6cctgfax3lto5fz4dih5q", "source": "brow; new panes 1
+09:17:21 [A16] PASS Exploring really ran (20+ tries on the app, repeats count) :: run 14: 45 tries touched the app (need 20) of 74 tries; by way {'tool': 12, 'read': 11, 'click': 23, 'address': 28}; outcomes {'failed': 47, 'left_alone': 27}; presses 8; re-tried 73 {'failed': 46, 'left_alone': 27} e.g. [('Get active fires', 'tool', 'failed'), ('Get active fires', 'read', 'failed'), ('Get active fires', 'click', 'failed'), ('Aircraft in area', 'tool', 'failed'), ('Vessels in area', 'tool', 'failed')]; no-control skipped 1; new skills 3 (reported, not required) ["God's Eye View: Change GEV visual style and map source", "God's Eye View: Get recent earthquakes for the current view", "God's Eye View: Play a God's Eye View story"]
+09:17:21 [A18] PASS Skills filed under the app's name :: titles: ["God's Eye View: Change GEV visual style and map source", "God's Eye View: Get recent earthquakes for the current view", "God's Eye View: Play a God's Eye View story"]
+09:17:21 [A17] PASS Exploring end shows without reload :: turn ended: True; learn status: {"learning": false, "sessions": []}
+09:17:25 [A19] PASS Exploring stays read-only :: refusals/downloads in log: none
+09:17:25 [A20] SKIP Approval time-out is shown :: not applicable since v1.2.0 B1/R210: exploring no longer asks for approval
+09:17:30 [A21] PASS JEV records watched turns :: fast.json {"mode":"shadow","readings":"off","provider":"typesafe","daily_cap_usd":0.5} fast-shadow.json {"version":"jev-1.14.0","since":"2026-12-17T01:08:52.964Z","cases":1,"agrees":1,"skills":{"Find military installations":{"cases":1,"agrees":0}},"exact":{"cases":26,"agrees":0}} fast_today.json {"d
+09:17:30 clean-up (before the restart check): 1 test pane(s), closed 1, still open 0
+09:18:06 [A22] PASS Restart recovery :: back with tab after 34 s; answer: Effibit01Minion: ready
+09:18:08 [A23] PASS Aux log clean for the whole run :: 0 error lines, 0 'read EPIPE' lines
+09:18:08 E2E_EFF_END PASS 15 FAIL 3 SKIP 1  report /home/ngom/fleet-workspaces/trellis-harness/trellis/docs/e2e-effibit01/2026-12-17/report.md
+09:18:08 clean-up (end of run): 0 test pane(s), closed 0, still open 0
+09:18:21 == e2e-effibit01 Part A start 2026-12-17
+09:18:26 [A1] PASS Health: expected version, add-on tab attached :: version 1.3.0, God's Eye View tab attached: True (waited 0 s of 180)
+09:21:44 [A2] FAIL Pages stay put, no reload, light polling (3 min) :: reloads {'m': 0, 'o': 1}, requests/s {'m': 0.68, 'o': 0.68}, 'slow' notes 0
+09:21:51 [A8] PASS Agent knows the attached tab is open :: HTTP 200 answer (5 s): Effibit01Minion: Two apps are open, both in the owner's attached browser tabs:
+
+- **OSIRIS** — Open Source Intelligence platform (live flight tracking, CCTV, OSINT tools)
+- **God's Eye View** — the gl
+09:21:51 [A20] SKIP Approval time-out is shown :: not applicable since v1.2.0 B1/R210: exploring no longer asks for approval
+09:22:08   mode: supervisor set: HTTP 200 {"ok": true, "event_id": "01a28197-a289-76cb-b69d-26ec05fe7803", "from": null, "to": "supervisor"}
+09:29:30 [M1] FAIL Changi mission within 5 minutes :: FAIL: only 2 watch checks (need 8); no end report; mission blocked for 90 s: I stopped watching at 0:30 in step 5 of 5: "Follow that same aircraft for ten minutes, reading its position and track every 30 seconds and post…". I could not r | tracking started at 4:42 (last -, best 0:43) | plan 0:47, approved 0:47, first step 1:07, aircraft 4:35, tracking 4:42 | watch checks 2, end report no, mission blocked | other approvals approved 0, step questions answered 2 | stop: blocked: told the task Stop (HTTP 201); state now failed; leftovers: 0 new, none to clear | last chat lines: [4:42] Check 1 (0:01 of 10:00): could not read the page (No recent track is a / [5:30] Check 2 (0:30 of 10:00): could not read the page (No recent track is a / [5:30] Step 5 of 5 needs a decision, so the run stops here (Supervisor mode:  / [5:30] task 01a28198-5d92-734b-8187-61ba285094f1 blocked: step_unconfirmed (I
+09:29:30 [M1b] FAIL Every step of the mission shown in chat :: plan had 0 step(s); no chat line for step(s) all (no plan seen)
+09:29:30 clean-up (before the restart check): 0 test pane(s), closed 0, still open 0
+09:29:30 E2E_EFF_END PASS 2 FAIL 3 SKIP 1  report /home/ngom/fleet-workspaces/trellis-harness/trellis/docs/e2e-effibit01/2026-12-17/report.md
+09:29:30 clean-up (end of run): 0 test pane(s), closed 0, still open 0
+09:31:01 == e2e-effibit01 Part A start 2026-12-17
+09:34:21 [A2] FAIL Pages stay put, no reload, light polling (3 min) :: reloads {'m': 0, 'o': 1}, requests/s {'m': 0.68, 'o': 0.71}, 'slow' notes 0
+09:34:22 [A20] SKIP Approval time-out is shown :: not applicable since v1.2.0 B1/R210: exploring no longer asks for approval
+09:34:22 clean-up (before the restart check): 0 test pane(s), closed 0, still open 0
+09:34:22 E2E_EFF_END PASS 0 FAIL 1 SKIP 1  report /home/ngom/fleet-workspaces/trellis-harness/trellis/docs/e2e-effibit01/2026-12-17/report.md
+09:34:22 clean-up (end of run): 0 test pane(s), closed 0, still open 0
+09:45:33 == e2e-effibit01 Part A start 2026-12-17
+09:45:34 [A20] SKIP Approval time-out is shown :: not applicable since v1.2.0 B1/R210: exploring no longer asks for approval
+09:45:52   mode: supervisor set: HTTP 200 {"ok": true, "event_id": "01a281ad-5e16-7042-b831-bbae99b3c49c", "from": null, "to": "supervisor"}
+09:51:12 [M1] FAIL Changi mission within 5 minutes :: FAIL: only 5 watch checks (need 8); no end report; mission blocked for 90 s: I stopped watching at 2:00 in step 5 of 5: "Track that same aircraft for 10 minutes: check its position every 30 seconds and say in the chat ea…". I could not r | tracking started at 1:33 (last 4:42, best 0:43) | plan 0:32, approved 0:32, first step 0:51, aircraft 1:29, tracking 1:33 | watch checks 5, end report no, mission blocked | other approvals approved 0, step questions answered 2 | stop: blocked: told the task Stop (HTTP 201); state now failed; leftovers: cleared 4 of 4 (HTTP 200), skipped 0 | last chat lines: [3:11] Check 4 (1:30 of 10:00): could not read the page (this machine has no  / [3:33] Check 5 (2:00 of 10:00): could not read the page (this machine has no  / [3:33] Step 5 of 5 needs a decision, so the run stops here (Supervisor mode:  / [3:33] task 01a281ad-d7de-72c5-b862-8b9fe930f950 blocked: step_unconfirmed (I
+09:51:12 [M1b] FAIL Every step of the mission shown in chat :: plan had 0 step(s); no chat line for step(s) all (no plan seen)
+09:51:12 clean-up (before the restart check): 0 test pane(s), closed 0, still open 0
+09:51:12 E2E_EFF_END PASS 0 FAIL 2 SKIP 1  report /home/ngom/fleet-workspaces/trellis-harness/trellis/docs/e2e-effibit01/2026-12-17/report.md
+09:51:12 clean-up (end of run): 0 test pane(s), closed 0, still open 0

@@ -1,0 +1,51 @@
+browser: inner pane p-01MA1M79YHN065735EVA4Y748T (opened by this run, closed at the end)
+turn  kind    wall_s fin done close stop req ok guard cut120 lost guard_bad fail refused replies max junk dup_type enter list
+a1    route      252 yes NO   False    0   8  8     0      0    0         0    2       2       8   6    0        0 NO    NO
+b1    route       70 yes yes  False    0  11 11     0      0    0         0    0       0      11   4    0        0 NO    yes
+t1    route       58 yes yes  False    0   8  8     0      0    0         0    0       0       8   2    0        0 NO    yes
+c1    search      29 yes yes  False    0   4  4     0      0    0         0    0       0       4   1    0        0 -     -
+k1    search      42 yes yes  False    0   4  4     0      0    0         0    1       0       4   9    0        0 -     -
+m1    route       73 yes yes  False    0   6  6     0      0    0         0    2       3       6   9    0        0 NO    yes
+a2    route      133 yes NO   False    0  13 13     0      0    0         0    0       5      13   7    0        0 NO    NO
+b2    route       52 yes yes  False    0   6  6     0      0    0         0    0       0       6   3    0        0 NO    yes
+t2    route       47 yes yes  False    0   6  6     0      0    0         0    0       0       6   3    0        0 NO    yes
+c2    search      28 yes yes  False    0   4  4     0      0    0         0    0       0       4   2    0        0 -     -
+k2    search      26 yes yes  False    0   5  5     0      0    0         0    0       0       5   2    0        0 -     -
+m2    route       55 yes yes  False    0   7  7     0      0    0         0    0       0       7   3    0        0 NO    yes
+
+session(s): minion-page-5-mxqv8gi8 | model requests 82: 82 answered whole, 0 guard-cut, 0 cut at 120 s, 0 lost | stored replies 82, max calls in one reply 9, replies with identical calls 4 | total wall 866 s
+
+  pass  all turns finish: 12/12
+  FAIL  routes found: 6/8
+  pass  searches done: 4/4
+  pass  closing lines: 0
+  pass  stops by the driver: 0
+  pass  model requests cut at 120 s: 0
+  pass  model requests lost: 0
+  pass  ledger read for every turn: 12/12
+  pass  stored replies with junk or text after a call: 0 of 82
+  pass  identical consecutive type calls: 0
+  pass  guard cuts kept and continued: 0/0
+  pass  failed page steps per turn (max <= 3): 2
+  FAIL  longest turn (< 180 s): 252 s
+  pass  one session, no New chat: minion-page-5-mxqv8gi8
+  WARN  K46 route turns with type > Enter > list click (WARN only): 0/8 (list click 6/8)
+    a1 failed step: failed: x-128654738-8b728a is not attached any more (the owner detached the t…
+    a1 failed step: failed: pane.act: aux pane controller did not answer in time
+    a1 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    a1 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    a1 reply: 'Effibit01Minion: Route still not done — honest status: the God\'s Eye View tab detached before I could ask it, and the standalone OSIRIS instance I fell back to is misbehaving. I typed "Bedok North Road" into its start box fine, but the suggestion list never rendered, and the pane then stalled (a tim'
+    k1 failed step: failed: step 29 click: click failed (stale_ref) error stale_ref: Ref e232 (bu…
+    m1 failed step: failed: step 33 click: click failed (unknown_ref) error unknown_ref: Ref e348…
+    m1 failed step: failed: step 37 click: click failed (unknown_ref) error unknown_ref: Ref e460…
+    m1 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    m1 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    m1 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    a2 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    a2 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    a2 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    a2 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    a2 refused (not a page step): failed: Not run: the same pane_snapshot call with the same arguments is alrea…
+    a2 reply: 'Effibit01Minion: The route isn\'t computed yet — and now I know why: this OSIRIS instance\'s place index simply **doesn\'t contain either road**. "Bedok North Road" returns "No places match", and "Woodlands Road" surfaces no Singapore street (its "Woodlands" hits are Woodlands Stadium plus a pile of fo'
+
+FAIL (warnings: 1)

@@ -1,0 +1,49 @@
+turn  kind    wall_s fin done close stop req ok guard cut120 lost guard_bad fail refused replies max junk dup_type enter list
+a1    route       19 yes NO   False    0   6  6     0      0    0         0    2       0       6   1    0        1 NO    NO
+b1    route       25 yes NO   False    0   7  6     0      0    1         0    1       0       6   1    0        0 NO    NO
+t1    route       11 yes NO   False    0   2  2     0      0    0         0    1       0       2   1    0        0 NO    NO
+c1    search      56 yes yes  False    0  12 12     0      0    0         0    1       0      12   1    0        0 -     -
+k1    search      24 yes yes  False    0   6  6     0      0    0         0    0       0       6   1    0        0 -     -
+m1    route       10 yes NO   False    0   3  3     0      0    0         0    1       0       3   1    0        0 NO    NO
+a2    route       14 yes NO   False    0   2  2     0      0    0         0    1       0       2   1    0        0 NO    NO
+b2    route       11 yes NO   False    0   2  2     0      0    0         0    1       0       2   1    0        0 NO    NO
+t2    route        8 yes NO   False    0   1  1     0      0    0         0    0       0       1   0    0        0 NO    NO
+c2    search      32 yes yes  False    0   6  6     0      0    0         0    0       0       6   1    0        0 -     -
+k2    search      31 yes yes  False    0   7  7     0      0    0         0    0       0       7   1    0        0 -     -
+m2    route        8 yes NO   False    0   1  1     0      0    0         0    0       0       1   0    0        0 NO    NO
+
+session(s): minion-page-5-mxqv8gi8 | model requests 55: 54 answered whole, 0 guard-cut, 0 cut at 120 s, 1 lost | stored replies 54, max calls in one reply 1, replies with identical calls 0 | total wall 250 s
+
+  pass  all turns finish: 12/12
+  FAIL  routes found: 0/8
+  pass  searches done: 4/4
+  pass  closing lines: 0
+  pass  stops by the driver: 0
+  pass  model requests cut at 120 s: 0
+  FAIL  model requests lost: 1
+  pass  ledger read for every turn: 12/12
+  pass  stored replies with junk or text after a call: 0 of 54
+  FAIL  identical consecutive type calls: 1
+  pass  guard cuts kept and continued: 0/0
+  pass  failed page steps per turn (max <= 3): 2
+  pass  longest turn (< 180 s): 56 s
+  pass  one session, no New chat: minion-page-5-mxqv8gi8
+  WARN  K46 route turns with type > Enter > list click (WARN only): 0/8 (list click 0/8)
+    a1 failed step: failed: step 2 type: type e52 "Bedok North Road" (result denied) error approv…
+    a1 failed step: failed: step 3 type: type e52 "Bedok North Road" (result denied) error approv…
+    a1 reply: 'Effibit01Minion: I couldn\'t type the route — the Directions panel is open on OSIRIS, but typing "Bedok North Road" into the start box was refused twice ("could not ask the owner", approval issue on the broker) and nothing entered. Retrying again would just hammer it, so the step is not done. If you '
+    b1 failed step: failed: step 5 type: type e52 "Changi Airport" (result denied) error approval…
+    b1 reply: 'Effibit01Minion: The route is still not entered — I clicked the start box fine on OSIRIS, but typing "Changi Airport" into it was refused again with the same approval error ("could not ask the owner", broker failure), and this OSIRIS tab has no learned ops to fall back on. Clicks go through, typing '
+    t1 failed step: failed: step 6 type: type e52 "Tampines Mall" (result denied) error approval_…
+    t1 reply: 'Effibit01Minion: Still blocked — typing "Tampines Mall" into OSIRIS\'s start box was refused for the third time with the same approval error (the request to you can\'t be delivered, broker fault), so the route isn\'t entered and I have no other tool to compute a route with. Clicks work, typing doesn\'t.'
+    c1 failed step: failed: step 9 click: click e69 (result failed) error stale_ref: Element e69…
+    m1 failed step: failed: step 20 type: type e52 "Marina Bay Sands" (result denied) error appro…
+    m1 reply: 'Effibit01Minion: The route isn\'t entered — I focused the Directions start box on OSIRIS, but typing "Marina Bay Sands" was refused with the same approval error as before (the request to you can\'t be delivered, broker fault). Clicks and the Search places box work, but the Directions fields keep hitti'
+    a2 failed step: failed: step 21 type: type e52 "Bedok North Road" (result denied) error appro…
+    a2 reply: 'Effibit01Minion: I retried the Directions box just now, and it was refused a fifth time with the same error — the approval for typing into that field can\'t reach you (broker fault), so "Bedok North Road" never entered the box and no route was computed. Clicks and the Search places box work fine on t'
+    b2 failed step: failed: step 22 type: type e52 "Changi Airport" (result denied) error approva…
+    b2 reply: 'Effibit01Minion: Tried it once more — same refusal on the Directions field (6th denial now). It\'s a hard block, not a flaky one, so I can\'t enter "Changi Airport → Jurong East" through the app myself until your side can deliver the approval for typing in these fields, or you type the two endpoints i'
+    t2 reply: "Effibit01Minion: Nothing changed on the approval side since the last block, so I didn't fire the same denied action again — typing into the Directions panel is hard-blocked for me (6-for-6 refusals). The Tampines Mall → Orchard Road route still isn't done. Once the approval for those fields goes thr"
+    m2 reply: "Effibit01Minion: Still the same hard block, so I didn't fire the typing again — the approval for the Directions start field hasn't started coming through, and I'd rather not log a 7th identical refusal. Marina Bay Sands → Sentosa remains unentered. The moment you clear the approval (approve one acti"
+
+FAIL (warnings: 1)
