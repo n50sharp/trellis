@@ -11,9 +11,14 @@
 //   block  -> task_blocked gate_unmet (Supervisor asks nobody)
 // CardBook keeps the accepted results and the return notes the dispatcher's bodyFor puts into a card right before task.assign;
 // the queue's stored body is never rewritten. Both are rebuilt from the overlord's own ledger after a restart.
+// v1.4.7 nc3 (docs/v1.4.7/README.md): the book also keeps the step each task is on. A mission task that goes out again because its
+// machine dropped out starts at that step; a card gets the same warning as a note. The queue itself says that it was a drop: the task is
+// ready again and its last run ended blocked (reclaim.ts; a returned card's last run ended in review).
 
 import { BARE_STOP_RE } from "../chat/api.ts";
+import { dropBodyOf, isDropEvent, stepAfterLine, type StepPlace } from "../plan/resume.ts";
 import { BLOCK_GATE_UNMET } from "../runner/card_loop.ts";
+import { dropWords } from "../runner/turn_text.ts";
 import { asRecord, strList } from "../util/coerce.ts";
 import { clip } from "../util/text.ts";
 import type { CardReport, CardReportGate, MissionCard } from "./types.ts";
@@ -189,6 +194,7 @@ type TaskRow = { task_id: string; body: string; state: string; mission_id: strin
 export class CardBook {
   private readonly results = new Map<string, Record<string, unknown>>();
   private readonly notes = new Map<string, string[]>();
+  private readonly steps = new Map<string, StepPlace>();
   private loading = false;
 
   accepted(task_id: string, result: Record<string, unknown>): void {
@@ -198,6 +204,21 @@ export class CardBook {
 
   returned(task_id: string, notes: string[]): void {
     this.notes.set(task_id, notes);
+  }
+
+  /** nc3: the step a task is on (undefined: the task ended). */
+  onStep(task_id: string, at: StepPlace | undefined): void {
+    if (at) this.steps.set(task_id, at);
+    else this.steps.delete(task_id);
+  }
+
+  stepOf(task_id: string): StepPlace | undefined {
+    return this.steps.get(task_id);
+  }
+
+  /** Whether the ledger was read (always, when nobody called expect()). */
+  ready(): boolean {
+    return !this.loading;
   }
 
   expect(): void {
@@ -211,13 +232,20 @@ export class CardBook {
   /**
    * The body a ready task goes out with: undefined = the stored body as it is (not a card, nothing to add), null = wait (the
    * ledger is not read yet), else the card with `information.from_cards` filled from the parents' accepted results
-   * ("c<n>.<field>") and this card's return notes added to `owner_notes`.
+   * ("c<n>.<field>") and this card's return notes added to `owner_notes`. nc3: after a drop, a mission task with no card goes on from
+   * its step, but only on the machine that did the steps before it (another machine has none of that work: it gets the stored body).
    */
-  bodyFor(store: { get(task_id: string): Pick<TaskRow, "body"> | null; parents(task_id: string): string[] }): (task: Pick<TaskRow, "task_id" | "body">) => string | null | undefined {
-    return (task) => {
+  bodyFor(store: {
+    get(task_id: string): Pick<TaskRow, "body"> | null;
+    parents(task_id: string): string[];
+    runs(task_id: string): Array<{ claimed_by: string; outcome: string | null }>;
+  }): (task: Pick<TaskRow, "task_id" | "body" | "mission_id">, node_id: string) => string | null | undefined {
+    return (task, node_id) => {
       const own = cardOfBody(task.body);
-      if (!own) return undefined;
-      if (this.loading) return null;
+      const last = store.runs(task.task_id).at(-1);
+      const dropped = last?.outcome === "blocked";
+      if (this.loading && (own || dropped)) return null;
+      if (!own) return dropped && task.mission_id && last.claimed_by === node_id ? dropBodyOf(task.body, this.steps.get(task.task_id)) : undefined;
       const from: Record<string, unknown> = {};
       for (const parent of store.parents(task.task_id)) {
         const result = this.results.get(parent);
@@ -225,7 +253,7 @@ export class CardBook {
         if (!result || no === undefined) continue;
         for (const [k, v] of Object.entries(result)) from[`c${no}.${k}`] = v;
       }
-      const notes = this.notes.get(task.task_id) ?? [];
+      const notes = [...(this.notes.get(task.task_id) ?? []), ...(dropped ? [dropWords("this job")] : [])];
       if (Object.keys(from).length === 0 && notes.length === 0) return undefined;
       const info = asRecord(own.card.information) ?? {};
       const information = {
@@ -303,11 +331,18 @@ export class CardLane {
     }
     const task_id = typeof p.task_id === "string" ? p.task_id : "";
     if (!task_id) return;
+    if (ev.kind === "task_progress") {
+      const at = p.op === undefined ? stepAfterLine(p.text) : undefined;
+      if (at) this.d.book.onStep(task_id, at);
+      return;
+    }
     if (ev.kind === "task_blocked") {
       this.pending.delete(task_id);
+      if (!isDropEvent(ev)) this.d.book.onStep(task_id, undefined);
       return;
     }
     if (ev.kind !== "task_result") return;
+    this.d.book.onStep(task_id, undefined);
     if (p.outcome === "review" && typeof p.run_id === "string") {
       this.pending.set(task_id, { run_id: p.run_id, report: reportOf(p.report) });
       return;

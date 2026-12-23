@@ -5,11 +5,15 @@
 //   - continueBlocked():  re-dispatches the blocked task to the SAME machine through the path that dispatched it (fanout.ts / work.ts:
 //                         one task, TasksPort.create) with the same body plus resume_from_step; the runner (runner/run.ts
 //                         turnTextFor) tells the agent "Steps 1..N-1 are done; continue from step N" and keeps the clean-up step last.
+//   - stepAfterLine() / dropBodyOf() / dropText(): v1.4.7 nc3, a task that goes out again because its machine dropped out (the queue took
+//                         it back, fleet/src/dispatch/reclaim.ts) goes on from the step that was running: resume_from_step as a Continue
+//                         sends it, plus resume_after_drop (the agent looks first; an older minion ignores that field and starts at the step).
 //   - continueText() / stopReason(): the words of the audit rows (a mission_state_change reason).
 
 import { capText, CAP_REASONS } from "../runner/cap_text.ts";
-import { missionWallSeconds } from "../runner/run.ts";
+import { missionStepCount, missionWallSeconds } from "../runner/run.ts";
 import { isStoppedReason } from "../store/states.ts";
+import { asRecord } from "../util/coerce.ts";
 import type { TasksPort } from "./fanout.ts";
 import { missionNameField } from "./work.ts";
 
@@ -105,8 +109,6 @@ export interface ResumeTask {
   app?: Record<string, unknown> | null;
 }
 
-import { asRecord } from "../util/coerce.ts";
-
 /** The body of the re-dispatched task: the same body plus the step to start from. */
 export function resumeBodyOf(body: string, step: number): Record<string, unknown> {
   let parsed: Record<string, unknown> = {};
@@ -117,6 +119,56 @@ export function resumeBodyOf(body: string, step: number): Record<string, unknown
     parsed = { instruction: body };
   }
   return { ...parsed, resume_from_step: Math.max(1, Math.floor(step) || 1) };
+}
+
+/** The step a task is on, and how many it has. One past the last step: every step has ended. */
+export interface StepPlace {
+  step: number;
+  steps: number;
+}
+
+/**
+ * nc3: the step a task is on after one of the runner's own lines (runner/step_loop.ts), undefined for any other line. A step that ended
+ * (confirmed, not fully checked, skipped) puts it on the next one. Only a line that STARTS so counts: an answer in the owner's talk may
+ * name any step.
+ */
+export function stepAfterLine(text: unknown): StepPlace | undefined {
+  if (typeof text !== "string") return undefined;
+  const m = /^(Step|Skipping step|Going to step) (\d+) of (\d+)\b(.*)/.exec(text) ?? /^(Waiting) for the owner's approval on .*? before step (\d+) of (\d+):()/.exec(text);
+  if (!m) return undefined;
+  const ended = m[1] === "Skipping step" || (m[1] === "Step" && /^ (?:confirmed\b|not fully checked:)/.test(m[4]!));
+  return { step: Number(m[2]) + (ended ? 1 : 0), steps: Number(m[3]) };
+}
+
+/** nc3: the ledger event of a machine that dropped out while its task goes out again (fleet/src/dispatch/types.ts BLOCK_LEASE_EXPIRED). */
+export function isDropEvent(ev: { kind: string; payload?: unknown }): boolean {
+  return ev.kind === "task_blocked" && asRecord(ev.payload)?.["block_reason"] === "lease_expired";
+}
+
+function jsonBody(body: string): Record<string, unknown> | undefined {
+  try {
+    return asRecord(JSON.parse(body));
+  } catch {
+    return undefined;
+  }
+}
+
+/** nc3: the body of a mission task that goes out again after a drop; with no step heard, the step it was sent with. Undefined: no JSON body. */
+export function dropBodyOf(body: string, at: StepPlace | undefined): string | undefined {
+  const rec = jsonBody(body);
+  if (!rec) return undefined;
+  return JSON.stringify({ ...rec, resume_from_step: at?.step ?? (Number(rec["resume_from_step"]) || 1), resume_after_drop: true });
+}
+
+/** nc3: the owner's one line about a drop. */
+export function dropText(machine: string, task: { body: string; assignee: string }, at: StepPlace | undefined): string {
+  if (!task.assignee.startsWith("minion:")) return `${machine} dropped out. The next free machine takes over.`;
+  const rec = jsonBody(task.body) ?? {};
+  const steps = at?.steps ?? missionStepCount({ ...rec, resume_from_step: 1 });
+  const step = at?.step ?? (Number(rec["resume_from_step"]) || 1);
+  if (steps === 0) return `${machine} dropped out. When it is back it looks at the app first and does only what is missing.`;
+  if (step > steps) return `${machine} dropped out after the last step. When it is back it only finishes up.`;
+  return `${machine} dropped out. Going on from step ${step} of ${steps} when it is back.`;
 }
 
 export interface ContinueDeps {

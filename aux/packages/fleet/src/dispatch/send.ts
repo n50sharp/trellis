@@ -111,9 +111,9 @@ export interface DispatchOutcome {
 
 /**
  * The body one assign of a ready task goes out with: a string replaces the stored body for this send only, undefined keeps
- * today's body, null holds the task in ready for a later pass (its inputs are not known yet).
+ * today's body, null holds the task in ready for a later pass (its inputs are not known yet). `node_id` is the machine it goes to.
  */
-export type BodyFor = (task: DispatchTask) => string | null | undefined | Promise<string | null | undefined>;
+export type BodyFor = (task: DispatchTask, node_id: string) => string | null | undefined | Promise<string | null | undefined>;
 
 /** Why a task bodyFor held back stays ready. */
 export const BODY_WAIT_REASON = "waits for what its earlier cards found";
@@ -193,7 +193,7 @@ export class Dispatcher {
       }
       let body: string | null | undefined;
       try {
-        body = this.bodyFor ? await this.bodyFor(task) : undefined;
+        body = this.bodyFor ? await this.bodyFor(task, to.node_id) : undefined;
       } catch (err) {
         out.failed.push({ task_id: task.task_id, node_id: to.node_id, error: err instanceof Error ? err.message : String(err) });
         continue;

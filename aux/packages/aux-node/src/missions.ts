@@ -23,6 +23,7 @@ import path from "node:path";
 
 import type { CoreClient, LedgerAppendEventInput } from "@trellis/aux-sdk";
 import { CardLane, cardAnswerWord, type CardBook } from "../../mission/src/card/accept.ts";
+import { isDropEvent } from "../../mission/src/plan/resume.ts";
 import { onTask, type TaskContext, type TaskHook } from "../../fleet/src/minion/index.ts";
 import { FleetTasks, TaskStore } from "../../fleet/src/queue/index.ts";
 import {
@@ -701,10 +702,11 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
     send: async (kind: string, payload: Record<string, unknown>): Promise<unknown> => {
       // A step of this machine's own minion (n-local) ended: its try goes to the planner journal (a remote one comes by the fleet bus)
       if (kind === "task.progress" && payload["step_try"]) plan.recordStepTry(payload);
+      if (kind === "task.progress") judging.recordEndedSteps(payload);
       return selfOut ? selfOut.send(kind, payload) : { msg_id: "self" };
     },
   };
-  const local = ctx.appHost ? localMissionRunner(ctx, port, config, onError, selfProgress, (mid, tid, sr) => judging.recordStepResults(mid, tid, sr, true), stepTabs) : null;
+  const local = ctx.appHost ? localMissionRunner(ctx, port, config, onError, selfProgress, (mid, tid, sr) => judging.recordStepResults(mid, tid, sr), stepTabs) : null;
   if (local) {
     // fleet.ts startOverlord wraps the self TaskRunner's sender with runner.sender(selfSender): keep that inner sender for the progress
     const wrap = local.runner.sender.bind(local.runner);
@@ -798,7 +800,7 @@ function startOverlord(ctx: MissionsContext, port: MissionsCorePort, config: Mis
       gaps.apply(ev);
       cardLane.apply(ev); // a card's review: the report rides this node's own task_result (fleet.ts cardReportQueue)
     }
-    await chat.apply(ev);
+    if (!isDropEvent(ev)) await chat.apply(ev); // nc3: a machine that dropped out is told in one plain line (fleet.ts sayDropped)
     judging.settle(ev, res);
   };
   /** The traces wiring reads every event (the core's ledger.read always fills node_id and ts). */

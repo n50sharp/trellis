@@ -15,6 +15,7 @@ import type { CardReport } from "../../mission/src/card/types.ts";
 import { asRecord } from "../../mission/src/util/coerce.ts";
 import { clip } from "../../mission/src/util/text.ts";
 import type { KanbanProjection } from "../../mission/src/kanban/project.ts";
+import { stepTryFrom } from "../../mission/src/learn/plan_journal.ts";
 import { APPROVAL_REFUSAL, blockOf, isStoppedReason, stopReason } from "../../mission/src/plan/resume.ts";
 import { byTime, isOwnerQuestion } from "../../mission/src/findings/consume.ts";
 import type { FindingsConsumer } from "../../mission/src/findings/index.ts";
@@ -33,6 +34,22 @@ export const STOPPED_SAID = "I stopped the mission on every machine. Your attach
 /** The owner's login in a stop or continue line ("the owner" when none). */
 export function loginOf(actor: string): string {
   return actor.replace(/^human:/, "") || "the owner";
+}
+
+/** The result an ended step's `step_try` stands for (an older minion sends its results only at the task's end); none for a step that goes on. */
+function resultOfTry(p: Record<string, unknown>): StepResult[] {
+  const t = stepTryFrom(p, { app: "-", mission_id: "-", nowIso: "" });
+  if (!t || (t.outcome !== "confirmed" && t.outcome !== "doubt" && t.outcome !== "skipped")) return [];
+  return [{
+    step: t.step,
+    instruction: t.instruction,
+    way: t.used,
+    tried: t.tried as StepResult["tried"],
+    confirmed: t.outcome !== "skipped",
+    evidence: t.evidence,
+    ...(t.outcome === "doubt" ? { doubt: true } : {}),
+    ...(t.outcome === "skipped" ? { skipped: true } : {}),
+  }];
 }
 
 export type OverlordJudge = ReturnType<typeof createOverlordJudge>;
@@ -291,18 +308,44 @@ export function createOverlordJudge(
 
   // ---- step results and the one end report ----
   const stepResultsByMission = new Map<string, Map<string, StepResult[]>>(); // keyed `<mission>#<run>`
-  const recordStepResults = (missionId: string, taskId: string, stepResults: StepResult[], persist: boolean): void => {
+  const heardFrom = new Map<string, number>(); // task -> the first step whose result this process heard itself (not from the ledger)
+  /**
+   * Keeps a task's step results. Steps run in order, so a result of step n takes the place of the ones kept for step n and later; the
+   * steps before it stay: after a drop the task goes on from its step and reports only the steps it ran then (v1.4.7 nc3).
+   */
+  const keepStepResults = (missionId: string, taskId: string, stepResults: StepResult[], persist: boolean): void => {
     if (!missionId || !taskId || stepResults.length === 0) return;
     const key = `${missionId}#${plan.runOfTask(missionId, taskId)}`;
     let byTask = stepResultsByMission.get(key);
     if (!byTask) stepResultsByMission.set(key, (byTask = new Map()));
-    byTask.set(taskId, stepResults);
-    if (!persist) return; // a ledger replay
-    // A task's end that is not a ledger replay: its steps the planner journal has not heard of yet
-    plan.journalStepResults(missionId, taskId, stepResults);
-    void b
-      .append([{ kind: "mission_step_results" as LedgerAppendEventInput["kind"], payload: { mission_id: missionId, task_id: taskId, step_results: stepResults }, sensitivity: "internal" }])
-      .catch(onError);
+    const had = byTask.get(taskId) ?? [];
+    const first = Math.min(...stepResults.map((r) => r.step));
+    if (persist) {
+      byTask.set(taskId, [...had.filter((r) => r.step < first), ...stepResults]);
+      heardFrom.set(taskId, Math.min(first, heardFrom.get(taskId) ?? first));
+      void b
+        .append([{ kind: "mission_step_results" as LedgerAppendEventInput["kind"], payload: { mission_id: missionId, task_id: taskId, step_results: stepResults }, sensitivity: "internal" }])
+        .catch(onError);
+      return;
+    }
+    // a ledger replay: what this process heard itself is newer than any line it reads back
+    const live = heardFrom.get(taskId) ?? Infinity;
+    byTask.set(taskId, [...had.filter((r) => r.step < first || r.step >= live), ...stepResults.filter((r) => r.step < live)].sort((x, y) => x.step - y.step));
+  };
+  /** A task's end: the results of its last run, and its steps the planner journal has not heard of yet. */
+  const recordStepResults = (missionId: string, taskId: string, stepResults: StepResult[]): void => {
+    keepStepResults(missionId, taskId, stepResults, true);
+    if (missionId && taskId && stepResults.length > 0) plan.journalStepResults(missionId, taskId, stepResults);
+  };
+  /**
+   * The steps that ended before a task's line (nc3): kept as they come, so a machine that drops out before the task's end takes no result
+   * with it. An older minion sends none; its step_try says enough for the report.
+   */
+  const recordEndedSteps = (p: Record<string, unknown>): void => {
+    if (typeof p["task_id"] !== "string") return;
+    const mid = typeof p["mission_id"] === "string" ? p["mission_id"] : taskStore.get(p["task_id"])?.mission_id;
+    const ended = Array.isArray(p["step_results"]) ? (p["step_results"] as StepResult[]) : resultOfTry(p);
+    if (mid) keepStepResults(mid, p["task_id"], ended, true);
   };
   const runResults = (mission_id: string, run = plan.runNow(mission_id)) => stepResultsByMission.get(`${mission_id}#${run}`);
   /** The owner skipped step n of the mission's current run (its results so far say so). */
@@ -455,6 +498,7 @@ export function createOverlordJudge(
       d.rollout.onMinionReport(from);
       // A remote minion's step ended (its chat line carries step_try): the planner journal records it
       if (p?.["step_try"]) plan.recordStepTry(p);
+      if (p) recordEndedSteps(p);
       // A step on another machine names the pane its agent acts in: the mission's canvas here follows it
       const use = paneUseOfProgress(from, p);
       if (use) emitPaneUse(use);
@@ -463,7 +507,7 @@ export function createOverlordJudge(
     // overlord ledger, so capture step_results directly from the delivered fleet envelope and persist them.
     if ((dv.envelope.kind === "task.result" || dv.envelope.kind === "task.blocked") && p && typeof p.task_id === "string" && Array.isArray(p.step_results)) {
       const mid = typeof p.mission_id === "string" ? p.mission_id : taskStore.get(p.task_id)?.mission_id;
-      if (mid) recordStepResults(mid, p.task_id, p.step_results as StepResult[], true);
+      if (mid) recordStepResults(mid, p.task_id, p.step_results as StepResult[]);
     }
   });
   /** A task that only closes what the mission opened on a machine (fan-out's clean-up task; not a work task that ends with a clean-up step). */
@@ -515,8 +559,9 @@ export function createOverlordJudge(
     if (ev.kind === "task_blocked" && typeof q.task_id === "string") {
       const prev = blockInfo.get(q.task_id);
       const prog = stepProgress.get(q.task_id);
-      const step = n(q.step) ?? prev?.step ?? prog?.step;
-      const steps = n(q.steps) ?? prev?.steps ?? prog?.steps;
+      // nc3: the last step heard before the older block: a task that dropped out, went on and dropped out again is on the later step
+      const step = n(q.step) ?? prog?.step ?? prev?.step;
+      const steps = n(q.steps) ?? prog?.steps ?? prev?.steps;
       const node = ev.node_id || prev?.node || prog?.node;
       blockInfo.set(q.task_id, {
         reason: typeof q.block_reason === "string" ? q.block_reason : "blocked",
@@ -553,7 +598,7 @@ export function createOverlordJudge(
     if (typeof p.task_id === "string") eventTask.set(ev.event_id, p.task_id);
     if ((ev.kind === "mission_step_results" || ev.kind === "task_result" || ev.kind === "task_blocked") && typeof p.task_id === "string" && Array.isArray(p.step_results)) {
       const mid = typeof p.mission_id === "string" ? p.mission_id : taskStore.get(p.task_id)?.mission_id;
-      if (mid) recordStepResults(mid, p.task_id, p.step_results as StepResult[], false);
+      if (mid) keepStepResults(mid, p.task_id, p.step_results as StepResult[], false);
     }
     if (ev.kind === "task_result" && ev.imported !== 1 && typeof p.task_id === "string") {
       // as the card lane reads it (mission/src/card/accept.ts): only this node's own ledger, the report rides the review
@@ -596,7 +641,11 @@ export function createOverlordJudge(
     for (const id of [...reportedMissions]) if (!held.has(reportMissionOf(id))) reportedMissions.delete(id);
     for (const m of [...lastReports.keys()]) if (!held.has(m)) lastReports.delete(m);
     for (const [task_id, c] of acceptedCards) if (!held.has(c.mission_id)) acceptedCards.delete(task_id);
-    for (const k of [...stepResultsByMission.keys()]) if (!held.has(k.slice(0, k.lastIndexOf("#")))) stepResultsByMission.delete(k);
+    for (const [k, byTask] of [...stepResultsByMission]) {
+      if (held.has(k.slice(0, k.lastIndexOf("#")))) continue;
+      for (const task_id of byTask.keys()) heardFrom.delete(task_id); // read back from the ledger later, its lines count again
+      stepResultsByMission.delete(k);
+    }
   };
 
   return {
@@ -613,6 +662,7 @@ export function createOverlordJudge(
     stopMission,
     stopIfOpen,
     recordStepResults,
+    recordEndedSteps,
     skippedInRun,
     journalOwnerConfirmed,
     postEndReports,

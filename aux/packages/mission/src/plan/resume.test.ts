@@ -6,7 +6,7 @@ import { createMissionRunner, missionResumeStep, missionStepCount, missionWallSe
 import type { MissionAgentPort, MissionTurnRequest } from "../runner/types.ts";
 import type { TasksPort } from "./fanout.ts";
 import { runApprovals } from "../trust/run_approvals.ts";
-import { APPROVAL_REFUSAL, ResumeRefused, blockOf, continueBlocked, continueText, resumeBodyOf, stopReason, type MissionBlock } from "./resume.ts";
+import { APPROVAL_REFUSAL, ResumeRefused, blockOf, continueBlocked, continueText, dropBodyOf, dropText, resumeBodyOf, stepAfterLine, stopReason, type MissionBlock } from "./resume.ts";
 
 const STEPS = ["Open the form", "Fill in the form", "Send it", "Check the receipt", "Write it down"];
 const FIRST_BODY = { mission_id: "mis-1", app_origin: "http://app.test", instruction: "Do these steps in this order", steps: STEPS, mode: "operator" };
@@ -219,4 +219,45 @@ test("K4: blockOf returns a resumable block for a stopped mission (never approva
 
   assert.equal(blockOf({ state: "failed", reason: "minion crashed", blocked: [{ task_id: "t4", reason: "agent_crash", step: 2, steps: 5, node: "n1" }] }), undefined);
   assert.equal(blockOf({ state: "failed", blocked: [{ task_id: "t5", reason: "error", node: "n1" }] }), undefined);
+});
+
+// ---- v1.4.7 nc3: the step a task is on, and what goes out and is said after a drop -----------------------------------
+
+test("nc3: stepAfterLine reads the step only from the runner's own lines", () => {
+  const cases: Array<[string, number]> = [
+    ["Step 3 of 5: Send it", 3],
+    ["Step 3 of 5 · clicked x -> ok", 3],
+    ["Step 3 of 5 is not confirmed yet: trying a different way once.", 3],
+    ["Step 3 of 5 could not be confirmed after one retry, so I stopped there.", 3],
+    ["Step 3 of 5 confirmed (agent): x", 4],
+    ["Step 3 of 5 confirmed with doubt: x", 4],
+    ["Step 3 of 5 confirmed by you: you said it worked.", 4],
+    ["Step 3 of 5 not fully checked: x", 4],
+    ["Step 3 of 5: confirmed booking is shown", 3],
+    ["Skipping step 3 of 5 as you said.", 4],
+    ["Going to step 2 of 5 as you said.", 2],
+    ["Waiting for the owner's approval on effibit01 (Apprentice mode) before step 3 of 5: Send it. Approve, Change, Skip or Stop.", 3],
+  ];
+  for (const [line, step] of cases) assert.deepEqual(stepAfterLine(line), { step, steps: 5 }, line);
+  for (const other of ["Answer: Step 5 of 5 looks easy", "step 7: Step 2: typing (pane_act)", "Card 1 of 2 on n1: x", "", undefined, 3]) assert.equal(stepAfterLine(other), undefined, String(other));
+});
+
+test("nc3: dropBodyOf keeps every field; a heard step wins over a stored one; a body that is not JSON gives nothing", () => {
+  const stored = { mission_id: "m1", instruction: "Do", steps: ["A", "B", "C"], mode: "operator", cleanup_last: true };
+  assert.deepEqual(JSON.parse(dropBodyOf(JSON.stringify(stored), { step: 2, steps: 3 })!), { ...stored, resume_from_step: 2, resume_after_drop: true });
+  assert.deepEqual(JSON.parse(dropBodyOf(JSON.stringify(stored), undefined)!), { ...stored, resume_from_step: 1, resume_after_drop: true });
+  const continued = JSON.stringify({ ...stored, resume_from_step: 2 });
+  assert.equal(JSON.parse(dropBodyOf(continued, undefined)!).resume_from_step, 2, "a Continue's step stays when no step was heard");
+  assert.equal(JSON.parse(dropBodyOf(continued, { step: 3, steps: 3 })!).resume_from_step, 3);
+  assert.equal(dropBodyOf("do the form", { step: 2, steps: 3 }), undefined);
+});
+
+test("nc3: dropText says the step, or what the machine does when it is back", () => {
+  const task = (body: Record<string, unknown>, assignee = "minion:n1") => ({ assignee, body: JSON.stringify(body) });
+  const steps = ["A", "B", "C", "Close the apps"];
+  assert.equal(dropText("effibit01", task({ steps }), { step: 2, steps: 4 }), "effibit01 dropped out. Going on from step 2 of 4 when it is back.");
+  assert.equal(dropText("effibit01", task({ steps, cleanup_last: true }), undefined), "effibit01 dropped out. Going on from step 1 of 3 when it is back.");
+  assert.equal(dropText("effibit01", task({ steps }), { step: 5, steps: 4 }), "effibit01 dropped out after the last step. When it is back it only finishes up.");
+  assert.equal(dropText("effibit01", task({ instruction: "Do" }), undefined), "effibit01 dropped out. When it is back it looks at the app first and does only what is missing.");
+  assert.equal(dropText("effibit01", task({ steps }, "capability:web"), { step: 2, steps: 4 }), "effibit01 dropped out. The next free machine takes over.");
 });

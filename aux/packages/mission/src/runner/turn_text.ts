@@ -134,6 +134,14 @@ export function missionResumeStep(body: Body): number {
   return n === 0 ? 1 : Math.min(v, n);
 }
 
+/** v1.4.7 nc3: this task was running when its machine dropped out, and went out again (plan/resume.ts dropBodyOf). */
+export const afterDrop = (body: Body): boolean => body["resume_after_drop"] === true;
+
+/** nc3: what the agent is told about the work that was running when the machine dropped out (`what`: "this step", "this job"). */
+export function dropWords(what: string): string {
+  return `The machine dropped out while ${what} was running, so it may be done, half done or not started. Look at the app first, before you click or type anything. Do only what is missing. Do not repeat what is already done, above all anything that saves, sends, deletes, buys or uploads: if you cannot see whether that went through, do not do it again and say so.`;
+}
+
 /**
  * The turn time limit (seconds) for a mission task of `steps` steps: about 10 minutes per step, never less than the
  * agent's own limit, at most 60 minutes. A task with no steps list (steps 0) returns undefined: the agent keeps its default.
@@ -252,6 +260,7 @@ export function turnTextFor(run: Run, body: Body, notes: string[], openPanes: Ar
   // Continue: this task was started again from the step an earlier run stopped on; the steps before it are done.
   const from = missionResumeStep(body);
   if (steps.length > 0 && from > 1) lines.push(`Steps 1..${from - 1} are done; continue from step ${from}. Do not repeat the finished steps.`);
+  if (afterDrop(body)) lines.push(dropWords(from > 1 ? `step ${from}` : "this task"));
   // The owner sees which step a stopped task was on: the agent starts each progress note with the step number.
   if (steps.length > 0) lines.push(`Start each progress note with "Step N:" for the step you are on (for example "Step 2: filling in the form"), N being the number in the list above.`);
   if (body["cleanup_last"] === true && all.length > 0) lines.push(`The last step ("${all[all.length - 1]}") is done for you when the steps above end: this machine closes the apps this mission opened. Do not close anything yourself, and do not skip or reorder the steps.`);

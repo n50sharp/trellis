@@ -60,7 +60,7 @@ import { answerByWords } from "../assist/api.ts";
 import { runApprovalMessage } from "../assist/approvals.ts";
 import { ChatDropped } from "../assist/turn_queue.ts";
 import { PaneClaims } from "./pane_claims.ts";
-import { appRuleLines, missionResumeStep, missionStepCount, missionToolsFor, missionWallSeconds, NO_APP, paneLine, parseBody, planStatusLines, str, strList, type Run } from "./turn_text.ts";
+import { afterDrop, appRuleLines, missionResumeStep, missionStepCount, missionToolsFor, missionWallSeconds, NO_APP, paneLine, parseBody, planStatusLines, str, strList, type Run } from "./turn_text.ts";
 import { BLOCK_AGENT_CRASH, BLOCK_APP_CRASH, BLOCK_APP_UNAVAILABLE, BLOCK_CAPABILITY_GAP, BLOCK_OWNER_STOPPED, cutTalk, endMission, forget, halt, NOT_RUNNING_NOTE, nowOf, openRun, remember, reporterOf, stopBeforeRun, stopTask, type MissionRunnerOptions, type Opening, type RunnerState } from "./run_lifecycle.ts";
 import { runSteps, watchedTurn } from "./step_loop.ts";
 import { cardFor, cardResultFields, runCard } from "./card_loop.ts";
@@ -87,6 +87,20 @@ function answerOf(stored: string): string {
     if (j && typeof j === "object" && typeof j.summary === "string") return j.summary.trim();
   } catch { /* plain text */ }
   return t;
+}
+
+/**
+ * v1.4.7 nc3: a task that comes again after a drop starts at the step the main machine last heard of. When only the link was gone, this
+ * machine worked on and knows better: the later of the two steps counts, so nothing it finished meanwhile runs twice, and the results it
+ * still has go along (step_loop.ts runSteps reads them).
+ */
+function fromOwnStep(task: Readonly<TaskAssign>, before: Run | undefined): Readonly<TaskAssign> {
+  const body = parseBody(task.body);
+  if (!before || !afterDrop(body)) return task;
+  const own = Math.max(before.stepNow ?? 1, (before.stepResults?.at(-1)?.step ?? 0) + 1);
+  const from = Math.max(own, Number(body["resume_from_step"]) || 1);
+  const results = before.stepResults ?? [];
+  return { ...task, body: JSON.stringify({ ...body, ...(from > 1 ? { resume_from_step: from } : {}), ...(results.length > 0 ? { step_results: results } : {}) }) };
 }
 
 export class MissionRunner {
@@ -143,8 +157,9 @@ export class MissionRunner {
   }
 
   /** TaskRunner hook: opens the task's app before the turn and rewrites the turn text. */
-  readonly hook: minion.TaskHook = async (task, ctx) => {
+  readonly hook: minion.TaskHook = async (assigned, ctx) => {
     const s = this.#s;
+    const task = fromOwnStep(assigned, s.byTask.get(assigned.task_id) ?? s.past.get(assigned.task_id));
     const mission_id = str(task.mission_id);
     if (!mission_id) return undefined;
     // What the owner's words reach while the task still waits for its run approval or opens its app, and after, if it gets no run

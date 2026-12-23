@@ -20,7 +20,7 @@ import { askBeforeEachStep, askWhenUnconfirmed, reportNoAnswer } from "../trust/
 import { runApprovals, type RunDecision } from "../trust/run_approvals.ts";
 import type { MissionAgentPort, MissionTurnOutcome, TurnIO } from "./types.ts";
 import { askPaused, BLOCK_AGENT_CRASH, BLOCK_OWNER_STOPPED, BLOCK_STEP_UNCONFIRMED, CUT, modeOf, nodeName, nowOf, reporterOf, turnOf, untilStop, type RunnerState } from "./run_lifecycle.ts";
-import { editOf, missionBrief, missionResumeStep, missionWallSeconds, parseBody, planStatusLines, SENSITIVE_STEP_RE, stepTurnText, type EditedSpec, type Run } from "./turn_text.ts";
+import { afterDrop, dropWords, editOf, missionBrief, missionResumeStep, missionWallSeconds, parseBody, planStatusLines, SENSITIVE_STEP_RE, stepTurnText, type EditedSpec, type Run } from "./turn_text.ts";
 import { runWatch } from "./watch_step.ts";
 
 /**
@@ -173,13 +173,26 @@ async function endOf(action: StepAction, p: PathEnds): Promise<StepEnd> {
 export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest, io: TurnIO, specs: StepSpec[]): Promise<MissionTurnOutcome> {
   const port = s.o.steps!;
   const body = parseBody(run.task.body);
-  const report = reporterOf(s, run);
+  const say = reporterOf(s, run);
   const total = specs.length;
   const results: StepResult[] = (run.stepResults = []);
+  // nc3: each ended step's result goes out with the next line, so the main machine still has it when this machine drops out before the end
+  const told = new Set<StepResult>();
+  const report = async (text: string, extra?: Record<string, unknown>): Promise<void> => {
+    const fresh = results.filter((r) => !told.has(r));
+    for (const r of fresh) told.add(r);
+    await say(text, fresh.length > 0 ? { ...(extra ?? {}), step_results: fresh } : extra);
+  };
   run.stepTotal = total;
   run.places = placesOf(specs);
   const wall_s = missionWallSeconds(1, s.o.agentWallS);
-  let i = missionResumeStep(body) - 1;
+  // nc3: the machine dropped out during this step, so the agent looks at the app before anything is done again (once: the step's first try)
+  let dropped = afterDrop(body);
+  // nc3: it dropped out after the last step had ended: nothing is left to run
+  const allDone = dropped && Number(body["resume_from_step"]) > total;
+  let i = allDone ? total : missionResumeStep(body) - 1;
+  // nc3: only the link was gone, so this machine still has the results of the steps before (run.ts fromOwnStep)
+  if (dropped && Array.isArray(body["step_results"])) results.push(...(body["step_results"] as StepResult[]).filter((r) => r.step <= i));
   // The brief (the WHOLE step list) once per run in the mission's session: it rides the run's first agent step turn
   run.specs = specs;
   run.resumeFrom = i + 1;
@@ -351,7 +364,9 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
     }
     const st = stuck;
     const again = async (last: LastTry): Promise<{ last: LastTry; advice: string[] }> => ({ last, advice: await adviceFor(s, run, st.since) });
-    let tried = await tryStep(s, run, req, io, port, spec, wall_s, st.last ? await again(st.last) : undefined);
+    const look = dropped;
+    dropped = false;
+    let tried = await tryStep(s, run, req, io, port, spec, wall_s, st.last ? await again(st.last) : undefined, false, look);
     if (run.stopAsked) return { to: "stop", tried };
     if ("out" in tried) return { to: "end", out: tried.out };
     // a step that saves, sends, deletes, buys or uploads is never repeated or passed without the owner: it may already have happened
@@ -476,7 +491,7 @@ export async function runSteps(s: RunnerState, run: Run, req: minion.TurnRequest
   }
   delete run.capStep;
   const lines = results.map((r) => `Step ${r.step}: ${r.instruction}: ${r.skipped ? "skipped by the owner" : r.by_owner ? "done (confirmed by the owner)" : r.doubt ? `done with doubt (${r.way})` : r.confirmed ? `done (${r.way === "none" ? "already so" : r.way}${r.lenient ? ", lenient" : ""})` : "not confirmed"}. ${r.evidence}`);
-  return { stop_reason: "end", text: lines.join("\n") };
+  return { stop_reason: "end", text: allDone ? "Every step was already done when the machine dropped out." : lines.join("\n") };
 }
 
 /**
@@ -560,8 +575,11 @@ async function endHeld(s: RunnerState, run: Run, port: StepPort, spec: StepSpec,
  * One once step: the ways in order, each followed by the done-when check. Returns the step's result, or the agent's own stop
  * (a crash or a gap). `again` tells the agent how the last try went; `agentOnly` is the one extra try (no skill, no direct
  * way, and not followed for learning: it starts from a half-done page, so a skill saved from it would miss the first actions).
+ * `dropped` (nc3): the step was running when the machine dropped out: the agent only, told to look first. A skill, the app's direct way or
+ * the closing of a dialog would repeat blind what may already be done.
  */
-async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: TurnIO, port: StepPort, spec: StepSpec, wall_s: number | undefined, again?: { last: LastTry; advice: string[] }, agentOnly = false): Promise<Tried | { out: MissionTurnOutcome }> {
+async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: TurnIO, port: StepPort, spec: StepSpec, wall_s: number | undefined, again?: { last: LastTry; advice: string[] }, extraTry = false, dropped = false): Promise<Tried | { out: MissionTurnOutcome }> {
+  const agentOnly = extraTry || dropped;
   const tried: StepWay[] = [];
   const hint = spec.way_hint;
   const clock = s.o.watchClock?.now ?? (() => Date.now());
@@ -674,7 +692,7 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
   const chatOnly = chatOnlyStep(spec) && !spec.command && !(hint && typeof hint === "object");
   const appOpen = appOpenStep(spec, run.app.name);
   // The app is already open in the step's pane (the owner's attached tab): nothing to do, and no agent turn that could wander off
-  if (!agentOnly && appOpen) {
+  if (!extraTry && appOpen) {
     const c = await check();
     if (c.confirmed) return result("none", true, c.evidence);
   }
@@ -791,7 +809,7 @@ async function tryStep(s: RunnerState, run: Run, req: minion.TurnRequest, io: Tu
   };
   let out: MissionTurnOutcome;
   try {
-    const told = [...staleTold, ...coverTold, ...(again ? stuckLines({ ...again.last, advice: again.advice }) : [])];
+    const told = [...(dropped ? [dropWords("this step")] : []), ...staleTold, ...coverTold, ...(again ? stuckLines({ ...again.last, advice: again.advice }) : [])];
     const skills = await skillLines(s, run, port);
     // The plan status block, and what rides this turn (the run's brief on its first agent step turn, the runner notes); taken
     // inside the session's turn so a turn that waits for another one of this mission carries what was noted meanwhile

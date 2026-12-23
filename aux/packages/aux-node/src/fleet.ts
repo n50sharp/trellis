@@ -22,8 +22,9 @@ import { randomUUID } from "node:crypto";
 import type { CoreClient, LedgerAppendEventInput, LedgerAppendReceipt } from "@trellis/aux-sdk";
 import { LogRing } from "../../aux-sdk/src/log.ts";
 import { FleetTasks, TaskStore, fleetTaskHandlers } from "../../fleet/src/queue/index.ts";
-import { BODY_WAIT_REASON, DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type DispatchQueue, type MinionInfo } from "../../fleet/src/dispatch/index.ts";
+import { BODY_WAIT_REASON, DispatchLoop, MINION_TASK_KINDS, consumeTaskEvent, type DispatchQueue, type MinionInfo, type Reclaimed } from "../../fleet/src/dispatch/index.ts";
 import { CardBook, cardReportQueue } from "../../mission/src/card/accept.ts";
+import { dropText } from "../../mission/src/plan/resume.ts";
 import { createFindingsFeed, createTaskContext, machineWork } from "../../mission/src/chat/task_context.ts";
 import { setSelfTaskContext } from "./agent_chat_route.ts";
 import { TaskRunner, type AgentsPort } from "../../fleet/src/minion/index.ts";
@@ -301,11 +302,29 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
     return port.call("fleet.send", msg);
   };
   const nowFn = ctx.now ?? (() => new Date());
+  const book = ctx.cardBook ?? overlordCardBook;
+  /** The machine's name in fleet.status, else its node id. */
+  const nodeName = async (node_id: string): Promise<string> => {
+    try {
+      const st = (await fleetStatus()) as { nodes?: Array<{ node_id?: string; name?: string }> } | null;
+      return st?.nodes?.find((x) => x.node_id === node_id)?.name || node_id;
+    } catch {
+      return node_id; // the node id names it
+    }
+  };
+  /** nc3: the owner's one plain line in the mission's chat when a machine dropped out and its task goes out again (missions.ts reads it from the ledger). */
+  const sayDropped = async (r: Reclaimed): Promise<void> => {
+    const task = taskStore.get(r.task_id);
+    if (!task?.mission_id) return;
+    const machine = r.claimed_by === (await selfId()) ? "The main machine" : await nodeName(r.claimed_by);
+    const payload = { mission_id: task.mission_id, msg_id: `drop:${r.task_id}:${r.run_id}`, from: "mission", text: dropText(machine, task, book.stepOf(r.task_id)), at: nowFn().toISOString() };
+    await append([{ kind: "mission_msg" as LedgerAppendEventInput["kind"], payload, sensitivity: "internal" }]);
+  };
   const dispatch = new DispatchLoop({
     ...(ctx.now ? { now: ctx.now } : {}),
     queue: tasks as never,
     fleet: { send: selfSend },
-    bodyFor: (ctx.cardBook ?? overlordCardBook).bodyFor(taskStore),
+    bodyFor: book.bodyFor(taskStore),
     minions: async () => {
       const dir = minionDirectory(await fleetStatus(), hellos);
       const id = selfRunner ? await selfId() : "";
@@ -317,10 +336,13 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
 
   let ticking: Promise<void> | null = null;
   const skipNoted = new Set<string>();
+  const dropsToSay: Reclaimed[] = []; // after a restart the step is known only once the ledger was read
   const tick = (): Promise<void> => {
     // A chat watch job's task stays running for the whole watch; its first look ended the minion's lease, so keep it alive here.
     ticking ??= Promise.resolve().then(() => holdWatchLeases(tasks as never, dispatch.leases, nowFn())).then(() => dispatch.tick()).then(
-      (out) => {
+      async (out) => {
+        dropsToSay.push(...out.reclaim.reclaimed.filter((r) => r.requeued));
+        if (book.ready()) for (const r of dropsToSay.splice(0)) await sayDropped(r).catch(onError);
         // No silent drops (design error rule 1): a refused fleet.send stays visible in the aux log.
         for (const f of out.dispatch.failed) onError(new Error(`task.assign ${f.task_id} to ${f.node_id} failed: ${f.error}`));
         for (const s of out.dispatch.skipped) {
@@ -373,13 +395,7 @@ function startOverlord(ctx: FleetContext, port: FleetCorePort, auxToml: AuxToml,
         const from = d.from || d.envelope.sender || "";
         if (!n || typeof n.request_id !== "string" || !n.request_id || !from) return;
         noticed = noticed.then(async () => {
-          let machine = from;
-          try {
-            const st = (await port.call("fleet.status", {})) as { nodes?: Array<{ node_id?: string; name?: string }> } | null;
-            machine = st?.nodes?.find((x) => x.node_id === from)?.name || from;
-          } catch {
-            // the node id names it
-          }
+          const machine = await nodeName(from);
           const what = n.summary || n.label || n.kind || "an action";
           notice({ ...n, node: from, summary: `${machine}: ${what}` });
         }).catch(onError);

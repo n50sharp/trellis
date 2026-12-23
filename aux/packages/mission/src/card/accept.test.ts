@@ -524,3 +524,84 @@ test("from_cards waits after a restart until the ledger was read (CardBook.expec
     t.close();
   }
 });
+
+// ---- v1.4.7 nc3: a task that goes out again after its machine dropped out --------------------------------------------
+
+/** The minion claims the last assign of `task_id`, then its lease runs out: what reclaim.ts records. */
+async function claimAndDrop(t: ReturnType<typeof rig>, task_id: string): Promise<void> {
+  const run_id = t.sent.filter((a) => a.task_id === task_id).at(-1)!.run_id as string;
+  assert.equal((await consumeTaskEvent({ kind: "task.claim", from: "n-a", payload: { task_id, run_id } }, { queue: t.tasks as never, dispatcher: t.dispatcher })).applied, true);
+  await t.tasks.record("task_blocked", { task_id, run_id, block_reason: "lease_expired", failure: true });
+  await t.tasks.record("task_assigned", { op: "assign", task_id });
+  t.dispatcher.settle(task_id);
+}
+
+const stepBody = JSON.stringify({ mission_id: "m1", instruction: "Do the form", steps: ["A", "B", "C"] });
+
+test("nc3: a card returned once whose second run drops gets the return note first, then the drop note", async () => {
+  const t = rig();
+  try {
+    const { c1 } = await t.create();
+    await t.dispatcher.dispatchReady();
+    await t.minionReports(MISS());
+    await t.poll();
+    await t.dispatcher.dispatchReady();
+    await claimAndDrop(t, c1);
+    await t.poll();
+    await t.dispatcher.dispatchReady();
+    assert.equal(t.sent.length, 3);
+    const notes = bodyCard(t.sent.at(-1)!).information.owner_notes as string[];
+    assert.equal(notes.length, 2, JSON.stringify(notes));
+    assert.equal(notes[0], "last try: G1 not met: page shows no flight");
+    assert.match(notes[1]!, /dropped out/);
+  } finally {
+    t.close();
+  }
+});
+
+test("nc3: before the ledger is read a re-sent step task waits and a first dispatch does not; after, it goes out with its step", async () => {
+  const t = rig();
+  try {
+    t.book.expect();
+    const a = (await t.tasks.create({ idempotency_key: "m1/a", title: "a", body: stepBody, assignee: "minion:n-a", mission_id: "m1" })).task.task_id;
+    await t.dispatcher.dispatchReady();
+    const run_id = t.sent[0]!.run_id as string;
+    assert.equal((await consumeTaskEvent({ kind: "task.claim", from: "n-a", payload: { task_id: a, run_id } }, { queue: t.tasks as never, dispatcher: t.dispatcher })).applied, true);
+    await t.tasks.record("task_progress", { task_id: a, run_id, text: "Step 2 of 3: B" });
+    await t.tasks.record("task_blocked", { task_id: a, run_id, block_reason: "lease_expired", failure: true });
+    await t.tasks.record("task_assigned", { op: "assign", task_id: a });
+    t.dispatcher.settle(a);
+    const b = (await t.tasks.create({ idempotency_key: "m1/b", title: "b", body: stepBody, assignee: "minion:n-a", mission_id: "m1" })).task.task_id;
+    await t.dispatcher.dispatchReady();
+    assert.deepEqual(t.sent.map((s) => s.task_id), [a, b], "only the first dispatch goes out");
+    assert.equal(t.sent[1]!.body, stepBody);
+    await t.poll();
+    t.book.primed();
+    await t.dispatcher.dispatchReady();
+    assert.equal(t.sent.length, 3);
+    assert.equal(t.sent[2]!.task_id, a);
+    assert.deepEqual(JSON.parse(t.sent[2]!.body as string), { ...JSON.parse(stepBody), resume_from_step: 2, resume_after_drop: true });
+  } finally {
+    t.close();
+  }
+});
+
+test("nc3: the step leaves the book once the task ended, and is kept through a drop", () => {
+  const t = rig();
+  try {
+    let seq = 0;
+    const apply = (kind: string, payload: Record<string, unknown>) => t.lane().apply({ seq: ++seq, event_id: `e${seq}`, kind, payload: { task_id: "x", run_id: "r", ...payload } } as never);
+    const step = () => apply("task_progress", { text: "Step 2 of 3: B" });
+    step();
+    assert.deepEqual(t.book.stepOf("x"), { step: 2, steps: 3 });
+    apply("task_blocked", { block_reason: "lease_expired", failure: true });
+    assert.deepEqual(t.book.stepOf("x"), { step: 2, steps: 3 }, "kept through a drop");
+    apply("task_blocked", { block_reason: "failure_breaker", failure: true });
+    assert.equal(t.book.stepOf("x"), undefined, "gone after another block reason");
+    step();
+    apply("task_result", { outcome: "done" });
+    assert.equal(t.book.stepOf("x"), undefined, "gone after the result");
+  } finally {
+    t.close();
+  }
+});

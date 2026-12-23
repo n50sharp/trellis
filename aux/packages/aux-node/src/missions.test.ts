@@ -24,6 +24,7 @@ import { PlanJournalStore, type PlanJournal } from "../../mission/src/learn/plan
 import { APP, APP_FOLDER, APP_NAME, LIVE, LIVE_PAGE_76, SEARCH, SEARCH_PAGE, SEARCH_SAID, APP as REMOTE_APP } from "../../mission/src/learn/r158_changi.test-util.ts";
 import type { WayLesson } from "../../mission/src/learn/plan_journal_words.ts";
 import { createChatApprovals } from "../../mission/src/assist/approvals.ts";
+import { CardBook } from "../../mission/src/card/accept.ts";
 
 /**
  * R197 start ask and R183 step pause are process-wide switches. The groups below that run a whole mission need the owner's start ask
@@ -2136,3 +2137,345 @@ test("create through the real router: plan_style and mode reach the store and th
     await h.close();
   }
 });
+
+// ---- v1.4.7 nc3: a machine that drops out: the task goes out again from the step that was running ----------------------
+{
+  const DROP_STEPS = ["Open the form", "Fill in the form", "Check the form", "Note the total", "Write it down"];
+  const LEASE_MS = 60_000;
+
+  interface Assign {
+    to?: string;
+    payload: Record<string, unknown>;
+  }
+
+  /** Real startMissions and startFleet on one state dir, fake core and card book; a fake clock for the leases. */
+  async function dropWorld(judged = false) {
+    const dir = tempDir("nc3-");
+    const core = new FakeMissionsCore("overlord");
+    const nodes: Array<Record<string, unknown>> = core.nodes as never;
+    nodes.push({ node_id: "n1", name: "effibit01", status: "online", scopes: ["work"] });
+    const errors: unknown[] = [];
+    const onError = (e: unknown) => void errors.push(e);
+    let clock = Date.parse("2026-12-24T08:00:00Z");
+    let h!: MissionsHandle;
+    let fleet!: FleetHandle;
+    let open = false;
+    // a mission ends by itself only on a main machine with a model turn; this one plans nothing, and a mission with no goals never asks it
+    const judging = judged ? { runTurn: (async () => ({ text: "no plan" })) as never } : {};
+    const start = async (): Promise<void> => {
+      const cardBook = new CardBook();
+      h = (await startMissions({ core: null, missionsCore: core as never, stateDir: dir, configDir: dir, pollMs: 60_000, abilitiesTimeoutMs: 20, cardBook, onError, ...judging })) as MissionsHandle;
+      fleet = (await startFleet({ core: null, fleetCore: core as never, stateDir: dir, configDir: dir, tickMs: 3_600_000, cardBook, now: () => new Date(clock), onError })) as FleetHandle;
+      open = true;
+    };
+    const stop = async (): Promise<void> => {
+      if (!open) return;
+      open = false;
+      await fleet.close();
+      await h.close();
+    };
+    cleanups.push(stop);
+    await start();
+    const store = () => fleet.tasks!.store;
+    const assigns = (task_id: string): Assign[] => core.sent.filter((m) => m.kind === "task.assign" && m.payload.task_id === task_id) as never;
+    const settle = async (cond: () => boolean, what: string): Promise<void> => {
+      await waitFor(cond, 1500, what);
+      await fleet.tick();
+    };
+    return {
+      dir,
+      core,
+      nodes,
+      errors,
+      get h() {
+        return h;
+      },
+      get fleet() {
+        return fleet;
+      },
+      get web() {
+        return h.web as any;
+      },
+      start,
+      stop,
+      store,
+      assigns,
+      async mission(): Promise<string> {
+        const created = (await (h.web as any).createMission({ text: "Fill in the form on effibit01" }, "human:owner")) as { mission: { mission_id: string } };
+        return created.mission.mission_id;
+      },
+      /** A mission with one five-step task on n1, sent once. */
+      async work(): Promise<{ id: string; task_id: string }> {
+        const id = await this.mission();
+        const r = await this.web.takeWork({ mission_id: id, node: "n1", machine_name: "effibit01", request: { instruction: "Do the form", steps: DROP_STEPS }, by: "human:owner" });
+        await h.poll();
+        await fleet.tick();
+        return { id, task_id: r.task_id as string };
+      },
+      async claim(task_id: string, from = "n1"): Promise<string> {
+        const last = assigns(task_id).at(-1);
+        assert.ok(last, `task.assign for ${task_id}`);
+        const run_id = String(last.payload.run_id);
+        core.deliver("task.claim", from, { task_id, run_id, lease_expires: new Date(clock + LEASE_MS).toISOString() });
+        await settle(() => store().runs(task_id).some((x) => x.run_id === run_id), "the claim");
+        return run_id;
+      },
+      async say(task_id: string, run_id: string, ...lines: string[]): Promise<void> {
+        for (const text of lines) {
+          const seen = () => core.ledger.filter((e) => e.kind === "task_progress" && e.payload.task_id === task_id && e.payload.text === text).length;
+          const before = seen();
+          core.deliver("task.progress", "n1", { task_id, run_id, text });
+          await settle(() => seen() > before, `progress ${text}`);
+        }
+        await h.poll();
+      },
+      /** The lease runs out (with the 30 s grace): one reclaim pass, one dispatch pass. */
+      async drop(): Promise<void> {
+        clock += LEASE_MS + 31_000;
+        await fleet.tick();
+      },
+      pass(): void {
+        clock += LEASE_MS + 31_000;
+      },
+      chat: (id: string): string[] => h.chat!.list(id).map((m) => m.text),
+    };
+  }
+
+  const bodyOf = (a: Assign): Record<string, any> => JSON.parse(String(a.payload.body));
+  const dropLines = (lines: string[]): string[] => lines.filter((l) => /dropped out/.test(l));
+  const goingOn = (step: number): string => `effibit01 dropped out. Going on from step ${step} of 5 when it is back.`;
+
+  test("nc3: drop in step 3 of 5: the task goes out again from step 3 and the owner reads one plain line", async () => {
+    const w = await dropWorld();
+    const { id, task_id } = await w.work();
+    const stored = w.store().get(task_id)!.body;
+    const run = await w.claim(task_id);
+    await w.say(task_id, run, "Step 1 of 5: Open the form", "Step 1 of 5 confirmed (agent): ok", "Step 2 of 5: Fill in the form", "Step 2 of 5 confirmed (agent): ok", "Step 3 of 5: Check the form", "Answer: Step 5 of 5 looks easy");
+    await w.drop();
+    await w.h.poll();
+    const sent = w.assigns(task_id);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0]!.payload.body, stored, "the first send is the stored body");
+    assert.notEqual(sent[1]!.payload.run_id, sent[0]!.payload.run_id);
+    assert.equal(bodyOf(sent[1]!).resume_from_step, 3);
+    assert.equal(bodyOf(sent[1]!).resume_after_drop, true);
+    assert.deepEqual(bodyOf(sent[1]!).steps, JSON.parse(stored).steps);
+    assert.equal(w.store().get(task_id)!.body, stored, "the queue's body is not rewritten");
+    assert.deepEqual(dropLines(w.chat(id)), [goingOn(3)]);
+    assert.deepEqual(w.chat(id).filter((l) => l.includes("lease_expired")), []);
+  });
+
+  test("nc3: drop right after step 2 was confirmed: the task goes on from step 3", async () => {
+    const w = await dropWorld();
+    const { id, task_id } = await w.work();
+    const run = await w.claim(task_id);
+    await w.say(task_id, run, "Step 1 of 5: Open the form", "Step 1 of 5 confirmed (agent): ok", "Step 2 of 5: Fill in the form", "Step 2 of 5 confirmed (agent): ok");
+    await w.drop();
+    await w.h.poll();
+    assert.equal(bodyOf(w.assigns(task_id)[1]!).resume_from_step, 3);
+    assert.equal(bodyOf(w.assigns(task_id)[1]!).resume_after_drop, true);
+    assert.deepEqual(dropLines(w.chat(id)), [goingOn(3)]);
+  });
+
+  test("nc3: drop before any step: the task goes out from step 1, told it was a drop", async () => {
+    const w = await dropWorld();
+    const { id, task_id } = await w.work();
+    await w.claim(task_id);
+    await w.h.poll();
+    await w.drop();
+    await w.h.poll();
+    assert.equal(bodyOf(w.assigns(task_id)[1]!).resume_from_step, 1);
+    assert.equal(bodyOf(w.assigns(task_id)[1]!).resume_after_drop, true);
+    assert.deepEqual(dropLines(w.chat(id)), [goingOn(1)]);
+  });
+
+  test("nc3: a card mission that drops gets the warning as an owner note, and no resume_from_step", async () => {
+    const w = await dropWorld();
+    const id = await w.mission();
+    const card = {
+      card_version: 1,
+      card_id: `${id}/c1`,
+      mission_id: id,
+      mission_name: "Flight check",
+      card_no: 1,
+      cards: 1,
+      title: "Find the callsign of the flight",
+      objective: "One plain sentence.",
+      apps: [{ app_id: "fr", source: "web", origin: "https://fr.example", name: "Radar", where: "canvas", owner_tab_rules: false }],
+      constraints: [],
+      limits: { wall_s: 600, idle_s: 150, soft_requests: 30 },
+      information: { inputs: {}, from_cards: {}, skills_hint: [], learned: [], owner_notes: [] },
+      gates: [{ id: "G1", says: "The flight is shown on the page", check: "page", expect: ["QFA"], required: true }],
+      returns: { callsign: "string" },
+      watch: null,
+      mode: "operator",
+      plan_approved: true,
+      after: [],
+    };
+    const made = (await w.fleet.tasks!.create({ idempotency_key: "nc3-card", title: card.title, assignee: "minion:n1", mission_id: id, body: JSON.stringify({ mission_id: id, card }) } as never)) as { task: { task_id: string } };
+    const task_id = made.task.task_id;
+    await w.h.poll();
+    await w.fleet.tick();
+    await w.claim(task_id);
+    await w.h.poll();
+    await w.drop();
+    const sent = w.assigns(task_id);
+    assert.equal(sent.length, 2);
+    const notes = bodyOf(sent[1]!).card.information.owner_notes as string[];
+    assert.equal(notes.filter((n) => /dropped out/.test(n) && /Look at the app first/.test(n)).length, 1, `owner_notes: ${JSON.stringify(notes)}`);
+    assert.equal("resume_from_step" in bodyOf(sent[1]!), false);
+  });
+
+  test("nc3: the main machine restarted in between: nothing goes out before the ledger is read, then from step 3", async () => {
+    const w = await dropWorld();
+    const { id, task_id } = await w.work();
+    const run = await w.claim(task_id);
+    await w.say(task_id, run, "Step 1 of 5: Open the form", "Step 1 of 5 confirmed (agent): ok", "Step 2 of 5: Fill in the form", "Step 2 of 5 confirmed (agent): ok", "Step 3 of 5: Check the form");
+    await w.stop();
+    w.pass();
+    await w.start();
+    await w.fleet.tick();
+    assert.equal(w.assigns(task_id).length, 1, "nothing is sent before the first ledger read");
+    await w.h.poll();
+    await w.fleet.tick();
+    await w.h.poll();
+    assert.equal(w.assigns(task_id).length, 2);
+    assert.equal(bodyOf(w.assigns(task_id)[1]!).resume_from_step, 3);
+    assert.equal(bodyOf(w.assigns(task_id)[1]!).resume_after_drop, true);
+    assert.deepEqual(dropLines(w.chat(id)), [goingOn(3)]);
+  });
+
+  test("nc3: a second drop blocks on the step it had reached; Continue starts there, not as a drop", async () => {
+    const w = await dropWorld();
+    const { id, task_id } = await w.work();
+    const run = await w.claim(task_id);
+    await w.say(task_id, run, "Step 1 of 5: Open the form", "Step 1 of 5 confirmed (agent): ok", "Step 2 of 5: Fill in the form", "Step 2 of 5 confirmed (agent): ok", "Step 3 of 5: Check the form");
+    await w.drop();
+    assert.equal(w.assigns(task_id).length, 2);
+    const again = await w.claim(task_id);
+    assert.notEqual(again, run);
+    await w.say(task_id, again, "Step 3 of 5 confirmed (agent): ok", "Step 4 of 5: Note the total");
+    await w.drop();
+    assert.equal(w.store().get(task_id)!.state, "blocked");
+    assert.equal(w.store().get(task_id)!.block_reason, "failure_breaker");
+    assert.equal(w.assigns(task_id).length, 2, "no third assign");
+    await w.h.poll();
+    assert.equal(w.web.getPlan(id).mission.block?.step, 4);
+    const before = w.core.ledger.length;
+    await w.web.continueMission(id, "human:owner");
+    const made = w.core.ledger.slice(before).filter((e) => e.kind === "task_assigned");
+    assert.equal(made.length, 1);
+    const body = JSON.parse(String(made[0]!.payload.body));
+    assert.equal(body.resume_from_step, 4);
+    assert.equal("resume_after_drop" in body, false);
+  });
+
+  test("nc3: a capability task that goes to another machine starts as planned", async () => {
+    const w = await dropWorld();
+    const health: Array<Record<string, unknown>> = [{ node_id: "n1", state: "online" }, { node_id: "n2", state: "offline" }];
+    w.nodes.push({ node_id: "n2", name: "effibit02", status: "online", scopes: ["work"] });
+    (w.core as unknown as { health: unknown[] }).health = health;
+    w.core.deliver("hello", "n1", { agents: [{ agent: "a", capabilities: ["web"] }] });
+    w.core.deliver("hello", "n2", { agents: [{ agent: "a", capabilities: ["web"] }] });
+    const id = await w.mission();
+    const made = (await w.fleet.tasks!.create({ idempotency_key: "nc3-cap", title: "Do the form", assignee: "capability:web", mission_id: id, body: JSON.stringify({ mission_id: id, instruction: "Do the form", steps: DROP_STEPS }) } as never)) as { task: { task_id: string } };
+    const task_id = made.task.task_id;
+    const stored = w.store().get(task_id)!.body;
+    await w.h.poll();
+    await w.fleet.tick();
+    assert.equal(w.assigns(task_id).at(-1)?.to, "n1");
+    const run = await w.claim(task_id);
+    await w.say(task_id, run, "Step 1 of 5: Open the form", "Step 1 of 5 confirmed (agent): ok", "Step 2 of 5: Fill in the form");
+    health[0]!.state = "offline";
+    health[1]!.state = "online";
+    await w.drop();
+    const sent = w.assigns(task_id);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1]!.to, "n2");
+    assert.equal(sent[1]!.payload.body, stored, "the other machine has none of that work");
+  });
+
+  // ---- the results of the steps that ended before a drop reach the end report --------------------------------------
+
+  const result = (n: number, over: Record<string, unknown> = {}) => ({ step: n, instruction: DROP_STEPS[n - 1]!, way: "agent", tried: ["agent"], confirmed: true, evidence: `seen ${n}`, ...over });
+  const stepTryOf = (n: number, outcome: "confirmed" | "doubt") => ({ step: n, seq: n, app: "form", instruction: DROP_STEPS[n - 1]!, goal: DROP_STEPS[n - 1]!, done_when: DROP_STEPS[n - 1]!, way: { kind: "agent" }, used: "agent", tried: ["agent"], outcome, evidence: `seen ${n}`, page: [] });
+  const stepLine = (n: number, over: string = "confirmed (agent): ok") => `Step ${n} of 5 ${over}`;
+  type World = Awaited<ReturnType<typeof dropWorld>>;
+  type Claimed = { id: string; task_id: string; run_id: string };
+
+  /** One task.progress from n1 with the fields the runner puts beside the line. */
+  async function progress(w: World, c: Claimed, text: string, extra: Record<string, unknown> = {}): Promise<void> {
+    const seen = () => w.core.ledger.filter((e) => e.kind === "task_progress" && e.payload.task_id === c.task_id && e.payload.text === text).length;
+    const before = seen();
+    w.core.deliver("task.progress", "n1", { task_id: c.task_id, run_id: c.run_id, mission_id: c.id, text, ...extra });
+    await waitFor(() => seen() > before, 1500, `progress ${text}`);
+    await w.fleet.tick();
+    await w.h.poll();
+  }
+
+  /** n1 ends the task; polls until the mission's end report is in the ledger. */
+  async function finish(w: World, c: Claimed, step_results: unknown[]): Promise<{ steps: number[]; text: string }> {
+    w.core.deliver("task.result", "n1", { task_id: c.task_id, run_id: c.run_id, mission_id: c.id, outcome: "done", text: "Done.", step_results });
+    await waitFor(() => w.store().get(c.task_id)?.state === "done", 1500, "the task is done");
+    const report = () => w.core.ledger.find((e) => e.kind === "mission_msg" && e.payload.msg_id === `report:${c.id}`);
+    try {
+      await waitFor(async () => (await w.h.poll(), report() !== undefined), 1500, "the end report");
+    } catch {
+      assert.fail(`no end report; the mission is ${w.web.getPlan(c.id).mission.state}`);
+    }
+    const p = report()!.payload as { text: string; report: { steps: Array<{ step: number }> } };
+    return { steps: p.report.steps.map((s) => s.step), text: p.text };
+  }
+
+  async function started(w: World): Promise<Claimed> {
+    const { id, task_id } = await w.work();
+    return { id, task_id, run_id: await w.claim(task_id) };
+  }
+
+  /** Steps 1 and 2 (doubted) end, step 3 starts, the machine drops out, the task goes out again and n1 claims it. */
+  async function dropAtStep3(w: World, line: (n: 1 | 2) => Record<string, unknown>): Promise<Claimed> {
+    const c = await started(w);
+    await progress(w, c, stepLine(1), line(1));
+    await progress(w, c, stepLine(2, "not fully checked: the page is unclear. I am going on."), line(2));
+    await progress(w, c, "Step 3 of 5: Check the form");
+    await w.drop();
+    assert.equal(w.assigns(c.task_id).length, 2, "the task goes out again");
+    assert.equal(bodyOf(w.assigns(c.task_id)[1]!).resume_from_step, 3);
+    return { ...c, run_id: await w.claim(c.task_id) };
+  }
+
+  const withResults = (n: 1 | 2) => ({ step_results: [result(n, n === 2 ? { doubt: true } : {})] });
+  const rest = () => [result(3), result(4), result(5)];
+  const assertAll = (r: { steps: number[]; text: string }) => {
+    assert.deepEqual(r.steps, [1, 2, 3, 4, 5], r.text);
+    assert.match(r.text, /step 2 \(Fill in the form\) was not fully checked/);
+  };
+
+  test("nc3: the end report after a drop still has the steps before it, and names the one not fully checked", async () => {
+    const w = await dropWorld(true);
+    const c = await dropAtStep3(w, withResults);
+    assertAll(await finish(w, c, rest()));
+  });
+
+  test("nc3: the steps before a drop are still in the end report when the main machine restarted after the drop", async () => {
+    const w = await dropWorld(true);
+    const c = await dropAtStep3(w, withResults);
+    await w.stop();
+    await w.start();
+    await w.h.poll();
+    assertAll(await finish(w, c, rest()));
+  });
+
+  test("nc3: an older minion's step_try lines are enough to keep the steps before a drop", async () => {
+    const w = await dropWorld(true);
+    const c = await dropAtStep3(w, (n) => ({ step_try: stepTryOf(n, n === 2 ? "doubt" : "confirmed") }));
+    assertAll(await finish(w, c, rest()));
+  });
+
+  test("nc3: a run that went back reports only the steps that stand at its end", async () => {
+    const w = await dropWorld(true);
+    const c = await started(w);
+    for (const n of [1, 2, 3]) await progress(w, c, stepLine(n), { step_results: [result(n)] });
+    assert.deepEqual((await finish(w, c, [result(1)])).steps, [1]);
+  });
+}

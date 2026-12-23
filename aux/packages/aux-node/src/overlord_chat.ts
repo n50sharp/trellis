@@ -15,6 +15,7 @@ import { workedNotWaitingLine } from "../../mission/src/runner/steps.ts";
 import { isOpenMission } from "../../mission/src/assist/assist.ts";
 import type { MissionLineNames } from "../../mission/src/assist/mission_lines.ts";
 import { missionPlainName } from "../../mission/src/plan/index.ts";
+import { isDropEvent } from "../../mission/src/plan/resume.ts";
 import { READ_BATCH, skipImported, type LocalMissionRunner, type MissionLedgerEvent, type MissionsCorePort } from "./missions.ts";
 import { humanActor, type OverlordBase, type OverlordPlan } from "./overlord_plan.ts";
 import type { OverlordJudge } from "./overlord_judge.ts";
@@ -80,7 +81,7 @@ export function createMissionScan(d: { port: MissionsCorePort; taskStore: TaskSt
       const take = (ev: MissionLedgerEvent): void => {
         const q = (ev.payload ?? {}) as Record<string, unknown>;
         if (q.mission_id === mission_id && typeof q.task_id === "string") taskIds.add(q.task_id);
-        if (d.missionOf(ev) === mission_id) out.chat.push(ev);
+        if (d.missionOf(ev) === mission_id && !isDropEvent(ev)) out.chat.push(ev); // nc3: the owner reads the plain line fleet.ts sayDropped wrote
         const mine = q.mission_id === mission_id || (typeof q.task_id === "string" && taskIds.has(q.task_id));
         if (ev.kind === "approval_decided" || ev.kind === "approval_expired") decided.push(ev);
         else if (mine) {
