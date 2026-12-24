@@ -101,15 +101,15 @@ foreach ($c in @(
     Try-Check "Compare-TrellisVersion $($c[0]) $($c[1]) is $($c[2])" { (Compare-TrellisVersion $c[0] $c[1]) -eq $c[2] }
 }
 foreach ($c in @(@('1.5.0', '', 'stage'), @('1.5.0', '1.4.0', 'stage'), @('1.5.0', '1.5.0', 'same'), @('1.5.0', '1.6.0', 'older'))) {
-    Try-Check "Get-AgentPartPlan bundle $($c[0]) installed '$($c[1])' is $($c[2])" { (Get-AgentPartPlan $c[0] $c[1]) -ceq $c[2] }
+    Try-Check "Get-BundlePlan bundle $($c[0]) installed '$($c[1])' is $($c[2])" { (Get-BundlePlan $c[0] $c[1]) -ceq $c[2] }
 }
 # Windows PowerShell 5.1 under -File -WhatIf: Get-FileHash returns nothing; an empty local stand-in simulates that on any host.
 $abc = Join-Path $tmp 'abc.txt'; [System.IO.File]::WriteAllText($abc, 'abc')
 function Get-ShaWithoutFileHash([string]$Path) { function Get-FileHash { }; return Get-TrellisSha256 $Path }
 Try-Check 'file hash does not use Get-FileHash (Windows PowerShell 5.1 returns nothing from it under -File -WhatIf)' { (Get-ShaWithoutFileHash $abc) -ceq 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }
 
-# The dot-sourced $State and $ConfigDir are real user paths: point them at temp folders, restore after.
-$oldState = $State; $oldConfigDir = $ConfigDir
+# The dot-sourced $State is a real user path: point it at a temp folder, restore after.
+$oldState = $State
 try {
     $State = Join-Path $tmp 'av-state'
     $fake = Join-Path $tmp 'fake-trellisd.ps1'; $ran = Join-Path $tmp 'fake-ran.txt'
@@ -131,40 +131,263 @@ try {
             try { [void](Get-InstalledAgentVersion $fake); $false } catch { $_.Exception.Message -match '^E6: .*agent part' }
         }
     }
+} finally { $State = $oldState }
 
-    $work = Join-Path $tmp 'ap-work'; [void][System.IO.Directory]::CreateDirectory($work)
-    foreach ($n in 'aux-windows-amd64.tar', 'aux-windows-amd64.sig.json', 'owner-keys.json') { [System.IO.File]::WriteAllText((Join-Path $work $n), "stub $n") }
-    # Runs Install-AgentPart with fake Invoke-Trellisd and Start-Service (defined here, gone when the block returns).
-    function Run-AgentPart([string]$Plan, [bool]$Had, [int]$Rc, [string]$Config) {
-        function Invoke-Trellisd { $script:staged += @($args -join ' '); $global:LASTEXITCODE = $Rc }
-        function Start-Service([string]$Name) { $script:started += @($Name) }
-        $script:staged = @(); $script:started = @(); $script:err = ''
-        $script:ConfigDir = $Config
-        try { Install-AgentPart $Plan $work $Had | Out-Null } catch { $script:err = $_.Exception.Message }
-        if ($script:err -ne '' -and $script:err -notmatch '^E\d+: ') { throw $script:err }
+# 2d. The agent part, step by step (docs/v1.5.0/ax0-installed-folder-and-installer.md 4.2 and 4.5). Everything that would reach this
+# machine (services, tasks, processes, machine variables, icacls) is a fake defined in Invoke-Faked and gone when it returns; the
+# installer's folders are temp folders. $fk holds what the fake machine answers and the calls it got.
+$onWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+$me = [System.Environment]::UserName
+$work = Join-Path $tmp 'ap-work'; [void][System.IO.Directory]::CreateDirectory($work)
+foreach ($n in 'aux-windows-amd64.tar', 'aux-windows-amd64.sig.json', 'owner-keys.json') { [System.IO.File]::WriteAllText((Join-Path $work $n), "stub $n") }
+function Read-Text([string]$Path) { return [System.IO.File]::ReadAllText($Path) }
+function In-Data([string[]]$Names) { $p = $DataDir; foreach ($n in $Names) { $p = Join-Path $p $n }; return $p }
+
+function Use-Machine([string]$Name) {
+    $script:DataDir = Join-Path $tmp $Name
+    $script:Bin = In-Data 'pf-bin'; $script:State = In-Data 'core'; $script:ConfigDir = In-Data 'config'; $script:LogsDir = In-Data 'logs'
+    $script:Mode = 'system'; $script:AgentWaitS = 1; $script:plan = @()
+    $slot = In-Data 'slot-b'
+    foreach ($d in $Bin, $State, $ConfigDir, $slot) { [void][System.IO.Directory]::CreateDirectory($d) }
+    [System.IO.File]::WriteAllText((Join-Path $slot 'node.exe'), 'stub node of slot b')
+    $script:fk = @{
+        Calls = New-Object System.Collections.ArrayList; Slot = $slot; StageRc = 0; SlotRc = 0; ListRc = 0; CreateRc = 0
+        Agents = @("overlord-old`ttrellis-a-1`t0`thome`tws", "helper`toverlord`t0`thome`tws")   # neither of them is the agent 'overlord'
+        Task = $false; StartFails = $false; OnStart = { }; Writer = $null; Procs = @()
     }
-    $want = "ctl stage $(Join-TrellisPath $work 'aux-windows-amd64.tar') $(Join-TrellisPath $work 'aux-windows-amd64.sig.json') --activate --state-dir $State --owner-keys $(Join-TrellisPath $work 'owner-keys.json')"
-    function New-Cfg([string]$Name) { $d = Join-Path $tmp $Name; [void][System.IO.Directory]::CreateDirectory($d); return $d }
-    function Test-Keys([string]$Dir) { $p = Join-Path $Dir 'owner-keys.json'; return (Test-Path -LiteralPath $p) -and [System.IO.File]::ReadAllText($p) -ceq 'stub owner-keys.json' }
+}
+
+function Invoke-Faked([scriptblock]$Do) {
+    function Add-Call([string]$Line) { [void]$fk.Calls.Add($Line) }
+    function Invoke-Trellisd {
+        $line = $args -join ' '; $rc = 0
+        Add-Call "trellisd $line"
+        if ($line -like 'ctl stage *') { $rc = $fk.StageRc }
+        elseif ($line -like 'ctl slot-dir *') { $rc = $fk.SlotRc; if ($rc -eq 0) { $fk.Slot } }
+        elseif ($line -like 'ctl agent list *') { $rc = $fk.ListRc; if ($rc -eq 0) { $fk.Agents } }
+        elseif ($line -like 'ctl agent create *') { $rc = $fk.CreateRc; if ($rc -eq 0) { $fk.Agents += "$($args[-1])`ttrellis-a-2`t0`thome`tws" } }
+        $global:LASTEXITCODE = $rc
+    }
+    function Get-Service { }
+    function Start-Service([string]$Name) { Add-Call "start-service $Name" }
+    function Stop-Service([string]$Name) { Add-Call "stop-service $Name" }
+    function Get-ScheduledTask([string]$TaskName) { if ($fk.Task -and $TaskName -eq 'TrellisAux') { [pscustomobject]@{ TaskName = $TaskName; State = 'Running' } } }
+    function Start-ScheduledTask([string]$TaskName) { Add-Call "start-task $TaskName"; if ($fk.StartFails) { throw 'stub: the task cannot start' }; & $fk.OnStart }
+    function Stop-ScheduledTask([string]$TaskName) { Add-Call "stop-task $TaskName" }
+    function Register-ScheduledTask { Add-Call 'register-scheduledtask' }
+    function Unregister-ScheduledTask([string]$TaskName) { Add-Call "unregister-task $TaskName"; $fk.Task = $false }
+    function Get-CimInstance {
+        [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName, [string]$Filter)
+        if ($ClassName -eq 'Win32_Process') { $fk.Procs | Where-Object { $Filter -eq '' -or $Filter.Contains("'$($_.Name)'") } }
+    }
+    function Stop-Process([int[]]$Id) { foreach ($i in $Id) { Add-Call "stop-process $i" }; $fk.Procs = @($fk.Procs | Where-Object { $Id -notcontains $_.ProcessId }) }
+    function icacls.exe { Add-Call 'icacls' }
+    function Set-MachineVariable([string]$Name, [string]$Value) { Add-Call "variable $Name=$Value" }
+    function Grant-DesktopUser([string]$User, [string]$Folder) { Add-Call "grant $User $Folder" }
+    function Register-AgentTask([string]$RunFile) { Add-Call "register-task $RunFile"; $fk.Task = $true }
+    $script:err = ''; $script:out = ''
+    try { $script:out = & $Do 6>&1 | Out-String } catch { $script:err = $_.Exception.Message }
+    finally { if ($null -ne $fk.Writer) { $fk.Writer.Dispose() } }
+    if ($script:err -ne '' -and $script:err -notmatch '^E\d+: ') { throw $script:err }
+}
+function Get-Plan([string]$BundlePlan) { Invoke-Faked { $script:plan = @(Get-AgentPartPlan (Get-AgentPartFacts 'overlord' $BundlePlan)) }; return ($script:plan -join ',') }
+function Run-AgentPart([string[]]$Plan, [bool]$Had) { Invoke-Faked { Install-AgentPart -Plan $Plan -Work $work -Had $Had -Agent 'overlord' -User 'me' } }
+function Test-Keys { $p = Join-Path $ConfigDir 'owner-keys.json'; return (Test-Path -LiteralPath $p) -and (Read-Text $p) -ceq 'stub owner-keys.json' }
+function Get-StageCall { return "trellisd ctl stage $(Join-Path $work 'aux-windows-amd64.tar') $(Join-Path $work 'aux-windows-amd64.sig.json') --activate --state-dir $State --owner-keys $(Join-Path $work 'owner-keys.json')" }
+
+# The starter of section 4.2 for the standard folders and the desktop user 'me' (compared with CRLF line ends).
+$starter42 = @'
+@echo off
+rem kheira-starter 2
+:loop
+set SLOTDIR=
+set TRELLIS_UIA_USER=me
+set TEMP=C:\ProgramData\Trellis\uiatmp
+set TMP=C:\ProgramData\Trellis\uiatmp
+"C:\Program Files\Trellis\bin\trellisd.exe" ctl slot-dir --cmd > "C:\ProgramData\Trellis\aux-slot.cmd" 2>nul
+if errorlevel 1 "C:\Program Files\Trellis\bin\node.exe" "C:\ProgramData\Trellis\aux-slot.mjs" > "C:\ProgramData\Trellis\aux-slot.cmd"
+call "C:\ProgramData\Trellis\aux-slot.cmd"
+"C:\Program Files\Trellis\bin\node.exe" "%SLOTDIR%\node_modules\@trellis\aux-node\src\main.js" --socket \\.\pipe\trellis-core --aux-socket \\.\pipe\trellis-aux --aux-config "C:\ProgramData\Trellis\auxconf" --aux-state "C:\ProgramData\Trellis\auxstate" --interval-ms 1000 >> "C:\ProgramData\Trellis\logs\trellis-aux.log" 2>&1
+ping -n 4 127.0.0.1 >nul
+goto loop
+'@
+$always = 'owner-keys,node,folders,account,variables,rights,slot-file'   # the steps of every run on a machine that has its settings file
+
+$oldVars = @{}
+foreach ($v in 'DataDir', 'Bin', 'State', 'ConfigDir', 'LogsDir', 'Mode', 'AgentWaitS') { $oldVars[$v] = Get-Variable -Name $v -ValueOnly -ErrorAction SilentlyContinue }
+try {
+    Use-Machine 'm-empty'
+    Try-Check 'MAIN: empty machine: the plan has every step in order and running it writes a starter that asks the core for the slot folder' {
+        $p = Get-Plan 'stage'; Run-AgentPart $script:plan $false
+        $text = Read-Text (In-Data 'aux-run.cmd')
+        $p -ceq 'stage,owner-keys,node,folders,account,settings,variables,rights,slot-file,starter,task' -and $script:err -eq '' -and
+        $text.Contains('ctl slot-dir --cmd') -and $text.Contains('"%SLOTDIR%\') -and -not $text.Contains('\aux\%SLOT%')
+    }
+    Try-Check 'empty machine: the calls made, in order' {
+        $ledger = "--state-dir $State --ledger $(Join-Path $State 'ledger.db')"
+        ($fk.Calls -join "`n") -ceq (@((Get-StageCall), "trellisd ctl slot-dir --state-dir $State", "trellisd ctl agent list $ledger", "trellisd ctl agent create $ledger overlord",
+                "variable TRELLIS_AUX_CONFIG=$(In-Data 'auxconf')", "variable TRELLIS_AUX_STATE=$(In-Data 'auxstate')",
+                "grant me $(In-Data 'uiatmp')", "register-task $(In-Data 'aux-run.cmd')") -join "`n")
+    }
+    Try-Check 'empty machine: owner keys, node.exe of the active slot, folders and the starter files are there' {
+        (Test-Keys) -and (Read-Text (Join-Path $Bin 'node.exe')) -ceq 'stub node of slot b' -and
+        @(@('auxconf', 'agents'), 'auxstate', 'logs', 'uiatmp' | Where-Object { -not (Test-Path -LiteralPath (In-Data $_) -PathType Container) }).Count -eq 0 -and
+        [System.IO.File]::ReadAllBytes((In-Data 'aux-run.cmd'))[0] -eq 0x40 -and (Read-Text (In-Data 'aux-run.cmd')) -ceq (Get-StarterText $Bin $DataDir 'me') -and
+        (Read-Text (In-Data 'aux-slot.mjs')) -ceq (Get-SlotFileText $DataDir) -and (Read-Text (In-Data 'aux-slot.cmd')) -ceq ''
+    }
+    $setFile = In-Data 'auxconf', 'agents', 'overlord.toml'
+    Try-Check 'empty machine: the settings file is the one of windows-agent-part.ps1 (planner; tester for a missioner)' {
+        $tail = "model = `"deepseek/deepseek-v4-flash-0731`"`ntoolsets = [`"files`", `"web`", `"memory`", `"history`", `"escalation`", `"pane`", `"skills`"]"
+        (Read-Text $setFile).Replace("`r`n", "`n").TrimEnd() -ceq "persona = `"You are the Kheira overlord, the planner for the owner's machines.`"`nrole = `"planner`"`n$tail" -and
+        (Get-AgentSettingsText 'missioner').Replace("`r`n", "`n").TrimEnd() -ceq "persona = `"You are a Kheira minion agent. You do the owner's missions on this machine.`"`nrole = `"tester`"`n$tail"
+    }
+
+    Try-Check 'second full run: the settings file the owner changed keeps its hash, the account is not created twice, starter and task are kept' {
+        [System.IO.File]::AppendAllText($setFile, "`n# the owner's line`n"); $h = Get-TrellisSha256 $setFile
+        [System.IO.File]::WriteAllText((In-Data 'aux-run.cmd'), 'kept starter'); $fk.Calls.Clear()
+        $p = Get-Plan 'stage'; Run-AgentPart $script:plan $true
+        $p -ceq "stage,$always" -and $script:err -eq '' -and (Get-TrellisSha256 $setFile) -ceq $h -and
+        @($fk.Calls -like 'trellisd ctl agent list *').Count -eq 1 -and @($fk.Calls -like 'trellisd ctl agent create *').Count -eq 0 -and
+        @($fk.Calls -like 'register-task *').Count -eq 0 -and (Read-Text (In-Data 'aux-run.cmd')) -ceq 'kept starter'
+    }
+    Try-Check 'a starter without the task is written again' {
+        $fk.Task = $false; $p = Get-Plan 'same'; Run-AgentPart $script:plan $true
+        $p -ceq "$always,starter,task" -and $script:err -eq '' -and (Read-Text (In-Data 'aux-run.cmd')).Contains('kheira-starter 2')
+    }
+    foreach ($c in @(@($false, $false, ',starter,task'), @($true, $false, ',starter,task'), @($false, $true, ',starter'), @($true, $true, ''))) {
+        Try-Check "plan with the starter $($c[0]) and the task $($c[1]) ends in 'slot-file$($c[2])'" {
+            (@(Get-AgentPartPlan @{ Stage = $false; Settings = $true; Starter = $c[0]; Task = $c[1] }) -join ',') -ceq "$always$($c[2])"
+        }
+    }
+
+    Try-Check 'Get-StarterText is section 4.2 word for word, with CRLF line ends' {
+        (Get-StarterText 'C:\Program Files\Trellis\bin' 'C:\ProgramData\Trellis' 'me') -ceq ($starter42.Replace("`r`n", "`n").Replace("`n", "`r`n") + "`r`n")
+    }
+    $jsState = "'\\\\?\\C:\\ProgramData\\Trellis\\aux\\state.json'"
+    Try-Check 'Get-SlotFileText reads the old state.json in its \\?\ form' { (Get-SlotFileText 'C:\ProgramData\Trellis').Contains("readFileSync($jsState") }
+    if (Get-Command node -CommandType Application -ErrorAction SilentlyContinue) {
+        Try-Check 'aux-slot.mjs run by node prints set SLOT and set SLOTDIR' {
+            $sj = Join-Path $tmp 'slot-state.json'; [System.IO.File]::WriteAllText($sj, '{"current":"b"}')
+            $mjs = Join-Path $tmp 'slot.mjs'; [System.IO.File]::WriteAllText($mjs, (Get-SlotFileText 'C:\ProgramData\Trellis').Replace($jsState, "'$($sj.Replace('\', '\\'))'"))
+            (@(& node $mjs) -join '|') -ceq 'set SLOT=b|set SLOTDIR=C:\ProgramData\Trellis\aux\b'
+        }
+    } else { Write-Host 'skip aux-slot.mjs run by node (no node here)' }
+
+    if ($onWindows) {
+        # The two cmd lines of the starter for real: `> file 2>nul` then `if errorlevel 1`. Only the stubs can run: X:\bin is replaced.
+        Use-Machine 'm-cmd'
+        foreach ($d in 'logs', 'uiatmp') { [void][System.IO.Directory]::CreateDirectory((In-Data $d)) }
+        [System.IO.File]::WriteAllText((In-Data 'from-core.txt'), "set SLOT=b`nset SLOTDIR=$(In-Data 'dir-from-core')`n")
+        [System.IO.File]::WriteAllText((In-Data 'from-mjs.txt'), "set SLOT=a`nset SLOTDIR=$(In-Data 'dir-from-mjs')`n")
+        [System.IO.File]::WriteAllText((In-Data 'node-stub.cmd'), "@echo off`r`nif /i `"%~nx1`"==`"aux-slot.mjs`" (type `"$(In-Data 'from-mjs.txt')`") else (>>`"$(In-Data 'ran.txt')`" echo %* user=%TRELLIS_UIA_USER% temp=%TEMP%)`r`n")
+        function Run-Starter([string]$CoreLines) {
+            $core = In-Data 'core-stub.cmd'; $run = In-Data 'aux-run.cmd'
+            [System.IO.File]::WriteAllText($core, "@echo off`r`n$CoreLines`r`n")
+            $s = (Get-StarterText 'X:\bin' $DataDir 'me').Replace('"X:\bin\trellisd.exe"', "call `"$core`"").Replace('"X:\bin\node.exe"', "call `"$(In-Data 'node-stub.cmd')`"")
+            $s = $s.Replace("goto loop`r`n", "exit /b 0`r`n").Replace("ping -n 4 127.0.0.1 >nul`r`n", '')
+            if ($s -match 'X:\\bin|goto loop|ping ') { throw 'the starter has another text than expected; not run' }
+            [System.IO.File]::WriteAllText($run, $s); [System.IO.File]::Delete((In-Data 'ran.txt'))
+            & $env:ComSpec /d /c $run | Out-Null
+            return (Read-Text (In-Data 'ran.txt')).Trim()
+        }
+        $rest = "\node_modules\@trellis\aux-node\src\main.js`" --socket \\.\pipe\trellis-core --aux-socket \\.\pipe\trellis-aux --aux-config `"$(In-Data 'auxconf')`" --aux-state `"$(In-Data 'auxstate')`" --interval-ms 1000 user=me temp=$(In-Data 'uiatmp')"
+        Try-Check 'starter under cmd.exe: the folder the core prints is the one that runs' {
+            (Run-Starter "type `"$(In-Data 'from-core.txt')`"`r`nexit /b 0") -ceq "`"$(In-Data 'dir-from-core')$rest"
+        }
+        Try-Check 'starter under cmd.exe: a core that exits 2 (1.4.7) makes it use aux-slot.mjs' {
+            (Run-Starter "echo usage: trellisd ctl 1>&2`r`nexit /b 2") -ceq "`"$(In-Data 'dir-from-mjs')$rest"
+        }
+    }
+
+    # Install-AgentPart: single steps and failures. A machine that had an agent part gets its service, then its task, started again.
     Try-Check 'Install-AgentPart stage: one ctl stage of the work files, then owner-keys.json installed' {
-        $c = New-Cfg 'ap-stage'; Run-AgentPart 'stage' $true 0 $c
-        $script:err -eq '' -and $script:staged.Count -eq 1 -and $script:staged[0] -ceq $want -and (Test-Keys $c) -and $script:started.Count -eq 0
+        Use-Machine 'm-stage'; Run-AgentPart @('stage', 'owner-keys') $true
+        $script:err -eq '' -and ($fk.Calls -join "`n") -ceq (Get-StageCall) -and (Test-Keys)
     }
-    Try-Check 'Install-AgentPart same: no ctl stage, owner-keys.json still installed' {
-        $c = New-Cfg 'ap-same'; Run-AgentPart 'same' $true 0 $c
-        $script:err -eq '' -and $script:staged.Count -eq 0 -and (Test-Keys $c) -and $script:started.Count -eq 0
+    Try-Check 'Install-AgentPart without stage: no ctl stage, owner-keys.json still installed' {
+        Use-Machine 'm-same'; Run-AgentPart @('owner-keys') $true
+        $script:err -eq '' -and $fk.Calls.Count -eq 0 -and (Test-Keys)
     }
+    $refused = '^E6: .*the agent part was not installed: '
     foreach ($had in $true, $false) {
-        Try-Check "Install-AgentPart refused stage (had service $had): E6 agent part, restart only when it had one" {
-            $c = New-Cfg "ap-refused-$had"; Run-AgentPart 'stage' $had 1 $c
-            $script:err -match '^E6: .*agent part' -and (($script:started -join ',') -ceq $(if ($had) { $ServiceName } else { '' })) -and -not (Test-Keys $c)
+        $again = if ($had) { "start-service $ServiceName,start-task TrellisAux" } else { '' }
+        foreach ($c in @(@('stage', 'StageRc'), @('node', 'SlotRc'), @('account', 'ListRc'), @('account', 'CreateRc'))) {
+            Try-Check "Install-AgentPart $($c[0]) with $($c[1]) 1 (had service $had): E6 agent part, started again only when it had one" {
+                Use-Machine "m-$($c[1])-$had"; $fk.Task = $true; $fk[$c[1]] = 1; Run-AgentPart @($c[0], 'owner-keys') $had
+                $script:err -match $refused -and ((@($fk.Calls -like 'start-*') -join ',') -ceq $again) -and -not (Test-Keys) -and
+                ($c[1] -ne 'ListRc' -or @($fk.Calls -like 'trellisd ctl agent create *').Count -eq 0)
+            }
         }
-        Try-Check "Install-AgentPart failed owner-keys copy (had service $had): E6 agent part, restart only when it had one" {
-            Run-AgentPart 'same' $had 0 (Join-Path $tmp 'ap-nodir/missing')
-            $script:err -match '^E6: .*agent part' -and (($script:started -join ',') -ceq $(if ($had) { $ServiceName } else { '' }))
+        Try-Check "Install-AgentPart failed owner-keys copy (had service $had, no task): E6 agent part, service started again only when it had one" {
+            Use-Machine "m-keys-$had"; $script:ConfigDir = In-Data 'nodir', 'missing'; Run-AgentPart @('owner-keys') $had
+            $script:err -match $refused -and (($fk.Calls -join ',') -ceq $(if ($had) { "start-service $ServiceName" } else { '' }))
         }
     }
-} finally { $State = $oldState; $ConfigDir = $oldConfigDir }
+
+    # Start-AgentPart: only a ready line written after the start counts. The writer stays open, as the starter's `>>` does.
+    function Run-Start([string]$Name, [string]$Before, [string]$After) {
+        Use-Machine $Name; [void][System.IO.Directory]::CreateDirectory($LogsDir)
+        $log = Join-Path $LogsDir 'trellis-aux.log'
+        if ($Before -ne '') { [System.IO.File]::WriteAllText($log, $Before) }
+        $fk.OnStart = {
+            $fk.Writer = New-Object System.IO.FileStream($log, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+            $b = [System.Text.Encoding]::ASCII.GetBytes($After); $fk.Writer.Write($b, 0, $b.Length); $fk.Writer.Flush()
+        }.GetNewClosure()
+        Invoke-Faked { Start-AgentPart 'overlord' }
+    }
+    foreach ($before in "old line`naux-node ready`n", '') {
+        Try-Check "Start-AgentPart: a ready line after the start is running (log before: $($before.Length) bytes)" {
+            Run-Start "m-ready-$($before.Length)" $before "starting`naux-node ready`n"
+            $script:err -eq '' -and $script:out -match 'the agent part is running \(overlord\)' -and ($fk.Calls -join ',') -ceq 'start-task TrellisAux'
+        }
+    }
+    Try-Check 'Start-AgentPart: only an old ready line is E7 with the agent part and the last log lines' {
+        Run-Start 'm-oldready' "aux-node ready`n" "boom: no model`nlast words`n"
+        $script:err -match '^E7: .*agent part' -and $script:err.Contains('boom: no model') -and $script:err.Contains('last words')
+    }
+    Try-Check 'Start-AgentPart: a task that cannot start is E7 with the agent part' {
+        Use-Machine 'm-nostart'; $fk.StartFails = $true; Invoke-Faked { Start-AgentPart 'overlord' }
+        $script:err -match '^E7: .*agent part'
+    }
+
+    # Resolve-DesktopUser. A second way to write the same account tells the kept name from the default one.
+    $kept = if ($onWindows) { "$([System.Environment]::UserDomainName)\$me" } else { 'someone' }
+    Try-Check 'desktop user: the given name, else the kept one, else the user running the installer' {
+        (Resolve-DesktopUser $me $kept) -ceq $me -and (Resolve-DesktopUser '' $kept) -ceq $kept -and ((Resolve-DesktopUser '' '') -split '\\')[-1] -eq $me
+    }
+    foreach ($c in '"', '%', '&', '|', '<', '>', '^', '!', "`n", "`r") {
+        Try-Check "desktop user: a name with character $([int][char]$c) is refused with 2" { (Code-Of { Resolve-DesktopUser "a${c}b" '' }) -eq 2 }
+    }
+    Try-Check 'desktop user: a kept name is checked too' { (Code-Of { Resolve-DesktopUser '' 'a&b' }) -eq 2 }
+    if ($onWindows) { Try-Check 'desktop user: a name that is no account is refused with 2' { (Code-Of { Resolve-DesktopUser 'no-such-user-4711' '' }) -eq 2 } }
+
+    # Stop-AgentTask ends the starter's cmd.exe and the agent part's node.exe, nothing else on the machine.
+    function Use-Processes([string]$Name) {
+        Use-Machine $Name; $fk.Task = $true; $run = In-Data 'aux-run.cmd'; $node = Join-Path $Bin 'node.exe'
+        $fk.Procs = @(@(
+                @(11, 'node.exe', $node, "`"$node`" main.js"), @(12, 'cmd.exe', 'cmd.exe', "cmd.exe /c `"$run`""), @(13, 'cmd.exe', 'cmd.exe', 'cmd.exe /c other.cmd'),
+                @(14, 'node.exe', (In-Data 'other', 'node.exe'), "node.exe x.js `"$run`" `"$node`""), @(15, 'notepad.exe', 'notepad.exe', "notepad.exe `"$run`""),
+                @(16, 'cmd.exe', $null, $null), @(17, 'node.exe', $null, $null)
+            ) | ForEach-Object { [pscustomobject]@{ ProcessId = [uint32]$_[0]; Name = $_[1]; ExecutablePath = $_[2]; CommandLine = $_[3] } })
+    }
+    Try-Check 'Stop-AgentTask stops the task, then its cmd.exe, then its node.exe; other processes are left alone' {
+        Use-Processes 'm-stop'; Invoke-Faked { Stop-AgentTask }
+        $script:err -eq '' -and ($fk.Calls -join ',') -ceq 'stop-task TrellisAux,stop-process 12,stop-process 11'
+    }
+    Try-Check 'Remove-AgentTask also unregisters the task' {
+        Use-Processes 'm-remove'; Invoke-Faked { Remove-AgentTask }
+        $script:err -eq '' -and ($fk.Calls -join ',') -ceq 'stop-task TrellisAux,stop-process 12,stop-process 11,unregister-task TrellisAux'
+    }
+    Try-Check 'Remove-AgentTask on a machine without the task unregisters nothing' {
+        Use-Machine 'm-notask'; Invoke-Faked { Remove-AgentTask }
+        $script:err -eq '' -and @($fk.Calls -like 'unregister-task*').Count -eq 0
+    }
+    Try-Check 'Remove-AgentVariables clears only a value this installer sets' {
+        Use-Machine 'm-vars'
+        Invoke-Faked { function Get-MachineVariable([string]$Name) { if ($Name -eq 'TRELLIS_AUX_CONFIG') { In-Data 'auxconf' } else { 'E:\own\state' } }; Remove-AgentVariables }
+        $script:err -eq '' -and ($fk.Calls -join ',') -ceq 'variable TRELLIS_AUX_CONFIG='
+    }
+} finally { foreach ($v in $oldVars.Keys) { Set-Variable -Name $v -Value $oldVars[$v] } }
 
 # 3. The whole script with -WhatIf and -Check: checks every checksum, changes nothing.
 $exe = (Get-Process -Id $PID).Path
@@ -196,6 +419,24 @@ try {
         return @{ Code = $LASTEXITCODE; Out = $o }
     }
     function Run-Install($B, [string[]]$More) { return Run-Exe (@('-File', $install, '-From', $B.Dir, $B.Arg, '-WhatIf') + $More) }
+    # A system run also asks this machine for a service, tasks, accounts and profiles, and Windows gives every new process the real
+    # ProgramFiles. This wrapper sets the temp folders again and hides the machine's own, so a host with Trellis on it works too.
+    $hermetic = Join-Path $tmp 'hermetic.ps1'
+    [System.IO.File]::WriteAllText($hermetic, ((@(
+        'param([Parameter(Position = 0)][string]$JoinArg, [string]$From, [string]$Mode, [string]$DesktopUser, [switch]$CoreOnly, [switch]$Check, [switch]$WhatIf,'
+        '    [string]$TInstall, [string]$TProgramFiles, [string]$TSystemDrive, [string]$TTask)'
+        '$env:ProgramFiles = $TProgramFiles; $env:SystemDrive = $TSystemDrive'
+        'function Get-Service { }'
+        'function Get-ScheduledTask([string]$TaskName) { if ($TTask -ne "" -and $TaskName -eq $TTask) { [pscustomobject]@{ TaskName = $TaskName; State = "Running" } } }'
+        'function Get-LocalUser { }'
+        'function Get-CimInstance { }'
+        '$pass = @{}; foreach ($k in $PSBoundParameters.Keys) { if ($k -cnotmatch "^T[A-Z]") { $pass[$k] = $PSBoundParameters[$k] } }'
+        '& $TInstall @pass'
+        'exit $LASTEXITCODE'
+    ) -join "`n") + "`n"))
+    function Run-Hermetic([string[]]$More) { return Run-Exe (@('-File', $hermetic, '-TInstall', $install, '-TProgramFiles', $pf, '-TSystemDrive', (Join-Path $tmp 'sysdrive')) + $More) }
+    function Run-SystemCheck([string]$Task) { return Run-Hermetic (@('-Mode', 'system', '-Check') + $(if ($Task) { @('-TTask', $Task) } else { @() })) }
+    function Run-Full([string[]]$More) { return Run-Hermetic (@('-From', $full.Dir, $full.Arg, '-WhatIf') + $More) }
     $full = New-AgentBundle 'agent-full'
     $noTar = New-AgentBundle 'agent-notar'; Remove-Item -LiteralPath (Join-Path $noTar.Dir 'aux-windows-amd64.tar')
     $badTar = New-AgentBundle 'agent-badtar'; [System.IO.File]::WriteAllText((Join-Path $badTar.Dir 'aux-windows-amd64.tar'), 'tampered')
@@ -211,8 +452,17 @@ try {
     Check ($r.Code -eq 5 -and $r.Out -match 'agent part') "agent files not in SHA256SUMS exit 5 ($($r.Code))"
     $r = Run-Install $badTar @('-Mode', 'system')
     Check ($r.Code -eq 5 -and $r.Out -match 'agent part') "agent tar with a wrong checksum exits 5 ($($r.Code))"
-    $r = Run-Install $full @('-Mode', 'system')
+    $r = Run-Full @('-Mode', 'system')
     Check ($r.Code -eq 0 -and $r.Out -match 'agent part: version 1\.5\.0 will be installed') "complete bundle plans agent part 1.5.0 ($($r.Code))"
+    $says = 'desktop control runs for '
+    Check ($r.Out -match "$says\S") 'a system install says who desktop control runs for'
+    $r = Run-Full @('-Mode', 'system', '-DesktopUser', $me)
+    $at = $r.Out.IndexOf("$says$me")
+    Check ($r.Code -eq 0 -and $at -ge 0 -and $r.Out.IndexOf('What if') -gt $at) "-DesktopUser: the name is printed before anything changes ($($r.Code))"
+    $r = Run-Full @('-Mode', 'system', '-DesktopUser', 'a&b')
+    Check ($r.Code -eq 2) "-DesktopUser 'a&b' exits 2 ($($r.Code))"
+    $r = Run-Full @('-Mode', 'system', '-CoreOnly'); $r2 = Run-Full @('-Mode', 'user')
+    Check ($r.Code -eq 0 -and $r2.Code -eq 0 -and "$($r.Out)$($r2.Out)" -notmatch $says) "-CoreOnly and -Mode user name no desktop user ($($r.Code) $($r2.Code))"
 
     # Installed version faked through a wrapper that dot-sources install.ps1 and replaces Get-InstalledAgentVersion.
     $wrap = Join-Path $tmp 'wrap.ps1'
@@ -221,6 +471,7 @@ try {
         'param([string]$TInstall, [string]$TBundle, [string]$TArg, [string]$TVersion)'
         '. $TInstall -Mode system -From $TBundle $TArg'
         'function Get-InstalledAgentVersion([string]$Trellisd) { return $TVersion }'
+        'function Get-Service { }; function Get-ScheduledTask { }; function Get-CimInstance { }'
         'try { $code = @(Install-Trellis)[-1]; exit ([int]$code) }'
         'catch {'
         '    $m = $_.Exception.Message'
@@ -293,6 +544,9 @@ try {
     Check ($psText -match 'Remove-OldBootTask' -and $psText -match 'Stop-BootService') 'install.ps1 migrates the old boot task and stops the service for an upgrade'
     Check ($psText -match "boot.exe' ?uninstall|\`$bootExe uninstall") 'install.ps1 -Uninstall deletes the service'
 
+    $mainRx = @([regex]::Matches($psText, "-match '([^']*E\(\\d\+\)[^']*)'"))[-1].Groups[1].Value
+    Check ("E7: not ready; last log lines:`nlast words" -match $mainRx -and $Matches[1] -eq '7' -and $Matches[2] -match 'last words') 'a failure that carries log lines keeps its exit code (main block)'
+
     # 4c. R33: user mode needs no admin and uses a per-user logon task, never the service or SYSTEM.
     Check ($psText -match "Mode -eq 'user'" -and $psText -match "'--mode', 'user'" -and $psText -match 'TrellisBoot-User') 'install.ps1 has the user mode with a per-user logon task'
     Check ($psText -match 'Assert-NoRunningSystemInstall') 'install.ps1 refuses a second copy beside a running system install'
@@ -310,24 +564,50 @@ try {
     $chkU1 = $r.Out
     Check ($r.Code -eq 1 -and $chkU1 -match 'leftover binary:') "-Check (user mode) sees a leftover under LOCALAPPDATA ($($r.Code))"
     Remove-Item -LiteralPath (Join-Path $la 'Trellis') -Recurse -Force
-    # -Check also asks this machine for a service, tasks, accounts and profiles, and Windows gives every new process the real
-    # ProgramFiles. A wrapper sets the temp folders again and hides the machine's own, so a host with Trellis on it works too.
-    $hermetic = Join-Path $tmp 'check-system.ps1'
-    [System.IO.File]::WriteAllText($hermetic, ((@(
-        'param([string]$TInstall, [string]$TProgramFiles, [string]$TSystemDrive)'
-        '$env:ProgramFiles = $TProgramFiles; $env:SystemDrive = $TSystemDrive'
-        'function Get-Service { }'
-        'function Get-ScheduledTask { }'
-        'function Get-LocalUser { }'
-        'function Get-CimInstance { }'
-        '& $TInstall -Mode system -Check'
-        'exit $LASTEXITCODE'
-    ) -join "`n") + "`n"))
-    function Run-SystemCheck { return Run-Exe @('-File', $hermetic, '-TInstall', $install, '-TProgramFiles', $pf, '-TSystemDrive', (Join-Path $tmp 'sysdrive')) }
     $r = Run-SystemCheck
     $chk0 = $r.Out
     Check ($r.Code -eq 0 -and $chk0 -match 'nothing left') "-Check on clean tree exits 0 ($($r.Code))"
     if ($r.Code -ne 0) { Write-Host $chk0 }
+
+    # 5b. What the agent part leaves: the starter files and the task.
+    $td = Join-Path $pd 'Trellis'
+    function New-Left([string[]]$Names) {
+        $p = $td; foreach ($n in $Names) { $p = Join-Path $p $n }
+        [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $p)); [System.IO.File]::WriteAllText($p, 'stub'); return $p
+    }
+    function Get-Leftovers([string]$Out) { return (@($Out -split "`r?`n" | Where-Object { $_ -match '^leftover ' } | Sort-Object) -join '|') }
+    $starters = @(New-Left 'aux-run.cmd')
+    $r = Run-SystemCheck
+    Check ($r.Code -eq 1 -and (Get-Leftovers $r.Out) -ceq "leftover starter: $($starters[0])") "-Check with one left aux-run.cmd reports it and exits 1 ($($r.Code))"
+    $starters += @((New-Left 'aux-slot.cmd'), (New-Left 'aux-slot.mjs'))
+    $r = Run-SystemCheck
+    Check ($r.Code -eq 1 -and (Get-Leftovers $r.Out) -ceq (@($starters | ForEach-Object { "leftover starter: $_" }) -join '|')) "-Check reports each left starter file ($($r.Code))"
+
+    # Uninstall that keeps the state, with everything outside the temp folders faked.
+    $unwrap = Join-Path $tmp 'uninstall.ps1'
+    [System.IO.File]::WriteAllText($unwrap, ((@(
+        '[CmdletBinding(SupportsShouldProcess = $true)]'
+        'param([string]$TInstall, [string]$TRoot, [string]$TProgramFiles, [string]$TSystemDrive)'
+        '$env:ProgramFiles = $TProgramFiles; $env:SystemDrive = $TSystemDrive'
+        '. $TInstall -Mode system -Uninstall'
+        'foreach ($d in $DataDir, $TrellisPF, $Bin, $State) { if (-not $d.StartsWith($TRoot)) { exit 99 } }'
+        'function Test-Admin { return $true }'
+        'function Get-Process { }; function Stop-Process { }; function Get-Service { }; function Stop-Service { }; function Get-LocalUser { }; function Get-CimInstance { }'
+        'function icacls.exe { }; function takeown.exe { }; function sc.exe { }; function Stop-ScheduledTask { }'
+        '$script:hasTask = $true'
+        'function Get-ScheduledTask([string]$TaskName) { if ($script:hasTask -and $TaskName -eq "TrellisAux") { [pscustomobject]@{ TaskName = $TaskName; State = "Running" } } }'
+        'function Unregister-ScheduledTask([string]$TaskName) { Write-Host "unregistered $TaskName"; $script:hasTask = $false }'
+        'try { $code = @(Uninstall-Trellis)[-1]; exit ([int]$code) } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 70 }'
+    ) -join "`n") + "`n"))
+    $uia = Split-Path -Parent (New-Left 'uiatmp', 'x.tmp')
+    $keep = @((New-Left 'core', 'ledger.db'), (New-Left 'auxconf', 'agents', 'overlord.toml'))
+    $r = Run-Exe @('-File', $unwrap, '-TInstall', $install, '-TRoot', $tmp, '-TProgramFiles', $pf, '-TSystemDrive', (Join-Path $tmp 'sysdrive'))
+    Check ($r.Code -eq 0 -and $r.Out -match 'unregistered TrellisAux') "-Uninstall that keeps the state removes the task and leaves nothing to report ($($r.Code))"
+    Check (@($starters + $uia | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) '-Uninstall that keeps the state removes the starter files and uiatmp'
+    Check (@($keep | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) '-Uninstall that keeps the state keeps the ledger and the agent settings'
+    Remove-Item -LiteralPath $td -Recurse -Force
+    $r = Run-SystemCheck 'TrellisAux'
+    Check ($r.Code -eq 1 -and (Get-Leftovers $r.Out) -ceq 'leftover service: scheduled task TrellisAux') "-Check with a left task reports it and exits 1 ($($r.Code))"
 
     foreach ($rel in 'Trellis\core\ledger.db', 'Trellis\config\core.toml', 'Trellis\agents\coder\profile', 'Trellis\ws\coder\work.txt') {
         $p = [System.IO.Path]::Combine($pd, ($rel -replace '\\', [System.IO.Path]::DirectorySeparatorChar))

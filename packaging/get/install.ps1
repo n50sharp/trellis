@@ -10,13 +10,15 @@ Usage:
   install.ps1 <join-arg>                  install for your user (no admin; from an Administrator prompt with no -Mode: the system install)
   install.ps1 -Mode system <join-arg>     the Administrator install (service TrellisBoot as LocalSystem, per-agent accounts)
   install.ps1 -From <dir> <join-arg>      same, from an offline bundle dir (SHA256SUMS and files); same checks
-  install.ps1 -Uninstall [-Purge]         remove the TrellisBoot service (and an old boot task), binaries, browser, agent users/homes; -Purge removes state
+  install.ps1 -Uninstall [-Purge]         remove the TrellisBoot service, the agent part's task (and an old boot task), binaries, browser, agent users/homes; -Purge removes state
   install.ps1 -Check                      exit 0 when no service, binary, user or state is left, else 1
   install.ps1 -CoreOnly <join-arg>        install without the agent part
+  install.ps1 -DesktopUser <name> ...     who sits at the screen: desktop control runs for this user (default: who runs the installer)
   -WhatIf                                 parse the argument and check every checksum; change nothing
 
 The agent part: a system install needs it and stops with a plain error when it cannot be installed. An install for one
-user never has it (it takes an Administrator to put in).
+user never has it (it takes an Administrator to put in). The task TrellisAux runs it from the start of Windows: it runs
+%ProgramData%\Trellis\aux-run.cmd, which asks the core for the folder of the active agent part each time it starts.
 
 <join-arg> is t7.<base64url(JSON)> printed by `trellisd node invite --os windows`, JSON keys:
   v (1), get_url, overlord_host, overlord_node_key, realm_id, realm_pub, epoch, sums_sha256, invite, authkey, os.
@@ -43,8 +45,8 @@ Exit codes (same as install.sh):
   3  environment: not Administrator (-Mode system), a system install is running (user mode), not Windows, unsupported architecture
   4  download failed
   5  checksum mismatch (SHA256SUMS against sums_sha256, or a file against SHA256SUMS)
-  6  install failed (files, config, key files, `trellisd realm pin` or the boot task)
-  7  the core did not report the link up within 60 s
+  6  install failed (files, config, key files, `trellisd realm pin`, the agent part or the boot task)
+  7  the core did not report the link up within 60 s, or the agent part did not report ready within 120 s
   8  quarantined: installed and running, waiting for `trellisd node approve <id>` on the overlord
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -58,7 +60,8 @@ param(
     [string]$AuthKeyFile = '',
     [ValidateSet('user', 'system')][string]$Mode = 'user',
     [switch]$Isolation,  # R33 card 4a: also install the optional admin helper trellis-priv (one UAC prompt) so agents get their own OS accounts
-    [switch]$CoreOnly    # install without the agent part (tests, and a machine that is meant to have none)
+    [switch]$CoreOnly,   # install without the agent part (tests, and a machine that is meant to have none)
+    [string]$DesktopUser = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,7 +72,9 @@ function Join-TrellisPath([string]$A, [string]$B) { [System.IO.Path]::Combine($A
 
 $TaskName = 'TrellisBoot'      # the sprint 7-11 scheduled task, only migrated away
 $ServiceName = 'TrellisBoot'   # the SCM service (E24-S03)
+$AuxTaskName = 'TrellisAux'    # the agent part: a scheduled task that runs aux-run.cmd as SYSTEM
 $WaitS = 60
+$AgentWaitS = 120
 $ProgramFilesDir = if ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Program Files' }
 $ProgramDataDir = if ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
 # An elevated session with no -Mode keeps today's system install (the install line printed by `trellisd node invite` is run from an
@@ -283,8 +288,8 @@ function Compare-TrellisVersion([string]$A, [string]$B) {
     return [math]::Sign($xs.Count - $ys.Count)
 }
 
-# Get-AgentPartPlan: 'stage', 'same' or 'older' (the files hold an older agent part than the installed one).
-function Get-AgentPartPlan([string]$Bundle, [string]$Installed) {
+# Get-BundlePlan: 'stage', 'same' or 'older' (the files hold an older agent part than the installed one).
+function Get-BundlePlan([string]$Bundle, [string]$Installed) {
     if ($Installed -eq '') { return 'stage' }
     switch (Compare-TrellisVersion $Bundle $Installed) { 1 { return 'stage' } 0 { return 'same' } default { return 'older' } }
 }
@@ -303,28 +308,240 @@ function Get-InstalledAgentVersion([string]$Trellisd) {
     return [string]$st.release.slots.$current.version
 }
 
-# Runs after the change has begun and before the service starts (ctl stage needs the ledger lock, and a second writer
-# beside a running serve corrupts its head). A failure ends the installer; a machine that had an agent part gets its
-# service started again first. 'same' only renews owner-keys.json, so running the installer again repairs a failed copy.
-function Install-AgentPart([string]$Plan, [string]$Work, [bool]$Had) {
+# Get-AgentPartPlan: what is on disk in, the ordered steps of Install-AgentPart out. Settings, starter and task that are
+# there stay as they are; the rest is made or renewed on every run. A starter without the task was not put there by an
+# installer (any user may create files in ProgramData, and the task runs it as SYSTEM), so it is written again.
+function Get-AgentPartPlan([hashtable]$Disk) {
+    if ($Disk.Stage) { 'stage' }
+    'owner-keys'; 'node'; 'folders'; 'account'
+    if (-not $Disk.Settings) { 'settings' }
+    'variables'; 'rights'; 'slot-file'
+    if (-not ($Disk.Starter -and $Disk.Task)) { 'starter' }
+    if (-not $Disk.Task) { 'task' }
+}
+
+function Get-AgentPaths {
+    $conf = Join-TrellisPath $DataDir 'auxconf'
+    return @{
+        Conf = $conf; Agents = Join-TrellisPath $conf 'agents'; State = Join-TrellisPath $DataDir 'auxstate'; Logs = $LogsDir
+        UiaTmp = Join-TrellisPath $DataDir 'uiatmp'; Log = Join-TrellisPath $LogsDir 'trellis-aux.log'; Node = Join-TrellisPath $Bin 'node.exe'
+        Run = Join-TrellisPath $DataDir 'aux-run.cmd'; SlotMjs = Join-TrellisPath $DataDir 'aux-slot.mjs'; SlotCmd = Join-TrellisPath $DataDir 'aux-slot.cmd'
+    }
+}
+
+function Get-AgentTask {
+    if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) { Get-ScheduledTask -TaskName $AuxTaskName -ErrorAction SilentlyContinue }
+}
+
+function Get-AgentPartFacts([string]$Agent, [string]$BundlePlan) {
+    $paths = Get-AgentPaths
+    return @{
+        Stage = $BundlePlan -eq 'stage'; Settings = Test-Path -LiteralPath (Join-TrellisPath $paths.Agents "$Agent.toml")
+        Starter = Test-Path -LiteralPath $paths.Run; Task = $null -ne (Get-AgentTask)
+    }
+}
+
+# Resolve-DesktopUser: the given name, else the name in a starter that is kept, else the user running the installer. The name
+# goes into aux-run.cmd, which runs as SYSTEM: nothing that means something to cmd.exe may be in it.
+function Resolve-DesktopUser([string]$Given, [string]$Kept) {
+    $windows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+    $name = if ($Given -ne '') { $Given } elseif ($Kept -ne '') { $Kept }
+        elseif ($windows) { [Security.Principal.WindowsIdentity]::GetCurrent().Name } else { [System.Environment]::UserName }
+    if ($name -match '["%&|<>^!\r\n]') { Fail 2 "the desktop user '$name' has a character that cannot be used; nothing was changed. Name another one with -DesktopUser" }
+    if ($windows) {
+        try { [void](New-Object Security.Principal.NTAccount($name)).Translate([Security.Principal.SecurityIdentifier]) }
+        catch { Fail 2 "the desktop user '$name' is no account on this machine; nothing was changed. Name the person who sits at the screen with -DesktopUser" }
+    }
+    return $name
+}
+
+# The starter, version 2 (ax0 4.2): it asks the core for the active slot; a core older than 1.5.0 does not know the
+# question and exits 2, then aux-slot.mjs reads the old folder.
+function Get-StarterText([string]$BinDir, [string]$Data, [string]$User) {
+    return (@(
+        '@echo off'
+        'rem kheira-starter 2'
+        ':loop'
+        'set SLOTDIR='
+        "set TRELLIS_UIA_USER=$User"
+        "set TEMP=$Data\uiatmp"
+        "set TMP=$Data\uiatmp"
+        "`"$BinDir\trellisd.exe`" ctl slot-dir --cmd > `"$Data\aux-slot.cmd`" 2>nul"
+        "if errorlevel 1 `"$BinDir\node.exe`" `"$Data\aux-slot.mjs`" > `"$Data\aux-slot.cmd`""
+        "call `"$Data\aux-slot.cmd`""
+        "`"$BinDir\node.exe`" `"%SLOTDIR%\node_modules\@trellis\aux-node\src\main.js`" --socket \\.\pipe\trellis-core --aux-socket \\.\pipe\trellis-aux --aux-config `"$Data\auxconf`" --aux-state `"$Data\auxstate`" --interval-ms 1000 >> `"$Data\logs\trellis-aux.log`" 2>&1"
+        'ping -n 4 127.0.0.1 >nul'
+        'goto loop'
+    ) -join "`r`n") + "`r`n"
+}
+
+# "aux" is a reserved name in Windows: files under the old folder need the \\?\ form.
+function Get-SlotFileText([string]$Data) {
+    $old = "$Data\aux".Replace('\', '\\')
+    return (@(
+        "import fs from 'node:fs';"
+        "const s = JSON.parse(fs.readFileSync('\\\\?\\$old\\state.json', 'utf8'));"
+        "console.log('set SLOT=' + s.current);"
+        "console.log('set SLOTDIR=$old\\' + s.current);"
+    ) -join "`n") + "`n"
+}
+
+# Welcome fills in the model the owner chooses.
+function Get-AgentSettingsText([string]$Agent) {
+    if ($Agent -eq 'overlord') { $role = 'planner'; $persona = "You are the Kheira overlord, the planner for the owner's machines." }
+    else { $role = 'tester'; $persona = "You are a Kheira minion agent. You do the owner's missions on this machine." }
+    return (@(
+        "persona = `"$persona`""
+        "role = `"$role`""
+        'model = "deepseek/deepseek-v4-flash-0731"'
+        'toolsets = ["files", "web", "memory", "history", "escalation", "pane", "skills"]'
+    ) -join "`n") + "`n"
+}
+
+# Deleted first, so that the new file belongs to the Administrator also when another user had made one with that name.
+function Write-StarterFile([string]$Path, [string]$Text) {
+    [System.IO.File]::Delete($Path)
+    [System.IO.File]::WriteAllText($Path, $Text, $Utf8)
+}
+
+function Get-MachineVariable([string]$Name) { return [System.Environment]::GetEnvironmentVariable($Name, 'Machine') }
+function Set-MachineVariable([string]$Name, [string]$Value) { [System.Environment]::SetEnvironmentVariable($Name, $Value, 'Machine') }
+
+function Grant-DesktopUser([string]$User, [string]$Folder) {
+    & icacls.exe $Folder /grant "${User}:(OI)(CI)M" /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "cannot give $User the rights on $Folder" }
+}
+
+function Register-AgentTask([string]$RunFile) {
+    $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$RunFile`""
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -TaskName $AuxTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Kheira agent part' | Out-Null
+}
+
+function Copy-AgentNode([string]$To) {
+    $slot = (Invoke-Trellisd ctl slot-dir --state-dir $State | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $slot -eq '') { throw 'the core names no active agent part (its message is above)' }
+    $from = Join-TrellisPath $slot 'node.exe'
+    if ($from -match '^[A-Za-z]:\\') { $from = "\\?\$from" }   # the slot can sit in the old folder "aux"
+    [System.IO.File]::Copy($from, $To, $true)
+}
+
+function Add-AgentAccount([string]$Agent) {
+    $ledger = Join-TrellisPath $State 'ledger.db'
+    $have = @(Invoke-Trellisd ctl agent list --state-dir $State --ledger $ledger)
+    if ($LASTEXITCODE -ne 0) { throw 'cannot list the agent accounts (the message is above)' }
+    if (@($have | ForEach-Object { ([string]$_ -split "`t")[0] }) -ccontains $Agent) { return }
+    Invoke-Trellisd ctl agent create --state-dir $State --ledger $ledger $Agent | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "cannot create the agent account $Agent (the message is above)" }
+}
+
+# Runs after the change has begun and before the service starts (ctl stage and ctl agent create need the ledger lock, and a
+# second writer beside a running serve corrupts its head). A failure ends the installer; a machine that had an agent part
+# gets its service and task started again first. owner-keys.json and node.exe are renewed on every run, so running the
+# installer again repairs a failed copy.
+function Install-AgentPart([string[]]$Plan, [string]$Work, [bool]$Had, [string]$Agent, [string]$User) {
     $keys = Join-TrellisPath $Work 'owner-keys.json'
+    $paths = Get-AgentPaths
     try {
-        if ($Plan -eq 'stage') {
-            Invoke-Trellisd ctl stage (Join-TrellisPath $Work 'aux-windows-amd64.tar') (Join-TrellisPath $Work 'aux-windows-amd64.sig.json') --activate --state-dir $State --owner-keys $keys | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw 'trellisd ctl stage refused it (its message is above)' }
+        foreach ($step in $Plan) {
+            switch ($step) {
+                'stage' {
+                    Invoke-Trellisd ctl stage (Join-TrellisPath $Work 'aux-windows-amd64.tar') (Join-TrellisPath $Work 'aux-windows-amd64.sig.json') --activate --state-dir $State --owner-keys $keys | Out-Host
+                    if ($LASTEXITCODE -ne 0) { throw 'trellisd ctl stage refused it (its message is above)' }
+                }
+                'owner-keys' {
+                    # The staged slot starts in probation; `trellisd serve` ends it by reading the SYSTEM owner keys
+                    # (%ProgramData%\Trellis\config\owner-keys.json). Without them probation never clears.
+                    try { [System.IO.File]::Copy($keys, (Join-TrellisPath $ConfigDir 'owner-keys.json'), $true) }
+                    catch { throw "owner-keys.json could not be copied ($($_.Exception.Message))" }
+                }
+                'node' { Copy-AgentNode $paths.Node }
+                'folders' { foreach ($d in $paths.Agents, $paths.State, $paths.Logs, $paths.UiaTmp) { [void][System.IO.Directory]::CreateDirectory($d) } }
+                'account' { Add-AgentAccount $Agent }
+                'settings' { Write-TrellisFile (Join-TrellisPath $paths.Agents "$Agent.toml") (Get-AgentSettingsText $Agent) }
+                'variables' {
+                    # The backup looks for the agent settings and learned skills in these two folders.
+                    Set-MachineVariable 'TRELLIS_AUX_CONFIG' $paths.Conf
+                    Set-MachineVariable 'TRELLIS_AUX_STATE' $paths.State
+                }
+                'rights' { Grant-DesktopUser $User $paths.UiaTmp }
+                'slot-file' { Write-StarterFile $paths.SlotMjs (Get-SlotFileText $DataDir) }
+                'starter' {
+                    Write-StarterFile $paths.SlotCmd ''   # the starter fills it; made here so that no other user can own it
+                    Write-StarterFile $paths.Run (Get-StarterText $Bin $DataDir $User)
+                }
+                'task' { Register-AgentTask $paths.Run }
+                default { throw "unknown step $step" }
+            }
         }
-        # The staged slot starts in probation; `trellisd serve` ends it by reading the SYSTEM owner keys
-        # (%ProgramData%\Trellis\config\owner-keys.json). Without them probation never clears.
-        try { [System.IO.File]::Copy($keys, (Join-TrellisPath $ConfigDir 'owner-keys.json'), $true) }
-        catch { throw "owner-keys.json could not be copied ($($_.Exception.Message))" }
     } catch {
         $why = $_.Exception.Message
         $service = "the $ServiceName service is not started"
         if ($Had) {
-            try { Start-Service -Name $ServiceName; $service = "the $ServiceName service was started again" }
-            catch { $service = "the $ServiceName service did not start again ($($_.Exception.Message))" }
+            try {
+                Start-Service -Name $ServiceName; $service = "the $ServiceName service was started again"
+                if (Get-AgentTask) { Start-ScheduledTask -TaskName $AuxTaskName }
+            } catch { $service = "the $ServiceName service or the task $AuxTaskName did not start again ($($_.Exception.Message))" }
         }
         Fail 6 "the agent part was not installed: $why; $service. Run the installer again, or use -CoreOnly to install without the agent part."
+    }
+}
+
+# What was written to the log after the first $From bytes. The starter holds the file open for writing.
+function Get-LogSince([string]$Path, [long]$From) {
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    $in = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+    try {
+        if ($in.Length -ge $From) { [void]$in.Seek($From, [System.IO.SeekOrigin]::Begin) }
+        return (New-Object System.IO.StreamReader($in, $Utf8)).ReadToEnd()
+    } finally { $in.Dispose() }
+}
+
+function Start-AgentPart([string]$Agent) {
+    $log = (Get-AgentPaths).Log
+    $before = if (Test-Path -LiteralPath $log) { (Get-Item -LiteralPath $log).Length } else { 0 }
+    try { Start-ScheduledTask -TaskName $AuxTaskName }
+    catch { Fail 7 "Kheira is installed, but the agent part did not start: the task $AuxTaskName says: $($_.Exception.Message)" }
+    Write-Host "trellis install: waiting up to ${AgentWaitS}s for the agent part"
+    $text = ''
+    for ($i = 0; $i -lt $AgentWaitS; $i++) {
+        Start-Sleep -Seconds 1
+        $text = Get-LogSince $log $before
+        if ($text.Contains('aux-node ready')) { Write-Host "trellis install: the agent part is running ($Agent)"; return }
+    }
+    $tail = if ($text.Trim() -eq '') { '(nothing was written)' } else { @($text.TrimEnd() -split "`r?`n" | Select-Object -Last 20) -join "`n" }
+    Fail 7 "Kheira is installed, but the agent part is not ready after ${AgentWaitS}s. Run the installer again; last lines of ${log}:`n$tail"
+}
+
+# Ending a task can leave the programs it started: end the starter's cmd.exe first (it starts node.exe again), then node.exe,
+# until both are gone (a running node.exe cannot be replaced or removed).
+function Stop-AgentTask {
+    if (Get-AgentTask) { Stop-ScheduledTask -TaskName $AuxTaskName -ErrorAction SilentlyContinue }
+    if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) { return }
+    $paths = Get-AgentPaths
+    for ($i = 0; $i -lt 20; $i++) {
+        $left = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            ($_.Name -eq 'cmd.exe' -and ([string]$_.CommandLine).IndexOf($paths.Run, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+            ($_.Name -eq 'node.exe' -and $_.ExecutablePath -eq $paths.Node)
+        } | Sort-Object Name)
+        if ($left.Count -eq 0) { return }
+        foreach ($p in $left) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+function Remove-AgentTask {
+    Stop-AgentTask
+    if (Get-AgentTask) { Unregister-ScheduledTask -TaskName $AuxTaskName -Confirm:$false }
+}
+
+# Only the values this installer sets: the folders they name are gone after -Purge.
+function Remove-AgentVariables {
+    $paths = Get-AgentPaths
+    foreach ($v in @(@('TRELLIS_AUX_CONFIG', $paths.Conf), @('TRELLIS_AUX_STATE', $paths.State))) {
+        if ((Get-MachineVariable $v[0]) -eq $v[1]) { Set-MachineVariable $v[0] '' }
     }
 }
 
@@ -392,7 +609,7 @@ function Install-Trellis {
 
         # A system install needs the agent part: fetch and check it here, before anything on the machine changes. An
         # install for one user cannot put it in (trellisd ctl needs an Administrator) and stays core-only.
-        $agentPlan = ''; $hadAgentPart = $false
+        $agentSteps = @(); $hadAgentPart = $false
         if ($CoreOnly) { Write-Host 'trellis install: -CoreOnly: core-only install, without the agent part' }
         elseif ($Mode -eq 'user') { Write-Host 'trellis install: core-only install: an install for one user has no agent part' }
         else {
@@ -413,11 +630,18 @@ function Install-Trellis {
             try { $agentVersion = [string]([System.IO.File]::ReadAllText((Join-TrellisPath $work $auxSig)) | ConvertFrom-Json).version } catch { }
             if ($agentVersion -eq '') { Fail 6 "the agent part cannot be installed, nothing was changed: $auxSig names no version" }
             $installed = Get-InstalledAgentVersion (Join-TrellisPath (Join-TrellisPath $work 'windows-amd64') 'trellisd.exe')
-            $agentPlan = Get-AgentPartPlan $agentVersion $installed
+            $bundlePlan = Get-BundlePlan $agentVersion $installed
             $hadAgentPart = $installed -ne ''
-            if ($agentPlan -eq 'older') { Fail 6 "the agent part in these files is version $agentVersion, older than the installed $installed; nothing was changed" }
-            if ($agentPlan -eq 'same') { Write-Host "trellis install: agent part: already at $installed" }
+            if ($bundlePlan -eq 'older') { Fail 6 "the agent part in these files is version $agentVersion, older than the installed $installed; nothing was changed" }
+            if ($bundlePlan -eq 'same') { Write-Host "trellis install: agent part: already at $installed" }
             else { Write-Host "trellis install: agent part: version $agentVersion will be installed" }
+            $agent = if ($Overlord) { 'overlord' } else { 'missioner' }
+            $agentSteps = @(Get-AgentPartPlan (Get-AgentPartFacts $agent $bundlePlan))
+            $starterUser = ''
+            if ($agentSteps -notcontains 'starter' -and [System.IO.File]::ReadAllText((Get-AgentPaths).Run) -match '(?m)^set TRELLIS_UIA_USER=([^\r\n]+)') { $starterUser = $Matches[1] }
+            $screenUser = Resolve-DesktopUser $DesktopUser $starterUser
+            Write-Host "trellis install: desktop control runs for $screenUser (-DesktopUser <name> names another one)"
+            if ($starterUser -ne '' -and $starterUser -ne $screenUser) { Write-Host "trellis install: $((Get-AgentPaths).Run) is kept as it is and still names $starterUser" }
         }
 
         if (-not $PSCmdlet.ShouldProcess($DataDir, "install Trellis ($Mode mode), write config and key files, pin the realm, register and start the boot " + $(if ($Mode -eq 'user') { 'logon task' } else { 'service' }))) { return 0 }
@@ -425,6 +649,7 @@ function Install-Trellis {
         # 2. Binaries, browser, and policy.
         # Stop-UserTask is user mode only; Remove-OldBootTask and Stop-BootService are system mode only (each is a no-op in the other mode).
         Stop-UserTask
+        if ($agentSteps.Count -gt 0) { Stop-AgentTask }
         Remove-OldBootTask
         Stop-BootService
         Get-Process trellis-boot, trellisd, chrome-headless-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -504,8 +729,8 @@ function Install-Trellis {
             if ($LASTEXITCODE -ne 0) { throw "trellis-boot install exited $LASTEXITCODE" }
         } catch { Fail 6 "cannot register the $ServiceName service: $($_.Exception.Message)" }
         }
-        # The agent part goes in before the service starts (checked above; $agentPlan is '' for a core-only install).
-        if ($agentPlan -ne '') { Install-AgentPart -Plan $agentPlan -Work $work -Had $hadAgentPart }
+        # The agent part goes in before the service starts (checked above; no steps for a core-only install).
+        if ($agentSteps.Count -gt 0) { Install-AgentPart -Plan $agentSteps -Work $work -Had $hadAgentPart -Agent $agent -User $screenUser }
 
         if ($Mode -eq 'user') {
             # Register the logon task and start it now. No admin.
@@ -528,9 +753,11 @@ function Install-Trellis {
         try { Start-Service -Name $ServiceName }
         catch { Fail 7 "the $ServiceName service did not start ($($_.Exception.Message)); service state $(Get-BootServiceState); last boot.log lines:`n$(Get-BootLogTail)" }
         }
+        # In the same run, seconds after ctl stage: a bundle that nothing runs for 10 minutes is withdrawn.
+        if ($agentSteps.Count -gt 0) { Start-AgentPart $agent }
 
         if ($Overlord) {
-            # The agent part went in above (before Start-Service); print the one-time first-run link.
+            # The agent part runs by now; print the one-time first-run link.
             Invoke-Trellisd setup --state-dir $State --core-config $ConfigFile | Out-Host
             if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd setup failed' }
             Write-Host 'trellis install: overlord installed; open the link above to finish setup'
@@ -691,6 +918,19 @@ function Test-TrellisClean {
         Write-Host "leftover service: $ServiceName"
         $left++; $nonState++
     }
+    if ($Mode -eq 'system') {
+        if (Get-AgentTask) {
+            Write-Host "leftover service: scheduled task $AuxTaskName"
+            $left++; $nonState++
+        }
+        $paths = Get-AgentPaths
+        foreach ($f in $paths.Run, $paths.SlotMjs, $paths.SlotCmd) {
+            if (Test-Path -LiteralPath $f) {
+                Write-Host "leftover starter: $f"
+                $left++; $nonState++
+            }
+        }
+    }
     $binHit = $false
     foreach ($b in (Join-TrellisPath $Bin 'trellisd.exe'), (Join-TrellisPath $Bin 'trellis-boot.exe')) {
         if (Test-Path -LiteralPath $b) {
@@ -782,7 +1022,9 @@ function Uninstall-Trellis {
     if ($Mode -eq 'user') { return Uninstall-TrellisUser }
     $what = if ($Purge) { 'remove the TrellisBoot service, binaries, browser, agent users, config and state' } else { 'remove the TrellisBoot service, binaries, browser and agent users; keep the state' }
     if (-not $PSCmdlet.ShouldProcess($ProgramDataDir, $what)) { return 0 }
-    # Uninstall: stop and delete the service (`trellis-boot.exe uninstall`), unregister the old task when present.
+    # Uninstall: stop and remove the agent part's task, stop and delete the service (`trellis-boot.exe uninstall`), unregister
+    # the old task when present.
+    Remove-AgentTask
     Stop-BootService
     $bootExe = Join-TrellisPath $Bin 'trellis-boot.exe'
     if ((Test-Path -LiteralPath $bootExe) -and (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
@@ -797,14 +1039,16 @@ function Uninstall-Trellis {
     Remove-TrellisTree $TrellisPF
     if ($Purge) {
         Remove-TrellisTree $DataDir
-        Write-Host 'trellis install: removed the boot service, binaries, browser, agent users, config and state'
+        Remove-AgentVariables
+        Write-Host 'trellis install: removed the boot service, the agent part, binaries, browser, agent users, config and state'
     } else {
-        Remove-Item -LiteralPath $ConfigFile, $PolicyDir, $LogsDir -Recurse -Force -ErrorAction SilentlyContinue
+        $paths = Get-AgentPaths
+        Remove-Item -LiteralPath $ConfigFile, $PolicyDir, $LogsDir, $paths.Run, $paths.SlotMjs, $paths.SlotCmd, $paths.UiaTmp -Recurse -Force -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath $ConfigDir -Filter 'core.toml.bak-*' -ErrorAction SilentlyContinue | Remove-Item -Force
         if ((Test-Path -LiteralPath $ConfigDir) -and @(Get-ChildItem -LiteralPath $ConfigDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {
             Remove-Item -LiteralPath $ConfigDir -Force -ErrorAction SilentlyContinue
         }
-        Write-Host "trellis install: removed the boot service, binaries, browser and agent users; state kept in $State (-Purge removes it)"
+        Write-Host "trellis install: removed the boot service, the agent part's task and starter, binaries, browser and agent users; state and agent settings kept in $DataDir (-Purge removes it)"
     }
     $chk = Test-TrellisClean
     if ($Purge) { if ($chk.Left -gt 0) { return 1 } } elseif ($chk.NonState -gt 0) { return 1 }
@@ -828,7 +1072,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         exit ([int]$code)
     } catch {
         $m = $_.Exception.Message
-        if ($m -match '^E(\d+): (.*)$') {
+        if ($m -match '(?s)^E(\d+): (.*)$') {
             [Console]::Error.WriteLine("trellis install: $($Matches[2])")
             exit ([int]$Matches[1])
         }
