@@ -3,7 +3,7 @@
 #   remote-run.sh <sha> <minutes> [--runs N] [--agent <token cap> <model|default> <provider|default>]
 # D108f: with --agent the model key arrives on stdin (one line), is kept in a shell variable and handed to the one node process that runs the
 # agent, as its environment only: never an argument, never a file, never printed.
-# Unpacks the God's Eye View copy and Kheira's aux/ + this bench from /mnt/d/kheira-ci/, installs both, serves the app on a fixed local
+# Unpacks the God's Eye View copy and Kheira's auxiliary/ + this bench from /mnt/d/kheira-ci/, installs both, serves the app on a fixed local
 # port, starts a separate Chrome on Windows (real graphics, its own temporary profile, a debugging port) and runs the exploring pass in it
 # (D108c: the headless browser inside WSL draws the 3D globe in software and is too busy to answer; if the Windows Chrome cannot be reached it falls back
 # to the old way), runs the exploring pass, prints progress lines "[hh:mm:ss] ..." and the result between EXPLORE_RESULT_BEGIN / EXPLORE_RESULT_END.
@@ -37,7 +37,7 @@ say "=== unpacked: God's Eye View copy + Kheira $SHA"
 say "installing the app (npm ci)"
 (cd "$R/gev" && npm ci --no-audit --no-fund --loglevel=error >"$R/gev-install.log" 2>&1) || { tail -15 "$R/gev-install.log"; echo "INSTALL_FAILED gev"; exit 3; }
 say "installing Kheira (pnpm install)"
-(cd "$R/repo/aux" && pnpm install --frozen-lockfile --reporter=silent >"$R/aux-install.log" 2>&1) || { tail -15 "$R/aux-install.log"; echo "INSTALL_FAILED aux"; exit 3; }
+(cd "$R/repo/auxiliary" && pnpm install --frozen-lockfile --reporter=silent >"$R/aux-install.log" 2>&1) || { tail -15 "$R/aux-install.log"; echo "INSTALL_FAILED aux"; exit 3; }
 say "serving the app on 127.0.0.1:$PORT"
 (cd "$R/gev" && exec node_modules/.bin/vite --host 127.0.0.1 --port $PORT --strictPort >"$R/server.log" 2>&1) &
 SERVER=$!

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # D10 (v0.10.4): fetch the pinned MiniLM embedder files into <dest> and verify size + SHA-256.
 #   scripts/fetch-model.sh <dest-dir> [base-url]
-# The pins (relative path, size, sha256, URL) come from aux/packages/memory/src/model-files.ts (`manifest`).
+# The pins (relative path, size, sha256, URL) come from auxiliary/packages/memory/src/model-files.ts (`manifest`).
 # Files already present and verified are kept. Exits non-zero (and leaves no partial file) when any file cannot be
 # fetched or fails verification: the release build must not ship without the model.
 set -euo pipefail
@@ -11,7 +11,7 @@ BASE="${2:-${TRELLIS_MODEL_BASE_URL:-https://huggingface.co}}"
 fail() { echo "fetch-model: $*" >&2; exit 1; }
 command -v node >/dev/null || fail "node is required"
 command -v sha256sum >/dev/null || fail "sha256sum is required"
-manifest="$(node "${ROOT}/aux/packages/memory/src/model-files.ts" manifest "${BASE}")" || fail "cannot read the model pins"
+manifest="$(node "${ROOT}/auxiliary/packages/memory/src/model-files.ts" manifest "${BASE}")" || fail "cannot read the model pins"
 [[ -n "${manifest}" ]] || fail "the model pin list is empty"
 while IFS=$'\t' read -r rel size sha url; do
   [[ -n "${rel}" ]] || continue

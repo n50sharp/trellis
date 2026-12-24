@@ -13,7 +13,7 @@ const real = () => fakeFolder("learned-god-s-eye-view-show-flights", fakeSkill({
 const dataOf = (files) => learnedBlock(files.find((f) => f.path === "SKILL.md").content).data;
 
 test("the file-count cap is the product's cap (read from the source text, not imported)", () => {
-  const src = readFileSync(join(here, "../../../aux/packages/mission/src/learn/share_pack.ts"), "utf8");
+  const src = readFileSync(join(here, "../../../auxiliary/packages/mission/src/learn/share_pack.ts"), "utf8");
   assert.match(src, /SHARE_MAX_FILES = 50/);
   assert.equal(SHARE_MAX_FILES, 50);
 });

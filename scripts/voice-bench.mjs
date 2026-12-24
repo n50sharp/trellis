@@ -7,7 +7,7 @@
 //   - the engine uses at most 1 core on average.
 // The clips are synthetic (a voiced buzz with a speech-like rhythm), so the numbers measure speed, not accuracy.
 // Exit code: 0 PASS, 1 FAIL, 2 cannot run (bad arguments, voice pack not installed).
-// Specification references: CHANGELOG.md R77, R90; aux/packages/mission/src/voice/engine.ts (the engine measured here).
+// Specification references: CHANGELOG.md R77, R90; auxiliary/packages/mission/src/voice/engine.ts (the engine measured here).
 import { performance } from "node:perf_hooks";
 
 export const TARGETS = Object.freeze({ stt_ms_per_5s: 600, avg_cores: 1 });
@@ -56,7 +56,7 @@ async function main() {
     console.error("usage: voice-bench.mjs --dir <voice pack folder> [--quick] [--threads N]");
     return 2;
   }
-  const { createVoiceEngine } = await import("../aux/packages/mission/src/voice/engine.ts");
+  const { createVoiceEngine } = await import("../auxiliary/packages/mission/src/voice/engine.ts");
   const loadStart = performance.now();
   let engine;
   try {

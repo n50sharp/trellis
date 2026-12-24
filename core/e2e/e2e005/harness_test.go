@@ -216,7 +216,7 @@ func findRepoRoot(t *testing.T) string {
 	}
 	for i := 0; i < 8; i++ {
 		if _, err := os.Stat(filepath.Join(dir, "policy", "default.cedar")); err == nil {
-			if _, err := os.Stat(filepath.Join(dir, "aux", "package.json")); err == nil {
+			if _, err := os.Stat(filepath.Join(dir, "auxiliary", "package.json")); err == nil {
 				return dir
 			}
 		}
@@ -244,7 +244,7 @@ func setupE5(t *testing.T, env e5Env) *e5Suite {
 
 	s.auxDir = strings.TrimSpace(os.Getenv("TRELLIS_E2E_AUX_DIR"))
 	if s.auxDir == "" {
-		s.auxDir = filepath.Join(env.repoRoot, "aux")
+		s.auxDir = filepath.Join(env.repoRoot, "auxiliary")
 	}
 	if _, err := os.Stat(filepath.Join(s.auxDir, "node_modules", ".pnpm")); err != nil {
 		t.Fatalf("aux workspace %s has no node_modules/.pnpm (%v): run `pnpm install --frozen-lockfile --offline` first", s.auxDir, err)

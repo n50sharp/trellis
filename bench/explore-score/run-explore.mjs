@@ -9,7 +9,7 @@
 // D108f: --agent adds the agent's own exploring turn (a real model, tokens; the key comes from EXPLORE_AGENT_KEY or the demo key file, is used for
 // the model calls only and never printed or saved; --token-cap N, default 400000, ends the agent's part plainly) and runs the whole session
 // through the node's own parts (agent-run.mjs): the agent looks around, then Kheira's pass, then one test run per skill.
-// This bench imports from aux/; nothing in aux/ imports or names this folder (test/no-product-import.test.mjs).
+// This bench imports from auxiliary/; nothing in auxiliary/ imports or names this folder (test/no-product-import.test.mjs).
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +23,7 @@ import { readFileSync } from "node:fs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const opts = parseArgs(process.argv.slice(2));
-const auxRoot = resolve(opts.aux ?? join(here, "../../aux/packages"));
+const auxRoot = resolve(opts.aux ?? join(here, "../../auxiliary/packages"));
 const imp = (rel) => import(pathToFileURL(join(auxRoot, rel)).href);
 const log = (m) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

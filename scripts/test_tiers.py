@@ -134,7 +134,7 @@ def affected(paths, m: dict, extra=()) -> list[str]:
 def _real_packages(root: Path) -> dict[str, dict]:
     """dir name -> {"name": "<pkg name>", "deps": set of @trellis/* names (bare), "imports": same from sources}."""
     out = {}
-    for pj in sorted((root / "aux" / "packages").glob("*/package.json")):
+    for pj in sorted((root / "auxiliary" / "packages").glob("*/package.json")):
         d = pj.parent
         j = json.loads(pj.read_text(encoding="utf-8"))
         deps = set()
@@ -171,11 +171,11 @@ def check(m: dict, root: Path) -> list[str]:
             problems.append(f"{d} lists {dep} in the map but package.json no longer depends on it")
         for dep in sorted(r["imports"] - r["deps"] - {d}):
             problems.append(f"{d} imports @trellis/{dep} in its sources but package.json does not declare it")
-        if f"aux/packages/{d}/" not in m["packages"][d]["dirs"]:
-            problems.append(f"{d}: the map's dirs do not include aux/packages/{d}/")
+        if f"auxiliary/packages/{d}/" not in m["packages"][d]["dirs"]:
+            problems.append(f"{d}: the map's dirs do not include auxiliary/packages/{d}/")
     for n, p in m["packages"].items():
         if n not in real:
-            problems.append(f"package {n} is in the map but has no aux/packages/{n}/package.json")
+            problems.append(f"package {n} is in the map but has no auxiliary/packages/{n}/package.json")
         for dep in p["deps"]:
             if dep not in m["packages"]:
                 problems.append(f"{n} lists unknown dependency {dep} in the map")

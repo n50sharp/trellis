@@ -198,7 +198,7 @@ when {
 }
 
 // TestS13_UntrustedContent verifies <untrusted source="shell"> and <untrusted source="fleet"> fences,
-// memory write refusal on an injection payload from aux/packages/skills/src/testdata/injection-cases.json,
+// memory write refusal on an injection payload from auxiliary/packages/skills/src/testdata/injection-cases.json,
 // real signed fleet delivery, and broker refusal (E_FORBIDDEN) of an untrusted-only escalate request.
 func TestS13_UntrustedContent(t *testing.T) {
 	requirePrivileged(t)

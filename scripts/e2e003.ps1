@@ -2,12 +2,12 @@
 # of specs/003-m1-agent-thinks/spec.md) on Windows 11 AS LocalSystem (or elevated Administrator), antivirus
 # on, and save the output to specs\003-m1-agent-thinks\e2e-windows.txt.
 #
-# Needs: Node 26 on PATH, the aux workspace installed (aux\node_modules; installed offline from the lockfile
+# Needs: Node 26 on PATH, the aux workspace installed (auxiliary\node_modules; installed offline from the lockfile
 # if missing and pnpm is present).
 # Env:
 #   TRELLIS_E2E_TEST_EXE  prebuilt test exe (GOOS=windows go test -c -tags (scripts\go-tags.ps1 e2e privileged) ./e2e/); default: go test
 #   TRELLIS_E2E_BIN_DIR   prebuilt trellisd.exe / trellis-boot.exe (needed when there is no Go toolchain)
-#   TRELLIS_E2E_AUX_DIR   aux workspace with node_modules (default <repo>\aux)
+#   TRELLIS_E2E_AUX_DIR   aux workspace with node_modules (default <repo>\auxiliary)
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
@@ -17,7 +17,7 @@ $E2ETags = & "$PSScriptRoot\go-tags.ps1" e2e privileged
 $env:GOFLAGS = (@($env:GOFLAGS, "-tags=$GoTags") | Where-Object { $_ }) -join ' '
 $CoreDir = Join-Path $Root 'core'
 $OutFile = Join-Path $Root 'specs\003-m1-agent-thinks\e2e-windows.txt'
-$Aux = if ($env:TRELLIS_E2E_AUX_DIR) { $env:TRELLIS_E2E_AUX_DIR } else { Join-Path $Root 'aux' }
+$Aux = if ($env:TRELLIS_E2E_AUX_DIR) { $env:TRELLIS_E2E_AUX_DIR } else { Join-Path $Root 'auxiliary' }
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutFile) | Out-Null
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {

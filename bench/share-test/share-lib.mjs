@@ -12,7 +12,7 @@
 export const SHARE_MAX_BYTES = 256 * 1024; // the same cap as mission/src/learn/share_pack.ts SHARE_MAX_BYTES (checked by a test)
 
 /**
- * Real routes the product already has (read in aux/packages/mission/src/learn/http.ts, assist/api.ts, assist/approvals.ts and
+ * Real routes the product already has (read in auxiliary/packages/mission/src/learn/http.ts, assist/api.ts, assist/approvals.ts and
  * aux-node/src/minion_pages.ts; the explore message is the one /home/ngom/trellis-demo/e2e-effibit01.py sends).
  */
 export const ROUTES = {

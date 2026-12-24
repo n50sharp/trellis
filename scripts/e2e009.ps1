@@ -43,7 +43,7 @@ try {
     $env:TRELLIS_E2E_TRELLISD = Join-Path $StageDir 'bin\windows-amd64\trellisd.exe'
     $env:TRELLIS_E2E_BOOT = Join-Path $StageDir 'bin\windows-amd64\trellis-boot.exe'
     $env:TRELLIS_E2E_POLICY_DIR = Join-Path $StageDir 'policy'
-    $env:TRELLIS_E2E_AUX_DIR = Join-Path $StageDir 'aux'
+    $env:TRELLIS_E2E_AUX_DIR = Join-Path $StageDir 'auxiliary'
     $env:TRELLIS_E2E_REPO_ROOT = $StageDir
 
     $releaseDir = Join-Path $StageDir 'release'

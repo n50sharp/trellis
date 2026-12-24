@@ -4,7 +4,7 @@ Trellis derives OpenTelemetry traces and per-node metrics on the overlord direct
 
 ## Pinned Semantic Convention
 
-- **OpenTelemetry GenAI Semantic Conventions**: `SEMCONV_VERSION = "1.30.0"` (exported from `aux/packages/mission/src/traces/spans.ts`).
+- **OpenTelemetry GenAI Semantic Conventions**: `SEMCONV_VERSION = "1.30.0"` (exported from `auxiliary/packages/mission/src/traces/spans.ts`).
 
 ## What Is Traced
 

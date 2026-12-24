@@ -22,7 +22,7 @@ const fileImport = (p) => import(pathToFileURL(p).href);
 async function loadPi(auxRoot) {
   const nm = join(auxRoot, "agent-runtime", "node_modules", "@earendil-works");
   const core = join(nm, "pi-agent-core", "dist", "index.js");
-  if (!existsSync(core)) throw new Error(`the agent's packages are not installed (${core} is missing): run pnpm install in aux/ first`);
+  if (!existsSync(core)) throw new Error(`the agent's packages are not installed (${core} is missing): run pnpm install in auxiliary/ first`);
   const [{ Agent }, openai, anthropic] = await Promise.all([
     fileImport(core),
     fileImport(join(nm, "pi-ai", "dist", "api", "openai-completions.js")),

@@ -16,11 +16,11 @@ touches plus the packages that depend on them**, not a fixed list.
 
 | Lane | Paths | What a change there runs |
 |---|---|---|
-| package | `aux/packages/<name>/` | that package and everything that depends on it, through any number of steps |
+| package | `auxiliary/packages/<name>/` | that package and everything that depends on it, through any number of steps |
 | core | `core/` | `go` only |
-| shared | `aux/contracts/`, `schema/`, `policy/`, `testdata/` (both sides read them) | every package and `go` |
+| shared | `auxiliary/contracts/`, `schema/`, `policy/`, `testdata/` (both sides read them) | every package and `go` |
 | ignore | `.trail/`, `.sf/`, `scripts/v*_cards.py` (kanban plan files), `docs/test-tiers.md` | nothing (no package test reads them) |
-| anything else | `aux/package.json`, `aux/pnpm-lock.yaml`, `scripts/*.sh`, **every other `scripts/*.py` and `scripts/test_tiers.json`**, `docs/` ... | **every package and `go`** (fail safe, never a silent skip) |
+| anything else | `auxiliary/package.json`, `auxiliary/pnpm-lock.yaml`, `scripts/*.sh`, **every other `scripts/*.py` and `scripts/test_tiers.json`**, `docs/` ... | **every package and `go`** (fail safe, never a silent skip) |
 
 The map (`scripts/test_tiers.json`), the helper and the runner library (`scripts/ryzen_test_lib.py`) are deliberately
 NOT ignored: they decide which tests run, and neither gate runs the `scripts/test_*.py` tests, so a map or runner edit
@@ -32,7 +32,7 @@ must run every package, never none. `docs/` and `scripts/*.sh` stay in "anything
 ```
 python3 scripts/test_tiers.py --changed-from <sha>                 # names, one per line (ryzen-test.sh style)
 python3 scripts/test_tiers.py --changed-from <sha> --package tools # plus the packages a card owns, and their dependents
-python3 scripts/test_tiers.py --paths aux/packages/pane/src/a.ts   # paths given by hand
+python3 scripts/test_tiers.py --paths auxiliary/packages/pane/src/a.ts   # paths given by hand
 python3 scripts/test_tiers.py ... --filter-args                    # "--filter" / "@trellis/<name>" lines for kheira-accept
 python3 scripts/test_tiers.py --check                              # map vs package.json; exit 2 on any difference
 ```

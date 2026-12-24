@@ -320,16 +320,16 @@ func buildE2EEnv(t *testing.T) e2eEnv {
 
 	nodeExe, nodeErr := exec.LookPath("node")
 	if nodeErr == nil {
-		// Run `pnpm --dir aux build` if a build script exists in aux/package.json.
-		if auxPkgBytes, err := os.ReadFile(filepath.Join(repoRoot, "aux", "package.json")); err == nil {
+		// Run `pnpm --dir auxiliary build` if a build script exists in auxiliary/package.json.
+		if auxPkgBytes, err := os.ReadFile(filepath.Join(repoRoot, "auxiliary", "package.json")); err == nil {
 			var pkg struct {
 				Scripts map[string]string `json:"scripts"`
 			}
 			if json.Unmarshal(auxPkgBytes, &pkg) == nil && pkg.Scripts["build"] != "" {
 				if pnpmExe, pErr := exec.LookPath("pnpm"); pErr == nil {
-					bCmd := exec.Command(pnpmExe, "--dir", filepath.Join(repoRoot, "aux"), "build")
+					bCmd := exec.Command(pnpmExe, "--dir", filepath.Join(repoRoot, "auxiliary"), "build")
 					if out, bErr := bCmd.CombinedOutput(); bErr != nil {
-						t.Fatalf("pnpm --dir aux build: %v\n%s", bErr, string(out))
+						t.Fatalf("pnpm --dir auxiliary build: %v\n%s", bErr, string(out))
 					}
 				}
 			}
@@ -1562,8 +1562,8 @@ func loadPolicyEngine(t *testing.T, policyDir string) *policy.Engine {
 
 func stageAuxNodeFiles(t *testing.T, repoRoot, dstDir, version, overrideMainTS string, priv ed25519.PrivateKey) (string, []byte) {
 	t.Helper()
-	auxNodeDir := filepath.Join(repoRoot, "aux", "packages", "aux-node")
-	auxSDKDir := filepath.Join(repoRoot, "aux", "packages", "aux-sdk")
+	auxNodeDir := filepath.Join(repoRoot, "auxiliary", "packages", "aux-node")
+	auxSDKDir := filepath.Join(repoRoot, "auxiliary", "packages", "aux-sdk")
 
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		t.Fatal(err)

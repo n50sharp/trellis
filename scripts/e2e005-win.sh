@@ -28,7 +28,7 @@ BIN_DIR="${ROOT}/bin/windows-amd64"
 if [[ "${DRY}" == "1" ]]; then
   echo "[dry-run] win_host=${WIN_HOST}"
   echo "[dry-run] build: (cd ${ROOT}/core && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags ${GO_TAGS} -o ${BIN_DIR}/ ./cmd/trellisd ./cmd/trellis-boot && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -tags ${E2E_TAGS} -o ${BIN_DIR}/e2e005.test.exe ./e2e/e2e005)"
-  echo "[dry-run] stage bin/windows-amd64 policy scripts aux schema -> ${WIN_HOST}:C:\\ProgramData\\trellis-e2e005-run"
+  echo "[dry-run] stage bin/windows-amd64 policy scripts auxiliary schema -> ${WIN_HOST}:C:\\ProgramData\\trellis-e2e005-run"
   echo "[dry-run] run scripts\\e2e005.ps1 as SYSTEM with TRELLIS_E2E_TEST_EXE=C:\\ProgramData\\trellis-e2e005-run\\bin\\windows-amd64\\e2e005.test.exe"
   exit 0
 fi
@@ -44,10 +44,10 @@ trap 'rm -rf "$K"' EXIT
 
 tar -C "${ROOT}" -czf "${K}/e2e005-win.tar.gz" \
   --exclude='*/node_modules' \
-  --exclude='aux/spikes' \
-  bin/windows-amd64 policy scripts aux schema
+  --exclude='auxiliary/spikes' \
+  bin/windows-amd64 policy scripts auxiliary schema
 
-# Minimal Node tar.gz extractor (avoids Windows Expand-Archive / bsdtar renaming top-level "aux" to "_aux").
+# Minimal Node tar.gz extractor (from when the folder was called aux, which Windows Expand-Archive / bsdtar rename to "_aux").
 cat > "${K}/untar.mjs" <<'J'
 import fs from "node:fs";
 import path from "node:path";
@@ -110,7 +110,7 @@ try {
   Copy-Item -Force "$env:USERPROFILE\e2e005-run.cmd" "$d\run.cmd"
 
   $env:PATH = "D:\Program Files\nodejs;" + $env:PATH
-  $auxDir = Join-Path $d 'aux'
+  $auxDir = Join-Path $d 'auxiliary'
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   & cmd /c "cd /d `"$auxDir`" && `"$cp`" pnpm install --frozen-lockfile > `"$d\install.log`" 2>&1"

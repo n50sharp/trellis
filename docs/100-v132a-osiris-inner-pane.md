@@ -16,7 +16,7 @@ Cheng, 17 Dec: "Later can test using the inner browser and hence no need me to b
 
 ## How the chat finds the inner pane
 
-The page chat has no tab binding. The model picks a pane from `pane_list` (`aux/packages/tools/src/pane.ts:385`), and falls back to its only open pane (`pane.ts:183`). A pane opened with `open-app` belongs to the node's agent (`aux/packages/aux-node/src/wire_ui_minion.ts:1129`), so nothing in the product had to change.
+The page chat has no tab binding. The model picks a pane from `pane_list` (`auxiliary/packages/tools/src/pane.ts:385`), and falls back to its only open pane (`pane.ts:183`). A pane opened with `open-app` belongs to the node's agent (`auxiliary/packages/aux-node/src/wire_ui_minion.ts:1129`), so nothing in the product had to change.
 
 Because of that, the run keeps the requests off the owner's tab by refusing to run beside one: inner mode sends nothing while an OSIRIS tab is attached, and checks again before each of the 12 requests. This is a check in the script. It is not a lock in Kheira: a model that decided to call `pane_open` itself could still open a tab in Edge while the add-on is paired.
 

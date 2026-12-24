@@ -47,8 +47,8 @@ if [[ ! -x "${BIN_DIR}/trellisd" || ! -x "${BIN_DIR}/trellis-boot" ]]; then
   (cd "${ROOT}/core" && CGO_ENABLED=0 go build -tags "${GO_TAGS}" -o "${BIN_DIR}/" ./cmd/trellisd ./cmd/trellis-boot)
 fi
 (cd "${ROOT}/core" && CGO_ENABLED=0 go test -c -tags "${E2E_TAGS}" -o "${BIN_DIR}/e2e005.test" ./e2e/e2e005)
-if [[ ! -d "${ROOT}/aux/node_modules/.pnpm" ]]; then
-  (cd "${ROOT}/aux" && pnpm install --frozen-lockfile --offline)
+if [[ ! -d "${ROOT}/auxiliary/node_modules/.pnpm" ]]; then
+  (cd "${ROOT}/auxiliary" && pnpm install --frozen-lockfile --offline)
 fi
 
 lxc launch -q ubuntu:24.04 "$NAME"
@@ -63,7 +63,7 @@ LA="$(ldd "$NODE_BIN" | awk '/libatomic/ {print $3}')"
 [ -n "$LA" ] && lxc file push -q "$LA" "$NAME${LIBDIR}/libatomic.so.1"
 
 lxc exec "$NAME" -- mkdir -p /root/trellis
-tar -C "${ROOT}" -cf - "bin/linux-${GOARCH}" policy scripts aux schema | lxc exec "$NAME" -- tar -C /root/trellis -xf -
+tar -C "${ROOT}" -cf - "bin/linux-${GOARCH}" policy scripts auxiliary schema | lxc exec "$NAME" -- tar -C /root/trellis -xf -
 
 set +e
 lxc exec "$NAME" -- env TRELLIS_E2E_TEST_BIN="/root/trellis/bin/linux-${GOARCH}/e2e005.test" bash /root/trellis/scripts/e2e005.sh

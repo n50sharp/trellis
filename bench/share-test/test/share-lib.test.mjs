@@ -8,7 +8,7 @@ import { findSkill, Machine, MUST_PASS, pollUntil, releaseCheck, ROUTES, runTag,
 const here = dirname(fileURLToPath(import.meta.url));
 
 test("the size cap is the product's cap (read from the source text, not imported)", () => {
-  const src = readFileSync(join(here, "../../../aux/packages/mission/src/learn/share_pack.ts"), "utf8");
+  const src = readFileSync(join(here, "../../../auxiliary/packages/mission/src/learn/share_pack.ts"), "utf8");
   assert.match(src, /SHARE_MAX_BYTES = 256 \* 1024/);
   assert.equal(SHARE_MAX_BYTES, 256 * 1024);
 });

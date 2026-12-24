@@ -11,7 +11,7 @@ import (
 )
 
 // dialAux connects to the overlord aux canvas server. On Windows aux listens on a named pipe
-// (\\.\pipe\trellis-canvas, aux/packages/canvas/src/server/config.ts), which a "unix" dial cannot reach.
+// (\\.\pipe\trellis-canvas, auxiliary/packages/canvas/src/server/config.ts), which a "unix" dial cannot reach.
 func dialAux(ctx context.Context, sock string) (net.Conn, error) {
 	if isPipePath(sock) {
 		return winio.DialPipeContext(ctx, sock)

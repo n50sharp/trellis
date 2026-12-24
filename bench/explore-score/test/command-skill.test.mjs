@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scoreSkills } from "../score-lib.mjs";
 import { doneMet, commandOf, callCommandOnce } from "../command-skill.mjs";
-import { toolClient, runToolWay } from "../../../aux/packages/mission/src/learn/tool_way.ts";
+import { toolClient, runToolWay } from "../../../auxiliary/packages/mission/src/learn/tool_way.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const json = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));

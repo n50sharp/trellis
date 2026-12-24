@@ -7,7 +7,7 @@
 // Never a reboot, never the core service (trellisd) and never a file outside <state>\skills.
 // Reuse: none from Hermes or pi (searched tools/ and agent/ for ssh/remote-file helpers: Hermes' tools/environments run commands
 // in a sandbox, not on a Windows host; pi has nothing like it). The folder names the product reads are the ones in
-// aux/packages/mission/src/plan/skills_sync.ts (SHARED_FOLDER: learned-* and app-driver-*, files at the top, ops/ and references/).
+// auxiliary/packages/mission/src/plan/skills_sync.ts (SHARED_FOLDER: learned-* and app-driver-*, files at the top, ops/ and references/).
 //
 // A Node is built over a DRIVER (the real one below runs powershell over ssh; the tests hand in an in-memory one).
 

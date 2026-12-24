@@ -84,7 +84,7 @@ The product is called **Kheira**. Its programs, folders and services still carry
 
 ## For developers
 
-- `core/`: the Go core (identity, vault, policy, audit record, updates). `aux/`: the TypeScript agent part (agents,
+- `core/`: the Go core (identity, vault, policy, audit record, updates). `auxiliary/`: the TypeScript agent part (agents,
   missions, pages, browser add-on).
 - Specs are in `docs/spec/`, build plans in `specs/`. Lessons from past work are in `.trail/learnings/`.
 - Full check: `bash scripts/ci.sh`. Release build: `bash scripts/release.sh <version> --out <dir>`.

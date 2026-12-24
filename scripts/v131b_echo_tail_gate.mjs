@@ -24,7 +24,7 @@ const CHROME = process.env.V131B_CHROME || "/home/ngom/.cache/ms-playwright/chro
 const PAGE_URL = process.env.V131B_URL || "https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html";
 const DOCS = process.env.V131B_DOCS || "/home/ngom/fleet-workspaces/trellis-harness/docs/v1.3.0";
 const OUT = process.env.V131B_OUT || path.join(os.tmpdir(), "v131b-gate");
-const STATIC = path.resolve(import.meta.dirname, "../aux/packages/mission/static");
+const STATIC = path.resolve(import.meta.dirname, "../auxiliary/packages/mission/static");
 fs.mkdirSync(OUT, { recursive: true });
 
 const SENTS = [

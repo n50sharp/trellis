@@ -3,7 +3,7 @@
 # specs/004-m1-agent-remembers/spec.md) on Linux as root inside a disposable Ubuntu 24.04 LXD container,
 # and save output to docs/e2e004-linux.txt (or TRELLIS_E2E_OUT).
 #
-# Needs: root, Node 26 on PATH, aux/node_modules installed (installed offline from lockfile if missing
+# Needs: root, Node 26 on PATH, auxiliary/node_modules installed (installed offline from lockfile if missing
 # and pnpm is present), and prebuilt trellisd + trellis-boot in bin/linux-<arch>/ or TRELLIS_E2E_BIN_DIR
 # (or Go toolchain to build them).
 set -euo pipefail
@@ -16,7 +16,7 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO_TAGS="$(bash "${ROOT}/scripts/go-tags.sh")"
 OUT="${TRELLIS_E2E_OUT:-${ROOT}/docs/e2e004-linux.txt}"
-AUX="${TRELLIS_E2E_AUX_DIR:-${ROOT}/aux}"
+AUX="${TRELLIS_E2E_AUX_DIR:-${ROOT}/auxiliary}"
 mkdir -p "$(dirname "${OUT}")"
 
 if ! command -v node >/dev/null 2>&1; then

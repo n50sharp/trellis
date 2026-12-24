@@ -9,7 +9,7 @@ documents win until a card changes them on purpose.
 ### I. Two languages, one hard line (ADR-001)
 The immutable core is Go (`core/`, module `trellis.dev/core`): one binary `trellisd` plus the boot shim
 `trellis-boot`, built with `CGO_ENABLED=0` for linux/amd64, linux/arm64 and windows/amd64. Everything agents
-may change (the aux) is TypeScript in a pnpm workspace (`aux/`) on a pinned Node runtime. Aux never opens a
+may change (the aux) is TypeScript in a pnpm workspace (`auxiliary/`) on a pinned Node runtime. Aux never opens a
 core store, a key or the network directly; it talks to the core only over the local core API socket or pipe.
 
 ### II. Linux and Windows are both first-class (NON-NEGOTIABLE)

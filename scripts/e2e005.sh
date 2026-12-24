@@ -10,7 +10,7 @@
 #   TRELLIS_E2E_OUT       Output log path (default: <repo>/docs/e2e005-linux.txt)
 #   TRELLIS_E2E_TEST_BIN  Prebuilt test binary (go test -c -tags "$(bash scripts/go-tags.sh e2e privileged)" ./e2e/e2e005)
 #   TRELLIS_E2E_BIN_DIR   Prebuilt trellisd + trellis-boot (default: <repo>/bin/linux-<arch>)
-#   TRELLIS_E2E_AUX_DIR   Aux workspace with node_modules (default: <repo>/aux)
+#   TRELLIS_E2E_AUX_DIR   Aux workspace with node_modules (default: <repo>/auxiliary)
 set -euo pipefail
 
 DRY="${TRELLIS_E2E_DRY:-0}"
@@ -34,7 +34,7 @@ E2E_TAGS="$(bash "${ROOT}/scripts/go-tags.sh" e2e privileged)"
 # The suite may "go build" trellisd itself when no prebuilt one is found; GOFLAGS carries the tags there.
 export GOFLAGS="${GOFLAGS:+${GOFLAGS} }-tags=${GO_TAGS}"
 OUT="${TRELLIS_E2E_OUT:-${ROOT}/docs/e2e005-linux.txt}"
-AUX="${TRELLIS_E2E_AUX_DIR:-${ROOT}/aux}"
+AUX="${TRELLIS_E2E_AUX_DIR:-${ROOT}/auxiliary}"
 
 ARCH="$(uname -m)"
 case "${ARCH}" in

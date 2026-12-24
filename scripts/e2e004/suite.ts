@@ -166,7 +166,7 @@ class E2E004Suite {
   vaultSecret = "";
 
   constructor() {
-    this.auxDir = process.env.TRELLIS_E2E_AUX_DIR?.trim() || path.join(REPO_ROOT, "aux");
+    this.auxDir = process.env.TRELLIS_E2E_AUX_DIR?.trim() || path.join(REPO_ROOT, "auxiliary");
     if (!fs.existsSync(path.join(this.auxDir, "node_modules", ".pnpm"))) {
       throw new Error(`aux workspace ${this.auxDir} has no node_modules/.pnpm`);
     }
@@ -800,7 +800,7 @@ wall_s = 300
   }
 
   async testS4(): Promise<void> {
-    const cavemanSrc = path.join(REPO_ROOT, "aux", "packages", "skills", "src", "testdata", "skills", "caveman");
+    const cavemanSrc = path.join(REPO_ROOT, "auxiliary", "packages", "skills", "src", "testdata", "skills", "caveman");
     const skillsDir = path.join(this.agA.home, "skills");
     const cavemanDst = path.join(skillsDir, "caveman");
     const pinnedDst = path.join(skillsDir, "pinned-guard");

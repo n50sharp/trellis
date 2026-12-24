@@ -42,7 +42,7 @@ if [[ "${DRY}" -eq 1 ]]; then
   echo "  go_tags:    ${GO_TAGS}"
   echo "  pattern:    ${PATTERN}"
   echo "  would build: TRELLIS_E2E_RELEASE_DIR via scripts/release.sh + e2e008-linux.test + e2e008.test.exe"
-  echo "  would stage: release/, bin/windows-amd64, policy, schema, aux (via untar.mjs), scripts/e2e008.ps1, release-pubkey.txt"
+  echo "  would stage: release/, bin/windows-amd64, policy, schema, auxiliary (via untar.mjs), scripts/e2e008.ps1, release-pubkey.txt"
   (cd "${REPO_ROOT}/core" && GOOS=windows go vet -tags "${GO_TAGS}" ./e2e/e2e008/)
   echo "[e2e008-win] dry check ok"
   exit 0
@@ -118,11 +118,11 @@ cp "${REPO_ROOT}/scripts/e2e008.ps1" "${STAGE_LOCAL}/scripts/e2e008.ps1"
 cp "${TRELLIS_E2E_AUTHKEY_FILE}" "${STAGE_LOCAL}/authkey"
 
 if [[ -n "${TRELLIS_RELEASE_KEY_FILE:-}" && -r "${TRELLIS_RELEASE_KEY_FILE}" ]]; then
-  node "${REPO_ROOT}/aux/scripts/sign-artifact.mts" pubkey --key-file "${TRELLIS_RELEASE_KEY_FILE}" > "${STAGE_LOCAL}/release-pubkey.txt"
+  node "${REPO_ROOT}/auxiliary/scripts/sign-artifact.mts" pubkey --key-file "${TRELLIS_RELEASE_KEY_FILE}" > "${STAGE_LOCAL}/release-pubkey.txt"
 fi
 
-# Stage aux (without node_modules) using tar+untar.mjs on Windows so `aux` path is preserved cleanly.
-tar --exclude='node_modules' --exclude='.git' -C "${REPO_ROOT}" -czf "${STAGE_LOCAL}/aux.tgz" aux
+# Stage auxiliary/ (without node_modules) with tar and untar.mjs on Windows (from when the folder was called aux).
+tar --exclude='node_modules' --exclude='.git' -C "${REPO_ROOT}" -czf "${STAGE_LOCAL}/aux.tgz" auxiliary
 cat > "${STAGE_LOCAL}/untar.mjs" << 'EOF'
 import fs from "node:fs";
 import zlib from "node:zlib";
@@ -215,7 +215,7 @@ fi
 
 ssh "${RYZEN_HOST}" "if exist \"${STAGE_WIN}\" rmdir /S /Q \"${STAGE_WIN}\" & mkdir \"${STAGE_WIN}\""
 scp -r "${STAGE_LOCAL}/." "${RYZEN_HOST}:${STAGE_SCP}"
-ssh "${RYZEN_HOST}" "set \"PATH=%USERPROFILE%\\AppData\\Roaming\\npm\\node_modules\\pnpm\\node_modules\\@pnpm\\exe.win32-x64;D:\\Program Files\\nodejs;C:\\Program Files\\nodejs;%PATH%\" && cd /d \"${STAGE_WIN}\" && node untar.mjs aux.tgz . && cd /d \"${STAGE_WIN}\\aux\" && (pnpm install --offline || pnpm install)"
+ssh "${RYZEN_HOST}" "set \"PATH=%USERPROFILE%\\AppData\\Roaming\\npm\\node_modules\\pnpm\\node_modules\\@pnpm\\exe.win32-x64;D:\\Program Files\\nodejs;C:\\Program Files\\nodejs;%PATH%\" && cd /d \"${STAGE_WIN}\" && node untar.mjs aux.tgz . && cd /d \"${STAGE_WIN}\\auxiliary\" && (pnpm install --offline || pnpm install)"
 
 if [[ "${E2E_WIN_SYSTEM:-0}" == "1" ]]; then
   # As SYSTEM via Task Scheduler: launching agent processes as their own OS user (CreateProcessAsUser) needs

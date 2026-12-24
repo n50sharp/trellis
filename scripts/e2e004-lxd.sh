@@ -18,8 +18,8 @@ esac
 if [[ ! -x "${ROOT}/bin/linux-${GOARCH}/trellisd" || ! -x "${ROOT}/bin/linux-${GOARCH}/trellis-boot" ]]; then
   (cd "${ROOT}/core" && CGO_ENABLED=0 go build -tags "${GO_TAGS}" -o "${ROOT}/bin/linux-${GOARCH}/" ./cmd/trellisd ./cmd/trellis-boot)
 fi
-if [[ ! -d "${ROOT}/aux/node_modules/.pnpm" ]]; then
-  (cd "${ROOT}/aux" && pnpm install --frozen-lockfile --offline)
+if [[ ! -d "${ROOT}/auxiliary/node_modules/.pnpm" ]]; then
+  (cd "${ROOT}/auxiliary" && pnpm install --frozen-lockfile --offline)
 fi
 
 lxc launch -q ubuntu:24.04 "$NAME"
@@ -34,7 +34,7 @@ LA="$(ldd "$NODE_BIN" | awk '/libatomic/ {print $3}')"
 [ -n "$LA" ] && lxc file push -q "$LA" "$NAME${LIBDIR}/libatomic.so.1"
 
 lxc exec "$NAME" -- mkdir -p /root/trellis
-tar -C "${ROOT}" -cf - "bin/linux-${GOARCH}" policy scripts aux | lxc exec "$NAME" -- tar -C /root/trellis -xf -
+tar -C "${ROOT}" -cf - "bin/linux-${GOARCH}" policy scripts auxiliary | lxc exec "$NAME" -- tar -C /root/trellis -xf -
 
 set +e
 lxc exec "$NAME" -- bash /root/trellis/scripts/e2e004.sh

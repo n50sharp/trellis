@@ -25,7 +25,7 @@ if (!outDir) {
 const require = createRequire(path.join(
   process.env.PLAYWRIGHT_DIR || path.join(os.homedir(), ".npm/_npx/e41f203b7505f1fb/node_modules"), "/"));
 const { chromium } = require("playwright-core");
-const STATIC = new URL("../aux/packages/mission/static/", import.meta.url);
+const STATIC = new URL("../auxiliary/packages/mission/static/", import.meta.url);
 const ROUTED_FILES = ["voice.mjs", "voice-echo.mjs", "voice-player.mjs"];
 const WORDS = (process.env.WORDS || "machines,start").toLowerCase().split(",");
 const RATE = 48000;

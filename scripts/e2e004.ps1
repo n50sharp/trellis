@@ -2,14 +2,14 @@
 # specs/004-m1-agent-remembers/spec.md) on Windows 11 as LocalSystem (or elevated Administrator),
 # antivirus on, and save output to docs\e2e004-windows.txt (or $env:TRELLIS_E2E_OUT).
 #
-# Needs: Node 26 on PATH, aux\node_modules installed (or pnpm for offline install), and prebuilt
+# Needs: Node 26 on PATH, auxiliary\node_modules installed (or pnpm for offline install), and prebuilt
 # trellisd.exe + trellis-boot.exe in bin\windows-amd64\ or $env:TRELLIS_E2E_BIN_DIR.
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
 $GoTags = & "$PSScriptRoot\go-tags.ps1"
 $OutFile = if ($env:TRELLIS_E2E_OUT) { $env:TRELLIS_E2E_OUT } else { Join-Path $Root 'docs\e2e004-windows.txt' }
-$Aux = if ($env:TRELLIS_E2E_AUX_DIR) { $env:TRELLIS_E2E_AUX_DIR } else { Join-Path $Root 'aux' }
+$Aux = if ($env:TRELLIS_E2E_AUX_DIR) { $env:TRELLIS_E2E_AUX_DIR } else { Join-Path $Root 'auxiliary' }
 $BinDir = if ($env:TRELLIS_E2E_BIN_DIR) { $env:TRELLIS_E2E_BIN_DIR } else { Join-Path $Root 'bin\windows-amd64' }
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutFile) | Out-Null
 

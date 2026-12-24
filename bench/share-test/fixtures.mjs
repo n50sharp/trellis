@@ -1,6 +1,6 @@
 // R134 SHARE-5: the bad skill folders of SH9. Each one is a bench copy of a REAL learned skill (live-skills.mjs cloneLearned) with
 // one thing made wrong, written into a machine's skills folder over ssh. The product must not pass it on: its own pack step
-// (aux/packages/mission/src/plan/skills_sync.ts pack -> share_pack.ts packSkill / readSkillFolder) refuses it, so it never
+// (auxiliary/packages/mission/src/plan/skills_sync.ts pack -> share_pack.ts packSkill / readSkillFolder) refuses it, so it never
 // reaches the other machine. No real key or real app data is ever written: a copy only holds what the real skill already holds.
 //
 // The cases are Hermes' own (MIT, Nous Research), translated from Python tests into folders:

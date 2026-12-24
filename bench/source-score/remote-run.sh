@@ -1,7 +1,7 @@
 #!/bin/bash
 # R134 SRC-4: the part that runs inside Ryzen's WSL Ubuntu. Started by run-on-ryzen.sh; never run on the Linux box.
 #   remote-run.sh <sha> [run.mjs arguments]        (GSHA and SMOKE are put in line 2 by run-on-ryzen.sh)
-# Unpacks the God's Eye View copy and Kheira's aux/ + the two bench folders from /mnt/d/kheira-ci/, installs, serves the app on a fixed local port,
+# Unpacks the God's Eye View copy and Kheira's auxiliary/ + the two bench folders from /mnt/d/kheira-ci/, installs, serves the app on a fixed local port,
 # starts a separate Chrome on Windows (own temporary profile, off screen, debugging port; same as bench/explore-score/remote-run.sh), then runs the
 # cases with run.mjs and prints the result between SOURCE_RESULT_BEGIN / SOURCE_RESULT_END. Progress lines are "[hh:mm:ss] ...".
 # Kheira's own install on Ryzen is never touched: everything lives under ~/kheira-ci/source/<sha>.
@@ -22,7 +22,7 @@ if [ "$SMOKE" = 0 ]; then
 fi
 say "=== unpacked: Kheira $SHA$([ "$SMOKE" = 0 ] && echo " + God's Eye View copy")"
 say "installing Kheira (pnpm install)"
-(cd "$R/repo/aux" && pnpm install --frozen-lockfile --reporter=silent >"$R/aux-install.log" 2>&1) || { tail -15 "$R/aux-install.log"; echo "INSTALL_FAILED aux"; exit 3; }
+(cd "$R/repo/auxiliary" && pnpm install --frozen-lockfile --reporter=silent >"$R/aux-install.log" 2>&1) || { tail -15 "$R/aux-install.log"; echo "INSTALL_FAILED aux"; exit 3; }
 SERVER=""
 CONNECT=""
 WINCHROME=""

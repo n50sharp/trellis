@@ -208,9 +208,9 @@ class WarmPlan(unittest.TestCase):
     """T10: one warm tree per branch on Ryzen; only the changed files travel when the last sent commit is an ancestor."""
 
     def test_ancestor_sends_changed_plus_deleted_and_is_not_full(self):
-        p = lib.warm_plan(SENT, HEAD, ["core/a.go", "aux/x.ts"], ["old.txt"])
+        p = lib.warm_plan(SENT, HEAD, ["core/a.go", "auxiliary/x.ts"], ["old.txt"])
         self.assertFalse(p.full)
-        self.assertEqual(p.send, ["core/a.go", "aux/x.ts", "old.txt"])
+        self.assertEqual(p.send, ["core/a.go", "auxiliary/x.ts", "old.txt"])
         self.assertEqual(p.deleted, ["old.txt"])
 
     def test_missing_sent_commit_is_full(self):
@@ -238,20 +238,25 @@ class WarmPlan(unittest.TestCase):
 
 class InstallNeeded(unittest.TestCase):
     def test_false_when_no_lockfile_and_no_vendor_file_changed(self):
-        self.assertFalse(lib.install_needed(["aux/packages/mission/src/a.ts", "core/main.go", "aux/package.json"]))
+        self.assertFalse(lib.install_needed(["auxiliary/packages/mission/src/a.ts", "core/main.go", "auxiliary/package.json"]))
         self.assertFalse(lib.install_needed([]))
 
     def test_true_for_the_lockfile(self):
-        self.assertTrue(lib.install_needed(["aux/pnpm-lock.yaml"]))
+        self.assertTrue(lib.install_needed(["auxiliary/pnpm-lock.yaml"]))
 
     def test_true_for_anything_under_vendor(self):
-        self.assertTrue(lib.install_needed(["aux/vendor/onnx/x.node"]))
+        self.assertTrue(lib.install_needed(["auxiliary/vendor/onnx/x.node"]))
+
+    def test_a_branch_from_before_the_rename_still_has_the_folder_under_its_old_name(self):
+        for f in ("aux/pnpm-lock.yaml", "aux/vendor/onnx/x.node"):
+            self.assertTrue(lib.install_needed([f]), f)
+        self.assertEqual(lib.go_step(["aux/scripts/sign-artifact.mts"]), "go")
 
     def test_true_when_the_diff_is_unknown(self):
         self.assertTrue(lib.install_needed(None))
 
     def test_a_folder_that_only_starts_with_vendor_is_not_vendor(self):
-        self.assertFalse(lib.install_needed(["aux/vendor-notes.md"]))
+        self.assertFalse(lib.install_needed(["auxiliary/vendor-notes.md"]))
 
 
 class WarmNames(unittest.TestCase):
@@ -319,7 +324,7 @@ class WarmCli(unittest.TestCase):
             f = Path(t) / "f.txt"
             f.write_text("core/a.go\n")
             self.assertEqual(cli("install-needed", str(f)).returncode, 1)
-            f.write_text("aux/pnpm-lock.yaml\n")
+            f.write_text("auxiliary/pnpm-lock.yaml\n")
             self.assertEqual(cli("install-needed", str(f)).returncode, 0)
 
 
@@ -356,6 +361,40 @@ class RunnerWarmWiring(unittest.TestCase):
         # the warm tree is removed only in the private (cold) case, never at the end of a warm run
         self.assertIn("[ \\$MODE = cold ] && rm -rf \\$R", text)
         self.assertNotIn("rm -rf \\$R; find", text)
+
+
+class RunnerSourceFolder(unittest.TestCase):
+    """v1.5.0 ax1: aux/ became auxiliary/. The runner takes either name, for the tree under test and for the vendor cache."""
+
+    def runner_line(self, needle):
+        lines = [l for l in (SCRIPTS / "ryzen-test.sh").read_text(encoding="utf-8").splitlines() if needle in l]
+        self.assertEqual(len(lines), 1, needle)
+        return lines[0]
+
+    def test_it_finds_the_name_the_commit_under_test_uses(self):
+        line = self.runner_line("AD=auxiliary")
+        for name in ("aux", "auxiliary"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                Path(d, name).mkdir()
+                Path(d, name, "package.json").write_text("{}")
+                for a in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "t"]):
+                    subprocess.run(["git", "-C", d, *a], check=True)
+                r = subprocess.run(["bash", "-c", line + '\necho "$AD"'], env={**os.environ, "W": d}, capture_output=True, text=True)
+                self.assertEqual(r.stdout.strip(), name)
+
+    def test_a_vendor_copy_cached_under_either_name_serves_the_tree(self):
+        line = self.runner_line("vendor copy missing").replace("\\$", "$")   # as it reads on Ryzen
+        for cached in ("aux", "auxiliary"):
+            for ad in ("aux", "auxiliary"):
+                with self.subTest(cached=cached, tree=ad), tempfile.TemporaryDirectory() as d:
+                    vc, r = Path(d, "vc"), Path(d, "r")
+                    (vc / cached / "vendor").mkdir(parents=True)
+                    (vc / cached / "vendor" / "x.tgz").write_text("x")
+                    (r / ad).mkdir(parents=True)
+                    p = subprocess.run(["bash", "-c", line], env={**os.environ, "VC": str(vc), "R": str(r), "AD": ad},
+                                       capture_output=True, text=True)
+                    self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                    self.assertEqual((r / ad / "vendor" / "x.tgz").read_text(), "x")
 
 
 class Scripts(unittest.TestCase):
@@ -576,14 +615,14 @@ class LoadCap(unittest.TestCase):
 
 
 TIER_PACKAGES = sorted(json.loads((SCRIPTS / "test_tiers.json").read_text(encoding="utf-8"))["packages"])
-AUX = ["aux/packages/pane/src/a.ts"]
+AUX = ["auxiliary/packages/pane/src/a.ts"]
 
 
 class GoStep(unittest.TestCase):
     """go-fast: the fast Go step for changes no Go test can see."""
 
     def test_core_go_tags_and_shared_lane_need_the_full_step(self):
-        for path in ("core/internal/a.go", "core/go.mod", "scripts/go-tags.sh", "aux/contracts/x.json",
+        for path in ("core/internal/a.go", "core/go.mod", "scripts/go-tags.sh", "auxiliary/contracts/x.json",
                      "schema/x.sql", "policy/x.yaml", "testdata/x.txt"):
             with self.subTest(path=path):
                 self.assertEqual(lib.go_step(AUX + [path]), "go")
@@ -595,9 +634,9 @@ class GoStep(unittest.TestCase):
                 self.assertEqual(lib.go_step(paths), "go-fast")
 
     def test_a_script_a_go_test_runs_needs_the_full_step(self):
-        # core/internal/envelope/sign_interop_test.go runs aux/scripts/sign-artifact.mts
-        self.assertEqual(lib.go_step(["aux/scripts/sign-artifact.mts"]), "go")
-        self.assertEqual(lib.go_step(["aux/scripts/other.mts"]), "go-fast")
+        # core/internal/envelope/sign_interop_test.go runs auxiliary/scripts/sign-artifact.mts
+        self.assertEqual(lib.go_step(["auxiliary/scripts/sign-artifact.mts"]), "go")
+        self.assertEqual(lib.go_step(["auxiliary/scripts/other.mts"]), "go-fast")
 
     def test_all_packages_needs_the_full_step(self):
         self.assertEqual(lib.go_step(AUX, all_packages=True), "go")
@@ -691,7 +730,7 @@ class GoFastScript(unittest.TestCase):
 
     def test_clean_run_formats_only_changed_core_go_files_and_vets_once(self):
         res, script, r, vets, fmts, checked = self.run_block(
-            ["core/internal/a.go", "core/go.mod", "scripts/x.go", "aux/a.ts"])
+            ["core/internal/a.go", "core/go.mod", "scripts/x.go", "auxiliary/a.ts"])
         self.assertEqual(checked, ["core/internal/a.go"])
         self.assert_vet_once(r, vets)
         self.assert_counts(res, 2, 0)
@@ -717,7 +756,7 @@ class GoFastScript(unittest.TestCase):
         self.assert_counts(res, 2, 0)
 
     def test_no_changed_core_file_never_calls_gofmt(self):
-        for changed, present in ((["aux/a.ts"], None), (["core/gone.go"], []), ([], None)):
+        for changed, present in ((["auxiliary/a.ts"], None), (["core/gone.go"], []), ([], None)):
             with self.subTest(changed=changed):
                 res, _, r, vets, fmts, _ = self.run_block(changed, present=present)
                 self.assertEqual(fmts, [])
@@ -739,7 +778,7 @@ class GoCli(unittest.TestCase):
             return cli("go-pick", str(f), *pkgs)
 
     def test_aux_change_keeps_go_fast_quietly(self):
-        r = self.pick("aux/packages/pane/a.ts\n", "pane", "go-fast")
+        r = self.pick("auxiliary/packages/pane/a.ts\n", "pane", "go-fast")
         self.assertEqual((r.returncode, r.stdout), (0, "pane go-fast\n"), r.stderr)
         self.assertNotIn("full go step", r.stderr)
 
@@ -762,7 +801,7 @@ class GoCli(unittest.TestCase):
             r = cli("go-fast-script", str(f))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.rstrip("\n"),
-                         lib.go_fast_script(lib.cap_args().go_flag, ["core/a b.go", "aux/x.ts"]).rstrip("\n"))
+                         lib.go_fast_script(lib.cap_args().go_flag, ["core/a b.go", "auxiliary/x.ts"]).rstrip("\n"))
         self.assertIn("-p 4", r.stdout)
 
 

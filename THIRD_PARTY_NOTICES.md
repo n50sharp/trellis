@@ -1,7 +1,7 @@
 # Third-party notices
 
 Trellis Harness includes material from the third-party projects below. Each is used under its own license,
-reproduced here. Go module and pnpm dependencies are pinned in `core/go.mod` and `aux/pnpm-lock.yaml` and
+reproduced here. Go module and pnpm dependencies are pinned in `core/go.mod` and `auxiliary/pnpm-lock.yaml` and
 keep their own license files; this file covers code and test data copied into this repository.
 
 ## hermes-browser-extension
@@ -12,7 +12,7 @@ keep their own license files; this file covers code and test data copied into th
   action classifier ported from `browser-control-safety.mjs` (specs/008-app-control-slice, spec item 8) carries
   the same attribution. From version 0.4.2 (commit 5813c60): the microphone permission check, the permission page
   and the 60-second wait for the grant, ported from `extension/sidepanel.js` and `extension/request-permissions.js`
-  into `aux/packages/browser-ext/src/mic_permission.ts` and `aux/packages/browser-ext/static/mic-permission.html`.
+  into `auxiliary/packages/browser-ext/src/mic_permission.ts` and `auxiliary/packages/browser-ext/static/mic-permission.html`.
 - License: MIT (the notice below covers both versions)
 
 ```
@@ -42,7 +42,7 @@ SOFTWARE.
 ## hermes-browser-extension: chat markdown renderer
 
 - Version: 0.4.2 (commit 5813c60), https://github.com/abundantbeing/hermes-browser-extension
-- Used in: `aux/packages/mission/static/chat-render.mjs` (the markdown renderer from `extension/lib/common.mjs`, the
+- Used in: `auxiliary/packages/mission/static/chat-render.mjs` (the markdown renderer from `extension/lib/common.mjs`, the
   DOMPurify boundary from `extension/lib/sanitizer.mjs`, and the values of the message text rules from
   `extension/sidepanel.css`), adapted. No fonts, images or other files were copied.
 - License: MIT, Copyright (c) 2026 Jon Komet
@@ -74,7 +74,7 @@ SOFTWARE.
 ## DOMPurify
 
 - Version: 3.4.17, https://github.com/cure53/DOMPurify
-- Used in: `aux/packages/mission/static/chat-render-purify.mjs`, an unmodified copy of its ES build as vendored in
+- Used in: `auxiliary/packages/mission/static/chat-render-purify.mjs`, an unmodified copy of its ES build as vendored in
   hermes-browser-extension at commit 5813c60 (`extension/lib/vendor/purify.es.mjs`). The file keeps its licence header.
 - License: Apache-2.0 OR MPL-2.0, (c) Cure53 and other contributors. Used here under Apache-2.0:
 
@@ -288,17 +288,17 @@ SOFTWARE.
 - Source: https://github.com/goodnight000/api-anything (MIT)
 - Pinned commit: 5787947 (all code below was read from this one commit).
 - Used in:
-  - the op file format of learned app ops (`aux/packages/skills/src/ops.ts`, `docs/app-ops.md`): the key names `name`,
+  - the op file format of learned app ops (`auxiliary/packages/skills/src/ops.ts`, `docs/app-ops.md`): the key names `name`,
     `description`, `params`, `request`, `slots`, `response`, `checks`, `readOnly`, `public`, `trigger`, `match`, `minTier`,
     `volatile` and `learnedLoggedIn` come from its site spec.
-  - R75-2 Learn API capture filter (`aux/packages/pane/src/driver/netcapture.ts`, ported from `src/learn.ts`): the asset
+  - R75-2 Learn API capture filter (`auxiliary/packages/pane/src/driver/netcapture.ts`, ported from `src/learn.ts`): the asset
     extension list, the denied resource types and MIME types, the analytics address list and the rule that only scripted
     XHR / fetch calls are data calls. It runs on the pane's own CDP session (A10), not on a browser of its own.
-  - R75-3 op synthesis and check replay (`aux/packages/mission/src/learn/ops_synth.ts`, `ops_verify.ts`): the ideas of finding
+  - R75-3 op synthesis and check replay (`auxiliary/packages/mission/src/learn/ops_synth.ts`, `ops_verify.ts`): the ideas of finding
     an argument by looking for its value inside the request (path, query, body; `learnOperation` in `src/learn.ts`) and of
     pacing requests to one host (about 1 s, +-30%, stop on a 429). The code is written for Trellis's own captured calls and
     runs only in the app's own pane; no code of `src/learn.ts` beyond the R75-2 noise filter above was copied.
-  - R75-5 drift and fallback (`aux/packages/pane/src/driver/op_call.ts`, rewritten from `src/checks.ts` `judgeCase` and
+  - R75-5 drift and fallback (`auxiliary/packages/pane/src/driver/op_call.ts`, rewritten from `src/checks.ts` `judgeCase` and
     `src/execute.ts` `coolDown` / `markStale`): only a changed answer (failed check, missing extract, no longer JSON, a 4xx
     that is not a login, refusal or rate limit) marks an op stale; a challenge page, a sign-in page, a 429, a refusal or a
     failing server says nothing about the op ("inconclusive"); a 429 or a challenge cools the host down for its
@@ -336,9 +336,9 @@ SOFTWARE.
 ## hermes-talk
 
 - Used in:
-  - `aux/packages/mission/static/voice-player.mjs`: gapless 24 kHz PCM player, generation guard, and stateful resampler.
-  - `aux/packages/mission/static/voice.mjs`: barge-in order (stop audio first, cancel pending TTS, then notify server) and speech timing.
-  - `aux/packages/mission/src/voice/endpointing.ts`: integer-ms endpointing benchmark idea (ported from `talk_endpointing_benchmark.py`).
+  - `auxiliary/packages/mission/static/voice-player.mjs`: gapless 24 kHz PCM player, generation guard, and stateful resampler.
+  - `auxiliary/packages/mission/static/voice.mjs`: barge-in order (stop audio first, cancel pending TTS, then notify server) and speech timing.
+  - `auxiliary/packages/mission/src/voice/endpointing.ts`: integer-ms endpointing benchmark idea (ported from `talk_endpointing_benchmark.py`).
 - License: MIT
 
 ```
@@ -369,7 +369,7 @@ SOFTWARE.
 
 - Version: v1.0.2 (commit 750c82d8c6e), https://github.com/NousResearch/hermes-agent
 - Licence: MIT, Copyright (c) 2025 Nous Research
-- Ported into `aux/packages/mission/static/voice-echo.mjs`: the transcript self-echo check `isTtsEcho` with its
+- Ported into `auxiliary/packages/mission/static/voice-echo.mjs`: the transcript self-echo check `isTtsEcho` with its
   difflib-style similarity (`apps/desktop/src/lib/voice-tts-echo.ts`), the audible-speech span ledger
   (`apps/desktop/src/lib/voice-audible-speech.ts`), and the 5 s barge-in and 3 s post-playback comparison windows
   (`apps/desktop/src/app/chat/composer/hooks/use-voice-conversation.ts`).
@@ -389,7 +389,7 @@ WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEM
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-## Voice pack (`aux/packages/mission/src/voice/assets.ts`)
+## Voice pack (`auxiliary/packages/mission/src/voice/assets.ts`)
 
 The voice pack files are downloaded at install time by `scripts/fetch-voice.sh` / `scripts/voice-pack.sh` into the machine's voice folder (not bundled as npm dependencies). Exact pinned versions and licences:
 
@@ -426,7 +426,7 @@ The voice pack files are downloaded at install time by `scripts/fetch-voice.sh` 
 - License: MIT
 - Also shipped in the browser add-on zip, unmodified: `voice/ort-wasm-simd-threaded.mjs`, `voice/ort-wasm-simd-threaded.wasm`
 
-## Fonts (`aux/packages/browser-ext/static/fonts/`, and embedded in `aux/packages/mission/static/assist-panel.css`)
+## Fonts (`auxiliary/packages/browser-ext/static/fonts/`, and embedded in `auxiliary/packages/mission/static/assist-panel.css`)
 
 Latin woff2 files as served by Google Fonts (fonts.gstatic.com), fetched 17 Dec 2026, unmodified. Licence texts from
 https://github.com/google/fonts (`ofl/spacegrotesk/OFL.txt`, `ofl/jetbrainsmono/OFL.txt`). Both: SIL Open Font License 1.1.
@@ -632,19 +632,19 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Code mode for computer use (`aux/vendor/pi/earendil-works-pi-codemode-1.5.2.tgz`)
+## Code mode for computer use (`auxiliary/vendor/pi/earendil-works-pi-codemode-1.5.2.tgz`)
 
-`desktop_program` (`aux/packages/tools/src/desktop_program.ts`, v1.4.0 cu14b) runs the model's short program in the
+`desktop_program` (`auxiliary/packages/tools/src/desktop_program.ts`, v1.4.0 cu14b) runs the model's short program in the
 pi-codemode sandbox: one worker thread and one QuickJS virtual machine (WebAssembly) per run.
 
 ### pi-codemode
 
 - Version: 1.5.2 (`@earendil-works/pi-codemode`, pi repository commit edfe6b2, `packages/codemode`, built with
   `tsc -p tsconfig.build.json` and packed with `npm pack`; the pi repository ships no `dist`)
-- Used in: `aux/vendor/pi/earendil-works-pi-codemode-1.5.2.tgz`, a dependency of `@trellis/tools`
+- Used in: `auxiliary/vendor/pi/earendil-works-pi-codemode-1.5.2.tgz`, a dependency of `@trellis/tools`
 - License: MIT (the package says `"license": "MIT"` and carries no license file of its own; the text below is the pi
   repository's `LICENSE`)
-- The other pi packages in `aux/vendor/pi/` (`pi-agent-core`, `pi-ai`, `pi-schema`, `pi-telemetry`, all 1.5.2) come from
+- The other pi packages in `auxiliary/vendor/pi/` (`pi-agent-core`, `pi-ai`, `pi-schema`, `pi-telemetry`, all 1.5.2) come from
   the same repository under the same license and notice.
 
 ```
@@ -673,7 +673,7 @@ SOFTWARE.
 
 ### quickjs-wasi
 
-- Version: 3.6.2 (npm registry, pinned with its integrity in `aux/pnpm-lock.yaml`; the one dependency of pi-codemode)
+- Version: 3.6.2 (npm registry, pinned with its integrity in `auxiliary/pnpm-lock.yaml`; the one dependency of pi-codemode)
 - Used in: `node_modules/quickjs-wasi` (`quickjs.wasm`, the JavaScript engine the sandbox runs)
 - License: MIT
 

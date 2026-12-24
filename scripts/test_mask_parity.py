@@ -18,8 +18,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PANE = "aux/packages/pane/src/driver"
-EXT = "aux/packages/browser-ext/src"
+PANE = "auxiliary/packages/pane/src/driver"
+EXT = "auxiliary/packages/browser-ext/src"
 
 # (pane file, add-on file, definitions that must be identical, {definition: why they differ today})
 PAIRS = {

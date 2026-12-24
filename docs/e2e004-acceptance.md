@@ -11,7 +11,7 @@ Recorded pass of the nine spec-004 acceptance scenarios ([specs/004-m1-agent-rem
 
 ## Product Bug Found & Fixed
 
-- **`aux/packages/agent-runtime/src/bus.ts` (`JsonRpcPeer`)**: When `trellis-aux` started a fresh `trellis-agent` process and sent `turn.run` immediately after `bus.hello` resolved, `JsonRpcPeer` could receive the `turn.run` request frame before `new AgentRuntime()` called `this.bus.onRequest(...)`, returning `E_NOT_FOUND: method not found: turn.run` during Scenario 1. Fixed by queuing incoming requests in `pendingIncoming` until `onRequest()` registers the handler, with a regression test added in `aux/packages/agent-runtime/src/helpers.test.ts`.
+- **`auxiliary/packages/agent-runtime/src/bus.ts` (`JsonRpcPeer`)**: When `trellis-aux` started a fresh `trellis-agent` process and sent `turn.run` immediately after `bus.hello` resolved, `JsonRpcPeer` could receive the `turn.run` request frame before `new AgentRuntime()` called `this.bus.onRequest(...)`, returning `E_NOT_FOUND: method not found: turn.run` during Scenario 1. Fixed by queuing incoming requests in `pendingIncoming` until `onRequest()` registers the handler, with a regression test added in `auxiliary/packages/agent-runtime/src/helpers.test.ts`.
 
 ## Linux Pass (root inside clean Ubuntu 24.04 LXD container)
 
@@ -83,5 +83,5 @@ E2E004_WIN_EXIT 0
 
 ## Carried Items Verified
 
-1. **`@trellis/aux-sdk` Windows named-pipe tests**: Verified `aux/packages/aux-sdk/src/index.test.ts` uses `\\.\pipe\trellis-test-...` on `win32`; ran `pnpm -r test` natively on Windows 11 (`ryzen`) with `@trellis/aux-sdk` passing **12/12** (`0` failures, `0` skipped) and `WIN_PNPM_TEST_RC=0` across all workspace packages.
+1. **`@trellis/aux-sdk` Windows named-pipe tests**: Verified `auxiliary/packages/aux-sdk/src/index.test.ts` uses `\\.\pipe\trellis-test-...` on `win32`; ran `pnpm -r test` natively on Windows 11 (`ryzen`) with `@trellis/aux-sdk` passing **12/12** (`0` failures, `0` skipped) and `WIN_PNPM_TEST_RC=0` across all workspace packages.
 2. **`C:\ProgramData\Trellis\` cleanup check**: `scripts/e2e004/host.ts` scans both `C:\ProgramData` and `C:\ProgramData\Trellis\` for any `trellis-test*` leftovers during teardown; confirmed empty on `ryzen`.

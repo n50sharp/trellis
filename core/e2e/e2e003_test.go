@@ -156,7 +156,7 @@ func setupE3(t *testing.T, env e2eEnv) *e3Suite {
 
 	s.auxDir = os.Getenv("TRELLIS_E2E_AUX_DIR")
 	if s.auxDir == "" {
-		s.auxDir = filepath.Join(env.repoRoot, "aux")
+		s.auxDir = filepath.Join(env.repoRoot, "auxiliary")
 	}
 	if _, err := os.Stat(filepath.Join(s.auxDir, "node_modules", ".pnpm")); err != nil {
 		t.Fatalf("aux workspace %s has no node_modules/.pnpm (%v): run `pnpm install --frozen-lockfile --offline` in it "+
@@ -1954,7 +1954,7 @@ func isTSFile(name string) bool {
 type depCopier struct {
 	t           *testing.T
 	root        string            // bundle root
-	packagesDir string            // real path of aux/packages
+	packagesDir string            // real path of auxiliary/packages
 	placed      map[string]string // bundle dir -> real source dir
 	workspace   []string          // bundle dirs of @trellis workspace packages (to strip)
 }
@@ -2012,7 +2012,7 @@ func (c *depCopier) placeDeps(srcReal, dstPkg string) {
 		real, ok := resolveFrom(srcReal, d.name)
 		if !ok {
 			if d.required {
-				c.t.Fatalf("dependency %s of %s is not installed (run pnpm install --frozen-lockfile --offline in aux/)", d.name, srcReal)
+				c.t.Fatalf("dependency %s of %s is not installed (run pnpm install --frozen-lockfile --offline in auxiliary/)", d.name, srcReal)
 			}
 			continue
 		}

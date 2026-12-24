@@ -49,11 +49,11 @@ test("--only picks cases; a wrong argument ends with a SHARE_TEST line and exit 
 
 test("the bench never imports Kheira's code and Kheira's code never names the bench", () => {
   for (const f of readdirSync(root).filter((n) => [".mjs", ".sh"].includes(extname(n)))) {
-    assert.doesNotMatch(readFileSync(join(root, f), "utf8"), /from\s+["'][^"']*\/aux\/|require\(["'][^"']*\/aux\//, `${f} imports product code`);
+    assert.doesNotMatch(readFileSync(join(root, f), "utf8"), /from\s+["'][^"']*\/auxiliary\/|require\(["'][^"']*\/auxiliary\//, `${f} imports product code`);
   }
   const needle = "share" + "-test/";
   const walk = (d) => readdirSync(d).flatMap((n) => (n === "node_modules" || n === "dist" ? [] : statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]));
-  const bad = walk(join(root, "../../aux")).filter((f) => /\.(ts|mjs|json)$/.test(f) && readFileSync(f, "utf8").includes(needle));
+  const bad = walk(join(root, "../../auxiliary")).filter((f) => /\.(ts|mjs|json)$/.test(f) && readFileSync(f, "utf8").includes(needle));
   assert.deepEqual(bad, []);
 });
 

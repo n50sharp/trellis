@@ -22,7 +22,7 @@ export function parseArgs(argv, env = process.env) {
   const o = {
     dry: false, only: null, url: env.SOURCE_URL || "", gev: env.SOURCE_GEV || "/home/ngom/fleet-workspaces/gods-eye-view/src", gevUrl: env.SOURCE_GEV_URL || "http://127.0.0.1:42003",
     work: "", save: "", skillsPage: env.SOURCE_SKILLS_PAGE || "", chromeConnect: env.SOURCE_CHROME || "", missionStart: env.SOURCE_MISSION_START || "", exploreMin: 0,
-    plant: false, pane: env.SOURCE_PANE || "", hugeFiles: 30_000, hugeMb: 300, todoPort: 42043, aux: path.join(HERE, "../../aux/packages"),
+    plant: false, pane: env.SOURCE_PANE || "", hugeFiles: 30_000, hugeMb: 300, todoPort: 42043, aux: path.join(HERE, "../../auxiliary/packages"),
   };
   const num = (v, what) => { const n = Number(v); if (!(n >= 0) || !Number.isFinite(n)) throw new Error(`${what} must be a number`); return n; };
   for (let i = 0; i < argv.length; i++) {

@@ -34,7 +34,7 @@ No `pushState`, no `replaceState`, no document request after the load in either 
 
 ## 2. Decision
 
-**(b) A same-document URL update.** `aux/packages/mission/static/tabs.mjs:124` runs `loc.hash = "#tab=alerts"`. It is
+**(b) A same-document URL update.** `auxiliary/packages/mission/static/tabs.mjs:124` runs `loc.hash = "#tab=alerts"`. It is
 reached from `operate.mjs:797` (`refresh`) -> `operate.mjs:758` (`selectMission`) -> `operate-drawer.mjs:73` (`mountTabs`),
 once, when the page's first refresh finishes. Same document, no document request.
 

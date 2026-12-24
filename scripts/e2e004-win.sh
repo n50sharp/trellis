@@ -17,10 +17,10 @@ trap 'rm -rf "$K"' EXIT
 
 tar -C "${ROOT}" -czf "${K}/e2e004-win.tar.gz" \
   --exclude='*/node_modules' \
-  --exclude='aux/spikes' \
-  bin/windows-amd64 policy scripts aux schema
+  --exclude='auxiliary/spikes' \
+  bin/windows-amd64 policy scripts auxiliary schema
 
-# Minimal Node tar.gz extractor (avoids Windows Expand-Archive / bsdtar renaming top-level "aux" to "_aux").
+# Minimal Node tar.gz extractor (from when the folder was called aux, which Windows Expand-Archive / bsdtar rename to "_aux").
 cat > "${K}/untar.mjs" <<'J'
 import fs from "node:fs";
 import path from "node:path";
@@ -82,7 +82,7 @@ try {
   Copy-Item -Force "$env:USERPROFILE\e2e004-run.cmd" "$d\run.cmd"
 
   $env:PATH = "D:\Program Files\nodejs;" + $env:PATH
-  $auxDir = Join-Path $d 'aux'
+  $auxDir = Join-Path $d 'auxiliary'
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   & cmd /c "cd /d `"$auxDir`" && `"$cp`" pnpm install --frozen-lockfile --offline > `"$d\install.log`" 2>&1"

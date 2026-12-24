@@ -16,7 +16,7 @@ Last lines, always: `SOURCE_SCORE covers=X working=Y pass=N/M` (or `SOURCE_SCORE
 A case that cannot run here is **SKIP**, never pass.
 
 ## How it runs (same pattern as `bench/explore-score`)
-`run-on-ryzen.sh` packs the app copy (once; kept on Ryzen under `gev-cache/<id>`) and `aux/ + bench/explore-score + bench/source-score` at the
+`run-on-ryzen.sh` packs the app copy (once; kept on Ryzen under `gev-cache/<id>`) and `auxiliary/ + bench/explore-score + bench/source-score` at the
 committed HEAD, copies both to Ryzen and runs `remote-run.sh` in WSL, under `~/kheira-ci/source/<sha>` (never Kheira's own install). It
 serves the app copy on `127.0.0.1:42003`, starts a separate Chrome on Windows off screen (own profile, port 9339) and runs `run.mjs`. One run at
 a time: the lock file is the explore score's (`/tmp/explore-score-ryzen.lock`), because both use port 9339 and 42003. A heartbeat line goes to
@@ -68,5 +68,5 @@ Hermes (MIT) `tests/tools/test_skills_guard.py` and `test_threat_patterns.py` li
 
 ## Tests of the bench itself
 `node --test bench/source-score/test/*.test.mjs`, one file at a time on the Linux box (`/home/ngom/.local/bin/heavy node --test <file>`). They never start
-the host (it needs `aux/` installed): a fake page with and without hook routes proves SC4 fails on a leak, a case without hooks skips, and the dry-run lists
+the host (it needs `auxiliary/` installed): a fake page with and without hook routes proves SC4 fails on a leak, a case without hooks skips, and the dry-run lists
 only real routes.

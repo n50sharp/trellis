@@ -136,7 +136,7 @@ func resolveE9Env(t *testing.T) e9Env {
 
 	auxDir := strings.TrimSpace(os.Getenv("TRELLIS_E2E_AUX_DIR"))
 	if auxDir == "" {
-		auxDir = filepath.Join(repoRoot, "aux")
+		auxDir = filepath.Join(repoRoot, "auxiliary")
 	}
 
 	minionKey := strings.TrimSpace(os.Getenv("TRELLIS_E2E_AUTHKEY_FILE"))

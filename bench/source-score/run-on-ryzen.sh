@@ -34,7 +34,7 @@ LOG=/tmp/source-score-$SHA.log
 RUNARGS=""; [ -n "$ONLY" ] && RUNARGS="$RUNARGS --only $ONLY"; [ -n "$HUGEF" ] && RUNARGS="$RUNARGS --huge-files $HUGEF"; [ -n "$HUGEM" ] && RUNARGS="$RUNARGS --huge-mb $HUGEM"
 [ $SMOKE = 1 ] && [ -z "$ONLY" ] && RUNARGS="$RUNARGS --only SC3,SC4,SC5,SC6,SC7,SC8,SC11,SC12" && [ -z "$HUGEF" ] && RUNARGS="$RUNARGS --huge-files 21000 --huge-mb 40"
 if [ $DRY = 1 ]; then
-  echo "plan: pack $GEV (no .git, node_modules, graft, .env*) and $REPO aux/ + bench/explore-score + bench/source-score at $SHA"
+  echo "plan: pack $GEV (no .git, node_modules, graft, .env*) and $REPO auxiliary/ + bench/explore-score + bench/source-score at $SHA"
   echo "plan: scp both and remote-run.sh to ryzen:D:/kheira-ci/, run it in WSL, stream progress to $LIVE; one run at a time (lock /tmp/explore-score-ryzen.lock)"
   echo "plan: in WSL: unpack, install Kheira (pnpm)$([ $SMOKE = 0 ] && echo ", install and serve the app on 127.0.0.1:42003 (npm ci, vite)"), start a Chrome off screen, start the todo fixture app on :42043 and the bench host, run the cases$([ -n "$RUNARGS" ] && echo " ($RUNARGS)")"
   echo "plan: every call each case makes (bench/source-score/run.mjs --dry-run):"
@@ -63,7 +63,7 @@ if [ $SMOKE = 0 ]; then
   fi
 fi
 T2=/tmp/source-repo-$SHA.tar.gz
-git -C "$REPO" archive --format=tar HEAD aux bench/explore-score bench/source-score | gzip -1 > $T2 || { echo "SOURCE_SCORE failed: could not pack Kheira"; echo "SOURCE_TOKENS used=0 measured=false"; exit 2; }
+git -C "$REPO" archive --format=tar HEAD auxiliary bench/explore-score bench/source-score | gzip -1 > $T2 || { echo "SOURCE_SCORE failed: could not pack Kheira"; echo "SOURCE_TOKENS used=0 measured=false"; exit 2; }
 echo "===== $(date +%H:%M:%S) Ryzen source score $SHA$([ $SMOKE = 1 ] && echo ' (smoke)')" >> $LIVE
 RR=/tmp/source-run-$SHA.sh; { head -1 "$HERE/remote-run.sh"; echo "GSHA=$GSHA; SMOKE=$SMOKE"; tail -n +2 "$HERE/remote-run.sh"; } > $RR
 { [ -z "$T1" ] || scp -q -o BatchMode=yes $T1 ryzen:D:/kheira-ci/gev-$GSHA.tar.gz 2>/dev/null; } && scp -q -o BatchMode=yes $T2 ryzen:D:/kheira-ci/source-$SHA.tar.gz 2>/dev/null && scp -q -o BatchMode=yes $RR ryzen:D:/kheira-ci/source-run-$SHA.sh 2>/dev/null || { rm -f $T1 $T2 $RR; echo "SOURCE_SCORE failed: copy to Ryzen failed"; echo "SOURCE_TOKENS used=0 measured=false"; exit 2; }

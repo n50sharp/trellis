@@ -4,7 +4,7 @@ Cheng, 17 Dec: "the before i finish my statement, it started processing. Need a 
 
 ## Cause
 
-Talk sends what you said when vad-web reports the end of speech, and vad-web reports it after `redemptionMs` of silence. That was 750 ms for English, 650 ms for Chinese and 700 ms for auto (`aux/packages/mission/static/voice.mjs:17-19`), so a thinking pause of under a second ended the turn.
+Talk sends what you said when vad-web reports the end of speech, and vad-web reports it after `redemptionMs` of silence. That was 750 ms for English, 650 ms for Chinese and 700 ms for auto (`auxiliary/packages/mission/static/voice.mjs:17-19`), so a thinking pause of under a second ended the turn.
 
 ## Change
 
@@ -41,7 +41,7 @@ node scripts/v131a_pause_gate.mjs <operate.html url> <sentence1.wav> <sentence2.
 
 ## Unit tests
 
-In `aux/packages/mission/static/voice.test.mjs`, run on Ryzen (mission package).
+In `auxiliary/packages/mission/static/voice.test.mjs`, run on Ryzen (mission package).
 
 - Before the fix (9a8705cf): 4184 pass, 3 fail, 6 skipped. Failing:
   - `vadOptionsForLang: end of speech is 2 s of silence for every language` (750 !== 2000)

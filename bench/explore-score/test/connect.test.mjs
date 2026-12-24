@@ -96,7 +96,7 @@ test("resolveBrowserWs says plainly when nothing answers", async () => {
 
 test("wsCdpStream carries the product's CdpClient over a real WebSocket", async () => {
   const b = await fakeBrowser();
-  const { CdpClient } = await import(pathToFileURL(join(here, "../../../aux/packages/pane/src/driver/cdp.ts")).href);
+  const { CdpClient } = await import(pathToFileURL(join(here, "../../../auxiliary/packages/pane/src/driver/cdp.ts")).href);
   const stream = await wsCdpStream(await resolveBrowserWs(`http://127.0.0.1:${b.port}`));
   const client = new CdpClient({ readable: stream, writable: stream }, { defaultTimeoutMs: 3000 });
   try {

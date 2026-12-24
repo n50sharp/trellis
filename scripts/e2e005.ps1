@@ -2,7 +2,7 @@
 # specs/005-m1-agent-works-unattended/spec.md) on Windows 11 as LocalSystem (or elevated Administrator),
 # antivirus on, and save output to docs\e2e005-windows.txt (or $env:TRELLIS_E2E_OUT).
 #
-# Needs: Node 26 on PATH, aux\node_modules installed (or pnpm for offline install), and prebuilt
+# Needs: Node 26 on PATH, auxiliary\node_modules installed (or pnpm for offline install), and prebuilt
 # trellisd.exe + trellis-boot.exe in bin\windows-amd64\ or $env:TRELLIS_E2E_BIN_DIR.
 # Env:
 #   TRELLIS_E2E_TEST_EXE  Prebuilt test exe (GOOS=windows go test -c -tags (scripts\go-tags.ps1 e2e privileged) ./e2e/e2e005)
@@ -19,7 +19,7 @@ $E2ETags = & "$PSScriptRoot\go-tags.ps1" e2e privileged
 # The suite may "go build" trellisd itself when no prebuilt one is found; GOFLAGS carries the tags there.
 $env:GOFLAGS = (@($env:GOFLAGS, "-tags=$GoTags") | Where-Object { $_ }) -join ' '
 $OutFile = if ($env:TRELLIS_E2E_OUT) { $env:TRELLIS_E2E_OUT } else { Join-Path $Root 'docs\e2e005-windows.txt' }
-$Aux = if ($env:TRELLIS_E2E_AUX_DIR) { $env:TRELLIS_E2E_AUX_DIR } else { Join-Path $Root 'aux' }
+$Aux = if ($env:TRELLIS_E2E_AUX_DIR) { $env:TRELLIS_E2E_AUX_DIR } else { Join-Path $Root 'auxiliary' }
 $BinDir = if ($env:TRELLIS_E2E_BIN_DIR) { $env:TRELLIS_E2E_BIN_DIR } else { Join-Path $Root 'bin\windows-amd64' }
 $Run = '^TestE2E005Acceptance$'
 

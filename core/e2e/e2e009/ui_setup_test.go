@@ -239,7 +239,7 @@ func u6SetupGate(t *testing.T, r *run, u *uiState) {
 // --- U7 --------------------------------------------------------------------------------------------------------
 
 // setupRecordFiles lists the setup record in an aux state dir: <state>/welcome.json, the one file the Welcome step writes
-// and Finish completes (aux/packages/mission/src/welcome/welcome.ts, minionui/ui.ts), on the overlord and on a minion.
+// and Finish completes (auxiliary/packages/mission/src/welcome/welcome.ts, minionui/ui.ts), on the overlord and on a minion.
 func setupRecordFiles(t *testing.T, box *lxdBox) []string {
 	t.Helper()
 	out, err := box.Exec("find", "/var/lib/trellis/aux-state", "-type", "f", "-name", "welcome.json")

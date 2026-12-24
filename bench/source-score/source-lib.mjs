@@ -5,7 +5,7 @@
 // Reuse: bench/share-test/share-lib.mjs (the Machine class, pollUntil, route list, summary line: copied in shape, not imported, so the two
 // benches stay separate folders) and bench/explore-score/score-lib.mjs (scoreSkills, imported by cases.mjs). Hermes and pi: nothing fits
 // here (searched tools/ and agent/ for a bench or poll helper and pi's dist for "wait until": Hermes tests are single-process Python and
-// pi has no scoring). Only fetch, no product import (see test/no-product-import.test.mjs); host.mjs is the one file that imports aux/.
+// pi has no scoring). Only fetch, no product import (see test/no-product-import.test.mjs); host.mjs is the one file that imports auxiliary/.
 
 /** @typedef {{status:number, json:any, text:string, ms:number}} Reply */
 

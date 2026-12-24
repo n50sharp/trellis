@@ -167,7 +167,7 @@ func resolveE7Env(t *testing.T) e7Env {
 
 	auxDir := strings.TrimSpace(os.Getenv("TRELLIS_E2E_AUX_DIR"))
 	if auxDir == "" {
-		auxDir = filepath.Join(repoRoot, "aux")
+		auxDir = filepath.Join(repoRoot, "auxiliary")
 	}
 
 	role := strings.ToLower(strings.TrimSpace(os.Getenv("TRELLIS_E2E_ROLE")))

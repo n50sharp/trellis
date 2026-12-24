@@ -62,7 +62,7 @@ TRELLIS_VOICE_MANIFEST="${tmp}/m2.tsv" bash "${ROOT}/scripts/fetch-voice.sh" "${
 [[ ${rc} -ne 0 && ! -e "${tmp}/d6/stt/m/model.onnx" ]]; check "a missing kept file fails and installs nothing for that archive" $?
 
 # 7. the real pins read through node (no network): 7 TSV columns, every url https
-node "${ROOT}/aux/packages/mission/src/voice/assets.ts" manifest > "${tmp}/real.tsv" 2>"${tmp}/real.err"; rc=$?
+node "${ROOT}/auxiliary/packages/mission/src/voice/assets.ts" manifest > "${tmp}/real.tsv" 2>"${tmp}/real.err"; rc=$?
 [[ ${rc} -eq 0 ]] && awk -F'\t' 'NF!=7 || $5 !~ /^https:/ {bad=1} END{exit bad}' "${tmp}/real.tsv"; check "the real manifest prints 7 columns and https urls" $?
 
 # 8. voice-pack.sh is wired to the fetch and does not touch the network on its own

@@ -10,7 +10,7 @@
 // chat, so no source_* ledger event would exist; this host passes both, so SC4 can read the ledger. (A finding: see README "Findings".)
 // Reuse: bench/explore-score/run-explore.mjs (the pane controller and LearnService wiring, copied in shape: fileSkillStore, PaneDriver,
 // cdpToolFetch, collectSeed) and explore-lib.mjs fileSkillStore (imported). Hermes/pi: nothing fits (no HTTP chat host there).
-// Imports aux/ on purpose; nothing in aux/ names this folder (test/no-product-import.test.mjs).
+// Imports auxiliary/ on purpose; nothing in auxiliary/ names this folder (test/no-product-import.test.mjs).
 import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";

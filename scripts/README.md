@@ -30,7 +30,7 @@ Output is saved to `docs\e2e004-windows.txt` (override with `$env:TRELLIS_E2E_OU
 
 ### Environment Overrides
 - `TRELLIS_E2E_BIN_DIR`: directory containing prebuilt `trellisd` and `trellis-boot` (defaults to `bin/<os>-<arch>/`).
-- `TRELLIS_E2E_AUX_DIR`: installed `aux` workspace directory (defaults to `aux/`).
+- `TRELLIS_E2E_AUX_DIR`: installed `aux` workspace directory (defaults to `auxiliary/`).
 - `TRELLIS_E2E_OUT`: path to write captured run output.
 
 ### Cleanup Checks

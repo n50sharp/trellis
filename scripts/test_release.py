@@ -2,7 +2,7 @@
 """T079 (spec 007 design decisions 15 and 16, scenario 14): scripts/release.sh and packaging/linux/build-deb.sh.
 
 Builds linux/amd64 once into a temp dir, signed with a throwaway Ed25519 key made here, then checks SHA256SUMS,
-every .sig.json (with aux/scripts/sign-artifact.mts) and the .deb. No network, no root."""
+every .sig.json (with auxiliary/scripts/sign-artifact.mts) and the .deb. No network, no root."""
 
 import json
 import os
@@ -17,7 +17,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parent
 RELEASE_SH = SCRIPTS_DIR / "release.sh"
 BUILD_DEB = REPO_ROOT / "packaging" / "linux" / "build-deb.sh"
-SIGNER = REPO_ROOT / "aux" / "scripts" / "sign-artifact.mts"
+SIGNER = REPO_ROOT / "auxiliary" / "scripts" / "sign-artifact.mts"
 VERSION = "0.7.9-t079"
 KEY_ID = "owner-release-test"
 

@@ -50,13 +50,13 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 
 | Story | Verdict | Evidence |
 |---|---|---|
-| E36-S01..S06, S09 mission core, kanban, chat, side panels, judgement, `/mission/` | **done** | tabs: `aux/packages/mission/static/tabs-builtin.mjs:65-73`; kanban `index.html:169`, chat `index.html:188`; chat actions `chat.mjs:10-11`; `/mission/` owner gate and `/` redirect `core/internal/fleetd/mission.go:20-33`; commits T109..T114 (`git log`) |
+| E36-S01..S06, S09 mission core, kanban, chat, side panels, judgement, `/mission/` | **done** | tabs: `auxiliary/packages/mission/static/tabs-builtin.mjs:65-73`; kanban `index.html:169`, chat `index.html:188`; chat actions `chat.mjs:10-11`; `/mission/` owner gate and `/` redirect `core/internal/fleetd/mission.go:20-33`; commits T109..T114 (`git log`) |
 | Live and Findings tabs | **done** | `static/tabs-live.mjs`, `static/tabs-findings.mjs` (T113 step 4, 14ecabf) |
 | E24-S01 install line (Linux and Windows) | **done** | `packaging/get/install.sh`, `install.ps1`, `README.md`; ryzen joined in e2e007 (`docs/e2e007-windows.txt:21-23`, commit 60333c6) |
 | E24-S02, S06 packages, signed artifact | **done** | `packaging/linux/build-deb.sh`, `scripts/release.sh:2-3` |
 | E30-S01 owner login | **done** for `/mission/` and `/canvas/` | `fleetd/mission.go:20-33` (WhoIs gate); wizard must write the owner list at install |
 | E31-S03 board | **covered** by the mission kanban | E36-S04 above; PRD wording "drawer actions" is covered by chat buttons (`chat.mjs:11`) |
-| E17-S02 first-run wizard | **missing** | no `wizard`/`first-run` in `aux/packages` or `core/cmd` (grep); overlord setup is CLI only: `trellisd role set overlord`, `trellisd node invite` (`core/cmd/trellisd/fleet.go:152`) |
+| E17-S02 first-run wizard | **missing** | no `wizard`/`first-run` in `auxiliary/packages` or `core/cmd` (grep); overlord setup is CLI only: `trellisd role set overlord`, `trellisd node invite` (`core/cmd/trellisd/fleet.go:152`) |
 | E16-S01 Windows web-app launch | **missing** | Chromium pack is linux64 only (`packaging/platform-pack.json:4`); no Windows code in `core/internal/proc/pane.go` (grep); plan 008 says it "costs days" (`specs/008-app-control-slice/plan.md:32-38`), so the PRD's 2 points is optimistic: I add 3 for the Windows lane of e2e008/e2e009 |
 | E24-S03 Windows service | **partial** | boot task as SYSTEM at startup, restart 999, no time limit (`install.ps1:225-236`), join passes on ryzen; missing: signed stable path, Defender-on proof; remaining 8 is an estimate |
 | E24-S05 doctor | **partial** | sandbox/fence report `core/cmd/trellisd/doctor.go:20-27`, tailnet probe with a fix line `core/internal/netpolicy/probe.go:106`; no antivirus 10013, disk or port check (grep); clock skew exists only in join (`core/internal/join/join.go`). Remaining 3 is an estimate |
@@ -65,8 +65,8 @@ Replaces sprints 11-13 of `specs/009-missions/plan.md:95-101` and `specs/006-m2-
 | E36-S08 old screens behind tabs | **partial** | `tabs-builtin.mjs:15` `SUPPORT_ROUTES = {}`; Machines/Approvals/Schedules/Memory/Self-change/Settings render "Coming in a later sprint" (`:68-73`). Operations part (hide non-operations tabs, real Machines and Approvals) 2 now, rest 3 in sprint 14 |
 | E18-S04 fleet view | **missing** (backend exists) | `node.list` `core/internal/api/fleet.go:124`, heartbeat E18-S02 landed in sprint 6; no UI, Machines tab is a placeholder (`tabs-builtin.mjs:68`) |
 | E17-S04 approval card | **partial** | Approve/Deny buttons in chat (`chat.mjs:11`, `static/sidepanel.test.mjs:86`); no digest, risk class, expiry; Approvals tab is a placeholder (`:69`). Remaining 2 |
-| E29-S02 approval timeouts | **missing** | no `approval_expired` anywhere in `aux/packages` or `core/internal` (grep) |
-| Stop button | **missing** (backend exists) | `stop.status/set/clear` `core/internal/api/api.go:171-173`, kill in flight proven in e2e008 S08; no stop control in `aux/packages/mission/static` or `canvas/static` (grep). Whether stop reaches every minion from the overlord was **not verified**: if node-local only, add about 3 points |
+| E29-S02 approval timeouts | **missing** | no `approval_expired` anywhere in `auxiliary/packages` or `core/internal` (grep) |
+| Stop button | **missing** (backend exists) | `stop.status/set/clear` `core/internal/api/api.go:171-173`, kill in flight proven in e2e008 S08; no stop control in `auxiliary/packages/mission/static` or `canvas/static` (grep). Whether stop reaches every minion from the overlord was **not verified**: if node-local only, add about 3 points |
 | E17-S07 phone | **partial** | breakpoint at 720 px in `mission.css:371` and `kanban.css:50`; Machines, Approvals, Stop not built; PRD has it R2 5, I pull 3 into release 1 for the operations pages |
 | E17-S05 calm cards | **missing** as a checklist | applied to the new pages only |
 | E17-S01, S03, S06, E18-S03, S05 | **missing** | admin pages, sprint 15 |

@@ -1,7 +1,7 @@
 // R134 SRC-4 (SC9): opens the Kheira skills page in a Chrome that is already running (its remote-debugging address), waits for it to
 // draw, and returns the text of each skills row (li.learn-item, mission/static/learn.mjs). Our own tab is closed at the end.
 // Reuse: the plain DevTools protocol over the browser's own /json routes and the built-in WebSocket; bench/explore-score/explore-lib.mjs
-// wsCdpStream is the product-side client and needs aux/, this bench file needs nothing.
+// wsCdpStream is the product-side client and needs auxiliary/, this bench file needs nothing.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function skillsPageRows(connect, pageUrl, { settleMs = 6000, fetchImpl = fetch, WebSocketImpl = globalThis.WebSocket } = {}) {

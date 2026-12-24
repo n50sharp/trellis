@@ -4,11 +4,11 @@
 # see scripts/priv-linux.sh) and save the output to specs/003-m1-agent-thinks/e2e-linux.txt.
 #
 # Needs: root, Node 26 on PATH (the pinned runtime the agent launches use), the aux workspace installed
-# (aux/node_modules; installed here offline from the lockfile if missing and pnpm is present).
+# (auxiliary/node_modules; installed here offline from the lockfile if missing and pnpm is present).
 # Env:
 #   TRELLIS_E2E_TEST_BIN  prebuilt test binary (go test -c -tags "$(bash scripts/go-tags.sh e2e privileged)" ./e2e/); default: go test
 #   TRELLIS_E2E_BIN_DIR   prebuilt trellisd / trellis-boot (else the suite builds them with go)
-#   TRELLIS_E2E_AUX_DIR   aux workspace with node_modules (default <repo>/aux)
+#   TRELLIS_E2E_AUX_DIR   aux workspace with node_modules (default <repo>/auxiliary)
 set -euo pipefail
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -22,7 +22,7 @@ E2E_TAGS="$(bash "${ROOT}/scripts/go-tags.sh" e2e privileged)"
 # The suite may "go build" trellisd itself when no prebuilt one is found; GOFLAGS carries the tags there.
 export GOFLAGS="${GOFLAGS:+${GOFLAGS} }-tags=${GO_TAGS}"
 OUT="${ROOT}/specs/003-m1-agent-thinks/e2e-linux.txt"
-AUX="${TRELLIS_E2E_AUX_DIR:-${ROOT}/aux}"
+AUX="${TRELLIS_E2E_AUX_DIR:-${ROOT}/auxiliary}"
 mkdir -p "$(dirname "${OUT}")"
 
 if ! command -v node >/dev/null 2>&1; then

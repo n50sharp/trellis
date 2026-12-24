@@ -251,7 +251,7 @@ class V1bReleaseScanTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_app_name_source_no_longer_names_the_owner_tailnet_host(self):
-        text = (REPO / "aux/packages/mission/src/learn/app_name.ts").read_text(encoding="utf-8")
+        text = (REPO / "auxiliary/packages/mission/src/learn/app_name.ts").read_text(encoding="utf-8")
         self.assertNotIn("tail0abc12", text)
         self.assertNotIn("ngom", text.lower())
         self.assertIn("my-box.example-tailnet.ts.net", text)

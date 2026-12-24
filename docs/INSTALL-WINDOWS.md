@@ -8,9 +8,9 @@ a minion.
 > in the package matched its checksum. The installer itself is used for each upgrade of an existing machine. A first
 > install on a brand-new computer has not been done yet, so check the line under each step before you go on.
 
-> **Do not use `git clone` or the "Source code" download on Windows.** The source has a folder called `aux`, a name
-> Windows reserves, so git stops with `invalid path 'aux/...'`. You do not need the source to install Kheira. Version 1.5.0
-> will rename the folder.
+> **Do not use `git clone` or the "Source code" download on Windows.** Up to version 1.4.7 the source has a folder called
+> `aux`, a name Windows reserves, so git stops with `invalid path 'aux/...'`. From version 1.5.0 on the folder is called
+> `auxiliary` and git accepts it. You do not need the source to install Kheira.
 
 [1. Before you start](#1-before-you-start) · [2. Tailscale](#2-tailscale-once-for-the-group) ·
 [3. Main machine](#3-the-main-machine) · [4. First-time setup](#4-first-time-setup-in-the-browser) ·
@@ -167,7 +167,7 @@ Kheira, the [backup key](INSTALL.md#8-backup-and-restore). [Upgrade](INSTALL.md#
 
 | What you see | What to do |
 |---|---|
-| `error: invalid path 'aux/...'` from git | You are downloading the source code. Delete that folder and start at step 3.1. |
+| `error: invalid path 'aux/...'` from git | You are downloading the source code of version 1.4.7 or older. Delete that folder and start at step 3.1. |
 | `aux bundle not staged` | The agent part was not installed. Keep the whole message and report it with your Windows version (press Windows+R, type `winver`). |
 | `no agent bundle is staged on this machine` | The same, or the 10 minutes ran out. On a **new** computer: remove Kheira as below and start again. |
 | The page or link does not open | Run the two-line check in step 6. If both run, make a new link with `trellisd.exe setup`. |

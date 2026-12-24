@@ -209,7 +209,7 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 	if fleetRT != nil && srv != nil && strings.EqualFold(srv.Role, "overlord") {
 		if strings.TrimSpace(auxSocket) == "" {
 			auxSocket = defaultCanvasAuxSocket
-			if runtime.GOOS == "windows" { // aux's own Windows default (aux/packages/canvas/src/server/config.ts)
+			if runtime.GOOS == "windows" { // aux's own Windows default (auxiliary/packages/canvas/src/server/config.ts)
 				auxSocket = defaultCanvasAuxPipe
 			}
 		}

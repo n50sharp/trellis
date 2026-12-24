@@ -51,7 +51,7 @@ SHA=$(git -C "$REPO" rev-parse --short=10 HEAD) || { echo "EXPLORE_SCORE failed:
 LIVE=$HOME/trellis-demo/ryzen-tests-live.log
 LOG=/tmp/explore-score-$SHA.log
 if [ $DRY = 1 ]; then
-  echo "plan: pack $GEV (no .git, node_modules, .env*) and $REPO aux/ + bench/explore-score at $SHA"
+  echo "plan: pack $GEV (no .git, node_modules, .env*) and $REPO auxiliary/ + bench/explore-score at $SHA"
   echo "plan: scp both and remote-run.sh to ryzen:D:/kheira-ci/, run it in WSL for $MIN min$([ "$RUNS" != 1 ] && echo " x $RUNS runs back to back"), stream progress to $LIVE"
   [ $AGENT = 1 ] && echo "plan: agent on: the agent's own exploring turn runs first, then Kheira's pass, then one test run per skill; model key found (from $KSRC, not shown), sent to Ryzen on stdin for this run only; token cap $CAP${AMODEL:+; model $AMODEL}${APROV:+; provider $APROV}"
   echo "EXPLORE_SCORE plan only (dry run)"; exit 0
@@ -78,7 +78,7 @@ T1=/tmp/explore-gev-$GSHA.tar.gz; T2=/tmp/explore-repo-$SHA.tar.gz
 if ssh -o BatchMode=yes ryzen "wsl -e test -f /home/$RYZEN_USER/kheira-ci/gev-cache/$GSHA.tar.gz" 2>/dev/null; then echo "app copy $GSHA already on Ryzen, not sent again"; T1=; else
 nice -n 19 tar -C "$GEV" --exclude=.git --exclude=graft --exclude=node_modules --exclude='.env' --exclude='.env.*' --exclude=qa-artifacts --exclude=screenshots -czf $T1 . || { echo "EXPLORE_SCORE failed: could not pack the app"; exit 2; }
 fi
-git -C "$REPO" archive --format=tar HEAD aux bench/explore-score | gzip -1 > $T2 || { echo "EXPLORE_SCORE failed: could not pack Kheira"; exit 2; }
+git -C "$REPO" archive --format=tar HEAD auxiliary bench/explore-score | gzip -1 > $T2 || { echo "EXPLORE_SCORE failed: could not pack Kheira"; exit 2; }
 echo "===== $(date +%H:%M:%S) Ryzen explore score $SHA: $MIN min" >> $LIVE
 RR=/tmp/explore-run-$SHA.sh; { head -1 "$HERE/remote-run.sh"; echo "GSHA=$GSHA"; tail -n +2 "$HERE/remote-run.sh"; } > $RR
 { [ -z "$T1" ] || scp -q -o BatchMode=yes $T1 ryzen:D:/kheira-ci/gev-$GSHA.tar.gz 2>/dev/null; } && scp -q -o BatchMode=yes $T2 ryzen:D:/kheira-ci/explore-$SHA.tar.gz 2>/dev/null && scp -q -o BatchMode=yes $RR ryzen:D:/kheira-ci/explore-run-$SHA.sh 2>/dev/null || { rm -f $T1 $T2 $RR; echo "EXPLORE_SCORE failed: copy to Ryzen failed"; exit 2; }

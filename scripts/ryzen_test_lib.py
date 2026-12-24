@@ -40,7 +40,7 @@ or when every package was asked for.
 
 Warm tree (T10, R209): Ryzen keeps ~/kheira-ci/warm/<branch>/ with a .sent-commit file. When that commit is an ancestor
 of the commit under test, only `git diff --name-only <sent>..HEAD` (and the deleted paths) travel; the lockfile and
-aux/vendor decide whether `pnpm install` runs again. Stamped live lines also carry '=== SENT <kb> <full|warm|cold>'.
+auxiliary/vendor decide whether `pnpm install` runs again. Stamped live lines also carry '=== SENT <kb> <full|warm|cold>'.
 
 Stamped live lines are the runner's live-log lines with the host's HH:MM:SS in front, for example
   09:44:11 [c1d2e4cd88] === PKG go           09:46:42 [c1d2e4cd88] ℹ pass 45         09:50:41 ===== 09:50:41 c1d2e4cd88 done: rc=0
@@ -289,7 +289,9 @@ def _tiers():
 
 # Files outside core/ that go test reads and the shared lane does not cover: the build tags, and the Node signer that
 # core/internal/envelope/sign_interop_test.go runs.
-GO_ALSO_READS = ("scripts/go-tags.sh", "aux/scripts/sign-artifact.mts")
+# v1.5.0 renamed the source folder aux/ to auxiliary/. A branch cut before that is still tested with this copy: either name.
+SOURCE_DIRS = ("auxiliary", "aux")
+GO_ALSO_READS = ("scripts/go-tags.sh", *(d + "/scripts/sign-artifact.mts" for d in SOURCE_DIRS))
 
 
 def go_step(changed_paths, all_packages=False):
@@ -370,11 +372,11 @@ def warm_plan(sent, head, changed_files, deleted_files, sent_is_ancestor=True):
 
 
 def install_needed(changed_files):
-    """pnpm install runs again only when the lockfile or aux/vendor changed (a warm tree's store is resolved for its
+    """pnpm install runs again only when the lockfile or auxiliary/vendor changed (a warm tree's store is resolved for its
     lockfile). None = the diff is unknown: install."""
     if changed_files is None:
         return True
-    return any(f == "aux/pnpm-lock.yaml" or f == "aux/vendor" or f.startswith("aux/vendor/") for f in changed_files)
+    return any(f == d + "/pnpm-lock.yaml" or (f + "/").startswith(d + "/vendor/") for f in changed_files for d in SOURCE_DIRS)
 
 
 def warm_name(branch):

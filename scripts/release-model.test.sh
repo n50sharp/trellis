@@ -27,6 +27,6 @@ bash "${ROOT}/scripts/fetch-model.sh" "${tmp}/d3" "http://127.0.0.1:1" >"${tmp}/
 grep -q 'fetch-model.sh' "${ROOT}/scripts/release.sh" && grep -q 'refusing to build the aux bundle without it' "${ROOT}/scripts/release.sh"; check "release.sh fails the build when the model cannot be fetched" $?
 ! grep -q 'aux falls back to the hash embedder' "${ROOT}/scripts/release.sh"; check "release.sh has no silent ship-without-model path" $?
 grep -q 'sqlite-vec-windows-x64-0.1.9.tgz\|vec_plat' "${ROOT}/scripts/release.sh" && grep -q 'windows/amd64) vec_plat=windows-x64' "${ROOT}/scripts/release.sh"; check "release.sh bundles the windows sqlite-vec library" $?
-(cd "${ROOT}" && sha256sum aux/vendor/sqlite-vec/sqlite-vec-windows-x64-0.1.9.tgz | cut -d' ' -f1 | grep -qf - scripts/release.sh); check "the pinned vec sha256 matches the vendored tarball" $?
+(cd "${ROOT}" && sha256sum auxiliary/vendor/sqlite-vec/sqlite-vec-windows-x64-0.1.9.tgz | cut -d' ' -f1 | grep -qf - scripts/release.sh); check "the pinned vec sha256 matches the vendored tarball" $?
 
 [[ ${fails} -eq 0 ]] && echo "release-model.test.sh: all passed" || { echo "release-model.test.sh: ${fails} failed"; exit 1; }

@@ -2,7 +2,7 @@
 # R77 (v0.11.2): fetch the pinned voice pack (sherpa-onnx engine, SenseVoice, vad-web, onnxruntime-web; R90: no Kokoro speaking model) into <dest>.
 #   scripts/fetch-voice.sh <dest-dir> [base-url]
 # The pins (group, relative path, size, sha256, url, archive kind, kept files) come from
-# aux/packages/mission/src/voice/assets.ts (`manifest`). Like fetch-model.sh: every download is checked for size and
+# auxiliary/packages/mission/src/voice/assets.ts (`manifest`). Like fetch-model.sh: every download is checked for size and
 # SHA-256 before it is used, downloads go to .dl-<pid> (never into the result folder), and a failure leaves no partial file.
 # An archive pin is unpacked with tar and ONLY its listed files are kept, in <dest>/<relPath>/, plus a .voice-pin marker
 # (`<sha256> <size>` of the archive) so a later run (and voiceStatus) knows the folder is from this pin.
@@ -23,7 +23,7 @@ if [[ -n "${TRELLIS_VOICE_MANIFEST:-}" ]]; then
   fi
 else
   command -v node >/dev/null || fail "node is required"
-  manifest="$(node "${ROOT}/aux/packages/mission/src/voice/assets.ts" manifest ${BASE:+"${BASE}"})" || fail "cannot read the voice pins"
+  manifest="$(node "${ROOT}/auxiliary/packages/mission/src/voice/assets.ts" manifest ${BASE:+"${BASE}"})" || fail "cannot read the voice pins"
 fi
 [[ -n "${manifest}" ]] || fail "the voice pin list is empty"
 

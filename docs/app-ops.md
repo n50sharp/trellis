@@ -2,7 +2,7 @@
 
 A learned op is one small JSON file, `ops/<name>.json`, inside an `app-driver-<slug>` skill. It tells an agent how to
 read one thing from an app in a single call, with no clicks. This page is the file format and the rules applied when
-an op is saved. The code is `aux/packages/skills/src/ops.ts` (format and checks) and `driver.ts` (loading into
+an op is saved. The code is `auxiliary/packages/skills/src/ops.ts` (format and checks) and `driver.ts` (loading into
 `DriverSkill.read_ops`, proposing). Design: `docs/research/api-anything-proposal.md` section 3 (Option C, approved for v0.11.0).
 Capturing, synthesis, replay and drift are other cards (R75-2 to R75-5); this page only covers what is stored.
 

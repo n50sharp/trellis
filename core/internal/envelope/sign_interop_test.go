@@ -1,5 +1,5 @@
 // envelope.VerifyArtifact accepts the design 7.1 signatures written by
-// aux/scripts/sign-artifact.mts (Node, no dependency) and refuses them after one flipped byte.
+// auxiliary/scripts/sign-artifact.mts (Node, no dependency) and refuses them after one flipped byte.
 package envelope
 
 import (
@@ -22,7 +22,7 @@ func TestSignArtifactInterop(t *testing.T) {
 	if err != nil {
 		t.Skip("node not on PATH: skipping sign-artifact.mts interop test")
 	}
-	script, err := filepath.Abs(filepath.Join("..", "..", "..", "aux", "scripts", "sign-artifact.mts"))
+	script, err := filepath.Abs(filepath.Join("..", "..", "..", "auxiliary", "scripts", "sign-artifact.mts"))
 	if err != nil {
 		t.Fatal(err)
 	}

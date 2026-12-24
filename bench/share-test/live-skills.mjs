@@ -3,7 +3,7 @@
 // like a skill it learned itself, and no test hook is needed. Pure functions only (no network, no product import).
 //
 // The file layout is the product's: SKILL.md holds the machine steps as one JSON block after the fence "```json trellis-learned"
-// (aux/packages/mission/src/learn/skillfile.ts JSON_FENCE, skillJson), the folder id is the `name:` of the front matter, and the
+// (auxiliary/packages/mission/src/learn/skillfile.ts JSON_FENCE, skillJson), the folder id is the `name:` of the front matter, and the
 // shared identity (uid) comes from the goal's objective, or the name when there is none (share_pack.ts skillUid).
 // Fields that belong to one share (uid, content_sha, made_on, made_by) are dropped so the copy is a new skill made on the machine
 // it is written to (madeFields in share_pack.ts). Its `test` stays: it is the real skill's own result on this machine, and a

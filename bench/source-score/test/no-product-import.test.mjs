@@ -20,19 +20,19 @@ function* walk(p) {
 const offenders = (p) => (existsSync(p) ? [...walk(p)].filter((f) => readFileSync(f, "utf8").includes(NEEDLE)) : []);
 
 /** Files directly in bench/source-score/ (not test/, not results/). */
-const own = readdirSync(bench).filter((n) => statSync(join(bench, n)).isFile() && /\.(mjs|sh)$/.test(n)); // code only: a README may describe aux/
+const own = readdirSync(bench).filter((n) => statSync(join(bench, n)).isFile() && /\.(mjs|sh)$/.test(n)); // code only: a README may describe auxiliary/
 
-const AUX_USE = /aux\/packages|auxRoot|aux-node|(?:from\s*|import\s*\(\s*)["'`][^"'`]*\baux\//;
+const AUX_USE = /auxiliary\/packages|auxRoot|aux-node|(?:from\s*|import\s*\(\s*)["'`][^"'`]*\bauxiliary\//;
 
-test("only host.mjs and run.mjs reach into aux/", () => {
+test("only host.mjs and run.mjs reach into auxiliary/", () => {
   const users = own.filter((n) => AUX_USE.test(readFileSync(join(bench, n), "utf8")));
-  for (const n of users) assert.ok(["host.mjs", "run.mjs"].includes(n), `${n} reaches into aux/`);
+  for (const n of users) assert.ok(["host.mjs", "run.mjs"].includes(n), `${n} reaches into auxiliary/`);
   assert.ok(users.includes("host.mjs"));
   assert.ok(users.includes("run.mjs"));
   for (const n of ["source-lib.mjs", "fixtures.mjs", "fixture-app.mjs", "cases.mjs", "cdp-rows.mjs"]) assert.ok(own.includes(n), `${n} exists`);
 });
 
-test("run.mjs touches aux/ only for connectPage and auxRoot (no static import of it)", () => {
+test("run.mjs touches auxiliary/ only for connectPage and auxRoot (no static import of it)", () => {
   const src = readFileSync(join(bench, "run.mjs"), "utf8");
   const staticImports = src.split("\n").filter((l) => /^import\s/.test(l));
   for (const l of staticImports) assert.ok(!/aux/.test(l), `static import names aux: ${l}`);
@@ -43,17 +43,17 @@ test("run.mjs touches aux/ only for connectPage and auxRoot (no static import of
   assert.ok(src.includes("auxRoot: o.aux"), "the host receives aux as auxRoot");
 });
 
-test("the files the tests import (not host.mjs) never import aux/", () => {
+test("the files the tests import (not host.mjs) never import auxiliary/", () => {
   for (const n of ["source-lib.mjs", "fixtures.mjs", "fixture-app.mjs", "cases.mjs", "cdp-rows.mjs"]) {
     const src = readFileSync(join(bench, n), "utf8");
     assert.ok(!/from\s+["'][^"']*aux/.test(src), n);
-    assert.ok(!/aux\/packages/.test(src), n);
+    assert.ok(!/auxiliary\/packages/.test(src), n);
     assert.ok(!/from\s+["']\.\/host\.mjs["']/.test(src), `${n} imports host.mjs`);
   }
 });
 
-test("aux/ never mentions the bench", () => {
-  const bad = offenders(join(repo, "aux"));
+test("auxiliary/ never mentions the bench", () => {
+  const bad = offenders(join(repo, "auxiliary"));
   assert.deepEqual(bad, [], `bench named in: ${bad.join(", ")}`);
 });
 

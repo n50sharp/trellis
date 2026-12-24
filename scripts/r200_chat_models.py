@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """R200 F7 spike: measure Nous chat models (first word, done, JSON kept).
 
-Ported JSON extraction from aux/packages/mission/src/assist/assist.ts (extractJson / balancedEnd)
-and prompt shape from aux/packages/mission/src/assist/assist.ts (assistPrompt) and
-aux/packages/mission/src/chat/plain_reply.ts (PLAIN_REPLY).
+Ported JSON extraction from auxiliary/packages/mission/src/assist/assist.ts (extractJson / balancedEnd)
+and prompt shape from auxiliary/packages/mission/src/assist/assist.ts (assistPrompt) and
+auxiliary/packages/mission/src/chat/plain_reply.ts (PLAIN_REPLY).
 """
 
 import argparse

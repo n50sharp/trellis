@@ -138,7 +138,7 @@ export function stageAuxSlot(auxDir: string, releaseRoot: string, nodeExe: strin
       const real = resolveFrom(srcReal, d.name);
       if (!real) {
         if (d.required) {
-          throw new Error(`missing dependency ${d.name} of ${srcReal} (run pnpm install --frozen-lockfile --offline in aux/)`);
+          throw new Error(`missing dependency ${d.name} of ${srcReal} (run pnpm install --frozen-lockfile --offline in auxiliary/)`);
         }
         continue;
       }

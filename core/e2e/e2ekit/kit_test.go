@@ -28,7 +28,7 @@ import (
 // keptCopies are the spec-local helpers that keep a name of this kit on purpose: their behaviour differs from the
 // e2e009 version, so binding them to the kit would change what that suite does. Key: "<spec>.<name>".
 var keptCopies = map[string]string{
-	"e2e005.findRepoRoot":         "looks for aux/package.json, not schema/v1/core-api.json, and has no TRELLIS_E2E_REPO_ROOT",
+	"e2e005.findRepoRoot":         "looks for auxiliary/package.json, not schema/v1/core-api.json, and has no TRELLIS_E2E_REPO_ROOT",
 	"e2e005.requirePrivileged":    "root only (no TRELLIS_E2E_NONROOT); on Windows checks elevation",
 	"e2e006.requirePrivileged":    "root only (no TRELLIS_E2E_NONROOT); on Windows checks elevation",
 	"e2e007.requirePrivileged":    "root only (no TRELLIS_E2E_NONROOT); on Windows checks elevation",

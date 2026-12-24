@@ -77,7 +77,7 @@ python3 "${ROOT}/scripts/api_compat.py"
 python3 -m unittest discover -s "${ROOT}/scripts" -p "test_*.py"
 
 (
-  cd "${ROOT}/aux"
+  cd "${ROOT}/auxiliary"
   pnpm install --frozen-lockfile
   pnpm -r test
   node --test scripts/needle.test.mts scripts/sign-artifact.test.mts

@@ -15,8 +15,8 @@ docs/v0112b-plan.md | * | plan of a release that already shipped
 docs/v103-effibit01-test-plan.md | * | test plan of a release that already shipped
 
 # ---- false hits: the letters appear by chance, there is no JEV in them ----
-aux/vendor/* | * | binary upstream archives (compressed bytes)
-aux/packages/mission/static/assist-panel.css | 9jEVm | part of a base64 image string
+auxiliary/vendor/* | * | binary upstream archives (compressed bytes)
+auxiliary/packages/mission/static/assist-panel.css | 9jEVm | part of a base64 image string
 scripts/regress-page-chat/test_inner.sh | BjEvc | part of a base64 image string
 
 # ---- the gate itself ----
@@ -25,10 +25,10 @@ scripts/no_jev_allow.txt | * | this list
 
 # ---- legacy data: old files on disk may still carry the removed words, so a test loads them to prove they still load ----
 # (these files belong to the aux packages, finished in jv1-jv3; jv4 may not edit them, it only lists them)
-aux/packages/aux-sdk/src/types.ts | \(JEV\) | comment that "fast_route" stays a readable value for old skill runs
-aux/packages/memory/src/skill_runs.test.ts | \(JEV\) | comment on the test that old skill runs written by the removed quick route still load
-aux/packages/mission/src/chat/work_fast.test.ts | 'jev'|"jev"|\bjev: | an old saved job may carry a check rule of the removed kind; it must still load
-aux/packages/mission/src/voice/notices.test.ts | hermes-jev|JEV was removed | the test (and its comment) proves the notice for the removed client is gone
+auxiliary/packages/aux-sdk/src/types.ts | \(JEV\) | comment that "fast_route" stays a readable value for old skill runs
+auxiliary/packages/memory/src/skill_runs.test.ts | \(JEV\) | comment on the test that old skill runs written by the removed quick route still load
+auxiliary/packages/mission/src/chat/work_fast.test.ts | 'jev'|"jev"|\bjev: | an old saved job may carry a check rule of the removed kind; it must still load
+auxiliary/packages/mission/src/voice/notices.test.ts | hermes-jev|JEV was removed | the test (and its comment) proves the notice for the removed client is gone
 
 # ---- core keeps a pin that an old ledger still opens ----
 core/internal/events/events_test.go | fast_decision|jev_model | TestOldLedgerWithRemovedKindStillVerifiesAndReads writes the removed kind's old name and one old payload into a ledger to prove an old ledger still verifies and reads; core itself no longer knows the kind

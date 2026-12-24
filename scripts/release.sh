@@ -25,7 +25,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SIGNER="${ROOT}/aux/scripts/sign-artifact.mts"
+SIGNER="${ROOT}/auxiliary/scripts/sign-artifact.mts"
 
 usage() { echo "usage: scripts/release.sh <version> [--out dir] [--targets list] [--unsigned] [--allow-dirty] [--expires RFC3339] [--no-deb] [--no-aux] [--no-live-check]" >&2; exit 2; }
 die() { echo "release: $*" >&2; exit 1; }
@@ -169,7 +169,7 @@ KEY_ID="${TRELLIS_RELEASE_KEY_ID:-owner-release-dev-2026}"
 if [[ "${UNSIGNED}" == "0" ]]; then
   [[ -n "${KEY_FILE}" ]] || die "TRELLIS_RELEASE_KEY_FILE is not set (pass --unsigned for an unsigned build)"
   [[ -r "${KEY_FILE}" ]] || die "TRELLIS_RELEASE_KEY_FILE does not name a readable file"
-  command -v node >/dev/null || die "node is required to sign (aux/scripts/sign-artifact.mts)"
+  command -v node >/dev/null || die "node is required to sign (auxiliary/scripts/sign-artifact.mts)"
 fi
 if [[ "${NO_DEB}" == "0" && ",${TARGETS}," == *",linux/"* ]]; then
   command -v dpkg-deb >/dev/null || die "dpkg-deb is required for the linux .deb (pass --no-deb to skip it)"
@@ -217,7 +217,7 @@ fi
 
 # E16-S18: build and include the Chrome extension zip so the node serves it at /get/trellis-browser-ext.zip.
 # V13R: the zip carries Talk's browser voice files (the pinned `web` group); a build without them is not a release.
-EXT_PKG="${ROOT}/aux/packages/browser-ext"
+EXT_PKG="${ROOT}/auxiliary/packages/browser-ext"
 CACHE_DIR="${TRELLIS_RELEASE_CACHE:-${HOME:-}/trellis-cache}"
 if [[ -f "${EXT_PKG}/scripts/build.mjs" ]]; then
   if [[ "${NO_AUX}" == "0" ]] && command -v node >/dev/null; then
@@ -299,7 +299,7 @@ if [[ "${NO_AUX}" == "0" ]]; then
       [[ "$(sha256sum "${CACHE_DIR}/${cache_file}" | cut -d' ' -f1)" == "${want_sha}" ]] || die "${CACHE_DIR}/${cache_file} does not match the pinned sha256 ${want_sha}"
     fi
     bdir="$(mktemp -d)"
-    for pkg in "${ROOT}"/aux/packages/*/; do
+    for pkg in "${ROOT}"/auxiliary/packages/*/; do
       name="$(basename "${pkg}")"
       mkdir -p "${bdir}/packages/${name}"
       for part in src static package.json node_modules; do
@@ -325,23 +325,23 @@ if [[ "${NO_AUX}" == "0" ]]; then
     mkdir -p "${bdir}/models/Xenova"
     cp -R "${model_src}" "${bdir}/models/Xenova/all-MiniLM-L6-v2"
     echo "release: bundled embedder model ($(du -sb "${model_src}" | cut -f1) bytes, verified)"
-    if [[ -d "${ROOT}/aux/node_modules" ]]; then
+    if [[ -d "${ROOT}/auxiliary/node_modules" ]]; then
       if command -v pnpm >/dev/null; then
         # production dependencies only: a workspace skeleton in the bundle dir, installed with --prod from the lockfile
-        cp "${ROOT}/aux/package.json" "${ROOT}/aux/pnpm-lock.yaml" "${ROOT}/aux/pnpm-workspace.yaml" "${bdir}/"
-        cp -R "${ROOT}/aux/vendor" "${bdir}/vendor"
+        cp "${ROOT}/auxiliary/package.json" "${ROOT}/auxiliary/pnpm-lock.yaml" "${ROOT}/auxiliary/pnpm-workspace.yaml" "${bdir}/"
+        cp -R "${ROOT}/auxiliary/vendor" "${bdir}/vendor"
         # hoisted: a flat node_modules, no .pnpm symlink farm (`trellisd ctl stage` refuses symlinks in a bundle)
         (cd "${bdir}" && pnpm install --prod --frozen-lockfile --offline --config.node-linker=hoisted >/dev/null) || die "pnpm install --prod for the aux bundle failed"
         rm -rf "${bdir}/vendor" "${bdir}/pnpm-lock.yaml" "${bdir}/pnpm-workspace.yaml"
       else
-        cp -RL "${ROOT}/aux/node_modules" "${bdir}/node_modules"
+        cp -RL "${ROOT}/auxiliary/node_modules" "${bdir}/node_modules"
       fi
     fi
     # M8 (v1.2.0): packages/* become the one node_modules/@trellis/* copy each, stripped to .js (see layout_aux_workspace)
     layout_aux_workspace "${bdir}"
     # D10 (v0.10.4): the sqlite-vec loadable library for THIS target. pnpm only installs the build host's platform
     # package, so a windows bundle built on Linux had no vec0.dll (vectors:false on ryzen). The pinned upstream release
-    # tarballs are vendored in aux/vendor/sqlite-vec; each is checked against the sha256 below and unpacked as
+    # tarballs are vendored in auxiliary/vendor/sqlite-vec; each is checked against the sha256 below and unpacked as
     # node_modules/sqlite-vec-<platform>, and the other platforms' packages are dropped.
     case "${os}/${arch}" in
       linux/amd64) vec_plat=linux-x64; vec_sha=d75c33662b3ce690d122a5f4285a3acf2f6ba288c46331a7b1fad593b6da2908 ;;
@@ -349,7 +349,7 @@ if [[ "${NO_AUX}" == "0" ]]; then
       windows/amd64) vec_plat=windows-x64; vec_sha=d1ecef6e86cb0a7db8718800a667802e54069cf8db71ce23f6f8867fc42511e3 ;;
     esac
     if [[ -d "${bdir}/node_modules" ]]; then
-      vec_tgz="${ROOT}/aux/vendor/sqlite-vec/sqlite-vec-${vec_plat}-0.1.9.tgz"
+      vec_tgz="${ROOT}/auxiliary/vendor/sqlite-vec/sqlite-vec-${vec_plat}-0.1.9.tgz"
       [[ -f "${vec_tgz}" ]] || die "sqlite-vec library ${vec_tgz} is missing"
       [[ "$(sha256sum "${vec_tgz}" | cut -d' ' -f1)" == "${vec_sha}" ]] || die "${vec_tgz} does not match the pinned sha256 ${vec_sha}"
       for d in "${bdir}"/node_modules/sqlite-vec-*; do [[ -e "${d}" ]] && rm -rf "${d}"; done

@@ -3,7 +3,7 @@
  "packages": {
   "agent-runtime": {
    "dirs": [
-    "aux/packages/agent-runtime/"
+    "auxiliary/packages/agent-runtime/"
    ],
    "deps": [
     "aux-sdk",
@@ -14,7 +14,7 @@
   },
   "aux-node": {
    "dirs": [
-    "aux/packages/aux-node/"
+    "auxiliary/packages/aux-node/"
    ],
    "deps": [
     "aux-sdk",
@@ -24,31 +24,31 @@
   },
   "aux-sdk": {
    "dirs": [
-    "aux/packages/aux-sdk/"
+    "auxiliary/packages/aux-sdk/"
    ],
    "deps": []
   },
   "browser-ext": {
    "dirs": [
-    "aux/packages/browser-ext/"
+    "auxiliary/packages/browser-ext/"
    ],
    "deps": []
   },
   "canvas": {
    "dirs": [
-    "aux/packages/canvas/"
+    "auxiliary/packages/canvas/"
    ],
    "deps": []
   },
   "checkpoints": {
    "dirs": [
-    "aux/packages/checkpoints/"
+    "auxiliary/packages/checkpoints/"
    ],
    "deps": []
   },
   "cli": {
    "dirs": [
-    "aux/packages/cli/"
+    "auxiliary/packages/cli/"
    ],
    "deps": [
     "aux-sdk"
@@ -56,7 +56,7 @@
   },
   "context": {
    "dirs": [
-    "aux/packages/context/"
+    "auxiliary/packages/context/"
    ],
    "deps": [
     "aux-sdk"
@@ -64,7 +64,7 @@
   },
   "fleet": {
    "dirs": [
-    "aux/packages/fleet/"
+    "auxiliary/packages/fleet/"
    ],
    "deps": [
     "aux-sdk"
@@ -72,7 +72,7 @@
   },
   "memory": {
    "dirs": [
-    "aux/packages/memory/"
+    "auxiliary/packages/memory/"
    ],
    "deps": [
     "aux-sdk"
@@ -80,7 +80,7 @@
   },
   "mission": {
    "dirs": [
-    "aux/packages/mission/"
+    "auxiliary/packages/mission/"
    ],
    "deps": [
     "aux-sdk",
@@ -89,13 +89,13 @@
   },
   "pane": {
    "dirs": [
-    "aux/packages/pane/"
+    "auxiliary/packages/pane/"
    ],
    "deps": []
   },
   "scheduler": {
    "dirs": [
-    "aux/packages/scheduler/"
+    "auxiliary/packages/scheduler/"
    ],
    "deps": [
     "aux-sdk"
@@ -103,7 +103,7 @@
   },
   "skills": {
    "dirs": [
-    "aux/packages/skills/"
+    "auxiliary/packages/skills/"
    ],
    "deps": [
     "aux-sdk",
@@ -112,7 +112,7 @@
   },
   "tools": {
    "dirs": [
-    "aux/packages/tools/"
+    "auxiliary/packages/tools/"
    ],
    "deps": [
     "aux-sdk"
@@ -127,7 +127,7 @@
  },
  "shared": {
   "dirs": [
-   "aux/contracts/",
+   "auxiliary/contracts/",
    "schema/",
    "policy/",
    "testdata/"

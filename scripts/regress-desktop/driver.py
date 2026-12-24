@@ -58,7 +58,7 @@ SILENT_S = 540  # 9 minutes: 4 tries x 120 s egress cut + backoff is about 487 s
 IDLE_WAIT_S = 1200
 VIEW_TRIES = 12  # reads until Google Earth's view stands still (a few seconds each)
 OPEN_WAIT_S = 60  # one window list over ssh takes a few seconds; Excel's and Google Earth's real windows come after their first one
-# The `app` of a pane list row is the name open-app was given, lower case (aux/packages/pane/src/desktop/node.ts), not the program's file
+# The `app` of a pane list row is the name open-app was given, lower case (auxiliary/packages/pane/src/desktop/node.ts), not the program's file
 # name; the display name is the owner's word for the app and what open-app is given.
 APP_IDS = {"notepad": ("desktop:notepad", "Notepad"), "calculator": ("desktop:calculator", "Calculator"), "paint": ("desktop:paint", "Paint"),
            "earth": ("desktop:google earth pro", "Google Earth Pro"), "excel": ("desktop:excel", "Excel")}
@@ -72,7 +72,7 @@ STARTUP_RE = re.compile(r"^opening - ", re.I)  # Excel's start-up window "Openin
 CRASH_RE = re.compile(r"crash detected", re.I)  # Google Earth asks this first after a force-close; closing it shows the real window
 DIALOG_CLASSES = ("#32770", "NUIDialog")  # Windows' and Office's own dialog boxes
 INPUT_RE = re.compile(r"real mouse|keyboard|foreground|to the front", re.I)
-# the words of aux/packages/mission/src/assist/approvals.ts, then the per-app question of pane/src/desktop/consent.ts
+# the words of auxiliary/packages/mission/src/assist/approvals.ts, then the per-app question of pane/src/desktop/consent.ts
 CONSENT_RE = re.compile(r"^\s*(?:i need your approval to do this:\s*)?let kheira use\b", re.I)
 # the asks that can be the final Save of a Save As window, in the words of pane/src/desktop/driver.ts: the Save button (not "Save as" or a menu
 # item), Enter, alt+s. Only for these is the File name box read

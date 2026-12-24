@@ -5,7 +5,7 @@ The owner (16 Dec 2026): "Keep this as the test for future upgrade to ensure cha
 There are two parts:
 
 1. **Live**: `run.sh`. It sends the same 12 owner requests through the page chat of the node's OSIRIS tab and checks the result against the numbers below. It needs effibit01 (or another node) with OSIRIS on `http://127.0.0.1:3000/`; OSIRIS is shown either in the owner's attached tab or in a pane the run opens in Kheira's own browser.
-2. **Offline**: `aux/packages/agent-runtime/src/model_call_replay.test.ts`. It replays the four real K36 cut shapes × 50 random chunk splits through the whole agent turn, and runs with every agent-runtime test run on Ryzen (`scripts/ryzen-test.sh <tree> agent-runtime`). It needs no node. Never run `node --test` on the Linux box.
+2. **Offline**: `auxiliary/packages/agent-runtime/src/model_call_replay.test.ts`. It replays the four real K36 cut shapes × 50 random chunk splits through the whole agent turn, and runs with every agent-runtime test run on Ryzen (`scripts/ryzen-test.sh <tree> agent-runtime`). It needs no node. Never run `node --test` on the Linux box.
 
 ## When and how to run it
 

@@ -27,8 +27,8 @@ function offenders(p) {
   return [...walk(p)].filter((f) => readFileSync(f, "utf8").includes(NEEDLE));
 }
 
-test("aux/ never mentions the bench", () => {
-  const bad = offenders(join(repo, "aux"));
+test("auxiliary/ never mentions the bench", () => {
+  const bad = offenders(join(repo, "auxiliary"));
   assert.deepEqual(bad, [], `bench named in: ${bad.join(", ")}`);
 });
 

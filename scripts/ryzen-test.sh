@@ -4,13 +4,13 @@
 # 3-line wrapper that execs it. Pure parts (argument check, plan, the 'testrun' summary) are in ryzen_test_lib.py;
 # test_load_sampler.ps1 samples the host once a second for the peak CPU / lowest free RAM. docs/test-runner.md.
 # Cheng 5 Dec: heavy test runs go to Ryzen (normal priority), not the Linux box.
-# Runs in Ryzen's WSL Ubuntu (Linux, same results as the Linux box; 24 cores). Packs the committed HEAD of aux/
+# Runs in Ryzen's WSL Ubuntu (Linux, same results as the Linux box; 24 cores). Packs the committed HEAD of the repo
 # (git archive), copies it to Ryzen, unpacks into ~/kheira-ci/runs/<sha> inside WSL, pnpm install (shared store),
 # then runs each package's tests one after another. Prints "ℹ pass/fail" per package; last line RYZEN_TEST_END rc=<n>.
 # T10 (R209): Ryzen keeps ONE WARM TREE per branch, ~/kheira-ci/warm/<branch>/ with a .sent-commit file. When that commit is
 # an ancestor of the commit under test only the changed files (git archive of the `git diff` names + a delete list) travel and
 # are untarred over the warm tree; the whole tree is sent only when there is no warm tree or the branch diverged (rebase,
-# force-push). pnpm install is skipped when aux/pnpm-lock.yaml and aux/vendor did not change. The warm tree is never removed
+# force-push). pnpm install is skipped when auxiliary/pnpm-lock.yaml and auxiliary/vendor did not change. The warm tree is never removed
 # at the end; before the tests it is compared with the commit (size of every tracked file, no extra file) and a difference
 # makes the run send the whole tree again. A second run of the same branch at the same time gets a private folder (flock -n).
 # T9 (R209 load cap): the whole remote command runs under `nice -n 10`; node --test runs 4 test files at once (a `node` wrapper,
@@ -49,8 +49,10 @@ LIVE=/home/ngom/trellis-demo/ryzen-tests-live.log   # absolute: builders run wit
 LOG=/tmp/ryzen-test-$RID.log
 HEADFULL=$(git -C "$W" rev-parse HEAD) || exit 2
 WB=$(python3 -I "$LIB" warm-name "$(git -C "$W" rev-parse --abbrev-ref HEAD 2>/dev/null)")
-# aux/vendor (30 MB onnxruntime package) changes rarely: sent once per version, kept on Ryzen under vendor-cache/<tree id>
-VH=$(git -C "$W" rev-parse --short=12 HEAD:aux/vendor 2>/dev/null)
+# v1.5.0 renamed the source folder aux/ to auxiliary/ (Windows cannot check out "aux"); a branch cut before that still has aux/
+AD=aux; git -C "$W" cat-file -e HEAD:auxiliary/package.json 2>/dev/null && AD=auxiliary
+# its vendor/ (30 MB onnxruntime package) changes rarely: sent once per version, kept on Ryzen under vendor-cache/<tree id>
+VH=$(git -C "$W" rev-parse --short=12 HEAD:$AD/vendor 2>/dev/null)
 CH=/tmp/ryzen-changed-$RID.txt; DL=/tmp/ryzen-deleted-$RID.txt; IC=/tmp/ryzen-lockdiff-$RID.txt; META=/tmp/ryzen-meta-$RID
 : > $CH; : > $DL; : > $IC
 # --- the plan (R209 T10): which commit is the warm tree on Ryzen at, and what changed since?
@@ -61,14 +63,14 @@ python3 -I "$LIB" valid-sha "$SENT" || SENT=
 ANC=no
 if [ -n "$SENT" ] && git -C "$W" merge-base --is-ancestor "$SENT" "$HEADFULL" 2>/dev/null; then
   gd() { git -C "$W" -c core.quotePath=false diff --no-renames --name-only "$@"; }   # --no-renames: the old name of a moved file is a deleted path
-  { gd --diff-filter=ACMT "$SENT" "$HEADFULL" -- . ':!docs' ':!aux/vendor' > $CH &&
-    gd --diff-filter=D "$SENT" "$HEADFULL" -- . ':!docs' ':!aux/vendor' > $DL &&
-    gd "$SENT" "$HEADFULL" -- aux/pnpm-lock.yaml aux/vendor > $IC; } 2>/dev/null && ANC=yes || SENT=
+  { gd --diff-filter=ACMT "$SENT" "$HEADFULL" -- . ':!docs' ":!$AD/vendor" > $CH &&
+    gd --diff-filter=D "$SENT" "$HEADFULL" -- . ':!docs' ":!$AD/vendor" > $DL &&
+    gd "$SENT" "$HEADFULL" -- $AD/pnpm-lock.yaml $AD/vendor > $IC; } 2>/dev/null && ANC=yes || SENT=
 fi
 PLAN=$(python3 -I "$LIB" warm-plan "${SENT:--}" "$HEADFULL" $ANC $CH $DL); MODE=${PLAN%% *}
 if [ "$MODE" = warm ]; then
   python3 -I "$LIB" install-needed $IC && INSTALL=1 || INSTALL=0   # lockfile or vendor changed: install again
-  grep -q '^aux/vendor' $IC && VCH=1 || VCH=0
+  grep -q "^$AD/vendor" $IC && VCH=1 || VCH=0
 else INSTALL=1; VCH=1; fi
 send_tree() {   # $1 = warm|full|cold: packs and copies the whole tree (or only the changes) to Ryzen, stamps the kilobytes sent
   local m=$1 kb=0 sz
@@ -81,10 +83,10 @@ send_tree() {   # $1 = warm|full|cold: packs and copies the whole tree (or only 
     tar -rf $TT -C $META .warm-deleted .warm-manifest && nice -n 19 gzip -1 < $TT > $TAR; rm -rf $TT $META
   else
     # the whole repo except docs/ (57 MB of pictures; tests do not read it); gzip -1: every byte sent costs CPU on this box (Cheng 5 Dec load spike)
-    git -C "$W" archive --format=tar HEAD $(git -C "$W" ls-tree --name-only HEAD | grep -vx docs) | nice -n 19 tar --delete aux/vendor 2>/dev/null | nice -n 19 gzip -1 > $TAR || return 2
+    git -C "$W" archive --format=tar HEAD $(git -C "$W" ls-tree --name-only HEAD | grep -vx docs) | nice -n 19 tar --delete $AD/vendor 2>/dev/null | nice -n 19 gzip -1 > $TAR || return 2
   fi
   if [ -n "$VH" ] && { [ "$m" != warm ] || [ "$VCH" = 1 ]; } && ! ssh -o BatchMode=yes ryzen "wsl -e test -d /home/$RYZEN_USER/kheira-ci/vendor-cache/$VH" 2>/dev/null </dev/null; then
-    git -C "$W" archive --format=tar HEAD aux/vendor > /tmp/ryzen-vendor-$VH.tar && scp -q -o BatchMode=yes /tmp/ryzen-vendor-$VH.tar ryzen:D:/kheira-ci/vendor-$VH.tar 2>/dev/null
+    git -C "$W" archive --format=tar HEAD $AD/vendor > /tmp/ryzen-vendor-$VH.tar && scp -q -o BatchMode=yes /tmp/ryzen-vendor-$VH.tar ryzen:D:/kheira-ci/vendor-$VH.tar 2>/dev/null
     sz=$(stat -c %s /tmp/ryzen-vendor-$VH.tar 2>/dev/null || echo 0); kb=$((kb + (sz + 1023) / 1024)); rm -f /tmp/ryzen-vendor-$VH.tar
   fi
   scp -q -o BatchMode=yes $TAR ryzen:D:/kheira-ci/$RID.tar.gz 2>/dev/null || return 2
@@ -118,11 +120,12 @@ if [ \$MODE = warm ]; then
 else
   rm -rf \$R && mkdir -p \$R && tar -xzf \$TARF -C \$R && rm -f \$TARF
 fi
-if [ \$MODE = warm ] && [ "$VCH" = 1 ]; then rm -rf \$R/aux/vendor; fi
+if [ \$MODE = warm ] && [ "$VCH" = 1 ]; then rm -rf \$R/$AD/vendor; fi
 if [ -n "$VH" ] && { [ \$MODE != warm ] || [ "$VCH" = 1 ]; }; then
   VC=\$HOME/kheira-ci/vendor-cache/$VH
   if [ ! -d \$VC ] && [ -f /mnt/d/kheira-ci/vendor-$VH.tar ]; then rm -rf \$VC.tmp; mkdir -p \$VC.tmp && tar -xf /mnt/d/kheira-ci/vendor-$VH.tar -C \$VC.tmp && mv \$VC.tmp \$VC; rm -f /mnt/d/kheira-ci/vendor-$VH.tar; fi
-  [ -d \$VC ] && cp -r \$VC/aux/vendor \$R/aux/vendor || { echo "vendor copy missing on Ryzen"; echo INSTALL_FAILED; exit 3; }
+  # the cache is kept by content: a copy sent before the rename lies under aux/ and serves auxiliary/ too, so take the one that is there
+  [ -d \$VC ] && cp -r \$VC/*/vendor \$R/$AD/vendor || { echo "vendor copy missing on Ryzen"; echo INSTALL_FAILED; exit 3; }
 fi
 if [ \$MODE = warm ]; then   # the warm tree must equal a full unpack: size of every tracked file, and no file that git does not track
   (cd \$R && find . -name node_modules -prune -o \( -type f -o -type l \) ! -name .sent-commit ! -name .warm-manifest ! -name .warm-deleted -printf '%s\t%P\n' | LC_ALL=C sort > /tmp/warm-actual-$RID
@@ -132,10 +135,10 @@ if [ \$MODE = warm ]; then   # the warm tree must equal a full unpack: size of e
   if [ \$ND != 0 ]; then head -6 /tmp/warm-diff-$RID | sed 's/^/WARM_DIFF /'; rm -f \$R/.sent-commit; echo "RESEND full the warm tree differs from the commit in \$ND places"; exit 4; fi
   rm -f /tmp/warm-actual-$RID /tmp/warm-expected-$RID /tmp/warm-diff-$RID
 fi
-if [ \$MODE != warm ] || [ "$INSTALL" = 1 ] || [ ! -d \$R/aux/node_modules ]; then
-  (cd \$R/aux && pnpm install --frozen-lockfile --reporter=silent >/tmp/install-$RID.log 2>&1) || { tail -20 /tmp/install-$RID.log; echo INSTALL_FAILED; exit 3; }
+if [ \$MODE != warm ] || [ "$INSTALL" = 1 ] || [ ! -d \$R/$AD/node_modules ]; then
+  (cd \$R/$AD && pnpm install --frozen-lockfile --reporter=silent >/tmp/install-$RID.log 2>&1) || { tail -20 /tmp/install-$RID.log; echo INSTALL_FAILED; exit 3; }
   echo "install: ran"
-else echo "install: skipped (aux/pnpm-lock.yaml and aux/vendor unchanged)"; fi
+else echo "install: skipped ($AD/pnpm-lock.yaml and $AD/vendor unchanged)"; fi
 if [ \$MODE != cold ]; then printf %s $HEADFULL > \$R/.sent-commit.tmp && mv -f \$R/.sent-commit.tmp \$R/.sent-commit; touch \$R; fi   # only now: the tree is whole and installed
 for p in $PKGS; do
   echo "=== PKG \$p"
@@ -152,7 +155,7 @@ for p in $PKGS; do
 $GOFAST
     continue
   fi
-  (cd \$R/aux/packages/\$p && bash /mnt/d/kheira-ci/stallguard.sh ${RT_STALL:-420} pnpm test)   # a test silent for 7 min = hung: named, stopped, counted as a failure
+  (cd \$R/$AD/packages/\$p && bash /mnt/d/kheira-ci/stallguard.sh ${RT_STALL:-420} pnpm test)   # a test silent for 7 min = hung: named, stopped, counted as a failure
 done
 echo "=== TEARDOWN"
 rm -rf \$CAPBIN; find \$HOME/kheira-ci -maxdepth 1 -name 'cap-bin-*' -mmin +90 -exec rm -rf {} + 2>/dev/null

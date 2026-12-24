@@ -9,7 +9,7 @@ import (
 	winio "github.com/tailscale/go-winio"
 )
 
-// DefaultWindowsPaneSocket is the aux-node pane controller pipe on Windows (aux/packages/aux-node/src/panes.ts
+// DefaultWindowsPaneSocket is the aux-node pane controller pipe on Windows (auxiliary/packages/aux-node/src/panes.ts
 // DEFAULT_WINDOWS_PANE_PIPE); a unix path cannot be dialled there, so agent pane tools never reached it.
 const DefaultWindowsPaneSocket = `\\.\pipe\trellis-aux-pane`
 
