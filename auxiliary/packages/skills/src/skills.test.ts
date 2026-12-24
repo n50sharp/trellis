@@ -230,6 +230,45 @@ test("write_file: only under scripts/ references/ templates/ assets/, backup bef
   }
 });
 
+test("ax21: write_file refuses new reserved-name paths, allows updating existing one and console.md", async () => {
+  const t = setup();
+  try {
+    const before = snapshotTree(t.home);
+    await assert.rejects(
+      t.store.manage({ action: "write_file", name: "caveman", file_path: "references/nul.md", content: "x" }),
+      {
+        name: "ToolError",
+        code: "E_BAD_REQUEST",
+        message: '"nul.md" cannot be used as a name: Windows keeps it for itself. Choose another.',
+      },
+    );
+    await assert.rejects(
+      t.store.manage({ action: "write_file", name: "caveman", file_path: "scripts/con/x.py", content: "x" }),
+      {
+        name: "ToolError",
+        code: "E_BAD_REQUEST",
+        message: '"con" cannot be used as a name: Windows keeps it for itself. Choose another.',
+      },
+    );
+    assert.deepEqual(snapshotTree(t.home), before);
+    assert.equal(t.ledger.events.length, 0);
+
+    // guard: console.md is allowed
+    const okConsole = await t.call("skill_manage", { action: "write_file", name: "caveman", file_path: "references/console.md", content: "ok\n" });
+    assert.equal(okConsole.isError, false, okConsole.text);
+
+    // guard: an existing file called nul.md can still be written
+    const refsDir = path.join(t.dir, "caveman", "references");
+    fs.mkdirSync(refsDir, { recursive: true });
+    fs.writeFileSync(path.join(refsDir, "nul.md"), "old\n");
+    const okExisting = await t.call("skill_manage", { action: "write_file", name: "caveman", file_path: "references/nul.md", content: "updated\n" });
+    assert.equal(okExisting.isError, false, okExisting.text);
+    assert.equal(fs.readFileSync(path.join(refsDir, "nul.md"), "utf8"), "updated\n");
+  } finally {
+    rmrf(t.home);
+  }
+});
+
 test("archive moves the dir to .archive/<name>-<ts>/ keeping files; no delete action; pinned refused", async () => {
   const t = setup();
   try {

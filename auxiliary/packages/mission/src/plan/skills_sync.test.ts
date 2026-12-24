@@ -14,7 +14,7 @@ import { appKey, packSkill, readSkillFolder, SHARE_MAX_BYTES, type SharePackage 
 import { buildSkillText, parseSkillText, skillId } from "../learn/skillfile.ts";
 import type { LearnedSkillData } from "../learn/types.ts";
 import { createSkillsMinion, createSkillsRemote, type ShareList, type SharePort } from "./skills_remote.ts";
-import { createSkillShare, createSkillSync, workflowUid } from "./skills_sync.ts";
+import { checkWorkflowPackage, createSkillShare, createSkillSync, workflowUid } from "./skills_sync.ts";
 import { createHash } from "node:crypto";
 import { shareHash, withShareMark } from "../../../memory/src/propose.ts";
 
@@ -847,4 +847,134 @@ test("ax6: another skills folder still starts with an empty record", async (t) =
   fs.copyFileSync(path.join(w.root, "m/aux/state/share.json"), path.join(w.root, "other/share.json"));
   assert.deepEqual((await m.share.list()).deleted, [], "nobody deleted what was never in this folder");
   assert.deepEqual([record("other").dir, record("other").installed], [m.dir, {}]);
+});
+
+test("ax21: checkWorkflowPackage refuses a workflow skill named con", () => {
+  const md = mark(workflowMd("con"));
+  const pkg = {
+    v: 1,
+    kind: "workflow",
+    skill: "con",
+    uid: workflowUid("con"),
+    app_key: "",
+    app_name: "",
+    content_sha: sha256(md),
+    version: "2",
+    steps_version: 1,
+    files: [{ path: "SKILL.md", content: md }],
+  };
+  assert.throws(
+    () => checkWorkflowPackage(pkg),
+    (err: unknown) =>
+      err instanceof Error &&
+      err.message === '"con" cannot be used as a name: Windows keeps it for itself. Choose another.',
+  );
+});
+
+test("ax21: install updates an already held workflow skill named con and refuses a new one", async (t) => {
+  const w = world(t);
+  const b = machine(w, "b", { pane: false });
+  const v1 = mark(workflowMd("con", ["1. First step"]));
+  const v2 = mark(workflowMd("con", ["1. Second step"]));
+  const pkg2 = {
+    v: 1 as const,
+    kind: "workflow" as const,
+    skill: "con",
+    uid: workflowUid("con"),
+    app_key: "",
+    app_name: "",
+    content_sha: sha256(v2),
+    version: "2",
+    steps_version: 1,
+    files: [{ path: "SKILL.md", content: v2 }],
+  };
+
+  // New machine that does not hold con yet: refused
+  const refused = await b.share.install(pkg2, [sha256(v2)]);
+  assert.equal(refused.state, "refused");
+  assert.equal(refused.reason, '"con" cannot be used as a name: Windows keeps it for itself. Choose another.');
+
+  // Machine already holds con: update goes through
+  put(w, path.join(b.dir, "con"), "SKILL.md", v1);
+  w.advance();
+  const updated = await b.share.install(pkg2, [sha256(v1), sha256(v2)]);
+  assert.equal(updated.state, "installed", JSON.stringify(updated));
+  assert.equal(updated.skill, "con");
+});
+
+test("ax21: pull and push keep working for a workflow skill named con that the realm already holds", async (t) => {
+  const w = world(t);
+  const a = machine(w, "a", { pane: false });
+  const b = machine(w, "b", { pane: false, port: 42013 });
+  const v1 = mark(workflowMd("con", ["1. Realm v1"]));
+  const v2 = mark(workflowMd("con", ["1. Realm v2"]));
+  const uid = workflowUid("con");
+  const sha1 = sha256(v1);
+  const sha2 = sha256(v2);
+
+  // Seed realm index and stored package.json as if con v1 was already installed before ax21.
+  const realmDir = path.join(w.root, "realm");
+  const pkg1Dir = path.join(realmDir, uid, sha1);
+  fs.mkdirSync(pkg1Dir, { recursive: true });
+  const pkg1 = {
+    v: 1,
+    kind: "workflow",
+    skill: "con",
+    uid,
+    app_key: "",
+    app_name: "",
+    content_sha: sha1,
+    version: "1",
+    steps_version: 1,
+    files: [{ path: "SKILL.md", content: v1 }],
+  };
+  fs.writeFileSync(path.join(pkg1Dir, "package.json"), JSON.stringify(pkg1));
+  fs.writeFileSync(
+    path.join(realmDir, "index.json"),
+    JSON.stringify({
+      v: 1,
+      skills: {
+        [uid]: {
+          source: "a",
+          identifier: uid,
+          trust_level: "realm",
+          scan_verdict: "safe",
+          content_hash: sha1,
+          install_path: `${uid}/${sha1}`,
+          files: ["SKILL.md"],
+          installed_at: w.now().toISOString(),
+          updated_at: w.now().toISOString(),
+          skill: "con",
+          app_key: "",
+          version: "1",
+          history: [sha1],
+          answered: {},
+          works_on: {},
+        },
+      },
+      refused: {},
+    }),
+  );
+
+  // a has con v2; b already holds con v1.
+  put(w, path.join(a.dir, "con"), "SKILL.md", v2);
+  put(w, path.join(b.dir, "con"), "SKILL.md", v1);
+  w.advance();
+
+  const errors: unknown[] = [];
+  const sync = createSkillSync({
+    realmDir: () => realmDir,
+    self: { name: "a", port: a.port },
+    machines: async () => [{ node: "b", name: "b", online: true }],
+    remote: () => b.port,
+    now: w.now,
+    onError: (e) => errors.push(e),
+  });
+  await sync.tick();
+
+  assert.deepEqual(errors, [], `unexpected sync errors: ${errors.map(String).join("; ")}`);
+  const ix = JSON.parse(fs.readFileSync(path.join(realmDir, "index.json"), "utf8"));
+  assert.equal(ix.skills[uid].content_hash, sha2, "pull should accept v2 of already-held con");
+  assert.equal(ix.refused[`${uid}:${sha2}`], undefined, "pull must not refuse v2 of already-held con");
+  assert.equal(ix.skills[uid].answered.b?.state, "installed", "push + install should update b's already-held con");
 });

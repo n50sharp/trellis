@@ -451,3 +451,92 @@ test("multi-file skill adoption writes supporting files atomically", async (t) =
   assert.ok(s);
   assert.deepEqual(s.files.sort(), ["SKILL.md", "references/guide.md", "scripts/run.sh"]);
 });
+
+test("ax21: arriving new skill named con or holding nul.md is skipped before ledger and disk", async (t) => {
+  const home = tempHome();
+  t.after(() => rmrf(home));
+  const skillsDir = path.join(home, "skills");
+  await fsp.mkdir(skillsDir, { recursive: true });
+
+  const ledger = fakeLedger();
+  const logged: string[] = [];
+  const adopter = createSkillAdopter({
+    skills: skillsDir,
+    runGate: async () => ({ ok: true }),
+    append: ledger.append,
+    log: (msg) => logged.push(msg),
+  });
+
+  const conMsg = '"con" cannot be used as a name: Windows keeps it for itself. Choose another.';
+  const resCon = await adopter({
+    item_id: "w1",
+    version: 1,
+    kind: "skill",
+    proposal_id: "prop-con",
+    skill: {
+      name: "con",
+      files: [{ path: "SKILL.md", content: "---\nname: con\ndescription: d\nversion: 1\n---\nbody\n" }],
+    },
+  });
+  assert.deepEqual(resCon.adopted, []);
+  assert.deepEqual(resCon.skipped, [{ name: "con", reason: conMsg }]);
+  assert.ok(logged.includes(conMsg));
+  assert.equal(await fsp.stat(path.join(skillsDir, "con")).catch(() => null), null);
+
+  const nulMsg = '"nul.md" cannot be used as a name: Windows keeps it for itself. Choose another.';
+  const resNul = await adopter({
+    item_id: "w2",
+    version: 1,
+    kind: "skill",
+    proposal_id: "prop-nul",
+    skill: {
+      name: "good-skill",
+      files: [
+        { path: "SKILL.md", content: "---\nname: good-skill\ndescription: d\nversion: 1\n---\nbody\n" },
+        { path: "references/nul.md", content: "note\n" },
+      ],
+    },
+  });
+  assert.deepEqual(resNul.adopted, []);
+  assert.deepEqual(resNul.skipped, [{ name: "good-skill", reason: nulMsg }]);
+  assert.ok(logged.includes(nulMsg));
+  assert.equal(await fsp.stat(path.join(skillsDir, "good-skill")).catch(() => null), null);
+  assert.equal(ledger.events.length, 0);
+});
+
+test("ax21 guard: an existing skill called con is still updated by adopt", async (t) => {
+  const home = tempHome();
+  t.after(() => rmrf(home));
+  const skillsDir = path.join(home, "skills");
+  const conDir = path.join(skillsDir, "con");
+  await fsp.mkdir(conDir, { recursive: true });
+  await fsp.writeFile(
+    path.join(conDir, "SKILL.md"),
+    "---\nname: con\ndescription: Old\nversion: 1\n---\nOld body\n",
+    "utf8"
+  );
+
+  const ledger = fakeLedger();
+  const adopter = createSkillAdopter({
+    skills: skillsDir,
+    runGate: async () => ({ ok: true }),
+    append: ledger.append,
+  });
+
+  const res = await adopter({
+    item_id: "w3",
+    version: 2,
+    kind: "skill",
+    proposal_id: "prop-con-upd",
+    skill: {
+      name: "con",
+      files: [{ path: "SKILL.md", content: "---\nname: con\ndescription: New\nversion: 2\n---\nNew body\n" }],
+    },
+  });
+  assert.deepEqual(res.adopted, ["con"]);
+  assert.equal(res.skipped.length, 0);
+  const updated = await fsp.readFile(path.join(conDir, "SKILL.md"), "utf8");
+  assert.match(updated, /New body/);
+  assert.equal(ledger.events.length, 1);
+  assert.equal(ledger.events[0]!.payload["op"], "patch");
+});

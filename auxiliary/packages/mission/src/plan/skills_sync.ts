@@ -23,7 +23,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { atomicWriteFile } from "@trellis/aux-sdk";
+import { atomicWriteFile, isWindowsReservedName, windowsReservedNameMessage } from "@trellis/aux-sdk";
 import { parseSkillText as parseFrontmatter } from "../../../skills/src/loader.ts";
 import { SkillStore } from "../../../skills/src/skills.ts";
 import { appKey, packSkill, readSkillFolder, unpackSkill, validatePackage, type SharePackage } from "../learn/share_pack.ts";
@@ -76,7 +76,7 @@ export function packWorkflowSkill(skill: string, md: string, machine: string): S
 }
 
 /** The checks of an arriving workflow package: its shape, hash, share mark, the safety scan and the privacy check again. */
-export function checkWorkflowPackage(raw: unknown): SharePackage {
+export function checkWorkflowPackage(raw: unknown, opts?: { allowReservedName?: boolean }): SharePackage {
   const bad = (reason: string): never => {
     throw new LearnError("E_SHARE_FORMAT", `This shared skill is not accepted: ${reason}.`);
   };
@@ -84,6 +84,7 @@ export function checkWorkflowPackage(raw: unknown): SharePackage {
   const p = raw as SharePackage;
   if (p.v !== 1 || !isWorkflowPackage(p)) bad("it is a kind of package this version does not know");
   if (typeof p.skill !== "string" || !SKILL_NAME_RE.test(p.skill) || p.uid !== workflowUid(p.skill)) bad("its identity is not well formed");
+  if (!opts?.allowReservedName && isWindowsReservedName(p.skill)) throw new LearnError("E_SHARE_FORMAT", windowsReservedNameMessage(p.skill));
   if (p.made_on !== undefined && (typeof p.made_on !== "string" || p.made_on.length > 120)) bad("its source machine is not well formed");
   if (typeof p.version !== "string" || !/^[0-9A-Za-z.-]{1,32}$/.test(p.version)) bad("its version is not well formed");
   if (!Array.isArray(p.files) || p.files.length !== 1 || p.files[0]?.path !== "SKILL.md" || typeof p.files[0].content !== "string") bad("a workflow skill is one SKILL.md");
@@ -99,8 +100,8 @@ export function checkWorkflowPackage(raw: unknown): SharePackage {
 }
 
 /** The one check of every arriving package (an app skill: share_pack.ts; a workflow skill: checkWorkflowPackage). */
-export async function checkPackage(raw: unknown): Promise<SharePackage> {
-  return isWorkflowPackage(raw) ? checkWorkflowPackage(raw) : validatePackage(raw);
+export async function checkPackage(raw: unknown, opts?: { allowReservedName?: boolean }): Promise<SharePackage> {
+  return isWorkflowPackage(raw) ? checkWorkflowPackage(raw, opts) : validatePackage(raw);
 }
 
 export type ShareAudit = (events: Array<{ kind: string; payload: Record<string, unknown>; sensitivity: "internal" }>) => Promise<unknown>;
@@ -543,15 +544,22 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
     install: (raw, history) =>
       queue(async () => {
         if (!enabled()) return { state: "refused" as const, reason: "sharing is switched off on this machine" };
+        const s = await load();
+        const locals = (await scan(s)).locals;
+        const rawUid = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { uid?: unknown }).uid : undefined;
+        const held = typeof rawUid === "string" && locals.some((l) => l.entry.uid === rawUid);
         let pkg: SharePackage;
         try {
-          pkg = await checkPackage(raw);
+          pkg = await checkPackage(raw, { allowReservedName: held });
         } catch (err) {
+          await save(s);
           return refuse(raw, why(err));
         }
-        if (!UID.test(pkg.uid)) return refuse(pkg, "its identity is not well formed");
-        const s = await load();
-        const answer = await place(s, pkg, history, (await scan(s)).locals);
+        if (!UID.test(pkg.uid)) {
+          await save(s);
+          return refuse(pkg, "its identity is not well formed");
+        }
+        const answer = await place(s, pkg, history, locals);
         await save(s);
         return answer;
       }),
@@ -743,7 +751,7 @@ export function createSkillSync(d: SkillSyncDeps): SkillSync {
       try {
         const got = await m.port.get(x.uid);
         try {
-          pkg = await checkPackage(got);
+          pkg = await checkPackage(got, { allowReservedName: Boolean(ix.skills[x.uid]) });
           if (pkg.uid !== x.uid || pkg.content_sha !== x.content_sha) continue; // changed since the list: next pass
         } catch (err) {
           ix.refused[`${x.uid}:${x.content_sha}`] = why(err);
@@ -797,7 +805,7 @@ export function createSkillSync(d: SkillSyncDeps): SkillSync {
           if (mine.some((x) => x.content_sha === e.content_hash)) continue;
           if (m.list.deleted.some((g) => g.uid === uid && g.shas.includes(e.content_hash))) continue;
           if (asked?.sha === e.content_hash && (asked.state === "kept" || asked.state === "hidden" || (asked.state === "refused" && date().getTime() - Date.parse(asked.at) < RETRY_REFUSED_MS))) continue;
-          pkg ??= await checkPackage(JSON.parse(await fs.readFile(path.join(d.realmDir(), e.install_path, "package.json"), "utf8")));
+          pkg ??= await checkPackage(JSON.parse(await fs.readFile(path.join(d.realmDir(), e.install_path, "package.json"), "utf8")), { allowReservedName: true });
           await audit(d.append, "sent", { skill: e.skill, uid, source: e.source, to: m.name, trust_level: e.trust_level, verdict: e.scan_verdict, content_hash: e.content_hash });
           const a = await m.port.install(pkg, e.history);
           e.answered[m.node] = { sha: e.content_hash, state: a.state, at: now(), ...(a.reason ? { reason: a.reason } : {}) };

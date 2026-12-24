@@ -590,7 +590,12 @@ export class SkillStore {
       if (err instanceof ToolError) throw err;
     }
     this.scan(a.content);
-    const before = (await readIfExists(target)) ?? "";
+    const beforeRaw = await readIfExists(target);
+    if (beforeRaw === null) {
+      const badSeg = segs.find((seg) => isWindowsReservedName(seg));
+      if (badSeg) throw new ToolError("E_BAD_REQUEST", windowsReservedNameMessage(badSeg));
+    }
+    const before = beforeRaw ?? "";
     const skillPath = path.join(s.path, SKILL_FILE);
     const skillBefore = await fsp.readFile(skillPath, "utf8");
     const v = await this.nextVersion(s.name, skillBefore, this.rootOf(s));

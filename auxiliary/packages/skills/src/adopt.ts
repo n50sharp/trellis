@@ -21,7 +21,7 @@ import {
   readVersions,
   type Skill,
 } from "./loader.ts";
-import { atomicWriteFile } from "@trellis/aux-sdk";
+import { atomicWriteFile, isWindowsReservedName, windowsReservedNameMessage } from "@trellis/aux-sdk";
 import { type AppendFn } from "./common.ts";
 import { recordCreated, usageFile } from "./usage.ts";
 import { candidateHash, type CoreGatePort, type GateCandidate, type GateResult, runT1Gate } from "./gate.ts";
@@ -336,6 +336,18 @@ export function createSkillAdopter(deps: SkillAdopterDeps): SkillAdopterHandler 
       if (existing && existing.pinned) {
         skipped.push({ name, reason: "pinned" });
         continue;
+      }
+
+      if (!existing) {
+        const badName = isWindowsReservedName(name)
+          ? name
+          : files.flatMap((f) => f.path.split(/[\\/]/).filter(Boolean)).find((seg) => isWindowsReservedName(seg));
+        if (badName) {
+          const reason = windowsReservedNameMessage(badName);
+          deps.log?.(reason);
+          skipped.push({ name, reason });
+          continue;
+        }
       }
 
       // 3. Determine incoming version and check if same/lower version
