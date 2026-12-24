@@ -341,13 +341,13 @@ CARDS = [
    title="v1.5.0 ax17: the core renames aux.toml to auxiliary.toml when it is safe, and a container case proves the Linux move",
    owns=["core/internal/release/settingsfile.go",      # NEW
          "core/internal/release/settingsfile_test.go", # NEW
-         "core/cmd/trellisd/main.go",
+         "core/cmd/trellisd/main.go", "core/cmd/trellisd/doctor.go",
          "core/e2e/e2e009/move_test.go",              # NEW
          "core/e2e/e2e008/harness_test.go", "core/e2e/e2e009/rig_test.go",
          "docs/e2e009.md", LEARN],
    accept=F + " --filter @trellis/go test && (cd core && " + GO + " vet -tags \"$(bash ../scripts/go-tags.sh e2e privileged)\" ./e2e/e2e008/ ./e2e/e2e009/) && echo accept-ok",
    steps=["Design: sections L6, L9, L10, 5.8 and 5.9 of " + AX13 + ". Windows and Linux; the settings folder is the one the core's own defaults give (card ax5).",
-          "One function: when <settings>/aux.toml exists and <settings>/auxiliary.toml does not, rename it. Only when the active agent part is 1.5.0 or newer and no trial is running (the slots state: current, its version, probation_until). Else do nothing. With both files present nothing is renamed. One plain log line when a rename happened or failed; a failure changes nothing else.",
+          "One function: when <settings>/aux.toml exists and <settings>/auxiliary.toml does not, rename it. Only when the active agent part is 1.5.0 or newer and no trial is running (the slots state: current, its version, probation_until). Else do nothing. With both files present nothing is renamed. The help text at core/cmd/trellisd/doctor.go:72 says auxiliary.toml. One plain log line when a rename happened or failed; a failure changes nothing else.",
           "Call it at the start of trellisd serve, after the folder move of ax15, and right after a trial ends as 'promoted' (core/cmd/trellisd/main.go:600-606).",
           "On Windows the old name needs the \\\\?\\ form of the path to be opened for the rename; behind a small seam, so the Linux test covers the logic.",
           "move_test.go, with the build line of the other files there (e2e and privileged), using the rig's helpers without changing them: a container laid out as 1.4.7 does it (old folders, a skill file, a settings file and an aux.toml, the starter and unit of docs/install/linux-agent-part.sh at tag v1.4.7), then the core of this branch starts. Expect: no old path left, the skill and the settings file at the new paths with the same hashes, starter 2, the agent part running, the ledger event. A second run with a kept core whose signature says 1.4.7: nothing moves.",
@@ -358,7 +358,7 @@ CARDS = [
  C(key="ax11", kind="build", who="t3-agy", pts=3, wave=6, after=["ax2", "ax9", "ax10", "ax16", "ax17"], go=GOLX,
    title="v1.5.0 ax11: the guides say one command on Windows, the new folder and file names, and the two test lists are files",
    owns=["docs/INSTALL-WINDOWS.md", "docs/INSTALL.md", "packaging/get/README.md", "docs/MANUAL.md",
-         "docs/voice.md", "docs/fleet-tail.md", "docs/minion-remote-access.md", "docs/traces.md",
+         "docs/voice.md", "scripts/regress-page-chat/README.md", "docs/fleet-tail.md", "docs/minion-remote-access.md", "docs/traces.md",
          "docs/v1.5.0/windows-test-checklist.md",     # NEW
          "docs/v1.5.0/linux-test-checklist.md",       # NEW
          LEARN],
@@ -367,7 +367,7 @@ CARDS = [
           "INSTALL-WINDOWS.md: steps 3.3 and 3.4 become one, 5.3 and 5.4 become one; no 10 minutes; the problems table loses the two lines about the second script and gains the installer's new plain errors; removing Kheira no longer needs the two task lines.",
           "INSTALL.md, the upgrade. Windows: the installer moves the folder; the hand block for 'another Windows machine' (lines 162-174) becomes one line, install.ps1 -From <dir>. Linux: the same five lines, Kheira moves its folders by itself at the first start; a machine updated from the main machine keeps the old names until the update after 1.5.0; a machine whose starter was made by hand runs linux-agent-part.sh once.",
           "INSTALL.md, going back to 1.4.7, both marked 'not yet tried': Windows as ax0 4.4 G6 (run the 1.4.7 installer, restart the task TrellisAux, rename auxiliary.toml back to aux.toml, then delete the folder auxiliary), Linux as ax13 5.7 G8, with one line right after its step 1: mv /var/lib/trellis/auxiliary /var/lib/trellis/slots-1.5.0 (step 5 deletes that folder). Backup: a 1.5.0 backup restores in full only on 1.5.0 or later. The Linux voice folder (line 140).",
-          "The new Linux paths in MANUAL.md:229 and voice.md:124. The settings file is auxiliary.toml in fleet-tail.md, minion-remote-access.md and traces.md, with one line each: a file called aux.toml is still read and is renamed by Kheira.",
+          "The new Linux paths in MANUAL.md:229 and voice.md:124. The settings file is auxiliary.toml in fleet-tail.md, minion-remote-access.md and traces.md, with one line each: a file called aux.toml is still read and is renamed by Kheira. scripts/regress-page-chat/README.md:69: the script asks the machine for the path; a core before 1.5.0 needs REGRESS_CLI_JS set.",
           "Two files with an empty result column: checklists W and R of ax0 4.7, and checklist L of ax13 5.12. State only what the merged code does: read install.ps1, postinst and the mover first and quote their messages exactly."],
    test="the gate line: the old two-step words are gone, the new folder and file names are in each guide, both checklist files exist. Red on main (the guide says 'within 10 minutes').",
    out="product code; docs/v1.5.0/README.md and the two designs; the version number in the guides (the release does that); docs/spec."),
