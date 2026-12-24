@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
@@ -33,6 +35,21 @@ type SetupStatus struct {
 	AuthKeyPresent bool   `json:"authkey_present"`
 	GetDirOK       bool   `json:"get_dir_ok"`
 	OverlordHost   string `json:"overlord_host"`
+}
+
+// localSetupStatus is what GET /ops/setup says in a local group, for the Team page (D4 of
+// docs/v1.5.0/ax20-tailscale-optional.md, card ax26). A Tailscale group answers with SetupStatus alone.
+type localSetupStatus struct {
+	SetupStatus
+	Network         string         `json:"network"`
+	Name            string         `json:"name"`
+	LocalName       string         `json:"local_name,omitempty"`
+	Addr            string         `json:"addr"`
+	Subnets         []netip.Prefix `json:"subnets"`
+	PageFingerprint string         `json:"page_fingerprint"`
+	CertNotAfter    time.Time      `json:"cert_not_after"`
+	AddrChangedFrom string         `json:"addr_changed_from,omitempty"`
+	AddrChangedAt   time.Time      `json:"addr_changed_at,omitzero"`
 }
 
 type setupClaimRecord struct {
@@ -141,8 +158,20 @@ func (r *Runtime) handleSetupStatus(w http.ResponseWriter, q *http.Request) {
 	if !ok {
 		return
 	}
-	st := r.canvas()
-	writeJSON(w, http.StatusOK, InspectSetup(login, st.ConfigPath, st.GetDir, "", r.cfg.StateDir, r.RealmStatus().Host))
+	st, rs := r.canvas(), r.RealmStatus()
+	base := InspectSetup(login, st.ConfigPath, st.GetDir, "", r.cfg.StateDir, rs.Host)
+	if !r.cfg.Local {
+		writeJSON(w, http.StatusOK, base)
+		return
+	}
+	fc, err := budget.LoadFleetConfig(st.ConfigPath)
+	if err != nil {
+		r.cfg.Logf("fleetd: setup status: %v", err)
+	}
+	from, at := r.cfg.PageCert.LastChange()
+	writeJSON(w, http.StatusOK, localSetupStatus{SetupStatus: base, Network: rs.Network, Name: rs.Host, LocalName: rs.LocalName,
+		Addr: rs.Addr, Subnets: slices.DeleteFunc(fc.LocalSubnets[:], func(p netip.Prefix) bool { return !p.IsValid() }),
+		PageFingerprint: rs.PageFingerprint, CertNotAfter: r.cfg.PageCert.NotAfter(), AddrChangedFrom: from, AddrChangedAt: at})
 }
 
 func (r *Runtime) handleSetupAuthKey(w http.ResponseWriter, q *http.Request) {

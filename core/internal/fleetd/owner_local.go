@@ -52,10 +52,14 @@ type ownerDevice struct {
 // ownerDevices is the list of signed-in devices. The running core is the only one that writes its file.
 type ownerDevices struct {
 	r        *Runtime
-	mu       sync.Mutex // held by the callers of the lower-case helpers sweep, find, drop, save and record
+	mu       sync.Mutex // held by the callers of the lower-case helpers sweep, find, drop, save, record, add and end
 	loaded   bool
 	list     []*ownerDevice
 	old, sum string // hash of the file before and after the last save, for the ledger
+
+	code  *ownerCode    // the one live code for a new device, or nil (owner_devices.go)
+	tries []codeTry     // sign-in tries of the last minute
+	ahead time.Duration // tests move the clock of codes and tries
 }
 
 // ownerNow has no monotonic part, which stands still while a machine sleeps.
@@ -236,10 +240,16 @@ func (o *ownerDevices) hold(q *http.Request, d *ownerDevice) {
 	}()
 }
 
-// signIn adds the browser of q as a device and gives it the cookie. A full list loses the device not used for longest.
+// signIn adds the browser of q as a device, for the owner link.
 func (o *ownerDevices) signIn(w http.ResponseWriter, q *http.Request) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	return o.add(w, q, "device added: ")
+}
+
+// add adds the browser of q as a device and gives it the cookie; what starts the ledger event. A full list loses the
+// device not used for longest. mu is held.
+func (o *ownerDevices) add(w http.ResponseWriter, q *http.Request, what string) error {
 	if err := o.sweep(); err != nil {
 		return err
 	}
@@ -259,7 +269,7 @@ func (o *ownerDevices) signIn(w http.ResponseWriter, q *http.Request) error {
 	for _, l := range lost {
 		o.record(Principal, "device signed out to make room: "+l.label())
 	}
-	o.record("human:"+localOwnerLogin, "device added: "+d.label())
+	o.record("human:"+localOwnerLogin, what+d.label())
 	setOwnerCookie(w, secret, ownerCookieAge)
 	return nil
 }
@@ -345,6 +355,7 @@ func (r *Runtime) claimLocal(w http.ResponseWriter, q *http.Request, st *canvasS
 
 // localRoutes are the routes only a local group has.
 func (r *Runtime) localRoutes(mux *http.ServeMux) {
+	r.deviceRoutes(mux) // owner_devices.go
 	mux.HandleFunc("POST /ops/owner/signout", func(w http.ResponseWriter, q *http.Request) {
 		if _, ok := r.missionOwner(w, q); !ok {
 			return
@@ -373,8 +384,13 @@ func (o *ownerDevices) signOut(q *http.Request) error {
 	if d == nil {
 		return nil
 	}
+	return o.end(d, "device signed out: ")
+}
+
+// end signs d out and writes that down; what starts the ledger event. mu is held.
+func (o *ownerDevices) end(d *ownerDevice, what string) error {
 	o.drop(func(e *ownerDevice) bool { return e == d })
 	err := o.save()
-	o.record("human:"+localOwnerLogin, "device signed out: "+d.label())
+	o.record("human:"+localOwnerLogin, what+d.label())
 	return err
 }
