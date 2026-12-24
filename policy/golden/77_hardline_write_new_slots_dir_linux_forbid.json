@@ -1,0 +1,23 @@
+{
+  "name": "hardline_write_new_slots_dir_linux_forbid",
+  "description": "Hard line: writing under the new Linux auxiliary slots dir is forbidden even under a broad permit",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "/var/lib/trellis/auxiliary/a/main.js"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-harness-paths"
+    ],
+    "hardline": true
+  }
+}

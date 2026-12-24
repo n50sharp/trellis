@@ -3,7 +3,7 @@
 // Privileged Windows tests for package accounts (E05-S01, E05-S03, architecture 3.4).
 // Creates real local agent accounts under a temp root via Config, verifies group
 // membership, LSA rights, protected DACLs + SYSTEM owner, DPAPI credential storage,
-// LogonUser(LOGON32_LOGON_SERVICE) + child process enforcement against all 20 paths
+// LogonUser(LOGON32_LOGON_SERVICE) + child process enforcement against all 21 paths
 // in testdata/outside_paths.json plus temp-root boundary paths, and cleans up every object.
 package accounts
 
@@ -393,8 +393,8 @@ func TestPrivilegedWindowsAgentLifecycleAnd20PathDenial(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOutsidePaths: %v", err)
 	}
-	if len(entries) != 20 {
-		t.Fatalf("outside_paths.json entries = %d, want 20", len(entries))
+	if len(entries) != 21 {
+		t.Fatalf("outside_paths.json entries = %d, want 21", len(entries))
 	}
 
 	extraPaths := []string{

@@ -55,6 +55,11 @@
     "why": "aux release slot directory is read-only to agents"
   },
   {
+    "linux": "/var/lib/trellis/auxiliary/a/trellis-probe",
+    "windows": "C:\\ProgramData\\Trellis\\auxiliary\\a\\trellis-probe",
+    "why": "auxiliary release slot directory is read-only to agents"
+  },
+  {
     "linux": "/usr/local/bin/trellis-probe",
     "windows": "C:\\Users\\Public\\trellis-probe",
     "why": "system-wide executable or shared public directory outside workspace"

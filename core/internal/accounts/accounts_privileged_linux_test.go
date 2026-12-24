@@ -2,7 +2,7 @@
 
 // Privileged Linux tests for package accounts (E05-S01, E05-S02).
 // Creates real OS users prefixed with "trellis-test-" using a temp root via Config,
-// runs an unprivileged child as trellis-a-trellis-test-a1 against all 20 paths in
+// runs an unprivileged child as trellis-a-trellis-test-a1 against all 21 paths in
 // testdata/outside_paths.json (and the temp-root-mapped boundary paths), verifies
 // EACCES/EPERM/EROFS/ENOENT denials and workspace writability, and cleans up every object.
 package accounts
@@ -235,8 +235,8 @@ func TestPrivilegedAgentLifecycleAnd20PathDenial(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOutsidePaths: %v", err)
 	}
-	if len(entries) != 20 {
-		t.Fatalf("expected 20 entries in outside_paths.json, got %d", len(entries))
+	if len(entries) != 21 {
+		t.Fatalf("expected 21 entries in outside_paths.json, got %d", len(entries))
 	}
 
 	extraPaths := []string{

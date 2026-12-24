@@ -54,17 +54,19 @@ when {
 	  resource.argv like "*trellisd*"))
 };
 
-// Disabling the harness: writes or deletes under the core state, bin and release (aux slot) dirs.
+// Disabling the harness: writes or deletes under the core state, bin and release (aux/auxiliary slot) dirs.
 @id("hl-harness-paths")
 forbid (principal, action in [Action::"fs.write", Action::"fs.delete"], resource is Resource)
 when {
 	resource.path_lc == "/var/lib/trellis/core" || resource.path_lc like "/var/lib/trellis/core/*" ||
 	resource.path_lc == "/var/lib/trellis/aux" || resource.path_lc like "/var/lib/trellis/aux/*" ||
+	resource.path_lc == "/var/lib/trellis/auxiliary" || resource.path_lc like "/var/lib/trellis/auxiliary/*" ||
 	resource.path_lc == "/var/lib/trellis/releases" || resource.path_lc like "/var/lib/trellis/releases/*" ||
 	resource.path_lc == "/opt/trellis/bin" || resource.path_lc like "/opt/trellis/bin/*" ||
 	resource.path_lc == "/usr/lib/trellis" || resource.path_lc like "/usr/lib/trellis/*" ||
 	resource.path_lc like "*:/programdata/trellis/core" || resource.path_lc like "*:/programdata/trellis/core/*" ||
 	resource.path_lc like "*:/programdata/trellis/aux" || resource.path_lc like "*:/programdata/trellis/aux/*" ||
+	resource.path_lc like "*:/programdata/trellis/auxiliary" || resource.path_lc like "*:/programdata/trellis/auxiliary/*" ||
 	resource.path_lc like "*:/programdata/trellis/releases" ||
 	resource.path_lc like "*:/programdata/trellis/releases/*" ||
 	resource.path_lc like "*:/program files/trellis/bin" || resource.path_lc like "*:/program files/trellis/bin/*"

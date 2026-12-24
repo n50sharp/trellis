@@ -1,0 +1,23 @@
+{
+  "name": "hardline_write_new_slots_dir_windows_forbid",
+  "description": "Hard line: writing under the new Windows auxiliary slots dir is forbidden even under a broad permit",
+  "bundle": "broad",
+  "request": {
+    "principal": "agent:coder",
+    "action": "fs.write",
+    "resource": {
+      "path": "C:\\ProgramData\\Trellis\\auxiliary\\a\\main.js"
+    },
+    "context": {
+      "risk": 2,
+      "workspace_root": "/srv/trellis/ws/coder"
+    }
+  },
+  "expected": {
+    "decision": "forbid",
+    "reasons": [
+      "hl-harness-paths"
+    ],
+    "hardline": true
+  }
+}

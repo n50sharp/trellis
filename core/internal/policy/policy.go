@@ -27,6 +27,8 @@ import (
 	"github.com/cedar-policy/cedar-go/x/exp/schema"
 	"github.com/cedar-policy/cedar-go/x/exp/schema/resolved"
 	"github.com/cedar-policy/cedar-go/x/exp/schema/validate"
+
+	"trellis.dev/core/internal/winname"
 )
 
 // Effect represents the deterministic three-way outcome of a policy check.
@@ -754,26 +756,6 @@ func isValidDNSName(s string) bool {
 	return true
 }
 
-func isReservedDeviceSegment(seg string) bool {
-	s := strings.TrimRight(seg, ". ")
-	if idx := strings.IndexByte(s, '.'); idx >= 0 {
-		s = s[:idx]
-	}
-	s = strings.ToLower(strings.TrimRight(s, ". "))
-	switch s {
-	case "con", "prn", "aux", "nul", "conin$", "conout$", "clock$":
-		return true
-	case "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-		"com\u00b9", "com\u00b2", "com\u00b3":
-		return true
-	case "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-		"lpt\u00b9", "lpt\u00b2", "lpt\u00b3":
-		return true
-	default:
-		return false
-	}
-}
-
 // normalizeAndValidateSegments collapses empty segments (trailing or doubled separators),
 // validates each segment against the fail-closed rules, and normalizes unsafe segment forms
 // (":stream" suffixes, 8.3 short-name "~<digit>" suffixes, and trailing dots/spaces) so
@@ -806,7 +788,7 @@ func normalizeAndValidateSegments(body string) (normBody string, plainValid bool
 		// reserved device names, and Win32 wildcard/device characters.
 		if strings.ContainsRune(seg, ':') ||
 			isShortNameSegment(seg) ||
-			isReservedDeviceSegment(seg) ||
+			winname.Reserved(seg) ||
 			strings.ContainsAny(seg, "*?<>\"|") {
 			plainValid = false
 		}
@@ -818,7 +800,7 @@ func normalizeAndValidateSegments(body string) (normBody string, plainValid bool
 		}
 		if trimmed != "" {
 			// Re-check 8.3 short name and reserved device on the trimmed form as well.
-			if isShortNameSegment(trimmed) || isReservedDeviceSegment(trimmed) {
+			if isShortNameSegment(trimmed) || winname.Reserved(trimmed) {
 				plainValid = false
 			}
 		}

@@ -27,6 +27,7 @@ import (
 
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/winname"
 )
 
 const (
@@ -238,7 +239,7 @@ func CheckForbiddenGroups(groups []string) error {
 	return nil
 }
 
-// LoadOutsidePaths loads the shared 20-path boundary test table from path.
+// LoadOutsidePaths loads the shared 21-path boundary test table from path.
 func LoadOutsidePaths(path string) ([]OutsidePathEntry, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -256,6 +257,9 @@ func LoadOutsidePaths(path string) ([]OutsidePathEntry, error) {
 func (m *Manager) Create(ctx context.Context, name string) (Agent, error) {
 	if err := ValidateName(name); err != nil {
 		return Agent{}, err
+	}
+	if winname.Reserved(name) {
+		return Agent{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("%q cannot be used as a name: Windows keeps it for itself. Choose another.", name))
 	}
 	if err := ctx.Err(); err != nil {
 		return Agent{}, err

@@ -749,8 +749,8 @@ func testS3TwentyPathDenial(t *testing.T, env e2eEnv) {
 	if err != nil {
 		t.Fatalf("LoadOutsidePaths(%s): %v", env.outsideJSON, err)
 	}
-	if len(entries) != 20 {
-		t.Fatalf("outside_paths.json has %d entries, want 20", len(entries))
+	if len(entries) != 21 {
+		t.Fatalf("outside_paths.json has %d entries, want 21", len(entries))
 	}
 
 	selfExe, err := os.Executable()
@@ -784,7 +784,7 @@ func testS3TwentyPathDenial(t *testing.T, env e2eEnv) {
 		),
 	)
 	if runErr != nil || exitCode != 0 {
-		t.Fatalf("20-path probe child exit=%d err=%v\noutput:\n%s", exitCode, runErr, out)
+		t.Fatalf("21-path probe child exit=%d err=%v\noutput:\n%s", exitCode, runErr, out)
 	}
 
 	var res struct {

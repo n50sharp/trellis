@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -263,11 +264,11 @@ func TestOutsidePathsTestdata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOutsidePaths: %v", err)
 	}
-	if len(entries) != 20 {
-		t.Fatalf("outside_paths.json has %d entries, want 20", len(entries))
+	if len(entries) != 21 {
+		t.Fatalf("outside_paths.json has %d entries, want 21", len(entries))
 	}
-	seenLinux := make(map[string]bool, 20)
-	seenWin := make(map[string]bool, 20)
+	seenLinux := make(map[string]bool, 21)
+	seenWin := make(map[string]bool, 21)
 	for i, e := range entries {
 		if strings.TrimSpace(e.Linux) == "" {
 			t.Errorf("entry[%d] empty linux path", i)
@@ -356,5 +357,48 @@ func TestWindowsUserNameFitsTheLimit(t *testing.T) {
 	a, b := windowsUserName("overlord-assist"), windowsUserName("overlord-assistant")
 	if a == b || windowsUserName("overlord-assist") != a {
 		t.Errorf("shortened names must be stable and distinct: %q %q", a, b)
+	}
+}
+
+func TestCreateRefusesReservedWindowsName(t *testing.T) {
+	if err := ValidateName("con"); err != nil {
+		t.Fatalf("ValidateName(con) unexpected error: %v", err)
+	}
+
+	tmp := t.TempDir()
+	mgr, err := NewManager(Config{
+		HomesDir:      filepath.Join(tmp, "agents"),
+		WorkspacesDir: filepath.Join(tmp, "ws"),
+		ArchiveDir:    filepath.Join(tmp, "archive"),
+		StateDir:      filepath.Join(tmp, "core"),
+		SameUser:      true,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	ctx := context.Background()
+
+	for _, name := range []string{"con", "nul", "prn", "aux", "com1", "lpt9"} {
+		_, err := mgr.Create(ctx, name)
+		wantMsg := fmt.Sprintf("%q cannot be used as a name: Windows keeps it for itself. Choose another.", name)
+		if err == nil {
+			t.Errorf("Create(%q) succeeded, want error %q", name, wantMsg)
+		} else {
+			if !strings.Contains(err.Error(), errs.E_BAD_REQUEST) {
+				t.Errorf("Create(%q) error = %q, want code %s", name, err.Error(), errs.E_BAD_REQUEST)
+			}
+			if !strings.Contains(err.Error(), wantMsg) {
+				t.Errorf("Create(%q) error = %q, want substring %q", name, err.Error(), wantMsg)
+			}
+		}
+		if _, statErr := os.Stat(mgr.HomePath(name)); !os.IsNotExist(statErr) {
+			t.Errorf("HomePath(%q) exists or unexpected stat error after refused Create: %v", name, statErr)
+		}
+	}
+
+	for _, name := range []string{"console", "auxiliary", "com10"} {
+		if _, err := mgr.Create(ctx, name); err != nil {
+			t.Errorf("Create(%q) unexpected error: %v", name, err)
+		}
 	}
 }
