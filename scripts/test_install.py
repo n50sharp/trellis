@@ -12,6 +12,7 @@ import http.server
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -350,6 +351,24 @@ class AuxStagingStructureTest(unittest.TestCase):
         self.assertIn("Test-TrellisFile $sums $f", body)
         self.assertIn("core-only install", text)
         self.assertNotIn("aux bundle", text)
+
+    def test_install_ps1_asks_after_the_checks_and_before_any_change(self):
+        """v1.5.0 ax31: whoever types an answer has files that are whole, and nothing on the machine was changed yet."""
+        text = (INSTALL_SH.parent / "install.ps1").read_text()
+        body = text[text.index("function Install-Trellis {"):text.index("# --- TrellisBoot service helpers")]
+        checked, change = body.index("checksums ok"), body.index("$PSCmdlet.ShouldProcess")
+        callers = [m.group(1) for m in re.finditer(r"^function ([\w-]+)(?:[^\n]*}$|.*?^})", text, re.S | re.M)
+                   if m.group(1) != "Install-Trellis" and "Read-Host" in m.group(0)]
+        asks = [m.start() for n in ["Read-Host", *callers] for m in re.finditer(r"(?<![\w-])%s(?![\w-])" % n, body)]
+        self.assertTrue(asks, "Install-Trellis asks nothing")
+        self.assertTrue(all(checked < a < change for a in asks), (checked, asks, change))
+
+    def test_install_ps1_knows_the_join_line_of_a_local_group(self):
+        text = (INSTALL_SH.parent / "install.ps1").read_text()
+        parser = text[text.index("function ConvertFrom-TrellisJoinArg"):text.index("function Get-TrellisSha256")]
+        for want in ("'net'", "'overlord_addr'", "bad net"):
+            self.assertIn(want, parser)
+        self.assertIn('"overlord_addr":"', text)   # in pin.json
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):

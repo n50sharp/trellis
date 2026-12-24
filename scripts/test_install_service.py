@@ -12,13 +12,30 @@ class InstallServiceText(unittest.TestCase):
         cls.text = PS1.read_text(encoding="utf-8")
 
     def func_body(self, name):
-        m = re.search(r"^function %s\b.*?^}" % re.escape(name), self.text, re.S | re.M)
+        m = re.search(r"^function %s(?![\w-])(?:[^\n]*}$|.*?^})" % re.escape(name), self.text, re.S | re.M)
         self.assertIsNotNone(m, name)
         return m.group(0)
 
     def func_code(self, name):
         """The function without its comment lines, so that order checks see calls and not words."""
         return "\n".join(x for x in self.func_body(name).splitlines() if not x.lstrip().startswith("#"))
+
+    def first_call(self, body, name, last=False):
+        """Where the code of a function first (or last) comes to a name: in its own text, or by calling a function that does."""
+        code = {m.group(1): self.func_code(m.group(1)) for m in re.finditer(r"^function ([\w-]+)", self.text, re.M) if m.group(1) != "Install-Trellis"}
+        names = {name}
+        while True:
+            more = {f for f, text in code.items() if f not in names and any(self.calls(text, n) for n in names)}
+            if not more:
+                break
+            names |= more
+        found = [i for n in names for i in self.calls(body, n)]
+        self.assertTrue(found, name)
+        return max(found) if last else min(found)
+
+    @staticmethod
+    def calls(text, name):
+        return [m.start() for m in re.finditer(r"(?<![\w$-])(?<!function )%s(?![\w-])" % re.escape(name), text)]
 
     def test_install_line_and_start(self):
         self.assertRegex(self.text, r"& \$boot install --bin-dir \$Bin --state-dir \$State")
@@ -122,6 +139,32 @@ class InstallServiceText(unittest.TestCase):
 
     def test_uninstall_removes_the_owner_keys_copy(self):
         self.assertIn("owner-keys.json", self.func_code("Uninstall-Trellis"))
+
+    def test_local_group_rules_and_certificate_in_order(self):
+        """v1.5.0 ax31: the rules after the rights of the data folder and before the service starts; the certificate, which the core
+        writes when it starts, after that and before trellisd setup prints the link."""
+        body = self.func_code("Install-Trellis")
+        start = body.index("try { Start-Service -Name $ServiceName }")
+        self.assertLess(body.index("Protect-DataFolder"), self.first_call(body, "New-NetFirewallRule"))
+        self.assertLess(self.first_call(body, "New-NetFirewallRule"), start)
+        self.assertLess(start, self.first_call(body, "Open-RootStore", last=True))
+        self.assertLess(self.first_call(body, "Open-RootStore", last=True), body.index("Invoke-Trellisd setup"))
+
+    def test_one_place_for_the_firewall_and_for_the_trusted_roots(self):
+        """The tests fake these by name, so nothing else may reach them; and Kheira never changes what Windows calls a network."""
+        code = "\n".join(x for x in self.text.splitlines() if not x.lstrip().startswith("#"))
+        self.assertEqual(len(self.calls(code, "New-NetFirewallRule")), 1)
+        store = self.func_code("Open-RootStore")
+        self.assertIn("X509Store", store)
+        self.assertEqual(code.count("X509Store"), store.count("X509Store"))
+        for never in ("Set-NetConnectionProfile", "Set-NetFirewallRule", "Import-Certificate", "certutil", "netsh"):
+            self.assertNotIn(never, code)
+
+    def test_uninstall_and_check_walk_the_removal_plan(self):
+        for name in ("Uninstall-Trellis", "Test-TrellisClean"):
+            self.assertGreaterEqual(self.first_call(self.func_code(name), "Get-LocalRemovalPlan"), 0)
+        body = self.func_code("Uninstall-Trellis")
+        self.assertLess(body.index("ShouldProcess"), self.first_call(body, "Remove-NetFirewallRule"))
 
 
 if __name__ == "__main__":

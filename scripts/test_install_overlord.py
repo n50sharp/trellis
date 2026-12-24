@@ -52,6 +52,23 @@ class OverlordInstall(unittest.TestCase):
         self.assertEqual(len(re.findall(r"& \$boot install ", TEXT)), 1)
         self.assertLess(TEXT.index("& $boot install "), TEXT.index("Invoke-Trellisd setup"))
 
+    def test_network_and_address_switches(self):
+        for want in ("[string]$Network", "[string]$Address"):
+            self.assertIn(want, TEXT[:TEXT.index("$ErrorActionPreference")])
+        for want in ("-Network", "-Address"):   # the usage at the top of the script
+            self.assertIn(want, TEXT[:TEXT.index("#>")])
+
+    def test_the_link_line_is_for_tailscale_only(self):
+        self.assertEqual(TEXT.count("overlord installed; open the link above to finish setup"), 1)
+        body = TEXT[TEXT.index("function Install-Trellis {"):]
+        three = body.index("main machine installed. Connection: local network") if "main machine installed. Connection: local network" in body else -1
+        self.assertLess(three, body.index("Invoke-Trellisd setup"))
+        self.assertIn("main machine installed. Connection: local network", TEXT)
+
+    def test_a_local_group_has_no_key_file(self):
+        self.assertRegex(TEXT, r'network = \S*"local')
+        self.assertIn("local_subnets = ", TEXT)
+
     def test_uninstall_unchanged(self):
         self.assertIn("function Uninstall-Trellis", TEXT)
         self.assertIn("-Overlord is an install switch", TEXT)

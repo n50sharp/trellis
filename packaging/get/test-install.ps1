@@ -183,12 +183,75 @@ foreach ($n in 'aux-windows-amd64.tar', 'aux-windows-amd64.sig.json', 'owner-key
 function Read-Text([string]$Path) { return [System.IO.File]::ReadAllText($Path) }
 function In-Data([string[]]$Names) { $p = $DataDir; foreach ($n in $Names) { $p = Join-Path $p $n }; return $p }
 
+# The firewall, the trusted roots and the name of the fake machine, in a file of their own: the two wrappers of section 3 and 5b use
+# them too. They work on $fk.Rules, $fk.Certs and $fk.HostName. Aliases, because PowerShell finds an alias before a function, so also
+# before the function of an installer that is run as a script.
+$netFakes = Join-Path $tmp 'net-fakes.ps1'
+[System.IO.File]::WriteAllText($netFakes, @'
+function Get-NetFirewallRule {
+    [CmdletBinding()] param([string[]]$DisplayName)
+    [void]$fk.Calls.Add("get-rule $($DisplayName -join ',')")
+    $found = @($fk.Rules | Where-Object { $DisplayName -contains $_.DisplayName })
+    if ($found.Count -eq 0) { Write-Error "stub: no firewall rule $DisplayName" }   # as the real one
+    $found
+}
+function Remove-NetFirewallRule {
+    [CmdletBinding(SupportsShouldProcess = $true)] param([Parameter(Mandatory = $true, ValueFromPipeline = $true)][object[]]$InputObject)
+    process { foreach ($r in $InputObject) { [void]$fk.Calls.Add("remove-rule $($r.DisplayName)"); $fk.Rules = @($fk.Rules | Where-Object { $_.Name -ne $r.Name }) } }
+}
+function New-NetFirewallRule {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param([string]$DisplayName, [string]$Description, [string]$Direction, [string]$Action, [string]$Protocol, [string[]]$LocalPort, [string[]]$Profile, [string[]]$RemoteAddress)
+    [void]$fk.Calls.Add("add-rule $DisplayName")
+    $rule = [pscustomobject]@{
+        Name = [guid]::NewGuid().ToString(); DisplayName = $DisplayName; Description = $Description; Direction = $Direction; Action = $Action
+        Protocol = $Protocol; LocalPort = $LocalPort; Profile = $Profile; RemoteAddress = $RemoteAddress
+    }
+    $fk.Rules = @($fk.Rules) + $rule
+    $rule
+}
+function Open-FakeStore([string]$Access) {
+    [void]$fk.Calls.Add("store-open $Access"); $fk.StoresOpen++
+    $store = New-Object psobject -Property @{ Access = $Access }
+    $store | Add-Member ScriptProperty Certificates {   # a new list each time, as the real one
+        $all = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection
+        foreach ($c in $fk.Certs) { [void]$all.Add($c) }
+        return , $all
+    }
+    $store | Add-Member ScriptMethod Add {
+        param($Cert) if ($this.Access -ne 'ReadWrite') { throw 'stub: access denied' }
+        [void]$fk.Calls.Add("store-add $($Cert.Subject)"); $fk.Certs = @($fk.Certs | Where-Object { $_.Thumbprint -ne $Cert.Thumbprint }) + $Cert
+    }
+    $store | Add-Member ScriptMethod Remove {
+        param($Cert) if ($this.Access -ne 'ReadWrite') { throw 'stub: access denied' }
+        [void]$fk.Calls.Add("store-remove $($Cert.Subject)"); $fk.Certs = @($fk.Certs | Where-Object { $_.Thumbprint -ne $Cert.Thumbprint })
+    }
+    $store | Add-Member ScriptMethod Close { $fk.StoresOpen-- }
+    return $store
+}
+function Get-FakeHostName { return $fk.HostName }
+Set-Alias Open-RootStore Open-FakeStore
+Set-Alias Get-ThisHostName Get-FakeHostName
+'@)
+# Real certificates made in memory; no store of this machine is opened for them. The same name gives the same certificate.
+$testCerts = @{}
+function New-TestCert([string]$Subject) {
+    $ask = New-Object System.Security.Cryptography.X509Certificates.CertificateRequest($Subject, [System.Security.Cryptography.ECDsa]::Create(), [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+    $made = $ask.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(30))
+    return New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList (, [byte[]]$made.RawData)   # without the key
+}
+function Get-TestCert([string]$Subject) { if (-not $testCerts[$Subject]) { $testCerts[$Subject] = New-TestCert $Subject }; return $testCerts[$Subject] }
+function To-Pem($Cert) {   # what the core writes: PEM with LF line ends
+    return "-----BEGIN CERTIFICATE-----`n$(([Convert]::ToBase64String($Cert.RawData) -replace '.{64}', "`$0`n").TrimEnd())`n-----END CERTIFICATE-----`n"
+}
+
 function Use-Machine([string]$Name) {
     $script:DataDir = Join-Path $tmp $Name
     $script:Bin = In-Data 'pf-bin'; $script:State = In-Data 'core'; $script:ConfigDir = In-Data 'config'; $script:LogsDir = In-Data 'logs'
     $script:Fleetd = In-Data 'core', 'fleetd'; $script:PinFile = In-Data 'core', 'fleetd', 'pin.json'; $script:ConfigFile = In-Data 'config', 'core.toml'
     $script:PolicyDir = In-Data 'policy'; $script:BrowserDir = In-Data 'pf-browser'
     $script:From = ''; $script:JoinArg = ''; $script:DesktopUser = ''; $script:Overlord = $false; $script:CoreOnly = $false
+    $script:Network = ''; $script:Address = ''; $script:AuthKeyFile = ''
     $script:Mode = 'system'; $script:AgentWaitS = 1; $script:WaitS = 1; $script:RetryS = 0; $script:plan = @()
     $slot = In-Data 'slot-b'
     foreach ($d in $Bin, $State, $ConfigDir, $slot) { [void][System.IO.Directory]::CreateDirectory($d) }
@@ -199,10 +262,16 @@ function Use-Machine([string]$Name) {
         Tasks = @{}; Service = ''   # the state of each task and of the service TrellisBoot; no entry or '' = not there
         StartFails = $false; OnStart = { }; Writer = $null; Procs = @()
         Installed = ''; RegisterFails = $false; AtProtect = $null
+        Link = '{"state":"connected","node_id":"n1"}'; Setup = 'stub: what trellisd setup prints'   # what the core answers
+        # The network side. Nobody can be asked; a question that has no answer in Answers is an error, so no test can wait for one.
+        Admin = $true; CanAsk = $false; Answers = @(); Asked = New-Object System.Collections.ArrayList; FactsRead = 0
+        Facts = @{ Addresses = @(@{ Address = '192.168.1.20'; Prefix = 24; Adapter = 'Ethernet'; Network = 'HomeNet'; Category = 'Private' }); TakenPorts = @() }
+        Rules = @(); Certs = @(); StoresOpen = 0; HostName = 'NGOM-PC'; CaText = ''   # the ca.crt the core writes when it starts ('' = none)
     }
 }
 
 function Invoke-Faked([scriptblock]$Do) {
+    . $netFakes
     function Add-Call([string]$Line) { [void]$fk.Calls.Add($Line) }
     function Invoke-Trellisd {
         $line = $args -join ' '; $rc = 0
@@ -211,17 +280,29 @@ function Invoke-Faked([scriptblock]$Do) {
         elseif ($line -like 'ctl slot-dir *') { $rc = $fk.SlotRc; if ($rc -eq 0) { $fk.Slot } }
         elseif ($line -like 'ctl agent list *') { $rc = $fk.ListRc; if ($rc -eq 0) { $fk.Agents } }
         elseif ($line -like 'ctl agent create *') { $rc = $fk.CreateRc; if ($rc -eq 0) { $fk.Agents += "$($args[-1])`ttrellis-a-2`t0`thome`tws" } }
-        elseif ($line -like 'realm status *') { '{"state":"connected","node_id":"n1"}' }
+        elseif ($line -like 'realm status *') { $fk.Link }
+        elseif ($line -like 'setup *') { Write-Host $fk.Setup }
         $global:LASTEXITCODE = $rc
     }
     function Assert-CanInstall { }
+    function Test-Admin { return $fk.Admin }
+    function Test-CanAsk { return $fk.CanAsk }
+    function Get-LocalNetworkFacts { $fk.FactsRead++; return $fk.Facts }
+    function Read-Host([string]$Prompt) {
+        [void]$fk.Asked.Add($Prompt); Write-Host "<asked> $Prompt"
+        if ($fk.Answers.Count -eq 0) { throw 'stub: a question that nobody expected' }
+        $typed = $fk.Answers[0]; $fk.Answers = @($fk.Answers | Select-Object -Skip 1); return $typed
+    }
     function Get-InstalledAgentVersion { return $fk.Installed }
     function Register-BootService { Add-Call 'register-service'; if ($fk.RegisterFails) { throw 'E6: stub: cannot register the service' }; $fk.Service = 'Stopped' }
     function Get-Process { }
     function sc.exe { Add-Call 'sc'; $global:LASTEXITCODE = 0 }
     function takeown.exe { Add-Call 'takeown'; $global:LASTEXITCODE = 0 }
     function Get-Service([string]$Name) { if ($Name -eq 'TrellisBoot' -and $fk.Service -ne '') { [pscustomobject]@{ Name = $Name; Status = $fk.Service } } }
-    function Start-Service([string]$Name) { Add-Call "start-service $Name"; $fk.Service = 'Running' }
+    function Start-Service([string]$Name) {
+        Add-Call "start-service $Name"; $fk.Service = 'Running'
+        if ($fk.CaText -ne '') { [void][System.IO.Directory]::CreateDirectory((In-Data 'core', 'lan')); [System.IO.File]::WriteAllText((In-Data 'core', 'lan', 'ca.crt'), $fk.CaText) }
+    }
     function Stop-Service([string]$Name) { Add-Call "stop-service $Name"; $fk.Service = 'Stopped' }
     function Get-ScheduledTask([string]$TaskName) { if ($fk.Tasks[$TaskName]) { [pscustomobject]@{ TaskName = $TaskName; State = $fk.Tasks[$TaskName] } } }
     function Start-ScheduledTask([string]$TaskName) {
@@ -359,7 +440,7 @@ function Set-KeptCore([string]$Version) {
 
 $oldVars = @{}
 $pathVars = 'DataDir', 'Bin', 'State', 'ConfigDir', 'LogsDir', 'Fleetd', 'PinFile', 'ConfigFile', 'PolicyDir', 'BrowserDir', 'From'
-foreach ($v in $pathVars + @('Mode', 'AgentWaitS', 'WaitS', 'RetryS', 'JoinArg', 'Overlord', 'CoreOnly', 'DesktopUser')) { $oldVars[$v] = Get-Variable -Name $v -ValueOnly -ErrorAction SilentlyContinue }
+foreach ($v in $pathVars + @('Mode', 'AgentWaitS', 'WaitS', 'RetryS', 'JoinArg', 'Overlord', 'CoreOnly', 'DesktopUser', 'Network', 'Address', 'AuthKeyFile')) { $oldVars[$v] = Get-Variable -Name $v -ValueOnly -ErrorAction SilentlyContinue }
 try {
     Use-Machine 'm-empty'
     Try-Check 'MAIN: empty machine: the plan has every step in order and running it writes a starter that asks the core for the slot folder' {
@@ -716,14 +797,20 @@ try {
         $script:mineWas = Get-Hashes @($mine.Keys)
         [System.IO.File]::WriteAllText($ConfigFile, $coreToml); [System.IO.File]::WriteAllText((In-Data 'aux-run.cmd'), $oldStarter)
         if ($canBuild) { Set-KeptCore '1.4.7' }
+        Use-ReadyAgent
+    }
+    function Use-ReadyAgent {   # the agent part says that it is ready as soon as its task starts
         [void][System.IO.Directory]::CreateDirectory($LogsDir); $log = Join-Path $LogsDir 'trellis-aux.log'
         $fk.OnStart = { [System.IO.File]::AppendAllText($log, "aux-node ready`n") }.GetNewClosure()
     }
     function Invoke-Installer { [CmdletBinding(SupportsShouldProcess = $true)] param() Install-Trellis }
     # Refuses to run when a function to fake is missing (an older installer would reach the real service) or a folder is not a temp one.
-    function Run-Upgrade {
+    # -Group: a run that only an installer with local groups can do; it and every such installer must have the functions of the network side.
+    $hasNetwork = (Get-Command $install).Parameters.ContainsKey('Network')
+    function Run-Upgrade([switch]$Group) {
         $script:code = -1; $fk.Calls.Clear()
-        foreach ($f in 'Assert-CanInstall', 'Register-BootService') {
+        $toFake = @('Assert-CanInstall', 'Register-BootService') + $(if ($Group -or $hasNetwork) { 'Test-Admin', 'Test-CanAsk', 'Get-LocalNetworkFacts', 'Get-ThisHostName', 'Open-RootStore' })
+        foreach ($f in $toFake) {
             if (-not (Get-Command $f -ErrorAction SilentlyContinue)) { throw "not run: this installer has no function $f" }
         }
         foreach ($v in $pathVars) { if (-not (Get-Variable -Name $v -ValueOnly).StartsWith((Join-Path $tmp ''))) { throw "not run: $v is no temp folder" } }
@@ -1050,6 +1137,489 @@ try {
         foreach ($l in $links) { if ([System.IO.Directory]::Exists($l)) { [System.IO.Directory]::Delete($l) } }
     }
     }
+
+    # 2g. A group on a local network (docs/v1.5.0/ax20-tailscale-optional.md D6; screens 1, 2a, 2d, 2e and 3). First the functions that
+    # only calculate. The texts are compared whole; the main block puts 'trellis install: ' before the first line.
+    function Join-Lines { return $args -join "`n" }
+    $say3a = Join-Lines 'Windows treats this network (Wi-Fi "HomeNet") as Public,' 'so other devices cannot reach Kheira here. Nothing was installed.' `
+        '  If this is your home or office network, mark it as private:' '    Settings > Network & internet > Wi-Fi > HomeNet > Private network' `
+        '  then run the installer again. Kheira never changes this setting itself.'
+    function Get-Say3b([string]$Found) {
+        return Join-Lines 'this machine has no address on a private network' "($Found). Nothing was installed." `
+            '  A group on a local network must never be open to the internet.' '  Choose Tailscale instead, or connect this machine to your own network.'
+    }
+    function Get-Say3c([int]$Port, [string]$Program) {
+        $first = "port $Port on this machine is used by another program"
+        $first = if ($Program) { Join-Lines $first "($Program). Nothing was installed." } else { Join-Lines "$first." 'Nothing was installed.' }
+        return Join-Lines $first '  Kheira needs ports 4443 and 4222. Stop that program, then run the' '  installer again.'
+    }
+    $say3dLocal = Join-Lines 'this group already uses Tailscale. A group cannot change' 'to a local network in this version. Nothing was changed.' `
+        '  To go on with this group, run the installer again without -Network.' '  To start a group on a local network, install Kheira as a main machine' `
+        '  on a machine that is in no group yet.'
+    $say3dTailscale = Join-Lines 'this group already uses a local network. A group cannot' 'change to Tailscale in this version. Nothing was changed.' `
+        '  To go on with this group, run the installer again without -Network.' '  To start a Tailscale group, install Kheira as a main machine on a' `
+        '  machine that is in no group yet.'
+    $say3e = Join-Lines 'a main machine on a local network needs an Administrator' 'window. Nothing was installed.' `
+        '  Close this window. Press Start, type PowerShell, choose' '  "Run as administrator", and run the installer again.'
+    $askKind = 'Type 1 or 2 and press Enter [1]'; $askAddress = 'Which one do your other machines use? [1]'
+    $say1a = Join-Lines '' 'How will your machines reach this main machine?' '' `
+        '  1  Tailscale       Machines can be anywhere. Needs a Tailscale account.' '  2  Local network   Machines in the same home or office network.' `
+        '                     No account. Machines talk to each other only on' '                     your own network.' '' "<asked> $askKind"
+    $say1aAddress = Join-Lines '' 'This machine has 2 addresses on a private network:' '' '  1  192.168.1.20   Ethernet' '  2  10.8.0.3       OpenVPN TAP' '' "<asked> $askAddress"
+    $say1b = 'trellis install: using 192.168.1.20 (Ethernet), network 192.168.1.0/24'
+    $say1c = Join-Lines 'trellis install: no -Network given and nobody to ask: using Tailscale, as before' '(a script chooses with  -Network local  or  -Network tailscale )'
+    $trusts = "trellis install: this machine now trusts Kheira's own certificate"
+    $say2aRest = Join-Lines $trusts '                 (removed again by install.ps1 -Uninstall)' 'trellis install: main machine installed. Connection: local network'
+    $say2a = Join-Lines 'trellis install: firewall: 2 rules added, private networks only' '                 (Kheira pages 4443, Kheira machines 4222, from 192.168.1.0/24)' $say2aRest
+    # 60s on a real machine: $WaitS is 1 here.
+    $say2d = Join-Lines 'trellis install: installed; waiting up to 1s for ngom-pc (192.168.1.20)' 'trellis install: joined: this machine is connected to ngom-pc'
+    $say2e = Join-Lines 'cannot reach the main machine at 192.168.1.20 (ngom-pc).' '  Check that it is switched on, that both machines are on the same network,' `
+        '  and that its firewall lets this machine in. Kheira keeps trying.' '  If the main machine has a new address, run here as Administrator:' '    trellisd realm set-address <new address>'
+    # Letter by letter: IndexOf and EndsWith alone compare as the language of the machine does, and line ends can get lost in that.
+    function Find-At([string]$Text, [string]$What) { return $Text.IndexOf($What, [System.StringComparison]::Ordinal) }
+    function Test-End([string]$Text, [string]$What) { return $Text.EndsWith($What, [System.StringComparison]::Ordinal) }
+
+    foreach ($c in @(
+            @('192.168.1.20', 24, '192.168.1.0/24'), @('172.20.5.6', 20, '172.20.0.0/20'), @('10.8.0.3', 8, '10.0.0.0/8'), @('10.8.0.3', 32, '10.8.0.3/32'),
+            @('172.31.255.254', 12, '172.16.0.0/12'), @('192.168.200.1', 16, '192.168.0.0/16'), @('172.32.0.1', 16, ''), @('172.16.0.1', 11, ''),
+            @('203.0.113.7', 24, ''), @('100.64.0.1', 10, ''), @('192.168.1.1', 15, ''), @('10.0.0.1', 7, ''), @('10.0.0.1', 0, ''), @('169.254.3.4', 16, ''), @('127.0.0.1', 8, ''))) {
+        Try-Check "Get-PrivateNetwork $($c[0])/$($c[1]) is '$($c[2])'" { [string](Get-PrivateNetwork $c[0] $c[1]) -ceq $c[2] }
+    }
+    foreach ($c in @(@('NGOM_PC.lan', 'ngom-pc'), @('DESKTOP-1', 'desktop-1'), @('a b.c.d', 'a-b'), @("B$([char]0xDC)RO", 'b-ro'), @(('X9' * 35), ('x9' * 31 + 'x')))) {
+        Try-Check "ConvertTo-MachineName of a name with $($c[0].Length) characters is $($c[1])" { (ConvertTo-MachineName $c[0]) -ceq $c[1] }
+    }
+
+    # Every step of a plan as one text, so that a plan is compared as a whole.
+    function Show-Plan([object[]]$Steps) {
+        return @(foreach ($s in $Steps) {
+            switch ($s.Do) {
+                'stop' { "stop $($s.Code) $($s.Say)" }
+                'ask' { "ask $(@($s.Addresses | ForEach-Object { $_.Address }) -join ',')" }
+                'use' { "use $($s.Address) $($s.Adapter) $($s.Network)" }
+                'config' { "config $(@($s.Subnets) -join ',')" }
+                'firewall' { "firewall $(@($s.Rules | ForEach-Object { "$($_.Name) $($_.Port) from $(@($_.From) -join ',')" }) -join '; ')" }
+                'certificate' { "certificate $($s.File)$($s.Name)" }
+                'rule' { "rule $($s.Name)" }
+                default { "unknown step $($s.Do)" }
+            }
+        }) -join '|'
+    }
+    function New-Address([string]$Address, [int]$Prefix = 24, [string]$Adapter = 'Ethernet', [string]$Network = 'HomeNet', [string]$Category = 'Private') {
+        return @{ Address = $Address; Prefix = $Prefix; Adapter = $Adapter; Network = $Network; Category = $Category }
+    }
+    $atHome = New-Address '192.168.1.20'; $vpn = New-Address '10.8.0.3' 24 'OpenVPN TAP' 'Office'; $internet = New-Address '203.0.113.7' 24 'Cable' 'ISP' 'Public'
+    $wifi = New-Address '192.168.1.20' 24 'Wi-Fi' 'HomeNet' 'Public'; $publicVpn = New-Address '10.8.0.3' 24 'OpenVPN TAP' 'Office' 'Public'
+    $httpd = @(@{ Port = 4443; Program = 'httpd.exe' })
+    function Plan-Local([object[]]$Addresses, [hashtable]$More = @{}) {
+        $found = @{ Admin = $true; Mode = 'system'; Address = ''; CanAsk = $false; Addresses = $Addresses; TakenPorts = @() }
+        foreach ($k in $More.Keys) { $found[$k] = $More[$k] }
+        return Show-Plan @(Get-LocalNetworkPlan $found)
+    }
+    $caCrt = Join-TrellisPath (Join-TrellisPath $State 'lan') 'ca.crt'
+    function Get-WantSteps([string]$From) { return "config $From|firewall Kheira pages 4443 from $From; Kheira machines 4222 from $From|certificate $caCrt" }
+    $useHome = "use 192.168.1.20 Ethernet 192.168.1.0/24|$(Get-WantSteps '192.168.1.0/24')"; $useVpn = "use 10.8.0.3 OpenVPN TAP 10.8.0.0/24|$(Get-WantSteps '10.8.0.0/24')"
+    $askTwo = 'ask 192.168.1.20,10.8.0.3'
+    foreach ($c in @(   # what it is, the addresses, what else was found, the whole plan
+            @('one address: it is used', @($atHome), @{}, $useHome),
+            @('one address and somebody to ask: nothing is asked', @($atHome), @{ CanAsk = $true }, $useHome),
+            @('one private address beside a public one: the private one', @($internet, $atHome), @{ CanAsk = $true }, $useHome),
+            @('two addresses and somebody to ask', @($atHome, $internet, $vpn), @{ CanAsk = $true }, $askTwo),
+            @('two addresses and -Address', @($atHome, $vpn), @{ CanAsk = $true; Address = '10.8.0.3' }, $useVpn),
+            @('two addresses, -Address and nobody to ask', @($atHome, $vpn), @{ Address = '192.168.1.20' }, $useHome),
+            @('a public address only', @($internet), @{ CanAsk = $true }, "stop 3 $(Get-Say3b 'found only 203.0.113.7')"),
+            @('two addresses, none of them private', @($internet, (New-Address '100.64.0.1' 10)), @{}, "stop 3 $(Get-Say3b 'found only 203.0.113.7, 100.64.0.1')"),
+            @('no address at all', @(), @{ CanAsk = $true }, "stop 3 $(Get-Say3b 'found none')"),
+            @('a network that Windows calls Public', @($wifi), @{ CanAsk = $true }, "stop 3 $say3a"),
+            @('the chosen address is on a Public network', @($wifi, $vpn), @{ Address = '192.168.1.20' }, "stop 3 $say3a"),
+            @('a Public network on the address that is not chosen', @($atHome, $publicVpn), @{ Address = '192.168.1.20' }, $useHome),
+            @('two addresses, one of them on a Public network: asked all the same', @($atHome, $publicVpn), @{ CanAsk = $true }, $askTwo),
+            @('a domain network', @(New-Address '192.168.1.20' 24 'Ethernet' 'corp' 'DomainAuthenticated'), @{}, $useHome),
+            @('a network that Windows gives no category', @(New-Address '192.168.1.20' 24 'Ethernet' '' ''), @{}, $useHome),
+            @('port 4443 in use', @($atHome), @{ TakenPorts = $httpd }, "stop 3 $(Get-Say3c 4443 'httpd.exe')"),
+            @('port 4222 in use', @($atHome), @{ TakenPorts = @(@{ Port = 4222; Program = 'nats-server.exe' }) }, "stop 3 $(Get-Say3c 4222 'nats-server.exe')"),
+            @('port 4222 in use by a program that is not known', @($atHome), @{ TakenPorts = @(@{ Port = 4222; Program = '' }) }, "stop 3 $(Get-Say3c 4222 '')"),
+            @('no Administrator', @($atHome), @{ Admin = $false }, "stop 3 $say3e"),
+            @('no Administrator, and all the rest is wrong too', @($internet), @{ Admin = $false; Mode = 'user'; Address = '10.9.9.9'; TakenPorts = $httpd }, "stop 3 $say3e"),
+            @('a Public network before a port in use', @($wifi), @{ TakenPorts = $httpd }, "stop 3 $say3a"))) {
+        Try-Check "Get-LocalNetworkPlan, $($c[0])" { (Plan-Local $c[1] $c[2]) -ceq $c[3] }
+    }
+    foreach ($c in @(   # the interface has no exact words for these: the code, one step, and what the text must name
+            @('an install for one user', @($atHome), @{ Mode = 'user' }, 'system'),
+            @('an install for one user on a machine without a private address', @($internet), @{ Mode = 'user' }, 'system'),
+            @('two addresses and nobody to ask', @($atHome, $vpn), @{}, '-Address'),
+            @('an -Address this machine does not have', @($atHome), @{ Address = '192.168.1.99' }, '192.168.1.99'),
+            @('the same with two addresses and somebody to ask', @($atHome, $vpn), @{ Address = '192.168.1.99'; CanAsk = $true }, '192.168.1.99'),
+            @('an -Address that is there and public', @($atHome, $internet), @{ Address = '203.0.113.7' }, '203.0.113.7'),
+            @('an unknown -Address before a Public network', @($wifi), @{ Address = '192.168.1.99' }, '192.168.1.99'))) {
+        Try-Check "Get-LocalNetworkPlan, $($c[0]): stops with 2 and names $($c[3])" {
+            $p = Plan-Local $c[1] $c[2]; (Find-At $p 'stop 2 ') -eq 0 -and $p.Contains($c[3]) -and -not $p.Contains('|')
+        }
+    }
+    Try-Check 'the texts of 3a, 3b, 3c and 3e, as the plan gives them, fit in 80 columns' {
+        $plans = @((Plan-Local @($wifi)), (Plan-Local @($internet)), (Plan-Local @()), (Plan-Local @($atHome) @{ TakenPorts = $httpd }),
+            (Plan-Local @($atHome) @{ TakenPorts = @(@{ Port = 4222; Program = '' }) }), (Plan-Local @($atHome) @{ Admin = $false }))
+        @($plans | Where-Object { (Find-At $_ 'stop 3 ') -ne 0 }).Count -eq 0 -and
+        @($plans | ForEach-Object { "trellis install: $($_.Substring(7))" -split "`n" } | Where-Object { $_.Length -gt 80 }).Count -eq 0
+    }
+    Try-Check 'Get-LocalNetworkSteps with two ranges: both in the settings and in both rules' { (Show-Plan @(Get-LocalNetworkSteps @('192.168.1.0/24', '10.8.0.0/24'))) -ceq (Get-WantSteps '192.168.1.0/24,10.8.0.0/24') }
+    Try-Check 'Get-LocalRemovalPlan: both rules and the certificate of this machine, by name' { (Show-Plan @(Get-LocalRemovalPlan 'NGOM_PC.lan')) -ceq 'rule Kheira pages|rule Kheira machines|certificate Kheira (ngom-pc)' }
+
+    # What group a machine is in: core.toml first; when an uninstall that kept the state removed it, what is left in the state.
+    $on = "[fleet]`nenabled = true`n"; $isLocal = "network = `"local`"`n"
+    $pinLan = '{"realm_id":"r-test","overlord_node_key":"lan:00ff","overlord_host":"ngom-pc"}'; $pinTail = $pinLan.Replace('lan:', 'nodekey:')
+    function Write-File([string]$Path, [string]$Text) { [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $Path)); [System.IO.File]::WriteAllText($Path, $Text) }
+    $script:machineNo = 0
+    function New-Name { $script:machineNo++; return "x$($script:machineNo)" }   # a short name for the folder of a test machine
+    foreach ($c in @(   # name, core.toml, pin.json, a file in the state folder ('' = not there), the answer
+            @('an empty machine', '', '', '', ''),
+            @('[fleet] without a network key', $on, '', '', 'tailscale'),
+            @('network = "tailscale"', "${on}network = `"tailscale`"`n", '', '', 'tailscale'),
+            @('network = "local"', "$on$isLocal", '', '', 'local'),
+            @('network = "local" with CRLF, spaces and a remark, between other tables',
+                "[budget]`r`nmax = 3`r`n`r`n[fleet]`r`n  network=`"local`"   # mine`r`nenabled = true`r`n`r`n[pane]`r`nenabled = false`r`n", '', '', 'local'),
+            @('network = "local" only in a remark and in another table', "$on# $isLocal`n[other]`n$isLocal", '', '', 'tailscale'),
+            @('[fleet] with enabled = false', "[fleet]`nenabled = false`n", '', '', ''),
+            @('a core.toml without [fleet]', "[budget]`nmax = 3`n", '', '', ''),
+            @('core.toml gone, lan/link.key left', '', '', 'lan/link.key', 'local'),
+            @('core.toml gone, the pin of a local group left', '', $pinLan, '', 'local'),
+            @('core.toml gone, the pin of a Tailscale group left', '', $pinTail, '', 'tailscale'),
+            @('core.toml gone, the folder tailnet left', '', '', 'tailnet/state.json', 'tailscale'),
+            @('core.toml says Tailscale, lan/link.key is there', $on, '', 'lan/link.key', 'tailscale'),
+            @('core.toml says local, the folder tailnet is there', "$on$isLocal", '', 'tailnet/state.json', 'local'))) {
+        Try-Check "Get-GroupKind, $($c[0]): '$($c[4])'" {
+            Use-Machine (New-Name)
+            if ($c[1]) { Write-File $ConfigFile $c[1] }
+            if ($c[2]) { Write-File $PinFile $c[2] }
+            if ($c[3]) { Write-File (In-Data (@('core') + $c[3].Split('/'))) 'x' }
+            [string](Get-GroupKind) -ceq $c[4]
+        }
+    }
+
+    # The join line of a local group.
+    function New-LocalArg([hashtable]$More = @{}) {
+        $over = @{ net = 'local'; authkey = ''; overlord_addr = '192.168.1.20'; overlord_host = 'ngom-pc'; overlord_node_key = 'lan:00ff'; get_url = 'http://192.168.1.20:4443/get' }
+        foreach ($k in $More.Keys) { $over[$k] = $More[$k] }
+        return New-JoinArg $over
+    }
+    Try-Check 'join line with net local and no authkey is read' {
+        $j = ConvertFrom-TrellisJoinArg (New-LocalArg)
+        $j.net -ceq 'local' -and $j.overlord_addr -ceq '192.168.1.20' -and $j.authkey -ceq '' -and $j.overlord_host -ceq 'ngom-pc' -and $j.overlord_node_key -ceq 'lan:00ff'
+    }
+    Try-Check 'join line with net local and an IPv6 address: the address in overlord_addr, in brackets in get_url, as the core writes them' {
+        $j = ConvertFrom-TrellisJoinArg (New-LocalArg @{ overlord_addr = 'fd00::14'; get_url = 'http://[fd00::14]:4443/get' })
+        $j.overlord_addr -ceq 'fd00::14' -and $j.get_url -ceq 'http://[fd00::14]:4443/get'
+    }
+    foreach ($c in @(@('a local group', { New-LocalArg @{ get_url = 'http://[fd00::14/get' } }), @('a Tailscale group', { New-JoinArg @{ get_url = 'http://[fd00::14]:4443/get' } }))) {
+        Try-Check "join line of $($c[0]) with a bad get_url is refused with 2" { (Error-Of { ConvertFrom-TrellisJoinArg (& $c[1]) }) -ceq 'E2: join argument: bad get_url' }
+    }
+    foreach ($a in '', 'ngom-pc', '192.168.1', '192.168.1.999', '192.168.1.20:4443', '192.168.1.20/24', "192.168.1.20`",`"x`":`"") {
+        Try-Check "join line with net local and overlord_addr '$a' is refused with 2" { (Error-Of { ConvertFrom-TrellisJoinArg (New-LocalArg @{ overlord_addr = $a }) }) -match '^E2: .*overlord_addr' }
+    }
+    Try-Check 'join line with net x is refused with 2' { (Error-Of { ConvertFrom-TrellisJoinArg (New-LocalArg @{ net = 'x' }) }) -ceq 'E2: join argument: bad net' }
+    foreach ($c in @(@('without net', @{ authkey = '' }), @('with an empty net', @{ authkey = ''; net = '' }))) {
+        Try-Check "GUARD: join line $($c[0]): an empty authkey stays refused with 2" { (Error-Of { ConvertFrom-TrellisJoinArg (New-JoinArg $c[1]) }) -ceq 'E2: join argument: bad authkey' }
+    }
+
+    # The three functions that ask the real machine; they change nothing.
+    Try-Check 'Get-PortUser: a port that is really listened on is taken, and free again after the listener stopped' {
+        $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0); $listener.Start()
+        try { $port = $listener.LocalEndpoint.Port; $user = Get-PortUser $port } finally { $listener.Stop() }
+        $free = Get-PortUser $port
+        $null -ne $user -and $user.Port -eq $port -and (-not $onWindows -or $user.Program -eq (Split-Path -Leaf (Get-Process -Id $PID).Path)) -and $null -eq $free
+    }
+    Try-Check 'Get-LocalNetworkFacts: every address of this machine comes with its length, adapter, network and category' {
+        if (-not $onWindows) { return $null -ne (Get-Command Get-LocalNetworkFacts) }
+        $facts = Get-LocalNetworkFacts
+        $odd = @($facts.Addresses | Where-Object {
+                $row = $_; $ip = $null
+                -not [System.Net.IPAddress]::TryParse([string]$row.Address, [ref]$ip) -or $row.Prefix -lt 0 -or $row.Prefix -gt 32 -or
+                @('Adapter', 'Network', 'Category' | Where-Object { -not $row.ContainsKey($_) }).Count -gt 0 -or
+                [string]$row.Category -cnotin 'Public', 'Private', 'DomainAuthenticated', ''
+            })
+        $facts.ContainsKey('Addresses') -and $facts.ContainsKey('TakenPorts') -and $odd.Count -eq 0
+    }
+    Try-Check 'Open-RootStore for reading: the trusted roots of this machine on Windows, nothing on another system' {
+        $store = Open-RootStore 'ReadOnly'
+        if (-not $onWindows) { return $null -eq $store }
+        try { "$($store.Location) $($store.Name)" -eq 'LocalMachine Root' -and @($store.Certificates).Count -gt 0 } finally { $store.Close() }
+    }
+
+    # The whole Install-Trellis for a main machine, on the fake machine of 2e. -From is copied into the get folder of the temp folder.
+    $mainFrom = New-AgentBundle 'main-from'; $ourName = 'CN=Kheira (ngom-pc)'
+    function Use-Main([string]$Name, [string]$Network = '', [string[]]$Answers = @()) {
+        Use-Machine $Name; $script:Overlord = $true; $script:From = $mainFrom.Dir; $script:Network = $Network
+        if ($Answers.Count -gt 0) { $fk.CanAsk = $true; $fk.Answers = $Answers }
+        Use-ReadyAgent
+    }
+    function Use-Local([string]$Name, [string]$Network = 'local', [string[]]$Answers = @()) {
+        Use-Main $Name $Network $Answers; $fk.CaText = To-Pem (Get-TestCert $ourName)
+    }
+    function To-Toml([string]$Text) { return $Text.Replace('\', '\\') }
+    function Get-TailscaleToml { return "[fleet]`nenabled = true`nauthkey_file = `"$(To-Toml (Join-Path $Fleetd 'authkey'))`"`nget_dir = `"$(To-Toml (In-Data 'get'))`"`n" }
+    function Get-LocalToml([string]$From = '192.168.1.0/24') { return "[fleet]`nenabled = true`nnetwork = `"local`"`nlocal_subnets = [`"$From`"]`nget_dir = `"$(To-Toml (In-Data 'get'))`"`n" }
+    function Get-Asked { return $fk.Asked -join '|' }
+    function Test-NoNetworkCall { return @($fk.Calls -match '^(get|add|remove)-rule|^store-').Count -eq 0 }
+    function Test-NoAuthKey { return -not (Test-Path -LiteralPath (Join-Path $Fleetd 'authkey')) }
+    function Get-Firewall {
+        return @($fk.Rules | ForEach-Object {
+            "$($_.DisplayName): $($_.Direction) $($_.Action) $($_.Protocol) $(@($_.LocalPort) -join ',') $(@($_.Profile) -join ',') from $(@($_.RemoteAddress) -join ',')"
+        } | Sort-Object) -join '|'
+    }
+    function Get-WantFirewall([string]$From) { return "Kheira machines: Inbound Allow TCP 4222 Private,Domain from $From|Kheira pages: Inbound Allow TCP 4443 Private,Domain from $From" }
+    function Get-GroupOrder {
+        $calls = @($fk.Calls -match '^(stop-service|protect|add-rule|start-|store-add|trellisd setup)')
+        return @($calls | ForEach-Object { $_ -replace '^(protect|trellisd setup) .*', '$1' }) -join ','
+    }
+    $mainOrder = "protect,add-rule Kheira pages,add-rule Kheira machines,start-service TrellisBoot,start-task TrellisAux,store-add $ourName,trellisd setup"
+    $linkLine = 'trellis install: overlord installed; open the link above to finish setup'
+
+    # A Tailscale main machine is made as before the local network was there. These checks are green on that older installer too.
+    function Test-TailscaleMain([string]$Toml) {
+        return $script:code -eq 0 -and (Read-Text $ConfigFile) -ceq $Toml -and (Test-NoNetworkCall) -and $fk.FactsRead -eq 0 -and -not (Test-Path -LiteralPath $PinFile) -and
+            (Test-End $script:out "`n$($fk.Setup)`n$linkLine") -and $script:out -notmatch 'firewall|certificate'
+    }
+    $ran = @{}   # what each of these runs printed and asked, for the checks of 1a and 1c
+    function Save-Run([string]$Name) { $ran[$Name] = @{ Out = $script:out; Asked = Get-Asked } }
+    foreach ($c in @(@('with -Network tailscale', 't-switch', 'tailscale', @()), @('with nobody to ask', 't-nobody', '', @()), @('and a person who presses Enter', 't-enter', '', @('')))) {
+        Try-Check "GUARD: a new Tailscale main machine $($c[0]): core.toml as today, no network key, no firewall rule, no certificate, no key file, the same order" {
+            Use-Main $c[1] $c[2] $c[3]; Run-Upgrade; Save-Run $c[1]
+            (Test-TailscaleMain (Get-TailscaleToml)) -and (Read-Text $ConfigFile) -notmatch '(?m)^\s*(network|local_subnets)\b' -and (Test-NoAuthKey) -and
+            (Get-Order) -ceq "register-service,ctl stage,register-task,$started"
+        }
+    }
+    Try-Check 'GUARD: a new Tailscale main machine with -AuthKeyFile gets the key file' {
+        Use-Main 't-key' 'tailscale'; $script:AuthKeyFile = Join-Path $tmp 'main.key'; [System.IO.File]::WriteAllText($AuthKeyFile, "tskey-auth-kX`n"); Run-Upgrade
+        (Test-TailscaleMain (Get-TailscaleToml)) -and (Read-Text (Join-Path $Fleetd 'authkey')) -ceq "tskey-auth-kX`n"
+    }
+    foreach ($n in '', 'Tailscale') {
+        Try-Check "GUARD: the upgrade of a Tailscale main machine with -Network '$n' asks nothing and keeps the keys and tables of the owner" {
+            Use-Main "t-up$n" $n; $fk.CanAsk = $true; $fk.Service = 'Running'; $fk.Tasks['TrellisAux'] = 'Running'
+            $own = "$(Get-TailscaleToml)hostname = `"ryzen`"`nowner_login = `"o@x`"`n"; Write-File $ConfigFile "$own`n[budget]`nmax = 3`n"
+            Run-Upgrade; Save-Run "t-up$n"
+            (Test-TailscaleMain "[budget]`nmax = 3`n`n$own") -and (Get-Asked) -ceq ''
+        }
+    }
+    Try-Check 'GUARD: a Tailscale main machine after an uninstall that kept the state (no core.toml): asked nothing, core.toml as today' {
+        Use-Main 't-back'; $fk.CanAsk = $true; Write-File (In-Data 'core', 'tailnet', 'state.json') 'x'; Run-Upgrade; Save-Run 't-back'
+        (Test-TailscaleMain (Get-TailscaleToml)) -and (Get-Asked) -ceq ''
+    }
+    Try-Check 'a new main machine with nobody to ask and no -Network says so after the checksums, in the words of 1c' {
+        $o = $ran['t-nobody'].Out; (Find-At $o "`n$say1c`n") -gt (Find-At $o 'checksums ok') -and (Count-Of $o 'nobody to ask') -eq 1 -and $ran['t-nobody'].Asked -ceq ''
+    }
+    Try-Check 'GUARD: the words of 1c come only then: not with a switch, a person, an upgrade or a kept state' {
+        $others = @($ran.Keys | Where-Object { $_ -ne 't-nobody' }); $others.Count -eq 5 -and @($others | Where-Object { $ran[$_].Out.Contains('nobody to ask') }).Count -eq 0
+    }
+
+    # The questions of screen 1a. $fk.Answers holds what the person types; a question more than that is an error.
+    Try-Check 'a person is asked once, after the checksums, in the words of 1a; Enter is Tailscale' {
+        $o = $ran['t-enter'].Out; $ran['t-enter'].Asked -ceq $askKind -and (Find-At $o "`n$say1a`n") -gt (Find-At $o 'checksums ok')
+    }
+    Try-Check 'the answer 1 is Tailscale' { Use-Main 'q-1' '' '1'; Run-Upgrade -Group; (Test-TailscaleMain (Get-TailscaleToml)) -and (Get-Asked) -ceq $askKind }
+    Try-Check 'the answer 2 is the local network, and the address in use is named (1b)' {
+        Use-Local 'q-2' '' '2'; Run-Upgrade -Group
+        $script:code -eq 0 -and (Get-Asked) -ceq $askKind -and (Read-Text $ConfigFile) -ceq (Get-LocalToml) -and (Find-At $script:out "`n$say1b`n") -gt (Find-At $script:out $askKind)
+    }
+    Try-Check 'a wrong answer asks again, as often as it takes' {
+        Use-Local 'q-wrong' '' 'x', '3', '0', 'local', '2'; Run-Upgrade -Group
+        $script:code -eq 0 -and (Get-Asked) -ceq (@($askKind) * 5 -join '|') -and (Read-Text $ConfigFile) -ceq (Get-LocalToml)
+    }
+    $twoFacts = @{ Addresses = @($atHome, $internet, $vpn); TakenPorts = @() }
+    foreach ($c in @(@('2', '10.8.0.0/24'), @('', '192.168.1.0/24'))) {
+        Try-Check "two addresses: the second question has the words of 1a, the answer '$($c[0])' uses $($c[1]), and 1b is not printed" {
+            Use-Local "q-two$($c[0])" '' '2', $c[0]; $fk.Facts = $twoFacts; Run-Upgrade -Group
+            $script:code -eq 0 -and (Get-Asked) -ceq "$askKind|$askAddress" -and $script:out.Contains("`n$say1aAddress`n") -and -not $script:out.Contains('trellis install: using ') -and
+            (Read-Text $ConfigFile) -ceq (Get-LocalToml $c[1]) -and (Get-Firewall) -ceq (Get-WantFirewall $c[1])
+        }
+    }
+    Try-Check 'two addresses with -Network local: only the address is asked; 0, 3, -1 and a word ask again' {
+        Use-Local 'q-address' 'local' '0', '3', '-1', 'Ethernet', '1'; $fk.Facts = $twoFacts; Run-Upgrade -Group
+        $script:code -eq 0 -and (Get-Asked) -ceq (@($askAddress) * 5 -join '|') -and (Read-Text $ConfigFile) -ceq (Get-LocalToml)
+    }
+
+    # A new main machine on a local network. A core that is in no group runs already, so that there is something to stop.
+    Try-Check 'MAIN: a new main machine with -Network local ends with 0; core.toml, whole, has the network and no key file' {
+        Use-Local 'l-main'; $fk.Service = 'Running'; Run-Upgrade -Group
+        $script:code -eq 0 -and (Read-Text $ConfigFile) -ceq (Get-LocalToml) -and (Get-GroupKind) -ceq 'local' -and (Test-NoAuthKey) -and -not (Test-Path -LiteralPath $PinFile) -and (Get-Asked) -ceq ''
+    }
+    Try-Check 'local main machine: two rules, TCP 4443 and 4222, private and domain networks, only from the network of the address, each with a description' {
+        (Get-Firewall) -ceq (Get-WantFirewall '192.168.1.0/24') -and @($fk.Rules | Where-Object { -not $_.Description }).Count -eq 0
+    }
+    Try-Check 'local main machine: stop, rights, rules, service, agent part, certificate, setup, in this order' { (Get-GroupOrder) -ceq "stop-service TrellisBoot,$mainOrder" }
+    Try-Check 'local main machine: the three lines of 2a, then what trellisd setup prints, and nothing after it' {
+        (Test-End $script:out "`n$say2a`n$($fk.Setup)") -and -not $script:out.Contains('overlord installed') -and $script:out.Contains("`n$say1b`n") -and -not $script:out.Contains('nobody to ask')
+    }
+    Try-Check 'local main machine: the certificate the core made is in the trusted roots, and the store is closed again' {
+        @($fk.Certs).Count -eq 1 -and $fk.Certs[0].Thumbprint -ceq (Get-TestCert $ourName).Thumbprint -and $fk.StoresOpen -eq 0
+    }
+    Try-Check '-Network in capitals with -Address: that address is used and named (1b), nothing is asked' {
+        Use-Local 'l-address' 'LOCAL'; $fk.CanAsk = $true; $fk.Facts = $twoFacts; $script:Address = '10.8.0.3'; Run-Upgrade -Group
+        $script:code -eq 0 -and (Get-Asked) -ceq '' -and (Read-Text $ConfigFile) -ceq (Get-LocalToml '10.8.0.0/24') -and (Get-Firewall) -ceq (Get-WantFirewall '10.8.0.0/24') -and
+        $script:out.Contains("`ntrellis install: using 10.8.0.3 (OpenVPN TAP), network 10.8.0.0/24`n")
+    }
+    foreach ($s in 'CN=Kheira (other-pc)', "$ourName, O=somebody") {
+        Try-Check "a certificate with the name $s is not trusted: one warning, and the install ends with 0" {
+            Use-Local "l-cert$($s.Length)"; $fk.CaText = To-Pem (Get-TestCert $s); Run-Upgrade -Group
+            $script:code -eq 0 -and @($fk.Calls -like 'store-add*').Count -eq 0 -and @($fk.Certs).Count -eq 0 -and $fk.StoresOpen -eq 0 -and
+            @($script:out -split "`n" | Where-Object { $_.StartsWith('trellis install: WARNING:') }).Count -eq 1 -and -not $script:out.Contains($trusts) -and (Test-End $script:out "`n$($fk.Setup)")
+        }
+    }
+    Try-Check 'no certificate file from the core: 7, nothing goes into the trusted roots and setup is not run' {
+        Use-Local 'l-nocert'; $fk.CaText = ''; Run-Upgrade -Group
+        $script:code -eq -1 -and $script:err -match '^E7: ' -and @($fk.Calls -like 'store-add*').Count -eq 0 -and @($fk.Calls -like 'trellisd setup*').Count -eq 0 -and $fk.Service -ceq 'Running'
+    }
+
+    # What stops the installer: before the first call to the machine, and every file and folder is as before.
+    function Get-Tree {   # .NET with the \\?\ form, because of the folder aux
+        $all = [System.IO.Directory]::GetFileSystemEntries((Get-LongPath $DataDir), '*', [System.IO.SearchOption]::AllDirectories)
+        return @($all | Sort-Object | ForEach-Object { if ([System.IO.File]::Exists($_)) { "$_ $(Get-TrellisSha256 $_)" } else { $_ } }) -join "`n"
+    }
+    function Run-Stopped { $script:tree = Get-Tree; Run-Upgrade -Group }
+    function Test-Untouched { return $script:code -eq -1 -and $fk.Calls.Count -eq 0 -and (Get-Tree) -ceq $script:tree }
+    function Test-BeforeFiles { return -not $script:out.Contains('checksums ok') }
+    $askedLocal = @{ CanAsk = $true; Answers = @('2') }; $askedFirst = @{ CanAsk = $true; Answers = @('1') }
+    foreach ($c in @(   # name, -Network, what the machine is, the whole error, must it come before the files are read
+            @('3a, a Public network', 'local', @{ Facts = @{ Addresses = @($wifi); TakenPorts = @() } }, "E3: $say3a", $false),
+            @('3a after the question', '', ($askedLocal + @{ Facts = @{ Addresses = @($wifi); TakenPorts = @() } }), "E3: $say3a", $false),
+            @('3a after the second question', 'local', ($askedFirst + @{ Facts = @{ Addresses = @($wifi, $vpn); TakenPorts = @() } }), "E3: $say3a", $false),
+            @('3b, no private address', 'local', @{ Facts = @{ Addresses = @($internet); TakenPorts = @() } }, "E3: $(Get-Say3b 'found only 203.0.113.7')", $false),
+            @('3b, no address at all, after the question', '', ($askedLocal + @{ Facts = @{ Addresses = @(); TakenPorts = @() } }), "E3: $(Get-Say3b 'found none')", $false),
+            @('3c, a port in use', 'local', @{ Facts = @{ Addresses = @($atHome); TakenPorts = $httpd } }, "E3: $(Get-Say3c 4443 'httpd.exe')", $false),
+            @('3c after the second question', 'local', ($askedFirst + @{ Facts = @{ Addresses = @($atHome, $vpn); TakenPorts = $httpd } }), "E3: $(Get-Say3c 4443 'httpd.exe')", $false),
+            @('3e, no Administrator', 'local', @{ Admin = $false }, "E3: $say3e", $true),
+            @('3e after the question', '', ($askedLocal + @{ Admin = $false }), "E3: $say3e", $false))) {
+        Try-Check "stop $($c[0]): the whole text, before anything is stopped or changed" {
+            Use-Local (New-Name) $c[1]; $fk.Service = 'Running'; foreach ($k in $c[2].Keys) { $fk[$k] = $c[2][$k] }
+            Run-Stopped; $script:err -ceq $c[3] -and (Test-Untouched) -and (-not $c[4] -or (Test-BeforeFiles))
+        }
+    }
+    Try-Check 'stop 3e in the window of an ordinary user, where the installer would install for that user' {
+        Use-Local 's-user'; $script:Mode = 'user'; $fk.Admin = $false; Run-Stopped; $script:err -ceq "E3: $say3e" -and (Test-Untouched) -and (Test-BeforeFiles)
+    }
+    Try-Check 'stop: two addresses, nobody to ask and no -Address: 2, and -Address is named' {
+        Use-Local 's-two'; $fk.Facts = $twoFacts; Run-Stopped; $script:err -match '^E2: ' -and $script:err.Contains('-Address') -and (Test-Untouched)
+    }
+    # A main machine that is in a group. In the local one the owner wrote two ranges and keys of his own.
+    $ranges = 'local_subnets = [ "192.168.1.0/24","10.8.0.0/24" ]   # home and the VPN'
+    function Set-Group([string]$Kind) {
+        $toml = if ($Kind -eq 'local') {
+            "[budget]`nmax = 3`n`n[fleet]`nenabled = true`nnetwork = `"local`"`n$ranges`nhostname = `"ryzen`"`nheartbeat_s = 7`nget_dir = `"$(To-Toml (In-Data 'get'))`"`n`n[pane]`nreplay_days = 9`n"
+        } else { "$(Get-TailscaleToml)hostname = `"ryzen`"`n" }
+        Write-File $ConfigFile $toml; $fk.Service = 'Running'; $fk.Tasks['TrellisAux'] = 'Running'
+    }
+    foreach ($c in @(   # name, the group it is in or the folder that an uninstall left in the state, -Network, the whole text
+            @('-Network local on a Tailscale main machine', 'tailscale', '', 'local', $say3dLocal),
+            @('-Network tailscale on a local main machine', 'local', '', 'tailscale', $say3dTailscale),
+            @('-Network local after an uninstall that kept a Tailscale group', '', 'tailnet', 'local', $say3dLocal),
+            @('-Network tailscale after an uninstall that kept a local group', '', 'lan', 'tailscale', $say3dTailscale))) {
+        Try-Check "stop 3d, $($c[0]): the whole text with 2, before the files are read and before anything is changed" {
+            Use-Local (New-Name) $c[3]; $fk.CanAsk = $true
+            if ($c[1]) { Set-Group $c[1] } else { Write-File (In-Data 'core', $c[2], 'link.key') 'x' }
+            Run-Stopped; $script:err -ceq "E2: $($c[4])" -and (Test-Untouched) -and (Test-BeforeFiles) -and (Get-Asked) -ceq ''
+        }
+    }
+    Try-Check 'stop 3d, -Network local with the upgrade of a minion of a Tailscale group' {
+        Use-Minion 's-minion'; $script:Network = 'local'; Run-Stopped; $script:err -ceq "E2: $say3dLocal" -and (Test-Untouched) -and (Test-BeforeFiles)
+    }
+    Try-Check 'stop 3e: the upgrade of a local main machine without an Administrator' {
+        Use-Local 's-upgrade' ''; Set-Group 'local'; $fk.Admin = $false; Run-Stopped; $script:err -ceq "E3: $say3e" -and (Test-Untouched) -and (Test-BeforeFiles)
+    }
+    $keyFile = Join-Path $tmp 'some.key'; [System.IO.File]::WriteAllText($keyFile, 'tskey-auth-kX')
+    function Use-Join([string]$Name, [hashtable]$Over) {
+        Use-Main $Name; $script:Overlord = $false
+        $Over.sums_sha256 = Get-TrellisSha256 (Join-Path $mainFrom.Dir 'SHA256SUMS')
+        $script:JoinArg = if ($Over.net -eq 'local') { New-LocalArg $Over } else { New-JoinArg $Over }
+    }
+    foreach ($c in @(   # name, what is set up, what the text names, $true: only known when nobody could be asked, so after the files are read
+            @('-Address for a Tailscale main machine', { Use-Main 'b-address' 'tailscale'; $script:Address = '192.168.1.20' }, '-Address'),
+            @('-Address with nobody to ask and no -Network', { Use-Main 'b-nobody'; $script:Address = '192.168.1.20' }, '-Address', $true),
+            @('-Address for a local main machine that is in its group', { Use-Local 'b-in' ''; Set-Group 'local'; $script:Address = '192.168.1.20' }, '-Address'),
+            @('-Address with a join line', { Use-Join 'b-join' @{ net = 'local' }; $script:Address = '192.168.1.20' }, '-Address'),
+            @('-Address with the upgrade of a minion', { Use-Minion 'b-minion'; $script:Address = '192.168.1.20' }, '-Address'),
+            @('-Network with a join line', { Use-Join 'b-network' @{ net = 'local' }; $script:Network = 'local' }, '-Network'),
+            @('-AuthKeyFile with -Network local', { Use-Local 'b-key'; $script:AuthKeyFile = $keyFile }, '-AuthKeyFile'),
+            @('-AuthKeyFile for a local main machine that is in its group', { Use-Local 'b-key-in' ''; Set-Group 'local'; $script:AuthKeyFile = $keyFile }, '-AuthKeyFile'),
+            @('-Network foo', { Use-Main 'b-foo' 'foo' }, '-Network'),
+            @('a local join line on a machine of a Tailscale group', { Use-Join 'b-to-local' @{ net = 'local' }; Write-File $ConfigFile $on; Write-File $PinFile $pinTail }, 'Nothing was changed'),
+            @('a Tailscale join line on a machine of a local group', { Use-Join 'b-to-tail' @{}; Write-File $ConfigFile "$on$isLocal"; Write-File $PinFile $pinLan }, 'Nothing was changed'))) {
+        Try-Check "$($c[0]) is refused with 2; the text says '$($c[2])'; $(if (-not $c[3]) { 'before the files are read and ' })before anything is changed" {
+            & $c[1]; Run-Stopped; $script:err -match '^E2: ' -and $script:err.Contains($c[2]) -and (Test-Untouched) -and ($c[3] -or (Test-BeforeFiles))
+        }
+    }
+
+    # The upgrade of a local main machine. Its own core holds the two ports, and the network may be called Public by now: neither is looked at.
+    function New-OldRule([string]$Name) {
+        return [pscustomobject]@{ Name = [guid]::NewGuid().ToString(); DisplayName = $Name; Description = 'old'; Direction = 'Inbound'; Action = 'Allow'; Protocol = 'TCP'; LocalPort = '1'; Profile = 'Any'; RemoteAddress = 'Any' }
+    }
+    function Get-Settings([string]$Text) {   # the lines in one order; of the ranges only the values
+        return @($Text -split "`n" | Where-Object { $_ -ne '' } | ForEach-Object { if ($_ -match '^local_subnets') { ($_ -replace '#.*', '') -replace '\s', '' } else { $_ } } | Sort-Object) -join "`n"
+    }
+    Try-Check 'upgrade of a local main machine: asks nothing, looks at no address or port; core.toml keeps both ranges and every other line' {
+        Use-Local 'l-up' ''; Set-Group 'local'; $fk.CanAsk = $true; $fk.Facts = @{ Addresses = @($wifi); TakenPorts = $httpd }; $was = Read-Text $ConfigFile
+        $fk.Rules = @('Kheira pages', 'Kheira machines', 'Kheira machines', 'Kheira pages of a friend' | ForEach-Object { New-OldRule $_ })
+        Run-Upgrade -Group; $now = Read-Text $ConfigFile
+        $script:code -eq 0 -and (Get-Asked) -ceq '' -and $fk.FactsRead -eq 0 -and (Get-Settings $now) -ceq (Get-Settings $was) -and (Get-GroupKind) -ceq 'local' -and (Test-NoAuthKey)
+    }
+    Try-Check 'upgrade of a local main machine: the old rules of these two names are replaced, with both ranges; another rule stays' {
+        $want = @((Get-WantFirewall '192.168.1.0/24,10.8.0.0/24').Split('|')) + 'Kheira pages of a friend: Inbound Allow TCP 1 Any from Any'; $calls = @($fk.Calls)
+        (Get-Firewall) -ceq (@($want | Sort-Object) -join '|') -and @('Kheira pages', 'Kheira machines' | Where-Object {
+                $last = [array]::LastIndexOf($calls, "remove-rule $_"); $last -lt 0 -or $last -gt [array]::IndexOf($calls, "add-rule $_") }).Count -eq 0
+    }
+    Try-Check 'upgrade of a local main machine: the same order, the certificate again, and the same lines at the end' {
+        (Get-GroupOrder) -ceq "stop-service TrellisBoot,$mainOrder" -and @($fk.Certs | Where-Object { $_.Subject -ceq $ourName }).Count -eq 1 -and $fk.StoresOpen -eq 0 -and
+        $script:out -match '(?m)^trellis install: firewall: 2 rules added, private networks only$' -and $script:out -match 'from 192\.168\.1\.0/24.*10\.8\.0\.0/24\)' -and
+        (Test-End $script:out "`n$say2aRest`n$($fk.Setup)") -and -not $script:out.Contains('nobody to ask') -and -not $script:out.Contains('trellis install: using ')
+    }
+    Try-Check 'upgrade of a local main machine with -Network local: like any other, and the line with the ranges stays as the owner wrote it' {
+        Use-Local 'l-up-same' 'local'; Set-Group 'local'; Run-Upgrade -Group; $script:code -eq 0 -and (Read-Text $ConfigFile).Contains("`n$ranges`n") -and $fk.FactsRead -eq 0
+    }
+    foreach ($c in @(@('one address: nothing is asked', @($atHome), @(), ''), @('two addresses: only the address is asked', @($atHome, $vpn), @('1'), $askAddress))) {
+        Try-Check "a local main machine after an uninstall that kept the state (no core.toml), $($c[0]); the range comes from the address" {
+            Use-Local (New-Name) '' $c[2]; $fk.CanAsk = $true; $fk.Facts = @{ Addresses = $c[1]; TakenPorts = @() }; Write-File (In-Data 'core', 'lan', 'link.key') 'x'
+            Run-Upgrade -Group; $script:code -eq 0 -and (Get-Asked) -ceq $c[3] -and (Read-Text $ConfigFile) -ceq (Get-LocalToml) -and (Get-Firewall) -ceq (Get-WantFirewall '192.168.1.0/24')
+        }
+    }
+
+    # The whole install of a minion with a join line.
+    function Get-MinionPin([string]$Rest) { return '{"realm_id":"r-test","realm_pub":"' + ('ab' * 32) + '","epoch":3,' + $Rest + "}`n" }
+    $minionToml = "$on$isLocal"; $localPin = Get-MinionPin '"overlord_node_key":"lan:00ff","overlord_host":"ngom-pc","overlord_addr":"192.168.1.20"'
+    Try-Check 'GUARD: a join line of a Tailscale group: core.toml, pin.json, the key file and the last lines are as today' {
+        Use-Join 'j-tail' @{}; Run-Upgrade
+        $script:code -eq 0 -and (Read-Text $ConfigFile) -ceq "${on}authkey_file = `"$(To-Toml (Join-Path $Fleetd 'authkey'))`"`n" -and
+        (Read-Text $PinFile) -ceq (Get-MinionPin '"overlord_node_key":"nodekey:00ff","overlord_host":"trellis-overlord-o"') -and (Read-Text (Join-Path $Fleetd 'authkey')) -ceq "tskey-auth-kSECRET-ABC`n" -and
+        (Read-Text (Join-Path $Fleetd 'invite')) -ceq "inv_SECRET-0123`n" -and (Test-NoNetworkCall) -and $fk.FactsRead -eq 0 -and
+        (Test-End $script:out "`ntrellis install: installed; waiting up to 1s for the link to trellis-overlord-o`ntrellis install: joined realm r-test: link up, node n1")
+    }
+    Try-Check 'MAIN: a join line of a local group: core.toml and pin.json whole, the invite and no key file' {
+        Use-Join 'j-local' @{ net = 'local' }; Run-Upgrade -Group
+        $script:code -eq 0 -and (Read-Text $ConfigFile) -ceq $minionToml -and (Read-Text $PinFile) -ceq $localPin -and (Read-Text (Join-Path $Fleetd 'invite')) -ceq "inv_SECRET-0123`n" -and (Test-NoAuthKey)
+    }
+    Try-Check 'a join line of a local group: no firewall rule, no certificate, nothing asked, the realm is pinned, and the lines of 2d are the last' {
+        (Test-NoNetworkCall) -and $fk.FactsRead -eq 0 -and (Get-Asked) -ceq '' -and @($fk.Calls -like 'trellisd realm pin *').Count -eq 1 -and (Test-End $script:out "`n$say2d")
+    }
+    foreach ($s in 'connecting', 'not-connected') {
+        Try-Check "a join line of a local group with the link in the state ${s}: 7 and the words of 2e, whole" {
+            Use-Join (New-Name) @{ net = 'local' }; $fk.Link = "{`"state`":`"$s`",`"network`":`"local`"}"; Run-Upgrade -Group; $script:code -eq -1 -and $script:err -ceq "E7: $say2e"
+        }
+    }
+    foreach ($s in 'denied', 'revoked') {   # `trellisd realm status` gives no reason
+        Try-Check "a join line of a local group with the link in the state ${s}: 7, the state is named and that a new install line is needed, not the words of 2e" {
+            Use-Join (New-Name) @{ net = 'local' }; $fk.Link = "{`"state`":`"$s`",`"network`":`"local`"}"; Run-Upgrade -Group
+            (Find-At $script:err "E7: the main machine ngom-pc (192.168.1.20) did not let this machine in ($s).") -eq 0 -and $script:err -match '(?s)install\s+line.*\bnew\b' -and
+            $script:err -notmatch 'cannot reach|switched on|set-address'
+        }
+    }
+    foreach ($c in @(@('says nothing', ''), @('is in a state that is not about the network', '{"state":"unpinned"}'))) {
+        Try-Check "a join line of a local group and a core that $($c[0]): 7 with the old message" {
+            Use-Join (New-Name) @{ net = 'local' }; $fk.Link = $c[1]; Run-Upgrade -Group; $script:err -match '^E7: the link is not up after 1s ' -and $script:err -notmatch 'cannot reach the main machine'
+        }
+    }
+    foreach ($c in @(@('its settings stay', "${minionToml}hostname = `"mini`"`n"), @('after an uninstall that kept the state it gets its network back', ''))) {
+        Try-Check "the upgrade of a minion of a local group, $($c[0]): no key file, no rule, the pin as it was, the lines of 2d" {
+            Use-Join (New-Name) @{ net = 'local' }; $script:JoinArg = ''; Write-File $PinFile $localPin; if ($c[1]) { Write-File $ConfigFile $c[1] }
+            Run-Upgrade -Group; $want = if ($c[1]) { $c[1] } else { $minionToml }
+            $script:code -eq 0 -and (Read-Text $ConfigFile) -ceq $want -and (Read-Text $PinFile) -ceq $localPin -and (Test-NoAuthKey) -and (Test-NoNetworkCall) -and (Test-End $script:out "`n$say2d")
+        }
+    }
 } finally {
     if (Get-Command Get-LongPath -ErrorAction SilentlyContinue) {   # Remove-Item at the end does not see a folder named aux
         foreach ($d in [System.IO.Directory]::GetDirectories($tmp)) {
@@ -1072,26 +1642,36 @@ try {
     # 3a. Agent part: the system install stops, before any change, when the agent part cannot be installed.
     function Run-Exe([string[]]$A) {
         $ErrorActionPreference = 'Continue'   # 5.1: native stderr through 2>&1 must not throw
-        $o = & $exe -NoProfile @A 2>&1 | ForEach-Object { "$_" } | Out-String
+        # -NonInteractive: no question can wait for a person.
+        $o = & $exe -NoProfile -NonInteractive @A 2>&1 | ForEach-Object { "$_" } | Out-String
         return @{ Code = $LASTEXITCODE; Out = $o }
     }
     function Run-Install($B, [string[]]$More) { return Run-Exe (@('-File', $install, '-From', $B.Dir, $B.Arg, '-WhatIf') + $More) }
     # A system run also asks this machine for a service, tasks, accounts and profiles, and Windows gives every new process the real
     # ProgramFiles. This wrapper sets the temp folders again and hides the machine's own, so a host with Trellis on it works too.
+    # The same for firewall rules and trusted roots: -TRules names the rules that are there, -TCerts a folder of certificate files.
+    $netMachine = @(
+        '$fk = @{ Calls = New-Object System.Collections.ArrayList; HostName = "NGOM-PC"; StoresOpen = 0; Rules = @(); Certs = @() }'
+        'if ($TRules) { $fk.Rules = @($TRules -split "," | ForEach-Object { [pscustomobject]@{ Name = [guid]::NewGuid().ToString(); DisplayName = $_ } }) }'
+        'if ($TCerts) { $fk.Certs = @(Get-ChildItem -LiteralPath $TCerts -Filter *.crt | ForEach-Object { New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $_.FullName }) }'
+        '. $TNet'
+    ) -join "`n"
     $hermetic = Join-Path $tmp 'hermetic.ps1'
     [System.IO.File]::WriteAllText($hermetic, ((@(
         'param([Parameter(Position = 0)][string]$JoinArg, [string]$From, [string]$Mode, [string]$DesktopUser, [switch]$CoreOnly, [switch]$Check, [switch]$WhatIf,'
-        '    [string]$TInstall, [string]$TProgramFiles, [string]$TSystemDrive, [string]$TTask)'
+        '    [switch]$Overlord, [string]$Network, [string]$Address,'
+        '    [string]$TInstall, [string]$TProgramFiles, [string]$TSystemDrive, [string]$TTask, [string]$TNet, [string]$TRules, [string]$TCerts)'
         '$env:ProgramFiles = $TProgramFiles; $env:SystemDrive = $TSystemDrive'
         'function Get-Service { }'
         'function Get-ScheduledTask([string]$TaskName) { if ($TTask -ne "" -and $TaskName -eq $TTask) { [pscustomobject]@{ TaskName = $TaskName; State = "Running" } } }'
         'function Get-LocalUser { }'
         'function Get-CimInstance { }'
+        $netMachine
         '$pass = @{}; foreach ($k in $PSBoundParameters.Keys) { if ($k -cnotmatch "^T[A-Z]") { $pass[$k] = $PSBoundParameters[$k] } }'
         '& $TInstall @pass'
         'exit $LASTEXITCODE'
     ) -join "`n") + "`n"))
-    function Run-Hermetic([string[]]$More) { return Run-Exe (@('-File', $hermetic, '-TInstall', $install, '-TProgramFiles', $pf, '-TSystemDrive', (Join-Path $tmp 'sysdrive')) + $More) }
+    function Run-Hermetic([string[]]$More) { return Run-Exe (@('-File', $hermetic, '-TInstall', $install, '-TProgramFiles', $pf, '-TSystemDrive', (Join-Path $tmp 'sysdrive'), '-TNet', $netFakes) + $More) }
     function Run-SystemCheck([string]$Task) { return Run-Hermetic (@('-Mode', 'system', '-Check') + $(if ($Task) { @('-TTask', $Task) } else { @() })) }
     function Run-Full([string[]]$More) { return Run-Hermetic (@('-From', $full.Dir, $full.Arg, '-WhatIf') + $More) }
     $full = New-AgentBundle 'agent-full'
@@ -1170,6 +1750,22 @@ try {
         Check ($r.Code -eq $c[2] -and $r.Out -match $c[3] -and (Get-PdHashes) -ceq $was) "an upgrade with -WhatIf and a starter that is $($c[0]) exits $($c[2]) and changes no file ($($r.Code))"
     }
     Remove-Item -LiteralPath $td -Recurse -Force
+
+    # 3c. A main machine and its network, through the script itself; nobody can be asked.
+    $mainB = New-AgentBundle 'agent-main'
+    function To-Lf([string]$Text) { return $Text.Replace("`r`n", "`n") }
+    if (Test-Admin) { Write-Host 'skip the refusal of -Network local without an Administrator (this test runs as Administrator)' }
+    else {
+        $r = Run-Exe @('-File', $install, '-Overlord', '-From', $mainB.Dir, '-Network', 'local', '-WhatIf')
+        Check ($r.Code -eq 3 -and (To-Lf $r.Out).Contains("trellis install: $say3e") -and $r.Out -notmatch 'checksums ok|What if') "MAIN: -Overlord -Network local without an Administrator exits 3 with the words of 3e ($($r.Code))"
+    }
+    $r = Run-Exe @('-File', $install, '-Overlord', '-From', $mainB.Dir, '-Network', 'foo', '-WhatIf')
+    Check ($r.Code -eq 2 -and $r.Out -match '-Network') "-Network foo exits 2 and names -Network ($($r.Code))"
+    $r = Run-Hermetic @('-Overlord', '-From', $mainB.Dir, '-Mode', 'system', '-WhatIf')
+    Check ($r.Code -eq 0 -and (To-Lf $r.Out).Contains("`n$say1c`n") -and $r.Out -match 'What if') "-Overlord with no -Network and nobody to ask exits 0 and says in the words of 1c that it uses Tailscale ($($r.Code))"
+    $r = Run-Hermetic @('-Overlord', '-From', $mainB.Dir, '-Mode', 'system', '-Network', 'tailscale', '-WhatIf')
+    Check ($r.Code -eq 0 -and $r.Out -match 'What if' -and $r.Out -notmatch 'nobody to ask') "-Overlord -Network tailscale exits 0 without the words of 1c ($($r.Code))"
+    Check (@(Get-ChildItem -Recurse -Force $pd, $pf, $la).Count -eq 0) 'the main machine runs with -WhatIf write nothing under ProgramData, Program Files or LOCALAPPDATA'
 
     $r = Run-Exe @('-File', $install, '-From', $bundle, (New-JoinArg @{ sums_sha256 = $sumsSha }), '-CoreOnly', '-WhatIf')
     $out = $r.Out
@@ -1261,7 +1857,7 @@ try {
     $unwrap = Join-Path $tmp 'uninstall.ps1'
     [System.IO.File]::WriteAllText($unwrap, ((@(
         '[CmdletBinding(SupportsShouldProcess = $true)]'
-        'param([string]$TInstall, [string]$TRoot, [string]$TProgramFiles, [string]$TSystemDrive)'
+        'param([string]$TInstall, [string]$TRoot, [string]$TProgramFiles, [string]$TSystemDrive, [string]$TNet, [string]$TRules, [string]$TCerts)'
         '$env:ProgramFiles = $TProgramFiles; $env:SystemDrive = $TSystemDrive'
         '. $TInstall -Mode system -Uninstall'
         'foreach ($d in $DataDir, $TrellisPF, $Bin, $State) { if (-not $d.StartsWith($TRoot)) { exit 99 } }'
@@ -1271,13 +1867,21 @@ try {
         '$script:hasTask = $true'
         'function Get-ScheduledTask([string]$TaskName) { if ($script:hasTask -and $TaskName -eq "TrellisAux") { [pscustomobject]@{ TaskName = $TaskName; State = "Running" } } }'
         'function Unregister-ScheduledTask([string]$TaskName) { Write-Host "unregistered $TaskName"; $script:hasTask = $false }'
-        'try { $code = @(Uninstall-Trellis)[-1]; exit ([int]$code) } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 70 }'
+        $netMachine
+        'try { $code = [int]@(Uninstall-Trellis)[-1] } catch { [Console]::Error.WriteLine($_.Exception.Message); $code = 70 }'
+        'foreach ($r in $fk.Rules) { Write-Host "still there: rule $($r.DisplayName)" }'
+        'foreach ($c in $fk.Certs) { Write-Host "still there: $($c.Subject)" }'
+        'if ($fk.StoresOpen -ne 0) { Write-Host "still open: $($fk.StoresOpen) stores" }'
+        'exit $code'
     ) -join "`n") + "`n"))
     $starters += New-Left 'aux-run.cmd.bak-20261224-101010'
     $uia = Split-Path -Parent (New-Left 'uiatmp', 'x.tmp')
     $keep = @((New-Left 'core', 'ledger.db'), (New-Left 'auxconf', 'agents', 'overlord.toml'))
     $keys = New-Left 'config', 'owner-keys.json'; $null = New-Left 'config', 'core.toml'
-    $r = Run-Exe @('-File', $unwrap, '-TInstall', $install, '-TRoot', $tmp, '-TProgramFiles', $pf, '-TSystemDrive', (Join-Path $tmp 'sysdrive'))
+    function Run-Uninstall([string[]]$More = @()) {
+        return Run-Exe (@('-File', $unwrap, '-TInstall', $install, '-TRoot', $tmp, '-TProgramFiles', $pf, '-TSystemDrive', (Join-Path $tmp 'sysdrive'), '-TNet', $netFakes) + $More)
+    }
+    $r = Run-Uninstall
     Check ($r.Code -eq 0 -and $r.Out -match 'unregistered TrellisAux') "-Uninstall that keeps the state removes the task and leaves nothing to report ($($r.Code))"
     Check (@($starters + $uia | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) '-Uninstall that keeps the state removes the starter files, their backups and uiatmp'
     Check (@($keep | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) '-Uninstall that keeps the state keeps the ledger and the agent settings'
@@ -1285,6 +1889,30 @@ try {
     Remove-Item -LiteralPath $td -Recurse -Force
     $r = Run-SystemCheck 'TrellisAux'
     Check ($r.Code -eq 1 -and (Get-Leftovers $r.Out) -ceq 'leftover service: scheduled task TrellisAux') "-Check with a left task reports it and exits 1 ($($r.Code))"
+
+    # 5c. What a local group leaves outside the folders: two firewall rules and the certificate in the trusted roots, all found by name.
+    $lefts = 'leftover certificate: Kheira (ngom-pc)|leftover firewall rule: Kheira machines|leftover firewall rule: Kheira pages'
+    $ownCert = Join-Path $tmp 'certs-own'; $allCerts = Join-Path $tmp 'certs-all'; $otherCerts = Join-Path $tmp 'certs-other'
+    $strangers = 'CN=Kheira (other-pc)', 'CN=Kheira (ngom-pc), O=somebody', 'CN=Kheira (ngom-pc) 2', 'CN=Some Root'
+    foreach ($d in $ownCert, $allCerts, $otherCerts) { [void][System.IO.Directory]::CreateDirectory($d) }
+    Try-Check 'the certificate files for the checks below are made' {
+        $our = 'CN=Kheira (ngom-pc)'; $files = @{ (Join-Path $ownCert '1.crt') = Get-TestCert $our; (Join-Path $allCerts '1.crt') = Get-TestCert $our; (Join-Path $allCerts '2.crt') = New-TestCert $our }
+        for ($i = 0; $i -lt $strangers.Count; $i++) { foreach ($d in $allCerts, $otherCerts) { $files[(Join-Path $d "s$i.crt")] = Get-TestCert $strangers[$i] } }
+        foreach ($f in $files.Keys) { [System.IO.File]::WriteAllText($f, (To-Pem $files[$f])) }
+        $files.Count -eq 11
+    }
+    $r = Run-Hermetic @('-Mode', 'system', '-Check', '-TRules', 'Kheira pages,Kheira machines', '-TCerts', $ownCert)
+    Check ($r.Code -eq 1 -and (Get-Leftovers $r.Out) -ceq $lefts) "-Check reports the two firewall rules and the certificate and exits 1 ($($r.Code))"
+    $r = Run-Hermetic @('-Mode', 'system', '-Check', '-TRules', 'Kheira pages 2,Other', '-TCerts', $otherCerts)
+    Check ($r.Code -eq 0 -and $r.Out -match 'nothing left') "GUARD: -Check says nothing about rules and certificates with other names ($($r.Code))"
+    foreach ($c in @(@('and the state folder is there', $true), @('and the state folder is gone', $false))) {
+        if ($c[1]) { $null = New-Left 'core', 'ledger.db' } else { Remove-Item -LiteralPath $td -Recurse -Force -ErrorAction SilentlyContinue }
+        $r = Run-Uninstall @('-TRules', 'Kheira pages,Other,Kheira machines,Kheira machines,Kheira pages 2', '-TCerts', $allCerts)
+        $still = @($r.Out -split "`r?`n" | Where-Object { $_ -match '^still ' } | Sort-Object) -join '|'
+        $want = @(@('rule Other', 'rule Kheira pages 2') + $strangers | ForEach-Object { "still there: $_" } | Sort-Object) -join '|'
+        Check ($r.Code -eq 0 -and $still -ceq $want -and $r.Out -notmatch 'leftover (firewall|certificate)') "-Uninstall removes every rule and certificate of a local group by name and no other one, $($c[0]) ($($r.Code))"
+    }
+    Remove-Item -LiteralPath $td -Recurse -Force -ErrorAction SilentlyContinue
 
     foreach ($rel in 'Trellis\core\ledger.db', 'Trellis\config\core.toml', 'Trellis\agents\coder\profile', 'Trellis\ws\coder\work.txt') {
         $p = [System.IO.Path]::Combine($pd, ($rel -replace '\\', [System.IO.Path]::DirectorySeparatorChar))
@@ -1302,7 +1930,7 @@ try {
     $chkLines = @($chk1 -split "`r?`n" | Where-Object { $_ -match '^leftover ' })
     Check ($chkLines.Count -ge 5 -and $chk1 -match 'leftover binary:' -and $chk1 -match 'leftover browser:' -and $chk1 -match 'leftover home:' -and $chk1 -match 'leftover state:' -and $chk1.Contains("leftover binary: $(Join-Path $pf 'Trellis')")) "-Check prints one line per leftover ($($chkLines.Count) lines)"
 
-    # 5c. -Check and the rights of the data folder, on real folders.
+    # 5d. -Check and the rights of the data folder, on real folders.
     if ($onWindows) {
         $openPd = New-ProgramData 'check'; $openData = Join-Path $openPd 'Trellis'
         [void][System.IO.Directory]::CreateDirectory((Join-Path $openData 'auxconf'))

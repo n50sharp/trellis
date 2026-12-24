@@ -5,6 +5,7 @@ agent accounts: isolation) and needs an Administrator. T080, spec 007:
 design decisions 4 (where the line comes from), 5 (join argument), 15 (packaging); scenario 2; story E24-S01;
 docs/spec/03-architecture.md 6.1 (Minion join).
 v1.5.0 the agent part and the upgrade of an existing machine: docs/v1.5.0/ax0-installed-folder-and-installer.md 4.3 and 4.5.
+v1.5.0 ax31: a group on a plain local network, without Tailscale: docs/v1.5.0/ax20-tailscale-optional.md D6 (words: ax20-screens.html 1 to 3).
 v1.5.0 ax36: a system install lets only SYSTEM and Administrators put files where the service and the agent part read them.
 
 Usage:
@@ -12,8 +13,13 @@ Usage:
   install.ps1 -Mode system <join-arg>     the Administrator install (service TrellisBoot as LocalSystem, per-agent accounts)
   install.ps1 -From <dir> <join-arg>      same, from an offline bundle dir (SHA256SUMS and files); same checks
   install.ps1 -From <dir>                 upgrade a machine that has joined: its pin, invite, key file and settings stay as they are
-  install.ps1 -Uninstall [-Purge]         remove the TrellisBoot service, the agent part's task (and an old boot task), binaries, browser, agent users/homes; -Purge removes state
-  install.ps1 -Check                      exit 0 when no service, binary, user or state is left and no data folder is open to
+  install.ps1 -Overlord -From <dir> [-Network tailscale|local] [-Address <ip>]
+                                          the main machine of a group. A new one without -Network: a person is asked how the machines
+                                          connect; with nobody to ask it is Tailscale. -Address: which address of this machine the
+                                          others use, when it has several on private networks. An upgrade asks nothing.
+  install.ps1 -Uninstall [-Purge]         remove the TrellisBoot service, the agent part's task (and an old boot task), binaries, browser, agent users/homes,
+                                          and the firewall rules and the trusted certificate of a local network; -Purge removes state
+  install.ps1 -Check                      exit 0 when no service, binary, user, firewall rule, certificate or state is left and no data folder is open to
                                           ordinary users, else 1
   install.ps1 -CoreOnly <join-arg>        install without the agent part
   install.ps1 -DesktopUser <name> ...     who sits at the screen: desktop control runs for this user (default: who runs the installer)
@@ -25,8 +31,14 @@ user never has it (it takes an Administrator to put in). The task TrellisAux run
 An upgrade changes only the lines of aux-run.cmd that name the old folder, removes a kept core older than 1.5.0 and renames
 %ProgramData%\Trellis\aux to auxiliary. After an error the service and the task are started again.
 
+A main machine on a local network needs the system install. It gets two inbound firewall rules, "Kheira pages" (TCP 4443) and
+"Kheira machines" (TCP 4222), for private and domain networks and for callers from its own network range only, and trusts Kheira's own
+certificate (core\lan\ca.crt, put into the machine's trusted roots). -Uninstall removes both, -Check names what is left. Whether Windows
+calls a network public or private is never changed. The installer offers IPv4 addresses only.
+
 <join-arg> is t7.<base64url(JSON)> printed by `trellisd node invite --os windows`, JSON keys:
-  v (1), get_url, overlord_host, overlord_node_key, realm_id, realm_pub, epoch, sums_sha256, invite, authkey, os.
+  v (1), get_url, overlord_host, overlord_node_key, realm_id, realm_pub, epoch, sums_sha256, invite, authkey, os;
+  for a group on a local network also net ("local") and overlord_addr (the main machine's address), and authkey may be empty.
 Trust: the pasted line pins the SHA-256 of this script; the join argument pins the SHA-256 of SHA256SUMS, which
 pins windows-amd64/trellisd.exe, windows-amd64/trellis-boot.exe and policy/*. With -Overlord, and in an upgrade without a
 join line, the SHA256SUMS in the -From folder is trusted as it is. Nothing outside a private temp dir is written before every
@@ -49,8 +61,9 @@ stopped and unregistered first (migration); state and pin are untouched.
 Exit codes (same as install.sh):
   0  joined (link up), uninstall done, -Check found nothing left, or -WhatIf checks passed
   1  -Check (or -Uninstall -Purge) found leftovers
-  2  usage: bad, missing or unknown-version join argument
-  3  environment: not Administrator (-Mode system), a system install is running (user mode), not Windows, unsupported architecture
+  2  usage: bad, missing or unknown-version join argument; a switch that does not fit, or that would change the kind of a group
+  3  environment: not Administrator (-Mode system, or a main machine on a local network), a system install is running (user mode),
+     not Windows, unsupported architecture; local network: no private address, a Public network, port 4443 or 4222 taken
   4  download failed
   5  checksum mismatch (SHA256SUMS against sums_sha256, or a file against SHA256SUMS)
   6  install failed (files, config, key files, `trellisd realm pin`, the agent part or the boot task)
@@ -69,7 +82,9 @@ param(
     [ValidateSet('user', 'system')][string]$Mode = 'user',
     [switch]$Isolation,  # R33 card 4a: also install the optional admin helper trellis-priv (one UAC prompt) so agents get their own OS accounts
     [switch]$CoreOnly,   # install without the agent part (tests, and a machine that is meant to have none)
-    [string]$DesktopUser = ''
+    [string]$DesktopUser = '',
+    [string]$Network = '',   # main machine: tailscale or local. Assert-NetworkSwitches checks it (a ValidateSet would exit with 1)
+    [string]$Address = ''    # main machine on a local network: the address of this machine that the others use
 )
 
 $ErrorActionPreference = 'Stop'
@@ -143,7 +158,7 @@ function ConvertFrom-TrellisJoinArg([string]$Arg) {
     if ($null -eq $o -or $o -isnot [System.Management.Automation.PSCustomObject]){ Fail 2 'join argument is not a JSON object' }
     $j = @{}
     foreach ($k in 'v', 'get_url', 'overlord_host', 'overlord_node_key', 'realm_id', 'realm_pub', 'epoch',
-        'sums_sha256', 'invite', 'authkey', 'os') {
+        'sums_sha256', 'invite', 'authkey', 'os', 'net', 'overlord_addr') {
         $p = $o.PSObject.Properties[$k]
         $j[$k] = if ($null -eq $p -or $null -eq $p.Value) { '' } else { [string]$p.Value }
     }
@@ -155,6 +170,12 @@ function ConvertFrom-TrellisJoinArg([string]$Arg) {
         overlord_node_key = '^[A-Za-z0-9:._-]+$'; realm_id = '^[A-Za-z0-9._:-]+$'; realm_pub = '^[0-9a-fA-F]{64}$'
         epoch = '^[1-9][0-9]*$'; sums_sha256 = '^[0-9a-f]{64}$'; authkey = '^[A-Za-z0-9_-]+$'
     }
+    if ($j.net -ceq 'local') {   # no auth key there; the machine must know the address instead
+        $rules.Remove('authkey')
+        $rules.get_url = '^https?://([A-Za-z0-9._-]+|\[[0-9a-f:.]+\])(:[0-9]+)?(/[A-Za-z0-9._/-]*)?$'   # an IPv6 address comes in brackets
+        $ip = $null
+        if ($j.overlord_addr -notmatch '^(\d+\.\d+\.\d+\.\d+|[0-9a-f]*:[0-9a-f:.]+)$' -or -not [System.Net.IPAddress]::TryParse($j.overlord_addr, [ref]$ip)) { Fail 2 'join argument: bad overlord_addr' }
+    } elseif ($j.net -ne '') { Fail 2 'join argument: bad net' }
     foreach ($k in $rules.Keys) { if ($j[$k] -cnotmatch $rules[$k]) { Fail 2 "join argument: bad $k" } }
     if ($j.invite -ne '' -and $j.invite -cnotmatch '^[A-Za-z0-9_=-]+$') { Fail 2 'join argument: bad invite' }
     if ($j.os -ne 'windows') { Fail 2 "join argument is for os '$($j.os)'; use install.sh on Linux" }
@@ -251,6 +272,16 @@ function Set-TomlTable([string]$Existing, [string]$Table, [string[]]$BodyLines, 
 }
 
 function Test-TomlTable([string]$Text, [string]$Table) { return $Text -match ('(?m)^[ \t]*\[' + [regex]::Escape($Table) + '\][ \t]*(#.*)?\r?$') }
+
+# The text behind "<key> =" in a table, as it stands there; '' when it is not there. Like the core: one line for each key.
+function Get-TomlValue([string]$Text, [string]$Table, [string]$Key) {
+    $inTable = $false
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line -match '^\s*\[') { $inTable = Test-TomlTable $line $Table }
+        elseif ($inTable -and $line -match ('^\s*' + [regex]::Escape($Key) + '\s*=\s*(.*)$')) { return $Matches[1] }
+    }
+    return ''
+}
 
 # Set-TomlKeys: a table that is there gets new values for these keys only; every other line stays byte for byte.
 function Set-TomlKeys([string]$Existing, [string]$Table, [System.Collections.IDictionary]$Values) {
@@ -865,6 +896,291 @@ function Remove-AgentVariables {
     }
 }
 
+# --- a group on a local network (docs/v1.5.0/ax20-tailscale-optional.md D6) ---
+$PagesRule = 'Kheira pages'; $MachinesRule = 'Kheira machines'   # the names of the firewall rules; -Uninstall finds them by name
+
+# The kind of the group this machine is in: 'tailscale', 'local' or '' (in none). An uninstall that keeps the state removes core.toml:
+# then the state says it (link.key is made by core/internal/lannet, the folder tailnet by the Tailscale node).
+function Get-GroupKind {
+    try {
+        $text = if ([System.IO.File]::Exists($ConfigFile)) { [System.IO.File]::ReadAllText($ConfigFile) } else { '' }
+        if ((Get-TomlValue $text 'fleet' 'enabled') -match '^true\b') {
+            if ((Get-TomlValue $text 'fleet' 'network') -match '^["'']local["'']') { return 'local' }
+            return 'tailscale'
+        }
+        $pinned = if ([System.IO.File]::Exists($PinFile)) { [System.IO.File]::ReadAllText($PinFile) } else { '' }
+        if ($pinned -match '"overlord_node_key"\s*:\s*"lan:' -or [System.IO.File]::Exists([System.IO.Path]::Combine($State, 'lan', 'link.key'))) { return 'local' }
+        if ($pinned -ne '' -or [System.IO.Directory]::Exists((Join-TrellisPath $State 'tailnet'))) { return 'tailscale' }
+    } catch [System.UnauthorizedAccessException] { }   # not an Administrator: Assert-CanInstall says so
+    return ''
+}
+
+# The ranges in core.toml: an owner may have added one by hand.
+function Get-LocalRanges {
+    if (-not [System.IO.File]::Exists($ConfigFile)) { return }
+    $value = (Get-TomlValue ([System.IO.File]::ReadAllText($ConfigFile)) 'fleet' 'local_subnets') -replace '\].*$', ''
+    foreach ($m in [regex]::Matches($value, '["'']([^"'']+)["'']')) { $m.Groups[1].Value }
+}
+
+# The network range of an address when all of it is private (10/8, 172.16/12, 192.168/16), else ''.
+function Get-PrivateNetwork([string]$Address, [int]$Prefix) {
+    $b = [System.Net.IPAddress]::Parse($Address).GetAddressBytes()
+    $private = ($b[0] -eq 10 -and $Prefix -ge 8) -or ($b[0] -eq 172 -and ($b[1] -band 0xF0) -eq 16 -and $Prefix -ge 12) -or
+        ($b[0] -eq 192 -and $b[1] -eq 168 -and $Prefix -ge 16)
+    if (-not $private) { return '' }
+    $net = for ($i = 0; $i -lt 4; $i++) {
+        $bits = [math]::Max(0, [math]::Min(8, $Prefix - 8 * $i))
+        $b[$i] -band (0xFF -shl (8 - $bits))
+    }
+    return ($net -join '.') + "/$Prefix"
+}
+
+# The machine's name in its group, as MachineName in core/internal/lannet/lannet.go makes it.
+function ConvertTo-MachineName([string]$HostName) {
+    $name = $HostName.Split('.')[0].ToLowerInvariant() -creplace '[^a-z0-9]', '-'
+    return $name.Substring(0, [math]::Min(63, $name.Length))
+}
+
+function Get-ThisHostName { return [System.Net.Dns]::GetHostName() }   # not COMPUTERNAME, which ends after 15 characters
+
+# What a main machine on a local network gets, in this order.
+function Get-LocalNetworkSteps([string[]]$Subnets) {
+    @{ Do = 'config'; Subnets = $Subnets }
+    @{ Do = 'firewall'; Rules = @(@{ Name = $PagesRule; Port = 4443; From = $Subnets }, @{ Name = $MachinesRule; Port = 4222; From = $Subnets }) }
+    @{ Do = 'certificate'; File = [System.IO.Path]::Combine($State, 'lan', 'ca.crt') }
+}
+
+# What -Uninstall takes away and -Check looks for. By name: after -Purge no file tells which certificate it was.
+function Get-LocalRemovalPlan([string]$HostName) {
+    @{ Do = 'rule'; Name = $PagesRule }
+    @{ Do = 'rule'; Name = $MachinesRule }
+    @{ Do = 'certificate'; Name = "Kheira ($(ConvertTo-MachineName $HostName))" }
+}
+
+function New-Stop([int]$Code, [string[]]$Lines) { return @{ Do = 'stop'; Code = $Code; Say = $Lines -join "`n" } }
+
+# Only an Administrator can add firewall rules and a trusted certificate, and only in a system install are the owner's files out of
+# the agents' reach. Nothing = it can go on.
+function Get-SystemInstallStop([bool]$Admin, [string]$Mode) {
+    if (-not $Admin) {
+        return New-Stop 3 @('a main machine on a local network needs an Administrator', 'window. Nothing was installed.'
+            '  Close this window. Press Start, type PowerShell, choose', '  "Run as administrator", and run the installer again.')
+    }
+    if ($Mode -ne 'system') { return New-Stop 2 @('a main machine on a local network needs the system install.', 'Nothing was installed. Run the installer again without -Mode user.') }
+}
+
+# Get-LocalNetworkPlan: what was found in, ordered steps out; it reads and changes nothing. One step 'stop' (Code, Say), one step
+# 'ask' (Addresses: call it again with the Address that was chosen), or 'use' and the steps of Get-LocalNetworkSteps.
+function Get-LocalNetworkPlan([hashtable]$Found) {
+    $stop = Get-SystemInstallStop $Found.Admin $Found.Mode
+    if ($stop) { return $stop }
+    $all = @($Found.Addresses | Where-Object { $_ })
+    $private = @($all | Where-Object { (Get-PrivateNetwork $_.Address $_.Prefix) -ne '' })
+    if ($private.Count -eq 0) {
+        $only = if ($all.Count -gt 0) { "only $(@($all | ForEach-Object { $_.Address }) -join ', ')" } else { 'none' }
+        return New-Stop 3 @('this machine has no address on a private network', "(found $only). Nothing was installed."
+            '  A group on a local network must never be open to the internet.', '  Choose Tailscale instead, or connect this machine to your own network.')
+    }
+    $list = @($private | ForEach-Object { "    $($_.Address)   $($_.Adapter)" })
+    if ($Found.Address -ne '') {
+        $use = $private | Where-Object { $_.Address -eq $Found.Address } | Select-Object -First 1
+        if (-not $use) { return New-Stop 2 (@("this machine has no address $($Found.Address) on a private network.", 'Nothing was installed. It has:') + $list) }
+    } elseif ($private.Count -eq 1) { $use = $private[0] }
+    elseif ($Found.CanAsk) { return @{ Do = 'ask'; Addresses = $private } }
+    else {
+        return New-Stop 2 (@("this machine has $($private.Count) addresses on a private network", 'and there is nobody to ask. Nothing was installed.') + $list +
+            @('  Choose the one that your other machines use with  -Address <address>'))
+    }
+    if ($use.Category -eq 'Public') {
+        return New-Stop 3 @("Windows treats this network ($($use.Adapter) `"$($use.Network)`") as Public,", 'so other devices cannot reach Kheira here. Nothing was installed.'
+            '  If this is your home or office network, mark it as private:', "    Settings > Network & internet > $($use.Adapter) > $($use.Network) > Private network"
+            '  then run the installer again. Kheira never changes this setting itself.')
+    }
+    $taken = $Found.TakenPorts | Select-Object -First 1
+    if ($taken) {
+        $by = if ($taken.Program -ne '') { @('another program', "($($taken.Program)). Nothing was installed.") } else { @('another program.', 'Nothing was installed.') }
+        return New-Stop 3 @("port $($taken.Port) on this machine is used by $($by[0])", $by[1]
+            '  Kheira needs ports 4443 and 4222. Stop that program, then run the', '  installer again.')
+    }
+    $range = Get-PrivateNetwork $use.Address $use.Prefix
+    @{ Do = 'use'; Address = $use.Address; Adapter = $use.Adapter; Network = $range }
+    Get-LocalNetworkSteps @($range)
+}
+
+# Who holds a port: nothing when it is free. Binding also finds a port that Windows keeps for itself; without a Listen the
+# firewall of Windows asks nothing.
+function Get-PortUser([int]$Port) {
+    if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
+        $held = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($held) {
+            $name = [string](Get-Process -Id $held.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+            if ($name -ne '' -and $held.OwningProcess -ne 4) { $name += '.exe' }   # 4 is Windows itself (System)
+            return @{ Port = $Port; Program = $name }
+        }
+    }
+    $s = New-Object System.Net.Sockets.Socket([System.Net.Sockets.AddressFamily]::InterNetwork, [System.Net.Sockets.SocketType]::Stream, [System.Net.Sockets.ProtocolType]::Tcp)
+    try { $s.ExclusiveAddressUse = $true; $s.Bind((New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, $Port))) }
+    catch { return @{ Port = $Port; Program = '' } }
+    finally { $s.Close() }
+}
+
+# The addresses of this machine, those with a way out first (Enter takes the first), and who holds the two ports.
+function Get-LocalNetworkFacts {
+    $out = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | ForEach-Object { $_.InterfaceIndex })
+    $have = @(Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' } |
+        Sort-Object { $out -notcontains $_.InterfaceIndex }, InterfaceIndex)
+    $list = foreach ($a in $have) {
+        $p = Get-NetConnectionProfile -InterfaceIndex $a.InterfaceIndex -ErrorAction SilentlyContinue | Select-Object -First 1
+        @{ Address = [string]$a.IPAddress; Prefix = [int]$a.PrefixLength; Adapter = [string]$a.InterfaceAlias; Network = [string]$p.Name; Category = [string]$p.NetworkCategory }
+    }
+    return @{ Addresses = @($list); TakenPorts = @(foreach ($port in 4443, 4222) { Get-PortUser $port }) }
+}
+
+# Is there a person at this window? A script that waits for an answer nobody gives would hang.
+function Test-CanAsk {
+    if ([System.Console]::IsInputRedirected -or -not [System.Environment]::UserInteractive) { return $false }
+    return @([System.Environment]::GetCommandLineArgs() -match '^[-/]+noni').Count -eq 0
+}
+
+# Screens 1a and 1c: how the machines of a new group connect.
+function Read-GroupKind {
+    if (-not (Test-CanAsk)) {
+        Write-Host "trellis install: no -Network given and nobody to ask: using Tailscale, as before`n(a script chooses with  -Network local  or  -Network tailscale )"
+        return 'tailscale'
+    }
+    Write-Host (@('', 'How will your machines reach this main machine?', ''
+            '  1  Tailscale       Machines can be anywhere. Needs a Tailscale account.'
+            '  2  Local network   Machines in the same home or office network.'
+            '                     No account. Machines talk to each other only on'
+            '                     your own network.', '') -join "`n")
+    while ($true) {
+        $answer = ([string](Read-Host 'Type 1 or 2 and press Enter [1]')).Trim()
+        if ($answer -in '', '1') { return 'tailscale' }
+        if ($answer -eq '2') { return 'local' }
+    }
+}
+
+function Read-LocalAddress([object[]]$Addresses) {
+    Write-Host "`nThis machine has $($Addresses.Count) addresses on a private network:`n"
+    $width = ($Addresses | ForEach-Object { $_.Address.Length } | Measure-Object -Maximum).Maximum + 3
+    for ($i = 0; $i -lt $Addresses.Count; $i++) { Write-Host "  $($i + 1)  $($Addresses[$i].Address.PadRight($width))$($Addresses[$i].Adapter)" }
+    Write-Host ''
+    while ($true) {
+        $answer = ([string](Read-Host 'Which one do your other machines use? [1]')).Trim()
+        if ($answer -eq '') { $answer = '1' }
+        if ($answer -match '^[1-9]\d?$' -and [int]$answer -le $Addresses.Count) { return $Addresses[[int]$answer - 1].Address }
+    }
+}
+
+# The steps of a new main machine on a local network, or the stop. Nothing on the machine is changed.
+function Resolve-LocalNetwork {
+    $found = Get-LocalNetworkFacts
+    $found.Admin = Test-Admin; $found.Mode = $Mode; $found.Address = $Address; $found.CanAsk = Test-CanAsk
+    $plan = @(Get-LocalNetworkPlan $found)
+    $asked = $plan[0].Do -eq 'ask'
+    if ($asked) { $found.Address = Read-LocalAddress $plan[0].Addresses; $plan = @(Get-LocalNetworkPlan $found) }
+    if ($plan[0].Do -eq 'stop') { Fail $plan[0].Code $plan[0].Say }
+    if (-not $asked) { Write-Host "trellis install: using $($plan[0].Address) ($($plan[0].Adapter)), network $($plan[0].Network)" }
+    return $plan
+}
+
+# -Network and the install line against the group this machine is in ($Group, '' = in none). A group never changes its kind.
+function Assert-NetworkSwitches([string]$Group, [string]$LineKind) {
+    if ($Network -notin '', 'tailscale', 'local') { Fail 2 "-Network is tailscale or local, not '$Network'" }
+    if ($Network -ne '' -and $Group -ne '' -and $Network -ne $Group) {
+        if ($Group -eq 'tailscale') {
+            Fail 2 (@('this group already uses Tailscale. A group cannot change', 'to a local network in this version. Nothing was changed.'
+                    '  To go on with this group, run the installer again without -Network.'
+                    '  To start a group on a local network, install Kheira as a main machine', '  on a machine that is in no group yet.') -join "`n")
+        }
+        Fail 2 (@('this group already uses a local network. A group cannot', 'change to Tailscale in this version. Nothing was changed.'
+                '  To go on with this group, run the installer again without -Network.'
+                '  To start a Tailscale group, install Kheira as a main machine on a', '  machine that is in no group yet.') -join "`n")
+    }
+    if ($LineKind -eq '') { return }
+    if ($Network -ne '') { Fail 2 '-Network is for a new main machine (-Overlord): the install line already says how this machine connects. Nothing was changed.' }
+    if ($Group -ne '' -and $Group -ne $LineKind) {
+        $says = if ($Group -eq 'local') { 'on a local network, and the install line is for a group that uses Tailscale' } else { 'that uses Tailscale, and the install line is for a group on a local network' }
+        Fail 2 "this machine is already in a group $says. Nothing was changed. To leave the old group, run install.ps1 -Uninstall -Purge first."
+    }
+}
+
+# The other switches, once the kind is known. $NeedsAddress: a main machine that has no network range yet.
+function Assert-KindSwitches([string]$Kind, [bool]$NeedsAddress) {
+    if ($Address -ne '' -and -not ($Kind -eq 'local' -and $NeedsAddress)) { Fail 2 '-Address is for a new main machine on a local network (-Overlord -Network local). Nothing was changed.' }
+    if ($Kind -ne 'local' -or -not $Overlord) { return }
+    if ($AuthKeyFile -ne '') { Fail 2 'a group on a local network uses no auth key: leave out -AuthKeyFile. Nothing was changed.' }
+    $stop = Get-SystemInstallStop (Test-Admin) $Mode
+    if ($stop) { Fail $stop.Code $stop.Say }
+}
+
+function Get-FirewallRule([string]$Name) {
+    if (Get-Command Get-NetFirewallRule -ErrorAction SilentlyContinue) { Get-NetFirewallRule -DisplayName $Name -ErrorAction SilentlyContinue }
+}
+
+# Made again on every run: the ranges can have changed. Never open on a Public network and never to another range.
+# -ErrorAction in full: the commands of a Windows module do not see this script's $ErrorActionPreference.
+function Set-FirewallRules([object[]]$Rules) {
+    foreach ($r in $Rules) {
+        try {
+            Get-FirewallRule $r.Name | Remove-NetFirewallRule -ErrorAction Stop
+            New-NetFirewallRule -DisplayName $r.Name -Description 'Kheira on a local network (made by install.ps1, removed by install.ps1 -Uninstall)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $r.Port -Profile Private, Domain -RemoteAddress $r.From -ErrorAction Stop | Out-Null
+        } catch { Fail 6 "cannot add the firewall rule '$($r.Name)': $($_.Exception.Message). Run the installer again." }
+    }
+}
+
+# The trusted roots of the machine. .NET, not the drive Cert: (Windows PowerShell started from pwsh cannot load it).
+function Open-RootStore([string]$Access) {
+    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { return }
+    $store = New-Object System.Security.Cryptography.X509Certificates.X509Store([System.Security.Cryptography.X509Certificates.StoreName]::Root, [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)
+    $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]$Access)
+    return $store
+}
+
+function Get-RootCertificates([string]$Name) {
+    $store = Open-RootStore 'ReadOnly'
+    if ($null -eq $store) { return }
+    try { foreach ($c in $store.Certificates) { if ($c.Subject -ceq "CN=$Name") { $c } } } finally { $store.Close() }
+}
+
+# The core makes the certificate when it starts for the first time. $true = trusted now.
+function Add-RootCertificate([string]$File) {
+    for ($i = 0; $i -lt $WaitS -and -not [System.IO.File]::Exists($File); $i++) { Start-Sleep -Seconds 1 }
+    if (-not [System.IO.File]::Exists($File)) {
+        Fail 7 "Kheira is installed, but it made no certificate within ${WaitS}s ($File); service $ServiceName is $(Get-BootServiceState); last boot.log lines:`n$(Get-BootLogTail)"
+    }
+    try {
+        $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $File
+        $name = @(Get-LocalRemovalPlan (Get-ThisHostName))[-1].Name
+        if ($cert.Subject -cne "CN=$name") {   # -Uninstall would not find it again
+            Write-Host "trellis install: WARNING: Kheira's certificate is '$($cert.Subject -replace '^CN=', '')' and this machine's would be '$name', so it was not added to the trusted certificates: browsers on this machine will show a warning."
+            return $false
+        }
+        $store = Open-RootStore 'ReadWrite'
+        try { $store.Add($cert) } finally { $store.Close() }
+    } catch { Fail 6 "Kheira is installed, but this machine does not trust its certificate yet: $($_.Exception.Message). Run the installer again." }
+    return $true
+}
+
+function Find-LocalPart([hashtable]$Part) { if ($Part.Do -eq 'rule') { Get-FirewallRule $Part.Name } else { Get-RootCertificates $Part.Name } }
+
+# What cannot be removed is named here, and by Test-TrellisClean after it.
+function Remove-LocalNetwork {
+    foreach ($part in @(Get-LocalRemovalPlan (Get-ThisHostName))) {
+        $what = if ($part.Do -eq 'rule') { "the firewall rule '$($part.Name)'" } else { "the trusted certificate '$($part.Name)'" }
+        try {
+            $found = @(Find-LocalPart $part)
+            if ($found.Count -eq 0) { continue }
+            if ($part.Do -eq 'rule') { $found | Remove-NetFirewallRule -ErrorAction Stop }
+            else {
+                $store = Open-RootStore 'ReadWrite'
+                try { foreach ($c in $found) { $store.Remove($c) } } finally { $store.Close() }
+            }
+            Write-Host "trellis install: removed $what"
+        } catch { Write-Host "trellis install: could not remove ${what}: $($_.Exception.Message)" }
+    }
+}
+
 function Assert-CanInstall {
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { Fail 3 'install.ps1 is for Windows; use install.sh on Linux' }
@@ -886,10 +1202,13 @@ function Register-BootService([string]$boot, [string]$BootLog, [string[]]$ServeA
     } catch { Fail 6 "cannot register the $ServiceName service: $($_.Exception.Message). Run the installer again." }
 }
 
-# What an upgrade without a join line needs from this machine's pin. The file is only read.
+# What an upgrade without a join line needs from this machine's pin. The file is only read. The address of the main machine comes from
+# the pin of the core when it has one: `trellisd realm set-address` writes there.
 function Read-Pin {
     try { $pin = [System.IO.File]::ReadAllText($PinFile) | ConvertFrom-Json } catch { Fail 6 "cannot read ${PinFile}: $($_.Exception.Message); nothing was changed" }
-    return @{ realm_id = [string]$pin.realm_id; overlord_host = [string]$pin.overlord_host }
+    $addr = [string]$pin.overlord_addr
+    try { $addr = [string]([System.IO.File]::ReadAllText([System.IO.Path]::Combine($State, 'realm', 'pin.json')) | ConvertFrom-Json).overlord_addr } catch { }
+    return @{ realm_id = [string]$pin.realm_id; overlord_host = [string]$pin.overlord_host; overlord_addr = $addr }
 }
 
 function Install-Trellis {
@@ -898,7 +1217,7 @@ function Install-Trellis {
     # -Overlord (spec 013 decision 7, E24-S08): the same signed artifact, role overlord, no join argument; -From is the dist dir.
     if ($Overlord) {
         if ($JoinArg -ne '') { Fail 2 '-Overlord takes no join argument' }
-        if ($From -eq '') { Fail 2 'usage: install.ps1 -Overlord -From <dist dir> [-AuthKeyFile <file>]' }
+        if ($From -eq '') { Fail 2 'usage: install.ps1 -Overlord -From <dist dir> [-Network tailscale|local] [-Address <ip>] [-AuthKeyFile <file>]' }
         $j = @{ get_url = ''; authkey = '' }
         if ($AuthKeyFile -ne '') {
             if (-not (Test-Path -LiteralPath $AuthKeyFile -PathType Leaf)) { Fail 2 "-AuthKeyFile $AuthKeyFile is not a file" }
@@ -910,6 +1229,14 @@ function Install-Trellis {
         $j = ConvertFrom-TrellisJoinArg $JoinArg
     }
     if ($From -ne '' -and -not (Test-Path -LiteralPath $From -PathType Container)) { Fail 2 "-From $From is not a directory" }
+    # How the group connects: the group this machine is in, else the join line, else -Network. '' = a new main machine, asked below.
+    $group = Get-GroupKind
+    $lineKind = if ($Overlord -or $upgrade) { '' } elseif ($j.net -eq 'local') { 'local' } else { 'tailscale' }
+    Assert-NetworkSwitches $group $lineKind
+    $kind = if ($group -ne '') { $group } elseif ($Overlord) { $Network } else { $lineKind }
+    $ranges = @(if ($Overlord -and $group -eq 'local') { Get-LocalRanges })
+    $needsAddress = $Overlord -and $ranges.Count -eq 0
+    if ($kind -ne '') { Assert-KindSwitches $kind $needsAddress }
     if (-not $WhatIfPreference) { Assert-CanInstall }
     $work = Join-TrellisPath ([System.IO.Path]::GetTempPath()) ('trellis-install-' + [guid]::NewGuid().ToString('N'))
     [void][System.IO.Directory]::CreateDirectory($work)
@@ -927,6 +1254,13 @@ function Install-Trellis {
             Test-TrellisFile $sums $n $dest
         }
         Write-Host "trellis install: checksums ok: SHA256SUMS and $($names.Count) files"
+
+        # A main machine: how the others reach it. Asked and checked here, before anything on the machine changes.
+        if ($kind -eq '') { $kind = Read-GroupKind; Assert-KindSwitches $kind $needsAddress }
+        $lan = @{}   # the steps of a main machine on a local network by name; empty for every other install
+        if ($Overlord -and $kind -eq 'local') {
+            foreach ($s in $(if ($needsAddress) { Resolve-LocalNetwork } else { Get-LocalNetworkSteps $ranges })) { $lan[$s.Do] = $s }
+        }
 
         $hasBrowser = $false
         $wantZipSha = if ($env:TRELLIS_BROWSER_SHA256) { $env:TRELLIS_BROWSER_SHA256.ToLowerInvariant() } else { $BrowserZipSha256 }
@@ -1027,10 +1361,16 @@ function Install-Trellis {
         # 3. Config, auth key, invite, pin (vault DACL), then `trellisd realm pin`. An upgrade writes the config only.
         $existing = if (Test-Path -LiteralPath $ConfigFile) { [System.IO.File]::ReadAllText($ConfigFile) } else { '' }
         # An upgrade writes [fleet] only when it is gone: an uninstall that keeps the state removes core.toml.
-        $cfgText = if ($upgrade -and (Test-TomlTable $existing 'fleet')) { $existing } else { Get-FleetConfig $existing (Join-TrellisPath $Fleetd 'authkey') }
+        $cfgText = if ($upgrade -and (Test-TomlTable $existing 'fleet')) { $existing }
+            elseif ($kind -eq 'local') { Set-TomlTable $existing 'fleet' @('enabled = true', 'network = "local"') }
+            else { Get-FleetConfig $existing (Join-TrellisPath $Fleetd 'authkey') }
         $GetDir = Join-TrellisPath $DataDir 'get'
         if ($Overlord) {
-            $cfgText = Set-TomlTable $existing 'fleet' @('enabled = true', ('authkey_file = "' + (Join-TrellisPath $Fleetd 'authkey').Replace('\', '\\') + '"'), ('get_dir = "' + $GetDir.Replace('\', '\\') + '"')) -KeepOther
+            # No network key for a Tailscale group: a core older than 1.5.0 refuses a key it does not know.
+            # A local group that has its ranges keeps both lines as they are.
+            $how = @(if ($kind -ne 'local') { 'authkey_file = "' + (Join-TrellisPath $Fleetd 'authkey').Replace('\', '\\') + '"' }
+                elseif ($needsAddress) { 'network = "local"'; 'local_subnets = ["' + ($lan.config.Subnets -join '", "') + '"]' })
+            $cfgText = Set-TomlTable $existing 'fleet' (@('enabled = true') + $how + @('get_dir = "' + $GetDir.Replace('\', '\\') + '"')) -KeepOther
         }
         if ($hasBrowser) {
             $chromeExe = Join-TrellisPath $BrowserDir ($BrowserBinRel -replace '/', [System.IO.Path]::DirectorySeparatorChar)
@@ -1040,7 +1380,7 @@ function Install-Trellis {
             if ($existing -ne '') { [System.IO.File]::Copy($ConfigFile, "$ConfigFile.bak-$(Get-Date -Format yyyyMMdd-HHmmss)", $true) }
             Write-TrellisFile $ConfigFile $cfgText
         }
-        if (-not $upgrade -and (-not $Overlord -or $j.authkey -ne '')) { Write-TrellisFile (Join-TrellisPath $Fleetd 'authkey') ($j.authkey + "`n") }
+        if (-not $upgrade -and $kind -ne 'local' -and (-not $Overlord -or $j.authkey -ne '')) { Write-TrellisFile (Join-TrellisPath $Fleetd 'authkey') ($j.authkey + "`n") }
         if ($Overlord) {
             # Same pin-less path as the minion up to here; the overlord sets its role and fills the get dir from -From.
             Set-VaultAcl $State
@@ -1060,12 +1400,15 @@ function Install-Trellis {
         elseif (-not $upgrade) {
         if ($j.invite -ne '') { Write-TrellisFile (Join-TrellisPath $Fleetd 'invite') ($j.invite + "`n") }
         $pin = '{"realm_id":"' + $j.realm_id + '","realm_pub":"' + $j.realm_pub + '","epoch":' + $j.epoch +
-            ',"overlord_node_key":"' + $j.overlord_node_key + '","overlord_host":"' + $j.overlord_host + '"}' + "`n"
+            ',"overlord_node_key":"' + $j.overlord_node_key + '","overlord_host":"' + $j.overlord_host + '"' +
+            $(if ($kind -eq 'local') { ',"overlord_addr":"' + $j.overlord_addr + '"' }) + '}' + "`n"
         Write-TrellisFile $PinFile $pin
         Set-VaultAcl $State
         Invoke-Trellisd realm pin $PinFile --state-dir $State | Out-Host
         if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd realm pin failed (pinned to another realm? run -Uninstall -Purge first)' }
         }
+
+        if ($lan.firewall) { Set-FirewallRules $lan.firewall.Rules }
 
         # 4. SCM service TrellisBoot (LocalSystem, automatic, restart forever) via `trellis-boot.exe install`, then start.
         #    `trellisd serve` needs its agent endpoint (the default pipe `trellis ctl` and the agent part use), like --socket in the Linux unit.
@@ -1101,19 +1444,28 @@ function Install-Trellis {
         if ($agentSteps.Count -gt 0) { Start-AgentPart $agent }
 
         if ($Overlord) {
+            if ($kind -eq 'local') {
+                $trusted = Add-RootCertificate $lan.certificate.File
+                $open = @($lan.firewall.Rules | ForEach-Object { "$($_.Name) $($_.Port)" }) -join ', '
+                Write-Host "trellis install: firewall: $($lan.firewall.Rules.Count) rules added, private networks only`n                 ($open, from $($lan.config.Subnets -join ', '))"
+                if ($trusted) { Write-Host "trellis install: this machine now trusts Kheira's own certificate`n                 (removed again by install.ps1 -Uninstall)" }
+                Write-Host 'trellis install: main machine installed. Connection: local network'
+            }
             # The agent part runs by now; print the one-time first-run link.
             Invoke-Trellisd setup --state-dir $State --core-config $ConfigFile | Out-Host
             if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd setup failed' }
-            Write-Host 'trellis install: overlord installed; open the link above to finish setup'
+            if ($kind -ne 'local') { Write-Host 'trellis install: overlord installed; open the link above to finish setup' }
             return 0
         }
         # 5. Wait for the join.
-        Write-Host "trellis install: installed; waiting up to ${WaitS}s for the link to $($j.overlord_host)"
+        if ($kind -eq 'local') { Write-Host "trellis install: installed; waiting up to ${WaitS}s for $($j.overlord_host) ($($j.overlord_addr))" }
+        else { Write-Host "trellis install: installed; waiting up to ${WaitS}s for the link to $($j.overlord_host)" }
         $st = $null
         for ($i = 0; $i -lt $WaitS; $i++) {
             $st = $null
             try { $st = (Invoke-Trellisd realm status --state-dir $State 2>$null | Out-String) | ConvertFrom-Json } catch { }
             if ($null -ne $st -and $st.state -eq 'connected') {
+                if ($kind -eq 'local') { Write-Host "trellis install: joined: this machine is connected to $($j.overlord_host)"; return 0 }
                 $node = if ($st.node_id) { $st.node_id } else { (Invoke-Trellisd node pubkey --state-dir $State 2>$null | Out-String).Trim() }
                 Write-Host "trellis install: joined realm $($j.realm_id): link up, node $node"
                 return 0
@@ -1127,6 +1479,16 @@ function Install-Trellis {
             Start-Sleep -Seconds 1
         }
         $last = if ($null -ne $st) { $st.state } else { 'unknown' }
+        if ($kind -eq 'local' -and $last -in 'connecting', 'not-connected') {
+            Fail 7 (@("cannot reach the main machine at $($j.overlord_addr) ($($j.overlord_host))."
+                    '  Check that it is switched on, that both machines are on the same network,'
+                    '  and that its firewall lets this machine in. Kheira keeps trying.'
+                    '  If the main machine has a new address, run here as Administrator:'
+                    '    trellisd realm set-address <new address>') -join "`n")
+        }
+        if ($kind -eq 'local' -and $last -in 'denied', 'revoked') {   # it was reached and said no: another cause, another way out
+            Fail 7 "the main machine $($j.overlord_host) ($($j.overlord_addr)) did not let this machine in ($last).`n  An install line works once and for a limited time. Make a new one on the`n  Team page of the main machine and run it here."
+        }
         Fail 7 "the link is not up after ${WaitS}s (last state $last); service $ServiceName is $(Get-BootServiceState); last boot.log lines:`n$(Get-BootLogTail)"
     } catch {
         $failure = $_
@@ -1271,6 +1633,12 @@ function Test-TrellisClean {
             Write-Host "leftover service: scheduled task $AuxTaskName"
             $left++; $nonState++
         }
+        foreach ($part in @(Get-LocalRemovalPlan (Get-ThisHostName))) {
+            if (@(Find-LocalPart $part).Count -gt 0) {
+                Write-Host "leftover $(if ($part.Do -eq 'rule') { 'firewall rule' } else { 'certificate' }): $($part.Name)"
+                $left++; $nonState++
+            }
+        }
         $paths = Get-AgentPaths
         foreach ($f in $paths.Run, $paths.SlotMjs, $paths.SlotCmd) {
             if (Test-Path -LiteralPath $f) {
@@ -1387,6 +1755,7 @@ function Uninstall-Trellis {
     Remove-OldBootTask
     Get-Process trellis-boot, trellisd, chrome-headless-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Remove-AgentUsers
+    Remove-LocalNetwork
     Remove-TrellisTree $TrellisPF
     if ($Purge) {
         Remove-TrellisTree $DataDir
@@ -1412,6 +1781,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     try {
         if ($Purge -and -not $Uninstall) { Fail 2 '-Purge goes with -Uninstall' }
         if ($Overlord -and ($Uninstall -or $Check)) { Fail 2 '-Overlord is an install switch' }
+        if (($Network -ne '' -or $Address -ne '') -and ($Uninstall -or $Check)) { Fail 2 '-Network and -Address are install switches' }
         if ($Check -and ($Uninstall -or $JoinArg -ne '')) { Fail 2 '-Check takes no -Uninstall or join argument' }
         if ($Check) {
             $chk = Test-TrellisClean
