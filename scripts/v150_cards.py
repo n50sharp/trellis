@@ -637,7 +637,8 @@ CARDS = [
           "Say plainly what a local group does not have in 1.5.0: a machine outside the network, both kinds in one group, changing the kind of a group, a minion's own page from another device, Connect my browser, a password. And what the owner must know: anybody on the network can see that a Kheira is there, but not open it; the AI provider is still reached over the internet.",
           "minion-remote-access.md: one part for a local group (the page stays on the machine; from another device use Operate). packaging/get/README.md: the switch -Network and the two new join-line fields, net and overlord_addr.",
           "local-network-test-checklist.md: the list 'Test on a real local network' of " + AX20 + " as a table with an empty result column, one row per check, nothing run.",
-          "docs/v1.5.0/linux-test-checklist.md, L3 (review of ax11): add one sentence: the core starts twice in the guide's five lines, so the log also shows `agent folders: not moved: no old folder is in use` after the `moved` line; that is expected, not a failure."],
+          "docs/v1.5.0/linux-test-checklist.md, L3 (review of ax11): add one sentence: the core starts twice in the guide's five lines, so the log also shows `agent folders: not moved: no old folder is in use` after the `moved` line; that is expected, not a failure.",
+          "docs/INSTALL-WINDOWS.md (ax36): one sentence: the settings files under C:\\ProgramData\\Trellis can only be changed from an editor started as Administrator."],
    test="the gate line: each guide has the new part and the checklist file exists. Red on main (no such part).",
    out="product code; the Tailscale parts of the guides, which stay; docs/v1.5.0/README.md and the designs; docs/spec."),
 ]
