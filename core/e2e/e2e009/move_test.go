@@ -54,6 +54,8 @@ WantedBy=multi-user.target
 role = "tester"
 model = "deepseek/deepseek-v4-flash-0731"
 toolsets = ["files", "web", "memory", "history", "escalation", "pane", "skills"]
+# Keep the agent part's profile upgrade (skills_home.ts upgradeOldToolsets) from adding default toolsets on start.
+toolsets_locked = true
 `
 	v147StarterPath = "/usr/local/sbin/trellis-aux-run"
 )
