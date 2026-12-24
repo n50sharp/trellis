@@ -61,7 +61,6 @@ Set-Location C:\kheira
 $ProgressPreference = 'SilentlyContinue'
 $url = 'https://github.com/n50sharp/trellis/releases/download/v1.4.7'
 Invoke-WebRequest -UseBasicParsing "$url/kheira-1.4.7-release.zip" -OutFile kheira-1.4.7-release.zip
-Invoke-WebRequest -UseBasicParsing "$url/windows-agent-part.ps1" -OutFile windows-agent-part.ps1
 Expand-Archive kheira-1.4.7-release.zip -DestinationPath C:\kheira -Force
 Test-Path C:\kheira\release-v1.4.7\get\install.ps1
 ```
@@ -74,27 +73,17 @@ Test-Path C:\kheira\release-v1.4.7\get\install.ps1
 notepad C:\kheira\authkey.txt
 ```
 
-**3.3 Install.** Have step 3.4 ready first: it must run **within 10 minutes** after this one.
+**3.3 Install.** This installs Kheira and starts the agent part in one step.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.7\get\install.ps1 -Overlord -From C:\kheira\release-v1.4.7 -AuthKeyFile C:\kheira\authkey.txt
 ```
 
-*Check:* it ends with `overlord installed; open the link above to finish setup`. Keep the link for step 4 and show it to
-nobody: whoever opens it first becomes the owner.
+*Check:* it prints `the agent part is running (overlord)` and ends with `overlord installed; open the link above to finish setup`. Keep the link for step 4 and show it to nobody: whoever opens it first becomes the owner.
 
-If you see `aux bundle not staged`, stop here. The agent part is missing, and step 3.4 cannot work.
+Desktop control uses the name of the Windows user who is signed in now. If you opened the window with a different administrator account, add `-DesktopUser <name>` with the name of the user who normally sits at this computer.
 
-**3.4 Start the agent part.** This uses the name of the Windows user who is signed in now.
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\windows-agent-part.ps1 -Agent overlord -User $env:USERNAME
-```
-
-*Check:* it ends with `Kheira agent part is running (overlord)`. If you opened the window with a different administrator
-account, replace `$env:USERNAME` with the name of the user who normally sits at this computer.
-
-**3.5 Delete the key file.**
+**3.4 Delete the key file.**
 
 ```powershell
 Remove-Item C:\kheira\authkey.txt
@@ -122,26 +111,11 @@ the owner can open the page.
 **5.1 On the main machine's page**, open **Team**, press **Add machine**, name it and press **Send request**. Copy the
 install line. It is shown once and expires, so do the next steps straight away.
 
-**5.2 On the minion**, open **Terminal (Admin)** and download the agent script:
+**5.2 On the minion**, open **Terminal (Admin)** and paste the install line. It fetches everything from the main machine, installs Kheira and starts the agent part.
 
-```powershell
-New-Item -ItemType Directory -Force C:\kheira | Out-Null
-Invoke-WebRequest -UseBasicParsing 'https://github.com/n50sharp/trellis/releases/download/v1.4.7/windows-agent-part.ps1' -OutFile C:\kheira\windows-agent-part.ps1
-```
+*Check:* it prints `the agent part is running (missioner)` and ends with `joined realm ...: link up`, or `quarantined`. Both are fine here. If you opened the window with a different administrator account, add `-DesktopUser <name>` with the name of the user who normally sits at this computer.
 
-**5.3 Paste the install line** into the same window. It fetches everything else from the main machine.
-
-*Check:* it says `joined realm ...: link up`, or `quarantined`. Both are fine here.
-
-**5.4 Within 10 minutes**, start the agent part:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\windows-agent-part.ps1 -Agent missioner -User $env:USERNAME
-```
-
-*Check:* it ends with `Kheira agent part is running (missioner)`.
-
-**5.5 On the main machine**, approve the minion on the **Team** page if it asks. Then allow it to take work. The first
+**5.3 On the main machine**, approve the minion on the **Team** page if it asks. Then allow it to take work. The first
 line lists the machines; put the minion's id from that list in place of `ID` in the second:
 
 ```powershell
@@ -149,7 +123,7 @@ line lists the machines; put the minion's id from that list in place of `ID` in 
 & 'C:\Program Files\Trellis\bin\trellisd.exe' node scope ID add work
 ```
 
-**5.6 On the minion**, open `http://127.0.0.1:4480/mission/`, fill in its **Welcome** page and choose its model.
+**5.4 On the minion**, open `http://127.0.0.1:4480/mission/`, fill in its **Welcome** page and choose its model.
 
 ## 6. Check that it works
 
@@ -170,14 +144,18 @@ Kheira, the [backup key](INSTALL.md#8-backup-and-restore). [Upgrade](INSTALL.md#
 | What you see | What to do |
 |---|---|
 | `error: invalid path 'aux/...'` from git | You are downloading the source code of version 1.4.7 or older. Delete that folder and start at step 3.1. |
-| `aux bundle not staged` | The agent part was not installed. Keep the whole message and report it with your Windows version (press Windows+R, type `winver`). |
-| `no agent bundle is staged on this machine` | The same, or the 10 minutes ran out. On a **new** computer: remove Kheira as below and start again. |
+| `the agent part cannot be installed, nothing was changed: ...` | An agent-part file is missing or failed its checksum. Nothing was changed on the computer. Download or copy the release files again and repeat step 3.1. |
+| `the agent part in these files is version ..., older than the installed ...; nothing was changed` | You are installing an older version over a newer one. Use a release folder at least as new as the installed version. |
+| `the desktop user '...' is no account on this machine; nothing was changed` (or `has a character that cannot be used`) | Run the installer again with `-DesktopUser <name>`, using the Windows user name of the person who sits at that computer. |
+| `...\aux-run.cmd starts the agent part in a way this installer does not know; nothing was changed` | `aux-run.cmd` was edited by hand in a way the installer cannot update. Rename `C:\ProgramData\Trellis\aux-run.cmd`, run the installer again, and copy any custom lines back into the new file. |
+| `the agent part was not installed: ...` | Putting in the agent part failed after stopping Kheira (the installer started any earlier service and task again). Read the reason inside the message, fix it and run the installer again. |
+| `Kheira is installed, but the agent part did not start` (or `is not ready after 120s`) | Check the printed last lines of `C:\ProgramData\Trellis\logs\trellis-aux.log` and the antivirus exclusions in step 1, then run the installer again. |
 | The page or link does not open | Run the two-line check in step 6. If both run, make a new link with `trellisd.exe setup`. |
 | `another realm's overlord is on this tailnet` in `boot.log` | Another Kheira group uses the same Tailscale account. Use a separate account for this group. |
 | 403, or "not allowed" | Open the page on a device signed in to the group's Tailscale account as the owner. |
 | `checksum mismatch` | A download is damaged. Nothing was installed. Repeat step 3.1. |
 | `the link is not up` on a minion | It cannot reach the main machine. Check that Tailscale is on, the minion key has not expired, and the rules in step 2. |
-| The minion is online but gets no work | Do step 5.5. |
+| The minion is online but gets no work | Do step 5.3. |
 | "Kheira has not made its own copy of it yet", or "cannot use the Claude Code on this machine" | Wait a few minutes. If it stays, `boot.log` has a line with the reason: search it for `not taken over`. Kheira takes only a Claude Code that is signed by Anthropic, PBC. Install the newest Claude Code; Kheira tries it within a few minutes. |
 | Kheira cannot control desktop programs | Look for `uia-helper.ps1` in the antivirus quarantine, restore it and add the exclusions from step 1. Someone must be signed in to Windows. |
 
@@ -187,8 +165,6 @@ Logs are in `C:\ProgramData\Trellis\logs`: `boot.log` for the core, `trellis-aux
 want to keep.
 
 ```powershell
-Stop-ScheduledTask TrellisAux -ErrorAction SilentlyContinue
-Unregister-ScheduledTask TrellisAux -Confirm:$false -ErrorAction SilentlyContinue
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.7\get\install.ps1 -Uninstall -Purge
 ```
 

@@ -226,7 +226,7 @@ A joined machine cannot yet be removed from the page. As administrator on the ma
 ## 17. Extra tools (MCP)
 
 You can connect outside tool servers. Create `mcp.toml` in the agent settings folder (`C:\ProgramData\Trellis\auxconf`, on Linux
-`/etc/trellis/aux`) and restart the agents:
+`/etc/trellis/auxiliary`, or `/etc/trellis/aux` until 1.4.7) and restart the agents:
 
 ```toml
 [servers.docs]

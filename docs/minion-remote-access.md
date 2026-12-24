@@ -20,14 +20,14 @@ By default, each minion's Trellis page listens on `127.0.0.1:4480` and is publis
 
 ## Turning it off
 
-To keep a minion's page local-only (`127.0.0.1:4480`), set in `aux.toml`:
+To keep a minion's page local-only (`127.0.0.1:4480`), set in `auxiliary.toml`:
 
 ```toml
 [minion_pages]
 tailnet = false
 ```
 
-Or set `TRELLIS_MINION_TAILNET=0` in the service environment.
+Or set `TRELLIS_MINION_TAILNET=0` in the service environment. An existing `aux.toml` is still read and is renamed to `auxiliary.toml` by Kheira.
 
 ## Minion in a container (LXD) or behind a host proxy: `page_url` (D30)
 
@@ -38,4 +38,4 @@ When Tailscale runs on the host and the minion runs in a container, `tailscale s
 page_url = "https://ngom-virtualbox.tail0abc12.ts.net:4480/mission/"
 ```
 
-Or set `TRELLIS_MINION_PAGE_URL` (it wins over `aux.toml`). The value must be an `http(s)` URL; an invalid value is ignored with a warning. When set, the minion does **not** run `tailscale serve`, logs `minion pages on tailnet (configured)`, and announces exactly that URL to the overlord (re-announced on a timer, so it survives an overlord restart; the overlord also keeps the last URL in `minion-page-urls.json`). If `tailscale serve` works but no DNS name can be read, the minion logs a warning that names this setting.
+Or set `TRELLIS_MINION_PAGE_URL` (it wins over `auxiliary.toml`). The value must be an `http(s)` URL; an invalid value is ignored with a warning. When set, the minion does **not** run `tailscale serve`, logs `minion pages on tailnet (configured)`, and announces exactly that URL to the overlord (re-announced on a timer, so it survives an overlord restart; the overlord also keeps the last URL in `minion-page-urls.json`). If `tailscale serve` works but no DNS name can be read, the minion logs a warning that names this setting.

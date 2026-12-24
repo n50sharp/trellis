@@ -33,13 +33,13 @@ Spans are retained in memory for `keep_h` hours (default `24`). When older spans
 
 ## Pointing an OTLP Collector at Trellis
 
-1. **Push mode (`aux.toml`)**:
+1. **Push mode (`auxiliary.toml`)**:
    ```toml
    [telemetry]
    otlp_endpoint = "http://127.0.0.1:4318"
    keep_h = 24
    ```
-   When `otlp_endpoint` is set, the overlord pushes new spans as OTLP/JSON (`ExportTraceServiceRequest`) to `<otlp_endpoint>/v1/traces` every 30 seconds. Leaving `otlp_endpoint = ""` disables pushing.
+   When `otlp_endpoint` is set, the overlord pushes new spans as OTLP/JSON (`ExportTraceServiceRequest`) to `<otlp_endpoint>/v1/traces` every 30 seconds. Leaving `otlp_endpoint = ""` disables pushing. An existing `aux.toml` is still read and is renamed to `auxiliary.toml` by Kheira.
 
 2. **Pull / HTTP endpoints**:
    - `GET /mission/api/traces?node=&since=&until=&limit=` -> `{ spans, dropped }`

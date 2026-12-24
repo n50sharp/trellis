@@ -121,7 +121,7 @@ The orchestrator builds a single archive of the pinned voice files (verified by 
 
    (You can pass an optional second argument for a mirror base URL.)
 
-2. Unpack it into the machine's voice folder (`TRELLIS_VOICE_DIR`, or `<aux state dir>/voice`, which defaults to `/var/lib/trellis/aux/state/voice` on Linux and `%ProgramData%\Trellis\aux\state\voice` on Windows):
+2. Unpack it into the machine's voice folder (`TRELLIS_VOICE_DIR`, or `<aux state dir>/voice`, which defaults to `/var/lib/trellis/auxiliary/state/voice` on Linux and `%ProgramData%\Trellis\auxstate\voice` on Windows; until 1.4.7: `/var/lib/trellis/aux/state/voice` and `%ProgramData%\Trellis\aux\state\voice`):
 
    ```bash
    tar -xzf voice-pack.tar.gz -C <voice-folder>

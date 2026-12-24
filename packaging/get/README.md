@@ -58,18 +58,24 @@ When `SHA256SUMS` lists `chrome-headless-shell-win64.zip`, `install.ps1` downloa
 `C:\Program Files\Trellis\browser`, checks `binary_sha256`, and writes `[pane]` (`enabled = true`, `chromium_path`,
 `chromium_sha256`) into `core.toml`; otherwise it skips the browser step.
 
-Service: the core runs as the Windows service `TrellisBoot` (LocalSystem, automatic start, restart without limit),
-registered by `trellis-boot.exe install`. The binaries live at the same path on every install and upgrade
-(`C:\Program Files\Trellis\bin\trellisd.exe` and `trellis-boot.exe`); an upgrade stops the service, swaps the files
-in place and starts it again. A `TrellisBoot` scheduled task from an older install is stopped and unregistered first;
-state and pin are not touched. A service still `StartPending` after the wait fails with exit 7 and the service state
-plus the last `boot.log` lines.
+Service and agent part: in a system install, the core runs as the Windows service `TrellisBoot` (LocalSystem, automatic
+start, restart without limit), registered by `trellis-boot.exe install`, and the agent part runs as the scheduled task
+`TrellisAux` (unless `-CoreOnly` is given; `-Mode user` has no agent part). `install.ps1` sets up and starts the agent
+part in the same run, sets desktop control for `-DesktopUser <name>` (default: the user running it, or the user kept in
+`aux-run.cmd`), removes any kept core older than `1.5.0`, and moves `%ProgramData%\Trellis\aux` to
+`%ProgramData%\Trellis\auxiliary`. The core binaries live at the same path on every install and upgrade
+(`C:\Program Files\Trellis\bin\trellisd.exe` and `trellis-boot.exe`); an upgrade stops the task and service, swaps the
+files in place and starts them again. A `TrellisBoot` scheduled task from an older install is stopped and unregistered
+first; state and pin are not touched. A service still `StartPending` after the wait fails with exit 7 and the service
+state plus the last `boot.log` lines.
 
 Uninstall: `powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\trellis-install.ps1 -Uninstall` removes the
-`TrellisBoot` service (and an old boot task), binaries, browser, and `trellis-a-*` local users and profile dirs (add `-Purge` to remove
-`%ProgramData%\Trellis`). Pass `-Check` to verify nothing is left (exit 0 when clean, 1 with one line per leftover).
-Offline: `-From <dir>` with `SHA256SUMS`, `windows-amd64\` and `policy\`. `-WhatIf` parses the argument and checks every
-checksum without changing anything.
+`TrellisBoot` service (and an old boot task), the `TrellisAux` scheduled task and its starter files, binaries, browser,
+and `trellis-a-*` local users and profile dirs (add `-Purge` to remove `%ProgramData%\Trellis`). Pass `-Check` to verify
+nothing is left (exit 0 when clean, 1 with one line per leftover).
+Offline: `-From <dir>` with `SHA256SUMS`, `windows-amd64\`, `policy\`, and (in a system install without `-CoreOnly`)
+`aux-windows-amd64.tar`, `aux-windows-amd64.sig.json` and `owner-keys.json`. `-From <dir>` without a join argument
+upgrades a joined machine. `-WhatIf` parses the argument and checks every checksum without changing anything.
 
 ## Exit codes (both scripts)
 
@@ -82,7 +88,7 @@ checksum without changing anything.
 | 4 | download failed |
 | 5 | checksum mismatch (`SHA256SUMS` or an artifact); nothing installed |
 | 6 | install failed (package or files, config, key files, `trellisd realm pin`, unit or the `TrellisBoot` service) |
-| 7 | the link was not up within 60 s |
+| 7 | the link was not up within 60 s, or on Windows the agent part did not report ready within 120 s |
 | 8 | quarantined: running, waiting for `trellisd node approve <id>` on the overlord (printed with the reason) |
 
 ## Test-only hooks of install.sh and install.ps1

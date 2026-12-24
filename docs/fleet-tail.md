@@ -18,7 +18,9 @@ You can compare any two versions (`GET /mission/api/rules/diff?from=&to=`).
 Traces are built from the replicated ledger: one span per agent turn, model call, tool run, compaction and release step. They never carry prompts or tool text, only ids, versions, model names, token counts and durations. See `docs/traces.md`.
 
 - Browse: `GET /mission/api/traces`, per-machine numbers: `GET /mission/api/metrics`.
-- Send to your own collector: set `[telemetry] otlp_endpoint = "http://collector.example.test:4318/v1/traces"` in `aux.toml` (`keep_h` is how many hours of spans are kept, default 24). `GET /mission/api/traces/otlp` returns the same spans as OTLP/JSON.
+- Send to your own collector: set `[telemetry] otlp_endpoint = "http://collector.example.test:4318/v1/traces"` in `auxiliary.toml` (`keep_h` is how many hours of spans are kept, default 24). `GET /mission/api/traces/otlp` returns the same spans as OTLP/JSON.
+
+An existing `aux.toml` is still read and is renamed to `auxiliary.toml` by Kheira.
 
 ## Backups and restore
 
@@ -30,7 +32,7 @@ trellisd backup verify <backup-dir>
 
 `init-key` writes a private key file and prints its fingerprint. **Keep that file off this machine** (a password manager or another computer): backups are sealed to its public half, and only the private file can open them. Lose the machine and the file together and the backups are unreadable.
 
-Schedule and target live in `aux.toml`: `[backup] target = "<dir>"`, `schedule = "daily 03:00"` (the default), `keep = 7`.
+Schedule and target live in `auxiliary.toml`: `[backup] target = "<dir>"`, `schedule = "daily 03:00"` (the default), `keep = 7`.
 
 Restore on a fresh or repaired overlord, with the backup folder and the key file:
 
@@ -42,7 +44,7 @@ trellisd restore <backup-dir> --owner-key owner.key --bump-epoch
 
 ## Signed updates and the drift view
 
-Put release folders (the output of `scripts/release.sh`: `VERSION`, `<os>-<arch>/trellisd`, `aux-<os>-<arch>.tar` and their `.sig.json`) in the directory named by `[updates] dir` in `aux.toml`. `POST /mission/api/updates/rollout {version, nodes?}` offers the release to one machine at a time, the overlord last. Each machine checks the signature, stops taking new tasks, waits for running tasks (up to `drain_s`, default 600), applies the update and reports `draining`, `applying`, `done` or `failed`. A failure stops the rollout at that machine. `GET /mission/api/updates` lists releases and what every machine runs.
+Put release folders (the output of `scripts/release.sh`: `VERSION`, `<os>-<arch>/trellisd`, `aux-<os>-<arch>.tar` and their `.sig.json`) in the directory named by `[updates] dir` in `auxiliary.toml`. `POST /mission/api/updates/rollout {version, nodes?}` offers the release to one machine at a time, the overlord last. Each machine checks the signature, stops taking new tasks, waits for running tasks (up to `drain_s`, default 600), applies the update and reports `draining`, `applying`, `done` or `failed`. A failure stops the rollout at that machine. `GET /mission/api/updates` lists releases and what every machine runs.
 
 The version drift view on the old Machines page was cancelled; the same numbers are in that API answer.
 

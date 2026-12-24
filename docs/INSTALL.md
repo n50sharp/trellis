@@ -7,7 +7,7 @@ upgrading, backing up and removing Kheira on both.
 
 > **How far this is tested (24 December 2026).** Upgrading existing Windows machines is done with these steps' own building
 > blocks on every release. The Linux agent-part script was run on a clean Ubuntu 24.04, without joining a main machine.
-> The Windows agent-part script is new: only its syntax was checked. A full install on a brand-new Windows computer
+> On Windows, `install.ps1` now sets up the agent part too. A full install on a brand-new Windows computer
 > with this page has not been done yet.
 
 Contents: [Before you start](#1-before-you-start) · [Main machine](#2-the-main-machine-windows) ·
@@ -21,9 +21,9 @@ Contents: [Before you start](#1-before-you-start) · [Main machine](#2-the-main-
 Install Tailscale on each one and sign in with the same account.
 
 **The files.** From the [v1.4.7 release](https://github.com/n50sharp/trellis/releases/tag/v1.4.7) download
-`kheira-1.4.7-release.zip` and unzip it, for example to `C:\kheira`. You get a folder `release-v1.4.7`. Also download
-`windows-agent-part.ps1` (for Windows) and `linux-agent-part.sh` (for Linux) to the same place. They are in
-[docs/install](install/) too.
+`kheira-1.4.7-release.zip` and unzip it, for example to `C:\kheira`. You get a folder `release-v1.4.7`. For Linux, also
+download `linux-agent-part.sh` to the same place (it is in [docs/install](install/) too). On Windows, `install.ps1` inside
+the release folder does both parts.
 
 **Tailscale rules**, once, at login.tailscale.com:
 
@@ -41,8 +41,8 @@ On Windows, Kheira makes its own copy of it and follows your updates once a day.
 **Antivirus.** Some antivirus programs block parts of Kheira. Bitdefender has quarantined its desktop-control helper.
 Add an exclusion for `C:\Program Files\Trellis` and `C:\ProgramData\Trellis` before you install.
 
-> ### The 10-minute rule
-> The installer puts the agent part on the computer but does not start it; the *agent part* script does. If the agent
+> ### The 10-minute rule (Linux)
+> On Linux, the installer puts the agent part on the computer but does not start it; `linux-agent-part.sh` does. If the agent
 > part is not running within 10 minutes of the install, Kheira withdraws it and refuses the same version afterwards.
 > **Run the script straight after the installer.** If you were too late, see [Problems](#10-when-something-goes-wrong).
 
@@ -137,7 +137,7 @@ The Talk button appears only when the voice files are on that machine. They are 
    tar -xzf voice-pack.tar.gz -C C:\ProgramData\Trellis\auxstate\voice
    ```
 
-   On Linux the folder is `/var/lib/trellis/aux/state/voice`.
+   On Linux the folder is `/var/lib/trellis/auxiliary/state/voice` (until 1.4.7: `/var/lib/trellis/aux/state/voice`).
 
 More in [voice.md](voice.md).
 
@@ -146,31 +146,21 @@ More in [voice.md](voice.md).
 Running work stops during an upgrade. Make a [backup](#8-backup-and-restore) first. Your missions, keys, skills and
 settings are kept. Upgrade the main machine first. In the commands, replace the folder with the new version's.
 
-**Main machine (Windows)**, in an administrator PowerShell. The agent part must start again within 10 minutes, so paste
-the block as a whole:
+**Main machine (Windows)**, in an administrator PowerShell. The installer stops Kheira, moves
+`C:\ProgramData\Trellis\aux` to `C:\ProgramData\Trellis\auxiliary`, updates both parts and starts them again:
 
 ```powershell
 $new = 'C:\kheira\release-v1.4.7'
-Stop-ScheduledTask TrellisAux
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'aux-run|ProgramData.Trellis' -and $_.Name -in 'cmd.exe','node.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 powershell -NoProfile -ExecutionPolicy Bypass -File "$new\get\install.ps1" -Overlord -From $new
-Start-ScheduledTask TrellisAux
 ```
 
 Ignore the setup link it prints.
 
-**Another Windows machine**, in an administrator PowerShell:
+**Another Windows machine**, in an administrator PowerShell (`install.ps1 -From <dir>` keeps the pin, invite, key file
+and settings, moves `C:\ProgramData\Trellis\aux` to `C:\ProgramData\Trellis\auxiliary`, and updates both parts):
 
 ```powershell
-$new = 'C:\kheira\release-v1.4.7'
-$t = 'C:\Program Files\Trellis\bin'
-Stop-ScheduledTask TrellisAux
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'aux-run|ProgramData.Trellis' -and $_.Name -in 'cmd.exe','node.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Stop-Service TrellisBoot -Force
-Copy-Item "$new\windows-amd64\trellisd.exe", "$new\windows-amd64\trellis-boot.exe" $t -Force
-& "$t\trellisd.exe" ctl stage "$new\aux-windows-amd64.tar" "$new\aux-windows-amd64.sig.json" --activate --state-dir C:\ProgramData\Trellis\core --owner-keys "$new\owner-keys.json"
-Start-Service TrellisBoot
-Start-ScheduledTask TrellisAux
+powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\kheira\release-v1.4.7\get\install.ps1' -From 'C:\kheira\release-v1.4.7'
 ```
 
 **Ubuntu or Debian**, inside the new release folder:
@@ -183,8 +173,53 @@ sudo /opt/trellis/bin/trellisd ctl stage aux-linux-amd64.tar aux-linux-amd64.sig
 sudo systemctl start trellis-boot trellis-aux
 ```
 
+Kheira moves its folders (`/var/lib/trellis/aux`, `/etc/trellis/aux` and `/run/trellis/aux`) to `auxiliary` by itself
+at the first start. A machine updated from the main machine (instead of these five lines) keeps the old names until
+the update after 1.5.0. If `journalctl -u trellis-boot` says `agent folders: not moved` because the machine's start
+file was made by hand, run `sudo sh linux-agent-part.sh <overlord|missioner>` once.
+
 **Check it.** The page shows the new version number. For the first 10 minutes the new agent part is on trial. If it does
 not run properly, Kheira goes back to the previous one by itself. Do not restart Kheira during that time.
+
+### Going back to 1.4.7 (not yet tried)
+
+**Windows (not yet tried):**
+
+1. Run the 1.4.7 installer (`install.ps1 -Overlord -From <1.4.7 folder>` on the main machine, or a fresh join line on a
+   minion, because the 1.4.7 installer has no `-From` upgrade). Its core makes a new `C:\ProgramData\Trellis\aux` and
+   stages 1.4.7 there.
+2. Restart the scheduled task `TrellisAux` (`Stop-ScheduledTask TrellisAux; Start-ScheduledTask TrellisAux`): the 1.4.7
+   installer does not stop it, so the 1.5.0 agent part would keep running out of `auxiliary`.
+3. If `C:\ProgramData\Trellis\auxconf\auxiliary.toml` exists, rename it back to `aux.toml` (1.4.7 reads only `aux.toml`).
+4. Delete the unused `C:\ProgramData\Trellis\auxiliary` folder (otherwise a later 1.5.0 install would use the old slots
+   in it). Skills and the task are kept.
+
+**Linux (not yet tried)**, with both units stopped (`sudo systemctl stop trellis-aux trellis-boot`), as root:
+
+1. Move the agent state back and move the 1.5.0 slots folder out of the way:
+
+   ```sh
+   sudo mkdir -p /var/lib/trellis/aux
+   sudo mv /var/lib/trellis/auxiliary/state /var/lib/trellis/aux/state
+   sudo mv /var/lib/trellis/auxiliary /var/lib/trellis/slots-1.5.0
+   ```
+
+2. Move the settings folder back and rename `auxiliary.toml` if it exists:
+
+   ```sh
+   sudo mv /etc/trellis/auxiliary /etc/trellis/aux
+   [ ! -f /etc/trellis/aux/auxiliary.toml ] || sudo mv /etc/trellis/aux/auxiliary.toml /etc/trellis/aux/aux.toml
+   ```
+
+3. Install the 1.4.7 package and stage the 1.4.7 bundle with the five upgrade lines above (the 1.4.7 core makes fresh
+   slots in `/var/lib/trellis/aux`; the old 1.5.0 slots cannot be reused because 1.4.7 refuses a version older than
+   `state.json`).
+4. Within 10 minutes, run the 1.4.7 `linux-agent-part.sh` (`sudo sh linux-agent-part.sh <overlord|missioner>`): it writes
+   the old start file.
+5. Delete `/var/lib/trellis/slots-1.5.0` (`sudo rm -rf /var/lib/trellis/slots-1.5.0`): only the unused 1.5.0 slots are
+   left in it.
+
+The record of which shared skills were installed starts again because the skills folder path changed back.
 
 ## 8. Backup and restore
 
@@ -210,9 +245,11 @@ run `trellisd backup set-key <file>` on it.
 Backups go to `C:\ProgramData\Trellis\backup` (Linux: `/var/lib/trellis/backup`). That is the same disk, so copy them
 elsewhere too.
 
-**Check that your skills are in it.** A backup should hold `aux\config` and `aux\state` with files in them. On a Windows
-machine set up before this page existed, Kheira may be looking in the wrong place. The fix is to run these two lines as
-administrator and restart the computer:
+**Check that your skills are in it.** From 1.5.0, a backup holds `auxiliary\config` and `auxiliary\state`
+(`auxiliary/config` and `auxiliary/state` on Linux) with files in them (backups from 1.4.7 or earlier hold `aux\config`
+and `aux\state`). **A backup made by 1.5.0 or later restores in full only on 1.5.0 or later** (a 1.4.7 core would skip
+the agent settings and skills without saying so). On a Windows machine set up before this page existed, Kheira may be
+looking in the wrong place. The fix is to run these two lines as administrator and restart the computer:
 
 ```powershell
 [Environment]::SetEnvironmentVariable('TRELLIS_AUX_CONFIG', 'C:\ProgramData\Trellis\auxconf', 'Machine')
@@ -235,7 +272,6 @@ are deleted for good.
 **Windows**, as administrator:
 
 ```powershell
-Stop-ScheduledTask TrellisAux; Unregister-ScheduledTask TrellisAux -Confirm:$false
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.7\get\install.ps1 -Uninstall          # add -Purge to delete the data too
 ```
 
@@ -254,7 +290,7 @@ Also remove the machine in the Tailscale console.
 | What you see | What to do |
 |---|---|
 | The one-time link or page does not open | Check that the agent part runs: `Get-ScheduledTask TrellisAux` says *Running*. Then make a new link with `trellisd setup`. |
-| "no agent bundle is staged", or `is quarantined` | The 10 minutes ran out. On a **new** machine: uninstall with *purge*, get a new install line, and run the script straight away. On a machine with data, do not purge: install the next version instead. |
+| Linux: "no agent bundle is staged", or `is quarantined` | The 10 minutes ran out. On a **new** machine: uninstall with *purge*, get a new install line, and run the script straight away. On a machine with data, do not purge: install the next version instead. |
 | The page says you are not allowed (403) | Open it on a device signed in to Tailscale with the owner's account. Devices with a Tailscale *tag* are refused. |
 | The installer stops with "checksum mismatch" | A download is damaged. Nothing was installed. Download the files again. |
 | The installer stops with "link is not up" | The machine cannot reach the main one. Check that Tailscale is on, that the key has not expired, and the access rules in step 1. |

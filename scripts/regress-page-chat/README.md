@@ -66,7 +66,8 @@ After `release-deploy` has installed the new version on effibit01:
 | `REGRESS_BASE` | none, required |
 | `REGRESS_SSH_HOST` / `REGRESS_SSH_USER` | `effibit01` / from `~/.ssh/config` |
 | `REGRESS_SSH_KEY` | `~/.ssh/id_ed25519_ryzen` |
-| `REGRESS_NODE_EXE`, `REGRESS_CLI_JS` | the standard Trellis install paths on Windows |
+| `REGRESS_NODE_EXE` | the standard Trellis install path on Windows |
+| `REGRESS_CLI_JS` | asked from the machine (`trellisd ctl slot-dir`); a core before 1.5.0 needs `REGRESS_CLI_JS` set |
 | `REGRESS_OUT`, `REGRESS_KEEP`, `REGRESS_NO_POST` | see above |
 | `REGRESS_INNER_TIMEOUT` | `60` (seconds: for the new pane to show in the list, and again for OSIRIS to load in it) |
 | `REGRESS_HERMES_ENV`, `REGRESS_TG_CHAT`, `REGRESS_TG_TOPIC` | `~/.hermes/.env`, the Kheira group, `27249` |
