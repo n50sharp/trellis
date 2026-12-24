@@ -321,6 +321,57 @@ func TestVaultSurvivesRestore(t *testing.T) {
 	}
 }
 
+// v1.5.0: a backup made before the rename (aux/config, aux/state) still restores.
+func TestRestoreOldNames(t *testing.T) {
+	st := newState(t)
+	root := t.TempDir()
+	src, dst := givenDirs(root, "src"), givenDirs(root, "dst")
+	conf := map[string]string{"aux.toml": "old=1\n", "agents/alpha.toml": "a"}
+	state := map[string]string{"skills/s1.md": "s", "team.json": "{}"}
+	writeFiles(t, src.AuxConfig, conf)
+	writeFiles(t, src.AuxState, state)
+	key := filepath.Join(root, "owner.key")
+	if _, err := InitKey(st, key, false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(st, RunParams{Target: filepath.Join(root, "tgt"), Dirs: src})
+	if err != nil || !res.OK {
+		t.Fatalf("run: %v %+v", err, res)
+	}
+
+	// Give the backup the old names, in its folders and its manifest; one that already has them stays as it is.
+	if _, err := os.Stat(filepath.Join(res.Dir, "auxiliary")); err == nil {
+		if err := os.Rename(filepath.Join(res.Dir, "auxiliary"), filepath.Join(res.Dir, "aux")); err != nil {
+			t.Fatal(err)
+		}
+		var m Manifest
+		if err := json.Unmarshal(mustRead(filepath.Join(res.Dir, "manifest.json")), &m); err != nil {
+			t.Fatal(err)
+		}
+		for i, f := range m.Files {
+			if rest, ok := strings.CutPrefix(f.Path, "auxiliary/"); ok {
+				m.Files[i].Path = "aux/" + rest
+			}
+		}
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(res.Dir, "manifest.json"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantFiles(t, filepath.Join(res.Dir, "aux", "config"), conf)
+	wantFiles(t, filepath.Join(res.Dir, "aux", "state"), state)
+
+	if _, err := Restore(RestoreConfig{Dir: res.Dir, StateDir: filepath.Join(root, "fresh"), KeyFile: key, BumpEpoch: true,
+		AuxConfig: dst.AuxConfig, AuxState: dst.AuxState, CoreConfig: dst.CoreConfig, Homes: dst.Homes}); err != nil {
+		t.Fatal(err)
+	}
+	wantFiles(t, dst.AuxConfig, conf)
+	wantFiles(t, dst.AuxState, state)
+}
+
 // bk1a (restore order step 3): a wrong owner key stops the restore before anything is written: no state dir,
 // and the aux dirs (config and state, .db files included) stay as they were. Both roles.
 func TestWrongKeyWritesNothing(t *testing.T) {

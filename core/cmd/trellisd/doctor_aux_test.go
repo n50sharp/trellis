@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"trellis.dev/core/internal/release"
 )
 
 type testDoctorReport struct {
@@ -177,6 +179,128 @@ const (
 	validCoreTOML = "[budget]\ntimezone = \"UTC\"\nagent_daily_usd = 5.0\n"
 	validAuxTOML  = "[memory]\nembedder = \"hash\"\n"
 )
+
+// doctorConfigCheck runs doctor with --aux-config auxDir and a socket nobody listens on, and returns its config check.
+func doctorConfigCheck(t *testing.T, auxDir string) doctorCheck {
+	t.Helper()
+	corePath := filepath.Join(t.TempDir(), "core.toml")
+	if err := os.WriteFile(corePath, []byte(validCoreTOML), 0o600); err != nil {
+		t.Fatalf("write core.toml: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	runDoctorWithDeps(ctx, []string{
+		"--state-dir", t.TempDir(),
+		"--core-config", corePath,
+		"--aux-config", auxDir,
+		"--aux-socket", filepath.Join(t.TempDir(), "none.sock"),
+		"--json",
+	}, &stdout, &stderr, baseDoctorDeps())
+	cc, ok := findDoctorCheck(decodeDoctorReport(t, stdout.Bytes()), "config")
+	if !ok {
+		t.Fatalf("no config check (stderr=%q, stdout=%q)", stderr.String(), stdout.String())
+	}
+	return cc
+}
+
+func writeSettings(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// v1.5.0: the settings file is auxiliary.toml, else aux.toml.
+func TestDoctorAuxSettingsName(t *testing.T) {
+	const badTOML = "[memory]\nembedder = \"bogus\"\n"
+
+	t.Run("auxiliary.toml is read", func(t *testing.T) {
+		dir := t.TempDir()
+		writeSettings(t, filepath.Join(dir, "auxiliary.toml"), badTOML)
+		cc := doctorConfigCheck(t, dir)
+		if cc.OK || !strings.Contains(cc.Detail, filepath.Join(dir, "auxiliary.toml")) {
+			t.Fatalf("config check must fail and name auxiliary.toml, got %+v", cc)
+		}
+	})
+
+	t.Run("aux.toml alone is still read", func(t *testing.T) {
+		dir := t.TempDir()
+		writeSettings(t, filepath.Join(dir, "aux.toml"), badTOML)
+		cc := doctorConfigCheck(t, dir)
+		if cc.OK || !strings.Contains(cc.Detail, filepath.Join(dir, "aux.toml")) {
+			t.Fatalf("config check must fail and name aux.toml, got %+v", cc)
+		}
+	})
+
+	t.Run("with both, aux.toml is ignored", func(t *testing.T) {
+		dir := t.TempDir()
+		writeSettings(t, filepath.Join(dir, "auxiliary.toml"), validAuxTOML)
+		writeSettings(t, filepath.Join(dir, "aux.toml"), badTOML)
+		cc := doctorConfigCheck(t, dir)
+		if !cc.OK || !strings.Contains(cc.Detail, "aux.toml is ignored") {
+			t.Fatalf("config check must pass on auxiliary.toml and say aux.toml is ignored, got %+v", cc)
+		}
+	})
+}
+
+// v1.5.0: the Windows default is <ProgramData>\Trellis\auxconf; the old config\aux only when the new one is not there.
+func TestDoctorAuxDefaultsWindows(t *testing.T) {
+	newMachine := func(t *testing.T) string {
+		pd := t.TempDir()
+		t.Setenv("ProgramData", pd)
+		t.Setenv("TRELLIS_AUX_CONFIG", "")
+		return pd
+	}
+
+	t.Run("new machine", func(t *testing.T) {
+		pd := newMachine(t)
+		want := filepath.Join(pd, "Trellis", "auxconf", "auxiliary.toml")
+		if got, explicit := resolveAuxConfigPath("", "windows"); got != want || explicit {
+			t.Fatalf("got %q explicit=%v, want %q", got, explicit, want)
+		}
+	})
+
+	t.Run("only the old folder", func(t *testing.T) {
+		pd := newMachine(t)
+		want := filepath.Join(pd, "Trellis", "config", "aux", "aux.toml")
+		writeSettings(t, want, validAuxTOML)
+		if got, explicit := resolveAuxConfigPath("", "windows"); got != want || explicit {
+			t.Fatalf("got %q explicit=%v, want %q", got, explicit, want)
+		}
+	})
+}
+
+// v1.5.0: doctor's Linux defaults are the release's places (release/slots.go), not fixed aux paths.
+func TestDoctorAuxDefaultsLinux(t *testing.T) {
+	t.Run("settings file", func(t *testing.T) {
+		t.Setenv("TRELLIS_AUX_CONFIG", "")
+		dir := release.SystemPlaces("").Settings
+		want := filepath.Join(dir, "auxiliary.toml")
+		if old := filepath.Join(dir, "aux.toml"); !fileThere(want) && fileThere(old) {
+			want = old
+		}
+		if got, explicit := resolveAuxConfigPath("", "linux"); got != want || explicit {
+			t.Fatalf("got %q explicit=%v, want %q", got, explicit, want)
+		}
+	})
+
+	t.Run("socket", func(t *testing.T) {
+		t.Setenv("TRELLIS_AUX_SOCKET", "")
+		want := filepath.Join(release.SystemPlaces("").Run, "aux.sock")
+		if got, explicit := resolveAuxEndpoint("", "linux"); got != want || explicit {
+			t.Fatalf("got %q explicit=%v, want %q", got, explicit, want)
+		}
+	})
+}
+
+func fileThere(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
 
 func TestDoctorAux(t *testing.T) {
 	t.Run("ready gives ok", func(t *testing.T) {

@@ -2,8 +2,12 @@ package backup
 
 import (
 	"context"
+	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +15,7 @@ import (
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
+	"trellis.dev/core/internal/release"
 )
 
 // NewTestState builds <tmp>/trellis/state with a ledger, registry, realm, a blob and a policy version.
@@ -74,7 +79,7 @@ func TestRunVerifyKeepAndKey(t *testing.T) {
 	if len(ents) != 2 {
 		t.Fatalf("keep=2 left %d backups", len(ents))
 	}
-	for _, f := range []string{"core/ledger.db", "core/registry.db", "core/realm/realm_id", "core/realm/epoch", "core/blobs/ab/cd", "policy/versions/1/meta.json", "aux/config/aux.toml", "core/realm.key.enc"} {
+	for _, f := range []string{"core/ledger.db", "core/registry.db", "core/realm/realm_id", "core/realm/epoch", "core/blobs/ab/cd", "policy/versions/1/meta.json", "auxiliary/config/aux.toml", "core/realm.key.enc"} {
 		if _, err := os.Stat(filepath.Join(res.Dir, filepath.FromSlash(f))); err != nil {
 			t.Fatalf("missing %s: %v", f, err)
 		}
@@ -126,6 +131,9 @@ func TestMain(m *testing.M) {
 	}
 	defaultCoreConfig = func() string { return filepath.Join(tmp, "config") }
 	defaultHomes = func() string { return filepath.Join(tmp, "agents") }
+	linuxPlaces = func(st string) release.Places {
+		return release.PlacesOf(filepath.Dir(st), filepath.Join(tmp, "etc"), filepath.Join(tmp, "run"))
+	}
 	os.Setenv("TRELLIS_AUX_CONFIG", filepath.Join(tmp, "auxconf"))
 	os.Setenv("TRELLIS_AUX_STATE", filepath.Join(tmp, "auxstate"))
 	code := m.Run()
@@ -168,15 +176,15 @@ func TestRestoreUsesGivenDirs(t *testing.T) {
 	if err != nil || !res.OK {
 		t.Fatalf("run: %v %+v", err, res)
 	}
-	saved := []string{"aux/config/agents/alpha.toml", "aux/config/models.toml", "aux/state/skills/s1.md", "aux/state/realm-skills/r.md",
-		"aux/state/team.json", "core/config/core.toml", "core/config/egress.toml", "core/config/owner-keys.json",
+	saved := []string{"auxiliary/config/agents/alpha.toml", "auxiliary/config/models.toml", "auxiliary/state/skills/s1.md", "auxiliary/state/realm-skills/r.md",
+		"auxiliary/state/team.json", "core/config/core.toml", "core/config/egress.toml", "core/config/owner-keys.json",
 		"agents/alpha/skills/k.md", "agents/alpha/notes/n.md", "core/vault.enc", "core/realm.key.enc"}
 	for _, f := range saved {
 		if _, err := os.Stat(filepath.Join(res.Dir, filepath.FromSlash(f))); err != nil {
 			t.Errorf("backup misses %s", f)
 		}
 	}
-	for _, f := range []string{"aux/state/node.db", "aux/state/mission.db-wal", "core/config/core.toml.bak", "agents/alpha/panes/cookie", "agents/alpha/checkpoints/c1"} {
+	for _, f := range []string{"auxiliary/state/node.db", "auxiliary/state/mission.db-wal", "core/config/core.toml.bak", "agents/alpha/panes/cookie", "agents/alpha/checkpoints/c1"} {
 		if _, err := os.Stat(filepath.Join(res.Dir, filepath.FromSlash(f))); err == nil {
 			t.Errorf("backup holds %s", f)
 		}
@@ -212,6 +220,154 @@ func TestRestoreUsesGivenDirs(t *testing.T) {
 			t.Errorf("restore touched the env's %s", f)
 		}
 	}
+}
+
+// givenDirs are the four dirs under <root>/<name>, so a run or a restore that gets them reads no default.
+func givenDirs(root, name string) Dirs {
+	return Dirs{AuxConfig: filepath.Join(root, name, "auxconf"), AuxState: filepath.Join(root, name, "auxstate"),
+		CoreConfig: filepath.Join(root, name, "config"), Homes: filepath.Join(root, name, "agents")}
+}
+
+// wantFiles checks that dir holds every named file with its content.
+func wantFiles(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for rel, body := range files {
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil || string(got) != body {
+			t.Errorf("%s: got %q (%v), want %q", rel, got, err, body)
+		}
+	}
+}
+
+// v1.5.0: agent settings and state sit under auxiliary/ in a new backup; no folder and no manifest path is called aux.
+func TestBackupHasNoFolderCalledAux(t *testing.T) {
+	st := newState(t)
+	root := t.TempDir()
+	src, dst := givenDirs(root, "src"), givenDirs(root, "dst")
+	conf := map[string]string{"auxiliary.toml": "new=1\n", "aux.toml": "old=1\n", "agents/alpha.toml": "a"}
+	state := map[string]string{"skills/s1.md": "s", "team.json": "{}"}
+	writeFiles(t, src.AuxConfig, conf)
+	writeFiles(t, src.AuxState, state)
+	key := filepath.Join(root, "owner.key")
+	if _, err := InitKey(st, key, false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(st, RunParams{Target: filepath.Join(root, "tgt"), Dirs: src})
+	if err != nil || !res.OK {
+		t.Fatalf("run: %v %+v", err, res)
+	}
+	if err := filepath.WalkDir(res.Dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Name() == "aux" {
+			t.Errorf("backup holds a folder called aux: %s", p)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantFiles(t, filepath.Join(res.Dir, "auxiliary", "config"), conf)
+	wantFiles(t, filepath.Join(res.Dir, "auxiliary", "state"), state)
+
+	var m Manifest
+	if err := json.Unmarshal(mustRead(filepath.Join(res.Dir, "manifest.json")), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.V != 1 {
+		t.Errorf("manifest v = %d, want 1", m.V)
+	}
+	for _, f := range m.Files {
+		if slices.Contains(strings.Split(f.Path, "/"), "aux") {
+			t.Errorf("manifest path %s has an aux segment", f.Path)
+		}
+	}
+
+	if _, err := Restore(RestoreConfig{Dir: res.Dir, StateDir: filepath.Join(root, "fresh"), KeyFile: key, BumpEpoch: true,
+		AuxConfig: dst.AuxConfig, AuxState: dst.AuxState, CoreConfig: dst.CoreConfig, Homes: dst.Homes}); err != nil {
+		t.Fatal(err)
+	}
+	wantFiles(t, dst.AuxConfig, conf)
+	wantFiles(t, dst.AuxState, state)
+}
+
+// wantDirs checks the agent settings and state dirs that goos gets for this state dir.
+func wantDirs(t *testing.T, goos, stateDir, what, conf, state string) {
+	t.Helper()
+	if got := auxConfigDir(goos, stateDir); got != conf {
+		t.Errorf("%s: settings dir %q, want %q", what, got, conf)
+	}
+	if got := auxStateDir(goos, stateDir); got != state {
+		t.Errorf("%s: state dir %q, want %q", what, got, state)
+	}
+}
+
+func mkdirs(t *testing.T, dirs ...string) {
+	t.Helper()
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// v1.5.0: the Windows defaults are the installed folders auxconf and auxstate; the old ones only while the new are not
+// there; a set variable wins.
+func TestWindowsDefaultsAreTheInstalledFolders(t *testing.T) {
+	pd := t.TempDir()
+	t.Setenv("ProgramData", pd)
+	t.Setenv("TRELLIS_AUX_CONFIG", "")
+	t.Setenv("TRELLIS_AUX_STATE", "")
+	root := filepath.Join(pd, "Trellis")
+	st := filepath.Join(root, "state")
+	conf, state := filepath.Join(root, "auxconf"), filepath.Join(root, "auxstate")
+	oldConf, oldState := filepath.Join(root, "config", "aux"), filepath.Join(root, "aux", "state")
+	check := func(what, wantConf, wantState string) {
+		t.Helper()
+		wantDirs(t, "windows", st, what, wantConf, wantState)
+		if got := DefaultAuxConfig("windows", st); got != wantConf {
+			t.Errorf("%s: DefaultAuxConfig %q, want %q", what, got, wantConf)
+		}
+	}
+	check("nothing on disk", conf, state)
+	mkdirs(t, oldConf, oldState)
+	check("only the old folders", oldConf, oldState)
+	mkdirs(t, conf, state)
+	check("both", conf, state)
+
+	set, setState := filepath.Join(pd, "set-conf"), filepath.Join(pd, "set-state")
+	t.Setenv("TRELLIS_AUX_CONFIG", set)
+	t.Setenv("TRELLIS_AUX_STATE", setState)
+	wantDirs(t, "windows", st, "variables set", set, setState)
+}
+
+// v1.5.0: the Linux defaults are the release's places (release/slots.go): a machine that has not moved keeps the old
+// ones.
+func TestLinuxDefaultsFollowTheMove(t *testing.T) {
+	tmp := t.TempDir()
+	root, etc := filepath.Join(tmp, "lib"), filepath.Join(tmp, "etc")
+	was := linuxPlaces
+	t.Cleanup(func() { linuxPlaces = was })
+	linuxPlaces = func(st string) release.Places {
+		return release.PlacesOf(filepath.Dir(st), etc, filepath.Join(tmp, "run"))
+	}
+	t.Setenv("TRELLIS_AUX_CONFIG", "")
+	t.Setenv("TRELLIS_AUX_STATE", "")
+	st := filepath.Join(root, "state")
+	check := func(what, conf, state string) {
+		t.Helper()
+		wantDirs(t, "linux", st, what, conf, state)
+		if got := DefaultAuxConfig("linux", st); got != conf {
+			t.Errorf("%s: DefaultAuxConfig %q, want %q", what, got, conf)
+		}
+		if runtime.GOOS == "linux" { // resolve takes this machine's OS and must pass the state dir through
+			if d := (Dirs{}).resolve(st); d.AuxConfig != conf || d.AuxState != state {
+				t.Errorf("%s: resolve gives %q and %q, want %q and %q", what, d.AuxConfig, d.AuxState, conf, state)
+			}
+		}
+	}
+	check("new machine", filepath.Join(etc, "auxiliary"), filepath.Join(root, "auxiliary", "state"))
+	writeFiles(t, tmp, map[string]string{"etc/aux/aux.toml": "x", "lib/aux/state.json": "{}"})
+	check("unmoved machine", filepath.Join(etc, "aux"), filepath.Join(root, "aux", "state"))
+	writeFiles(t, tmp, map[string]string{"etc/auxiliary/auxiliary.toml": "x", "lib/auxiliary/state.json": "{}"})
+	check("moved machine", filepath.Join(etc, "auxiliary"), filepath.Join(root, "auxiliary", "state"))
 }
 
 // bk1a step 2: `backup set-key` gives every machine the one fleet owner key; a backup made there opens with that

@@ -1,6 +1,7 @@
 // Doctor config, aux health/readiness, agents (including background), and warning-group checks
 // (docs/spec/01-prd.md E05-S05, docs/spec/03-architecture.md section 3.3, docs/spec/05-design.md
-// section 8).
+// section 8). v1.5.0 ax5 (docs/v1.5.0/ax13-linux-folders.md L8, 5.2, 5.9): the folders, the socket and the settings
+// file under their new names, else the old ones.
 //
 // Report assembly and health-vs-ready probing are adapted from VAOS vaos_doctor.py
 // (build_report, probe_service).
@@ -22,15 +23,15 @@ import (
 	"strings"
 	"time"
 
+	"trellis.dev/core/internal/backup"
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/release"
 	"trellis.dev/core/internal/tomlsub"
 )
 
 const (
-	defaultAuxLinuxSocket  = "/run/trellis/aux/aux.sock"
 	defaultAuxWindowsPipe  = `\\.\pipe\trellis-aux`
-	defaultAuxLinuxDir     = "/etc/trellis/aux"
 	defaultAuxProbeTimeout = 2 * time.Second
 	maxDoctorWarningGroups = 5
 )
@@ -185,7 +186,7 @@ func buildConfigCheck(rep *doctorConfigReport) doctorCheck {
 		return doctorCheck{
 			Name:   "config",
 			OK:     false,
-			Detail: strings.Join(errsList, "; "),
+			Detail: strings.Join(errsList, "; ") + ignoredSettings(rep.Aux),
 			Fix:    "Fix the configuration syntax or value at the named file and line.",
 		}
 	}
@@ -200,16 +201,31 @@ func buildConfigCheck(rep *doctorConfigReport) doctorCheck {
 	return doctorCheck{
 		Name:   "config",
 		OK:     true,
-		Detail: fmt.Sprintf("core config ok (%s); aux config ok (%s)", coreDesc, auxDesc),
+		Detail: fmt.Sprintf("core config ok (%s); aux config ok (%s)", coreDesc, auxDesc) + ignoredSettings(rep.Aux),
 	}
 }
 
-func defaultAuxConfigDir(goos string) string {
-	if goos == "windows" {
-		pd := cmp.Or(strings.TrimSpace(os.Getenv("ProgramData")), `C:\ProgramData`)
-		return filepath.Join(pd, "Trellis", "config", "aux")
+// auxSettingsFile is auxiliary.toml in dir, else aux.toml when only that one exists.
+func auxSettingsFile(dir string) string {
+	file, was := filepath.Join(dir, "auxiliary.toml"), filepath.Join(dir, "aux.toml")
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(was); err == nil {
+			return was
+		}
 	}
-	return defaultAuxLinuxDir
+	return file
+}
+
+// ignoredSettings says that an aux.toml beside the auxiliary.toml that was checked has no effect.
+func ignoredSettings(f doctorConfigFile) string {
+	was := filepath.Join(filepath.Dir(f.Path), "aux.toml")
+	if !f.Present || filepath.Base(f.Path) != "auxiliary.toml" {
+		return ""
+	}
+	if _, err := os.Stat(was); err != nil {
+		return ""
+	}
+	return "; " + was + " is ignored, auxiliary.toml is read"
 }
 
 func resolveAuxConfigPath(flagVal, goos string) (path string, explicit bool) {
@@ -220,7 +236,7 @@ func resolveAuxConfigPath(flagVal, goos string) (path string, explicit bool) {
 		v = env
 		explicit = true
 	} else {
-		return filepath.Join(defaultAuxConfigDir(goos), "aux.toml"), false
+		return auxSettingsFile(backup.DefaultAuxConfig(goos, "")), false
 	}
 	if strings.HasSuffix(strings.ToLower(v), ".toml") {
 		return v, explicit
@@ -228,7 +244,7 @@ func resolveAuxConfigPath(flagVal, goos string) (path string, explicit bool) {
 	if info, err := os.Stat(v); err == nil && !info.IsDir() {
 		return v, explicit
 	}
-	return filepath.Join(v, "aux.toml"), explicit
+	return auxSettingsFile(v), explicit
 }
 
 func resolveAuxEndpoint(flagVal, goos string) (ep string, explicit bool) {
@@ -241,7 +257,7 @@ func resolveAuxEndpoint(flagVal, goos string) (ep string, explicit bool) {
 	if goos == "windows" {
 		return defaultAuxWindowsPipe, false
 	}
-	return defaultAuxLinuxSocket, false
+	return filepath.Join(release.SystemPlaces("").Run, "aux.sock"), false
 }
 
 func auxEndpointExists(ep, goos string) bool {

@@ -1,6 +1,7 @@
 // Spec 013 (E23-S02, design decision 5): restore from a backup directory with an epoch bump (trellisd restore).
 // v1.3.2 bk1a (docs/v1.3.2/bk0-backup-all-machines.md 'Restore order on one machine'): role-aware, vault, aux files,
 // and only the dirs it is given.
+// v1.5.0 ax5 (docs/v1.5.0/ax0-installed-folder-and-installer.md 4.6): a backup made before 1.5.0 still restores.
 package backup
 
 import (
@@ -13,7 +14,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"trellis.dev/core/internal/envelope"
@@ -114,8 +114,8 @@ func Restore(cfg RestoreConfig) (RestoreResult, error) {
 		}
 		defer l.Close()
 	}
-	d := Dirs{AuxConfig: cfg.AuxConfig, AuxState: cfg.AuxState, CoreConfig: cfg.CoreConfig, Homes: cfg.Homes}.resolve()
 	st := cfg.StateDir
+	d := Dirs{AuxConfig: cfg.AuxConfig, AuxState: cfg.AuxState, CoreConfig: cfg.CoreConfig, Homes: cfg.Homes}.resolve(st)
 	rd := filepath.Join(st, realm.Dir)
 	// A minion never lowers the highest epoch it has seen: keep this machine's when it is pinned to the same realm.
 	var seen int64
@@ -182,8 +182,15 @@ func Restore(cfg RestoreConfig) (RestoreResult, error) {
 			return res, err
 		}
 	}
-	trees := [][2]string{{"core/blobs", filepath.Join(st, "blobs")}, {"policy", filepath.Join(st, "policy")}, {bkAuxConfig, d.AuxConfig},
-		{bkAuxState, d.AuxState}}
+	// held is name when the backup has it, else the name a backup made before 1.5.0 used.
+	held := func(name, old string) string {
+		if _, err := os.Stat(filepath.Join(cfg.Dir, filepath.FromSlash(name))); err != nil {
+			return old
+		}
+		return name
+	}
+	trees := [][2]string{{"core/blobs", filepath.Join(st, "blobs")}, {"policy", filepath.Join(st, "policy")},
+		{held(bkAuxConfig, "aux/config"), d.AuxConfig}, {held(bkAuxState, "aux/state"), d.AuxState}}
 	for _, f := range coreConfigFiles {
 		trees = append(trees, [2]string{bkCoreConfig + "/" + f, filepath.Join(d.CoreConfig, f)})
 	}
@@ -259,18 +266,14 @@ func Restore(cfg RestoreConfig) (RestoreResult, error) {
 }
 
 // auxStateDir is where aux keeps its projection databases (schema/v1/aux-api.json); env TRELLIS_AUX_STATE overrides.
-func auxStateDir() string {
+func auxStateDir(goos, stateDir string) string {
 	if d := strings.TrimSpace(os.Getenv("TRELLIS_AUX_STATE")); d != "" {
 		return d
 	}
-	if runtime.GOOS == "windows" {
-		pd := os.Getenv("ProgramData")
-		if pd == "" {
-			pd = `C:\ProgramData`
-		}
-		return filepath.Join(pd, "Trellis", "aux", "state")
+	if goos == "windows" {
+		return windowsDefault("auxstate", filepath.Join("aux", "state"))
 	}
-	return "/var/lib/trellis/aux/state"
+	return linuxPlaces(stateDir).State
 }
 
 // ledgerEpoch is the highest epoch named by a realm_* event in the ledger (0 when none).

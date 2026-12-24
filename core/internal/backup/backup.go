@@ -4,9 +4,12 @@
 // overlord saves its realm key, a minion its pin and highest epoch), plus the vault sealed to the owner key, core
 // config, aux config and state files, and the agents' skills and notes; `backup set-key` gives every machine the one
 // fleet owner key.
+// v1.5.0 ax5 (docs/v1.5.0/ax0-installed-folder-and-installer.md E3, E9, 4.6; ax13-linux-folders.md L8, 5.2): a backup
+// holds the agent folders under auxiliary/, and the default folders are the ones an installed machine uses.
 package backup
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -30,6 +33,7 @@ import (
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/realm"
+	"trellis.dev/core/internal/release"
 	"trellis.dev/core/internal/vault"
 	"trellis.dev/core/internal/version"
 
@@ -47,18 +51,19 @@ type RunParams struct {
 // Dirs are the directories outside the state dir that a backup reads and a restore writes back. An empty field takes
 // this machine's default (resolve).
 type Dirs struct {
-	AuxConfig  string // aux config: agents/*.toml, models.toml, aux.toml. Default env TRELLIS_AUX_CONFIG, else the install's.
+	AuxConfig  string // aux config: agents/*.toml, models.toml, auxiliary.toml. Default env TRELLIS_AUX_CONFIG, else the install's.
 	AuxState   string // aux state: learned skills and state files. Its databases are replayed from the ledger, never saved. Default env TRELLIS_AUX_STATE.
 	CoreConfig string // the dir of core.toml, egress.toml and owner-keys.json. Default the dir of budget.DefaultConfigPath().
 	Homes      string // agent homes: <agent>/skills and <agent>/notes are saved. Default accounts.DefaultConfig().HomesDir.
 }
 
-func (d Dirs) resolve() Dirs {
+// resolve fills the empty fields. stateDir is the core state dir: on Linux the aux folders are found from it.
+func (d Dirs) resolve(stateDir string) Dirs {
 	if d.AuxConfig == "" {
-		d.AuxConfig = auxConfigDir()
+		d.AuxConfig = auxConfigDir(runtime.GOOS, stateDir)
 	}
 	if d.AuxState == "" {
-		d.AuxState = auxStateDir()
+		d.AuxState = auxStateDir(runtime.GOOS, stateDir)
 	}
 	if d.CoreConfig == "" {
 		d.CoreConfig = defaultCoreConfig()
@@ -69,16 +74,17 @@ func (d Dirs) resolve() Dirs {
 	return d
 }
 
-// The install's core config dir and agent homes; package tests point them at temp dirs (TestMain).
+// The install's core config dir, agent homes and Linux aux folders; package tests point them at temp dirs (TestMain).
 var (
+	linuxPlaces       = release.SystemPlaces
 	defaultCoreConfig = func() string { return filepath.Dir(budget.DefaultConfigPath()) }
 	defaultHomes      = func() string { return accounts.DefaultConfig().HomesDir }
 )
 
 // Where each part sits inside a backup dir.
 const (
-	bkAuxConfig  = "aux/config"
-	bkAuxState   = "aux/state"
+	bkAuxConfig  = "auxiliary/config"
+	bkAuxState   = "auxiliary/state"
 	bkCoreConfig = "core/config"
 	bkAgents     = "agents"
 	bkVault      = "core/vault.enc"
@@ -131,18 +137,32 @@ const (
 	NoKeyMsg = "no owner backup key: run trellisd backup init-key --out <file> and keep that file off this machine"
 )
 
-func auxConfigDir() string {
+func auxConfigDir(goos, stateDir string) string {
 	if d := strings.TrimSpace(os.Getenv("TRELLIS_AUX_CONFIG")); d != "" {
 		return d
 	}
-	if runtime.GOOS == "windows" {
-		pd := os.Getenv("ProgramData")
-		if pd == "" {
-			pd = `C:\ProgramData`
-		}
-		return filepath.Join(pd, "Trellis", "config", "aux")
+	return DefaultAuxConfig(goos, stateDir)
+}
+
+// DefaultAuxConfig is the aux config folder when no flag and no variable names one. stateDir "" is the system install.
+func DefaultAuxConfig(goos, stateDir string) string {
+	if goos == "windows" {
+		return windowsDefault("auxconf", filepath.Join("config", "aux"))
 	}
-	return "/etc/trellis/aux"
+	return linuxPlaces(stateDir).Settings
+}
+
+// windowsDefault is <ProgramData>\Trellis\<name>, the folder the starter passes (docs/install/windows-agent-part.ps1),
+// or the default of before 1.5.0 when that one exists and the new one does not.
+func windowsDefault(name, old string) string {
+	root := filepath.Join(cmp.Or(strings.TrimSpace(os.Getenv("ProgramData")), `C:\ProgramData`), "Trellis")
+	dir, was := filepath.Join(root, name), filepath.Join(root, old)
+	if _, err := os.Stat(dir); err != nil {
+		if _, err := os.Stat(was); err == nil {
+			return was
+		}
+	}
+	return dir
 }
 
 // Target resolves the backup target: the request, else <state parent>/backup.json "target", else <state parent>/backup.
@@ -228,7 +248,7 @@ func Run(stateDir string, p RunParams) (RunResult, error) {
 		return RunResult{}, errs.New(errs.E_INTERNAL, err.Error())
 	}
 	res := RunResult{BackupID: id, Dir: dir, Integrity: "failed"}
-	m, err := write(stateDir, dir, id, start, p.Dirs.resolve())
+	m, err := write(stateDir, dir, id, start, p.Dirs.resolve(stateDir))
 	if err == nil {
 		res.Files = len(m.Files)
 		for _, f := range m.Files {
