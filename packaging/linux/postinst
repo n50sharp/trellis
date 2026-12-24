@@ -1,19 +1,29 @@
 #!/bin/sh
 # T079 (spec 007 design decision 15): enable trellis-boot; start it only once /etc/trellis/core.toml exists
 # (the installer writes it). No network.
+# v1.5.0 (docs/v1.5.0/ax13-linux-folders.md 5.6): a kept old core goes first, or Kheira does not rename its folders.
+# For tests only: TRELLIS_ROOT=<dir> goes in front of every fixed path, TRELLIS_BIN=<dir> is the folder of trellisd.
 set -e
 
 UNIT=trellis-boot.service
+ROOT=${TRELLIS_ROOT:-}
+KEPT=${TRELLIS_BIN:-$ROOT/opt/trellis/bin}/trellisd.lkg
+
+# trellis-boot could bring the kept core back, and one older than 1.5.0 knows only the old folder names.
+if [ "$1" = configure ] && { [ -e "$KEPT" ] || [ -e "$KEPT.sig.json" ]; }; then
+  rm -f "$KEPT" "$KEPT.sig.json"
+  echo "trellis: removed the kept older core ($KEPT); this package takes its place"
+fi
 
 case "$1" in
   configure|abort-upgrade|abort-deconfigure|abort-remove)
     if command -v systemctl >/dev/null 2>&1; then
-      if [ -d /run/systemd/system ]; then
+      if [ -d "$ROOT/run/systemd/system" ]; then
         systemctl daemon-reload || true
       fi
       systemctl enable "$UNIT"
-      if [ -d /run/systemd/system ]; then
-        if [ -f /etc/trellis/core.toml ]; then
+      if [ -d "$ROOT/run/systemd/system" ]; then
+        if [ -f "$ROOT/etc/trellis/core.toml" ]; then
           systemctl start "$UNIT"
         else
           echo "trellis: $UNIT enabled; it starts once /etc/trellis/core.toml exists (run the installer)"
