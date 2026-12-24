@@ -1,6 +1,6 @@
 # Kheira manual
 
-For version 1.4.6. New to Kheira? Read the [quick guide](QUICK-GUIDE.md) first. To set it up, see [Installation](INSTALL.md).
+For version 1.4.7. New to Kheira? Read the [quick guide](QUICK-GUIDE.md) first. To set it up, see [Installation](INSTALL.md).
 
 Contents: [Words](#1-words-used-here) · [Operation page](#2-the-operation-page) · [Chat](#3-the-chat) ·
 [Missions](#4-missions) · [Modes and approvals](#5-modes-and-approvals) · [Stop](#6-stop-and-resume) ·
@@ -88,7 +88,8 @@ it: *"On control-room-2, open ..."*
    and it plans again.
 2. Each step appears with its result. When Kheira could not prove a step worked, it says *not fully checked*. Look at those yourself.
 3. If a step gets stuck, it asks you what to do: try again, change the step, skip it or stop.
-4. The mission ends with a report. If you gave success criteria, they are checked first. You can overrule a check, with a note.
+4. The mission ends with a report. If you gave success criteria, they are checked first, and one only counts as met with recorded proof.
+   Without any, the report says the work was not checked. You can overrule a check, with a note.
 
 A finished mission can be set up again for a new run and keeps its earlier reports. A mission that has started cannot be edited.
 
@@ -240,11 +241,14 @@ A server gets whatever access you give it, so add only ones you trust.
 
 ## 18. Known limits
 
-As of 23 December 2026:
+As of 24 December 2026:
 
 - **Google Earth and Blender**: their picture area comes out blank to Kheira, so it cannot work in it.
 - **Bitdefender** may quarantine Kheira's desktop-control helper. Desktop control then stops until you restore the file and add an exclusion.
-- **False note after desktop work.** 1.4.6 may add a line saying no action was run although it was. It is fixed for the next version.
+- **Check on a web page.** The mission check may say a page does not show something the agent did read there. The report then says the work was
+  not fully checked. Look at the page yourself.
+- **After a machine drops out**, a planned mission goes on from the step it was on. Work started from the chat is sent again from step 1; the agent
+  is told to look first and do only what is missing.
 - **Kheira's own browser and the main chat.** In 1.3.1 the Overlord chat could not work in a page opened in Kheira's own browser. A fix is
   not confirmed, so open the site in your own browser through the add-on.
 - **Talk**: hearing its own voice was fixed, but the full test of that fix is unfinished.

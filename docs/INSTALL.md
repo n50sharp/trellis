@@ -1,8 +1,8 @@
 # Installing Kheira
 
-For version 1.4.6. Set up the main machine first, then add the others one at a time.
+For version 1.4.7. Set up the main machine first, then add the others one at a time.
 
-> **How far this is tested (23 December 2026).** Upgrading existing Windows machines is done with these steps' own building
+> **How far this is tested (24 December 2026).** Upgrading existing Windows machines is done with these steps' own building
 > blocks on every release. The Linux agent-part script was run on a clean Ubuntu 24.04, without joining a main machine.
 > The Windows agent-part script is new: only its syntax was checked. A full install on a brand-new Windows computer
 > with this page has not been done yet.
@@ -17,8 +17,8 @@ Contents: [Before you start](#1-before-you-start) · [Main machine](#2-the-main-
 **The computers.** Windows 11 (64-bit Intel/AMD), or Ubuntu/Debian (64-bit Intel/AMD). You need an administrator account.
 Install Tailscale on each one and sign in with the same account.
 
-**The files.** From the [v1.4.6 release](https://github.com/n50sharp/trellis/releases/tag/v1.4.6) download
-`kheira-1.4.6-release.zip` and unzip it, for example to `C:\kheira`. You get a folder `release-v1.4.6`. Also download
+**The files.** From the [v1.4.7 release](https://github.com/n50sharp/trellis/releases/tag/v1.4.7) download
+`kheira-1.4.7-release.zip` and unzip it, for example to `C:\kheira`. You get a folder `release-v1.4.7`. Also download
 `windows-agent-part.ps1` (for Windows) and `linux-agent-part.sh` (for Linux) to the same place. They are in
 [docs/install](install/) too.
 
@@ -50,7 +50,7 @@ Open PowerShell with *Run as administrator*.
 2. Install:
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.6\get\install.ps1 -Overlord -From C:\kheira\release-v1.4.6 -AuthKeyFile C:\kheira\authkey.txt
+   powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.7\get\install.ps1 -Overlord -From C:\kheira\release-v1.4.7 -AuthKeyFile C:\kheira\authkey.txt
    ```
 
    It checks every file, installs the Windows service `TrellisBoot` and prints a one-time link.
@@ -167,7 +167,7 @@ settings are kept. Upgrade the main machine first. In the commands, replace the 
 the block as a whole:
 
 ```powershell
-$new = 'C:\kheira\release-v1.4.6'
+$new = 'C:\kheira\release-v1.4.7'
 Stop-ScheduledTask TrellisAux
 Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'aux-run|ProgramData.Trellis' -and $_.Name -in 'cmd.exe','node.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 powershell -NoProfile -ExecutionPolicy Bypass -File "$new\get\install.ps1" -Overlord -From $new
@@ -179,7 +179,7 @@ Ignore the setup link it prints.
 **Another Windows machine**, in an administrator PowerShell:
 
 ```powershell
-$new = 'C:\kheira\release-v1.4.6'
+$new = 'C:\kheira\release-v1.4.7'
 $t = 'C:\Program Files\Trellis\bin'
 Stop-ScheduledTask TrellisAux
 Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'aux-run|ProgramData.Trellis' -and $_.Name -in 'cmd.exe','node.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
@@ -253,7 +253,7 @@ are deleted for good.
 
 ```powershell
 Stop-ScheduledTask TrellisAux; Unregister-ScheduledTask TrellisAux -Confirm:$false
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.6\get\install.ps1 -Uninstall          # add -Purge to delete the data too
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.7\get\install.ps1 -Uninstall          # add -Purge to delete the data too
 ```
 
 **Linux**, inside the release folder:

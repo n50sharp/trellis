@@ -1,6 +1,6 @@
 # The Trellis screens, in plain words (owner guide)
 
-> **Older page, kept for reference.** For version 1.4.6 read the [manual](MANUAL.md).
+> **Older page, kept for reference.** For version 1.4.7 read the [manual](MANUAL.md).
 
 Open the overlord's address in a browser on your computer (desktop only). Trellis takes you to the step you are on:
 Welcome, then Mission, then Team, then Operate. Each screen has a helper box on the side: ask it what to fill in.
