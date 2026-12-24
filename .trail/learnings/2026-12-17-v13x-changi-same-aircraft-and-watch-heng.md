@@ -21,4 +21,4 @@ Date: 2026-12-17. Card: t_f2031db7 (key v13x, lane t3-claude, 1.3.1 batch). Cut 
 
 Card source (dry run / body): `scripts/v131_changi_card.py` in the harness repo (untracked, like the v131 test-cards
 script). Registered in `~/trellis-demo/.deploy/1.2.0/cards.txt` as `t_f2031db7 v13x`, subscribed to the Trellis mission
-topic (telegram -1003940830491 thread 27249, notify+wake).
+topic (telegram <telegram group> thread 27249, notify+wake).

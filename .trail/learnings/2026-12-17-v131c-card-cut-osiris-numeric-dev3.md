@@ -22,4 +22,4 @@ Watch out: on_osiris (inner_pane.py:66-69) accepts hostname 'localhost' OR '127.
 
 Ruled out: guessing WHY localhost does not resolve in Kheira's inner browser (no diagnosis, no aux-node change in this card); the card only changes the address and adds one README line that the inner pane must use the numeric address until that is diagnosed; adding this to merge131.list or the 1.3.1 release gate - it is test tooling.
 
-Card source: kanban_create tool (board trellis-harness), body file in the cut task's workspace. Registered in ~/trellis-demo/.deploy/1.2.0/cards.txt as 't_6c3e4755 v131c'; subscribed to telegram -1003940830491 thread 27249, notify+wake. Nothing was run on effibit01.
+Card source: kanban_create tool (board trellis-harness), body file in the cut task's workspace. Registered in ~/trellis-demo/.deploy/1.2.0/cards.txt as 't_6c3e4755 v131c'; subscribed to telegram <telegram group> thread 27249, notify+wake. Nothing was run on effibit01.

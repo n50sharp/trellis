@@ -27,4 +27,4 @@ Watch out: the reply is stored and message_end is emitted in session_store.ts on
 
 Ruled out: treating the 374-message file as editable, re-litigating "why 09:37Z" without the replay, and any fix that only strips stored DSML text from history (it cannot explain index 323, which had no DSML in its own history).
 
-Card source: kanban_create tool (board trellis-harness), body file v131d_body.md in the cut task's workspace. Registered in ~/trellis-demo/.deploy/1.2.0/cards.txt as 't_640c4875 v131d' and merge131.list as 't_640c4875:v131d'; subscribed to telegram -1003940830491 thread 27249 notify+wake (notify-list verified). Nothing was run on effibit01 by this cut.
+Card source: kanban_create tool (board trellis-harness), body file v131d_body.md in the cut task's workspace. Registered in ~/trellis-demo/.deploy/1.2.0/cards.txt as 't_640c4875 v131d' and merge131.list as 't_640c4875:v131d'; subscribed to telegram <telegram group> thread 27249 notify+wake (notify-list verified). Nothing was run on effibit01 by this cut.

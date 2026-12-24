@@ -20,4 +20,4 @@ Watch out: driver.py sends {text} to POST /mission/api/assist with no pane id, a
 
 Ruled out: widening the preflight to accept any pane with OSIRIS in the title (it would let the run act on a pane it did not open); closing panes by title at the end (the e2e's baseline rule is the only safe one); putting this in the 1.3.1 batch or merge131.list - it is tooling, not a release gate.
 
-Card source: scripts/v132a_inner_pane_card.py (untracked, same pattern as v131_nav_card.py). Registered in ~/trellis-demo/.deploy/1.2.0/cards.txt as 't_708b8f9e v132a'; subscribed to telegram -1003940830491 thread 27249, notify+wake. Nothing was run on effibit01; the first live run is the orchestrator's announcement.
+Card source: scripts/v132a_inner_pane_card.py (untracked, same pattern as v131_nav_card.py). Registered in ~/trellis-demo/.deploy/1.2.0/cards.txt as 't_708b8f9e v132a'; subscribed to telegram <telegram group> thread 27249, notify+wake. Nothing was run on effibit01; the first live run is the orchestrator's announcement.

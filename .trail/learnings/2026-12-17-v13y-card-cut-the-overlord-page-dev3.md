@@ -17,4 +17,4 @@ Watch out: /mission/ is a 302 to the flow page (aux/packages/mission/src/web/rou
 
 Ruled out: widening A2 to 'any navigation is fine'; the minion page (0 navigations both runs) and the A3/A4/A5 checks are out of scope.
 
-Card source: scripts/v131_nav_card.py (untracked, same pattern as v131_changi_card.py). Registered in ~/trellis-demo/.deploy/1.2.0/cards.txt as 't_4765ca8a v13y'; subscribed to telegram -1003940830491 thread 27249, notify+wake.
+Card source: scripts/v131_nav_card.py (untracked, same pattern as v131_changi_card.py). Registered in ~/trellis-demo/.deploy/1.2.0/cards.txt as 't_4765ca8a v13y'; subscribed to telegram <telegram group> thread 27249, notify+wake.
