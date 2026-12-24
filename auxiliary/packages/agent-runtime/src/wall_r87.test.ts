@@ -96,20 +96,30 @@ function fakeClock() {
   };
 }
 
-/** The model asks for read_file after `delayMs`; the clock jumps `jumpS` seconds meanwhile (the turn "has been running" that long). */
+/**
+ * The model asks for read_file; the clock jumps `jumpS` seconds at the moment the fake upstream has the first model request.
+ * The turn has taken its start time by then, and the fake sends nothing back before the step function returns, so the tool
+ * call is always still to come, however slow the machine is.
+ */
 async function toolTurn(wall_s: number, params: { wall_s?: number }, jumpS: number): Promise<TurnRunResult> {
   const h = await createHarness(wall_s);
   cleanups.push(() => h.cleanup());
   const clock = fakeClock();
-  h.fake.enqueueStep({
-    type: "anthropic_tool_calls",
-    calls: [{ id: "tc-1", name: "read_file", input: { path: "f.txt" } }],
-    delayMs: 120,
+  const asked = Promise.withResolvers<void>();
+  h.fake.enqueueStep(() => {
+    clock.advance(jumpS);
+    asked.resolve();
+    return { type: "anthropic_tool_calls", calls: [{ id: "tc-1", name: "read_file", input: { path: "f.txt" } }] };
   });
   h.fake.enqueueStep({ type: "anthropic_text", chunks: ["done"] });
   const run = h.auxBus.call("turn.run", { session_id: "s-1", turn_id: "t-1", text: "read it", ...params }) as Promise<TurnRunResult>;
-  await new Promise((r) => setTimeout(r, 30));
-  clock.advance(jumpS);
+  const timer = setTimeout(() => asked.reject(new Error("the fake upstream got no model request within 10 s")), 10_000);
+  try {
+    // The turn itself is in the race too: when it fails before it asks the model, that error is the one shown.
+    await Promise.race([asked.promise, run]);
+  } finally {
+    clearTimeout(timer);
+  }
   return run;
 }
 

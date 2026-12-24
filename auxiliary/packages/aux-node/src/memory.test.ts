@@ -35,7 +35,6 @@ import {
   BACKGROUND_WRITER,
   coreAppendFn,
   coreReadFn,
-  DEFAULT_LINUX_AUX_STATE,
   ensureStateDir,
   MEMORY_BACKGROUND_METHODS,
   MEMORY_BUS_METHODS,
@@ -141,12 +140,52 @@ test("resolveAuxStateDir honors override, TRELLIS_AUX_STATE, and OS default", ()
     delete process.env.TRELLIS_AUX_STATE;
     const expectedDefault =
       process.platform === "win32"
-        ? path.join(process.env.ProgramData?.trim() || "C:\\ProgramData", "Trellis", "aux", "state")
-        : DEFAULT_LINUX_AUX_STATE;
-    assert.equal(resolveAuxStateDir(), expectedDefault);
+        ? path.join(process.env.ProgramData?.trim() || "C:\\ProgramData", "Trellis", "auxstate")
+        : "/var/lib/trellis/auxiliary/state";
+    // an empty disk, whatever this machine has
+    assert.equal(resolveAuxStateDir(undefined, { exists: () => false, holdsFile: () => false }), expectedDefault);
   } finally {
     if (prev === undefined) delete process.env.TRELLIS_AUX_STATE;
     else process.env.TRELLIS_AUX_STATE = prev;
+  }
+});
+
+test("ax6: linux default state folder: the new one, or the old one while the new one holds no file", () => {
+  const now = "/var/lib/trellis/auxiliary/state";
+  const old = "/var/lib/trellis/aux/state";
+  const cases: [what: string, there: string[], filled: string[], want: string][] = [
+    ["nothing on disk", [], [], now],
+    ["only the old one", [old], [old], old],
+    ["the new one is empty", [now, old], [old], old],
+    ["the new one holds a file", [now, old], [now, old], now],
+  ];
+  for (const [what, there, filled, want] of cases) {
+    const disk = { exists: (p: string) => there.includes(p), holdsFile: (d: string) => filled.includes(d) };
+    assert.equal(resolveAuxStateDir(undefined, { env: {}, platform: "linux", ...disk }), want, what);
+  }
+  const full = { exists: () => true, holdsFile: () => true };
+  const mine = { platform: "linux" as const, env: { TRELLIS_AUX_STATE: "/from/env" }, ...full };
+  assert.equal(resolveAuxStateDir("/from/arg", mine), "/from/arg", "the argument wins");
+  assert.equal(resolveAuxStateDir(undefined, mine), "/from/env", "then the variable");
+});
+
+test("ax6: win32 default state folder, on a real disk: the new one, or the old one while the new one holds no file", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ax6-"));
+  try {
+    const now = path.join(tmp, "Trellis", "auxstate");
+    const old = path.join(tmp, "Trellis", "aux", "state");
+    const got = () => resolveAuxStateDir(undefined, { env: { ProgramData: tmp }, platform: "win32" });
+    assert.equal(got(), now, "nothing on disk");
+    fs.mkdirSync(old, { recursive: true });
+    assert.equal(got(), old, "only the old one");
+    fs.mkdirSync(path.join(now, "sub"), { recursive: true });
+    assert.equal(got(), old, "the new one has only an empty folder in it");
+    fs.writeFileSync(path.join(now, "sub", "x"), "x");
+    assert.equal(got(), now, "the new one has a file in a folder");
+    const none = { exists: () => false, holdsFile: () => false };
+    assert.equal(resolveAuxStateDir(undefined, { env: {}, platform: "win32", ...none }), path.join("C:\\ProgramData", "Trellis", "auxstate"), "no ProgramData variable");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 

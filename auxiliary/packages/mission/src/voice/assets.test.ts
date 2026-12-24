@@ -103,8 +103,46 @@ test("resolveVoiceDir: else <aux state>/voice", () => {
 });
 
 test("resolveVoiceDir: blank values are ignored and the platform default state dir is used", () => {
-  const d = resolveVoiceDir({ TRELLIS_VOICE_DIR: "  ", TRELLIS_AUX_STATE: "" });
-  assert.ok(d.endsWith(path.join("state", "voice")) || d.endsWith(path.join("aux", "state", "voice")), d);
+  const d = resolveVoiceDir({ TRELLIS_VOICE_DIR: "  ", TRELLIS_AUX_STATE: "" }, { platform: "linux", exists: () => false, holdsFile: () => false });
+  assert.equal(d, path.join("/var/lib/trellis/auxiliary/state", "voice"));
+});
+
+test("ax6: linux default voice folder: the new one, or the old one while the new one holds no file", () => {
+  const now = "/var/lib/trellis/auxiliary/state";
+  const old = "/var/lib/trellis/aux/state";
+  const cases: [what: string, there: string[], filled: string[], want: string][] = [
+    ["nothing on disk", [], [], now],
+    ["only the old one", [old], [old], old],
+    ["the new one is empty", [now, old], [old], old],
+    ["the new one holds a file", [now, old], [now, old], now],
+  ];
+  for (const [what, there, filled, want] of cases) {
+    const disk = { exists: (p: string) => there.includes(p), holdsFile: (d: string) => filled.includes(d) };
+    assert.equal(resolveVoiceDir({}, { platform: "linux", ...disk }), path.join(want, "voice"), what);
+  }
+  const full = { exists: () => true, holdsFile: () => true };
+  assert.equal(resolveVoiceDir({ TRELLIS_VOICE_DIR: "/my/voice" }, { platform: "linux", ...full }), "/my/voice", "TRELLIS_VOICE_DIR wins");
+  assert.equal(resolveVoiceDir({ TRELLIS_AUX_STATE: "/my/state" }, { platform: "linux", ...full }), path.join("/my/state", "voice"), "TRELLIS_AUX_STATE wins");
+});
+
+test("ax6: win32 default voice folder, on a real disk: the new one, or the old one while the new one holds no file", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ax6-"));
+  try {
+    const now = path.join(tmp, "Trellis", "auxstate");
+    const old = path.join(tmp, "Trellis", "aux", "state");
+    const got = () => resolveVoiceDir({ ProgramData: tmp }, { platform: "win32" });
+    assert.equal(got(), path.join(now, "voice"), "nothing on disk");
+    fs.mkdirSync(old, { recursive: true });
+    assert.equal(got(), path.join(old, "voice"), "only the old one");
+    fs.mkdirSync(path.join(now, "sub"), { recursive: true });
+    assert.equal(got(), path.join(old, "voice"), "the new one has only an empty folder in it");
+    fs.writeFileSync(path.join(now, "sub", "x"), "x");
+    assert.equal(got(), path.join(now, "voice"), "the new one has a file in a folder");
+    const none = { exists: () => false, holdsFile: () => false };
+    assert.equal(resolveVoiceDir({}, { platform: "win32", ...none }), path.join(path.join("C:\\ProgramData", "Trellis", "auxstate"), "voice"), "no ProgramData variable");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("voiceStatus: complete folder is available", () => {

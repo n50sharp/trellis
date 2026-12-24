@@ -230,6 +230,9 @@ function webOrigin(url: unknown): string {
 const isDir = (p: string): Promise<boolean> => fs.stat(p).then((s) => s.isDirectory(), () => false);
 const there = (p: string): Promise<boolean> => fs.lstat(p).then(() => true, () => false);
 
+/** `dir` with every folder called aux as auxiliary: 1.5.0 renames that folder, and what was installed in it is still there. */
+const newName = (dir: string): string => dir.split(/[\\/]/).map((p) => (p === "aux" ? "auxiliary" : p)).join("/");
+
 export function createSkillShare(d: SkillShareDeps): SkillShare {
   const queue = oneAtATime();
   const now = (): string => (d.now?.() ?? new Date()).toISOString();
@@ -246,7 +249,8 @@ export function createSkillShare(d: SkillShareDeps): SkillShare {
   const load = async (): Promise<ShareState> => {
     const s = await readJson<ShareState>(d.stateFile(), { v: 1, dir: d.skillsDir(), installed: {}, hidden: {}, waiting: {}, apps: {}, merged: {} });
     // another skills folder than last time: what is not in this one was not deleted by anybody
-    if (s.dir !== d.skillsDir()) Object.assign(s, { dir: d.skillsDir(), installed: {} });
+    if (newName(s.dir) !== newName(d.skillsDir())) s.installed = {};
+    s.dir = d.skillsDir();
     return s;
   };
   const save = (s: ShareState): Promise<void> => writeJson(d.stateFile(), s);

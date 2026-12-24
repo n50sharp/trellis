@@ -76,16 +76,40 @@ export function withBuiltInRules(text: string): string {
   return parts.filter(Boolean).join("\n");
 }
 
-/** Same state dir the aux node uses (transport.aux_state): override, env TRELLIS_AUX_STATE, per-OS default. */
-export function resolveRulesStateDir(override?: string): string {
+/** What a test gives in place of this machine: the system, its variables, and what is on disk. */
+export interface DefaultDirOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  exists?: (p: string) => boolean;
+  holdsFile?: (dir: string) => boolean;
+}
+
+/** Whether `dir` holds a file, at any depth. A missing folder holds none, and neither does one with only empty folders. */
+function holdsFile(dir: string): boolean {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    return entries.some((e) => !e.isDirectory()) || entries.some((e) => holdsFile(path.join(dir, e.name)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Same state dir the aux node uses (transport.aux_state): override, env TRELLIS_AUX_STATE, else the new folder when it holds a file, else the old one when it exists, else the new one
+ * (docs/v1.5.0/ax13-linux-folders.md 5.2).
+ */
+export function resolveRulesStateDir(override?: string, o: DefaultDirOptions = {}): string {
   const fromArg = override?.trim();
   if (fromArg) return fromArg;
-  const fromEnv = process.env.TRELLIS_AUX_STATE?.trim();
+  const env = o.env ?? process.env;
+  const fromEnv = env.TRELLIS_AUX_STATE?.trim();
   if (fromEnv) return fromEnv;
-  if (process.platform === "win32") {
-    return path.join(process.env.ProgramData?.trim() || "C:\\ProgramData", "Trellis", "aux", "state");
-  }
-  return "/var/lib/trellis/aux/state";
+  const programData = env.ProgramData?.trim() || "C:\\ProgramData";
+  const [now, old] =
+    (o.platform ?? process.platform) === "win32"
+      ? [path.join(programData, "Trellis", "auxstate"), path.join(programData, "Trellis", "aux", "state")]
+      : ["/var/lib/trellis/auxiliary/state", "/var/lib/trellis/aux/state"];
+  return !(o.holdsFile ?? holdsFile)(now) && (o.exists ?? fs.existsSync)(old) ? old : now;
 }
 
 /** The name typed on the Welcome page; "Kheira" when none was entered yet (or the record is unreadable). */

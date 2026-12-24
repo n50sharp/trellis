@@ -111,23 +111,46 @@ export const VOICE_FILES: readonly VoiceFileSpec[] = Object.freeze([
   },
 ]);
 
-const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
+const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/auxiliary/state";
+const OLD_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
 
-/** The aux state dir, by the same rules as resolvePlatformStateDir in memory/src/model-files.ts (env, then OS default). */
-function auxStateDir(env: NodeJS.ProcessEnv): string {
+/** What a test gives in place of this machine: the system and what is on disk. */
+export interface DefaultDirOptions {
+  platform?: NodeJS.Platform;
+  exists?: (p: string) => boolean;
+  holdsFile?: (dir: string) => boolean;
+}
+
+/** Whether `dir` holds a file, at any depth. A missing folder holds none, and neither does one with only empty folders. */
+function holdsFile(dir: string): boolean {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    return entries.some((e) => !e.isDirectory()) || entries.some((e) => holdsFile(path.join(dir, e.name)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The aux state dir, by the same rules as resolvePlatformStateDir in memory/src/model-files.ts: env, else
+ * the new folder when it holds a file, else the old one when it exists, else the new one.
+ */
+function auxStateDir(env: NodeJS.ProcessEnv, o: DefaultDirOptions): string {
   const fromEnv = env.TRELLIS_AUX_STATE?.trim();
   if (fromEnv) return fromEnv;
-  if (process.platform === "win32") {
-    return path.join(env.ProgramData?.trim() || "C:\\ProgramData", "Trellis", "aux", "state");
-  }
-  return DEFAULT_LINUX_AUX_STATE;
+  const programData = env.ProgramData?.trim() || "C:\\ProgramData";
+  const [now, old] =
+    (o.platform ?? process.platform) === "win32"
+      ? [path.join(programData, "Trellis", "auxstate"), path.join(programData, "Trellis", "aux", "state")]
+      : [DEFAULT_LINUX_AUX_STATE, OLD_LINUX_AUX_STATE];
+  return !(o.holdsFile ?? holdsFile)(now) && (o.exists ?? fs.existsSync)(old) ? old : now;
 }
 
 /** The machine's voice pack folder: TRELLIS_VOICE_DIR, else <aux state dir>/voice. */
-export function resolveVoiceDir(env: NodeJS.ProcessEnv = process.env): string {
+export function resolveVoiceDir(env: NodeJS.ProcessEnv = process.env, o: DefaultDirOptions = {}): string {
   const explicit = env.TRELLIS_VOICE_DIR?.trim();
   if (explicit) return explicit;
-  return path.join(auxStateDir(env), "voice");
+  return path.join(auxStateDir(env, o), "voice");
 }
 
 /**

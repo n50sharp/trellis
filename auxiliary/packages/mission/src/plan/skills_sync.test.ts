@@ -42,10 +42,13 @@ interface Opts {
   port?: number;
   pane?: boolean;
   enabled?: () => boolean;
+  /** Where its skills folder and its sharing record are, below the root (default: its name). */
+  folder?: string;
 }
 
 function machine(w: World, name: string, o: Opts = {}) {
-  const dir = path.join(w.root, name, "skills");
+  const home = path.join(w.root, o.folder ?? name);
+  const dir = path.join(home, "skills");
   fs.mkdirSync(dir, { recursive: true });
   const origin = `http://127.0.0.1:${o.port ?? 42003}`;
   const events: Ledger[] = [];
@@ -66,7 +69,7 @@ function machine(w: World, name: string, o: Opts = {}) {
   });
   const share = createSkillShare({
     skillsDir: () => dir,
-    stateFile: () => path.join(w.root, name, "share.json"),
+    stateFile: () => path.join(home, "share.json"),
     machine: name,
     panes: () => panes,
     install: async (item) => {
@@ -789,4 +792,59 @@ test("M12: a workflow package installs on another machine with no app open; a ta
   const r6 = await c.share.install({ ...pkg, uid: workflowUid("other-skill") }, []);
   assert.equal(r6.state, "refused", JSON.stringify(r6));
   assert.equal(has(c, "release-check"), false, "nothing written on c");
+});
+
+// ---- the folder aux gets the name auxiliary (docs/v1.5.0/ax13-linux-folders.md) ------------------------------------
+
+interface ShareRecord {
+  dir: string;
+  installed: Record<string, Record<string, unknown>>;
+}
+
+/** Machine m with its state in <root>/m/aux/state and one skill of machine a installed there, already listed. */
+async function beforeTheMove(t: TestContext) {
+  const w = world(t);
+  const a = machine(w, "a");
+  const m = machine(w, "m", { port: 42013, folder: "m/aux/state" });
+  learn(w, a);
+  const v1 = await packageOf(a);
+  assert.equal((await m.share.install(v1, [])).state, "installed");
+  await m.share.list();
+  const record = (folder: string) => JSON.parse(fs.readFileSync(path.join(w.root, folder, "share.json"), "utf8")) as ShareRecord;
+  const before = record("m/aux/state");
+  assert.equal(before.dir, m.dir);
+  assert.deepEqual([before.installed[FOLDER]?.source, before.installed[FOLDER]?.trust_level], ["a", "realm"]);
+  w.advance();
+  /** The machine as it starts again after the folder was renamed. */
+  const moved = () => {
+    fs.renameSync(path.join(w.root, "m/aux"), path.join(w.root, "m/auxiliary"));
+    return machine(w, "m", { port: 42013, folder: "m/auxiliary/state" });
+  };
+  return { w, v1, record, before, moved };
+}
+
+test("ax6: after aux is renamed to auxiliary the record of what was installed stays, with the new folder in it", async (t) => {
+  const { record, before, moved } = await beforeTheMove(t);
+  const m = moved();
+  await m.share.list();
+  const after = record("m/auxiliary/state");
+  assert.equal(after.dir, m.dir);
+  assert.deepEqual(after.installed, before.installed);
+});
+
+test("ax6: a skill deleted right after aux is renamed to auxiliary is reported as deleted", async (t) => {
+  const { v1, moved } = await beforeTheMove(t);
+  const m = moved();
+  fs.rmSync(path.join(m.dir, FOLDER), { recursive: true });
+  const l = await m.share.list();
+  assert.deepEqual(l.skills, []);
+  assert.deepEqual(l.deleted.map((d) => [d.uid, d.scope]), [[v1.uid, "here"]]);
+});
+
+test("ax6: another skills folder still starts with an empty record", async (t) => {
+  const { w, record } = await beforeTheMove(t);
+  const m = machine(w, "m", { port: 42013, folder: "other" });
+  fs.copyFileSync(path.join(w.root, "m/aux/state/share.json"), path.join(w.root, "other/share.json"));
+  assert.deepEqual((await m.share.list()).deleted, [], "nobody deleted what was never in this folder");
+  assert.deepEqual([record("other").dir, record("other").installed], [m.dir, {}]);
 });

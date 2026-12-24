@@ -258,16 +258,57 @@ test("resolveAuxConfigDir honors env override and platform defaults", () => {
   const prev = process.env.TRELLIS_AUX_CONFIG;
   try {
     delete process.env.TRELLIS_AUX_CONFIG;
+    // an empty disk, whatever this machine has
+    const got = resolveAuxConfigDir(undefined, { exists: () => false, holdsFile: () => false });
     if (process.platform === "win32") {
-      assert.ok(resolveAuxConfigDir().toLowerCase().endsWith("\\trellis\\config\\aux"));
+      assert.ok(got.toLowerCase().endsWith("\\trellis\\auxconf"), got);
     } else {
-      assert.equal(resolveAuxConfigDir(), "/etc/trellis/aux");
+      assert.equal(got, "/etc/trellis/auxiliary");
     }
     process.env.TRELLIS_AUX_CONFIG = "/custom/aux/cfg";
     assert.equal(resolveAuxConfigDir(), "/custom/aux/cfg");
   } finally {
     if (prev === undefined) delete process.env.TRELLIS_AUX_CONFIG;
     else process.env.TRELLIS_AUX_CONFIG = prev;
+  }
+});
+
+test("ax6: linux default settings folder: the new one, or the old one while the new one holds no file", () => {
+  const now = "/etc/trellis/auxiliary";
+  const old = "/etc/trellis/aux";
+  const cases: [what: string, there: string[], filled: string[], want: string][] = [
+    ["nothing on disk", [], [], now],
+    ["only the old one", [old], [old], old],
+    ["the new one is empty", [now, old], [old], old],
+    ["the new one holds a file", [now, old], [now, old], now],
+  ];
+  for (const [what, there, filled, want] of cases) {
+    const disk = { exists: (p: string) => there.includes(p), holdsFile: (d: string) => filled.includes(d) };
+    assert.equal(resolveAuxConfigDir(undefined, { env: {}, platform: "linux", ...disk }), want, what);
+  }
+  const full = { exists: () => true, holdsFile: () => true };
+  const mine = { platform: "linux" as const, env: { TRELLIS_AUX_CONFIG: "/from/env" }, ...full };
+  assert.equal(resolveAuxConfigDir("/from/arg", mine), "/from/arg", "the argument wins");
+  assert.equal(resolveAuxConfigDir(undefined, mine), "/from/env", "then the variable");
+});
+
+test("ax6: win32 default settings folder, on a real disk: the new one, or the old one while the new one holds no file", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ax6-"));
+  try {
+    const now = path.join(tmp, "Trellis", "auxconf");
+    const old = path.join(tmp, "Trellis", "config", "aux");
+    const got = () => resolveAuxConfigDir(undefined, { env: { ProgramData: tmp }, platform: "win32" });
+    assert.equal(got(), now, "nothing on disk");
+    fs.mkdirSync(old, { recursive: true });
+    assert.equal(got(), old, "only the old one");
+    fs.mkdirSync(path.join(now, "sub"), { recursive: true });
+    assert.equal(got(), old, "the new one has only an empty folder in it");
+    fs.writeFileSync(path.join(now, "sub", "x"), "x");
+    assert.equal(got(), now, "the new one has a file in a folder");
+    const none = { exists: () => false, holdsFile: () => false };
+    assert.equal(resolveAuxConfigDir(undefined, { env: {}, platform: "win32", ...none }), path.join("C:\\ProgramData", "Trellis", "auxconf"), "no ProgramData variable");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
@@ -444,7 +485,7 @@ test("loadAuxToml returns defaults when aux.toml is missing or configDir is unde
   }
 });
 
-test("aux.toml is parsed once per start (counting reader)", async (t) => {
+test("auxiliary.toml is parsed once per start (counting reader)", async (t) => {
   const dir = makeTempDir();
   const stateDir = path.join(dir, "state");
   const prevSharedSkills = process.env.TRELLIS_SHARED_SKILLS_DIR;
@@ -454,7 +495,7 @@ test("aux.toml is parsed once per start (counting reader)", async (t) => {
   try {
     fs.mkdirSync(stateDir, { recursive: true });
     fs.writeFileSync(
-      path.join(dir, "aux.toml"),
+      path.join(dir, "auxiliary.toml"),
       `
 [minion_pages]
 enabled = true
@@ -478,7 +519,7 @@ port = 0
     resetNodeBackground();
     const readSpy = t.mock.method(fs, "readFileSync");
     const countAuxReads = () =>
-      readSpy.mock.calls.filter((c) => typeof c.arguments[0] === "string" && c.arguments[0].endsWith("aux.toml")).length;
+      readSpy.mock.calls.filter((c) => typeof c.arguments[0] === "string" && c.arguments[0].endsWith("auxiliary.toml")).length;
 
     const auxToml = loadAuxToml(dir);
     assert.equal(countAuxReads(), 1);
@@ -607,3 +648,50 @@ test("bk1b [backup] schedule: empty is daily 03:00, 'off' (any case, or false) t
 });
 
 type TailConfigBackup = ReturnType<typeof loadTailConfig>["backup"];
+
+/** What `use` gives for a settings folder that holds these files. */
+function withConfig<T>(files: Record<string, string>, use: (dir: string) => T): T {
+  const dir = makeTempDir();
+  try {
+    for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
+    return use(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("ax6: auxiliary.toml is read, aux.toml alone still is, and with both the new one wins", () => {
+  const now = `[backup]\ntarget = "/new"\n`;
+  const old = `[backup]\ntarget = "/old"\nkeep = 3\n`;
+  const backup = (files: Record<string, string>) => withConfig(files, (dir) => loadTailConfig(dir).backup);
+  assert.equal(backup({ "aux.toml": old }).target, "/old", "only the old one");
+  assert.equal(backup({ "auxiliary.toml": now }).target, "/new", "only the new one");
+  assert.deepEqual(backup({ "auxiliary.toml": now, "aux.toml": old }), { target: "/new", schedule: "daily 03:00", keep: 7 }, "both: nothing of the old one");
+});
+
+test("ax6: an error names the settings file that was read", () => {
+  const bad: [key: string, body: string][] = [
+    ["memory.embedder", `[memory]\nembedder = "gpt"\n`],
+    ["lanes.search.model", `[lanes.search]\nmodel = 5\n`],
+    ["lanes.search.fallback", `[lanes.search]\nfallback = "m1"\n`],
+  ];
+  for (const [key, body] of bad) {
+    for (const [file, files] of [
+      ["aux.toml", { "aux.toml": body }],
+      ["auxiliary.toml", { "auxiliary.toml": body }],
+      ["auxiliary.toml", { "auxiliary.toml": body, "aux.toml": "" }],
+    ] as [string, Record<string, string>][]) {
+      withConfig(files, (dir) =>
+        assert.throws(
+          () => loadAuxConfig(dir, { modelPresent: () => false }),
+          (err: unknown) => {
+            assert.ok(err instanceof CoreError);
+            assert.ok(err.message.startsWith(`${file}: ${key} `), err.message);
+            return true;
+          },
+          `${key} in ${Object.keys(files).join(" and ")}`,
+        ),
+      );
+    }
+  }
+});

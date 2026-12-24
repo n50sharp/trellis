@@ -10,7 +10,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
+export const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/auxiliary/state";
+const OLD_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
 
 export interface ModelFileSpec {
   /** Path relative to the model directory (forward slashes). */
@@ -84,17 +85,40 @@ export class ModelFilesError extends Error {
   }
 }
 
-/** Resolve the platform state directory (override > TRELLIS_AUX_STATE > OS default). */
-export function resolvePlatformStateDir(override?: string): string {
+/** What a test gives in place of this machine: the system, its variables, and what is on disk. */
+export interface DefaultDirOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  exists?: (p: string) => boolean;
+  holdsFile?: (dir: string) => boolean;
+}
+
+/** Whether `dir` holds a file, at any depth. A missing folder holds none, and neither does one with only empty folders. */
+function holdsFile(dir: string): boolean {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    return entries.some((e) => !e.isDirectory()) || entries.some((e) => holdsFile(path.join(dir, e.name)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the platform state directory: override > TRELLIS_AUX_STATE > the new folder when it holds a file, else the old one when it exists, else the new one
+ * (docs/v1.5.0/ax13-linux-folders.md 5.2).
+ */
+export function resolvePlatformStateDir(override?: string, o: DefaultDirOptions = {}): string {
   const fromArg = override?.trim();
   if (fromArg) return fromArg;
-  const fromEnv = process.env.TRELLIS_AUX_STATE?.trim();
+  const env = o.env ?? process.env;
+  const fromEnv = env.TRELLIS_AUX_STATE?.trim();
   if (fromEnv) return fromEnv;
-  if (process.platform === "win32") {
-    const programData = process.env.ProgramData?.trim() || "C:\\ProgramData";
-    return path.join(programData, "Trellis", "aux", "state");
-  }
-  return DEFAULT_LINUX_AUX_STATE;
+  const programData = env.ProgramData?.trim() || "C:\\ProgramData";
+  const [now, old] =
+    (o.platform ?? process.platform) === "win32"
+      ? [path.join(programData, "Trellis", "auxstate"), path.join(programData, "Trellis", "aux", "state")]
+      : [DEFAULT_LINUX_AUX_STATE, OLD_LINUX_AUX_STATE];
+  return !(o.holdsFile ?? holdsFile)(now) && (o.exists ?? fs.existsSync)(old) ? old : now;
 }
 
 export interface ResolveModelDirOptions {

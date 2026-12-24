@@ -79,6 +79,31 @@ test("resolveReleaseVersion reads active slot version from <releaseRoot>/aux/sta
   assert.equal(info.build.source, "release.state");
 });
 
+/** A release root with these files, each the release state with that version, asked with the state folder at <root>/state. */
+async function versionFrom(files: Record<string, string>): Promise<{ version: string; source: string }> {
+  const root = makeTmpDir();
+  const stateDir = path.join(root, "state");
+  fs.mkdirSync(stateDir);
+  for (const [rel, version] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), JSON.stringify({ current: "a", slots: { a: { version, status: "active" } } }));
+  }
+  const info = await resolveReleaseVersion({ coreEndpoint: null, stateDir, manifestPath: path.join(root, "missing-manifest.json") });
+  return { version: info.version, source: info.build.source };
+}
+
+test("ax6: the release state in auxiliary gives the version", async () => {
+  assert.deepEqual(await versionFrom({ "auxiliary/state.json": "1.5.0" }), { version: "1.5.0", source: "release.state" });
+});
+
+test("ax6: with auxiliary and aux both there, auxiliary gives the version", async () => {
+  assert.deepEqual(await versionFrom({ "aux/state.json": "1.4.7", "auxiliary/state.json": "1.5.0" }), { version: "1.5.0", source: "release.state" });
+});
+
+test("ax6: the release state right beside the state folder gives the version", async () => {
+  assert.deepEqual(await versionFrom({ "state.json": "1.5.0" }), { version: "1.5.0", source: "release.state" });
+});
+
 test("resolveReleaseVersion reads version from aux bundle manifest.json", async () => {
   const bundleDir = makeTmpDir();
   const manifestPath = path.join(bundleDir, "manifest.json");

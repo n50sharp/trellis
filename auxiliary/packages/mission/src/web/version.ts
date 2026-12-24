@@ -21,7 +21,7 @@ export interface VersionResolverOptions {
   hello?: () => Promise<{ core_version?: string; aux_version?: string }>;
   /** Core socket/pipe override; pass null to skip core.hello. */
   coreEndpoint?: string | null;
-  /** Node state dir; used to locate <releaseRoot>/aux/state.json. */
+  /** Node state dir; used to locate the release state (readReleaseStateVersion). */
   stateDir?: string;
   /** Override aux bundle manifest.json path. */
   manifestPath?: string;
@@ -79,9 +79,15 @@ async function queryCoreHello(
   }
 }
 
+/**
+ * The active slot's version in the release state: auxiliary/state.json beside the state folder, else the old aux/state.json,
+ * else state.json itself beside it (on Linux the state folder is inside the slots folder: docs/v1.5.0/ax13-linux-folders.md L2).
+ */
 function readReleaseStateVersion(stateDir: string | undefined): string {
   if (!stateDir) return "";
-  const stateFile = path.join(path.dirname(path.resolve(stateDir)), "aux", "state.json");
+  const parent = path.dirname(path.resolve(stateDir));
+  const stateFile = ["auxiliary", "aux", "."].map((d) => path.join(parent, d, "state.json")).find((f) => fs.existsSync(f));
+  if (!stateFile) return "";
   try {
     const raw = JSON.parse(fs.readFileSync(stateFile, "utf8")) as {
       current?: string;
@@ -109,7 +115,7 @@ function readAuxManifestVersion(manifestPath: string): string {
 
 /**
  * Resolves the running Trellis release version from core.hello, release state
- * (<releaseRoot>/aux/state.json), or the aux bundle manifest.json.
+ * (readReleaseStateVersion), or the aux bundle manifest.json.
  */
 export async function resolveReleaseVersion(opts: VersionResolverOptions = {}): Promise<VersionInfo> {
   const hello = await queryCoreHello(opts);

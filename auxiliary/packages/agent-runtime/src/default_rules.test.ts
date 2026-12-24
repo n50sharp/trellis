@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { DEFAULT_RULES_TEXT, applyNamePrefix, ensureRulesFile, loadRules, readAgentName, withBuiltInRules } from "./default_rules.ts";
+import { DEFAULT_RULES_TEXT, applyNamePrefix, ensureRulesFile, loadRules, readAgentName, resolveRulesStateDir, withBuiltInRules } from "./default_rules.ts";
 
 // The owner's default rules (rules.md): the current text, and the upgrade of every text shipped before it.
 const RULE_5 = `5. Use learned skills: before you work a page or app step, check the learned skills of that app (the skill list or skill tool you have) and use a working skill that fits the step. If none fits, do the step yourself. Always say in the chat which skill you used, or that none fit.`;
@@ -196,4 +196,43 @@ test("md0-b: the answer-from-the-model-line rule is built in, once, and sits bes
   const prompt = `${withBuiltInRules("Own.")}\n\nYou are running on claude-test.`;
   assert.match(prompt, RULE);
   assert.match(prompt, /You are running on claude-test\.$/);
+});
+
+test("ax6: linux default state folder: the new one, or the old one while the new one holds no file", () => {
+  const now = "/var/lib/trellis/auxiliary/state";
+  const old = "/var/lib/trellis/aux/state";
+  const cases: [what: string, there: string[], filled: string[], want: string][] = [
+    ["nothing on disk", [], [], now],
+    ["only the old one", [old], [old], old],
+    ["the new one is empty", [now, old], [old], old],
+    ["the new one holds a file", [now, old], [now, old], now],
+  ];
+  for (const [what, there, filled, want] of cases) {
+    const disk = { exists: (p: string) => there.includes(p), holdsFile: (d: string) => filled.includes(d) };
+    assert.equal(resolveRulesStateDir(undefined, { env: {}, platform: "linux", ...disk }), want, what);
+  }
+  const full = { exists: () => true, holdsFile: () => true };
+  const mine = { platform: "linux" as const, env: { TRELLIS_AUX_STATE: "/from/env" }, ...full };
+  assert.equal(resolveRulesStateDir("/from/arg", mine), "/from/arg", "the argument wins");
+  assert.equal(resolveRulesStateDir(undefined, mine), "/from/env", "then the variable");
+});
+
+test("ax6: win32 default state folder, on a real disk: the new one, or the old one while the new one holds no file", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ax6-"));
+  try {
+    const now = path.join(tmp, "Trellis", "auxstate");
+    const old = path.join(tmp, "Trellis", "aux", "state");
+    const got = () => resolveRulesStateDir(undefined, { env: { ProgramData: tmp }, platform: "win32" });
+    assert.equal(got(), now, "nothing on disk");
+    fs.mkdirSync(old, { recursive: true });
+    assert.equal(got(), old, "only the old one");
+    fs.mkdirSync(path.join(now, "sub"), { recursive: true });
+    assert.equal(got(), old, "the new one has only an empty folder in it");
+    fs.writeFileSync(path.join(now, "sub", "x"), "x");
+    assert.equal(got(), now, "the new one has a file in a folder");
+    const none = { exists: () => false, holdsFile: () => false };
+    assert.equal(resolveRulesStateDir(undefined, { env: {}, platform: "win32", ...none }), path.join("C:\\ProgramData", "Trellis", "auxstate"), "no ProgramData variable");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -26,7 +26,7 @@ import { nodeMemoryView, setNodeMemoryView, type MemoryReadView, type MemoryRow 
 import { registerProjection, type SchedulerProjection, type SyncResult as SchedulerSyncResult } from "../../scheduler/src/index.ts";
 
 import { nodeBackground } from "./background.ts";
-import type { EmbedderMode } from "./config.ts";
+import { holdsFile, type DefaultDirOptions, type EmbedderMode } from "./config.ts";
 import { actingFor, appendDeps, bad, obj, optInt, optScope, optStr, optStrArray, reqStr, SCOPES, SENS, wireError, type FilteredRead } from "./memory_history.ts";
 import * as history from "./memory_history.ts";
 import * as manage from "./memory_manage.ts";
@@ -35,7 +35,8 @@ import * as sleep from "./memory_sleep.ts";
 
 export { actingFor, BACKGROUND_WRITER } from "./memory_history.ts";
 
-export const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
+const DEFAULT_LINUX_AUX_STATE = "/var/lib/trellis/auxiliary/state";
+const OLD_LINUX_AUX_STATE = "/var/lib/trellis/aux/state";
 export const DEFAULT_POLL_MS = 1000;
 /** Poll interval while isActive() is false (no chat turn, no background job): the ledger is read this rarely. */
 export const DEFAULT_IDLE_POLL_MS = 15_000;
@@ -43,17 +44,22 @@ export const NODE_DB = "node.db";
 
 export type MemLog = (level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>) => void;
 
-/** transport.aux_state: env TRELLIS_AUX_STATE, else the per-OS default. */
-export function resolveAuxStateDir(override?: string): string {
+/**
+ * transport.aux_state: the argument, env TRELLIS_AUX_STATE, else the new folder when it holds a file, else the old one when it exists, else the new one
+ * (docs/v1.5.0/ax13-linux-folders.md 5.2).
+ */
+export function resolveAuxStateDir(override?: string, o: DefaultDirOptions = {}): string {
   const fromArg = override?.trim();
   if (fromArg) return fromArg;
-  const fromEnv = process.env.TRELLIS_AUX_STATE?.trim();
+  const env = o.env ?? process.env;
+  const fromEnv = env.TRELLIS_AUX_STATE?.trim();
   if (fromEnv) return fromEnv;
-  if (process.platform === "win32") {
-    const programData = process.env.ProgramData?.trim() || "C:\\ProgramData";
-    return path.join(programData, "Trellis", "aux", "state");
-  }
-  return DEFAULT_LINUX_AUX_STATE;
+  const programData = env.ProgramData?.trim() || "C:\\ProgramData";
+  const [now, old] =
+    (o.platform ?? process.platform) === "win32"
+      ? [path.join(programData, "Trellis", "auxstate"), path.join(programData, "Trellis", "aux", "state")]
+      : [DEFAULT_LINUX_AUX_STATE, OLD_LINUX_AUX_STATE];
+  return !(o.holdsFile ?? holdsFile)(now) && (o.exists ?? fs.existsSync)(old) ? old : now;
 }
 
 /**

@@ -2,6 +2,7 @@
 // Specification references:
 // - docs/spec/05-design.md section 8 (Config files: agents/<agent>.toml)
 // - schema/v1/aux-api.json (transport.aux_config, model.list, model.set, bus.hello.result.profile)
+// - docs/v1.5.0/ax13-linux-folders.md 5.1, 5.2, 5.9 (the settings folder and auxiliary.toml, or their old names)
 
 import { atomicWriteFileSync } from "@trellis/aux-sdk";
 import { resolveMaxOutput, resolveWindow, upgradeLegacyMaxOutput, upgradeLegacyWindow } from "../../agent-runtime/src/model_table.ts";
@@ -15,7 +16,10 @@ import { parseTomlSubset, stripInlineComment } from "./toml_subset.ts";
 
 export { parseTomlSubset } from "./toml_subset.ts";
 
-export const DEFAULT_LINUX_AUX_CONFIG = "/etc/trellis/aux";
+export const DEFAULT_LINUX_AUX_CONFIG = "/etc/trellis/auxiliary";
+const OLD_LINUX_AUX_CONFIG = "/etc/trellis/aux";
+const AUX_TOML = "auxiliary.toml";
+const OLD_AUX_TOML = "aux.toml";
 export const AGENT_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export interface ModelCost {
@@ -59,18 +63,38 @@ export interface AgentConfigEntry {
   profile: AgentProfile;
 }
 
-export function resolveAuxConfigDir(override?: string): string {
+/** What a test gives in place of this machine: the system, its variables, and what is on disk. */
+export interface DefaultDirOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  exists?: (p: string) => boolean;
+  holdsFile?: (dir: string) => boolean;
+}
+
+/** Whether `dir` holds a file, at any depth. A missing folder holds none, and neither does one with only empty folders. */
+export function holdsFile(dir: string): boolean {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    return entries.some((e) => !e.isDirectory()) || entries.some((e) => holdsFile(path.join(dir, e.name)));
+  } catch {
+    return false;
+  }
+}
+
+/** transport.aux_config: the argument, env TRELLIS_AUX_CONFIG, else the new folder when it holds a file, else the old one when it exists, else the new one. */
+export function resolveAuxConfigDir(override?: string, o: DefaultDirOptions = {}): string {
   const fromArg = override?.trim();
   if (fromArg) return fromArg;
 
-  const fromEnv = process.env.TRELLIS_AUX_CONFIG?.trim();
+  const env = o.env ?? process.env;
+  const fromEnv = env.TRELLIS_AUX_CONFIG?.trim();
   if (fromEnv) return fromEnv;
-
-  if (process.platform === "win32") {
-    const programData = process.env.ProgramData?.trim() || "C:\\ProgramData";
-    return path.join(programData, "Trellis", "config", "aux");
-  }
-  return DEFAULT_LINUX_AUX_CONFIG;
+  const programData = env.ProgramData?.trim() || "C:\\ProgramData";
+  const [now, old] =
+    (o.platform ?? process.platform) === "win32"
+      ? [path.join(programData, "Trellis", "auxconf"), path.join(programData, "Trellis", "config", "aux")]
+      : [DEFAULT_LINUX_AUX_CONFIG, OLD_LINUX_AUX_CONFIG];
+  return !(o.holdsFile ?? holdsFile)(now) && (o.exists ?? fs.existsSync)(old) ? old : now;
 }
 
 export function validateAgentName(agent: string): void {
@@ -324,9 +348,9 @@ export function rewriteAgentModel(configDir: string, agent: string, model: strin
   }
 }
 
-// --- aux.toml [memory] / [lanes.<name>], context.toml, agent skills[] / [notes] ---
+// --- auxiliary.toml [memory] / [lanes.<name>], context.toml, agent skills[] / [notes] ---
 // Specification references:
-// - docs/spec/05-design.md section 8 (aux.toml lanes.<name>.model, context.toml defaults, agents/<agent>.toml skills[])
+// - docs/spec/05-design.md section 8 (auxiliary.toml lanes.<name>.model, context.toml defaults, agents/<agent>.toml skills[])
 // - schema/v1/aux-api.json transport.aux_state.memory_config and bus bus.hello result.profile
 // - docs/spec/01-prd.md E06-S07 (background model lanes), E02-S01 (note budgets), E08 (context)
 
@@ -336,10 +360,10 @@ export const LANE_NAMES = ["compaction", "curation", "search"] as const;
 export type LaneName = (typeof LANE_NAMES)[number];
 
 export interface LaneConfig {
-  /** Empty when aux.toml does not name a model; the bus profile fills in the agent model. */
+  /** Empty when auxiliary.toml does not name a model; the bus profile fills in the agent model. */
   model: string;
   fallback: string[];
-  /** True when aux.toml gave a fallback list for this lane. */
+  /** True when auxiliary.toml gave a fallback list for this lane. */
   fallbackSet: boolean;
 }
 
@@ -420,7 +444,7 @@ export interface AuxConfigDeps {
   readFile?: (filePath: string) => string;
 }
 
-/** One typed view of every section in aux.toml, read and decoded once at node start. */
+/** One typed view of every section in auxiliary.toml, read and decoded once at node start. */
 export interface AuxToml {
   memory: { embedder: EmbedderMode };
   lanes: Record<LaneName, LaneConfig>;
@@ -450,12 +474,12 @@ export function originOfHttpUrl(u: string): string | null {
   }
 }
 
-function decodeAuxMemoryAndLanes(parsed: Record<string, unknown>, deps: AuxConfigDeps): AuxConfig {
+function decodeAuxMemoryAndLanes(parsed: Record<string, unknown>, file: string, deps: AuxConfigDeps): AuxConfig {
   const mem = table(parsed.memory);
   let embedder: EmbedderMode;
   if (mem.embedder !== undefined) {
     if (mem.embedder !== "hash" && mem.embedder !== "minilm" && mem.embedder !== "off") {
-      throw configError("aux.toml", `memory.embedder must be "minilm", "hash" or "off", got ${JSON.stringify(mem.embedder)}`);
+      throw configError(file, `memory.embedder must be "minilm", "hash" or "off", got ${JSON.stringify(mem.embedder)}`);
     }
     embedder = mem.embedder;
   } else {
@@ -471,9 +495,9 @@ function decodeAuxMemoryAndLanes(parsed: Record<string, unknown>, deps: AuxConfi
   const lanes = {} as Record<LaneName, LaneConfig>;
   for (const name of LANE_NAMES) {
     const l = table(lanesRaw[name]);
-    if (l.model !== undefined && typeof l.model !== "string") throw configError("aux.toml", `lanes.${name}.model must be a string`);
+    if (l.model !== undefined && typeof l.model !== "string") throw configError(file, `lanes.${name}.model must be a string`);
     if (l.fallback !== undefined && !Array.isArray(l.fallback)) {
-      throw configError("aux.toml", `lanes.${name}.fallback must be an array of strings`);
+      throw configError(file, `lanes.${name}.fallback must be an array of strings`);
     }
     lanes[name] = {
       model: typeof l.model === "string" ? l.model.trim() : "",
@@ -485,7 +509,7 @@ function decodeAuxMemoryAndLanes(parsed: Record<string, unknown>, deps: AuxConfi
 }
 
 /**
- * aux.toml: [memory] embedder ("minilm", "hash", "off") and [lanes.compaction|curation|search] model, fallback[].
+ * auxiliary.toml: [memory] embedder ("minilm", "hash", "off") and [lanes.compaction|curation|search] model, fallback[].
  * Without an `embedder` key the default is "minilm" when its model file is present, else "hash".
  * A "minilm" that cannot load at start falls back to "hash" with a logged warning (memory.ts / selectEmbedder).
  */
@@ -529,7 +553,7 @@ export function loadContextConfig(configDir: string): ContextConfig {
 
 /**
  * The bus.hello profile: agents/<agent>.toml (existing fields unchanged) plus skills[], notes, context (from
- * context.toml) and lanes (from aux.toml; a lane without a model uses the agent model and, unless the lane names
+ * context.toml) and lanes (from auxiliary.toml; a lane without a model uses the agent model and, unless the lane names
  * its own fallback list, the agent fallback list).
  */
 export function loadBusProfile(configDir: string, agent: string): BusProfile | null {
@@ -618,13 +642,13 @@ function decodeNotify(parsed: Record<string, unknown>): NotifyConfig {
   return { link_base: str(n.link_base), quiet_start: str(n.quiet_start), quiet_end: str(n.quiet_end), tz: str(n.tz), rules, telegram: { token_file: str(tg.token_file), chat_id: str(tg.chat_id) } };
 }
 
-/** `[notify]` of aux.toml; every key optional, defaults off (no rules, no telegram). */
+/** `[notify]` of auxiliary.toml; every key optional, defaults off (no rules, no telegram). */
 export const loadNotifyConfig = (configDir: string | undefined): NotifyConfig => loadAuxToml(configDir).notify;
 
-/** `[changes]` of aux.toml: opt_out lists skill names this node never adopts from fleet memory. */
+/** `[changes]` of auxiliary.toml: opt_out lists skill names this node never adopts from fleet memory. */
 export const loadChangesConfig = (configDir: string | undefined): ChangesConfig => loadAuxToml(configDir).changes;
 
-/** `[mission]` trust settings of aux.toml (spec 012): default_mode and default_sops. */
+/** `[mission]` trust settings of auxiliary.toml (spec 012): default_mode and default_sops. */
 export interface TrustConfig {
   default_mode: "advisor" | "operator" | "supervisor";
   default_sops: string[];
@@ -632,7 +656,7 @@ export interface TrustConfig {
 
 export const loadTrustConfig = (configDir: string | undefined): TrustConfig => loadAuxToml(configDir).trust;
 
-/** `[backup]`, `[updates]` and `[telemetry]` of aux.toml (spec 013 tasks.md 'Node config'). */
+/** `[backup]`, `[updates]` and `[telemetry]` of auxiliary.toml (spec 013 tasks.md 'Node config'). */
 export interface TailConfig {
   backup: { target: string; schedule: string; keep: number };
   updates: { dir: string; drain_s: number };
@@ -641,10 +665,19 @@ export interface TailConfig {
 
 export const loadTailConfig = (configDir: string | undefined): TailConfig => loadAuxToml(configDir).tail;
 
-/** Reads and decodes every section of aux.toml once, returning defaults for any absent key or missing file. */
+/** The settings file in `configDir`: auxiliary.toml, else the old aux.toml. `file` is the one that was read, for error texts. */
+function readAuxToml(configDir: string, readFile?: (p: string) => string): { file: string; parsed: Record<string, unknown> } {
+  for (const file of [AUX_TOML, OLD_AUX_TOML]) {
+    const parsed = readTomlFile(path.join(configDir, file), readFile);
+    if (parsed) return { file, parsed };
+  }
+  return { file: AUX_TOML, parsed: {} };
+}
+
+/** Reads and decodes every section of auxiliary.toml once, returning defaults for any absent key or missing file. */
 export function loadAuxToml(configDir: string | undefined, deps: AuxConfigDeps = {}): AuxToml {
-  const parsed = configDir ? (readTomlFile(path.join(configDir, "aux.toml"), deps.readFile) ?? {}) : {};
-  const { memory, lanes } = decodeAuxMemoryAndLanes(parsed, deps);
+  const { file, parsed } = configDir ? readAuxToml(configDir, deps.readFile) : { file: AUX_TOML, parsed: {} };
+  const { memory, lanes } = decodeAuxMemoryAndLanes(parsed, file, deps);
   const m = table(parsed.mission);
   const mode = str(m.default_mode);
   const b = table(parsed.backup);
@@ -683,7 +716,7 @@ export function loadAuxToml(configDir: string | undefined, deps: AuxConfigDeps =
   };
 }
 
-/** Reads aux.toml when configDir is set, returning null if absent or unparseable. */
+/** Reads auxiliary.toml when configDir is set, returning null if absent or unparseable. */
 export function tryLoadAuxToml(configDir: string | undefined): AuxToml | null {
   if (!configDir) return null;
   try {

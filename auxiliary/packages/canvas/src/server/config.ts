@@ -1,9 +1,11 @@
-// Canvas socket and aux config resolution (specs/008-app-control-slice; docs/spec/05-design.md section 8).
+// Canvas socket and aux config resolution (specs/008-app-control-slice; docs/spec/05-design.md section 8;
+// docs/v1.5.0/ax13-linux-folders.md 5.2 and 5.9 for the settings folder and auxiliary.toml, or their old names).
 
 import fs from "node:fs";
 import path from "node:path";
 
-export const DEFAULT_LINUX_AUX_CONFIG = "/etc/trellis/aux";
+export const DEFAULT_LINUX_AUX_CONFIG = "/etc/trellis/auxiliary";
+const OLD_LINUX_AUX_CONFIG = "/etc/trellis/aux";
 export const DEFAULT_LINUX_CANVAS_SOCKET = "/run/trellis/aux/canvas.sock";
 export const DEFAULT_WINDOWS_CANVAS_PIPE = "\\\\.\\pipe\\trellis-canvas";
 export const DEFAULT_LINUX_CORE_SOCKET = "/run/trellis/core/aux.sock";
@@ -15,18 +17,38 @@ export function isWindowsPipePath(p: string): boolean {
   return WINDOWS_PIPE_RE.test(p);
 }
 
-export function resolveAuxConfigDir(override?: string): string {
+/** What a test gives in place of this machine: the system, its variables, and what is on disk. */
+export interface DefaultDirOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  exists?: (p: string) => boolean;
+  holdsFile?: (dir: string) => boolean;
+}
+
+/** Whether `dir` holds a file, at any depth. A missing folder holds none, and neither does one with only empty folders. */
+function holdsFile(dir: string): boolean {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    return entries.some((e) => !e.isDirectory()) || entries.some((e) => holdsFile(path.join(dir, e.name)));
+  } catch {
+    return false;
+  }
+}
+
+/** The argument, env TRELLIS_AUX_CONFIG, else the new folder when it holds a file, else the old one when it exists, else the new one. */
+export function resolveAuxConfigDir(override?: string, o: DefaultDirOptions = {}): string {
   const fromArg = override?.trim();
   if (fromArg) return fromArg;
 
-  const fromEnv = process.env.TRELLIS_AUX_CONFIG?.trim();
+  const env = o.env ?? process.env;
+  const fromEnv = env.TRELLIS_AUX_CONFIG?.trim();
   if (fromEnv) return fromEnv;
-
-  if (process.platform === "win32") {
-    const programData = process.env.ProgramData?.trim() || "C:\\ProgramData";
-    return path.join(programData, "Trellis", "config", "aux");
-  }
-  return DEFAULT_LINUX_AUX_CONFIG;
+  const programData = env.ProgramData?.trim() || "C:\\ProgramData";
+  const [now, old] =
+    (o.platform ?? process.platform) === "win32"
+      ? [path.join(programData, "Trellis", "auxconf"), path.join(programData, "Trellis", "config", "aux")]
+      : [DEFAULT_LINUX_AUX_CONFIG, OLD_LINUX_AUX_CONFIG];
+  return !(o.holdsFile ?? holdsFile)(now) && (o.exists ?? fs.existsSync)(old) ? old : now;
 }
 
 export function resolveCoreEndpoint(override?: string): string {
@@ -82,18 +104,22 @@ function stripTomlComment(line: string): string {
   return line;
 }
 
-/**
- * Read `[canvas] socket = "..."` (or top-level `canvas_socket = "..."`) from `<configDir>/aux.toml`.
- */
-export function readCanvasSocketFromAuxConfig(configDir: string): string | undefined {
-  const filePath = path.join(configDir, "aux.toml");
-  let raw: string;
+function readIfThere(file: string): string | undefined {
   try {
-    raw = fs.readFileSync(filePath, "utf8");
+    return fs.readFileSync(file, "utf8");
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw err;
   }
+}
+
+/**
+ * Read `[canvas] socket = "..."` (or top-level `canvas_socket = "..."`) from `<configDir>/auxiliary.toml`,
+ * else from the old `<configDir>/aux.toml`.
+ */
+export function readCanvasSocketFromAuxConfig(configDir: string): string | undefined {
+  const raw = readIfThere(path.join(configDir, "auxiliary.toml")) ?? readIfThere(path.join(configDir, "aux.toml"));
+  if (raw === undefined) return undefined;
 
   let section = "";
   for (const rawLine of raw.split(/\r?\n/)) {
@@ -122,7 +148,7 @@ export function readCanvasSocketFromAuxConfig(configDir: string): string | undef
  * Resolve the overlord aux canvas socket path:
  * 1. Explicit option `socketPath`
  * 2. `TRELLIS_CANVAS_SOCKET` env var
- * 3. `aux.toml` `[canvas].socket` (or `canvas_socket`) in `configDir`
+ * 3. `auxiliary.toml` `[canvas].socket` (or `canvas_socket`) in `configDir`
  * 4. Platform default (`/run/trellis/aux/canvas.sock` or `\\.\pipe\trellis-canvas`)
  */
 export function resolveCanvasSocketPath(opts: { socketPath?: string; configDir?: string } = {}): string {
