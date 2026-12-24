@@ -390,8 +390,8 @@ CARDS = [
    test="winname.test.ts: con, CON, con.txt, 'con ', nul, prn, aux, com1, lpt9, conin$ are reserved; console, auxiliary, com10, nulls, a-con are not. Then one red-then-green test per place: making a skill, an op and a skill file called con, and accepting a shared pack called con, is refused with the plain line (red on main: accepted); an existing skill folder called con still loads.",
    out="agent names (the core refuses them, ax4); renaming anything that exists; the settings file aux.toml (ax6, ax17); Windows tests on a machine."),
 
- C(key="ax21", kind="fix", who="t3-agy", pts=2, wave=6, after=["ax6", "ax14"], go=GONAMES,
-   title="v1.5.0 ax21: a skill sent from another machine, a shared workflow and a file inside a skill cannot take a name Windows keeps",
+ C(key="ax21", kind="fix", who="t3-agy", pts=2, wave=7, after=["ax6", "ax14"], go=GONAMES,
+   title="v1.5.0 ax21: an arriving skill, a shared workflow and a file in a skill cannot take a name Windows keeps",
    owns=[AP + "skills/src/adopt.ts", AP + "skills/src/adopt.test.ts", AP + "skills/src/skills.ts", AP + "skills/src/skills.test.ts",
          AP + "mission/src/plan/skills_sync.ts", AP + "mission/src/plan/skills_sync.test.ts", LEARN],
    accept=ACC("skills", "mission"),
