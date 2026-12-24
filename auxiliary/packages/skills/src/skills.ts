@@ -42,7 +42,7 @@ import { splitFrontmatter } from "./yaml.ts";
 import { SpecFormError, toSpecForm } from "./spec.ts";
 import { scanText, type ScanResult } from "./scan.ts";
 import { readUsage, recordUse, usageFile, type UsageMap } from "./usage.ts";
-import { atomicWriteFile } from "@trellis/aux-sdk";
+import { atomicWriteFile, isWindowsReservedName, windowsReservedNameMessage } from "@trellis/aux-sdk";
 import { countOccurrences, freshPath, isInside, realpathLoose, stamp, type AppendFn } from "./common.ts";
 import { keepBefore, type VersionKeep } from "./versions.ts";
 
@@ -463,6 +463,8 @@ export class SkillStore {
 
   private async create(a: ManageArgs): Promise<ManageResult> {
     if (!SKILL_NAME_RE.test(a.name)) throw new ToolError("E_BAD_REQUEST", `skill name ${JSON.stringify(a.name)} must match ${SKILL_NAME_RE.source}`);
+    // Only here, where a name is new: find() takes an existing skill of such a name (ax13 5.10)
+    if (isWindowsReservedName(a.name)) throw new ToolError("E_BAD_REQUEST", windowsReservedNameMessage(a.name));
     if (a.content === undefined || a.content === "") throw new ToolError("E_BAD_REQUEST", "create needs content: the full SKILL.md with frontmatter (name, description)");
     let parsed;
     try {

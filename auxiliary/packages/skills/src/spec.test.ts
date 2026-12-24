@@ -62,6 +62,15 @@ test("validateSkill: name rules, old top-level Kheira keys, deep references, and
   assert.equal(specOk(big), true);
 });
 
+test("validateSkill: a name Windows keeps for itself is an error", () => {
+  for (const name of ["con", "aux", "com1"]) {
+    const problems = validateSkill({ text: md(name, ""), folder: name });
+    assert.deepEqual(problems, [{ level: "error", field: "name", message: `"${name}" cannot be used as a name: Windows keeps it for itself. Choose another.` }]);
+    assert.equal(specOk(problems), false);
+  }
+  assert.deepEqual(validateSkill({ text: md("console", ""), folder: "console" }), []);
+});
+
 test("toSpecForm moves Kheira keys under metadata; the body bytes and the Test run line stay; a second run changes nothing", () => {
   const text = read(path.join(FORMAT, "old-learned", "SKILL.md"));
   const out = toSpecForm(text);

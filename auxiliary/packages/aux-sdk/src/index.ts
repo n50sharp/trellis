@@ -56,6 +56,8 @@ export {
 
 export { missionSessionId } from "./mission_session_id.ts"; // R205-A
 
+export { isWindowsReservedName, windowsReservedNameMessage } from "./winname.ts";
+
 export {
   createJsonRpcPeer,
   DEFAULT_MAX_LINE_BYTES,

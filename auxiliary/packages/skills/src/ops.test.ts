@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { ToolError } from "@trellis/tools";
 import { validateAppOp, parseAppOpFile, serializeAppOp, loadAppOps, tagOpResult, OPS_DIR, opFilePath, type AppOp } from "./ops.ts";
 import { matchOrigin, ownOriginCheck, proposeDriverChange, parseDriverSkill } from "./driver.ts";
 import { loadSkillDir, SKILL_FILE } from "./loader.ts";
@@ -281,6 +282,40 @@ test("serialize and parse round trip; the file name is ops/<name>.json", () => {
   const again = parseAppOpFile(text, ctx);
   assert.ok(again.ok);
   if (again.ok) assert.deepEqual(again.op, r.op);
+});
+
+test("serializeAppOp refuses an op whose name Windows keeps for itself", () => {
+  for (const name of ["con", "nul", "lpt1"]) {
+    const r = validateAppOp(httpOp({ name }), ctx);
+    assert.ok(r.ok, "reading such an op is still allowed");
+    if (!r.ok) return;
+    assert.throws(
+      () => serializeAppOp(r.op),
+      (e: unknown) => {
+        assert.ok(e instanceof ToolError, String(e));
+        assert.equal(e.code, "E_BAD_REQUEST");
+        assert.equal(e.message, `"${name}" cannot be used as a name: Windows keeps it for itself. Choose another.`);
+        return true;
+      },
+    );
+  }
+});
+
+test("an ops/con.json that is already on disk still loads and is accepted", async () => {
+  const home = tempHome();
+  try {
+    const dir = path.join(home, "app-driver-x");
+    await fsp.mkdir(path.join(dir, OPS_DIR), { recursive: true });
+    const text = JSON.stringify(httpOp({ name: "con" }));
+    await fsp.writeFile(path.join(dir, OPS_DIR, "con.json"), text);
+    const loaded = loadAppOps(dir, ctx);
+    assert.deepEqual(loaded.ops.map((o: AppOp) => o.name), ["con"]);
+    assert.deepEqual(loaded.problems, []);
+    assert.equal(validateAppOp(httpOp({ name: "con" }), ctx).ok, true);
+    assert.equal(parseAppOpFile(text, ctx).ok, true);
+  } finally {
+    rmrf(home);
+  }
 });
 
 test("loadAppOps reads ops/*.json, re-checks every file and reports the bad ones", async () => {

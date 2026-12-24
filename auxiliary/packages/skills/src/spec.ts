@@ -16,7 +16,7 @@
 import path from "node:path";
 // liftMetadata, KHEIRA_KEYS and the map check live in @trellis/aux-sdk (skill_meta.ts) so @trellis/tools can import
 // them by package name; re-exported here so every importer of this file and of @trellis/skills is unchanged.
-import { isYamlMap as isMap, KHEIRA_KEYS, liftMetadata, type FrontMatter } from "@trellis/aux-sdk";
+import { isWindowsReservedName, isYamlMap as isMap, KHEIRA_KEYS, liftMetadata, windowsReservedNameMessage, type FrontMatter } from "@trellis/aux-sdk";
 import { parseYaml, splitFrontmatter } from "./yaml.ts";
 
 export { KHEIRA_KEYS, liftMetadata };
@@ -86,6 +86,7 @@ export function validateSkill(skill: { text: string; folder?: string; path?: str
   else {
     if (chars(name) > NAME_MAX) err("name", `the name is longer than ${NAME_MAX} characters.`);
     else if (!SPEC_NAME_RE.test(name)) err("name", `the name ${JSON.stringify(name)} may use only a-z, 0-9 and single hyphens, not at the start or the end.`);
+    else if (isWindowsReservedName(name)) err("name", windowsReservedNameMessage(name));
     if (folder !== undefined && name !== folder) err("name", `the name ${JSON.stringify(name)} differs from its folder ${JSON.stringify(folder)}.`);
   }
 

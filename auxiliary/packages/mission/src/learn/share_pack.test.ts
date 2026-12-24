@@ -1,13 +1,14 @@
 // Skill sharing packages (docs/design/2026-12-06-r134-use-source-code.md 1.2-1.4).
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { proposeDriverChange } from "../../../skills/src/driver.ts";
 import { APP_KEY_TOKEN, SHARE_MAX_BYTES, appKey, packSkill, readSkillFolder, skillUid, unpackSkill, validatePackage } from "./share_pack.ts";
 import { buildSkillText, parseSkillText, renamePatches, testPatches } from "./skillfile.ts";
-import type { LearnedSkillData } from "./types.ts";
+import { LearnError, type LearnedSkillData } from "./types.ts";
 
 type Files = { path: string; content: string }[];
 type Pkg = Awaited<ReturnType<typeof validatePackage>>;
@@ -192,6 +193,61 @@ test("validatePackage and unpack refuse off-site addresses and non-http ops in a
   for (const url of ["http://evil.example/x", "https://evil.example/x"]) await refused(tamper(good, "ops/list.json", "/api/list", url), "E_SHARE_OFF_SITE");
   await refused(tamper(good, "ops/list.json", '"kind": "http"', '"kind": "cli"'), "E_SHARE_OFF_SITE");
   await refused(tamper(await pack(learned()), "SKILL.md", `${APP_KEY_TOKEN}/map?range=day`, "https://evil.example/map"), "E_SHARE_OFF_SITE");
+});
+
+/** The whole refusal for a name Windows keeps: the plain line, without the "This shared skill is not accepted" words. */
+const keptName = (name: string) => ({
+  name: new LearnError("E_SHARE_FORMAT", "").name,
+  code: "E_SHARE_FORMAT",
+  message: `"${name}" cannot be used as a name: Windows keeps it for itself. Choose another.`,
+});
+
+/** A driver folder's files or a package's files with the op "list" renamed (proposeDriverChange will not write "con"). */
+function renameListOp(files: Files, to: string): Files {
+  return files.map((f) => {
+    if (f.path === "ops/list.json") return { path: `ops/${to}.json`, content: f.content.replace('"name": "list"', () => `"name": "${to}"`) };
+    if (f.path === "SKILL.md") return { path: f.path, content: f.content.replace('"list"', () => `"${to}"`) };
+    return f;
+  });
+}
+
+/** The content hash of an app-driver package, as share_pack.ts makes it: SKILL.md without its version line, and the ops. */
+function resealDriver(pkg: Pkg, files: Files): Pkg {
+  const h = crypto.createHash("sha256");
+  const covered = files.filter((f) => f.path === "SKILL.md" || f.path.startsWith("ops/"));
+  for (const f of covered.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+    h.update(`${f.path}\0${f.path === "SKILL.md" ? f.content.replace(/^version: .*\n/m, "") : f.content}`);
+  }
+  return { ...pkg, files, content_sha: h.digest("hex") };
+}
+
+test("a package whose skill folder name Windows keeps for itself is refused", async () => {
+  const good = await packDriver();
+  for (const skill of ["con", "nul"]) {
+    const pkg = { ...good, skill };
+    await assert.rejects(async () => validatePackage(pkg), keptName(skill));
+    await assert.rejects(async () => unpackSkill(pkg, { origin: DST }), keptName(skill));
+  }
+});
+
+test("a driver folder with an op called con is not packed", async () => {
+  const files = renameListOp(await driver(), "con");
+  assert.ok(files.some((f) => f.path === "ops/con.json" && f.content.includes('"name": "con"')), "the fixture holds the op");
+  await assert.rejects(async () => packDriver(files), keptName("con"));
+});
+
+test("a package holding an op called con is refused on arrival, although it is otherwise valid", async () => {
+  const good = await packDriver();
+  // the same rename with a free name passes both gates, so only the name can be what refuses "con"
+  const free = resealDriver(good, renameListOp(good.files, "lookup"));
+  assert.notEqual(free.content_sha, good.content_sha);
+  await validatePackage(free);
+  assert.ok((await unpackSkill(free, { origin: DST })).files.some((f) => f.path === "ops/lookup.json"));
+
+  const pkg = resealDriver(good, renameListOp(good.files, "con"));
+  assert.ok(pkg.files.some((f) => f.path === "ops/con.json" && f.content.includes('"name": "con"')), "the fixture holds the op");
+  await assert.rejects(async () => validatePackage(pkg), keptName("con"));
+  await assert.rejects(async () => unpackSkill(pkg, { origin: DST }), keptName("con"));
 });
 
 test("a package over the size cap is refused on pack and on arrival", async () => {

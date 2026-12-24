@@ -17,6 +17,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { isWindowsReservedName, windowsReservedNameMessage } from "@trellis/aux-sdk";
 import { ownOriginCheck, proposeDriverChange, serializeAppOp, validateAppOp, type AppOp } from "../../../skills/src/driver.ts";
 import { parseSkillText as parseFrontmatter } from "../../../skills/src/loader.ts";
 import { scanText } from "../../../skills/src/scan.ts";
@@ -93,6 +94,10 @@ function bad(why: string): never {
 }
 function offSite(why: string): never {
   throw new LearnError("E_SHARE_OFF_SITE", `This shared skill is not accepted, because it points outside the app's own site: ${why}.`);
+}
+/** A name Windows keeps for itself: the plain line alone (docs/v1.5.0/ax13-linux-folders.md 5.10). */
+function refuseKeptName(name: string): void {
+  if (isWindowsReservedName(name)) throw new LearnError("E_SHARE_FORMAT", windowsReservedNameMessage(name));
 }
 function tooBig(): never {
   throw new LearnError("E_SHARE_TOO_BIG", `This skill is too big to share (the limit is ${SHARE_MAX_BYTES / 1024} KB and ${SHARE_MAX_FILES} files).`);
@@ -363,6 +368,7 @@ function checkOp(file: ShareFile, raw: unknown, origin: string): AppOp {
   const r = validateAppOp(raw, { isOwnOrigin: ownOriginCheck([origin]) });
   if (!r.ok) return r.code === "E_OP_HOST" ? offSite(`${file.path}: ${r.reason}`) : bad(`${file.path}: ${r.reason}`);
   if (file.path !== `ops/${r.op.name}.json`) bad(`${file.path} is named differently from its op`);
+  refuseKeptName(r.op.name);
   return r.op;
 }
 
@@ -453,6 +459,7 @@ function checkShape(raw: unknown): SharePackage {
   const p = raw as unknown as SharePackage;
   if (p.v !== 1 || (p.kind !== "learned" && p.kind !== "app-driver")) bad("it is a kind of package this version does not know");
   if (typeof p.skill !== "string" || !SKILL_NAME.test(p.skill) || !p.skill.startsWith(p.kind === "learned" ? LEARNED_PREFIX : "")) bad("the skill's folder name is not usable");
+  refuseKeptName(p.skill);
   if (!oneLine(p.app_name, 120) || (p.mcp_server !== undefined && !oneLine(p.mcp_server, 120)) || p.app_key !== appKey(p.app_name, p.mcp_server)) bad("the app key does not match the app's name");
   const given = Object.fromEntries(["uid", "content_sha", "made_on", "made_by"].filter((k) => raw[k] !== undefined).map((k) => [k, raw[k]]));
   if (p.uid === undefined || p.content_sha === undefined || Object.keys(shareFields(given)).length !== Object.keys(given).length) bad("its identity is not well formed");

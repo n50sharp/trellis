@@ -22,6 +22,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { isWindowsReservedName, windowsReservedNameMessage } from "@trellis/aux-sdk";
+import { ToolError } from "@trellis/tools";
 import { scanText } from "./scan.ts";
 
 export type OpKind = "http" | "uia" | "cli";
@@ -177,8 +179,12 @@ export function tagOpResult(op: Pick<AppOp, "name" | "kind">, data: unknown): Ta
   return { trust: "untrusted", source: "app-op", op: op.name, kind: op.kind, data };
 }
 
-/** Stable JSON text of an op (two-space indent, trailing newline). */
+/**
+ * Stable JSON text of an op (two-space indent, trailing newline). Only writers call it, so the names Windows keeps are
+ * refused here and not in validateAppOp, which also reads the ops already saved (docs/v1.5.0/ax13-linux-folders.md 5.10).
+ */
 export function serializeAppOp(op: AppOp): string {
+  if (isWindowsReservedName(op.name)) throw new ToolError("E_BAD_REQUEST", windowsReservedNameMessage(op.name));
   return JSON.stringify(op, null, 2) + "\n";
 }
 

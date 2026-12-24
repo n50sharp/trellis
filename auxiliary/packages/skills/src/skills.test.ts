@@ -122,6 +122,48 @@ test("create: validates name and frontmatter, writes ledger first, counter versi
   }
 });
 
+test("create refuses a name Windows keeps for itself: nothing written, nothing in the ledger", async () => {
+  const t = setup();
+  try {
+    const before = snapshotTree(t.home);
+    for (const name of ["con", "nul", "com1"]) {
+      await assert.rejects(t.store.manage({ action: "create", name, content: NEW_SKILL.replace("deploy-check", name) }), {
+        name: "ToolError",
+        code: "E_BAD_REQUEST",
+        message: `"${name}" cannot be used as a name: Windows keeps it for itself. Choose another.`,
+      });
+      assert.equal(fs.existsSync(path.join(t.dir, name)), false, `no folder ${name}`);
+    }
+    assert.deepEqual(snapshotTree(t.home), before);
+    assert.equal(t.ledger.events.length, 0);
+  } finally {
+    rmrf(t.home);
+  }
+});
+
+test("a skill called con that is already on disk still loads, lists, views, patches and archives", async () => {
+  const t = setup();
+  try {
+    fs.mkdirSync(path.join(t.dir, "con"));
+    fs.writeFileSync(path.join(t.dir, "con", "SKILL.md"), NEW_SKILL.replace("deploy-check", "con"));
+    assert.ok((await loadSkills(t.dir)).skills.some((s) => s.name === "con"), "loads");
+    assert.ok((await t.store.list()).some((s) => s.name === "con"), "lists");
+    assert.match((await t.call("skills_list", {})).text, /^con[ :]/m);
+    const v = await t.call("skill_view", { name: "con" });
+    assert.equal(v.isError, false, v.text);
+    assert.match(v.text, /# Deploy check/);
+    const p = await t.call("skill_manage", { action: "patch", name: "con", old_string: "1. Run the tests.", new_string: "1. Run all the tests." });
+    assert.equal(p.isError, false, p.text);
+    assert.match(fs.readFileSync(path.join(t.dir, "con", "SKILL.md"), "utf8"), /1\. Run all the tests\./);
+    const a = await t.call("skill_manage", { action: "archive", name: "con" });
+    assert.equal(a.isError, false, a.text);
+    assert.equal(fs.existsSync(path.join(t.dir, "con")), false, "moved to the archive");
+    assert.deepEqual(t.ledger.events.map((e) => e.payload["op"]), ["patch", "archive"]);
+  } finally {
+    rmrf(t.home);
+  }
+});
+
 test("patch: exact unique replacement, version bump in frontmatter, refusals", async () => {
   const t = setup();
   try {
