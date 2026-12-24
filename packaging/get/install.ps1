@@ -5,6 +5,7 @@ agent accounts: isolation) and needs an Administrator. T080, spec 007:
 design decisions 4 (where the line comes from), 5 (join argument), 15 (packaging); scenario 2; story E24-S01;
 docs/spec/03-architecture.md 6.1 (Minion join).
 v1.5.0 the agent part and the upgrade of an existing machine: docs/v1.5.0/ax0-installed-folder-and-installer.md 4.3 and 4.5.
+v1.5.0 ax36: a system install lets only SYSTEM and Administrators put files where the service and the agent part read them.
 
 Usage:
   install.ps1 <join-arg>                  install for your user (no admin; from an Administrator prompt with no -Mode: the system install)
@@ -12,7 +13,8 @@ Usage:
   install.ps1 -From <dir> <join-arg>      same, from an offline bundle dir (SHA256SUMS and files); same checks
   install.ps1 -From <dir>                 upgrade a machine that has joined: its pin, invite, key file and settings stay as they are
   install.ps1 -Uninstall [-Purge]         remove the TrellisBoot service, the agent part's task (and an old boot task), binaries, browser, agent users/homes; -Purge removes state
-  install.ps1 -Check                      exit 0 when no service, binary, user or state is left, else 1
+  install.ps1 -Check                      exit 0 when no service, binary, user or state is left and no data folder is open to
+                                          ordinary users, else 1
   install.ps1 -CoreOnly <join-arg>        install without the agent part
   install.ps1 -DesktopUser <name> ...     who sits at the screen: desktop control runs for this user (default: who runs the installer)
   -WhatIf                                 parse the argument and check every checksum; change nothing
@@ -37,8 +39,10 @@ that folder by rename-and-restart, as in system mode.
 
 System mode layout: binaries in C:\Program Files\Trellis\bin; state in %ProgramData%\Trellis\core with the vault DACL
 (protected, SYSTEM and Administrators only, inherited); config %ProgramData%\Trellis\config\core.toml; policy
-%ProgramData%\Trellis\policy. The Windows service TrellisBoot (LocalSystem, automatic start, restart without limit; registered by
-`trellis-boot.exe install`) runs trellis-boot. The binaries sit at the same path on every install and upgrade: an
+%ProgramData%\Trellis\policy. In %ProgramData%\Trellis itself and in every folder that only the service, the agent part
+or an Administrator writes, Users may read and run and no more; the agents' homes and workspaces and the desktop user's
+uiatmp keep their own rights. To edit a settings file there by hand, start the editor as Administrator. The Windows service
+TrellisBoot (LocalSystem, automatic start, restart without limit; registered by `trellis-boot.exe install`) runs trellis-boot. The binaries sit at the same path on every install and upgrade: an
 upgrade stops the service, swaps the files in place and starts it again. A boot task left by sprint 7-11 is
 stopped and unregistered first (migration); state and pin are untouched.
 
@@ -219,6 +223,7 @@ function Set-VaultAcl([string]$Path) {
 
 function Write-TrellisFile([string]$Path, [string]$Text) {
     $tmp = "$Path.new"
+    [System.IO.File]::Delete($tmp)   # one that another account put there would keep its owner and rights
     [System.IO.File]::WriteAllText($tmp, $Text, $Utf8)
     Move-Item -LiteralPath $tmp -Destination $Path -Force -WhatIf:$false
 }
@@ -290,6 +295,154 @@ function Test-Admin {
 }
 
 function Invoke-Trellisd { & (Join-TrellisPath $Bin 'trellisd.exe') @args }
+
+# --- the rights of the data folder (system install) ---
+# C:\ProgramData lets every user add files, and the folders below it inherit that. The service and the agent part run as SYSTEM
+# out of the data folder, so only SYSTEM, Administrators and TrustedInstaller may write there or own what is in it.
+$TrustedSids = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+$WriteRights = 0x500D0156   # add or change, delete, change the rights or the owner; also in the generic form
+
+# What a folder must get, from what it has. Sddl '' = its rights stay. $Writers: the accounts that may write it too.
+function Get-WantedRights([string]$Owner, [object[]]$Aces, [string[]]$Writers) {
+    $open = $false; $deny = ''; $keep = ''
+    foreach ($a in $Aces) {
+        $writes = -not $a.Deny -and ($a.Mask -band $WriteRights) -and $TrustedSids -notcontains $a.Sid -and $Writers -notcontains $a.Sid
+        # CREATOR OWNER and OWNER RIGHTS give nothing to anybody who cannot already add a file or does not own one.
+        if ($writes -and $a.Sid -notin 'S-1-3-0', 'S-1-3-4') { $open = $true }
+        $text = "($(if ($a.Deny) { 'D' } else { 'A' });$($a.Flags);0x$('{0:x}' -f $a.Mask);;;$($a.Sid))"
+        if ($a.Deny) { if ($TrustedSids -notcontains $a.Sid) { $deny += $text } }   # a planted one would lock out the installer
+        elseif (-not $writes -and $a.Sid -notin 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-32-545') { $keep += $text }
+    }
+    $sddl = if ($open) { "D:PAI$deny(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)$keep" } else { '' }
+    return @{ SetOwner = $TrustedSids -notcontains $Owner; Sddl = $sddl }
+}
+
+# Not Get-Acl: Windows PowerShell started from pwsh cannot load it. A link answers with its own rights, not its target's.
+function Get-PathSecurity([string]$Path) {
+    $item = if ([System.IO.Directory]::Exists($Path)) { New-Object System.IO.DirectoryInfo $Path } else { New-Object System.IO.FileInfo $Path }
+    if ($item.PSObject.Methods['GetAccessControl']) { return $item.GetAccessControl() }   # Windows PowerShell 5.1
+    return [System.IO.FileSystemAclExtensions]::GetAccessControl($item)
+}
+
+function Get-PathOwner([string]$Path) { return (Get-PathSecurity $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value }
+
+function Read-Rights([string]$Path) {
+    $security = Get-PathSecurity $Path
+    $aces = foreach ($r in $security.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        $flags = ''
+        if ($r.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit) { $flags += 'OI' }
+        if ($r.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ContainerInherit) { $flags += 'CI' }
+        if ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::NoPropagateInherit) { $flags += 'NP' }
+        if ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { $flags += 'IO' }
+        @{ Sid = $r.IdentityReference.Value; Mask = [int]$r.FileSystemRights; Deny = [string]$r.AccessControlType -eq 'Deny'; Flags = $flags; Inherited = $r.IsInherited }
+    }
+    return @{ Owner = $security.GetOwner([Security.Principal.SecurityIdentifier]).Value; Aces = @($aces) }
+}
+
+function Set-FolderOwner([string]$Path) {
+    & icacls.exe $Path /setowner '*S-1-5-32-544' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "cannot make the Administrators the owner of $Path" }
+}
+
+# Windows hands the new rights on to everything in the folder that inherits.
+function Set-FolderRights([string]$Path, [string]$Sddl) {
+    $item = New-Object System.IO.DirectoryInfo $Path
+    $security = New-Object System.Security.AccessControl.DirectorySecurity
+    $security.SetSecurityDescriptorSddlForm($Sddl, 'Access')
+    if ($item.PSObject.Methods['SetAccessControl']) { $item.SetAccessControl($security) }
+    else { [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $security) }
+}
+
+# Who else may write a folder: in uiatmp the desktop user; when this run names none, the single accounts that have it already.
+function Get-FolderWriters([string]$Name, [object[]]$Aces, [string]$DesktopSid) {
+    if ($Name -ne 'uiatmp') { return @() }
+    if ($DesktopSid -ne '') { return @($DesktopSid) }
+    return @($Aces | Where-Object { -not $_.Inherited -and $_.Sid -match '^S-1-(5-21|12-1)-' } | ForEach-Object { $_.Sid })
+}
+
+function Get-ShortPath([string]$Path) { return $Path -replace '^\\\\\?\\', '' }
+
+# The data folder, or where it points when an Administrator made it a link (Assert-NoUserLinks refuses other links).
+function Get-DataRoot {
+    $top = Get-Item -LiteralPath $DataDir -Force
+    if ($top.LinkType) { return Get-LongPath (@($top.Target)[0]) }
+    return Get-LongPath $DataDir
+}
+
+# The data folder and all below it, each folder before what is in it. $Visit gets the path, the name below the data folder and
+# whether it is a folder and a link; $false from it ends the walk there. Links are not followed. Of the folders an agent account
+# or the desktop user writes in (agents, ws, uiatmp) only the folder itself is given.
+function Step-DataTree([string]$Path, [string]$Name, [scriptblock]$Visit) {
+    try {
+        $attributes = [System.IO.File]::GetAttributes($Path)
+        $folder = [bool]($attributes -band [System.IO.FileAttributes]::Directory)
+        $link = $Name -ne '' -and [bool]($attributes -band [System.IO.FileAttributes]::ReparsePoint)
+        $on = & $Visit $Path $Name $folder $link
+    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException], [System.InvalidOperationException] {
+        if ([System.IO.File]::Exists($Path) -or [System.IO.Directory]::Exists($Path)) { throw }
+        return   # a temporary file that went away (5.1 says InvalidOperation when its folder went with it)
+    }
+    if (-not $on -or -not $folder -or $link -or $Name -in 'agents', 'ws', 'uiatmp') { return }
+    foreach ($child in [System.IO.Directory]::GetFileSystemEntries($Path)) {
+        $below = [System.IO.Path]::GetFileName($child)
+        if ($Name -ne '') { $below = "$Name\$below" }
+        Step-DataTree $child $below $Visit
+    }
+}
+
+# A link that an ordinary user made would send the service, the agent part and this installer into a folder of that user.
+function Assert-NoUserLinks {
+    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT -or -not [System.IO.Directory]::Exists($DataDir)) { return }
+    $places = @($DataDir) + @([System.IO.Directory]::GetFileSystemEntries((Get-LongPath $DataDir))) + @(Join-TrellisPath (Get-LongPath $DataDir) 'auxconf\agents')
+    foreach ($p in $places) {
+        try { $attributes = [System.IO.File]::GetAttributes($p) }
+        catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] { continue }
+        if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -and $TrustedSids -notcontains (Get-PathOwner $p)) {
+            Fail 6 "$(Get-ShortPath $p) is a link to another place that an ordinary account made; nothing was changed. Remove the link (not what it points to) and run the installer again"
+        }
+    }
+}
+
+# The step of a system install, before anything is written below the data folder: folders that ordinary users can write are
+# closed and given to the Administrators; a file that another account owns is named. Nothing is deleted.
+function Protect-DataFolder([string]$DesktopUser) {
+    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) { return }
+    $foreign = New-Object System.Collections.Generic.List[string]
+    try {
+        $desktop = if ($DesktopUser -ne '') { (New-Object Security.Principal.NTAccount($DesktopUser)).Translate([Security.Principal.SecurityIdentifier]).Value } else { '' }
+        [void][System.IO.Directory]::CreateDirectory($DataDir)
+        Step-DataTree (Get-DataRoot) '' {
+            param($Path, $Name, $Folder, $Link)
+            if ($Folder -and -not $Link) {
+                $have = Read-Rights $Path
+                $want = Get-WantedRights $have.Owner $have.Aces (Get-FolderWriters $Name $have.Aces $desktop)
+                if ($want.SetOwner) { Set-FolderOwner $Path }
+                if ($want.Sddl -ne '') { Set-FolderRights $Path $want.Sddl }
+            } elseif ($TrustedSids -notcontains (Get-PathOwner $Path)) { $foreign.Add((Get-ShortPath $Path)) }
+            return $true
+        }
+    } catch { Fail 6 "cannot set the rights of ${DataDir}: $($_.Exception.Message). Run the installer again." }
+    Write-Host "trellis install: only SYSTEM and Administrators can change files in $DataDir now. To edit the settings by hand, start the editor as Administrator."
+    if ($foreign.Count -gt 0) {
+        Write-Host "trellis install: WARNING: not owned by SYSTEM, Administrators or TrustedInstaller, so another account can still change them: $($foreign -join ', '). Kheira may read them: check each one and delete what you did not put there. Nothing was deleted."
+    }
+}
+
+# For -Check: the top folders that an ordinary user can write to. A folder this account may not read is closed to ordinary users.
+function Get-OpenFolders {
+    if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT -or -not [System.IO.Directory]::Exists($DataDir)) { return }
+    $found = New-Object System.Collections.Generic.List[string]
+    Step-DataTree (Get-DataRoot) '' {
+        param($Path, $Name, $Folder, $Link)
+        if (-not $Folder -or $Link) { return $false }
+        try { $have = Read-Rights $Path } catch [System.UnauthorizedAccessException] { return $false }
+        $want = Get-WantedRights $have.Owner $have.Aces (Get-FolderWriters $Name $have.Aces '')
+        if ($want.Sddl -ne '' -or $want.SetOwner) { $found.Add((Get-ShortPath $Path)); return $false }
+        try { [void][System.IO.Directory]::GetFileSystemEntries($Path) } catch [System.UnauthorizedAccessException] { return $false }
+        return $true
+    }
+    return $found
+}
 
 # --- the agent part (system install) ---
 # Same order as core/internal/release/version.go, so this installer and `ctl stage` agree. No [semver] type in 5.1.
@@ -800,7 +953,8 @@ function Install-Trellis {
 
         # A system install needs the agent part: fetch and check it here, before anything on the machine changes. An
         # install for one user cannot put it in (trellisd ctl needs an Administrator) and stays core-only.
-        $agentSteps = @()
+        if ($Mode -eq 'system') { Assert-NoUserLinks }
+        $agentSteps = @(); $screenUser = ''
         if ($CoreOnly) { Write-Host 'trellis install: -CoreOnly: core-only install, without the agent part' }
         elseif ($Mode -eq 'user') { Write-Host 'trellis install: core-only install: an install for one user has no agent part' }
         else {
@@ -849,6 +1003,7 @@ function Install-Trellis {
         Remove-OldBootTask
         Stop-BootService
         Get-Process trellis-boot, trellisd, chrome-headless-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        if ($Mode -eq 'system') { Protect-DataFolder $screenUser }
         foreach ($d in $Bin, $State, $Fleetd, $ConfigDir, $PolicyDir) { [void][System.IO.Directory]::CreateDirectory($d) }
         Set-VaultAcl $State
         Set-VaultAcl $ConfigDir
@@ -1184,6 +1339,9 @@ function Test-TrellisClean {
         Write-Host "leftover state: $ArchiveDir"
         $left++
     }
+    if ($Mode -eq 'system') {
+        foreach ($d in @(Get-OpenFolders)) { Write-Host "open folder: $d (an ordinary user can write to it; running the installer again closes it)"; $left++ }
+    }
     if ($left -eq 0) { Write-Host 'trellis install: check ok: nothing left' }
     return @{ Left = $left; NonState = $nonState }
 }
@@ -1236,7 +1394,7 @@ function Uninstall-Trellis {
         Write-Host 'trellis install: removed the boot service, the agent part, binaries, browser, agent users, config and state'
     } else {
         $paths = Get-AgentPaths
-        Remove-Item -LiteralPath $ConfigFile, $PolicyDir, $LogsDir, $paths.Run, $paths.SlotMjs, $paths.SlotCmd, $paths.UiaTmp -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $ConfigFile, (Join-TrellisPath $ConfigDir 'owner-keys.json'), $PolicyDir, $LogsDir, $paths.Run, $paths.SlotMjs, $paths.SlotCmd, $paths.UiaTmp -Recurse -Force -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath $ConfigDir -Filter 'core.toml.bak-*' -ErrorAction SilentlyContinue | Remove-Item -Force
         Get-ChildItem -LiteralPath $DataDir -Filter 'aux-run.cmd.bak-*' -ErrorAction SilentlyContinue | Remove-Item -Force
         if ((Test-Path -LiteralPath $ConfigDir) -and @(Get-ChildItem -LiteralPath $ConfigDir -Force -ErrorAction SilentlyContinue).Count -eq 0) {

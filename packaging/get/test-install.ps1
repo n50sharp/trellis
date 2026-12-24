@@ -198,7 +198,7 @@ function Use-Machine([string]$Name) {
         Agents = @("overlord-old`ttrellis-a-1`t0`thome`tws", "helper`toverlord`t0`thome`tws")   # neither of them is the agent 'overlord'
         Tasks = @{}; Service = ''   # the state of each task and of the service TrellisBoot; no entry or '' = not there
         StartFails = $false; OnStart = { }; Writer = $null; Procs = @()
-        Installed = ''; RegisterFails = $false
+        Installed = ''; RegisterFails = $false; AtProtect = $null
     }
 }
 
@@ -240,6 +240,10 @@ function Invoke-Faked([scriptblock]$Do) {
     function Set-MachineVariable([string]$Name, [string]$Value) { Add-Call "variable $Name=$Value" }
     function Grant-DesktopUser([string]$User, [string]$Folder) { Add-Call "grant $User $Folder" }
     function Register-AgentTask([string]$RunFile) { Add-Call "register-task $RunFile"; $fk.Tasks['TrellisAux'] = 'Ready' }
+    function Protect-DataFolder([string]$DesktopUser) {   # the real one would lock the temp folder against this test
+        $fk.AtProtect = @{ Before = @($fk.Calls); There = @($ConfigFile, (In-Data 'aux-run.cmd'), $PolicyDir, (Join-Path $Bin 'trellisd.exe') | Where-Object { Test-Path -LiteralPath $_ }) }
+        Add-Call "protect $DesktopUser"
+    }
     $script:err = ''; $said = New-Object System.Collections.ArrayList   # what was printed before an error counts too
     try { & $Do 6>&1 | ForEach-Object { [void]$said.Add("$_") } } catch { $script:err = $_.Exception.Message }
     finally { $script:out = $said -join "`n"; if ($null -ne $fk.Writer) { $fk.Writer.Dispose() } }
@@ -817,6 +821,235 @@ try {
         Use-Minion 'u-notready'; $fk.OnStart = { }; Run-Upgrade
         $script:err -match '^E7: ' -and (Get-Order) -ceq "$stopped,register-service,ctl stage,$started"
     }
+
+    Try-Check 'upgrade: the rights are set after the stop and before a settings file, the starter, the service or the task is written or started' {
+        Use-Minion 'u-rights'; foreach ($p in $ConfigFile, (In-Data 'aux-run.cmd')) { [System.IO.File]::Delete($p) }
+        Run-Upgrade
+        $script:code -eq 0 -and @($fk.Calls -like 'protect *').Count -eq 1 -and $fk.Calls -ccontains "protect $(Resolve-DesktopUser '' '')" -and
+        @($fk.AtProtect.There).Count -eq 0 -and @($fk.AtProtect.Before -notmatch '^stop-').Count -eq 0 -and @($fk.AtProtect.Before -match '^stop-service ').Count -eq 1
+    }
+    Try-Check 'upgrade with -CoreOnly sets the rights too, with no desktop user' {
+        Use-Minion 'u-rights-core'; $script:CoreOnly = $true; Run-Upgrade
+        $script:code -eq 0 -and @($fk.Calls -like 'protect *').Count -eq 1 -and $fk.Calls -ccontains 'protect '
+    }
+
+    # 2f. The rights of the data folder. Get-WantedRights is pure: what a folder has in, what it must get out.
+    $sy = 'S-1-5-18'; $ba = 'S-1-5-32-544'; $bu = 'S-1-5-32-545'; $ti = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+    $u1 = 'S-1-5-21-1-2-3-1001'; $u2 = 'S-1-5-21-1-2-3-1002'
+    function New-Ace([string]$Sid, [int]$Mask, [string]$Flags = 'OICI', [switch]$Deny) { return @{ Sid = $Sid; Mask = $Mask; Deny = [bool]$Deny; Flags = $Flags } }
+    $full = @((New-Ace $sy 0x1F01FF), (New-Ace $ba 0x1F01FF))
+    $programData = $full + @((New-Ace 'S-1-3-0' 0x1F01FF 'OICIIO'), (New-Ace $bu 0x1200A9), (New-Ace $bu 0x116 'CI'))
+    $base = '(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
+    function Is-Left($R, [bool]$Owner = $false) { return $R.Sddl -ceq '' -and $R.SetOwner -eq $Owner }
+    Try-Check 'wanted rights: what ProgramData hands down becomes SYSTEM and Administrators full, Users read and run, nothing inherited' {
+        $r = Get-WantedRights $ba $programData @(); $r.Sddl -eq "D:PAI$base" -and $r.SetOwner -eq $false
+    }
+    Try-Check 'wanted rights: tighter rights are left alone; an owner that is not trusted is replaced all the same' {
+        (Is-Left (Get-WantedRights $sy $full @())) -and (Is-Left (Get-WantedRights $u1 $full @()) $true) -and
+        (Is-Left (Get-WantedRights $ba ($full + @(New-Ace $bu 0x1200A9)) @())) -and
+        (Is-Left (Get-WantedRights $ba ($full + @((New-Ace 'S-1-3-0' 0x1F01FF 'OICIIO'), (New-Ace 'S-1-3-4' 0x1F01FF))) @())) -and
+        (Is-Left (Get-WantedRights $ti ($full + @(New-Ace $ti 0x1F01FF)) @()))
+    }
+    foreach ($m in 0x2, 0x4, 0x10, 0x40, 0x100, 0x10000, 0x40000, 0x80000, 0x40000000, 0x10000000, 0x1F01FF) {
+        Try-Check "wanted rights: the right 0x$($m.ToString('x')) for Everyone is a write right" {
+            (Get-WantedRights $ba ($full + @(New-Ace 'S-1-1-0' $m)) @()).Sddl -eq "D:PAI$base"
+        }
+    }
+    Try-Check 'wanted rights: read and run for Everyone, also in the generic form, is no write right' {
+        (Is-Left (Get-WantedRights $ba ($full + @((New-Ace 'S-1-1-0' 0x1200A9), (New-Ace 'S-1-1-0' 0xA0000000 'OICIIO'))) @()))
+    }
+    Try-Check 'wanted rights: a deny, the writer of the folder and a reader stay, the writes of others go' {
+        $have = $programData + @((New-Ace $u1 0x1301BF), (New-Ace $u2 0x1200A9 'CI'), (New-Ace 'S-1-1-0' 0x1301BF), (New-Ace $u2 0x2 '' -Deny))
+        (Get-WantedRights $ba $have @($u1)).Sddl -eq "D:PAI(D;;0x2;;;$u2)$base(A;OICI;0x1301bf;;;$u1)(A;CI;0x1200a9;;;$u2)" -and
+        (Get-WantedRights $ba $have @()).Sddl -eq "D:PAI(D;;0x2;;;$u2)$base(A;CI;0x1200a9;;;$u2)"
+    }
+    Try-Check 'wanted rights: a deny against SYSTEM or Administrators goes from an open folder' {
+        $have = $programData + @((New-Ace $ba 0x1F01FF 'OICI' -Deny), (New-Ace $sy 0x2 '' -Deny))
+        (Get-WantedRights $ba $have @()).Sddl -eq "D:PAI$base"
+    }
+    Try-Check 'wanted rights: a folder whose only other writer is its own one is left alone' {
+        Is-Left (Get-WantedRights $ba ($full + @((New-Ace $bu 0x1200A9), (New-Ace $u1 0x1301BF))) @($u1))
+    }
+
+    # Real folders on Windows: a parent with the rights of C:\ProgramData, under the temp folder. The user who runs this test is the
+    # ordinary user. Making Administrators the owner needs an Administrator, so that one call is a fake that records the folder.
+    if (-not $onWindows) { Write-Host 'skip the checks of real folder rights (not Windows)' }
+    else {
+    $mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $myName = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $isAdmin = Test-Admin
+    if ($isAdmin) { Write-Host 'skip the checks that a write is refused (this test runs as Administrator)' }
+    $rightsDir = Join-Path $tmp 'rights'; $script:owned = New-Object System.Collections.ArrayList; $links = New-Object System.Collections.ArrayList
+    $trustedWas = Get-Variable -Name TrustedSids -ValueOnly -ErrorAction SilentlyContinue
+    function New-ProgramData([string]$Name) {
+        $pd = Join-Path $rightsDir $Name; [void][System.IO.Directory]::CreateDirectory($pd)
+        & icacls.exe $pd /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-3-0:(OI)(CI)(IO)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
+        & icacls.exe $pd /grant '*S-1-5-32-545:(CI)(WD,AD,WEA,WA)' /Q | Out-Null
+        return $pd
+    }
+    function Get-Security([string]$Path) {   # not Get-Acl: Windows PowerShell started from pwsh cannot load it
+        $i = if ([System.IO.Directory]::Exists($Path)) { New-Object System.IO.DirectoryInfo $Path } else { New-Object System.IO.FileInfo $Path }
+        if ($i.PSObject.Methods['GetAccessControl']) { return $i.GetAccessControl() }
+        return [System.IO.FileSystemAclExtensions]::GetAccessControl($i)
+    }
+    function Get-Sddl([string]$Path) { return (Get-Security $Path).GetSecurityDescriptorSddlForm('Access') }
+    function Get-Rules([string]$Path) { return @((Get-Security $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) }
+    function Can-Create([string]$Folder) {
+        $p = Join-TrellisPath $Folder ('t-' + [guid]::NewGuid().ToString('N'))   # Join-Path in 5.1 fails on the \\?\ form
+        try { [System.IO.File]::WriteAllText($p, 'x') } catch [System.UnauthorizedAccessException] { return $false }
+        [System.IO.File]::Delete($p); return $true
+    }
+    function Invoke-Rights([scriptblock]$Do) {
+        function Set-FolderOwner([string]$Path) { [void]$script:owned.Add($Path) }
+        $script:err = ''; $said = New-Object System.Collections.ArrayList
+        try { & $Do 6>&1 | ForEach-Object { [void]$said.Add("$_") } } catch { $script:err = $_.Exception.Message }
+        $script:out = $said -join "`n"
+    }
+    function Get-Warning { return @($script:out -split "`n" | Where-Object { $_.Contains('WARNING: not owned by SYSTEM, Administrators or TrustedInstaller') }) }
+    function New-Junction([string]$Path, [string]$Target) {
+        [void][System.IO.Directory]::CreateDirectory($Target); New-Item -ItemType Junction -Path $Path -Target $Target | Out-Null; [void]$links.Add($Path)
+    }
+    try {
+        $script:DataDir = Join-Path (New-ProgramData 'main') 'Trellis'
+        foreach ($d in 'auxconf\agents', 'policy', 'logs', 'auxstate', 'uiatmp', 'agents\a1', 'ws', 'get') { [void][System.IO.Directory]::CreateDirectory((Join-Path $DataDir $d)) }
+        $ui = Join-Path $DataDir 'uiatmp'; $home1 = Join-Path $DataDir 'agents\a1'; $tight = Join-Path $DataDir 'get'
+        & icacls.exe $ui /grant "*${mySid}:(OI)(CI)M" /Q | Out-Null
+        & icacls.exe $home1 /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' "*${mySid}:(OI)(CI)F" /Q | Out-Null
+        & icacls.exe $tight /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*${mySid}:(OI)(CI)RX" /Q | Out-Null
+        $planted = @('auxconf\auxiliary.toml', 'policy\p.cedar' | ForEach-Object { Join-Path $DataDir $_ })
+        $theirs = @('agents\a1\own.txt', 'uiatmp\u.tok', 'ws\w.txt' | ForEach-Object { Join-Path $DataDir $_ })
+        foreach ($f in $planted + $theirs) { [System.IO.File]::WriteAllText($f, 'planted') }
+        $guarded = @($DataDir) + @('auxconf', 'auxconf\agents', 'policy', 'logs', 'auxstate' | ForEach-Object { Join-Path $DataDir $_ })
+        $tightWas = Get-Sddl $tight; $homeWas = Get-Sddl $home1
+        Try-Check 'MAIN: before the step an ordinary user can create a file in the data folder and in auxconf' {
+            (Can-Create $DataDir) -and (Can-Create (Join-Path $DataDir 'auxconf'))
+        }
+        Invoke-Rights { Protect-DataFolder $myName }
+        Try-Check 'MAIN: after the step an ordinary user cannot create a file in the data folder, auxconf, auxconf\agents, policy, logs or auxstate' {
+            $script:err -eq '' -and ($isAdmin -or @($guarded | Where-Object { Can-Create $_ }).Count -eq 0)
+        }
+        Try-Check 'after the step the data folder has SYSTEM and Administrators full and Users read and run, and inherits nothing' {
+            $rules = Get-Rules $DataDir
+            (Get-Security $DataDir).AreAccessRulesProtected -and $rules.Count -eq 3 -and
+            (@($rules | ForEach-Object { "$($_.IdentityReference.Value)=$([int]$_.FileSystemRights)" } | Sort-Object) -join ' ') -ceq 'S-1-5-18=2032127 S-1-5-32-544=2032127 S-1-5-32-545=1179817'
+        }
+        Try-Check 'after the step the desktop user can still write in uiatmp, and Users cannot' {
+            $script:err -eq '' -and (Can-Create $ui) -and @(Get-Rules $ui | Where-Object { $_.IdentityReference.Value -eq 'S-1-5-32-545' -and ([int]$_.FileSystemRights -band 0x116) }).Count -eq 0
+        }
+        Try-Check 'the agent home and a folder with tighter rights keep their rights exactly; the home is still written by its agent' {
+            $script:err -eq '' -and (Get-Sddl $tight) -ceq $tightWas -and (Get-Sddl $home1) -ceq $homeWas -and (Can-Create $home1)
+        }
+        Try-Check 'the step gives the folders to the Administrators and says that an editor needs them now' {
+            $script:owned -contains $DataDir -or @($script:owned -replace '^\\\\\?\\', '') -contains $DataDir
+        }
+        Try-Check 'one line says to start the editor as Administrator' { @($script:out -split "`n" | Where-Object { $_.Contains('start the editor as Administrator') }).Count -eq 1 }
+        Try-Check 'files that were planted are named in one warning and stay; files of the agent and of the desktop user are not named' {
+            $w = @(Get-Warning)
+            $w.Count -eq 1 -and @($planted | Where-Object { -not $w[0].Contains($_) }).Count -eq 0 -and $w[0].EndsWith('Nothing was deleted.') -and -not $w[0].Contains('\\?\') -and
+            @($theirs | Where-Object { $w[0].Contains($_) }).Count -eq 0 -and @($planted + $theirs | Where-Object { -not [System.IO.File]::Exists($_) }).Count -eq 0
+        }
+        Try-Check 'run again with no desktop user named (-CoreOnly): the desktop user keeps uiatmp' {
+            Invoke-Rights { Protect-DataFolder '' }; $script:err -eq '' -and (Can-Create $ui)
+        }
+        Try-Check 'files of trusted accounts only: no warning and no owner is changed' {
+            $script:TrustedSids = @($trustedWas) + $mySid; $script:owned.Clear()
+            try { Invoke-Rights { Protect-DataFolder $myName } } finally { $script:TrustedSids = $trustedWas }
+            $script:err -eq '' -and @(Get-Warning).Count -eq 0 -and $script:owned.Count -eq 0
+        }
+        Try-Check 'another -DesktopUser: the one before loses the write right on uiatmp' {
+            Invoke-Rights { Protect-DataFolder 'NT AUTHORITY\LOCAL SERVICE' }; $script:err -eq '' -and ($isAdmin -or -not (Can-Create $ui))
+        }
+
+        foreach ($c in @(@('the data folder', ''), @('a folder directly in it', 'auxconf'), @('auxconf\agents', 'auxconf\agents'))) {
+            Try-Check "Assert-NoUserLinks: $($c[0]) as a link made by an ordinary user is refused with 6, a trusted one is accepted" {
+                $pd = New-ProgramData "link-$($c[1] -replace '\\', '-')"; $script:DataDir = Join-Path $pd 'Trellis'
+                $at = if ($c[1]) { Join-Path $DataDir $c[1] } else { $DataDir }
+                [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $at)); $target = Join-Path $pd 'elsewhere'; New-Junction $at $target; $was = Get-Sddl $target
+                $no = Error-Of { Assert-NoUserLinks }
+                $script:TrustedSids = @($trustedWas) + $mySid
+                try { $yes = Error-Of { Assert-NoUserLinks } } finally { $script:TrustedSids = $trustedWas }
+                $no -match '^E6: .*nothing was changed' -and $yes -eq '' -and (Get-Sddl $target) -ceq $was
+            }
+        }
+        Try-Check 'a file that goes away while the step walks the folders does not stop it' {
+            $script:DataDir = Join-Path (New-ProgramData 'gone') 'Trellis'; [void][System.IO.Directory]::CreateDirectory((Join-Path $DataDir 'auxstate'))
+            $gone = Join-Path $DataDir 'auxstate\node.db-journal'; [System.IO.File]::WriteAllText($gone, 'x')
+            & icacls.exe $gone /grant "*${mySid}:F" /Q | Out-Null   # so that it can still be deleted when its folder is closed
+            Invoke-Rights {
+                function Get-PathOwner([string]$Path) {
+                    if ($Path.EndsWith('node.db-journal')) { [System.IO.File]::Delete($Path); throw (New-Object System.IO.FileNotFoundException 'gone') }
+                    return 'S-1-5-18'
+                }
+                Protect-DataFolder ''
+            }
+            $script:err -eq '' -and -not [System.IO.File]::Exists($gone)
+        }
+        Try-Check 'a data folder that an Administrator made a link: the step closes the folder it points to' {
+            $pd = New-ProgramData 'moved'; $script:DataDir = Join-Path $pd 'Trellis'; $target = Join-Path $pd 'elsewhere'; New-Junction $DataDir $target
+            $script:TrustedSids = @($trustedWas) + $mySid
+            try { Invoke-Rights { Assert-NoUserLinks; Protect-DataFolder $myName } } finally { $script:TrustedSids = $trustedWas }
+            $script:err -eq '' -and (Get-Security $target).AreAccessRulesProtected -and
+            @(Get-Rules $target | Where-Object { $_.IdentityReference.Value -eq 'S-1-5-32-545' -and ([int]$_.FileSystemRights -band 0x116) }).Count -eq 0
+        }
+        Try-Check 'a link further down is not followed and is named in the warning' {
+            $pd = New-ProgramData 'deep'; $script:DataDir = Join-Path $pd 'Trellis'
+            [void][System.IO.Directory]::CreateDirectory((Join-Path $DataDir 'auxstate\x'))
+            $target = Join-Path $pd 'elsewhere'; $link = Join-Path $DataDir 'auxstate\x\skills'; New-Junction $link $target
+            $inside = Join-Path $target 'inside.txt'; [System.IO.File]::WriteAllText($inside, 'x'); $was = Get-Sddl $target
+            Invoke-Rights { Assert-NoUserLinks; Protect-DataFolder $myName }
+            $w = @(Get-Warning)
+            $script:err -eq '' -and (Get-Sddl $target) -ceq $was -and $w.Count -eq 1 -and $w[0].Contains($link) -and -not $w[0].Contains('inside.txt')
+        }
+        Try-Check 'a folder with the reserved name aux is closed with the rest, and a second run changes no rights' {
+            $pd = New-ProgramData 'aux'; $script:DataDir = Join-Path $pd 'Trellis'
+            foreach ($d in 'auxconf', 'uiatmp') { [void][System.IO.Directory]::CreateDirectory((Join-Path $DataDir $d)) }
+            & icacls.exe (Join-Path $DataDir 'uiatmp') /grant "*${mySid}:(OI)(CI)M" /Q | Out-Null
+            $old = Get-LongPath (Join-Path $DataDir 'aux'); [void][System.IO.Directory]::CreateDirectory((Join-TrellisPath $old 'b'))
+            $all = @($DataDir, (Join-Path $DataDir 'auxconf'), (Join-Path $DataDir 'uiatmp'), $old, (Join-TrellisPath $old 'b'))
+            try {
+                Invoke-Rights { Protect-DataFolder $myName }; $first = $script:err; $was = @($all | ForEach-Object { Get-Sddl $_ }) -join ' '
+                Invoke-Rights { Protect-DataFolder $myName }
+                $first -eq '' -and $script:err -eq '' -and ($isAdmin -or -not (Can-Create (Join-TrellisPath $old 'b'))) -and (@($all | ForEach-Object { Get-Sddl $_ }) -join ' ') -ceq $was
+            } finally {   # icacls before the delete; Remove-Item does not see a folder named aux
+                & icacls.exe $pd /grant "*${mySid}:(OI)(CI)F" /T /C /Q | Out-Null
+                [System.IO.Directory]::Delete($old, $true)
+            }
+        }
+        Try-Check '-Check as an ordinary user: a folder he may not list is passed over without an error, an open one beside it is named' {
+            $pd = New-ProgramData 'unlisted'; $script:DataDir = Join-Path $pd 'Trellis'
+            $closed = Join-Path $DataDir 'core'; $open = Join-Path $DataDir 'logs'
+            foreach ($d in $closed, $open) { [void][System.IO.Directory]::CreateDirectory($d) }
+            & icacls.exe $DataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
+            & icacls.exe $open /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
+            & icacls.exe $closed /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+            $script:TrustedSids = @($trustedWas) + $mySid
+            try { $found = @(Get-OpenFolders) } finally { $script:TrustedSids = $trustedWas }
+            ($found -join '|') -ceq $open
+        }
+        Try-Check '-Check: a folder whose rights this account cannot even read is passed over without an error' {
+            $pd = New-ProgramData 'unreadable'; $script:DataDir = Join-Path $pd 'Trellis'; $blind = Join-Path $DataDir 'config'
+            [void][System.IO.Directory]::CreateDirectory($blind)
+            & icacls.exe $DataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' "*${mySid}:(OI)(CI)F" /Q | Out-Null
+            # OWNER RIGHTS with no read: the owner loses the reading of the rights that Windows otherwise gives him.
+            & icacls.exe $blind /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-3-4:(S)' /Q | Out-Null
+            $script:TrustedSids = @($trustedWas) + $mySid
+            try {
+                if (-not $isAdmin -and (Error-Of { Get-PathSecurity $blind }) -eq '') { return $false }   # the folder is not what this check needs
+                @(Get-OpenFolders).Count -eq 0
+            } finally { $script:TrustedSids = $trustedWas; [System.IO.Directory]::Delete($blind) }
+        }
+        Try-Check 'Write-TrellisFile: a .new file that another account planted does not hand its rights on' {
+            $p = Join-Path (New-ProgramData 'planted-new') 'x.toml'; [System.IO.File]::WriteAllText("$p.new", 'planted')
+            & icacls.exe "$p.new" /grant '*S-1-1-0:F' /Q | Out-Null
+            Write-TrellisFile $p 'body'
+            [System.IO.File]::ReadAllText($p) -ceq 'body' -and @(Get-Rules $p | Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' }).Count -eq 0
+        }
+    } finally {
+        # The rights back first: a link cannot be deleted out of a folder that is closed.
+        if (Test-Path -LiteralPath $rightsDir) { & icacls.exe $rightsDir /grant "*${mySid}:(OI)(CI)F" /T /C /Q | Out-Null }
+        foreach ($l in $links) { if ([System.IO.Directory]::Exists($l)) { [System.IO.Directory]::Delete($l) } }
+    }
+    }
 } finally {
     if (Get-Command Get-LongPath -ErrorAction SilentlyContinue) {   # Remove-Item at the end does not see a folder named aux
         foreach ($d in [System.IO.Directory]::GetDirectories($tmp)) {
@@ -1043,10 +1276,12 @@ try {
     $starters += New-Left 'aux-run.cmd.bak-20261224-101010'
     $uia = Split-Path -Parent (New-Left 'uiatmp', 'x.tmp')
     $keep = @((New-Left 'core', 'ledger.db'), (New-Left 'auxconf', 'agents', 'overlord.toml'))
+    $keys = New-Left 'config', 'owner-keys.json'; $null = New-Left 'config', 'core.toml'
     $r = Run-Exe @('-File', $unwrap, '-TInstall', $install, '-TRoot', $tmp, '-TProgramFiles', $pf, '-TSystemDrive', (Join-Path $tmp 'sysdrive'))
     Check ($r.Code -eq 0 -and $r.Out -match 'unregistered TrellisAux') "-Uninstall that keeps the state removes the task and leaves nothing to report ($($r.Code))"
     Check (@($starters + $uia | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) '-Uninstall that keeps the state removes the starter files, their backups and uiatmp'
     Check (@($keep | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) '-Uninstall that keeps the state keeps the ledger and the agent settings'
+    Check (-not (Test-Path -LiteralPath $keys) -and $r.Out -notmatch 'leftover config') '-Uninstall that keeps the state removes config\owner-keys.json and reports no leftover config'
     Remove-Item -LiteralPath $td -Recurse -Force
     $r = Run-SystemCheck 'TrellisAux'
     Check ($r.Code -eq 1 -and (Get-Leftovers $r.Out) -ceq 'leftover service: scheduled task TrellisAux') "-Check with a left task reports it and exits 1 ($($r.Code))"
@@ -1066,6 +1301,29 @@ try {
     Check ($r.Code -eq 1) "-Check with leftovers exits 1 ($($r.Code))"
     $chkLines = @($chk1 -split "`r?`n" | Where-Object { $_ -match '^leftover ' })
     Check ($chkLines.Count -ge 5 -and $chk1 -match 'leftover binary:' -and $chk1 -match 'leftover browser:' -and $chk1 -match 'leftover home:' -and $chk1 -match 'leftover state:' -and $chk1.Contains("leftover binary: $(Join-Path $pf 'Trellis')")) "-Check prints one line per leftover ($($chkLines.Count) lines)"
+
+    # 5c. -Check and the rights of the data folder, on real folders.
+    if ($onWindows) {
+        $openPd = New-ProgramData 'check'; $openData = Join-Path $openPd 'Trellis'
+        [void][System.IO.Directory]::CreateDirectory((Join-Path $openData 'auxconf'))
+        $env:ProgramData = $openPd; $dataWas = $DataDir
+        try {
+            $r = Run-SystemCheck
+            $open = @($r.Out -split "`r?`n" | Where-Object { $_ -match '^open folder: ' })
+            Check ($r.Code -eq 1 -and $open.Count -eq 1 -and $open[0].StartsWith("open folder: $openData ")) "MAIN: -Check names a data folder that ordinary users can write to and exits 1 ($($r.Code))"
+            # After the step no ACE is open. This test cannot make the Administrators the owner, so once as it is (the owner is an
+            # ordinary user, who can give himself the right again) and once with that owner trusted.
+            $DataDir = $openData; Invoke-Rights { Protect-DataFolder $myName }
+            $byOwner = @(Get-OpenFolders)
+            $script:TrustedSids = @($trustedWas) + $mySid
+            try { $closed = @(Get-OpenFolders) } finally { $script:TrustedSids = $trustedWas }
+            Check ($script:err -eq '' -and $closed.Count -eq 0) "-Check after the step names no open folder ($($closed -join ', ') $script:err)"
+            Check ($isAdmin -or ($byOwner -join '|') -ceq $openData) "-Check names a folder that an ordinary account owns ($($byOwner -join ', '))"
+        } finally {
+            $env:ProgramData = $pd; $DataDir = $dataWas
+            & icacls.exe $openPd /grant "*${mySid}:(OI)(CI)F" /T /C /Q | Out-Null
+        }
+    }
 } finally {
     $env:ProgramData = $oldPD; $env:ProgramFiles = $oldPF; $env:LOCALAPPDATA = $oldLA
     $env:TRELLIS_BROWSER_SHA256 = $oldBS; $env:TRELLIS_BROWSER_BIN_SHA256 = $oldBBS

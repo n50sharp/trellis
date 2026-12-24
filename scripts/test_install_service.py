@@ -110,6 +110,19 @@ class InstallServiceText(unittest.TestCase):
         self.assertIn("Get-BootServiceState", tail)
         self.assertIn("Get-BootLogTail", tail)
 
+    def test_the_data_folder_rights_are_set_before_anything_is_written(self):
+        """v1.5.0 ax36: a system install sets them after the stop, before a settings file, the service, a starter or the task."""
+        body = self.func_code("Install-Trellis")
+        order = [body.index(x) for x in ("Stop-BootService", "Protect-DataFolder", "Set-VaultAcl $State", "Write-TrellisFile $ConfigFile",
+                                         "Register-BootService $boot", "Install-AgentPart -Plan ", "try { Start-Service -Name $ServiceName }")]
+        self.assertEqual(order, sorted(order))
+        self.assertRegex(body, r"if \(\$Mode -eq 'system'\) \{\s*Protect-DataFolder\b")
+        self.assertRegex(body, r"\$Mode -eq 'system'[^\n]*Assert-NoUserLinks")
+        self.assertLess(body.index("Assert-NoUserLinks"), body.index("ShouldProcess"))
+
+    def test_uninstall_removes_the_owner_keys_copy(self):
+        self.assertIn("owner-keys.json", self.func_code("Uninstall-Trellis"))
+
 
 if __name__ == "__main__":
     unittest.main()
