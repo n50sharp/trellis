@@ -21,8 +21,8 @@ Install on any machine only when Cheng says so.
 
 Names that stay, because running machines and signed data use them and no file or folder is called just `aux`: the principal, bundle kind,
 event origin and restart target `aux`; files such as `aux-windows-amd64.tar`; packages such as `aux-node`; the task `TrellisAux`; the folders
-`auxconf` and `auxstate`; the pipes; the names inside a backup archive. Linux-only paths (`/etc/trellis/aux`, `/run/trellis/aux`) are legal
-there; ax0 says whether they move.
+`auxconf` and `auxstate`; the pipes; the names inside a backup archive. Linux moves too, existing machines
+included: "No even for linux rename it" (Cheng, 24 Dec 2026). The names are legal there; it is about one name everywhere. Design: ax13.
 
 Old plans, specs and learnings keep the old paths: they are a record.
 

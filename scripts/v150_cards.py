@@ -117,6 +117,21 @@ CARDS = [
    test="none: a design. Every claim about today's behaviour carries file:line",
    out="product code, the source folder (ax1), a rename of protocol words, installing anything."),
 
+ C(key="ax13", kind="design", who="chiefengineer", pts=3, wave=1,
+   go=GO150 + "\n\nOWNER DECISION (Cheng, 24 Dec 2026, verbatim): 'No even for linux rename it.' It answers the ax0 recommendation that existing Linux "
+      "machines keep the old folder, and overrides it.",
+   title="v1.5.0 ax13: design the move of every folder called aux on Linux too, on machines that already run",
+   owns=[D + "ax13-linux-folders.md", LEARN],
+   accept=DOCACC(D + "ax13-linux-folders.md"),
+   steps=["Add to docs/v1.5.0/ax0-installed-folder-and-installer.md; do not rewrite it. After v1.5.0 no Linux machine has a folder called aux once it was upgraded: the slots (/var/lib/trellis/aux), the agent state inside it (skills, voice files, databases), the settings (/etc/trellis/aux) and the sockets (/run/trellis/aux). Give each its new path. A new machine never makes the old ones.",
+          "Existing machines move by themselves in the normal upgrade, with no hand step: who moves each folder, when (everything that has a file open is stopped), and what a power cut leaves. Never two copies of the state in use, and no loss of skills or settings: say how that is checked after the move.",
+          "The two ways an upgrade reaches Linux: install.sh or the package on the machine, and an update sent by the Overlord, where the OLD core does the work and the old starter (/usr/local/sbin/trellis-aux-run) names all the old paths. If the second cannot move safely in the same step, say when it does move, without a person at the machine.",
+          "Going back: the agent slot within its 10 minutes and the core at any time. 1.4.7 knows only the old paths. Mixed pairs of core and agent part must still find each other's sockets.",
+          "Also the user install on Linux, the admin helper's allowed folder, the guard (hardline.cedar), the sandbox rule for /run (sandbox.go:235), the schema text, doctor, backup and restore, and the test rigs that name these paths. Protocol words, package names and unit names stay as ax0 4.6 says.",
+          "End with the exact changes to the cards ax3, ax4, ax5, ax6, ax10 and ax11 of ax0, written out in full where a card changes, and any new card, each at most 5 points with its red-then-green test, waves and owns as in ax0. The simplest way that is safe wins; say what you left out."],
+   test="none: a design. Every claim about today's behaviour carries file:line",
+   out="product code, Windows (ax0 stands), a rename of protocol words, connecting to any machine."),
+
  C(key="ax2", kind="fix", who="t3-claude", pts=5, wave=2, after=["ax1"],
    go=GO150 + "\n\nOWNER DECISION (Cheng, 24 Dec 2026, verbatim): 'Fix it', on the question whether Kheira gets its own copy of Claude Code.",
    title="v1.5.0 ax2: on a Windows system install Kheira runs its own copy of Claude Code",
