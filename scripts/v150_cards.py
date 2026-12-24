@@ -401,6 +401,20 @@ CARDS = [
           "skills/src/skills.ts, writeFile (line 578): a NEW file whose path has such a part (references/nul.md, scripts/con/x.py) is refused with the same line, naming that part. A file that already exists can still be changed. The files of an arriving new skill (adopt.ts) get the same check."],
    test="one red-then-green test per place, with the names con and nul.md (red on main: accepted); guards, green before and after: an existing skill called con is still updated by adopt, an existing file of that name can still be written, console.md is allowed.",
    out="renaming anything that exists, the four places of ax14, agent names (ax4), the core."),
+
+ C(key="ax36", kind="fix", who="t3-claude", pts=4, machine="ryzen", wave=6, after=["ax9"], go=GO150,
+   title="v1.5.0 ax36: on Windows only administrators can put files where Kheira's service and agent part read them",
+   owns=["packaging/get/install.ps1", "packaging/get/test-install.ps1", "scripts/test_install.py", "scripts/test_install_service.py", LEARN],
+   accept=PSACC + " && python3 -I scripts/test_install_service.py && echo accept-ok",
+   steps=["Why (SEEN on a real machine, read only, 24 Dec 2026): C:\\ProgramData\\Trellis and its folder auxconf inherit 'Users: Write' from C:\\ProgramData. The task TrellisAux runs as SYSTEM out of that folder and reads its settings from auxconf, so any Windows user of the machine can add a file there (for example auxconf\\auxiliary.toml, which wins over aux.toml since ax6) and steer a program with full rights.",
+          "First list every folder and file directly under the data folder, who writes it (the service, the agent part, an agent account, the desktop user) and the rights it gets today, from the code with file:line. The list goes in the handoff.",
+          "System install and upgrade: the data folder itself and each folder that only the service, the agent part or an administrator writes gets SYSTEM and Administrators full, Users read and run, and no inherited write for Users. Folders an agent account or the desktop user must write (their homes and workspaces, uiatmp) keep exactly the rights they need. Where a folder already has tighter rights, leave it.",
+          "Set the rights before a starter, settings file or task is written, and before the task is started. An owner who edits the settings by hand needs an Administrator editor afterwards: one printed line says so.",
+          "A file that is already in these places and is not owned by SYSTEM, Administrators or TrustedInstaller is named in one plain warning; nothing is deleted.",
+          "-Check reports a data folder that ordinary users can write to. The install for one user does not change.",
+          "Uninstall without -Purge leaves config\\owner-keys.json, so -Check says 'leftover config' and exits 1 (review note of ax8, install.ps1:1046): remove that copy on uninstall. " + PSBOTH],
+   test="test-install.ps1, a pure function for the wanted rights plus real folders under the temp folder on Windows: after the step Users cannot create a file in the data folder or in auxconf (red on main: they can), a folder for the desktop user still can be written by him, tighter rights are left alone; -Check names an open folder; an uninstall that keeps the state leaves nothing to report with owner-keys.json there (red on main). On Linux the parts that need Windows rights are skipped and say so.",
+   out="any run against the installed Kheira on Ryzen (no installer, no change of its rights), Linux, the rights of C:\\ProgramData itself."),
 ]
 
 
