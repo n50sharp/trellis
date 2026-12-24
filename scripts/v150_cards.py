@@ -628,6 +628,7 @@ CARDS = [
    title="v1.5.0 ax34: the guides explain a group on a local network, and the two-machine test list is a file",
    owns=["docs/INSTALL-WINDOWS.md", "docs/INSTALL.md", "docs/minion-remote-access.md", "packaging/get/README.md",
          "docs/v1.5.0/local-network-test-checklist.md",   # NEW
+         "docs/v1.5.0/linux-test-checklist.md",
          LEARN],
    accept="grep -q 'On a local network' docs/INSTALL-WINDOWS.md && grep -q 'local network' docs/INSTALL.md && grep -q 'local network' docs/minion-remote-access.md && grep -q 'Network' packaging/get/README.md && test -s docs/v1.5.0/local-network-test-checklist.md && echo accept-ok",
    steps=["From " + AX20 + " (sections D4 to D8 and 'Left out of 1.5.0') and " + SCR + ". Plain words; the owner reads these pages. State only what the merged code does: read install.ps1, install.sh and the output of trellisd setup first and quote their messages exactly.",
@@ -635,7 +636,8 @@ CARDS = [
           "INSTALL.md: the same part when install.sh has --network; if it has not, one sentence instead: in this version a group on a local network is set up from Windows machines.",
           "Say plainly what a local group does not have in 1.5.0: a machine outside the network, both kinds in one group, changing the kind of a group, a minion's own page from another device, Connect my browser, a password. And what the owner must know: anybody on the network can see that a Kheira is there, but not open it; the AI provider is still reached over the internet.",
           "minion-remote-access.md: one part for a local group (the page stays on the machine; from another device use Operate). packaging/get/README.md: the switch -Network and the two new join-line fields, net and overlord_addr.",
-          "local-network-test-checklist.md: the list 'Test on a real local network' of " + AX20 + " as a table with an empty result column, one row per check, nothing run."],
+          "local-network-test-checklist.md: the list 'Test on a real local network' of " + AX20 + " as a table with an empty result column, one row per check, nothing run.",
+          "docs/v1.5.0/linux-test-checklist.md, L3 (review of ax11): add one sentence: the core starts twice in the guide's five lines, so the log also shows `agent folders: not moved: no old folder is in use` after the `moved` line; that is expected, not a failure."],
    test="the gate line: each guide has the new part and the checklist file exists. Red on main (no such part).",
    out="product code; the Tailscale parts of the guides, which stay; docs/v1.5.0/README.md and the designs; docs/spec."),
 ]
