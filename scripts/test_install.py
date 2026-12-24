@@ -334,14 +334,22 @@ class AuxStagingStructureTest(unittest.TestCase):
         self.assertIn("sha256_of", text[text.index("stage_aux() {"):])
         self.assertIn("core-only install", text)
 
-    def test_install_ps1_stages_aux_after_core_start(self):
+    def test_install_ps1_stages_aux_before_core_start(self):
         text = (INSTALL_SH.parent / "install.ps1").read_text()
-        self.assertLess(text.index("ctl stage"), text.index("Start-Service -Name $ServiceName"))
+        part = text.index("function Install-AgentPart")
+        main = text.index("function Install-Trellis {")
+        self.assertLess(part, main)
+        body = text[main:text.index("# --- TrellisBoot service helpers")]
+        self.assertLess(body.index("Install-AgentPart -Plan "), body.index("try { Start-Service -Name $ServiceName }"))
+        self.assertIn("Invoke-Trellisd ctl stage ", text[part:main])
+        self.assertIn("Start-Service -Name $ServiceName", text[part:main])
         self.assertIn("aux-windows-amd64.tar", text)
         self.assertIn("--owner-keys", text)
-        self.assertIn("Test-TrellisFile $sums $auxKeys", text)
-        self.assertIn("Test-TrellisFile $sums $auxTar", text)
+        self.assertIn("foreach ($f in $auxTar, $auxSig, $auxKeys) {", body)
+        self.assertIn("Get-TrellisFile $j $f", body)
+        self.assertIn("Test-TrellisFile $sums $f", body)
         self.assertIn("core-only install", text)
+        self.assertNotIn("aux bundle", text)
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):

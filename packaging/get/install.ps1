@@ -4,6 +4,7 @@ Administrator and no UAC prompt (-Mode user); -Mode system is today's install (s
 agent accounts: isolation) and needs an Administrator. T080, spec 007:
 design decisions 4 (where the line comes from), 5 (join argument), 15 (packaging); scenario 2; story E24-S01;
 docs/spec/03-architecture.md 6.1 (Minion join).
+v1.5.0 the agent part: docs/v1.5.0/ax0-installed-folder-and-installer.md 4.5.
 
 Usage:
   install.ps1 <join-arg>                  install for your user (no admin; from an Administrator prompt with no -Mode: the system install)
@@ -11,7 +12,11 @@ Usage:
   install.ps1 -From <dir> <join-arg>      same, from an offline bundle dir (SHA256SUMS and files); same checks
   install.ps1 -Uninstall [-Purge]         remove the TrellisBoot service (and an old boot task), binaries, browser, agent users/homes; -Purge removes state
   install.ps1 -Check                      exit 0 when no service, binary, user or state is left, else 1
+  install.ps1 -CoreOnly <join-arg>        install without the agent part
   -WhatIf                                 parse the argument and check every checksum; change nothing
+
+The agent part: a system install needs it and stops with a plain error when it cannot be installed. An install for one
+user never has it (it takes an Administrator to put in).
 
 <join-arg> is t7.<base64url(JSON)> printed by `trellisd node invite --os windows`, JSON keys:
   v (1), get_url, overlord_host, overlord_node_key, realm_id, realm_pub, epoch, sums_sha256, invite, authkey, os.
@@ -52,7 +57,8 @@ param(
     [switch]$Overlord,
     [string]$AuthKeyFile = '',
     [ValidateSet('user', 'system')][string]$Mode = 'user',
-    [switch]$Isolation   # R33 card 4a: also install the optional admin helper trellis-priv (one UAC prompt) so agents get their own OS accounts
+    [switch]$Isolation,  # R33 card 4a: also install the optional admin helper trellis-priv (one UAC prompt) so agents get their own OS accounts
+    [switch]$CoreOnly    # install without the agent part (tests, and a machine that is meant to have none)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -138,7 +144,16 @@ function ConvertFrom-TrellisJoinArg([string]$Arg) {
     return $j
 }
 
-function Get-TrellisSha256([string]$Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+# .NET, not Get-FileHash: in Windows PowerShell 5.1 that is a script function, and under `powershell -File install.ps1 -WhatIf`
+# it returns nothing. CryptoServiceProvider also works where Windows enforces FIPS.
+function Get-TrellisSha256([string]$Path) {
+    try {
+        $sha = New-Object System.Security.Cryptography.SHA256CryptoServiceProvider
+        $in = [System.IO.File]::OpenRead($Path)
+        try { return [System.BitConverter]::ToString($sha.ComputeHash($in)).Replace('-', '').ToLowerInvariant() }
+        finally { $in.Dispose(); $sha.Dispose() }
+    } catch { Fail 6 "cannot read $Path to check it: $($_.Exception.Message)" }
+}
 
 # Read-TrellisSums: SHA256SUMS (sha256sum format) as name -> hash, after checking its own hash.
 function Read-TrellisSums([string]$Path, [string]$Want) {
@@ -242,6 +257,77 @@ function Test-Admin {
 
 function Invoke-Trellisd { & (Join-TrellisPath $Bin 'trellisd.exe') @args }
 
+# --- the agent part (system install) ---
+# Same order as core/internal/release/version.go, so this installer and `ctl stage` agree. No [semver] type in 5.1.
+function Compare-TrellisVersion([string]$A, [string]$B) {
+    $parsed = @(foreach ($v in $A, $B) {
+        if ($v -cnotmatch '^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([^+]+))?(?:\+.+)?$') {
+            Fail 6 "cannot compare the agent part versions: '$v' is not a version"
+        }
+        @{ Core = @([long]$Matches[1], [long]$Matches[2], [long]$Matches[3]); Pre = [string]$Matches[4] }
+    })
+    $x = $parsed[0]; $y = $parsed[1]
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($x.Core[$i] -ne $y.Core[$i]) { return [math]::Sign($x.Core[$i] - $y.Core[$i]) }
+    }
+    # A release is newer than its own prereleases.
+    if ($x.Pre -ceq '' -or $y.Pre -ceq '') { return [int]($x.Pre -ceq '') - [int]($y.Pre -ceq '') }
+    $xs = @($x.Pre.Split('.')); $ys = @($y.Pre.Split('.'))
+    for ($i = 0; $i -lt [math]::Min($xs.Count, $ys.Count); $i++) {
+        if ($xs[$i] -ceq $ys[$i]) { continue }
+        $xn = $xs[$i] -match '^[0-9]+$'; $yn = $ys[$i] -match '^[0-9]+$'
+        if ($xn -and $yn) { return [math]::Sign([long]$xs[$i] - [long]$ys[$i]) }
+        if ($xn -ne $yn) { if ($xn) { return -1 }; return 1 }
+        return [math]::Sign([string]::CompareOrdinal($xs[$i], $ys[$i]))
+    }
+    return [math]::Sign($xs.Count - $ys.Count)
+}
+
+# Get-AgentPartPlan: 'stage', 'same' or 'older' (the files hold an older agent part than the installed one).
+function Get-AgentPartPlan([string]$Bundle, [string]$Installed) {
+    if ($Installed -eq '') { return 'stage' }
+    switch (Compare-TrellisVersion $Bundle $Installed) { 1 { return 'stage' } 0 { return 'same' } default { return 'older' } }
+}
+
+# The version of the installed agent part ('' = none). Only reads. The caller passes the checked new trellisd.exe: it is
+# whole, it knows both folder names, and it is there after an uninstall that kept the state.
+function Get-InstalledAgentVersion([string]$Trellisd) {
+    if (-not (Test-Path -LiteralPath $State)) { return '' }   # never installed here
+    $st = $null
+    try { $st = (& $Trellisd ctl status --state-dir $State | Out-String) | ConvertFrom-Json } catch { }
+    if ($LASTEXITCODE -ne 0 -or $null -eq $st -or $null -eq $st.release) {
+        Fail 6 'cannot read which agent part is installed (trellisd ctl status failed; it needs an Administrator); nothing was changed. -CoreOnly installs without the agent part.'
+    }
+    $current = [string]$st.release.current
+    if ($current -eq '') { return '' }
+    return [string]$st.release.slots.$current.version
+}
+
+# Runs after the change has begun and before the service starts (ctl stage needs the ledger lock, and a second writer
+# beside a running serve corrupts its head). A failure ends the installer; a machine that had an agent part gets its
+# service started again first. 'same' only renews owner-keys.json, so running the installer again repairs a failed copy.
+function Install-AgentPart([string]$Plan, [string]$Work, [bool]$Had) {
+    $keys = Join-TrellisPath $Work 'owner-keys.json'
+    try {
+        if ($Plan -eq 'stage') {
+            Invoke-Trellisd ctl stage (Join-TrellisPath $Work 'aux-windows-amd64.tar') (Join-TrellisPath $Work 'aux-windows-amd64.sig.json') --activate --state-dir $State --owner-keys $keys | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'trellisd ctl stage refused it (its message is above)' }
+        }
+        # The staged slot starts in probation; `trellisd serve` ends it by reading the SYSTEM owner keys
+        # (%ProgramData%\Trellis\config\owner-keys.json). Without them probation never clears.
+        try { [System.IO.File]::Copy($keys, (Join-TrellisPath $ConfigDir 'owner-keys.json'), $true) }
+        catch { throw "owner-keys.json could not be copied ($($_.Exception.Message))" }
+    } catch {
+        $why = $_.Exception.Message
+        $service = "the $ServiceName service is not started"
+        if ($Had) {
+            try { Start-Service -Name $ServiceName; $service = "the $ServiceName service was started again" }
+            catch { $service = "the $ServiceName service did not start again ($($_.Exception.Message))" }
+        }
+        Fail 6 "the agent part was not installed: $why; $service. Run the installer again, or use -CoreOnly to install without the agent part."
+    }
+}
+
 function Install-Trellis {
     # -Overlord (spec 013 decision 7, E24-S08): the same signed artifact, role overlord, no join argument; -From is the dist dir.
     if ($Overlord) {
@@ -302,6 +388,36 @@ function Install-Trellis {
             if ($gotBinSha -ne $wantBinSha) { Fail 5 "$BrowserBinRel does not match pinned binary_sha256 (got $gotBinSha); nothing installed" }
             $hasBrowser = $true
             Write-Host "trellis install: browser ok: $BrowserZipName"
+        }
+
+        # A system install needs the agent part: fetch and check it here, before anything on the machine changes. An
+        # install for one user cannot put it in (trellisd ctl needs an Administrator) and stays core-only.
+        $agentPlan = ''; $hadAgentPart = $false
+        if ($CoreOnly) { Write-Host 'trellis install: -CoreOnly: core-only install, without the agent part' }
+        elseif ($Mode -eq 'user') { Write-Host 'trellis install: core-only install: an install for one user has no agent part' }
+        else {
+            $auxTar = 'aux-windows-amd64.tar'; $auxSig = 'aux-windows-amd64.sig.json'; $auxKeys = 'owner-keys.json'
+            try {
+                foreach ($f in $auxTar, $auxSig, $auxKeys) {
+                    if (-not $sums.ContainsKey($f)) { Fail 5 "SHA256SUMS does not list $f" }
+                    Get-TrellisFile $j $f (Join-TrellisPath $work $f)
+                    Test-TrellisFile $sums $f (Join-TrellisPath $work $f)
+                }
+            } catch {
+                if ($_.Exception.Message -match '^E(\d+): (.*)$') {
+                    Fail ([int]$Matches[1]) "the agent part cannot be installed, nothing was changed: $($Matches[2]). -CoreOnly installs without the agent part."
+                }
+                throw
+            }
+            $agentVersion = ''
+            try { $agentVersion = [string]([System.IO.File]::ReadAllText((Join-TrellisPath $work $auxSig)) | ConvertFrom-Json).version } catch { }
+            if ($agentVersion -eq '') { Fail 6 "the agent part cannot be installed, nothing was changed: $auxSig names no version" }
+            $installed = Get-InstalledAgentVersion (Join-TrellisPath (Join-TrellisPath $work 'windows-amd64') 'trellisd.exe')
+            $agentPlan = Get-AgentPartPlan $agentVersion $installed
+            $hadAgentPart = $installed -ne ''
+            if ($agentPlan -eq 'older') { Fail 6 "the agent part in these files is version $agentVersion, older than the installed $installed; nothing was changed" }
+            if ($agentPlan -eq 'same') { Write-Host "trellis install: agent part: already at $installed" }
+            else { Write-Host "trellis install: agent part: version $agentVersion will be installed" }
         }
 
         if (-not $PSCmdlet.ShouldProcess($DataDir, "install Trellis ($Mode mode), write config and key files, pin the realm, register and start the boot " + $(if ($Mode -eq 'user') { 'logon task' } else { 'service' }))) { return 0 }
@@ -373,7 +489,7 @@ function Install-Trellis {
         }
 
         # 4. SCM service TrellisBoot (LocalSystem, automatic, restart forever) via `trellis-boot.exe install`, then start.
-        #    `trellisd serve` needs its aux endpoint (the default pipe `trellis ctl` and aux use), like --socket in the Linux unit.
+        #    `trellisd serve` needs its agent endpoint (the default pipe `trellis ctl` and the agent part use), like --socket in the Linux unit.
         $boot = Join-TrellisPath $Bin 'trellis-boot.exe'
         $bootLog = Join-TrellisPath $DataDir 'logs\boot.log'
         $serveArgs = @('--ledger', (Join-TrellisPath $State 'ledger.db'), '--policy', $PolicyDir, '--pipe', '\\.\pipe\trellis-core')
@@ -388,33 +504,11 @@ function Install-Trellis {
             if ($LASTEXITCODE -ne 0) { throw "trellis-boot install exited $LASTEXITCODE" }
         } catch { Fail 6 "cannot register the $ServiceName service: $($_.Exception.Message)" }
         }
-        # T178: stage the signed aux bundle (aux-windows-<arch>.tar + .sig.json, checked against the pinned SHA256SUMS)
-        # BEFORE the service starts (ctl stage needs the ledger lock, and a second writer beside a running serve corrupts its head);
-        # a missing bundle prints one line and the core-only install carries on.
-        $auxTar = 'aux-windows-amd64.tar'; $auxSig = 'aux-windows-amd64.sig.json'; $auxKeys = 'owner-keys.json'
-        if (-not ($sums.ContainsKey($auxTar) -and $sums.ContainsKey($auxSig) -and $sums.ContainsKey($auxKeys))) {
-            Write-Host 'trellis install: no aux bundle in SHA256SUMS; core-only install'
-        } else {
-            try {
-                Get-TrellisFile $j $auxTar (Join-TrellisPath $work $auxTar)
-                Get-TrellisFile $j $auxSig (Join-TrellisPath $work $auxSig)
-                Test-TrellisFile $sums $auxTar (Join-TrellisPath $work $auxTar)
-                Test-TrellisFile $sums $auxSig (Join-TrellisPath $work $auxSig)
-                Get-TrellisFile $j $auxKeys (Join-TrellisPath $work $auxKeys)
-                Test-TrellisFile $sums $auxKeys (Join-TrellisPath $work $auxKeys)
-                Invoke-Trellisd ctl stage (Join-TrellisPath $work $auxTar) (Join-TrellisPath $work $auxSig) --activate --state-dir $State --owner-keys (Join-TrellisPath $work $auxKeys) | Out-Host
-                if ($LASTEXITCODE -ne 0) { Write-Host 'trellis install: aux bundle not staged (trellisd ctl stage failed); core-only install' }
-                else {
-                    # The staged slot starts in probation; `trellisd serve` ends it by reading the SYSTEM owner keys
-                    # (%ProgramData%\Trellis\config\owner-keys.json). Install the checked key set there or probation never clears.
-                    try { [System.IO.File]::Copy((Join-TrellisPath $work $auxKeys), (Join-TrellisPath $ConfigDir 'owner-keys.json'), $true) }
-                    catch { Write-Host "trellis install: could not install owner-keys.json ($($_.Exception.Message)); aux probation will not end by itself" }
-                }
-            } catch { Write-Host "trellis install: aux bundle not staged ($($_.Exception.Message)); core-only install" }
-        }
+        # The agent part goes in before the service starts (checked above; $agentPlan is '' for a core-only install).
+        if ($agentPlan -ne '') { Install-AgentPart -Plan $agentPlan -Work $work -Had $hadAgentPart }
 
         if ($Mode -eq 'user') {
-            # Register the logon task and start it now (after aux is staged: ctl stage needs the ledger lock). No admin.
+            # Register the logon task and start it now. No admin.
             $userInstallArgs = @('install', '--mode', 'user')
             & $boot @userInstallArgs | Out-Host
             if ($LASTEXITCODE -ne 0) { Fail 6 'cannot register the per-user logon task (trellis-boot install --mode user failed)' }
@@ -436,7 +530,7 @@ function Install-Trellis {
         }
 
         if ($Overlord) {
-            # aux was staged above by the shared T178 block (before Start-Service); print the one-time first-run link.
+            # The agent part went in above (before Start-Service); print the one-time first-run link.
             Invoke-Trellisd setup --state-dir $State --core-config $ConfigFile | Out-Host
             if ($LASTEXITCODE -ne 0) { Fail 6 'trellisd setup failed' }
             Write-Host 'trellis install: overlord installed; open the link above to finish setup'

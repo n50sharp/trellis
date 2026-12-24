@@ -26,8 +26,11 @@ class OverlordInstall(unittest.TestCase):
         # one staging site, shared with the minion path, run before Start-Service with --activate and --owner-keys
         self.assertEqual(len(re.findall(r"Invoke-Trellisd ctl stage ", TEXT)), 1)
         stage = TEXT.index("Invoke-Trellisd ctl stage ")
-        self.assertLess(stage, TEXT.index("Start-Service -Name"))
-        self.assertLess(TEXT.index("Start-Service -Name"), TEXT.index("Invoke-Trellisd setup"))
+        self.assertEqual(len(re.findall(r"Install-AgentPart -Plan ", TEXT)), 1)
+        body = TEXT[TEXT.index("function Install-Trellis {"):]
+        start = body.index("try { Start-Service -Name $ServiceName }")
+        self.assertLess(body.index("Install-AgentPart -Plan "), start)
+        self.assertLess(start, body.index("Invoke-Trellisd setup"))
         line = TEXT[stage:TEXT.index("\n", stage)]
         for want in ("--activate", "--state-dir", "--owner-keys"):
             self.assertIn(want, line)
@@ -37,8 +40,9 @@ class OverlordInstall(unittest.TestCase):
         # live defect 26 Nov: serve ends probation with the SYSTEM owner keys; the installer used to pass --owner-keys only
         # as a temp path, so "probation check: read owner keys: ... no such file" and the slot stayed in probation forever
         stage = TEXT.index("Invoke-Trellisd ctl stage ")
-        tail = TEXT[stage:TEXT.index("Start-Service -Name")]
-        self.assertRegex(tail, r"File\]::Copy\(\(Join-TrellisPath \$work \$auxKeys\), \(Join-TrellisPath \$ConfigDir 'owner-keys.json'\)")
+        self.assertLess(TEXT.index("function Install-AgentPart"), stage)
+        tail = TEXT[stage:TEXT.index("function Install-Trellis {")]
+        self.assertRegex(tail, r"File\]::Copy\([^\n]*\(Join-TrellisPath \$ConfigDir 'owner-keys\.json'\)")
         sh = (ROOT / "packaging/get/install.sh").read_text()
         self.assertIn('cp "$WORK/owner-keys.json" "$ETC/owner-keys.json"', sh)
         self.assertLess(sh.index("ctl stage"), sh.index('"$ETC/owner-keys.json"'))
