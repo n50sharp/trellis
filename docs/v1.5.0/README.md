@@ -72,7 +72,7 @@ Orchestrator, 24 Dec 2026, on all points the two designs left open: the recommen
 ## Order
 
 1. Done: ax1 (the source folder), ax0 and ax13 (the designs), their review and correction.
-2. ax2: its card is built (24 Dec) and was not on main yet when this was written.
+2. Done: ax2 (merged as `6e37705e`).
 3. The 13 build cards of ax13, section Cards: 54 points in waves 2 to 6, at most three factory cards in a wave. They are in
    `/home/ngom/trellis-demo/.deploy/1.5.0/v150_cards_next.py` until the orchestrator releases them into `scripts/v150_cards.py`.
 4. Signed build. Then, on Cheng's word: a first install on a clean Windows, an upgrade of Ryzen from 1.4.7, and the first Linux upgrade
@@ -87,3 +87,6 @@ Orchestrator, 24 Dec 2026, on all points the two designs left open: the recommen
 
 Ryzen is the only Windows we may use, and it is a preview build. A release that claims "installs on Windows" needs one first install on a
 normal Windows 11. The owner is setting up new machines, which could be that test if he agrees.
+
+Owner rule (Cheng, 24 Dec 2026, verbatim): "In ryzen machine use amy drive except c drive". A builder or a test on Ryzen writes its work
+files on another drive (the card script names where the test helper is). The installed Kheira stays in Program Files and ProgramData.

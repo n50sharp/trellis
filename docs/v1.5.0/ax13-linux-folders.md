@@ -83,7 +83,7 @@ three literal paths. All lines are VERIFIED (code) unless marked.
 | Settings `/etc/trellis/aux` | `core/internal/backup/backup.go:145`; `core/cmd/trellisd/doctor_aux.go:33`; `auxiliary/packages/aux-node/src/config.ts:18`; `auxiliary/packages/canvas/src/server/config.ts:6`; `docs/install/linux-agent-part.sh:26`, `:70`. |
 | Sockets `/run/trellis/aux/{aux,pane,canvas}.sock` | `auxiliary/packages/aux-node/src/api.ts:37`; `auxiliary/packages/aux-node/src/panes.ts:711`; `auxiliary/packages/canvas/src/server/config.ts:7`; `auxiliary/packages/cli/src/client.ts:13`; `core/cmd/trellisd/doctor_aux.go:31`; `core/cmd/trellisd/pane.go:32`; `core/internal/api/pane_tools.go:23`; `core/internal/sandbox/sandbox.go:235`; `docs/install/linux-agent-part.sh:69`. |
 
-Texts: `schema/v1/aux-api.json:10`, `:24`, `:29`; `docs/INSTALL.md:139`; `docs/MANUAL.md:229`; `docs/voice.md:124`;
+Texts: `schema/v1/aux-api.json:10`, `:24`, `:29`; `docs/INSTALL.md:140`; `docs/MANUAL.md:229`; `docs/voice.md:124`;
 `docs/spec/03-architecture.md:130` (a spec, not touched by a build card).
 
 ### L2. The agent state sits inside the slots folder
@@ -135,7 +135,7 @@ kept from the earlier design; it still decides which path a bind may name.
 ### L5. The two ways an upgrade reaches Linux
 
 **On the machine.** The guide gives five hand lines: stop both units, `dpkg -i`, stop the core again, `trellisd ctl stage
-... --activate`, start both (`docs/INSTALL.md:177-183`). `install.sh` is not an upgrade tool: it stops without a join
+... --activate`, start both (`docs/INSTALL.md:178-184`). `install.sh` is not an upgrade tool: it stops without a join
 argument (`packaging/get/install.sh:268`). When it is run again with a new join line it does the same things:
 `dpkg -i` (`:301`), stop, stage, restart (`:341-346`).
 
@@ -659,7 +659,8 @@ ax2, which exist already). ax12 is not built now (planned for 1.5.1). The same t
 `/home/ngom/trellis-demo/.deploy/1.5.0/v150_cards_next.py`; the orchestrator moves it into `scripts/v150_cards.py` when
 the cards are released.
 
-Every `owns` path was checked against `git ls-files` at `90b5dfb3`; NEW marks a file that does not exist yet. The dry
+Every `owns` path was checked against `git ls-files` at `6e37705e` (main after ax2 merged); NEW marks a file that does
+not exist yet. The dry
 run of the card script with these cards is quoted in the handoff: no file owned twice in a wave, shared files chained,
 at most three factory cards in a wave, every body within the limit.
 
@@ -699,6 +700,12 @@ PowerShell cards (ax7, ax8, ax9) are best built on a Windows box. Each says what
 installer runs under Windows PowerShell 5.1 and pwsh 7, and its test file passes under pwsh on Linux, where the gate
 runs it, and on Windows.
 
+Owner rule (Cheng, 24 Dec 2026, verbatim): "In ryzen machine use amy drive except c drive". It is about our work
+files: a builder or a test on Ryzen writes nothing on C. The test helper there is on another drive
+(the card script's text for a Windows box names the path). The installer and its test file take their temp folders from
+`TEMP` and `TMP` (`packaging/get/install.ps1:268`, `packaging/get/test-install.ps1:44`), so the three PowerShell cards
+say: set both to a folder on another drive for the run. The installed Kheira stays in Program Files and ProgramData.
+
 How long each gate line takes, from the review's measurements (mission 63-104 s, aux-node 61-126 s, agent-runtime
 about 47 s, small packages 2-5 s, `go` 4 to 5 minutes) and my own runs on 24 Dec (`scripts/test_install.py` 33 s,
 `packaging/get/test-install.ps1` under pwsh 38 s, the vet of `e2e009` 57 s). The gate stops at 600 s.
@@ -727,8 +734,10 @@ GO = "/home/ngom/.local/bin/go"
 PSACC = "pwsh -NoProfile -File packaging/get/test-install.ps1 && python3 -I scripts/test_install.py"
 PSBOTH = ("Best built on a Windows box. True on both systems: install.ps1 runs under Windows PowerShell 5.1 (powershell.exe, the guide's "
           "command) and under pwsh 7; packaging/get/test-install.ps1 passes under pwsh on Linux with no Administrator and no Windows-only "
-          "command (the gate runs it there) and on Windows, where you run it yourself in the worktree (it works in temp folders); both "
-          "files stay plain ASCII with LF line ends. The python tests of the gate run on Linux: if you cannot run them, say NOT RUN.")
+          "command (the gate runs it there) and on Windows, where you run it yourself in the worktree. On Ryzen nothing is written on "
+          "drive C (owner rule, Cheng 24 Dec 2026: 'In ryzen machine use amy drive except c drive'): set TEMP and TMP to a folder on "
+          "another drive for that run (the test file and the installer take their temp folders from there) and remove it afterwards. Both files stay "
+          "plain ASCII with LF line ends. The python tests of the gate run on Linux: if you cannot run them, say NOT RUN.")
 
 # ---- Final build cards, after the review t_b0ee2c4d (docs/v1.5.0/ax13-linux-folders.md, section Cards). 13 cards, 54 points. ----
 
@@ -924,8 +933,8 @@ C(key="ax11", kind="build", who="t3-agy", pts=3, wave=6, after=["ax2", "ax9", "a
   accept="! grep -q 'within 10 minutes' docs/INSTALL-WINDOWS.md && ! grep -q 'windows-agent-part.ps1 -Agent' docs/INSTALL-WINDOWS.md && grep -q 'trellis/auxiliary' docs/INSTALL.md && grep -q 'trellis/auxiliary' docs/MANUAL.md && grep -q 'trellis/auxiliary' docs/voice.md && grep -q 'auxiliary.toml' docs/fleet-tail.md && grep -q 'auxiliary.toml' docs/minion-remote-access.md && grep -q 'auxiliary.toml' docs/traces.md && test -s docs/v1.5.0/windows-test-checklist.md && test -s docs/v1.5.0/linux-test-checklist.md && echo accept-ok",
   steps=["From " + AX0 + " sections 4.4 to 4.7 and " + AX13 + " sections 5.1, 5.6, 5.7, 5.9 and 5.12. Plain words; the owner reads these pages.",
          "INSTALL-WINDOWS.md: steps 3.3 and 3.4 become one, 5.3 and 5.4 become one; no 10 minutes; the problems table loses the two lines about the second script and gains the installer's new plain errors; removing Kheira no longer needs the two task lines.",
-         "INSTALL.md, the upgrade. Windows: the installer moves the folder; the hand block for 'another Windows machine' (lines 161-173) becomes one line, install.ps1 -From <dir>. Linux: the same five lines, Kheira moves its folders by itself at the first start; a machine updated from the main machine keeps the old names until the update after 1.5.0; a machine whose starter was made by hand runs linux-agent-part.sh once.",
-         "INSTALL.md, going back to 1.4.7, both marked 'not yet tried': Windows as ax0 4.4 G6 (run the 1.4.7 installer, restart the task TrellisAux, rename auxiliary.toml back to aux.toml, then delete the folder auxiliary), Linux as ax13 5.7 G8. Backup: a 1.5.0 backup restores in full only on 1.5.0 or later. The Linux voice folder (line 139).",
+         "INSTALL.md, the upgrade. Windows: the installer moves the folder; the hand block for 'another Windows machine' (lines 162-174) becomes one line, install.ps1 -From <dir>. Linux: the same five lines, Kheira moves its folders by itself at the first start; a machine updated from the main machine keeps the old names until the update after 1.5.0; a machine whose starter was made by hand runs linux-agent-part.sh once.",
+         "INSTALL.md, going back to 1.4.7, both marked 'not yet tried': Windows as ax0 4.4 G6 (run the 1.4.7 installer, restart the task TrellisAux, rename auxiliary.toml back to aux.toml, then delete the folder auxiliary), Linux as ax13 5.7 G8. Backup: a 1.5.0 backup restores in full only on 1.5.0 or later. The Linux voice folder (line 140).",
          "The new Linux paths in MANUAL.md:229 and voice.md:124. The settings file is auxiliary.toml in fleet-tail.md, minion-remote-access.md and traces.md, with one line each: a file called aux.toml is still read and is renamed by Kheira.",
          "Two files with an empty result column: checklists W and R of ax0 4.7, and checklist L of ax13 5.12. State only what the merged code does: read install.ps1, postinst and the mover first and quote their messages exactly."],
   test="the gate line: the old two-step words are gone, the new folder and file names are in each guide, both checklist files exist. Red on main (the guide says 'within 10 minutes').",
@@ -959,7 +968,9 @@ checklist R on Ryzen (ax0 4.7); checklist L on the demo container (5.12); the co
   given at each "Corrected" mark). VERIFIED (run) by me: the vet of `core/e2e/e2e009` with its own tags (5.8); that the
   1.4.7 voice code reads `TRELLIS_AUX_STATE` (5.3); the dry run of the card script with the final cards; the run times
   of `scripts/test_install.py` and `packaging/get/test-install.ps1`. The runs with the real 1.4.7 binary (B2, B4, B5,
-  exit 2 on an unknown ctl word) are the reviewer's; I did not run them again.
+  exit 2 on an unknown ctl word) are the reviewer's; I did not run them again. While I wrote, main moved to `6e37705e`
+  (ax2 merged; the card script's text for a Windows box changed): the citation check of both designs and the dry run
+  were run again there, and the line numbers of the two guides were corrected.
 - READ by the reviewer, not by me: that systemd does not restart a unit stopped with `systemctl stop` (5.4, B3).
 - NOT VERIFIED, new: that `systemctl start --no-block` of a unit whose stop job is still running starts it afterwards
   (B3, the 20-second case). A reasoned expectation; I did not read it in a manual and did not run it. The builder of

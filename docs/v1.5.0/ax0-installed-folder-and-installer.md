@@ -19,7 +19,7 @@ held. What changed here, each marked "Corrected" at its place:
 | Too much | 4.3 | An unused old folder beside the new one is not renamed aside; the installer says so in one line. |
 | Owner | OWNER DECIDES | All five points are decided. |
 | Replaced by ax13 | 4.2 (Linux lines), 4.3 (way 3), 4.6 (last row), Cards | Each has a line at its top. |
-| Paths | Evidence | Source paths are written with the top folder as it is since ax1 merged (`auxiliary/packages/...`). Every `path:line` in this file was checked again at `90b5dfb3`: the file is tracked and the line is inside it. |
+| Paths | Evidence | Source paths are written with the top folder as it is since ax1 merged (`auxiliary/packages/...`). Every `path:line` in this file was checked again at `6e37705e` (main after ax2 merged, which moved lines in the two guides): the file is tracked and the line is inside it. |
 
 How to read the proof words in this file:
 
@@ -154,7 +154,7 @@ replaces `trellisd` and the agent bundle only. It never replaces `trellis-boot`,
 
 ### E8. The Windows installer today
 
-- Stage, then a second script within 10 minutes: `docs/INSTALL-WINDOWS.md:75`, `:86-93`, `:134`;
+- Stage, then a second script within 10 minutes: `docs/INSTALL-WINDOWS.md:77`, `:88-95`, `:136`;
   `docs/install/windows-agent-part.ps1:2-3`. The 10 minutes are the trial of E6.
 - When the agent bundle is not in the list, cannot be fetched, or `ctl stage` fails, the installer prints one line and
   goes on: `packaging/get/install.ps1:395-396`, `:406`, `:413`. A failed copy of `owner-keys.json` is one line too
@@ -165,10 +165,10 @@ replaces `trellisd` and the agent bundle only. It never replaces `trellis-boot`,
   (`:72-76`), and it waits for `aux-node ready` (`:78-88`).
 - `install.ps1` never names `TrellisAux` or `node.exe` (0 matches for each). So an installer upgrade neither stops nor
   restarts the agent part, and `node.exe` is never renewed. Uninstall leaves the task; the guide removes it by hand
-  (`docs/INSTALL-WINDOWS.md:187-188`).
+  (`docs/INSTALL-WINDOWS.md:190-191`).
 - The minion line fetches `install.ps1` alone and checks its hash (`core/internal/fleetd/invite.go:108`, `:138`), so
   whatever the one step needs must be inside `install.ps1`.
-- Linux has the same two steps (`packaging/get/install.sh:210-235`; `docs/INSTALL.md:84-97`).
+- Linux has the same two steps (`packaging/get/install.sh:210-235`; `docs/INSTALL.md:85-98`).
 
 ### E9. Backup and restore
 
@@ -203,7 +203,7 @@ replaces `trellisd` and the agent bundle only. It never replaces `trellis-boot`,
 ### B. Copy, keep the old folder untouched until the new version has proven itself, then remove it
 
 - Cost: high. Two folders, each with its own `state.json`, and both slots on disk twice (the whole release download
-  is about 375 MB, `docs/INSTALL-WINDOWS.md:54`). The copy cannot run before the
+  is about 375 MB, `docs/INSTALL-WINDOWS.md:56`). The copy cannot run before the
   core says READY (60 s limit, `boot.go:55`), so it runs in the background and then needs a restart of the agent part.
 - Risk: the core and the starter can disagree. If the core switches back to the previous slot in the new folder while
   the old starter still reads the old folder, the failed bundle keeps starting. "Proven" has no date either: the 1.4.7
@@ -301,7 +301,7 @@ NOT VERIFIED: the two `cmd` lines (`> file 2>nul`, then `if errorlevel 1`) on a 
 **Way 1, the owner runs the new installer on Windows.** The installer moves the folder. Corrected (B7): this way must
 also exist for a machine that is already a minion. Today the installer stops without `-Overlord` or a join line
 (`packaging/get/install.ps1:256`), and the guide upgrades a minion with a hand block that never runs the installer
-(`docs/INSTALL.md:161-173`). So: on a machine that has a pin (`<state>\fleetd\pin.json`), `install.ps1 -From <dir>`
+(`docs/INSTALL.md:162-174`). So: on a machine that has a pin (`<state>\fleetd\pin.json`), `install.ps1 -From <dir>`
 with no join line upgrades it and leaves the pin, the invite and the key file alone (card ax9); the guide's hand block
 becomes that one line (card ax11). Order, with what a power cut leaves at each point:
 
@@ -377,7 +377,7 @@ Administrator (`core/cmd/trellisd/main.go:122-124`). Today that prints one line 
   upgrade, the name already in `aux-run.cmd`. `-CoreOnly`: install without the agent part, for tests and for a machine
   that is meant to have none. Without `-CoreOnly` the agent part is required.
 - **Which agent.** `-Overlord` makes the agent `overlord`; the minion line makes `missioner` (today's two calls,
-  `docs/INSTALL-WINDOWS.md:89`, `:137`).
+  `docs/INSTALL-WINDOWS.md:91`, `:139`).
 - **Stop with a plain error** (E8 says one line today). Before anything is changed: the agent bundle is not in the list,
   cannot be fetched or fails its checksum; the bundle is older than the installed agent part; the existing starter is not
   one of the two known shapes. After the change has begun: `ctl stage` refuses, or `owner-keys.json` cannot be copied.
@@ -462,6 +462,8 @@ the right defaults the variables are no longer needed; the installer still sets 
 | W13 | `install.ps1 -Uninstall -Purge`, then `-Check` | Nothing is left, the task `TrellisAux` included. |
 
 **Checklist R: upgrade of Ryzen from 1.4.7 (a preview build; it proves the upgrade, not normal Windows).**
+Owner rule (Cheng, 24 Dec 2026, verbatim): "In ryzen machine use amy drive except c drive". The release folder and
+everything saved in R1 go on another drive than C. The installed Kheira stays in Program Files and ProgramData.
 
 | | Do | Expect |
 |---|---|---|
