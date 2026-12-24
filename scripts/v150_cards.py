@@ -99,6 +99,17 @@ PSBOTH = ("Best built on a Windows box. True on both systems: install.ps1 runs u
           "another drive for that run (the test file and the installer take their temp folders from there) and remove it afterwards. Both files stay "
           "plain ASCII with LF line ends. The python tests of the gate run on Linux: if you cannot run them, say NOT RUN.")
 
+# ax20 (a group on a local network): shared texts.
+GOLAN = ("OWNER DECISION (Cheng, 24 Dec 2026, verbatim). 'One more fixes needed for v1.5.0, tailscale should be an optional as some may be "
+         "a local network'. And: 'Must consider the user interface for it and not just the backend'. Applied: a group can be on a plain "
+         "local network; a Tailscale group keeps working exactly as today, with nothing to redo; no install until he says so.")
+AX20 = D + "ax20-tailscale-optional.md"
+SCR = D + "ax20-screens.html"
+FD = "core/internal/fleetd/"
+CT = "core/cmd/trellisd/"
+HOLD32 = ("Cheng's answer to question 3 of " + AX20 + " (a Linux machine in a group on a local network: in 1.5.0 or in 1.5.1). "
+          "No other card waits for this one.")
+
 
 def C(**c):
     c.setdefault("after", [])
@@ -402,6 +413,9 @@ CARDS = [
    test="one red-then-green test per place, with the names con and nul.md (red on main: accepted); guards, green before and after: an existing skill called con is still updated by adopt, an existing file of that name can still be written, console.md is allowed.",
    out="renaming anything that exists, the four places of ax14, agent names (ax4), the core."),
 
+ # ---- ax20 build cards: a group on a local network, without Tailscale (docs/v1.5.0/ax20-tailscale-optional.md, section Cards).
+ # 13 cards, 54 points: 12 to build (50 points) and ax32, held for Cheng's answer (4 points). Corrected after the reviews t_760beb6f and t_e87ca61f. ----
+
  C(key="ax36", kind="fix", who="t3-claude", pts=4, machine="ryzen", wave=6, after=["ax9"], go=GO150,
    title="v1.5.0 ax36: on Windows only administrators can put files where Kheira's service and agent part read them",
    owns=["packaging/get/install.ps1", "packaging/get/test-install.ps1", "scripts/test_install.py", "scripts/test_install_service.py", LEARN],
@@ -415,6 +429,209 @@ CARDS = [
           "Uninstall without -Purge leaves config\\owner-keys.json, so -Check says 'leftover config' and exits 1 (review note of ax8, install.ps1:1046): remove that copy on uninstall. " + PSBOTH],
    test="test-install.ps1, a pure function for the wanted rights plus real folders under the temp folder on Windows: after the step Users cannot create a file in the data folder or in auxconf (red on main: they can), a folder for the desktop user still can be written by him, tighter rights are left alone; -Check names an open folder; an uninstall that keeps the state leaves nothing to report with owner-keys.json there (red on main). On Linux the parts that need Windows rights are skipped and say so.",
    out="any run against the installed Kheira on Ryzen (no installer, no change of its rights), Linux, the rights of C:\\ProgramData itself."),
+
+ C(key="ax37", kind="fix", who="t3-agy", pts=1, wave=8, after=["ax17"], go=GOBOTH,
+   title="v1.5.0 ax37: the container case of the folder move does not trip over the agent part's own profile upgrade",
+   owns=["core/e2e/e2e009/move_test.go", LEARN],
+   accept="(cd core && " + GO + " vet -tags \"$(bash ../scripts/go-tags.sh e2e privileged)\" ./e2e/e2e009/) && echo accept-ok",
+   steps=["RUN by the orchestrator, 24 Dec 2026, in LXD: both parts of TestE2E009AgentFoldersMove do what they should (folders moved, aux.toml renamed, starter 2, agent part started; with a kept 1.4.7 core nothing moved and the reason logged). Both fail on one line only, 'content changed' (move_test.go:89 and :113): the hash of agents/missioner.toml. PROVEN cause: at every start the agent part adds the missing default toolsets to a missioner profile (auxiliary/packages/aux-node/src/skills_home.ts upgradeOldToolsets). Run alone on the test's text it gives exactly the hash seen in the container (4528d2c5...). Nothing is lost in the move.",
+          "In the test's agent text v147Agent (move_test.go:53) add the line toolsets_locked = true, with a short comment why: that is the owner's own switch against this upgrade. Change no check and nothing else."],
+   test="the red run is the orchestrator's (above). The container case is run again by the orchestrator after the merge; here only vet. Say so in the handoff.",
+   out="product code, the upgrade itself, any other test."),
+
+ C(key="ax22", kind="build", who="t3-claude", pts=5, wave=7, after=["ax1"], go=GOLAN,
+   title="v1.5.0 ax22: the core can link two machines over a plain network, each proven by its own key",
+   owns=["core/internal/lannet/lannet.go",            # NEW
+         "core/internal/lannet/lannet_test.go",       # NEW
+         LEARN],
+   accept=ACC("go"),
+   steps=["Design: section D2 of " + AX20 + ", all of it. A new package that implements tailnet.Node (core/internal/tailnet/tailnet.go:29-37) with the standard library only. Nothing calls it yet.",
+          "New takes the role, the machine's name, the networks (a main machine: 1 to 4 private ranges, anything else is an error; a machine: none) and, on a machine, a function that gives the main machine's pinned key, name and addresses. Key: <state>/lan/link.key, Ed25519, made once, private file; NodeKey is 'lan:' + the public key in hex.",
+          "Listen (main machine only): a caller from outside the networks is closed at once, unless it comes from loopback or from one of this machine's own addresses.",
+          "ServerTLS(pageCert): a hello that offers the name kheira-link/1 gets the link certificate (TLS 1.3) and must show its own; the caller's address is noted with its key until the connection closes. The config for such a hello has NO NextProtos: the name is read from the hello and never confirmed, because Go's http.Server closes a connection that agreed on a name it does not know. Every other hello gets pageCert and is never asked for a certificate.",
+          "LinkListen(listener), for NATS: it finishes the handshake itself within 5 seconds and hands on only callers with a noted key; the others are closed and counted.",
+          "WhoIs answers from the note. Dial on a machine accepts only the one pinned key; any other is an error that wraps tailnet.ErrImpostor. Peers on a machine: one peer, read from the function on every call, the addresses that answer first. LocalName as section D2 says.",
+          "go vet for windows must pass. Quote the line of CORE_SIZE_SKIP_BINARY_CHECK=1 bash scripts/core_size.sh before and after."],
+   test="lannet_test.go, real sockets on 127.0.0.1, red on main (no such package): the tests listed in section D2 under 'Tests of ax22', among them TestLinkRoundTrip (it also sends one GET through an http.Server on that listener), TestWrongPinRefused, TestSilentCallerIsCut and TestMachineNeedsNoNetworks.",
+   out="any caller in fleetd (ax24), the page certificate (ax23), finding machines by broadcast, Tailscale code."),
+
+ C(key="ax23", kind="build", who="t3-claude", pts=4, wave=7, after=["ax1"], go=GOLAN,
+   title="v1.5.0 ax23: Kheira makes and renews its own https certificate for a group on a local network",
+   owns=["core/internal/lannet/cert.go",              # NEW
+         "core/internal/lannet/cert_test.go",         # NEW
+         LEARN],
+   accept=ACC("go"),
+   steps=["Design: section D5 of " + AX20 + ", all of it. Standard library only (crypto/x509, crypto/ecdsa). The file stands alone: it does not use lannet.go, which another card writes at the same time.",
+          "The authority, made once: ECDSA P-256, 10 years, name 'Kheira (<machine name>)', key in <state>/lan/ca.key as a private file, one level only, ExtKeyUsage serverAuth only (so it can never vouch for a program), and name limits marked critical: the group's networks as addresses; the machine name and <name>.local as names. No localhost, no 127.0.0.1, no ::1 anywhere.",
+          "The page certificate: ECDSA P-256, 397 days, serverAuth, for every current address inside the networks, the machine name and <name>.local. Ensure(addresses, now) makes a new one when there is none, when fewer than 30 days are left, or when the addresses changed; it says whether it changed and remembers the address before the change and when (LastChange).",
+          "Serve it through a function fit for tls.Config.GetCertificate, so a renewed certificate is used by the next connection with no restart.",
+          "PageFingerprint(): SHA-256 of the page certificate served now, upper case, in groups of four. AuthorityFingerprints(): SHA-256 and SHA-1 of the authority's certificate. CertFile() writes the authority's certificate (never the key) to <state>/lan/ca.crt and gives its bytes.",
+          "The clock and the folder are arguments. Quote the core_size line before and after."],
+   test="cert_test.go, red on main (no such code): the tests listed in section D5 under 'Tests of ax23', among them TestNameLimits (example.com, 8.8.8.8 and localhost fail Verify), TestCannotSignPrograms (a code-signing certificate from the same key fails Verify) and TestPageFingerprintIsTheLeafs.",
+   out="the link between machines (ax22), wiring into the front door (ax24), trusting the certificate on any device, the owner's own certificate (left out of 1.5.0)."),
+
+ C(key="ax24", kind="build", who="t3-claude", pts=5, wave=8, after=["ax22", "ax23"], go=GOLAN,
+   title="v1.5.0 ax24: a group can be set to local network: the core starts, joins and links without Tailscale",
+   owns=["core/internal/budget/config_fleet.go", "core/internal/budget/config_fleet_test.go",
+         CT + "fleet.go", CT + "fleet_test.go",
+         FD + "fleetd.go", FD + "fleetd_test.go", FD + "frontdoor_tls.go", FD + "frontdoor_tls_test.go", FD + "overlord.go", FD + "join_server.go",
+         FD + "minion.go", FD + "rejoin.go", FD + "ops.go",
+         FD + "lan_test.go",                          # NEW
+         "core/internal/registry/registry.go", "core/internal/registry/invites_test.go", "schema/v1/core-api.json", LEARN],
+   accept=ACC("go"),
+   steps=["Design: sections D1 and D3 of " + AX20 + " (D3: the part 'Built by ax24'). With no new key in the config file every line of today's behaviour stays: a Tailscale group must not notice this card.",
+          "The two keys of section D1. local_subnets is needed on the MAIN machine only; a minion has none. fleetd.Config (" + FD + "fleetd.go:68) learns the kind. serveFleet (" + CT + "fleet.go:46) builds the node of ax22 with the certificate of ax23; tests still replace it through newFleetNode. The name given to both is the computer's own name (os.Hostname, first label, lower case), not the name fleetd.Hostname makes (" + FD + "fleetd.go:148-167).",
+          "Front door (" + FD + "frontdoor_tls.go:60): the node's TLS config in place of the one built there; one port, no :443. Over plain http a local group answers only GET /get/ and the redirect of a page request; everything else is 400. GET /v1/realm (" + FD + "overlord.go:285) answers link callers only.",
+          "NATS (" + FD + "overlord.go:86): the listener goes through LinkListen of ax22, so natsx never sees a caller without a key. Those callers are counted; at most one ledger event a minute for all of them.",
+          "Join (" + FD + "join_server.go:69): a key with no registry row joins only with a valid invite. A read-only InviteState in the registry; refuse before join.Evaluate with reason invite_required, so nothing is written.",
+          "Status: the new fields of section D1 on RealmStatus and fleet.status, left out in a Tailscale group. Then: cd core && go run ./internal/api/gen.",
+          "A local minion never runs rejoinTailnet (" + FD + "rejoin.go:161) and never makes the tailnet words of " + FD + "fleetd.go:216. When it cannot find the main machine it sets the reason of screen 11c with setNotConnected and clears it when the link is up. A wrong key at the address (ErrImpostor from Dial) is recorded as peer_rejected, not filtered out as unreachable (" + FD + "minion.go:447, :470).",
+          "Quote the core_size line before and after."],
+   test="lan_test.go, two real cores on 127.0.0.1 with no Tailscale code started, red on main (unknown key network): the tests listed in section D3 under 'Tests of ax24'. Guards, green before and after: the existing fleetd tests, TestCoreAPISchemaMatchesGenerated, and a new one that the status JSON of a Tailscale group has no new key.",
+   out="the install line and doctor (ax35), the owner's sign-in (ax25), the installers, the pages, a group with both kinds of machine."),
+
+ C(key="ax35", kind="build", who="t3-claude", pts=3, wave=10, after=["ax24"], go=GOLAN,
+   title="v1.5.0 ax35: in a local group the install line needs no key, and doctor and two switches say so plainly",
+   owns=[FD + "invite.go", FD + "invite_test.go", CT + "fleet.go", CT + "fleet_test.go", FD + "ops.go", LEARN],
+   accept=ACC("go"),
+   steps=["Design: section D3 of " + AX20 + ", the part 'Built by ax35'. The kind of the group is the field network of the RealmStatus the function is given.",
+          "BuildInstallLine (" + FD + "invite.go:64) in a local group: no auth key is read or sent; the JSON gains net and overlord_addr (one address); the files come over plain http from that address (they are checked by their hashes). In a Tailscale group the line is byte for byte as today.",
+          "Its two plain messages in a local group (screen 9e of " + SCR + "): the files for new machines are missing (today: " + FD + "invite.go:77), and the Linux one. A Linux line is made only when the install.sh in the files for new machines has the line '# kheira-local-network 1'.",
+          "trellisd node invite (" + CT + "fleet.go:186) with --authkey-file in a local group: one line, 'not used in a group on a local network', exit 2.",
+          "Doctor in a local group (runDoctorFleet, " + CT + "fleet.go:517; fleet.doctor, " + FD + "ops.go:314): the three checks about Tailscale are not run and nothing is printed in their place; a policy file given there gets the same one line, and doctor goes on.",
+          "Quote the core_size line before and after."],
+   test="invite_test.go, red on main: a local line has no authkey and has net and overlord_addr; the two plain messages; a Linux line with and without the marker. Guard, new and green before: the JSON of a Tailscale line has exactly today's eleven keys. fleet_test.go: the two switches, and doctor prints no line with the word tailnet in a local group.",
+   out="the installers that read the line (ax31, ax32), the Team page, core/cmd/trellisd/doctor.go (another card's file: do not edit it)."),
+
+ C(key="ax25", kind="build", who="t3-claude", pts=5, wave=9, after=["ax24"], go=GOLAN,
+   title="v1.5.0 ax25: in a local group only an approved browser is the owner; everybody else gets the sign-in page",
+   owns=[FD + "owner_local.go",                       # NEW
+         FD + "owner_local_test.go",                  # NEW
+         FD + "mission.go", FD + "mission_test.go", FD + "canvas.go", FD + "canvas_test.go",
+         FD + "frontdoor_setup.go", FD + "frontdoor_setup_test.go", LEARN],
+   accept=ACC("go"),
+   steps=["Design: section D4 of " + AX20 + ", the part 'Built by ax25', all of it. An open port must never be an open Kheira.",
+          "One function decides who the owner is; missionOwner (" + FD + "mission.go:34) and the /canvas/ gate (" + FD + "canvas.go:119) both call it. Tailscale group: today's lines, moved, not changed. Local group: the device cookie; the login given to the agent side is the fixed word owner.",
+          "The device store, the cookie and its flags, the 90 days, the file owner-signout-all, and the request context that ends with its device: as section D4 says.",
+          "Owner link (" + FD + "frontdoor_setup.go:95): a good one adds a device, sets the cookie and goes to /mission/static/signin.html#owner; a dead one goes to #link, with no device, no cookie and no JSON error.",
+          "Signed out: a page request goes to the sign-in page, an API call gets 401. Open without a session: GET of exactly the five files section D4 lists.",
+          "Host (" + FD + "canvas.go:184): a private address of this machine, the machine name, <name>.local. localhost, 127.0.0.1 and ::1 are refused: a cookie there is sent to every program on this machine.",
+          "Both proxies (" + FD + "mission.go:51, " + FD + "canvas.go:98) remove the cookie __Host-kheira before a request goes to the agent side. A call with an add-on origin is refused, and POST /mission/api/browser/ticket gets the one line and the JSON form of section D8.",
+          "One ledger event per device added or signed out. Quote the core_size line before and after."],
+   test="owner_local_test.go and the gate tests, a real front door on 127.0.0.1 with TLS, red on main: the tests listed in section D4 under 'Tests of ax25', among them TestLocalhostHostIsRefused, TestAgentSideNeverSeesTheSecret, TestDeadOwnerLinkGoesToTheLinkPage and TestSignOutEndsOpenStreams. Guard: every existing canvas, mission and setup test of a Tailscale group stays green unchanged.",
+   out="codes for more devices and the device list (ax26), the pages (ax28, ax29), the add-on signing in (1.5.1), a password (left out)."),
+
+ C(key="ax26", kind="build", who="t3-claude", pts=4, wave=10, after=["ax25"], go=GOLAN,
+   title="v1.5.0 ax26: the owner adds a device with a one-time code, sees his devices and removes one",
+   owns=[FD + "owner_local.go", FD + "owner_local_test.go",
+         FD + "owner_devices.go",                     # NEW
+         FD + "owner_devices_test.go",                # NEW
+         FD + "frontdoor_setup.go", FD + "frontdoor_setup_test.go", LEARN],
+   accept=ACC("go"),
+   steps=["Design: section D4 of " + AX20 + ", the part 'Built by ax26'. Local group only; in a Tailscale group these routes answer 404.",
+          "POST /ops/owner/devices/code (owner only): 8 characters from 23456789ABCDEFGHJKLMNPQRSTUVWXYZ, 10 minutes, used once, one live code at a time, dead after 5 wrong tries, kept in memory as a hash.",
+          "POST /ops/owner/signin {code} needs no session: right code, a device is added (named from the User-Agent, as ax25 names it) and the cookie set; wrong, 403 with tries_left; dead or old, 410; too fast, 429. 10 tries a minute from one address, 60 from all. Hyphen, spaces and letter case do not matter. Compare in constant time.",
+          "GET /ops/owner/devices: id, name, added, last used, last address, and which one is this browser. DELETE /ops/owner/devices/{id} ends that device at once, its open streams too; removing this browser is a sign-out.",
+          "GET /ops/setup (" + FD + "frontdoor_setup.go:31) gains for a local group the fields section D4 lists. The answer of a Tailscale group stays byte for byte as today.",
+          "GET /ca.crt (a download called kheira-certificate.crt) and GET /ca.json (name, sha1, sha256 of the authority): open to everybody, over https only.",
+          "Ledger: device added by code, device removed, code killed by wrong tries. Quote the core_size line before and after."],
+   test="owner_devices_test.go, red on main: the tests listed in section D4 under 'Tests of ax26', among them TestFiveWrongTriesKillTheCode, TestRemovedDeviceIsOutAtOnce (it holds an open stream while it removes the device), TestRoutesAre404InATailscaleGroup and TestSetupStatusOfATailscaleGroupIsUnchanged.",
+   out="the pages, the commands on the main machine (ax27), a password, renaming a device."),
+
+ C(key="ax27", kind="build", who="t3-agy", pts=3, wave=11, after=["ax26", "ax35"], go=GOLAN,
+   title="v1.5.0 ax27: on the main machine one command gives a new owner link, signs every device out, or sets a new address",
+   owns=[CT + "setup.go", CT + "setup_test.go", CT + "fleet.go", CT + "fleet_test.go", LEARN],
+   accept=ACC("go"),
+   steps=["Design: section D4 of " + AX20 + ", the part 'Built by ax27'; the exact words are screens 2a (from 'Open this link' on), 2c and 2f of " + SCR + ".",
+          "trellisd setup in a local group (" + CT + "setup.go:40): asks the running core (realm.status) and prints that block. The link's host is local_name, else the plain name. With no core running: the two lines of screen 2c, exit 1. In a Tailscale group the output stays byte for byte as today (" + CT + "setup.go:91).",
+          "trellisd setup --sign-out-all (local group only): writes the time into <state>/owner-signout-all, does not touch the device list, prints 'Every device is signed out now.' and the block. In a Tailscale group: one plain line that it is not used there, exit 2.",
+          "trellisd setup --status in a local group prints owner_login, get_dir_ok, network, address and name. In a Tailscale group the text stays as today.",
+          "trellisd realm set-address <address> on a machine of a local group: a private address only; writes it into the pin (realm.PinStore.UpdateOverlord), keeps the key, and says that no restart is needed and Kheira tries it within a minute. In a Tailscale group: a plain line, exit 2.",
+          "In a local group: the column of node list (" + CT + "fleet.go:449) is MACHINE KEY, and the message at " + CT + "fleet.go:299 says 'the main machine's Kheira must be running (its key goes into the pin)'. All commands stay admin only."],
+   test="setup_test.go and fleet_test.go, red on main: the setup block of a local group word for word, with and without local_name, and no word Tailscale or tailnet in it; --sign-out-all writes the file and leaves the device list alone; set-address changes the pin's address and keeps its key. Guards, new and green before: the exact output of setup, setup --status and node list in a Tailscale group.",
+   out="the installers (they only show what this command prints), the pages, changing the kind of a group."),
+
+ C(key="ax28", kind="build", who="t3-claude", pts=5, wave=10, after=["ax25"], go=GOLAN,
+   title="v1.5.0 ax28: the sign-in page: becoming the owner, the certificate steps, a code on a second device",
+   owns=[MS + "signin.html",                          # NEW
+         MS + "signin.mjs",                           # NEW
+         MS + "signin.css",                           # NEW
+         MS + "signin.test.mjs",                      # NEW
+         D + "ax28-shots/**", LEARN],
+   accept=ACC("mission"),
+   steps=["Design: screens 4, 6 and 7 of " + SCR + " (open it in a browser: every state is drawn at desktop and phone width, with the words to use) and section D4 of " + AX20 + ", the part 'Built by ax28'.",
+          "One page in Kheira's look, no new colour. It loads signin.css, signin.mjs and theme/ember.css and nothing else: no import of another file, because only these are open to a browser that is not signed in.",
+          "States, each with the words of its screen: #owner (4a; the device's name is read from GET /ops/owner/devices and only shown), #link (4c), signed out (7a), checking (7b), wrong code with tries left (7c), dead code (7d), too many tries with the seconds counting down (7e), the help block (7f), #out with the same help (7g), no answer (7i), #cert (screen 6 alone, with Back to Kheira).",
+          "POST /ops/owner/signin {code}. The code field takes letters and digits in any case, puts the hyphen in by itself, and accepts a pasted code with spaces. An error keeps what was typed.",
+          "The certificate block: three tabs (Windows; iPhone, iPad; Android), the tab of this device open first, the button Get the certificate (a link to /ca.crt), and on the Windows tab the thumbprint from GET /ca.json.",
+          "Signed out, the page shows nothing about the group: no machine name, no version, no owner.",
+          "Real button, a and input elements; a label for every input; the tabs are buttons with role tab that the Left and Right keys move; a focus ring on every control (7h); at 390 px every control is at least 40 px high.",
+          "Browser check: a script under " + D + "ax28-shots/ opens the page in headless Chromium with the API calls answered by the script, at 1280x800 and 390x844, and saves one picture per state and width. No sideways scroll at 390."],
+   test="signin.test.mjs, red on main (no such page): each state's words; the hyphen and paste rule; tries left from the answer; the countdown; #owner Continue goes to Welcome; nothing of the group on the signed-out page; the tab of the device opens first; Tab reaches every control in order. Quote the pictures' file names in the handoff.",
+   out="the Team page (ax29), the core (ax25, ax26), a password field, a QR code, a tab for Mac or Linux."),
+
+ C(key="ax29", kind="build", who="t3-claude", pts=5, wave=11, after=["ax26", "ax28"], go=GOLAN,
+   title="v1.5.0 ax29: the Team page of a local group: connection in plain words, no key, your devices",
+   owns=[MS + "team.html", MS + "team.mjs", MS + "team.css", MS + "team.test.mjs", MS + "setup.mjs", MS + "setup.test.mjs",
+         AP + "canvas/static/index.html", AP + "canvas/static/app.mjs", AP + "canvas/static/app.test.mjs",
+         D + "ax29-shots/**", LEARN],
+   accept=ACC("mission", "canvas"),
+   steps=["Design: screens 8, 9, 10, 11a and 12 of " + SCR + " and section D4 of " + AX20 + ", the part 'Built by ax29'. A Tailscale group's Team page must come out exactly as today.",
+          "The kind comes from GET /ops/setup: the field network is there only in a local group. Local: the auth key card (" + MS + "team.html:35-52) is never shown and Add machine never asks for a key (" + MS + "team.mjs:135-137, :501-506; " + MS + "setup.mjs:48). In the card's place stands Connection: 8a, Details 8b with the link to signin.html#cert, the changed address 8c for 7 days, could not read 8d, no name 8e.",
+          "The row of the main machine says 'Main machine · this machine' (" + MS + "team.mjs:255). The install line box and the empty list gain the sentence about the same network. A joined machine with no page address shows the small i with the words of screen 11a.",
+          "Your devices, under Machines, local group only: screens 10a to 10i, every state with its words. Calls are those of ax26. Add a device shows the fingerprint page_fingerprint of GET /ops/setup and the closed help with the three lines of screen 5.",
+          "The badge: when the login is the word owner it says Owner and its tip says 'Signed in on this device', on Team (" + MS + "team.html:22) and on the canvas page (" + AP + "canvas/static/index.html:23, " + AP + "canvas/static/app.mjs:814-816). On Team a press goes to Your devices.",
+          "Real elements, labels, focus ring and 40 px as in ax28. The i is a button with a spoken name.",
+          "Browser check as in ax28, under " + D + "ax29-shots/: every state of screens 8 to 10 at 1280x800 and 390x844, and one picture of a Tailscale group beside one taken from main before the change."],
+   test="team.test.mjs, setup.test.mjs and app.test.mjs, red on main: a local group shows Connection and no key card; Add machine asks for a line with no key saved; each state of Your devices; the badge words; no text of a local group has the word Tailscale or tailnet (walk the page's text). Guards: every existing Team test of a Tailscale group stays green unchanged; its Joined badge has no colour of its own; the chat panel and the header are untouched.",
+   out="the sign-in page (ax28), the minion's own page (ax30), the Operate page and its Connect my browser dialog, a row 'not reachable', a new page."),
+
+ C(key="ax30", kind="build", who="t3-claude", pts=3, wave=9, after=["ax16", "ax24"], go=GOLAN,
+   title="v1.5.0 ax30: in a local group a minion's page stays on its machine and says when the main machine is not reachable",
+   owns=[AN + "main.ts", AN + "main.test.ts", AN + "minion_pages.ts", AN + "minion_pages.test.ts",
+         AN + "wire_ui_minion.ts", AN + "wire_ui_minion.test.ts", AP + "mission/src/minionui/ui.ts", AP + "mission/src/minionui/ui.test.ts",
+         MS + "join.html", MS + "join.mjs", MS + "join.test.mjs", LEARN],
+   accept=ACC("aux-node", "mission"),
+   steps=["Design: section D7 of " + AX20 + " and screens 11b and 11c of " + SCR + ".",
+          "The agent side learns the kind of the group from fleet.status (the field network, from ax24; missing means Tailscale), the call " + AN + "wire_ui_minion.ts:263 already makes.",
+          "Local group: publishMinionPage is not called (" + AN + "main.ts:245), so the tailscale program is never started, also when it is installed on the machine, and no page address is announced. The page stays on 127.0.0.1:4480.",
+          "The refusal for a foreign Host (" + AN + "minion_pages.ts:542) says in a local group: this page opens on this machine only (127.0.0.1).",
+          "joinFromFleetStatus passes network, not_connected, overlord_addr and overlord_host on; " + AP + "mission/src/minionui/ui.ts carries them to GET /mission/api/join.",
+          "Join page in a local group: the words 'main machine' where a Tailscale group keeps 'overlord'; joined, the two facts of screen 11b; with a not-connected reason, the block of screen 11c with the address, the name and the set-address line.",
+          "Tailscale group: nothing changes; the existing tests stay green unchanged."],
+   test="main.test.ts: a local status never calls the publish function (red on main: called); a Tailscale status still does (guard). minion_pages.test.ts: the Host refusal words in each kind. wire_ui_minion.test.ts and ui.test.ts: the four fields reach the page. join.test.mjs: the not-reachable block with address, name and command (red on main), the joined facts, and no word Tailscale, tailnet or overlord in a local group.",
+   out="putting a minion's page on the network (left out of 1.5.0), the Team page (ax29), the core, " + AN + "tailnet.ts."),
+
+ C(key="ax31", kind="build", who="t3-claude", pts=5, machine="ryzen", wave=9, after=["ax9", "ax24", "ax36"], go=GOLAN,
+   title="v1.5.0 ax31: the Windows installer asks once how machines connect, and sets up a local group with its firewall rules",
+   owns=["packaging/get/install.ps1", "packaging/get/test-install.ps1", "scripts/test_install.py", "scripts/test_install_overlord.py",
+         "scripts/test_install_service.py", LEARN],
+   accept=PSACC + " && python3 -I scripts/test_install_overlord.py && python3 -I scripts/test_install_service.py && echo accept-ok",
+   steps=["Design: section D6 of " + AX20 + ", all of it; the exact words are screens 1, 2a (its first three lines), 2d, 2e and 3 of " + SCR + ". Built on install.ps1 as ax9 left it: find each place by its name.",
+          "-Network tailscale|local. A NEW main machine with no switch: a person is asked the one question (Enter means Tailscale); with nobody to ask it is Tailscale and one line says so. An upgrade never asks. A switch that differs from the existing group stops with the words of screen 3d, in either direction.",
+          "Local, main machine, all before anything is changed: it needs the system install (no Administrator: screen 3e); the address (one: use it; several: ask, or take -Address; none: 3b); a network Windows calls Public: 3a; port 4443 or 4222 taken: 3c.",
+          "Then: [fleet] gets network and local_subnets and no authkey_file; the two firewall rules of section D6; after the service is up the file <state>\\lan\\ca.crt goes into the machine's trusted roots; then the three lines of screen 2a and what trellisd setup prints.",
+          "-Uninstall removes the two rules and, from the machine's roots, every certificate named 'Kheira (<this machine>)', by name, so it also works after -Purge. -Check reports both when left.",
+          "Get-LocalNetworkPlan: a pure function, what was found in, ordered steps out, so the test runs under pwsh on Linux with no Windows command.",
+          "Join line with net local (ConvertFrom-TrellisJoinArg): authkey may be empty, overlord_addr is read; the minion gets network local and no local_subnets, the pin gets overlord_addr, no authkey file and no firewall rule are made. Words: screens 2d and 2e.",
+          "A Tailscale install comes out as today and writes no network key. " + PSBOTH],
+   test="test-install.ps1, red on main (no such function): Get-LocalNetworkPlan for one address, two (asks), none, a Public network, a taken port and no Administrator (each stops); the firewall step names both ports and the network; the uninstall plan removes both rules and the certificate by name; a t7 line with net local and no authkey parses and plans no authkey file; -Network local on a Tailscale machine and -Network tailscale on a local one stop before any step. Guard, new: the plan of a Tailscale install has no network key. The three python tests: the words they check, changed together with the script.",
+   out="install.sh (ax32), the core, changing Windows' network category, any run on Ryzen or effibit01."),
+
+ C(key="ax34", kind="build", who="t3-agy", pts=3, wave=12, after=["ax11", "ax27", "ax29", "ax30", "ax31"], go=GOLAN,
+   title="v1.5.0 ax34: the guides explain a group on a local network, and the two-machine test list is a file",
+   owns=["docs/INSTALL-WINDOWS.md", "docs/INSTALL.md", "docs/minion-remote-access.md", "packaging/get/README.md",
+         "docs/v1.5.0/local-network-test-checklist.md",   # NEW
+         LEARN],
+   accept="grep -q 'On a local network' docs/INSTALL-WINDOWS.md && grep -q 'local network' docs/INSTALL.md && grep -q 'local network' docs/minion-remote-access.md && grep -q 'Network' packaging/get/README.md && test -s docs/v1.5.0/local-network-test-checklist.md && echo accept-ok",
+   steps=["From " + AX20 + " (sections D4 to D8 and 'Left out of 1.5.0') and " + SCR + ". Plain words; the owner reads these pages. State only what the merged code does: read install.ps1, install.sh and the output of trellisd setup first and quote their messages exactly.",
+          "INSTALL-WINDOWS.md gets a part 'On a local network, without Tailscale': when to choose it (all machines in one home or office network; no account; not reachable from outside), the one question, the first link on the main machine itself, the address by name and by number and where a name does not work, the fingerprint and how to see it in each browser, adding a machine, adding a device, the certificate steps for Windows, iPhone and Android (marked: as the makers describe them), what happens when the main machine's address changes, the way back in (trellisd setup), and removing.",
+          "INSTALL.md: the same part when install.sh has --network; if it has not, one sentence instead: in this version a group on a local network is set up from Windows machines.",
+          "Say plainly what a local group does not have in 1.5.0: a machine outside the network, both kinds in one group, changing the kind of a group, a minion's own page from another device, Connect my browser, a password. And what the owner must know: anybody on the network can see that a Kheira is there, but not open it; the AI provider is still reached over the internet.",
+          "minion-remote-access.md: one part for a local group (the page stays on the machine; from another device use Operate). packaging/get/README.md: the switch -Network and the two new join-line fields, net and overlord_addr.",
+          "local-network-test-checklist.md: the list 'Test on a real local network' of " + AX20 + " as a table with an empty result column, one row per check, nothing run."],
+   test="the gate line: each guide has the new part and the checklist file exists. Red on main (no such part).",
+   out="product code; the Tailscale parts of the guides, which stay; docs/v1.5.0/README.md and the designs; docs/spec."),
 ]
 
 
