@@ -477,7 +477,7 @@ CARDS = [
          FD + "fleetd.go", FD + "fleetd_test.go", FD + "frontdoor_tls.go", FD + "frontdoor_tls_test.go", FD + "overlord.go", FD + "join_server.go",
          FD + "minion.go", FD + "rejoin.go", FD + "ops.go",
          FD + "lan_test.go",                          # NEW
-         "core/internal/registry/registry.go", "core/internal/registry/invites_test.go", "schema/v1/core-api.json", LEARN],
+         "core/internal/registry/registry.go", "core/internal/registry/invites_test.go", "schema/v1/core-api.json", "core/internal/lannet/cert_test.go", LEARN],
    accept=ACC("go"),
    steps=["Design: sections D1 and D3 of " + AX20 + " (D3: the part 'Built by ax24'). With no new key in the config file every line of today's behaviour stays: a Tailscale group must not notice this card.",
           "The two keys of section D1. local_subnets is needed on the MAIN machine only; a minion has none. fleetd.Config (" + FD + "fleetd.go:68) learns the kind. serveFleet (" + CT + "fleet.go:46) builds the node of ax22 with the certificate of ax23; tests still replace it through newFleetNode. The name given to both is the computer's own name (os.Hostname, first label, lower case), not the name fleetd.Hostname makes (" + FD + "fleetd.go:148-167).",
@@ -486,7 +486,9 @@ CARDS = [
           "Join (" + FD + "join_server.go:69): a key with no registry row joins only with a valid invite. A read-only InviteState in the registry; refuse before join.Evaluate with reason invite_required, so nothing is written.",
           "Status: the new fields of section D1 on RealmStatus and fleet.status, left out in a Tailscale group. Then: cd core && go run ./internal/api/gen.",
           "A local minion never runs rejoinTailnet (" + FD + "rejoin.go:161) and never makes the tailnet words of " + FD + "fleetd.go:216. When it cannot find the main machine it sets the reason of screen 11c with setNotConnected and clears it when the link is up. A wrong key at the address (ErrImpostor from Dial) is recorded as peer_rejected, not filtered out as unreachable (" + FD + "minion.go:447, :470).",
-          "Quote the core_size line before and after."],
+          "Quote the core_size line before and after.",
+          "SIZE, firm: at most 380 new core lines (scripts/core_size.sh before and after). ax22 and ax23 took twice their plan; what is left under the owner's ceiling of 60,000 is shared out over five cards. Reuse, no second helper, short comments. If it cannot fit, stop and say what you would drop.",
+          "From the reviews of ax22 and ax23: pass fleetd.PortFrontDoor as Config.Port on a machine; never call Ensure while no address is inside the networks (it would record a change that did not happen); in cert_test.go TestTLSRoundTripOnLoopback set Time: clk.now in the client config."],
    test="lan_test.go, two real cores on 127.0.0.1 with no Tailscale code started, red on main (unknown key network): the tests listed in section D3 under 'Tests of ax24'. Guards, green before and after: the existing fleetd tests, TestCoreAPISchemaMatchesGenerated, and a new one that the status JSON of a Tailscale group has no new key.",
    out="the install line and doctor (ax35), the owner's sign-in (ax25), the installers, the pages, a group with both kinds of machine."),
 
@@ -499,7 +501,8 @@ CARDS = [
           "Its two plain messages in a local group (screen 9e of " + SCR + "): the files for new machines are missing (today: " + FD + "invite.go:77), and the Linux one. A Linux line is made only when the install.sh in the files for new machines has the line '# kheira-local-network 1'.",
           "trellisd node invite (" + CT + "fleet.go:186) with --authkey-file in a local group: one line, 'not used in a group on a local network', exit 2.",
           "Doctor in a local group (runDoctorFleet, " + CT + "fleet.go:517; fleet.doctor, " + FD + "ops.go:314): the three checks about Tailscale are not run and nothing is printed in their place; a policy file given there gets the same one line, and doctor goes on.",
-          "Quote the core_size line before and after."],
+          "Quote the core_size line before and after.",
+          "SIZE, firm: at most 120 new core lines (scripts/core_size.sh before and after). ax22 and ax23 took twice their plan; what is left under the owner's ceiling of 60,000 is shared out over five cards. Reuse, no second helper, short comments. If it cannot fit, stop and say what you would drop."],
    test="invite_test.go, red on main: a local line has no authkey and has net and overlord_addr; the two plain messages; a Linux line with and without the marker. Guard, new and green before: the JSON of a Tailscale line has exactly today's eleven keys. fleet_test.go: the two switches, and doctor prints no line with the word tailnet in a local group.",
    out="the installers that read the line (ax31, ax32), the Team page, core/cmd/trellisd/doctor.go (another card's file: do not edit it)."),
 
@@ -517,7 +520,8 @@ CARDS = [
           "Signed out: a page request goes to the sign-in page, an API call gets 401. Open without a session: GET of exactly the five files section D4 lists.",
           "Host (" + FD + "canvas.go:184): a private address of this machine, the machine name, <name>.local. localhost, 127.0.0.1 and ::1 are refused: a cookie there is sent to every program on this machine.",
           "Both proxies (" + FD + "mission.go:51, " + FD + "canvas.go:98) remove the cookie __Host-kheira before a request goes to the agent side. A call with an add-on origin is refused, and POST /mission/api/browser/ticket gets the one line and the JSON form of section D8.",
-          "One ledger event per device added or signed out. Quote the core_size line before and after."],
+          "One ledger event per device added or signed out. Quote the core_size line before and after.",
+          "SIZE, firm: at most 560 new core lines (scripts/core_size.sh before and after). ax22 and ax23 took twice their plan; what is left under the owner's ceiling of 60,000 is shared out over five cards. Reuse, no second helper, short comments. If it cannot fit, stop and say what you would drop."],
    test="owner_local_test.go and the gate tests, a real front door on 127.0.0.1 with TLS, red on main: the tests listed in section D4 under 'Tests of ax25', among them TestLocalhostHostIsRefused, TestAgentSideNeverSeesTheSecret, TestDeadOwnerLinkGoesToTheLinkPage and TestSignOutEndsOpenStreams. Guard: every existing canvas, mission and setup test of a Tailscale group stays green unchanged.",
    out="codes for more devices and the device list (ax26), the pages (ax28, ax29), the add-on signing in (1.5.1), a password (left out)."),
 
@@ -534,7 +538,8 @@ CARDS = [
           "GET /ops/owner/devices: id, name, added, last used, last address, and which one is this browser. DELETE /ops/owner/devices/{id} ends that device at once, its open streams too; removing this browser is a sign-out.",
           "GET /ops/setup (" + FD + "frontdoor_setup.go:31) gains for a local group the fields section D4 lists. The answer of a Tailscale group stays byte for byte as today.",
           "GET /ca.crt (a download called kheira-certificate.crt) and GET /ca.json (name, sha1, sha256 of the authority): open to everybody, over https only.",
-          "Ledger: device added by code, device removed, code killed by wrong tries. Quote the core_size line before and after."],
+          "Ledger: device added by code, device removed, code killed by wrong tries. Quote the core_size line before and after.",
+          "SIZE, firm: at most 400 new core lines (scripts/core_size.sh before and after). ax22 and ax23 took twice their plan; what is left under the owner's ceiling of 60,000 is shared out over five cards. Reuse, no second helper, short comments. If it cannot fit, stop and say what you would drop."],
    test="owner_devices_test.go, red on main: the tests listed in section D4 under 'Tests of ax26', among them TestFiveWrongTriesKillTheCode, TestRemovedDeviceIsOutAtOnce (it holds an open stream while it removes the device), TestRoutesAre404InATailscaleGroup and TestSetupStatusOfATailscaleGroupIsUnchanged.",
    out="the pages, the commands on the main machine (ax27), a password, renaming a device."),
 
@@ -547,7 +552,8 @@ CARDS = [
           "trellisd setup --sign-out-all (local group only): writes the time into <state>/owner-signout-all, does not touch the device list, prints 'Every device is signed out now.' and the block. In a Tailscale group: one plain line that it is not used there, exit 2.",
           "trellisd setup --status in a local group prints owner_login, get_dir_ok, network, address and name. In a Tailscale group the text stays as today.",
           "trellisd realm set-address <address> on a machine of a local group: a private address only; writes it into the pin (realm.PinStore.UpdateOverlord), keeps the key, and says that no restart is needed and Kheira tries it within a minute. In a Tailscale group: a plain line, exit 2.",
-          "In a local group: the column of node list (" + CT + "fleet.go:449) is MACHINE KEY, and the message at " + CT + "fleet.go:299 says 'the main machine's Kheira must be running (its key goes into the pin)'. All commands stay admin only."],
+          "In a local group: the column of node list (" + CT + "fleet.go:449) is MACHINE KEY, and the message at " + CT + "fleet.go:299 says 'the main machine's Kheira must be running (its key goes into the pin)'. All commands stay admin only.",
+          "SIZE, firm: at most 170 new core lines (scripts/core_size.sh before and after). ax22 and ax23 took twice their plan; what is left under the owner's ceiling of 60,000 is shared out over five cards. Reuse, no second helper, short comments. If it cannot fit, stop and say what you would drop."],
    test="setup_test.go and fleet_test.go, red on main: the setup block of a local group word for word, with and without local_name, and no word Tailscale or tailnet in it; --sign-out-all writes the file and leaves the device list alone; set-address changes the pin's address and keeps its key. Guards, new and green before: the exact output of setup, setup --status and node list in a Tailscale group.",
    out="the installers (they only show what this command prints), the pages, changing the kind of a group."),
 
