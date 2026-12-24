@@ -2,6 +2,9 @@
 
 For version 1.4.7. Set up the main machine first, then add the others one at a time.
 
+**Installing on Windows? Start with [Installing Kheira on Windows](INSTALL-WINDOWS.md).** This page covers Linux, and
+upgrading, backing up and removing Kheira on both.
+
 > **How far this is tested (24 December 2026).** Upgrading existing Windows machines is done with these steps' own building
 > blocks on every release. The Linux agent-part script was run on a clean Ubuntu 24.04, without joining a main machine.
 > The Windows agent-part script is new: only its syntax was checked. A full install on a brand-new Windows computer
@@ -44,24 +47,8 @@ Add an exclusion for `C:\Program Files\Trellis` and `C:\ProgramData\Trellis` bef
 
 ## 2. The main machine (Windows)
 
-Open PowerShell with *Run as administrator*.
-
-1. Save the `tag:trellis-overlord` key in a text file, for example `C:\kheira\authkey.txt`.
-2. Install:
-
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.7\get\install.ps1 -Overlord -From C:\kheira\release-v1.4.7 -AuthKeyFile C:\kheira\authkey.txt
-   ```
-
-   It checks every file, installs the Windows service `TrellisBoot` and prints a one-time link.
-3. **Within 10 minutes**, start the agent part. Put your own Windows user name at the end:
-
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\windows-agent-part.ps1 -Agent overlord -User YourWindowsName
-   ```
-
-   It ends with `Kheira agent part is running (overlord)`.
-4. Delete `C:\kheira\authkey.txt`.
+Follow [Installing Kheira on Windows](INSTALL-WINDOWS.md), steps 1 to 4. That page has every command in order, with what you
+should see after each one.
 
 ## 3. First-time setup in the browser
 
@@ -90,12 +77,7 @@ and expires, so use it straight away.
 
 ### Windows
 
-1. Paste the line into an *administrator* PowerShell on the new machine.
-2. **Within 10 minutes**, run:
-
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\windows-agent-part.ps1 -Agent missioner -User YourWindowsName
-   ```
+Follow [step 5 of the Windows page](INSTALL-WINDOWS.md#5-add-a-minion).
 
 ### Ubuntu or Debian
 

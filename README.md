@@ -62,7 +62,8 @@ Tailscale network.
 | I want to | Read |
 |---|---|
 | learn the basics in ten minutes | [Quick guide](docs/QUICK-GUIDE.md) |
-| install, upgrade, back up or remove Kheira | [Installation](docs/INSTALL.md) |
+| install Kheira on Windows | [Installing on Windows](docs/INSTALL-WINDOWS.md) |
+| install on Linux, or upgrade, back up and remove Kheira | [Installation](docs/INSTALL.md) |
 | look up a screen, a chat command or a setting | [Manual](docs/MANUAL.md) |
 | see what was asked for and what changed | [Changelog](CHANGELOG.md) (detailed up to 1.2) and the [releases](https://github.com/n50sharp/trellis/releases) |
 
