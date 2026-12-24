@@ -10,6 +10,27 @@ Version 1.4.7 means the tag `v1.4.7`.
 
 Builders: read section 5 (the design) and your own card in the last section. The rest is the reasoning.
 
+**Corrected on 24 Dec 2026 after the review t_b0ee2c4d (Reach): verdict "changes", eight blocking findings.** I checked
+each finding in the code at `90b5dfb3`. All eight hold; none is refused. The section Cards at the end is rewritten and
+holds **the final cards of both designs** (13 cards, 54 points). Each change is marked "Corrected" at its place:
+
+| Finding | Where | Change |
+|---|---|---|
+| B1 | 5.6, card ax10 | The agent script carries a state or settings folder that a hand-made starter names over to the place the core gives, instead of starting on an empty one. |
+| B2 | 5.7 G8 | Going back to 1.4.7 by hand brings back the state and the settings only. The slots stay aside: a 1.4.7 core refuses to stage over a newer one. |
+| B3 | 5.4 step 5, card ax15 | The core starts the agent part at every start when its unit is enabled and not active, with no memory of who stopped it. |
+| B4 | ax0 4.3, card ax3 | See ax0. |
+| B5 | ax0 4.5, card ax7 | See ax0. |
+| B6 | 5.3 | Starter 2 also exports `TRELLIS_AUX_STATE` and `TRELLIS_AUX_CONFIG`, so a 1.4.7 agent part keeps Talk. |
+| B7 | ax0 4.3, cards ax9 and ax11 | See ax0. |
+| B8 | cards ax17 and ax11 | The container test file is vetted with its own build tags; the guide check no longer forbids text its own step asks for. |
+| N3, N4 | card ax6 | The version fallback on Linux; the record of shared skills after a move. |
+| N5 | 5.10, cards ax4 and ax14 | A reserved name is refused where a new name is made, not in the rule that also runs on reading. |
+| N6, N7 | 5.4 | C3 reads the file the unit really starts; the mover acts only on the system state folder. |
+| Too much | 5.4, 5.5, 5.8 | Dropped: the user-install part of the mover (C5), the two file lists and their comparison, the sandbox rule, the doctor check, renaming an unused old folder aside, the rig rename, the message for a backup with neither folder. Moved to a later version: the uninstall and `--check` part. |
+| One rule | 5.2 | The settings folder rule is the same in the core and on the agent side. |
+| Owner | OWNER DECIDES | All five points are decided. |
+
 Proof words, as in ax0:
 
 - **VERIFIED (code)**: I read it in the code; file and line are given. Nothing was run.
@@ -145,6 +166,11 @@ agent part runs all the while.
   (`core/internal/install/install.go:103-116`; `packaging/get/install.sh:147-157`). Its slots folder is
   `~/.local/share/trellis/aux`, made by `ctl stage` (`install.sh:326`, `:227`). It has no settings folder and no socket
   folder called `aux`.
+- **Corrected (review, section 4): the line above is wrong.** `trellisd ctl` refuses anyone who is not root
+  (`core/cmd/trellisd/main.go:122-124`), so on a user install `ctl stage` fails, `install.sh` prints "aux bundle not
+  staged" and goes on (`install.sh:227-234`), and `~/.local/share/trellis/aux` is never made. VERIFIED (run, by the
+  reviewer, as a normal user): `E_FORBIDDEN: admin command requires root or Administrator privileges`, rc=1. A Linux
+  user install has no folder called `aux` at all, so nothing is moved there.
 - No script starts an agent part on a Linux user install: `docs/install/linux-agent-part.sh` writes into
   `/etc/systemd/system` and `/usr/local/sbin` (`:65`, `:73`). The core does not start one either: `NewKeeper` has no
   caller outside tests (`git grep "NewKeeper("`).
@@ -251,7 +277,8 @@ Windows 11: NOT TESTED.
 - Cost: about 250 lines in the core (3,500 are free, L12), one new starter text.
 - Risk: low. Until the move, nothing on disk changes and every way back works as today. After it, the only core that
   can come back knows both sets of names.
-- Rollback: automatic ways all work (5.7). Going back to 1.4.7 by hand after the move needs four `mv` lines (5.7, G8).
+- Rollback: automatic ways all work (5.7). Going back to 1.4.7 by hand after the move is a short list of hand steps
+  (5.7, G8).
 
 ### E. Two movers: shell in the package scripts for the first way, Go in the core for the second
 
@@ -284,8 +311,9 @@ writes the rule twice. F trades the safety net for speed; the owner may choose i
 | Agent state (skills, voice files, databases) | `/var/lib/trellis/aux/state` | `/var/lib/trellis/auxiliary/state` (it moves with the slots) |
 | Settings | `/etc/trellis/aux` | `/etc/trellis/auxiliary` |
 | Sockets | `/run/trellis/aux/{aux,pane,canvas}.sock` | `/run/trellis/auxiliary/...` |
-| Slots of a user install | `~/.local/share/trellis/aux` | `~/.local/share/trellis/auxiliary` |
 | Settings file, Linux and Windows | `<settings>/aux.toml` | `<settings>/auxiliary.toml` |
+
+Corrected: the row "slots of a user install" is gone. A Linux user install never has that folder (L7).
 
 A new machine never makes the old ones: the core makes the slots folder by the rule of 5.2, the agent script takes all
 its paths from the core (5.3), and every default in the code is the new name (cards ax5, ax6, ax16).
@@ -299,6 +327,9 @@ move still resolves:
 - **State** on Linux: `<Slots>/state`.
 - **Settings** on a Linux system install: `/etc/trellis/auxiliary` if it holds a file, else `/etc/trellis/aux` if it
   exists, else the new one. An empty new folder that somebody made by hand must not hide the real settings.
+  Corrected: this is the one rule for a settings or state folder on both sides. The agent side (card ax6) uses the same
+  words: the new folder when it holds a file, else the old one when it exists, else the new one. The earlier text of
+  card ax6 said "when the new default does not exist", which differed.
 - **Sockets** on a Linux system install: `/run/trellis/<the last name of Slots>`. The sockets follow the slots, because
   the old starter, which cannot ask, always pairs old slots with old sockets.
 - **Settings file**: `<Settings>/auxiliary.toml` if it exists, else `<Settings>/aux.toml` if it exists, else the new one.
@@ -327,14 +358,22 @@ else
 	SLOTDIR=/var/lib/trellis/aux/$S AGENT_STATE=/var/lib/trellis/aux/state
 	AGENT_CONF=/etc/trellis/aux AGENT_RUN=/run/trellis/aux
 fi
+export TRELLIS_AUX_STATE="$AGENT_STATE" TRELLIS_AUX_CONFIG="$AGENT_CONF"
 exec "$B/node" "$SLOTDIR/node_modules/@trellis/aux-node/src/main.js" \
 	--socket /run/trellis/core/aux.sock --aux-socket "$AGENT_RUN/aux.sock" \
 	--aux-config "$AGENT_CONF" --aux-state "$AGENT_STATE" --interval-ms 1000
 ```
 
 - It asks the installed core. A 1.4.7 core does not know the question and exits 2 (ax0 E7); then the old rule applies,
-  which is what a 1.4.7 core needs.
-- The two exported names make any agent part listen where this core dials, a 1.4.7 one too (L3).
+  which is what a 1.4.7 core needs. VERIFIED (run, by the reviewer): `trellisd 1.4.7 (f3ae9e1e)`, `ctl slot-dir --sh`,
+  rc=2, nothing on stdout.
+- The two exported socket names make any agent part listen where this core dials, a 1.4.7 one too (L3).
+- Corrected (B6): the line `export TRELLIS_AUX_STATE=... TRELLIS_AUX_CONFIG=...` is new. The voice folder comes from
+  `TRELLIS_AUX_STATE` or a fixed path, never from `--aux-state`
+  (`auxiliary/packages/mission/src/voice/assets.ts:114-130`, `auxiliary/packages/mission/src/voice/server.ts:101`).
+  VERIFIED (run, 24 Dec): `git show v1.4.7:aux/packages/mission/src/voice/assets.ts | grep -n TRELLIS_AUX_STATE` gives
+  line 118, so 1.4.7 does the same. Without the line a 1.4.7 agent part that returns after the move looks for its voice files in
+  `/var/lib/trellis/aux/state/voice`, which is gone, and Talk is lost.
 - The values the core prints hold no space and no quote on a system install; the core prints them in single quotes.
 - The file name, the unit and the log do not change.
 
@@ -345,18 +384,24 @@ With no path given at all, the default is the new folder (card ax16).
 ### 5.4 Who moves what, and when
 
 The core moves the folders, at the start of `trellisd serve`, after the ledger is open and before it reads the slots or
-opens any socket. Nowhere else: a running core holds resolved paths (`core/cmd/trellisd/ctl_stage.go:190-209`).
+dials an agent socket. Nowhere else: a running core holds resolved paths (`core/cmd/trellisd/ctl_stage.go:190-209`).
+
+Corrected (N7): the mover acts only when the core's state folder is the system one (`/var/lib/trellis/core`). A core
+that a test or a rig starts with another `--state-dir` touches nothing under `/etc/trellis` or `/run/trellis`.
 
 It moves only when **all** of these hold. If one does not, nothing on disk changes, the machine works as before by rule
-5.2, and one plain line in the log says which:
+5.2, and one plain line in the log says which (`agent folders: not moved: <reason>`):
 
 | | Condition | Why |
 |---|---|---|
 | C1 | An old folder is in use (old slots with `state.json`, or old settings) and its new name is free or an empty folder. | Else there is nothing to do. An empty folder in the way is removed first. |
-| C2 | No `trellisd.lkg`, or its version is 1.5.0 or newer. No readable version counts as older. | A 1.4.7 core that came back would find nothing (L6). |
-| C3 | No unit `trellis-aux.service`; or its starter already has the line `# kheira-starter 2`; or the starter is, byte for byte, the one 1.4.x wrote (L4). | A starter made by hand is never rewritten (L4 shows two such shapes). |
+| C2 | No `trellisd.lkg`, or its version is 1.5.0 or newer, read as `trellis-boot` reads it (`core/internal/boot/boot.go:248-261`: the signature file, else the file's own answer to `version`). No readable version counts as older. | A 1.4.7 core that came back would find nothing (L6). |
+| C3 | No unit `trellis-aux.service`; or the file its `ExecStart` names already has the line `# kheira-starter 2`; or that file is, byte for byte, the one 1.4.x wrote (L4). Corrected (N6): the mover reads which file the unit really starts, not a fixed path. | A starter made by hand is never rewritten (L4 shows two such shapes). |
 | C4 | The agent part is not running; or it stops within 20 seconds of `systemctl stop trellis-aux.service`. | It has the databases open and would make the old folders again. |
-| C5 | User install only: no helper is registered for the old folder (its unit file names `--aux-root <root>/aux`). | Only root can change what the helper allows (L7). |
+
+Corrected (too much): C5, the helper of a user install, is dropped. A user install has no agent folder (L7). It could
+not have worked either: `install.sh` restarts the core (`packaging/get/install.sh:329`) before it registers the helper
+(`:336`), so the condition would have blocked for ever.
 
 What has a file open, and why it is stopped at that moment (VERIFIED (code), NOT VERIFIED by a run; checklist L3):
 
@@ -369,45 +414,70 @@ The steps, each one step of the disk, with the parent folder synced after it:
 
 | Step | What | If the power goes after it |
 |---|---|---|
-| 1 | Note the list of files (name and size) in the settings folder and in `state/`, and the active slot. | Nothing changed. |
-| 2 | Write starter 2 beside the old one and rename it into place; the old text is kept as `trellis-aux-run.bak-<date>`. | Starter 2 with old folders: it asks the core, the core says old. Works. |
-| 3 | Rename `/var/lib/trellis/aux` to `/var/lib/trellis/auxiliary`. Slots and state move together. | New slots, old settings. Each resolves by its own rule (5.2). The next start finishes. |
-| 4 | Rename `/etc/trellis/aux` to `/etc/trellis/auxiliary`. | All new. |
-| 5 | Remove `/run/trellis/aux` (only dead sockets; `/run` is emptied at every machine start anyway). | - |
-| 6 | Check (5.5). Write the ledger event `release.folders_moved` and one log line that starts with `agent folders:`. | The move is done; the record is missing. The next start sees nothing to do. |
-| 7 | Once the core is listening, start the agent part again, if C4 stopped it. | The unit is enabled, so a machine start brings it up. |
+| 1 | Write starter 2 beside the old one and rename it into place; the old text is kept as `trellis-aux-run.bak-<date>`. | Starter 2 with old folders: it asks the core, the core says old. Works. |
+| 2 | Rename `/var/lib/trellis/aux` to `/var/lib/trellis/auxiliary`. Slots and state move together. | New slots, old settings. Each resolves by its own rule (5.2). The next start finishes. |
+| 3 | Rename `/etc/trellis/aux` to `/etc/trellis/auxiliary`. | All new. |
+| 4 | Remove `/run/trellis/aux` (only dead sockets; `/run` is emptied at every machine start anyway). Write the ledger event `release.folders_moved` and one log line, `agent folders: moved`. | The move is done; the record may be missing. The next start sees nothing to do. |
+| 5 | Once the core is listening: if the unit `trellis-aux.service` is enabled and not active, start it. **At every start of a system install, whether or not this start moved anything.** | The unit is enabled, so a machine start brings it up. |
+
+Corrected (too much): the earlier steps 1 and 6, two file lists and their comparison, are dropped. A rename cannot drop
+a file, so the comparison could never fail.
+
+Corrected (B3): step 5 used to say "start the agent part again, if C4 stopped it". That fact lived in the memory of one
+core process. If that core exits between the stop and READY (any `return 1` in `core/cmd/trellisd/main.go:516-694`),
+`trellis-boot` starts it again (`core/internal/boot/boot.go:87-142`), the new start finds nothing to move and starts
+nothing, and systemd does not restart a unit that was stopped with `systemctl stop` (READ: systemd.service manual,
+`Restart=`). The agent part then stays down, and after its trial the new bundle is rolled back and banned for no fault
+of its own (`core/internal/release/confirm.go:100-102`). The same hole opens when the stop takes longer than the 20
+seconds of C4: the stop job goes on and nobody starts the unit afterwards. So the start has no memory: enabled and not
+active means start it (`systemctl start --no-block`), at every core start. An owner who wants the agent part off
+disables the unit.
 
 READ (rename(2) manual): a rename inside one folder is one step; after a crash the entry has the old name or the new
 one. NOT VERIFIED by cutting power. A folder that is its own mount point cannot be renamed; the mover then leaves it,
 says so, and the machine keeps working by rule 5.2.
 
-If an old folder appears again beside a new one that is in use (somebody followed an old guide), the next start renames
-the unused old one to `slots-old-<date>` or `settings-old-<date>` beside it, with one line. Nothing is deleted.
+Corrected (too much): an old folder that appears again beside a new one that is in use is left where it is. The rule
+of 5.2 keeps the new one in use, and the log line of C1 says the old one is unused. It is not renamed aside.
 
 ### 5.5 How "nothing lost, one copy" is checked
 
-1. **By the mover (step 6).** The old paths no longer exist. `state.json` in the new place parses and names the same
-   active slot. The two file lists of step 1 are equal to the lists read again from the new places. The result and the
-   two counts go into the ledger event and the log line. A difference is logged as an error; nothing is undone, because a
-   rename cannot drop a file.
-2. **By `trellisd doctor`, at any time** (card ax17), one check "agent folders": ok when no folder or file called `aux`
-   is in use; a note with the reason when the old names are still in use (C2, C3, C5); a failure when an old and a new
-   folder both hold files.
-3. **By the owner or the orchestrator**, checklist L (5.12): the number of skills and the hashes of the settings files
+Corrected (too much): shortened to what can really fail.
+
+1. **By the way it is done.** Every folder is renamed, never copied, so there is no moment with two copies and no file
+   can be left behind. The log line `agent folders: moved` and the ledger event `release.folders_moved` record it; the
+   line `agent folders: not moved: <reason>` says why a machine still has the old names.
+2. **By the owner or the orchestrator**, checklist L (5.12): the number of skills and the hashes of the settings files
    before and after.
+3. **By a real container**, the case in card ax17: a machine laid out as 1.4.7 does it, with a skill file and a settings
+   file, has both at the new paths with the same hashes after the first start.
+
+The doctor check "agent folders" of the first version is dropped: the reason is in the log.
 
 ### 5.6 The two ways
 
 **The package on the machine** (the guide's five lines, or `install.sh` again). No new line for the owner:
 
 1. `dpkg -i`: `prerm` stops the core, and systemd stops the agent part with it (L4, READ). `postinst` removes a kept old
-   core (card ax19: a person is installing, so `trellisd.lkg` belongs to an older state), then starts the new core.
-2. That first start moves the folders (5.4): C2 holds, the agent part is stopped, the starter is the known one.
-3. The guide's next lines stage the new bundle, now into the new folder, and start both. Starter 2 asks the core.
+   core (card ax10: a person is installing, so `trellisd.lkg` belongs to an older state), then starts the new core.
+2. That first start moves the folders (5.4): C2 holds, the agent part is stopped, the starter is the known one. Once it
+   listens, the core starts the agent part (step 5), still the old bundle, now from the new folder.
+3. The guide's next lines stop the core (and with it the agent part), stage the new bundle into the new folder, and
+   start both. Starter 2 asks the core.
 
 So the first way moves in the same step. If C3 fails (a starter made by hand), nothing moves, the machine works, and
-`doctor` says: run `sh linux-agent-part.sh <overlord|missioner>` once. That is the one case that needs a person, and
-only on a machine that was set up by hand before 23 Dec 2026 (L4).
+the log line says: run `sh linux-agent-part.sh <overlord|missioner>` once. That is the one case that needs a person,
+and only on a machine that was set up by hand before 23 Dec 2026 (L4).
+
+Corrected (B1): as first written, that repair lost the agent's skills. A hand-made machine can keep its state somewhere
+else: the demo container's starter passes `--aux-state /var/lib/trellis/aux-state` (L4). The agent script wrote a
+starter with the state folder the core gives and made that folder empty (`docs/install/linux-agent-part.sh:27`, `:40`,
+`:70`), so the agent would have started on an empty state with the real one left behind unused, and the backup reads
+the default folder too (`core/internal/backup/restore.go:273`). The script now reads `--aux-state` and `--aux-config`
+from the starter the unit runs today, before it writes anything. Where one differs from what the core gives: if the
+core's folder is missing or empty, the old folder is renamed into place; if both hold files, the script stops with a
+plain line that names both and changes nothing. The next core start then finds starter 2 and moves the folders. Card
+ax10.
 
 **The update from the Overlord.** It cannot move in the same step: the kept core is then 1.4.7 (C2). Nothing on disk
 changes; core 1.5.0 finds the old folders by rule 5.2; the old starter is right; the 1.5.0 agent part keeps its sockets
@@ -424,11 +494,11 @@ know both names (5.7, G6).
 | G1 | From the Overlord, 1.4.7 to 1.5.0; the new agent part fails its trial | Nothing was moved. The core switches back in the old folder. | Yes, as today. |
 | G2 | The same; the new core fails 3 starts | 1.4.7 comes back, finds everything where it left it, and decides the trial. | Yes, as today. |
 | G3 | The same machine, weeks later, the core fails 3 starts | 1.4.7 comes back. Still nothing was moved (C2). The settings file is `auxiliary.toml` by then (5.9); the 1.5.0 agent part reads it, a 1.4.7 core never does. | Yes. |
-| G4 | Package upgrade; the new agent part fails its trial | The core switches back inside the new folder. The 1.4.7 agent part gets every path from starter 2, the two socket names included, and still finds `aux.toml` (5.9). | Yes. NOT VERIFIED on a machine: checklist L6. |
+| G4 | Package upgrade; the new agent part fails its trial | The core switches back inside the new folder. The 1.4.7 agent part gets every path from starter 2, the two socket names and (corrected, B6) the state and settings names included, and still finds `aux.toml` (5.9). | Yes. NOT VERIFIED on a machine: checklist L6. |
 | G5 | Package upgrade; later the core fails 3 starts | No kept core: `trellis-boot` keeps trying. The same as a new machine, and as ax0 G5. | No automatic way back. Known. |
-| G6 | From the Overlord, 1.5.0 to 1.5.1: the machine moves at that start | Agent trial fails: back to the 1.5.0 bundle in the new folder. Core fails: 1.5.0 comes back and knows both names. | Yes. |
+| G6 | From the Overlord, 1.5.0 to 1.5.1: the machine moves at that start | Agent trial fails: back to the 1.5.0 bundle in the new folder. Core fails: 1.5.0 comes back and knows both names. Corrected (B3): a core that dies in the middle of the move no longer leaves the agent part stopped; the next start starts it (5.4 step 5). | Yes. |
 | G7 | Power cut in the middle of a move | 5.4, last column. | Yes. |
-| G8 | The owner wants 1.4.7 back after the move | By hand, both units stopped: `mv` the three folders and the settings file back to their old names, install the 1.4.7 package, run the 1.4.7 `linux-agent-part.sh`. | Reasoned from L4 and L6. NOT VERIFIED: never run. |
+| G8 | The owner wants 1.4.7 back after the move | Corrected (B2). By hand, both units stopped, as root: (1) `mkdir /var/lib/trellis/aux`, then `mv /var/lib/trellis/auxiliary/state /var/lib/trellis/aux/state`. (2) `mv /etc/trellis/auxiliary /etc/trellis/aux`, and if there is one, `mv /etc/trellis/aux/auxiliary.toml /etc/trellis/aux/aux.toml`. (3) Install the 1.4.7 package and stage the 1.4.7 bundle with the guide's lines: the 1.4.7 core makes fresh slots in `/var/lib/trellis/aux`. (4) Run the 1.4.7 `linux-agent-part.sh` within 10 minutes: it writes the old starter. (5) Delete `/var/lib/trellis/auxiliary`: only the unused 1.5.0 slots are left in it. The slots are **not** moved back: their `state.json` says the active part is 1.5.0, and a 1.4.7 core refuses to stage anything that is not newer (`core/internal/release/release.go:301-312`). VERIFIED (run, by the reviewer, with the real 1.4.7 binary): `E_STALE_EPOCH: release: version "1.4.7" is not greater than current "1.5.0"`. One known limit: the record of which shared skills were installed starts again, because the skills folder path changes back (card ax6 fixes this for 1.5.0 only). | Reasoned from L4, L6 and `release.go:142-150`. NOT VERIFIED: never run. |
 
 Mixed pairs on Linux. "Folders" is what is on disk.
 
@@ -439,32 +509,41 @@ Mixed pairs on Linux. "Folders" is what is on disk.
 | 1.5.0 | 1.4.7 | old | old | old, by the constants of 1.4.7 | Works (G1). |
 | 1.4.7 | 1.5.0 | old | old | old, as two rows up | Works (G2, G3). |
 | 1.5.0 | 1.5.0 | 2 | new | new | Works. |
-| 1.5.0 | 1.4.7 | 2 | new | new, by the two exported names | Works (G4). |
-| 1.5.0 | any | 2 | old | old: the core says so | Works (a cut after step 2, or C2 not yet met). |
+| 1.5.0 | 1.4.7 | 2 | new | new, by the two exported names | Works (G4). Talk too, by the exported state name (B6). |
+| 1.5.0 | any | 2 | old | old: the core says so | Works (a cut after step 1, or C2 not yet met). |
 | 1.4.7 | any | 2 | old | old: the core exits 2, the old rule applies | Works. |
-| 1.4.7 | any | 2 | new only | - | Broken. Cannot arise by itself: C2 and card ax19 leave no 1.4.7 core to come back. By hand: G8. |
+| 1.4.7 | any | 2 | new only | - | Broken. Cannot arise by itself: C2 and card ax10 (the package removes a kept old core) leave no 1.4.7 core to come back. By hand: G8. |
+
+The two rows with the old starter and a 1.5.0 agent part depend on card ax16, so ax16 ships in the same release as ax3.
 
 ### 5.8 The rest of step 5
 
-- **User install on Linux.** Only the slots folder is called `aux` (L7). The same mover renames it at a core start, with
-  conditions C1, C2 and C5; there is no agent unit and no starter. With `--isolation` the move waits until
-  `install.sh --isolation` is run again: that step is root's, and it registers the helper with the folder the core uses
-  (ax0 card ax4). A person is needed there by design.
-- **Admin helper.** ax0 card ax4 stands: its default folder comes from `release.SlotsDir`.
-- **Guard.** ax0 card ax4 stands: the new slots folder is added, the old line stays while old machines exist. Nothing
-  more: the state is inside the slots folder (L2).
-- **Sandbox rule.** `sandbox.go:235` also allows `/run/trellis/auxiliary/` and `/var/run/trellis/auxiliary/`. The old two
-  stay. Added to card ax4.
+Corrected after the review: the card names are the final ones, and four parts are dropped.
+
+- **User install on Linux.** Nothing to do. A user install has no folder called `aux` (L7, corrected), so the mover does
+  not act there and there is no condition for the helper.
+- **Admin helper.** Its default folder comes from `release.SlotsDir` (card ax3). A helper that is already registered
+  keeps its argument.
+- **Guard.** The new slots folder is added, the old line stays while old machines exist (card ax4). Nothing more: the
+  state is inside the slots folder (L2).
+- **Sandbox rule.** Dropped. No code binds an agent to a folder under `/run/trellis/aux` (L3), so `sandbox.go:235`
+  stays as it is.
 - **Schema text.** `schema/v1/aux-api.json:10`, `:24`, `:25`, `:29`, `:30`, `:33`: the new paths and file name, with "until
   1.4.7: ..." beside each. Card ax16.
-- **Doctor.** Defaults from the rule and either file name: card ax5. The new check of 5.5: card ax17.
-- **Backup and restore.** The Linux defaults come from the rule (L8). The names inside a backup are ax0 card ax5.
-- **Test rigs.** Unchanged, the rigs keep passing: they write the old layout by hand, the core finds it by rule 5.2,
-  and their own starter fails C3, so nothing moves. Card ax18 moves `e2e009` to the new names and adds one case that
-  proves the mover in a real container; `e2e008` stays on the old names on purpose, as the proof that an old machine
-  with a hand-made starter keeps working. The gate can only compile them (L9); the orchestrator runs them.
+- **Doctor.** Defaults from the rule and either file name: card ax5. The new check "agent folders" is dropped (5.5).
+- **Backup and restore.** The Linux defaults come from the rule (L8). The names inside a backup change too (card ax5).
+  A backup that has neither folder is skipped without a word, as today; the message for it is dropped.
+- **Test rigs.** Unchanged, and they keep passing: they write the old layout by hand, the core finds it by rule 5.2,
+  and their own starter fails C3, so nothing moves. That is also the proof that a machine with a hand-made starter
+  keeps working. The rigs are not moved to the new names (dropped: it was only naming). One new case proves the mover
+  in a real container on a standard 1.4.7 layout (card ax17). The gate cannot run a container; it vets the new file
+  with the tags `e2e` and `privileged` (corrected, B8: every file in `core/e2e/e2e009` starts with
+  `//go:build e2e && privileged`, so the gate's usual vet never compiled them and broken code would have passed).
+  VERIFIED (run, 24 Dec, on main): `go vet -tags ts_omit_peerapiserver,e2e,privileged ./e2e/e2e009/ ./e2e/e2ekit/`
+  ends with rc=0 in 57 seconds. The orchestrator runs the case.
 - **Seen on the way.** `install.sh --uninstall --purge` leaves the agent folder with its skills, and `--check` then says
-  nothing is left (`packaging/get/install.sh:583-584`, `:458-531`). Card ax19 fixes both, under either name.
+  nothing is left (`packaging/get/install.sh:583-584`, `:458-531`). Not fixed in 1.5.0: it is a gap of today and a
+  separate fix. One line under "Later" in `docs/v1.5.0/README.md`.
 
 ### 5.9 The settings file `aux.toml`, on Linux and Windows
 
@@ -477,7 +556,8 @@ Mixed pairs on Linux. "Folders" is what is on disk.
   read it already (L10); its next start reads the new name. Card ax17.
 - **Going back.** During the trial the file still has its old name, so a 1.4.7 agent part that returns finds it (G4).
   A core that returns to 1.4.7 weeks later does not need it (G3). Going back by hand, on Linux (G8) or on Windows (ax0
-  4.4 G6), needs one more line: rename the file back, or the 1.4.7 agent part runs on defaults without a word.
+  4.4 G6, corrected there), needs one more line: rename the file back, or the 1.4.7 agent part runs on defaults without
+  a word.
 - **Both names present:** the new one is read; doctor says the other is ignored.
 - **A new machine** has no such file until the owner makes one, and every guide then says `auxiliary.toml` (card ax11).
 - **Old backups** restore: the file comes back as `aux.toml`, is read by the fallback, and is renamed at the next
@@ -487,25 +567,36 @@ NOT VERIFIED: that a normal Windows 11 refuses or accepts a file called `aux.tom
 
 ### 5.10 Names that people or agents choose
 
-- One list per language, used everywhere: `isWindowsReservedName` in `@trellis/aux-sdk`, and `winname.Reserved` in the
-  core. It is the list of `policy.go:757-775`, the widest of the four copies. The four copies of L11 then call it.
-- The six rules of L11 refuse such a name **on every system**, because a skill or an agent made on Linux travels to
-  Windows machines. The line the person or the agent sees: `"con" cannot be used as a name: Windows keeps it for itself.
+Corrected after the review (N5, and the gate's 600 seconds).
+
+- The list is the one of `policy.go:757-775`, the widest of the four copies. In the core it moves to `winname.Reserved`
+  and `policy.go` calls it (card ax4). On the agent side it is `isWindowsReservedName` in `@trellis/aux-sdk` (card
+  ax14). The two older TypeScript copies (`checkpoints/src/paths.ts:15`, `tools/src/workspace.ts:29`) stay as they are:
+  merging them is tidying, and it would bring two more packages into the gate.
+- A reserved name is refused **on every system**, because a skill or an agent made on Linux travels to Windows
+  machines. The line the person or the agent sees: `"con" cannot be used as a name: Windows keeps it for itself.
   Choose another.`
-- Only new names are refused. An agent or a skill that already has such a name still loads.
-- The builder checks the places of L11 marked NOT CHECKED, and says for each: refused now, safe by its first part, or
-  never a file name. Card ax14.
+- **Where** (N5): only where a new name is made. For an agent that is `accounts.Create`
+  (`core/internal/accounts/accounts.go:256`), not `ValidateName`: that one also runs on list, launch and remove
+  (`accounts.go:191`, `:313`, `:436`; `core/internal/proc/proc.go:311`), so an agent that already has such a name would
+  vanish. For a skill, an op, a skill's own file and a shared pack: the four places of card ax14. The agent side has no
+  place where a person picks a new agent name (`validateAgentName` is only used to look one up), so agents are covered
+  by the core alone.
+- Go and TypeScript are two cards (ax4, ax14), so each gate run stays well under 600 seconds.
+- The builder of ax14 checks the places of L11 marked NOT CHECKED, and says for each: refused now, safe by its first
+  part, or never a file name.
 
 ### 5.11 What stays, what this replaces in ax0, what I left out
 
 Stays called `aux`, beyond the list of ax0 4.6: the core's own socket `/run/trellis/core/aux.sock` (named by the core
 unit, `packaging/linux/trellis-boot.service:12`, and by every starter); the unit `trellis-aux.service`; the starter
 file `/usr/local/sbin/trellis-aux-run`; the files `aux.sock` and `/var/log/trellis/aux.log`. None is a folder, and they
-exist on Linux only. OWNER DECIDES 3.
+exist on Linux only. Decided: they stay (OWNER DECIDES 3).
 
 This file replaces in ax0: the last row of the "stays" table of 4.6 (the three Linux paths now move); "Way 3" of 4.3;
-the Linux lines of 4.2; OWNER DECIDES 2 (answered by the owner); the guess in E10 (L12). Card ax10 of ax0 is rewritten
-below.
+the Linux lines of 4.2; OWNER DECIDES 2 (answered by the owner); the guess in E10 (L12); and the whole section Cards
+(count, wave table, every card text). Each of those places in ax0 now has a line at its top that says so. One more
+difference, found by the review: ax0 4.4 G6 said "settings are not touched"; it now names the settings file (5.9).
 
 Left out, on purpose:
 
@@ -514,24 +605,39 @@ Left out, on purpose:
 - An automatic way from 1.5.0 back to 1.4.7 after the move (G8 is by hand).
 - Renaming `aux.toml` inside backups already written.
 - A one-step install for Linux (ax0 OWNER DECIDES 5 stands).
+- After the review: everything in the row "Too much" of the table at the top of this file.
 
 ### 5.12 Checklist L: the first Linux upgrade
 
-Only on Cheng's word; the demo container on the Linux box is the place. Write down each result.
+Only on Cheng's word; the demo container on the Linux box is the place. Write down each result. Corrected: L1, L3, L5
+and L9 follow the changes above.
 
 | | Do | Expect |
 |---|---|---|
-| L1 | Before: `ls /var/lib/trellis/aux/state/skills \| wc -l`, `sha256sum /etc/trellis/aux/agents/*.toml`, `trellisd ctl status`, `cat /usr/local/sbin/trellis-aux-run`, `ls /opt/trellis/bin` | Kept for the comparison. A starter that is not the 1.4.x text: stop, run the agent script first. |
+| L1 | Before: `ls /var/lib/trellis/aux/state/skills \| wc -l`, `sha256sum /etc/trellis/aux/agents/*.toml`, `trellisd ctl status`, `systemctl cat trellis-aux.service`, the file its `ExecStart` names, `ls /opt/trellis/bin` | Kept for the comparison. If the starter is not the 1.4.x text (a machine set up by hand): count the skills in the folder its `--aux-state` names instead, and expect step L3a. |
 | L2 | The guide's upgrade lines with the 1.5.0 package | Ends with both units active. |
-| L3 | `journalctl -u trellis-boot \| grep 'agent folders'` | One line: moved, with two equal file counts. |
+| L3 | `journalctl -u trellis-boot \| grep 'agent folders'` | One line: `agent folders: moved`. |
+| L3a | Only for a machine set up by hand: the line of L3 says `not moved` and names the agent script. Run `sh linux-agent-part.sh <overlord\|missioner>` from the 1.5.0 release, then L3 again | The script ends with "agent part is running"; then `agent folders: moved`. |
 | L4 | `ls -d /var/lib/trellis/aux /etc/trellis/aux /run/trellis/aux` | All three: no such file. |
-| L5 | The skill count and the hashes of L1, at the new paths; `trellisd doctor` | The same numbers; "agent folders" ok. |
-| L6 | Only if Cheng wants the rehearsal: make the new agent part fail in its first 10 minutes | The 1.4.7 agent part runs again from the new folder; the page opens. |
+| L5 | The skill count and the hashes of L1, at the new paths | The same numbers. |
+| L6 | Only if Cheng wants the rehearsal: make the new agent part fail in its first 10 minutes | The 1.4.7 agent part runs again from the new folder; the page opens; Talk still works. |
 | L7 | After 12 minutes: `ls /etc/trellis/auxiliary` | `auxiliary.toml` if there was an `aux.toml`; none called `aux.toml`. |
 | L8 | Restart the machine | Both units active; L4 still holds. |
-| L9 | A second machine, updated from the Overlord instead | Old names stay, doctor gives the reason (a kept core 1.4.7), everything works. |
+| L9 | A second machine, updated from the Overlord instead | Old names stay, the log line gives the reason (a kept core 1.4.7), everything works. |
 
 ### OWNER DECIDES
+
+**DECIDED (orchestrator, 24 Dec 2026: "All owner decisions listed by both designs: take the recommended answer").**
+
+| | Decision |
+|---|---|
+| 1 | Accepted: a Linux machine updated from the Overlord moves at the update after 1.5.0. Option F is not built. |
+| 2 | Yes: the package removes a kept old core when it is installed (card ax10). The price is G5. |
+| 3 | The files `aux.sock` and `aux.log`, the unit `trellis-aux.service` and the starter's file name stay. |
+| 4 | Accepted, with B1 fixed first: a machine whose starter was made by hand moves once the agent script was run on it. |
+| 5 | Yes: names such as `con` are refused on Linux too. |
+
+The points as they were put:
 
 1. **A Linux machine updated from the Overlord moves at the update after 1.5.0, not at 1.5.0 itself.** Until then it
    works and keeps the old names. Recommended: accept; it keeps the automatic way back to 1.4.7. The other way is
@@ -547,45 +653,84 @@ Only on Cheng's word; the demo container on the Linux box is the place. Write do
 
 ## Cards
 
-Fifteen build cards replace the nine of ax0: ax7, ax8 and ax9 stand as written there; ax3, ax4, ax5, ax6, ax10 and ax11
-change and are written out in full; ax14 to ax19 are new. ax12 stays held; only its `after` changes, to
-`["ax9", "ax17"]`, because it shares `core/cmd/trellisd/main.go` with ax15 and ax17. 61 points without ax12.
+**These are the final cards of v1.5.0, for both designs.** They replace the nine cards of ax0 and the fifteen of the
+first version of this file. 13 build cards, 54 points, in waves 2 to 6 (17 cards and 70 points with ax1, ax0, ax13 and
+ax2, which exist already). ax12 is not built now (planned for 1.5.1). The same text, as code, is in
+`/home/ngom/trellis-demo/.deploy/1.5.0/v150_cards_next.py`; the orchestrator moves it into `scripts/v150_cards.py` when
+the cards are released.
 
-Every `owns` path was checked with `git ls-files` at `6daab4eb`; NEW marks a file that does not exist yet. I pasted the
-block, with ax7, ax8, ax9 and ax12 of ax0, into a scratch copy of `scripts/v150_cards.py` and ran its dry run; the result
-is in the handoff.
+Every `owns` path was checked against `git ls-files` at `90b5dfb3`; NEW marks a file that does not exist yet. The dry
+run of the card script with these cards is quoted in the handoff: no file owned twice in a wave, shared files chained,
+at most three factory cards in a wave, every body within the limit.
 
 | Wave | Cards |
 |---|---|
-| 2 | ax2 (already planned), ax3, ax14 |
-| 3 | ax4, ax6, ax7 |
-| 4 | ax5, ax8, ax15 |
-| 5 | ax9, ax10, ax16 |
-| 6 | ax17, ax18, ax19 |
-| 7 | ax11 |
-| held | ax12 |
+| 2 | ax2 (exists), ax3, ax6 |
+| 3 | ax7, ax15, ax16 |
+| 4 | ax4, ax5, ax8 |
+| 5 | ax9, ax10, ax17 |
+| 6 | ax11, ax14 |
 
-What changed in each card of ax0:
+`install.ps1` goes ax7, ax8, ax9 in a chain; `core/cmd/trellisd/main.go` goes ax3, ax15, ax17. ax4 and ax14 depend on
+nothing but ax1 and can be pulled into an earlier wave when a place is free.
 
-| Card | Change |
-|---|---|
-| ax3 | The rule now gives every place (5.2); `ctl slot-dir` gets `--sh`. |
-| ax4 | Plus the sandbox rule. |
-| ax5 | Now after ax3, wave 4, 5 points: plus the Linux defaults and the settings file name in doctor. |
-| ax6 | Now after ax14, 5 points: plus the Linux defaults for state and settings, and the settings file under either name. |
-| ax10 | Rewritten: the starter text and every path come from the core. After ax15, wave 5. |
-| ax11 | 3 points, wave 7: plus the Linux pages, the file name in five guides, checklist L. |
+What happened to each card of the two earlier lists:
 
-ax17 also carries the doctor check of 5.5, because it needs the mover of ax15 and the defaults of ax5.
+| Card | Points | Now |
+|---|---|---|
+| ax3 | 5 | The rule, `ctl slot-dir`, the helper default (from the old ax4), and the ban fix (B4). |
+| ax4 | 3 | New content: the guard (from the old ax4) and the core's refusal of a reserved agent name (the Go half of the old ax14, N5). The sandbox rule is dropped. |
+| ax5 | 4 | As before, without the message for a backup with neither folder. |
+| ax6 | 5 | As before, with one rule for the folders, the version fallback (N3) and the record of shared skills (N4). No longer waits for ax14. |
+| ax7 | 4 | System install only (B5); owns `scripts/test_install.py` (N2). |
+| ax8 | 5 | As in ax0. |
+| ax9 | 5 | Plus the upgrade of a minion without a join line (B7) and the kept core's own version (N8). An unused old folder is not renamed aside. |
+| ax10 | 5 | Plus the hand-made starter's state folder (B1) and the package's removal of a kept old core (from the old ax19). |
+| ax11 | 3 | The check asks only for what the guides must say (B8); the minion upgrade is one line (B7); G6 and G8 as corrected (N1, B2). It no longer owns `docs/v1.5.0/README.md`. |
+| ax12 | - | Not built in 1.5.0. Planned for 1.5.1. |
+| ax14 | 3 | The TypeScript half only: skills, ops, shared packs. The refusal sits where a new name is made (N5). |
+| ax15 | 5 | Without the user install, the file lists and the rename aside; C3 reads `ExecStart` (N6); system state folder only (N7); the start without memory (B3); starter 2 exports the state and settings names (B6). |
+| ax16 | 3 | As before; waits only for ax6. |
+| ax17 | 4 | The settings file rename, without the doctor check; plus the container case of the old ax18, vetted with its own tags (B8). |
+| ax18 | - | Merged into ax17. The rig is not renamed. |
+| ax19 | - | The package part is in ax10. The uninstall and `--check` part leaves 1.5.0. |
+
+PowerShell cards (ax7, ax8, ax9) are best built on a Windows box. Each says what must hold on both systems: the
+installer runs under Windows PowerShell 5.1 and pwsh 7, and its test file passes under pwsh on Linux, where the gate
+runs it, and on Windows.
+
+How long each gate line takes, from the review's measurements (mission 63-104 s, aux-node 61-126 s, agent-runtime
+about 47 s, small packages 2-5 s, `go` 4 to 5 minutes) and my own runs on 24 Dec (`scripts/test_install.py` 33 s,
+`packaging/get/test-install.ps1` under pwsh 38 s, the vet of `e2e009` 57 s). The gate stops at 600 s.
+
+| Card | Gate line runs | About |
+|---|---|---|
+| ax3, ax4, ax5, ax15 | `go` | 4 to 5 min |
+| ax17 | `go`, then the vet with the e2e tags | 5 to 6 min |
+| ax6 | mission, aux-node, memory, agent-runtime, canvas | 3 to 5 min |
+| ax16 | aux-node, canvas, cli | 1 to 2.5 min |
+| ax14 | aux-sdk, skills, mission | 1 to 2 min |
+| ax7, ax8, ax9 | the pwsh test file and one or two python files | 1.5 min |
+| ax10, ax11 | python files, or grep | seconds |
 
 ```python
+# For scripts/v150_cards.py, after ax2. GO150, D, F, LEARN, ACC and C are that script's own.
 GOLX = GO150 + ("\n\nOWNER DECISION (Cheng, 24 Dec 2026, verbatim): 'No even for linux rename it.' Applied: on Linux too no folder "
                 "called aux is left once a machine was upgraded.")
 GONAMES = GO150 + ("\n\nOWNER QUESTION (Cheng, 24 Dec 2026, verbatim): 'Make sure it not just aux, is there any other word that win11 dont "
                    "accept and use by kheira.'")
-AX13 = "docs/v1.5.0/ax13-linux-folders.md"
-AX0 = "docs/v1.5.0/ax0-installed-folder-and-installer.md"
+GOBOTH = GOLX + GONAMES[len(GO150):]
+AX13 = D + "ax13-linux-folders.md"
+AX0 = D + "ax0-installed-folder-and-installer.md"
 AP = "auxiliary/packages/"
+GO = "/home/ngom/.local/bin/go"
+PSACC = "pwsh -NoProfile -File packaging/get/test-install.ps1 && python3 -I scripts/test_install.py"
+PSBOTH = ("Best built on a Windows box. True on both systems: install.ps1 runs under Windows PowerShell 5.1 (powershell.exe, the guide's "
+          "command) and under pwsh 7; packaging/get/test-install.ps1 passes under pwsh on Linux with no Administrator and no Windows-only "
+          "command (the gate runs it there) and on Windows, where you run it yourself in the worktree (it works in temp folders); both "
+          "files stay plain ASCII with LF line ends. The python tests of the gate run on Linux: if you cannot run them, say NOT RUN.")
+
+# ---- Final build cards, after the review t_b0ee2c4d (docs/v1.5.0/ax13-linux-folders.md, section Cards). 13 cards, 54 points. ----
 
 C(key="ax3", kind="build", who="t3-claude", pts=5, wave=2, after=["ax1"], go=GOLX,
   title="v1.5.0 ax3: the core finds the agent slots, state, settings and sockets under either name, and tells the starter",
@@ -594,50 +739,18 @@ C(key="ax3", kind="build", who="t3-claude", pts=5, wave=2, after=["ax1"], go=GOL
         "core/internal/release/slots_test.go",       # NEW
         "core/cmd/trellisd/serve_proc.go", "core/cmd/trellisd/main.go", "core/cmd/trellisd/ctl_ops.go",
         "core/cmd/trellisd/ctl_ops_test.go", "core/cmd/trellisd/pane.go", "core/internal/api/pane_tools.go",
-        "core/internal/api/pane_tools_test.go", LEARN],
+        "core/internal/api/pane_tools_test.go", "core/internal/install/isolation.go", "core/internal/install/isolation_test.go", LEARN],
   accept=ACC("go"),
-  steps=["Design: " + AX0 + " sections 4.1 and 4.2, and " + AX13 + " section 5.2. Why: a new machine makes no folder called aux; a machine that has one keeps working untouched.",
-         "release.SlotsDir(root): the new folder when it holds state.json; else the old one when it holds state.json; else the new one. NewManager (release.go:141), ReadStatus (release.go:199) and activeAuxSlot (serve_proc.go:65) use it. No other product line joins the name.",
-         "One function gives every place, each by its own rule (section 5.2): slots; state (Linux: inside the slots); settings (Linux: /etc/trellis/auxiliary if it holds a file, else /etc/trellis/aux if it exists, else new); sockets (Linux: /run/trellis/<last name of the slots folder>). It takes the settings parent and the run parent as arguments, so tests use temp folders. The core's two dial defaults use it: pane.go:32 and pane_tools.go:23.",
-         "trellisd ctl slot-dir: prints the folder of the active slot, exit 0; exit 1 and a plain line when none is active. --cmd prints 'set SLOT=' and 'set SLOTDIR=' for Windows. --sh prints six single-quoted lines for a shell: SLOTDIR, AGENT_STATE, AGENT_CONF, AGENT_RUN, TRELLIS_PANE_SOCKET, TRELLIS_CANVAS_SOCKET (what this core dials). It only reads; it opens no ledger. Add it to the usage text.",
-         "Nothing is moved, copied or deleted in this card, and no folder is made in a place that is not in use. Windows results stay as ax0 says.",
-         "Quote the line of CORE_SIZE_SKIP_BINARY_CHECK=1 bash scripts/core_size.sh before and after (56,448 of 60,000 on 24 Dec)."],
-  test="slots_test.go TestFreshRootUsesAuxiliary (red on main: the folder is made under aux), TestOldFolderStaysInUse, TestBothFoldersNewWins, TestPlacesEachByItsOwnRule: new slots with old settings gives the new state, the old settings and the new run folder. ctl_ops_test.go TestCtlSlotDir, plain, --cmd and --sh, for a new root, an old root and no active slot (red on main: exit 2). pane_tools_test.go: with old slots the pane socket default is under the old run folder.",
+  steps=["Design: " + AX13 + " section 5.2 and " + AX0 + " section 4.1. Why: a new machine makes no folder called aux; a machine that has one keeps working untouched.",
+         "release.SlotsDir(root): the new folder (auxiliary) when it holds state.json; else the old one (aux) when it holds state.json; else the new one. NewManager (release.go:141), ReadStatus (release.go:199), activeAuxSlot (serve_proc.go:65) and the admin helper's default folder (isolation.go:44; a helper already registered keeps its argument) use it. No other product line joins the name.",
+         "One function gives every place, each by its own rule: slots; state (Linux: inside the slots folder); settings (Linux: /etc/trellis/auxiliary when it holds a file, else /etc/trellis/aux when it exists, else the new one); sockets (Linux: /run/trellis/<last name of the slots folder>). It takes the settings parent and the run parent as arguments, so tests use temp folders. The core's two dial defaults use it: core/cmd/trellisd/pane.go:32 and core/internal/api/pane_tools.go:23.",
+         "trellisd ctl slot-dir: prints the folder of the active slot, exit 0; exit 1 and a plain line when none is active. --cmd prints 'set SLOT=' and 'set SLOTDIR=' for Windows. --sh prints six single-quoted lines for a shell: SLOTDIR, AGENT_STATE, AGENT_CONF, AGENT_RUN, TRELLIS_PANE_SOCKET, TRELLIS_CANVAS_SOCKET (the last two: what this core dials). It only reads; it opens no ledger. Add it to the usage text.",
+         "Stage (release.go:316-319): a banned bundle is refused only while another slot is active (state.Current is not empty). With nothing active there is nothing to protect, and a new machine whose first trial failed must be able to take the same bundle again when the installer is run again.",
+         "Nothing is moved, copied or deleted in this card, and no folder is made in a place that is not in use. Quote the line of CORE_SIZE_SKIP_BINARY_CHECK=1 bash scripts/core_size.sh before and after (56,448 of 60,000 on 24 Dec)."],
+  test="slots_test.go TestFreshRootUsesAuxiliary (red on main: the folder is made under aux), TestOldFolderStaysInUse, TestBothFoldersNewWins, TestPlacesEachByItsOwnRule (new slots with old settings gives the new state, the old settings, the new run folder). release_test.go TestStageAgainAfterFailedFirstTrial (red on main: E_CONFLICT, quarantined) and a guard: with another slot active the banned bundle is still refused. ctl_ops_test.go TestCtlSlotDir, plain, --cmd and --sh, for a new root, an old root and no active slot (red on main: exit 2). isolation_test.go: a root with auxiliary/state.json gives --aux-root <Root>/auxiliary (red on main).",
   out="moving a folder, the installer, the starter text, the guard, backups, doctor."),
 
-C(key="ax4", kind="build", who="t3-claude", pts=3, wave=3, after=["ax3"], go=GOLX,
-  title="v1.5.0 ax4: the built-in guard, the admin helper and the sandbox rule know the new agent folders",
-  owns=["core/internal/policy/builtin/hardline.cedar", "core/internal/policy/policy_test.go",
-        "policy/golden/77_hardline_write_new_slots_dir_linux_forbid.json",     # NEW
-        "policy/golden/78_hardline_write_new_slots_dir_windows_forbid.json",   # NEW
-        "policy/golden/79_hardline_write_old_slots_dir_windows_forbid.json",   # NEW
-        "core/internal/accounts/testdata/outside_paths.json",
-        "core/internal/install/isolation.go", "core/internal/install/isolation_test.go",
-        "core/internal/sandbox/sandbox.go", "core/internal/sandbox/sandbox_linux_test.go", LEARN],
-  accept=ACC("go"),
-  steps=["Design: sections E2 and 4.6 of " + AX0 + ", and section 5.8 of " + AX13 + ".",
-         "hardline.cedar rule hl-harness-paths (lines 62 and 67): also forbid write and delete under /var/lib/trellis/auxiliary and *:/programdata/trellis/auxiliary. The old lines stay: old machines use the old folder. The Linux agent state is inside the slots folder, so it is covered.",
-         "outside_paths.json: add the two new slot paths beside lines 53-54.",
-         "isolation.go:44: the helper's default folder comes from release.SlotsDir(Root). An already registered helper keeps its argument; say so in the handoff.",
-         "sandbox.go:235: a bind may also name a path under /run/trellis/auxiliary/ or /var/run/trellis/auxiliary/. The two old ones stay. The core socket folder stays refused.",
-         "If a pinned policy hash changes in a test, change the pin and name it in the handoff."],
-  test="the two new golden files, red on main (not forbidden by hl-harness-paths), green after; file 79 is a guard, green before and after. isolation_test.go: a root with auxiliary/state.json gives --aux-root <Root>/auxiliary (red on main), a root with only the old folder gives the old one. sandbox_linux_test.go: /run/trellis/auxiliary/bus is allowed (red on main), /run/trellis/core still refused.",
-  out="the installer, renaming the --aux-root flag, any protocol word."),
-
-C(key="ax5", kind="build", who="t3-claude", pts=5, wave=4, after=["ax3"], go=GOLX,
-  title="v1.5.0 ax5: backup, restore and doctor use the new agent folders and file name, and old backups still restore",
-  owns=["core/internal/backup/backup.go", "core/internal/backup/restore.go", "core/internal/backup/backup_test.go",
-        "core/internal/backup/restore_test.go", "core/cmd/trellisd/doctor_aux.go", "core/cmd/trellisd/doctor_aux_test.go", LEARN],
-  accept=ACC("go"),
-  steps=["Design: sections E3, E9 and 4.6 of " + AX0 + "; sections L8, 5.2 and 5.9 of " + AX13 + ".",
-         "backup.go:80-81: a new backup writes the agent settings and state under auxiliary/config and auxiliary/state. restore.go:185-186: take the new names when the backup has them, else the old ones. A backup with neither, on a machine that has agent settings, says so in the result.",
-         "Defaults when no flag and no variable is set. Windows: <ProgramData>\\Trellis\\auxconf (backup.go:143, doctor_aux.go:210) and \\auxstate (restore.go:271); the old default is used when it exists and the new one does not. Linux: from the rule of ax3 (backup.go:145, restore.go:273, doctor_aux.go:31 and :33), so a moved machine is backed up from its new folders. Functions take the system name, so both cases run in the tests.",
-         "doctor: the settings file is auxiliary.toml, else aux.toml (doctor_aux.go:223, :231); with both, say that aux.toml is ignored.",
-         "The manifest stays v 1."],
-  test="backup_test.go TestBackupHasNoFolderCalledAux (red on main). restore_test.go TestRestoreOldNames (a guard, green before and after). TestWindowsDefaultsAreTheInstalledFolders and TestLinuxDefaultsFollowTheMove (red on main). doctor_aux_test.go: auxiliary.toml is read, aux.toml alone is still read (red on main for the first).",
-  out="the backup key, what a backup holds, moving or renaming anything on disk, doctor's new check (ax17), the agent-side defaults (ax6)."),
-
-C(key="ax6", kind="build", who="t3-claude", pts=5, wave=3, after=["ax14"], go=GOLX,
+C(key="ax6", kind="build", who="t3-claude", pts=5, wave=2, after=["ax1"], go=GOLX,
   title="v1.5.0 ax6: the agent side reads version, state, settings and its settings file under the new names or the old",
   owns=[AP + "mission/src/web/version.ts", AP + "mission/src/web/version.test.ts",
         AP + "aux-node/src/memory.ts", AP + "aux-node/src/memory.test.ts",
@@ -645,75 +758,37 @@ C(key="ax6", kind="build", who="t3-claude", pts=5, wave=3, after=["ax14"], go=GO
         AP + "memory/src/model-files.ts", AP + "memory/src/model-files.test.ts",
         AP + "agent-runtime/src/default_rules.ts", AP + "agent-runtime/src/default_rules.test.ts",
         AP + "mission/src/voice/assets.ts", AP + "mission/src/voice/assets.test.ts",
+        AP + "mission/src/plan/skills_sync.ts", AP + "mission/src/plan/skills_sync.test.ts",
         AP + "canvas/src/server/config.ts",
         AP + "canvas/src/server/config.test.ts",     # NEW
         LEARN],
   accept=ACC("mission", "aux-node", "memory", "agent-runtime", "canvas"),
-  steps=["Design: sections E2, E3 and 4.6 of " + AX0 + "; sections L1, L10, 5.1 and 5.9 of " + AX13 + ".",
-         "version.ts:84 readReleaseStateVersion: read <root>/auxiliary/state.json, else <root>/aux/state.json.",
-         "Defaults when no argument and no variable is given. Agent state (memory.ts:38 and :54, model-files.ts:13 and :95, default_rules.ts:86-88, voice/assets.ts:114 and :121): Linux /var/lib/trellis/auxiliary/state, Windows <ProgramData>\\Trellis\\auxstate. Agent settings (aux-node config.ts:18 and :71, canvas config.ts:6 and :27): Linux /etc/trellis/auxiliary, Windows <ProgramData>\\Trellis\\auxconf. When the new default does not exist and the old one does, use the old one.",
+  steps=["Design: sections E2, E3 and 4.6 of " + AX0 + "; sections L1, L10, 5.1, 5.2 and 5.9 of " + AX13 + ".",
+         "version.ts:84 readReleaseStateVersion: the parent of the agent state folder, then auxiliary/state.json, else aux/state.json, else state.json in that parent itself (on Linux the state folder is inside the slots folder, so today's path never exists there).",
+         "Defaults when no argument and no variable is given. Agent state (memory.ts:38 and :54, model-files.ts:13 and :95, default_rules.ts:86-88, voice/assets.ts:114 and :121): Linux /var/lib/trellis/auxiliary/state, Windows <ProgramData>\\Trellis\\auxstate. Agent settings (aux-node config.ts:18 and :71, canvas config.ts:6 and :27): Linux /etc/trellis/auxiliary, Windows <ProgramData>\\Trellis\\auxconf. One rule everywhere, the core's: the new folder when it holds a file, else the old one when it exists, else the new one.",
          "The settings file: read auxiliary.toml, else aux.toml (aux-node config.ts:646, canvas config.ts:89). An error names the file that was read (config.ts:458, :474, :476). Comments and messages say auxiliary.toml.",
+         "skills_sync.ts:247-249 forgets what it installed when the skills folder path differs from the stored one. A path that differs only by the folder name aux against auxiliary is the same folder after a move: keep the record and store the new path.",
          "Let each function take the platform, the variables and an 'exists' check as optional arguments, so both systems run in the tests on Linux. Change the text in place; do not merge the copies in this card.",
          "List in the handoff every other place under the packages that still builds a path with a folder or file called aux, and why you left it. The socket defaults are card ax16."],
-  test="version.test.ts: only auxiliary/state.json gives the version (red on main: empty); only the old one still does; both, the new wins. One test per default file, for linux and win32 with no variable (red on main). config.test.ts: auxiliary.toml is read; aux.toml alone is still read; with both the new one wins (red on main for the first and third).",
+  test="version.test.ts: only auxiliary/state.json gives the version (red on main: empty); only the old one still does; both, the new wins; state.json beside state/ is read (red on main). One test per default file, for linux and win32 with no variable (red on main). config.test.ts: auxiliary.toml is read; aux.toml alone is still read; with both the new one wins (red on main for the first and third). skills_sync.test.ts: a stored path under /var/lib/trellis/aux/state and a folder under /var/lib/trellis/auxiliary/state keeps the install record (red on main).",
   out="any rename of a package, flag or variable; renaming a file on disk (ax17); the sockets (ax16); the core."),
 
-C(key="ax10", kind="build", who="t3-claude", pts=3, wave=5, after=["ax15"], go=GOLX,
-  title="v1.5.0 ax10: the Linux agent script takes every path and its starter from the core; the old Windows script is a notice",
-  owns=["docs/install/linux-agent-part.sh", "docs/install/windows-agent-part.ps1", "scripts/regress-page-chat/remote.sh",
-        "scripts/test_agent_part.py",                # NEW
-        LEARN],
-  accept=ACC(py="scripts/test_agent_part.py"),
-  steps=["Design: sections L4, 5.3 and 5.6 of " + AX13 + ". It replaces card ax10 of the ax0 design.",
-         "linux-agent-part.sh lines 26-28: no fixed path. Run 'trellisd ctl slot-dir --sh' and use what it prints for the slot (the node copy, line 35), the settings and the state (line 40). When the core gives no active slot: today's plain message, exit 1.",
-         "Lines 65-72: the starter is what 'trellisd ctl slot-dir --starter' prints, written beside the old file and renamed into place. The unit text does not change.",
-         "It works on a machine that still has the old folders (the core then prints the old paths) and on a new one (new paths). It makes no folder itself under a fixed name.",
-         "So the test can run without root: the bin folder and a root prefix come from two variables, unset in normal use.",
-         "docs/install/windows-agent-part.ps1 becomes a short notice that ends with exit 0: not needed since 1.5.0, the installer does this. scripts/regress-page-chat/remote.sh:16: no fixed slot path; ask the machine for it."],
-  test="scripts/test_agent_part.py (python, no root): runs the script in a temp root with a stand-in trellisd, node and systemctl that record their arguments. The stand-in prints new paths: the settings file lands under the new settings folder and the starter is the stand-in's text (red on main: the script reads /var/lib/trellis/aux/state.json and fails). It prints old paths: the old folders are used. No active slot: exit 1. The Windows script is the notice.",
-  out="install.sh and the package (ax19), moving any folder (ax15), the starter text itself (ax15)."),
+C(key="ax7", kind="build", who="t3-claude", pts=4, wave=3, after=["ax3"], go=GO150,
+  title="v1.5.0 ax7: the Windows system installer stops with a plain error when the agent part cannot be installed",
+  owns=["packaging/get/install.ps1", "packaging/get/test-install.ps1", "scripts/test_install_overlord.py", "scripts/test_install.py", LEARN],
+  accept=PSACC + " && python3 -I scripts/test_install_overlord.py && echo accept-ok",
+  steps=["Design: sections E8 and 4.5 of " + AX0 + ". Today install.ps1 prints one line and goes on at lines 396, 406, 411 and 413.",
+         "System install only. An install for one user (the default from a normal prompt, install.ps1:54 and :71-73) cannot stage the agent part: trellisd ctl needs Administrator (core/cmd/trellisd/main.go:122). It keeps today's behaviour, one line and a core-only install, and must still end with exit 0.",
+         "System install, before anything on the machine is changed: fetch and check the agent bundle, its signature and owner-keys.json with the other files. Not in SHA256SUMS, not fetched or a wrong checksum stops the installer with a plain line and a non-zero exit code.",
+         "Also before any change: the bundle's version against the installed agent part (trellisd ctl status). Older: stop, plain line. The same: say 'already at <version>' and do not stage. No agent part yet: stage.",
+         "After the change has begun: a refused ctl stage or a failed copy of owner-keys.json ends the installer with a plain error. A machine that had an agent part gets its service started again first.",
+         "A new switch -CoreOnly installs without the agent part and says so in one line; the existing fake-bundle tests use it.",
+         "scripts/test_install.py:337-343 checks exact words of install.ps1 ('core-only install' among them) and runs at the merge: keep it green, and change it together with the words.",
+         "Plain words for the owner: 'agent part', never 'aux bundle'. Exit codes stay as in the header of install.ps1. " + PSBOTH],
+  test="test-install.ps1: the whole script in system mode with -From <a bundle whose list names the agent files but the tar is missing> -WhatIf ends non-zero and names the agent part (red on main: exit 0, 'checks passed'); the same bundle with -CoreOnly ends 0; the same bundle in user mode ends 0 with the core-only line; the same version already installed plans no staging.",
+  out="starting the agent part (ax8), the upgrade of an existing machine (ax9), install.sh."),
 
-C(key="ax11", kind="build", who="t3-agy", pts=3, wave=7, after=["ax2", "ax9", "ax10", "ax17", "ax18", "ax19"], go=GOLX,
-  title="v1.5.0 ax11: the guides say one command on Windows, the new folder and file names, and the two test lists are files",
-  owns=["docs/INSTALL-WINDOWS.md", "docs/INSTALL.md", "packaging/get/README.md", "docs/v1.5.0/README.md", "docs/MANUAL.md",
-        "docs/voice.md", "docs/fleet-tail.md", "docs/minion-remote-access.md", "docs/traces.md",
-        "docs/v1.5.0/windows-test-checklist.md",     # NEW
-        "docs/v1.5.0/linux-test-checklist.md",       # NEW
-        LEARN],
-  accept="! grep -q 'within 10 minutes' docs/INSTALL-WINDOWS.md && ! grep -q 'windows-agent-part.ps1 -Agent' docs/INSTALL-WINDOWS.md && grep -q 'auxiliary' docs/INSTALL.md && ! grep -rq 'trellis/aux\\b' docs/INSTALL.md docs/MANUAL.md docs/voice.md && ! grep -q '`aux.toml`' docs/fleet-tail.md docs/minion-remote-access.md docs/traces.md && test -s docs/v1.5.0/windows-test-checklist.md && test -s docs/v1.5.0/linux-test-checklist.md && echo accept-ok",
-  steps=["From " + AX0 + " sections 4.4 to 4.7 and " + AX13 + " sections 5.1, 5.6, 5.7, 5.9 and 5.12. Plain words; the owner reads these pages.",
-         "INSTALL-WINDOWS.md: steps 3.3 and 3.4 become one, 5.3 and 5.4 become one; no 10 minutes; the problems table loses the two lines about the second script and gains the installer's new plain errors; removing Kheira no longer needs the two task lines.",
-         "INSTALL.md: the upgrade (Windows: the installer moves the folder. Linux: the same five lines, Kheira moves its folders by itself at the first start; a machine updated from the main machine keeps the old names until the update after 1.5.0). Going back to 1.4.7 (ax0 4.4 G6 and ax13 5.7 G8, both marked 'not yet tried'). Backup (a 1.5.0 backup restores in full only on 1.5.0 or later). The Linux voice folder (line 139).",
-         "The new Linux paths in MANUAL.md:229 and voice.md:124. The settings file is auxiliary.toml in fleet-tail.md, minion-remote-access.md and traces.md, with one line each: a file called aux.toml is still read and is renamed by Kheira.",
-         "docs/v1.5.0/README.md: correct the table and the list of names that stay; add what the owner decided on the open points of both designs.",
-         "Two files with an empty result column: checklists W and R of ax0 4.7, and checklist L of ax13 5.12. State only what the merged code does: read install.ps1, postinst and the mover first and quote their messages exactly."],
-  test="the accept line: the old two-step words and the old Linux paths are gone from the guides, the new names are there, both checklist files exist. Red on main (the guide says 'within 10 minutes').",
-  out="product code; the version number in the guides (the release does that); docs/spec."),
-
-C(key="ax14", kind="build", who="t3-claude", pts=5, wave=2, after=["ax1"], go=GONAMES,
-  title="v1.5.0 ax14: a name Windows keeps for itself (con, nul, prn, com1) is refused where a person or an agent chooses one",
-  owns=[AP + "aux-sdk/src/winname.ts",               # NEW
-        AP + "aux-sdk/src/winname.test.ts",          # NEW
-        AP + "aux-sdk/src/index.ts",
-        AP + "aux-node/src/config.ts", AP + "aux-node/src/config.test.ts",
-        AP + "skills/src/skills.ts", AP + "skills/src/skills.test.ts", AP + "skills/src/ops.ts", AP + "skills/src/ops.test.ts",
-        AP + "skills/src/spec.ts", AP + "skills/src/spec.test.ts",
-        AP + "mission/src/learn/share_pack.ts", AP + "mission/src/learn/share_pack.test.ts",
-        AP + "checkpoints/src/paths.ts", AP + "tools/src/workspace.ts", AP + "tools/src/workspace.test.ts",
-        "core/internal/winname/winname.go",          # NEW
-        "core/internal/winname/winname_test.go",     # NEW
-        "core/internal/accounts/accounts.go", "core/internal/accounts/accounts_test.go", "core/internal/policy/policy.go", LEARN],
-  accept=ACC("aux-sdk", "aux-node", "skills", "mission", "checkpoints", "tools", "go"),
-  steps=["Design: sections L11 and 5.10 of " + AX13 + ". Why: these names become file and folder names, and a skill or an agent made on Linux travels to Windows machines.",
-         "One list per language. Go: winname.Reserved(name), the list of policy.go:757-775 moved there (con, prn, aux, nul, com0-9, lpt0-9, the three raised digits, conin$, conout$, clock$; any letter case; the part before the first dot counts, spaces and dots at its end do not). TypeScript: isWindowsReservedName in @trellis/aux-sdk, the same list. policy.go, checkpoints/src/paths.ts:15 and tools/src/workspace.ts:29 call it; their own copies go.",
-         "Refuse such a name on every system, with this line: '\"con\" cannot be used as a name: Windows keeps it for itself. Choose another.' Places: AGENT_NAME_RE (aux-node/src/config.ts:19, validateAgentName), accounts.ValidateName (accounts.go:139), SKILL_NAME_RE (skills/src/skills.ts:49), the op name (skills/src/ops.ts:34), SPEC_NAME_RE (skills/src/spec.ts:32), the shared pack (mission/src/learn/share_pack.ts:37).",
-         "Only a new name is refused: an agent or a skill that already has such a name still loads and lists. Say in the handoff how each place tells the two apart.",
-         "Check the places section L11 marks NOT CHECKED (egress profile and pool names, provider names, vault names, app names, machine names, downloads, uploads). For each write in the handoff: refused now, safe by its fixed first part, or never a file name, with file:line. A place that needs a file outside owns is reported, not edited.",
-         "Import the list by package name (@trellis/aux-sdk), never by a relative path across packages."],
-  test="winname_test.go and winname.test.ts, the same table in both: con, CON, con.txt, 'con ', nul, prn, aux, com1, lpt9, conin$ are reserved; console, auxiliary, com10, nulls, a-con are not. Then one red-then-green test per place: creating an agent, a skill, an op and accepting a shared pack called con is refused with the plain line (red on main: accepted); an existing skill folder called con still loads.",
-  out="renaming anything that exists; the settings file aux.toml (ax6, ax17); Windows tests on a machine."),
-
-C(key="ax15", kind="build", who="t3-claude", pts=5, wave=4, after=["ax3"], go=GOLX,
+C(key="ax15", kind="build", who="t3-claude", pts=5, wave=3, after=["ax3"], go=GOLX,
   title="v1.5.0 ax15: on Linux the core moves the old agent folders to their new names by itself, at a start, when it is safe",
   owns=["core/internal/release/move_linux.go",       # NEW
         "core/internal/release/move_other.go",       # NEW
@@ -723,16 +798,17 @@ C(key="ax15", kind="build", who="t3-claude", pts=5, wave=4, after=["ax3"], go=GO
         "core/cmd/trellisd/main.go", "core/cmd/trellisd/ctl_ops.go", "core/cmd/trellisd/ctl_ops_test.go",
         "core/internal/events/events.go", "schema/v1/events.json", LEARN],
   accept=ACC("go"),
-  steps=["Design: sections 5.3, 5.4 and 5.5 of " + AX13 + ". Read the two tables of 5.4 first: the conditions and the steps are the card.",
-         "The starter text of section 5.3 lives once, in starter.go. 'trellisd ctl slot-dir --starter' prints it. The 1.4.x starter (docs/install/linux-agent-part.sh lines 66-70 at tag v1.4.7) is kept there as the one known old text.",
-         "The mover runs in trellisd serve after the ledger is open and before the core reads the slots or opens a socket. It takes its paths, the systemctl runner and the clock as arguments. Conditions C1 to C5 of section 5.4: when one fails nothing on disk changes and one plain log line, starting with 'agent folders:', says which. Export the same answer as a read-only question for doctor (ax17): moved, old names in use and why, or two copies.",
-         "Steps 1 to 7 of section 5.4 in that order: file lists, starter 2 (old text kept as .bak-<date>), rename slots, rename settings, remove the old run folder, check and record; the agent part is started again, if it was stopped, once the core is listening. Each rename is os.Rename with the parent folder synced. It resumes a half-done move. An old folder beside a new one in use is renamed aside (slots-old-<date>, settings-old-<date>); nothing is deleted.",
-         "The check of section 5.5 point 1; a new ledger kind release.folders_moved with the two file counts (events.go:75-79, schema/v1/events.json:168). A user install moves its slots folder only (C1, C2, C5).",
+  steps=["Design: sections 5.3 and 5.4 of " + AX13 + ". Read the two tables of 5.4 first: the conditions and the steps are the card.",
+         "The starter text of section 5.3 lives once, in starter.go; 'trellisd ctl slot-dir --starter' prints it. It exports TRELLIS_PANE_SOCKET, TRELLIS_CANVAS_SOCKET, TRELLIS_AUX_STATE and TRELLIS_AUX_CONFIG, so a 1.4.7 agent part finds its sockets and its voice files. The 1.4.x starter (docs/install/linux-agent-part.sh lines 66-70 at tag v1.4.7) is kept there as the one known old text.",
+         "The mover runs in trellisd serve after the ledger is open and before the core reads the slots or dials an agent socket. Only when the core's state folder is the system one (/var/lib/trellis/core): a core started with another --state-dir touches nothing under /etc/trellis or /run/trellis. It takes its paths, the systemctl runner and the clock as arguments.",
+         "Conditions C1 to C4 of section 5.4. When one fails nothing on disk changes and one plain log line says why: 'agent folders: not moved: <reason>'. C3 reads which file the unit really starts (ExecStart of trellis-aux.service): no unit, or that file has the line '# kheira-starter 2', or it is byte for byte the 1.4.x text. For a starter made by hand the line ends with: run linux-agent-part.sh once.",
+         "The steps of section 5.4 in that order: starter 2 (the old text kept as .bak-<date>), rename the slots folder (the state is inside it), rename the settings folder, remove the old run folder. Each rename is os.Rename with the parent folder synced. A half-done move is finished at the next start. Then one log line 'agent folders: moved' and a new ledger kind release.folders_moved (events.go:75-79, schema/v1/events.json:168).",
+         "Once the core listens, on a system install: when trellis-aux.service is enabled and not active, start it (systemctl start --no-block). At every start, with no memory of who stopped it, so a core that died after the stop, or a stop that took longer than 20 seconds, cannot leave the agent part down. Say in the handoff whether a start asked while the stop job still runs is carried out afterwards (the design could not verify it).",
          "Windows builds get an empty move_other.go. Quote the core_size line before and after."],
-  test="move_linux_test.go, real folders in a temp root, a recording systemctl: TestMovesAll (red on main: no such code) leaves no old path, equal file lists, starter 2, stop before the renames and start after; TestKeptOldCoreBlocks (trellisd.lkg.sig.json says 1.4.7: nothing changes, the reason is returned); TestHandMadeStarterBlocks; TestAgentPartWillNotStop; TestResumesAfterCut (new slots, old settings); TestOldFolderBesideNewIsSetAside; TestUserInstallWithHelperBlocks. starter_test.go: the text has the marker, asks the core, and falls back to the old paths.",
-  out="Windows (ax9 moves there); the package scripts (ax19); the settings file (ax17); a move while the core is serving."),
+  test="move_linux_test.go, real folders in a temp root, a recording systemctl: TestMovesAll (red on main: no such code) leaves no old path, starter 2, the stop before the renames and the start after; TestKeptOldCoreBlocks (trellisd.lkg.sig.json says 1.4.7: nothing changes, the reason is logged); TestHandMadeStarterBlocks (ExecStart names another file); TestAgentPartWillNotStop; TestResumesAfterCut (new slots, old settings); TestOtherStateDirTouchesNothing; TestCoreDiedAfterRename (folders already new, unit enabled and not active: this start starts it). starter_test.go: the text has the marker, asks the core, exports the four names and falls back to the old paths.",
+  out="Windows (ax9 moves there); a user install (it has no agent folder); the package script (ax10); the settings file (ax17); a move while the core is serving."),
 
-C(key="ax16", kind="build", who="t3-claude", pts=3, wave=5, after=["ax6", "ax15"], go=GOLX,
+C(key="ax16", kind="build", who="t3-claude", pts=3, wave=3, after=["ax6"], go=GOLX,
   title="v1.5.0 ax16: the agent side puts its sockets in the new folder, or beside the socket path it was given",
   owns=[AP + "aux-node/src/api.ts", AP + "aux-node/src/api.test.ts", AP + "aux-node/src/panes.ts", AP + "aux-node/src/panes.test.ts",
         AP + "canvas/src/server/config.ts", AP + "canvas/src/server/config.test.ts", AP + "canvas/src/server/index.ts",
@@ -744,59 +820,150 @@ C(key="ax16", kind="build", who="t3-claude", pts=3, wave=5, after=["ax6", "ax15"
          "Pass the folder as a hint, not as an explicit path, so the variable and the settings file still win over it.",
          "schema/v1/aux-api.json lines 10, 24, 25, 29, 30 and 33: the new Linux and Windows paths and the file name auxiliary.toml, with 'until 1.4.7: <old>' beside each. scripts/api_compat.py must still pass; say so with its output.",
          "Windows pipes do not change."],
-  test="panes.test.ts and config.test.ts (canvas): given /run/trellis/aux/aux.sock and nothing else, the pane and canvas sockets are in /run/trellis/aux (red on main for a new default, green for this case before and after: say which); given nothing, all three are under /run/trellis/auxiliary (red on main); TRELLIS_PANE_SOCKET and [canvas] socket still win. index.test.ts (cli): the default is the new path (red on main), and the old socket is used when only it exists.",
+  test="panes.test.ts and config.test.ts (canvas): given /run/trellis/aux/aux.sock and nothing else, the pane and canvas sockets are in /run/trellis/aux (a guard: say whether it is green before); given nothing, all three are under /run/trellis/auxiliary (red on main); TRELLIS_PANE_SOCKET and [canvas] socket still win. index.test.ts (cli): the default is the new path (red on main), and the old socket is used when only it exists.",
   out="the core's side (ax3), the starter (ax15), any pipe name, any protocol word."),
 
-C(key="ax17", kind="build", who="t3-claude", pts=5, wave=6, after=["ax5", "ax15"], go=GONAMES,
-  title="v1.5.0 ax17: the core renames aux.toml to auxiliary.toml when it is safe, and doctor says which names a machine uses",
-  owns=["core/internal/release/settingsfile.go",      # NEW
-        "core/internal/release/settingsfile_test.go", # NEW
-        "core/cmd/trellisd/main.go", "core/cmd/trellisd/doctor_checks.go", "core/cmd/trellisd/doctor_checks_test.go", LEARN],
+C(key="ax4", kind="build", who="t3-claude", pts=3, wave=4, after=["ax1"], go=GOBOTH,
+  title="v1.5.0 ax4: the guard covers the new agent folder, and the core refuses an agent name Windows keeps for itself",
+  owns=["core/internal/policy/builtin/hardline.cedar", "core/internal/policy/policy_test.go", "core/internal/policy/policy.go",
+        "policy/golden/77_hardline_write_new_slots_dir_linux_forbid.json",     # NEW
+        "policy/golden/78_hardline_write_new_slots_dir_windows_forbid.json",   # NEW
+        "core/internal/accounts/testdata/outside_paths.json",
+        "core/internal/winname/winname.go",          # NEW
+        "core/internal/winname/winname_test.go",     # NEW
+        "core/internal/accounts/accounts.go", "core/internal/accounts/accounts_test.go", LEARN],
   accept=ACC("go"),
-  steps=["Design: sections L6, L10, 5.5 and 5.9 of " + AX13 + ". Windows and Linux; the settings folder is the one the core's own defaults give (card ax5).",
-         "One function: when <settings>/aux.toml exists and <settings>/auxiliary.toml does not, rename it. Only when the active agent part is 1.5.0 or newer and no trial is running (the slots state: current, its version, probation_until). Else do nothing.",
-         "Call it at the start of trellisd serve, after the folder move of ax15, and right after a trial ends as 'promoted' (main.go:600-606).",
-         "With both files present nothing is renamed. One plain log line when a rename happened or failed; a failure changes nothing else.",
-         "On Windows the old name needs the \\\\?\\ form of the path to be opened for the rename; behind a small seam, so the Linux test covers the logic.",
-         "doctor, one new check 'agent folders' (section 5.5 point 2), from the read-only question ax15 exports: ok when no folder or file called aux is in use; a note with the reason when old names are in use (a kept core older than 1.5.0, a starter made by hand, a helper registered for the old folder); a failure when an old and a new folder both hold files. Plain words; on Windows it reports the slots folder and the settings file only."],
-  test="settingsfile_test.go: active part 1.5.0 and no trial renames (red on main: no such code); a trial running does not; an active part 1.4.7 does not; both files present keeps both; no file is no error. doctor_checks_test.go: the 'agent folders' check for a new root (ok), an old root with a kept 1.4.7 core (a note naming it), two folders with files (a failure); red on main: no such check.",
-  out="reading the file (ax5, ax6), moving a folder (ax15), backups already written, any other file."),
+  steps=["Design: sections E2 and 4.6 of " + AX0 + "; sections L11 and 5.10 of " + AX13 + ".",
+         "hardline.cedar rule hl-harness-paths (lines 62 and 67): also forbid write and delete under /var/lib/trellis/auxiliary and *:/programdata/trellis/auxiliary. The old lines stay: old machines use the old folder. The Linux agent state is inside the slots folder, so it is covered. outside_paths.json: add the two new paths beside lines 53-54. If a pinned policy hash changes in a test, change the pin and name it in the handoff.",
+         "winname.Reserved(name): the list of policy.go:757-775 moved to its own small package (con, prn, aux, nul, com0-9, lpt0-9, the three raised digits, conin$, conout$, clock$; any letter case; the part before the first dot counts, spaces and dots at its end do not). policy.go calls it; its own copy goes.",
+         "accounts.Create (accounts.go:256) refuses such a name on every system, with this line: '\"con\" cannot be used as a name: Windows keeps it for itself. Choose another.' Not in ValidateName: that also runs on list, launch and remove (accounts.go:191, :313, :436; core/internal/proc/proc.go:311), and an agent that already has such a name must keep working."],
+  test="the two new golden files, red on main (not forbidden by hl-harness-paths), green after. winname_test.go: con, CON, con.txt, 'con ', nul, prn, aux, com1, lpt9, conin$ are reserved; console, auxiliary, com10, nulls, a-con are not. accounts_test.go: Create of an agent called con is refused with the plain line (red on main: accepted); ValidateName of con still passes (a guard).",
+  out="the names of skills, ops and shared packs (ax14); the installer; the sandbox rule; renaming anything that exists."),
 
-C(key="ax18", kind="build", who="t3-claude", pts=3, wave=6, after=["ax15", "ax16"], go=GOLX,
-  title="v1.5.0 ax18: the Linux container rig uses the new folder names and proves the move of an old machine",
-  owns=["core/e2e/e2e009/harness_test.go", "core/e2e/e2e009/rig_test.go", "core/e2e/e2e009/fleet_tail_test.go",
-        "core/e2e/e2e009/ui_flow_test.go", "core/e2e/e2e009/ui_setup_test.go", "core/e2e/e2ekit/lxd_linux.go",
-        "core/e2e/e2e009/move_test.go",              # NEW
-        "docs/e2e009.md", LEARN],
+C(key="ax5", kind="build", who="t3-claude", pts=4, wave=4, after=["ax3"], go=GOLX,
+  title="v1.5.0 ax5: backup, restore and doctor use the new agent folders and file name, and old backups still restore",
+  owns=["core/internal/backup/backup.go", "core/internal/backup/restore.go", "core/internal/backup/backup_test.go",
+        "core/internal/backup/restore_test.go", "core/cmd/trellisd/doctor_aux.go", "core/cmd/trellisd/doctor_aux_test.go", LEARN],
   accept=ACC("go"),
-  steps=["Design: sections L9, 5.8 and 5.12 of " + AX13 + ".",
-         "e2e009: the rig writes the slots, the settings and the sockets under the new names (harness_test.go:55-57, rig_test.go:241-260, :350, :443-478, fleet_tail_test.go:810, ui_flow_test.go:471-473, e2ekit/lxd_linux.go:241). Its own state folder /var/lib/trellis/aux-state keeps its name: it is not a folder called aux.",
-         "e2e008 is not touched. It stays on the old names with its hand-made unit: the proof that such a machine keeps working and is not moved.",
-         "A new case in move_test.go: a container laid out as 1.4.7 does it (old folders, a skill file, a settings file, the starter and unit of docs/install/linux-agent-part.sh at tag v1.4.7), then the core of this branch starts. Expect: no old path left, the skill and the settings file at the new paths with the same hashes, starter 2, the agent part running, the ledger event. A second run with a kept core whose signature says 1.4.7: nothing moves.",
-         "The gate cannot run a container rig: it compiles and vets these files. Say plainly in the handoff that the cases were NOT RUN, and give the exact command for the orchestrator. Update docs/e2e009.md with the new case."],
-  test="go vet with the e2e tags is green (the gate). The new case is red before ax15 by reading: the mover does not exist. It is run by the orchestrator on the container lane, not by this card.",
-  out="product code; e2e008; any run on a real machine."),
+  steps=["Design: sections E3, E9 and 4.6 of " + AX0 + "; sections L8, 5.2 and 5.9 of " + AX13 + ".",
+         "core/internal/backup/backup.go:80-81: a new backup writes the agent settings and state under auxiliary/config and auxiliary/state. core/internal/backup/restore.go:185-186 (not the files of the same names in core/cmd/trellisd): take the new names when the backup has them, else the old ones.",
+         "Defaults when no flag and no variable is set. Windows: <ProgramData>\\Trellis\\auxconf (backup.go:143, doctor_aux.go:210) and \\auxstate (restore.go:271); the old default is used when it exists and the new one does not. Linux: from the rule of ax3 (backup.go:145, restore.go:273, doctor_aux.go:31 and :33), so a moved machine is backed up from its new folders. Functions take the system name, so both cases run in the tests.",
+         "doctor: the settings file is auxiliary.toml, else aux.toml (doctor_aux.go:223, :231); with both, say that aux.toml is ignored.",
+         "The manifest stays v 1."],
+  test="backup_test.go TestBackupHasNoFolderCalledAux (red on main). restore_test.go TestRestoreOldNames (a guard, green before and after). TestWindowsDefaultsAreTheInstalledFolders and TestLinuxDefaultsFollowTheMove (red on main). doctor_aux_test.go: auxiliary.toml is read, aux.toml alone is still read (red on main for the first).",
+  out="the backup key, what a backup holds, moving or renaming anything on disk, a new doctor check, the agent-side defaults (ax6)."),
 
-C(key="ax19", kind="build", who="t3-agy", pts=3, wave=6, after=["ax15"], go=GOLX,
-  title="v1.5.0 ax19: the Linux package removes a kept old core, and removing Kheira takes the agent folder with it",
-  owns=["packaging/linux/postinst", "packaging/get/install.sh", "scripts/test_install.py",
+C(key="ax8", kind="build", who="t3-claude", pts=5, wave=4, after=["ax7"], go=GO150,
+  title="v1.5.0 ax8: one command installs Kheira on a new Windows machine with the agent part running",
+  owns=["packaging/get/install.ps1", "packaging/get/test-install.ps1", "scripts/test_install_service.py", "scripts/test_install.py", LEARN],
+  accept=PSACC + " && python3 -I scripts/test_install_service.py && echo accept-ok",
+  steps=["Design: sections 4.2 and 4.5 of " + AX0 + ". Everything docs/install/windows-agent-part.ps1 does today moves into install.ps1 (system install only), in the order of section 4.3 steps 7 to 9, while the service is still stopped.",
+         "Get-AgentPartPlan: a pure function, what is on disk in, ordered steps out. The steps are thin functions: node.exe from the active slot (ask trellisd ctl slot-dir), the agent account (overlord with -Overlord, missioner with a join argument), the settings file only if missing, the folders auxconf\\agents, auxstate, logs, uiatmp, the two machine variables, the rights for the desktop user, the two starter files of section 4.2, the task TrellisAux only if missing.",
+         "-DesktopUser <name>, default the user who runs the installer. Print the name used.",
+         "Start the service, start the task, wait up to 2 minutes for 'aux-node ready' in the log. Not ready: end with an error and the last log lines. Then the setup link (overlord) or the wait for the link (minion), as today.",
+         "-Uninstall also stops and removes the task TrellisAux and the starter files; -Check reports them when left.",
+         "scripts/test_install.py checks words and the order of install.ps1: keep it green. " + PSBOTH],
+  test="test-install.ps1: Get-AgentPartPlan for an empty machine lists every step in order and writes into a temp folder an aux-run.cmd that has 'ctl slot-dir --cmd' and %SLOTDIR% and no '\\aux\\%SLOT%' (red on main: no such function, and the installer makes no starter); an existing settings file keeps its hash; -Check on a folder with a left starter file reports it.",
+  out="an existing machine's starter and the folder move (ax9); the install for one user without Administrator; install.sh."),
+
+C(key="ax9", kind="build", who="t3-claude", pts=5, wave=5, after=["ax8"], go=GO150,
+  title="v1.5.0 ax9: the Windows installer upgrades an existing machine: settings and task kept, folder moved, a minion too",
+  owns=["packaging/get/install.ps1", "packaging/get/test-install.ps1", "scripts/test_install.py", LEARN],
+  accept=PSACC + " && echo accept-ok",
+  steps=["Design: sections E7, 4.3 (the table, in that order) and 4.4 of " + AX0 + ".",
+         "A machine that is already a minion (it has <state>\\fleetd\\pin.json): 'install.ps1 -From <dir>' with no join line upgrades it. Today that is a usage error (install.ps1:256), so no upgrade way moves the folder there. The checksum list of -From is trusted as with -Overlord; the pin, the invite, the key file and 'realm pin' are left alone. With no pin and no join line: today's usage error.",
+         "Stop the task TrellisAux and its cmd and node before the service; today install.ps1 does neither (lines 311-314).",
+         "Convert-Starter, text in and text out: the one line that runs aux-slot.mjs gets the core question in front (section 4.2); every '<DD>\\aux\\%SLOT%' becomes %SLOTDIR%; a marker line 'rem kheira-starter 2'. Every other line stays byte for byte. Two known shapes: the one docs/install/windows-agent-part.ps1 writes (its lines 59-70) and the hand-made one (three places, extra 'set' lines; the sample is in section E7). A file with the marker is left alone. Any other shape stops the installer before anything is changed. The old file is kept as aux-run.cmd.bak-<date>.",
+         "Then, in this order: remove a kept core (trellisd.lkg) older than 1.5.0, with one printed line. Its version is asked from the file itself ('version', as trellisd.exe answers it; under a temp .exe name if Windows will not run it as named); the signature file can name another version. No answer counts as older. Then rename the old folder to the new one (the old name needs the \\\\?\\ form). Try for 10 seconds; if it cannot, keep the old name, print one plain line and go on. Both folders there: the new one is used; print one line that the old one is unused. Delete nothing else.",
+         "The desktop user on an upgrade is the name already in aux-run.cmd unless -DesktopUser is given. An existing task is not registered again. " + PSBOTH],
+  test="test-install.ps1: Convert-Starter on both shapes gives no '\\aux\\%SLOT%', one 'ctl slot-dir --cmd' line, and keeps 'set TRELLIS_PROTOTYPE_OPEN=1' (red on main: no such function); an unknown shape throws before any file is written; the folder step on temp folders: old only is moved, new only is untouched, a mover that fails leaves the old folder and the plan goes on; a kept core that answers 1.4.7 is removed, one that answers 1.5.0 is kept; -From with a pin and no join line plans an upgrade that writes no pin (red on main: exit 2).",
+  out="any change in the core; Linux; a run on Ryzen or effibit01 (the orchestrator does that on Cheng's word)."),
+
+C(key="ax10", kind="build", who="t3-claude", pts=5, wave=5, after=["ax15"], go=GOLX,
+  title="v1.5.0 ax10: the Linux agent script takes its paths and starter from the core; the package removes a kept old core",
+  owns=["docs/install/linux-agent-part.sh", "docs/install/windows-agent-part.ps1", "scripts/regress-page-chat/remote.sh",
+        "packaging/linux/postinst",
+        "scripts/test_agent_part.py",                # NEW
         "scripts/test_postinst.py",                  # NEW
         LEARN],
-  accept="python3 -I scripts/test_install.py && python3 -I scripts/test_postinst.py && echo accept-ok",
-  steps=["Design: sections L5, L6, 5.6 and 5.8 of " + AX13 + ". Why: a core older than 1.5.0 that trellis-boot could bring back knows only the old folder names, so Kheira does not move its folders while one is kept.",
-         "packaging/linux/postinst, before it starts the unit (line 17): remove /opt/trellis/bin/trellisd.lkg and trellisd.lkg.sig.json, with one printed line when there was one. A test-only root prefix (TRELLIS_ROOT, as install.sh has) so the test needs no root.",
-         "packaging/get/install.sh, user mode: the same two files in the user's bin folder, after the unpack (line 177-178) and before the unit starts.",
-         "install.sh --uninstall --purge also removes the agent folder beside the core state, under either name (auxiliary, aux), and the old-folder copies slots-old-*; --check reports them when left (lines 458-531, 583-584). Without --purge they stay, as the state does.",
-         "Change nothing else in the order of install.sh."],
-  test="scripts/test_postinst.py: postinst configure in a temp root with a kept core removes both files and prints the line; with none it prints nothing (red on main: the files stay). scripts/test_install.py: a user-mode install over a tree with a kept core removes it before the unit start (red on main); --uninstall --purge leaves no agent folder and --check says so when one is left (red on main: 'check ok: nothing left').",
-  out="the core, the agent script (ax10), install.ps1, a one-step install for Linux."),
+  accept="python3 -I scripts/test_agent_part.py && python3 -I scripts/test_postinst.py && echo accept-ok",
+  steps=["Design: sections L4, L5, 5.3 and 5.6 of " + AX13 + ".",
+         "linux-agent-part.sh lines 26-28: no fixed path. Run 'trellisd ctl slot-dir --sh' and use what it prints for the slot (the node copy, line 35), the settings and the state (line 40). When the core gives no active slot: today's plain message, exit 1.",
+         "A machine set up by hand can keep its state somewhere else (for example --aux-state /var/lib/trellis/aux-state). Before anything is written: read --aux-state and --aux-config from the starter the unit runs today (ExecStart of trellis-aux.service, or the unit line itself). Where one differs from the core's answer: when the core's folder is missing or empty, rename the old folder into place; when both hold files, stop with a plain line that names both and change nothing. Without this the agent would start on an empty state and the skills would stay behind.",
+         "Lines 65-72: the starter is what 'trellisd ctl slot-dir --starter' prints, written beside the old file and renamed into place. The unit text does not change. The script makes no folder under a fixed name.",
+         "packaging/linux/postinst, before it starts the unit (line 17): remove /opt/trellis/bin/trellisd.lkg and trellisd.lkg.sig.json, with one printed line when there was one. Why: a core older than 1.5.0 that trellis-boot could bring back knows only the old folder names, so Kheira does not move its folders while one is kept.",
+         "So the tests run without root: the bin folder and a root prefix come from variables, unset in normal use, in both scripts.",
+         "docs/install/windows-agent-part.ps1 becomes a short notice that ends with exit 0: not needed since 1.5.0, the installer does this. scripts/regress-page-chat/remote.sh:16: no fixed slot path; ask the machine for it."],
+  test="scripts/test_agent_part.py (no root): runs the script in a temp root with a stand-in trellisd, node and systemctl that record their arguments. The stand-in prints new paths: the settings file lands under the new settings folder and the starter is the stand-in's text (red on main: the script reads /var/lib/trellis/aux/state.json and fails). It prints old paths: the old folders are used. An old starter with another --aux-state that holds a skill file: the file is at the core's state path afterwards and the other folder is gone; both hold files: non-zero exit, nothing changed. No active slot: exit 1. scripts/test_postinst.py: 'postinst configure' in a temp root, a stand-in systemctl first on PATH (never the real one), removes a kept core and prints the line; with none it prints nothing (red on main: the files stay).",
+  out="install.sh; removing Kheira (--uninstall, --check: a later version); moving any folder (ax15); the starter text itself (ax15)."),
+
+C(key="ax17", kind="build", who="t3-claude", pts=4, wave=5, after=["ax5", "ax15"], go=GOBOTH,
+  title="v1.5.0 ax17: the core renames aux.toml to auxiliary.toml when it is safe, and a container case proves the Linux move",
+  owns=["core/internal/release/settingsfile.go",      # NEW
+        "core/internal/release/settingsfile_test.go", # NEW
+        "core/cmd/trellisd/main.go",
+        "core/e2e/e2e009/move_test.go",              # NEW
+        "docs/e2e009.md", LEARN],
+  accept=F + " --filter @trellis/go test && (cd core && " + GO + " vet -tags \"$(bash ../scripts/go-tags.sh e2e privileged)\" ./e2e/e2e009/) && echo accept-ok",
+  steps=["Design: sections L6, L9, L10, 5.8 and 5.9 of " + AX13 + ". Windows and Linux; the settings folder is the one the core's own defaults give (card ax5).",
+         "One function: when <settings>/aux.toml exists and <settings>/auxiliary.toml does not, rename it. Only when the active agent part is 1.5.0 or newer and no trial is running (the slots state: current, its version, probation_until). Else do nothing. With both files present nothing is renamed. One plain log line when a rename happened or failed; a failure changes nothing else.",
+         "Call it at the start of trellisd serve, after the folder move of ax15, and right after a trial ends as 'promoted' (core/cmd/trellisd/main.go:600-606).",
+         "On Windows the old name needs the \\\\?\\ form of the path to be opened for the rename; behind a small seam, so the Linux test covers the logic.",
+         "move_test.go, with the build line of the other files there (e2e and privileged), using the rig's helpers without changing them: a container laid out as 1.4.7 does it (old folders, a skill file, a settings file and an aux.toml, the starter and unit of docs/install/linux-agent-part.sh at tag v1.4.7), then the core of this branch starts. Expect: no old path left, the skill and the settings file at the new paths with the same hashes, starter 2, the agent part running, the ledger event. A second run with a kept core whose signature says 1.4.7: nothing moves.",
+         "The rig files of e2e009 and e2e008 are not touched: they keep the old names with their own starter, the proof that such a machine keeps working and is not moved. The gate cannot run a container: it compiles and vets the new file with the e2e tags. Say plainly in the handoff that the case was NOT RUN, and give the exact command for the orchestrator. Add the case to docs/e2e009.md."],
+  test="settingsfile_test.go: active part 1.5.0 and no trial renames (red on main: no such code); a trial running does not; an active part 1.4.7 does not; both files present keeps both; no file is no error. move_test.go is vetted by the gate, and red before ax15 by reading: the mover does not exist. It is run by the orchestrator on the container lane, not by this card.",
+  out="reading the file (ax5, ax6), moving a folder (ax15), backups already written, the other rig files, any run on a real machine."),
+
+C(key="ax11", kind="build", who="t3-agy", pts=3, wave=6, after=["ax2", "ax9", "ax10", "ax16", "ax17"], go=GOLX,
+  title="v1.5.0 ax11: the guides say one command on Windows, the new folder and file names, and the two test lists are files",
+  owns=["docs/INSTALL-WINDOWS.md", "docs/INSTALL.md", "packaging/get/README.md", "docs/MANUAL.md",
+        "docs/voice.md", "docs/fleet-tail.md", "docs/minion-remote-access.md", "docs/traces.md",
+        "docs/v1.5.0/windows-test-checklist.md",     # NEW
+        "docs/v1.5.0/linux-test-checklist.md",       # NEW
+        LEARN],
+  accept="! grep -q 'within 10 minutes' docs/INSTALL-WINDOWS.md && ! grep -q 'windows-agent-part.ps1 -Agent' docs/INSTALL-WINDOWS.md && grep -q 'trellis/auxiliary' docs/INSTALL.md && grep -q 'trellis/auxiliary' docs/MANUAL.md && grep -q 'trellis/auxiliary' docs/voice.md && grep -q 'auxiliary.toml' docs/fleet-tail.md && grep -q 'auxiliary.toml' docs/minion-remote-access.md && grep -q 'auxiliary.toml' docs/traces.md && test -s docs/v1.5.0/windows-test-checklist.md && test -s docs/v1.5.0/linux-test-checklist.md && echo accept-ok",
+  steps=["From " + AX0 + " sections 4.4 to 4.7 and " + AX13 + " sections 5.1, 5.6, 5.7, 5.9 and 5.12. Plain words; the owner reads these pages.",
+         "INSTALL-WINDOWS.md: steps 3.3 and 3.4 become one, 5.3 and 5.4 become one; no 10 minutes; the problems table loses the two lines about the second script and gains the installer's new plain errors; removing Kheira no longer needs the two task lines.",
+         "INSTALL.md, the upgrade. Windows: the installer moves the folder; the hand block for 'another Windows machine' (lines 161-173) becomes one line, install.ps1 -From <dir>. Linux: the same five lines, Kheira moves its folders by itself at the first start; a machine updated from the main machine keeps the old names until the update after 1.5.0; a machine whose starter was made by hand runs linux-agent-part.sh once.",
+         "INSTALL.md, going back to 1.4.7, both marked 'not yet tried': Windows as ax0 4.4 G6 (run the 1.4.7 installer, restart the task TrellisAux, rename auxiliary.toml back to aux.toml, then delete the folder auxiliary), Linux as ax13 5.7 G8. Backup: a 1.5.0 backup restores in full only on 1.5.0 or later. The Linux voice folder (line 139).",
+         "The new Linux paths in MANUAL.md:229 and voice.md:124. The settings file is auxiliary.toml in fleet-tail.md, minion-remote-access.md and traces.md, with one line each: a file called aux.toml is still read and is renamed by Kheira.",
+         "Two files with an empty result column: checklists W and R of ax0 4.7, and checklist L of ax13 5.12. State only what the merged code does: read install.ps1, postinst and the mover first and quote their messages exactly."],
+  test="the gate line: the old two-step words are gone, the new folder and file names are in each guide, both checklist files exist. Red on main (the guide says 'within 10 minutes').",
+  out="product code; docs/v1.5.0/README.md and the two designs; the version number in the guides (the release does that); docs/spec."),
+
+C(key="ax14", kind="build", who="t3-claude", pts=3, wave=6, after=["ax1"], go=GONAMES,
+  title="v1.5.0 ax14: a skill, an op or a shared pack cannot take a name Windows keeps for itself (con, nul, prn, com1)",
+  owns=[AP + "aux-sdk/src/winname.ts",               # NEW
+        AP + "aux-sdk/src/winname.test.ts",          # NEW
+        AP + "aux-sdk/src/index.ts",
+        AP + "skills/src/skills.ts", AP + "skills/src/skills.test.ts", AP + "skills/src/ops.ts", AP + "skills/src/ops.test.ts",
+        AP + "skills/src/spec.ts", AP + "skills/src/spec.test.ts",
+        AP + "mission/src/learn/share_pack.ts", AP + "mission/src/learn/share_pack.test.ts", LEARN],
+  accept=ACC("aux-sdk", "skills", "mission"),
+  steps=["Design: sections L11 and 5.10 of " + AX13 + ". Why: these names become file and folder names, and a skill made on Linux travels to Windows machines.",
+         "isWindowsReservedName(name) in @trellis/aux-sdk, exported from its index.ts: con, prn, aux, nul, com0-9, lpt0-9, the three raised digits, conin$, conout$, clock$; any letter case; the part before the first dot counts, spaces and dots at its end do not. The same list as core/internal/policy/policy.go:757-775 (read it; do not change it).",
+         "Refuse such a name on every system, with this line: '\"con\" cannot be used as a name: Windows keeps it for itself. Choose another.' Places: where a skill is made (skills/src/skills.ts:465), the op name (skills/src/ops.ts:551), the name in a skill's own file (skills/src/spec.ts:88), a shared pack that is accepted (mission/src/learn/share_pack.ts:455).",
+         "Only where a new name is made. A skill or an op that already has such a name still loads, lists, runs and can be removed: do not put the check into a rule that also runs on reading. Say in the handoff, per place, how the two are told apart.",
+         "Check the places section L11 marks NOT CHECKED (egress profile and pool names, provider names, vault names, app names, machine names, downloads, uploads). For each write in the handoff: refused now, safe by its fixed first part, or never a file name, with file:line. A place that needs a file outside your files is reported, not edited.",
+         "Import the list by package name (@trellis/aux-sdk), never by a relative path across packages. The older copies in checkpoints/src/paths.ts and tools/src/workspace.ts stay as they are."],
+  test="winname.test.ts: con, CON, con.txt, 'con ', nul, prn, aux, com1, lpt9, conin$ are reserved; console, auxiliary, com10, nulls, a-con are not. Then one red-then-green test per place: making a skill, an op and a skill file called con, and accepting a shared pack called con, is refused with the plain line (red on main: accepted); an existing skill folder called con still loads.",
+  out="agent names (the core refuses them, ax4); renaming anything that exists; the settings file aux.toml (ax6, ax17); Windows tests on a machine."),
 ```
 
-Not factory cards (the orchestrator, on Cheng's word): checklist L on the demo container, the container run of ax18,
-and everything ax0 lists.
+Not factory cards (the orchestrator, on Cheng's word): the signed build; checklist W on a normal Windows 11 and
+checklist R on Ryzen (ax0 4.7); checklist L on the demo container (5.12); the container run of the case in ax17.
 
 ### What is verified and what is not, line by line
 
+- Added on 24 Dec after the review. Checked by me in the code at `90b5dfb3`: all eight blocking findings (the lines are
+  given at each "Corrected" mark). VERIFIED (run) by me: the vet of `core/e2e/e2e009` with its own tags (5.8); that the
+  1.4.7 voice code reads `TRELLIS_AUX_STATE` (5.3); the dry run of the card script with the final cards; the run times
+  of `scripts/test_install.py` and `packaging/get/test-install.ps1`. The runs with the real 1.4.7 binary (B2, B4, B5,
+  exit 2 on an unknown ctl word) are the reviewer's; I did not run them again.
+- READ by the reviewer, not by me: that systemd does not restart a unit stopped with `systemctl stop` (5.4, B3).
+- NOT VERIFIED, new: that `systemctl start --no-block` of a unit whose stop job is still running starts it afterwards
+  (B3, the 20-second case). A reasoned expectation; I did not read it in a manual and did not run it. The builder of
+  ax15 checks it, and says so in the handoff.
 - VERIFIED (code): every line of L1 to L11 with a file and line. Read, not run.
 - VERIFIED (run): the core line count (L12); that a 1.4.7 agent part reads the two socket variables (L3); that the Linux
   agent script is the same in 1.4.7 and today (L4).
@@ -805,7 +972,7 @@ and everything ax0 lists.
 - READ, not tested: what `Requires=` and `After=` do when the core unit is stopped (L4); that a rename is one step
   (5.4).
 - NOT VERIFIED, with what settles each: that nothing has a file open at the move (checklist L3, and the container case
-  of ax18); the agent part stopping within 20 seconds (the same); going back inside the new folder with a 1.4.7 agent part
+  of ax17); the agent part stopping within 20 seconds (the same); going back inside the new folder with a 1.4.7 agent part
   (L6 of the checklist); going back to 1.4.7 by hand (G8, never run); a power cut (not planned); what shape the demo
   container's starter has today (L1 of the checklist); `aux.toml` and names such as `con` on a normal Windows 11 (ax0
   checklist W, on Cheng's word).

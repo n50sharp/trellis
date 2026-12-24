@@ -3,7 +3,23 @@
 Design card t_70a081a1 (ChiefEngineer, 24 Dec 2026; reviewer Reach). No product code. The code was read at commit
 `dee55134`. While I wrote, commit `477d00ec` added card ax2 (Kheira's own copy of Claude Code) to the plan and the card
 script; it changes no code line cited here. Lines of `docs/v1.5.0/README.md` are as of `477d00ec`.
-Builders: read section 4 (the design) and your own card in section 5. The rest is the reasoning.
+Builders: read section 4 (the design). **Your card is not in this file any more**: the final cards are in
+`docs/v1.5.0/ax13-linux-folders.md`, section Cards. The rest is the reasoning.
+
+**Corrected on 24 Dec 2026 after the review t_b0ee2c4d (Reach).** I checked each finding in the code at `90b5dfb3`; all
+held. What changed here, each marked "Corrected" at its place:
+
+| Finding | Where | Change |
+|---|---|---|
+| B4 | 4.3 | A new machine whose first trial failed could never take the same bundle again. The ban now applies only while another slot is active. |
+| B5 | 4.5 | The agent part is required on a system install only. An install for one user stays core-only, as today. |
+| B7 | 4.3, 4.5 | An existing Windows minion had no upgrade way that moves the folder. `install.ps1 -From <dir>` with no join line now upgrades it. |
+| N1 | 4.4 | Going back to 1.4.7 by hand (G6) has two more steps. |
+| N8 | 4.3 | The version of a kept core is asked from the file itself. |
+| Too much | 4.3 | An unused old folder beside the new one is not renamed aside; the installer says so in one line. |
+| Owner | OWNER DECIDES | All five points are decided. |
+| Replaced by ax13 | 4.2 (Linux lines), 4.3 (way 3), 4.6 (last row), Cards | Each has a line at its top. |
+| Paths | Evidence | Source paths are written with the top folder as it is since ax1 merged (`auxiliary/packages/...`). Every `path:line` in this file was checked again at `90b5dfb3`: the file is tracked and the line is inside it. |
 
 How to read the proof words in this file:
 
@@ -33,12 +49,12 @@ Three places where I read the card or the plan differently. The card body wins; 
   The code makes a real folder called `aux` in every backup (Evidence E9). I recommend changing it.
 - The body says the slots "move to `<root>/auxiliary`". My verdict moves them on new machines and on Windows machines
   upgraded with the installer. A machine updated from the Overlord, and an existing Linux machine, keep the old folder
-  for now. Both are under OWNER DECIDES.
+  for now. Both are under OWNER DECIDES. (Corrected: the owner decided that Linux moves too; see ax13.)
 
 ## Evidence
 
 Found with Trail first (`trail ask "where do the installed agent slots live..."` gave `SlotsState` in
-`core/internal/release/release.go:77` and `readReleaseStateVersion` in `aux/packages/mission/src/web/version.ts:82`;
+`core/internal/release/release.go:77` and `readReleaseStateVersion` in `auxiliary/packages/mission/src/web/version.ts:82`;
 `trail callers ReadStatus`, `NewManager`, `activeAuxSlot`, `resolveReleaseRoot`, `defaultReleaseRoot`), then `git grep`
 for the literal name. All lines below are VERIFIED (code) unless marked.
 
@@ -69,22 +85,22 @@ The root is always "the parent of the core state folder" (`ctl_ops.go:31-33`, `c
 | `core/internal/install/isolation.go:44` and `:82` | The admin helper of a user install is registered with `--aux-root <Root>/aux`. It refuses any agent script outside that folder (`core/internal/priv/launch.go:57`). The value is fixed in the registered service; only the installer changes it. |
 | `core/internal/policy/builtin/hardline.cedar:62` and `:67` | The built-in guard forbids agents to write or delete under `/var/lib/trellis/aux` and `*:/programdata/trellis/aux`. Built into the core, so it changes with the core. No golden test covers these two lines (`policy/golden/58_...` is the core state folder, `63_...` the bin folder). |
 | `core/internal/accounts/testdata/outside_paths.json:53-54` | Test list of paths an agent must not reach. |
-| `aux/packages/mission/src/web/version.ts:84` | Reads `<root>/aux/state.json` for the version, only when the core does not answer (114-138). |
+| `auxiliary/packages/mission/src/web/version.ts:84` | Reads `<root>/aux/state.json` for the version, only when the core does not answer (114-138). |
 | `docs/install/windows-agent-part.ps1:19, 56, 67` | The Windows agent script and the starter it writes. |
 | `docs/install/linux-agent-part.sh:28, 35, 67-70` | The Linux agent script and the starter it writes. |
 | `scripts/regress-page-chat/remote.sh:16` | A test harness names `C:\ProgramData\Trellis\aux\b\...`. |
-| Tests | `core/e2e/e2e008/harness_test.go:601,758,839`, `core/e2e/e2e009/rig_test.go:111,241,350,470`, `scripts/e2e004/bundle.ts:1`, and seven aux tests that write `aux/state.json` (for example `aux/packages/mission/src/web/version.test.ts:63`). |
+| Tests | `core/e2e/e2e008/harness_test.go:601,758,839`, `core/e2e/e2e009/rig_test.go:111,241,350,470`, `scripts/e2e004/bundle.ts:1`, and seven aux tests that write `aux/state.json` (for example `auxiliary/packages/mission/src/web/version.test.ts:63`). |
 
 ### E3. Defaults that name a folder called `aux` on Windows (new finding)
 
 When no flag and no variable is given, nine places fall back to a Windows path with a folder called `aux`:
 
 - agent state `C:\ProgramData\Trellis\aux\state`: `core/internal/backup/restore.go:271`,
-  `aux/packages/aux-node/src/memory.ts:54`, `aux/packages/memory/src/model-files.ts:95`,
-  `aux/packages/agent-runtime/src/default_rules.ts:86`, `aux/packages/mission/src/voice/assets.ts:121`.
+  `auxiliary/packages/aux-node/src/memory.ts:54`, `auxiliary/packages/memory/src/model-files.ts:95`,
+  `auxiliary/packages/agent-runtime/src/default_rules.ts:86`, `auxiliary/packages/mission/src/voice/assets.ts:121`.
 - agent settings `C:\ProgramData\Trellis\config\aux`: `core/internal/backup/backup.go:143`,
-  `core/cmd/trellisd/doctor_aux.go:210`, `aux/packages/aux-node/src/config.ts:71`,
-  `aux/packages/canvas/src/server/config.ts:27`.
+  `core/cmd/trellisd/doctor_aux.go:210`, `auxiliary/packages/aux-node/src/config.ts:71`,
+  `auxiliary/packages/canvas/src/server/config.ts:27`.
 
 An installed Windows machine does not use them: the starter passes `--aux-config ...\auxconf --aux-state ...\auxstate`
 (`docs/install/windows-agent-part.ps1:67`). So the real folders are `auxconf` and `auxstate` and these defaults point at
@@ -99,9 +115,9 @@ and five defaults look for it.
 
 ### E5. How an update from the Overlord runs (the OLD core does the work)
 
-1. The Overlord offers the agent bundle and the core to one machine (`aux/packages/mission/src/updates/rollout.ts:58-64`,
+1. The Overlord offers the agent bundle and the core to one machine (`auxiliary/packages/mission/src/updates/rollout.ts:58-64`,
    `:222-234`). It updates itself the same way, last (`rollout.ts:239-263`).
-2. The minion's agent part calls `release.apply` on its own running core (`aux/packages/fleet/src/minion/update.ts:105-109`).
+2. The minion's agent part calls `release.apply` on its own running core (`auxiliary/packages/fleet/src/minion/update.ts:105-109`).
 3. That core, still the old one, stages the new bundle into the idle slot of `<root>/aux` and switches to it with a
    10-minute trial (`core/internal/release/apply.go:63-83`, `release.go:325`, `:424-431`, `:43`).
 4. It writes the new core as `trellisd.next` and stops (`apply.go:84-96`, `core/internal/api/tail.go:65-67`).
@@ -229,7 +245,8 @@ owner may choose for Linux.
 3. else: `<root>/auxiliary` (a new machine).
 
 `NewManager`, `ReadStatus`, `activeAuxSlot` and the helper default (E1, E2) use it. Nothing else joins the name by hand.
-A new command prints the answer for the starter:
+ax13 section 5.2 adds the rules for the Linux state, settings and sockets, and the `--sh` and `--starter` forms of the
+command below. A new command prints the answer for the starter:
 
 - `trellisd ctl slot-dir` prints the folder of the active slot, one line, exit 0. Exit 1 with a plain line when no slot
   is active.
@@ -262,6 +279,7 @@ goto loop
 `aux-slot.mjs` version 2 is today's file plus one line: it reads the old folder's `state.json` and prints `set SLOT=` and
 `set SLOTDIR=<DD>\aux\<slot>`. The file names and the task do not change.
 
+**REPLACED by ax13 section 5.3. Do not build the next two lines.**
 Linux: `DIR=$(/opt/trellis/bin/trellisd ctl slot-dir 2>/dev/null) || DIR=/var/lib/trellis/aux/$(...today's sed...)`, then
 `exec node "$DIR/node_modules/@trellis/aux-node/src/main.js"` with the same four arguments as today.
 
@@ -280,8 +298,12 @@ NOT VERIFIED: the two `cmd` lines (`> file 2>nul`, then `if errorlevel 1`) on a 
 
 ### 4.3 Who moves what, and when
 
-**Way 1, the owner runs the new installer on Windows.** The installer moves the folder. Order, with what a power cut
-leaves at each point:
+**Way 1, the owner runs the new installer on Windows.** The installer moves the folder. Corrected (B7): this way must
+also exist for a machine that is already a minion. Today the installer stops without `-Overlord` or a join line
+(`packaging/get/install.ps1:256`), and the guide upgrades a minion with a hand block that never runs the installer
+(`docs/INSTALL.md:161-173`). So: on a machine that has a pin (`<state>\fleetd\pin.json`), `install.ps1 -From <dir>`
+with no join line upgrades it and leaves the pin, the invite and the key file alone (card ax9); the guide's hand block
+becomes that one line (card ax11). Order, with what a power cut leaves at each point:
 
 | Step | What | If the power goes here |
 |---|---|---|
@@ -297,19 +319,30 @@ leaves at each point:
 
 Step 5 is why the broken row of 4.2 cannot happen by itself: after the move no 1.4.7 core is left for `trellis-boot` to
 bring back. The price: if the new core cannot start after an installer upgrade, it is not swapped back; the installer
-says so with the log (as today, `install.ps1:434-435`) and the owner goes back by hand (4.4, G6).
+says so with the log (as today, `install.ps1:434-435`) and the owner goes back by hand (4.4, G6). Corrected (N8): the
+version of the kept core is asked from the file itself (`trellisd.lkg version`). The installer never renews
+`trellisd.sig.json` (`install.ps1:318-323`), so the kept core's signature file can name another version.
+
+Corrected (B4): "run the installer again" did not work on a **new** machine whose first trial had failed. The service is
+registered before the bundle is staged (`install.ps1:387`, then `:405`). When the first trial fails with no previous
+slot, nothing is active and the bundle is banned (`core/internal/release/release.go:574-590`), and a banned bundle is
+refused for good (`release.go:316-319`). VERIFIED (run, by the reviewer, with the real 1.4.7 binary):
+`E_CONFLICT: release: bundle sha256:0942... is quarantined`. The fix is one condition in `Stage`: the ban applies only
+while another slot is active. With nothing active there is nothing to protect. Card ax3.
 
 If step 6 cannot rename (a program holds a file), the installer tries for 10 seconds, then keeps the old name, prints
 one plain line and goes on. Nothing breaks: rule 2 applies. The next installer run tries again.
 
-If both folders exist, `auxiliary` is used and the old one is renamed to `slots-old-<date>`, with one printed line.
-That way no starter can pick the unused one by the old rule. Nothing is deleted in 1.5.0.
+Corrected (too much): if both folders exist, `auxiliary` is used by rule 1 and the installer prints one line that the
+old one is unused. It is not renamed aside. Both can exist only after a hand step was left out (G6). Nothing is deleted.
 
 **Way 2, the Overlord sends the update (the old core runs `release.apply`).** Nobody moves anything. The old core
 stages into `aux` (E5), the new core finds `aux` by rule 2, the old starter reads `aux`. The trial, going back and the
 return of the old core all work as today, because nothing on disk changed. A power cut leaves only what it leaves today.
-The machine keeps the old name until the installer is run on it once (OWNER DECIDES 1).
+The machine keeps the old name until the installer is run on it once (decided: accepted for 1.5.0; 1.5.1 plans the
+move by the core, see OWNER DECIDES 1).
 
+**REPLACED by ax13 sections 5.4 and 5.6: on Linux the core moves the folders. Do not build way 3 as written here.**
 **Way 3, the Linux package.** The package holds the two programs, the policy and the service file
 (`packaging/linux/build-deb.sh:50-60`); `install.sh` stages the bundle while the core is stopped
 (`packaging/get/install.sh:343-346`). Nobody moves anything on an existing Linux machine: the agent state sits inside
@@ -325,7 +358,7 @@ what `dpkg` leaves today.
 | G3 | The same machine, weeks later; the core fails 3 starts | 1.4.7 comes back and reads `aux`, which is still the folder in use. | Yes. This is the case option A gets wrong, and the reason option B can never remove the old folder. |
 | G4 | Installer upgrade; the new agent part fails in its first 10 minutes | The core switches back inside `auxiliary`; the previous slot moved with the folder. Starter 2 asks the core. | Yes. NOT VERIFIED on a machine: checklist R6. |
 | G5 | Installer upgrade; later the core fails 3 starts | No `trellisd.lkg` (step 5): `trellis-boot` keeps trying the same core (`boot.go:116-117`). The same as on a new machine today. | No automatic way back. Known and accepted. |
-| G6 | The owner wants 1.4.7 back after an installer upgrade | Run the 1.4.7 installer. Its core makes a new `aux` and stages 1.4.7 there; starter 2 gets exit 2 and uses `aux`. Then delete the unused `C:\ProgramData\Trellis\auxiliary`, or a later 1.5.0 would use the old slots in it. Settings, skills and the task are not touched. | Reasoned from `release.go:142-150`, `install.ps1:405` and `main.go:147-150`. NOT VERIFIED: never run. |
+| G6 | The owner wants 1.4.7 back after an installer upgrade | Corrected (N1). Four steps, in this order. (1) Run the 1.4.7 installer: its core makes a new `aux` and stages 1.4.7 there. (2) Restart the task `TrellisAux`: the 1.4.7 installer never stops it (E8), so the 1.5.0 agent part would keep running out of `auxiliary`. Starter 2 then gets exit 2 from the core and uses `aux`. (3) If `auxconf\auxiliary.toml` exists, rename it back to `aux.toml`: a 1.4.7 agent part reads only that name (ax13 5.9). (4) Delete the unused `C:\ProgramData\Trellis\auxiliary`, or a later 1.5.0 would use the old slots in it. Skills and the task are not touched. A minion needs a join line or the guide's hand block for step 1: the 1.4.7 installer has no `-From` upgrade. | Reasoned from `release.go:142-150`, `install.ps1:405` and `main.go:147-150`. NOT VERIFIED: never run. |
 | G7 | After the next update (1.5.1) on any machine | `trellisd.lkg` is 1.5.0, which knows both folders. | Yes. |
 
 ### 4.5 Part B: one command on Windows
@@ -334,6 +367,11 @@ Scope: the system install (`C:\ProgramData\Trellis`, service `TrellisBoot`). The
 Administrator stays as it is; no agent script exists for it today (`windows-agent-part.ps1` is system only). All new
 code is PowerShell inside `packaging/get/install.ps1`, so the minion line needs no second file (E8) and the core
 budget is spared (E10).
+
+Corrected (B5): "the agent part is required" below means **on a system install**. An install for one user is the default
+from a normal prompt (`install.ps1:54`, `:71-73`), and there `trellisd ctl` always refuses, because it needs
+Administrator (`core/cmd/trellisd/main.go:122-124`). Today that prints one line and the install goes on
+(`install.ps1:406`). It must stay so: a user install behaves as `-CoreOnly` and ends with exit 0. Card ax7.
 
 - **New switches.** `-DesktopUser <name>`: who sits at the screen. Default: the user who runs the installer; on an
   upgrade, the name already in `aux-run.cmd`. `-CoreOnly`: install without the agent part, for tests and for a machine
@@ -374,7 +412,7 @@ first dot is `AUX` (READ: Microsoft "Naming Files, Paths, and Namespaces").
 | Folders `auxconf`, `auxstate` | Hold the owner's settings and skills. Legal names. |
 | Pipes `\\.\pipe\trellis-aux`, `trellis-aux-pane` | Both sides of a running machine use them. |
 | `TRELLIS_AUX_CONFIG`, `TRELLIS_AUX_STATE`, `--aux-config`, `--aux-state`, `--aux-socket`, `--aux-root` | Set on installed machines and in registered services (E2). |
-| Linux `/etc/trellis/aux`, `/run/trellis/aux`, `/var/lib/trellis/aux/state` | Legal on Linux. The first and third hold the owner's data; the second is named by the sandbox rule (`core/internal/sandbox/sandbox.go:235`). They do **not** move. |
+| Linux `/etc/trellis/aux`, `/run/trellis/aux`, `/var/lib/trellis/aux/state` | **REPLACED by ax13 section 5.1: all three move** (the owner: "No even for linux rename it"). The settings file `aux.toml` moves on both systems too (ax13 5.9). |
 
 Changes:
 
@@ -435,8 +473,21 @@ the right defaults the variables are no longer needed; the installer still sets 
 | R6 | Only if Cheng wants the rehearsal: make the new agent part fail in its first 10 minutes | The previous agent part runs again from `auxiliary`. |
 | R7 | Attach the God's Eye View tab again (it drops on every install, fleet lesson 14 Dec), then the usual end-to-end run | As after any install. |
 | R8 | Only on Cheng's yes for effibit01: update it from the Overlord | It keeps `aux`; both Running; confirmed after 12 minutes. |
+| R9 | Added (B7). Only on Cheng's yes for effibit01, after R8: `install.ps1 -From <release>` with no join line | Exit 0; `auxiliary` exists and `aux` is gone; `fleetd\pin.json` has the same hash as before; the link to the main machine is up. |
 
 ### OWNER DECIDES
+
+**DECIDED (orchestrator, 24 Dec 2026: "All owner decisions listed by both designs: take the recommended answer").**
+
+| | Decision |
+|---|---|
+| 1 | Accepted for 1.5.0: a Windows machine updated from the Overlord keeps the old folder until the installer is run on it once (`install.ps1 -From <dir>`, card ax9). Card ax12 is not built now; it is planned for 1.5.1 (`docs/v1.5.0/README.md`, Later). |
+| 2 | Answered by the owner himself: "No even for linux rename it." Existing Linux machines move too. Design: ax13. |
+| 3 | Yes: the folders inside a backup get the new name. |
+| 4 | Yes: the installer removes a kept core older than 1.5.0 when it moves the folder. The price is G5. |
+| 5 | Linux stays a two-step install in 1.5.0. |
+
+The points as they were put:
 
 1. **A machine updated from the Overlord keeps the old folder until the installer is run on it once.** It works as
    before; only the name stays. Recommended: accept this in 1.5.0. The other way is card ax12 (held): from 1.5.1 the core
@@ -452,6 +503,11 @@ the right defaults the variables are no longer needed; the installer still sets 
 
 ## Cards
 
+**REPLACED. Do not build from this section.** The final cards (13 cards, 54 points, 6 waves) are in
+`docs/v1.5.0/ax13-linux-folders.md`, section Cards, and in the card script. Everything below, down to "What is verified",
+is kept only as the record of the first plan: the count, the wave table and every card text are out of date. ax3, ax5
+to ax11 were rewritten; ax4 has other work now; ax12 is not built in 1.5.0.
+
 Nine build cards, 32 points, and one held card. All start after ax1: it moves `aux/` to `auxiliary/` in the source and
 owns `core/**`, `scripts/**`, `packaging/**` and the guides. In the form of `scripts/v140_cards.py`, for
 `scripts/v150_cards.py` (I do not own that file; the orchestrator adds them). The keys start at ax3 because ax2 was
@@ -462,6 +518,7 @@ know: the paths of ax6 are written as they will be after ax1, `auxiliary/package
 writes its own. Today `git ls-files` has them as `aux/packages/...` (the same paths, old top folder). Each card carries
 `go=GO150` and owns `LEARN`.
 
+**REPLACED wave table. The waves are in ax13, section Cards.**
 Order, at most three factory cards in a wave:
 
 | Wave | Cards |
@@ -477,7 +534,10 @@ No file is owned twice in one wave. `install.ps1` goes ax7, ax8, ax9 in a chain.
 the two guides. I pasted the block below into a scratch copy of `scripts/v150_cards.py` and ran its dry run; the result
 is quoted in the handoff.
 
+**REPLACED card texts: every card in the block below is out of date. Build only from ax13, section Cards.**
+
 ```python
+# REPLACED: out of date, kept as a record. The final cards are in docs/v1.5.0/ax13-linux-folders.md, section Cards.
 C(key="ax3", kind="build", who="t3-claude", pts=5, wave=2, after=["ax1"], go=GO150,
   title="v1.5.0 ax3: the core finds the agent slots in the new folder or the old one, and tells the starter",
   owns=["core/internal/release/release.go", "core/internal/release/release_test.go",
@@ -627,6 +687,9 @@ on a normal Windows 11, checklist R on Ryzen.
 
 ### What is verified and what is not, line by line
 
+- Added on 24 Dec after the review: the findings B4, B5 and B7 were checked by me in the code at `90b5dfb3` (the lines
+  are given at each "Corrected" mark). The two runs quoted for B4 and B5 are the reviewer's, with the real 1.4.7 binary;
+  I did not run them again.
 - VERIFIED (code): every line of sections E1 to E9 with a file and line. Read, not run.
 - RECORDED by others: the git refusal, the `_aux` rename, that both Windows machines are build 26300, the hand-made
   starter of E7.
