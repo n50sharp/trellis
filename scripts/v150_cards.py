@@ -94,7 +94,7 @@ GO = "/home/ngom/.local/bin/go"
 PSACC = "pwsh -NoProfile -File packaging/get/test-install.ps1 && python3 -I scripts/test_install.py"
 PSBOTH = ("Best built on a Windows box. True on both systems: install.ps1 runs under Windows PowerShell 5.1 (powershell.exe, the guide's "
           "command) and under pwsh 7; packaging/get/test-install.ps1 passes under pwsh on Linux with no Administrator and no Windows-only "
-          "command (the gate runs it there) and on Windows, where you run it yourself in the worktree. On Ryzen nothing is written on "
+          "command (the gate runs it there) and on Windows, where you run it yourself in the worktree under powershell.exe 5.1, never as Administrator; its result there goes in the handoff. On Ryzen nothing is written on "
           "drive C (owner rule, Cheng 24 Dec 2026: 'In ryzen machine use amy drive except c drive'): set TEMP and TMP to a folder on "
           "another drive for that run (the test file and the installer take their temp folders from there) and remove it afterwards. Both files stay "
           "plain ASCII with LF line ends. The python tests of the gate run on Linux: if you cannot run them, say NOT RUN.")
@@ -293,7 +293,7 @@ CARDS = [
    test="backup_test.go TestBackupHasNoFolderCalledAux (red on main). restore_test.go TestRestoreOldNames (a guard, green before and after). TestWindowsDefaultsAreTheInstalledFolders and TestLinuxDefaultsFollowTheMove (red on main). doctor_aux_test.go: auxiliary.toml is read, aux.toml alone is still read (red on main for the first).",
    out="the backup key, what a backup holds, moving or renaming anything on disk, a new doctor check, the agent-side defaults (ax6)."),
 
- C(key="ax8", kind="build", who="t3-claude", pts=5, wave=4, after=["ax7"], go=GO150,
+ C(key="ax8", kind="build", who="t3-claude", pts=5, machine="ryzen", wave=4, after=["ax7"], go=GO150,
    title="v1.5.0 ax8: one command installs Kheira on a new Windows machine with the agent part running",
    owns=["packaging/get/install.ps1", "packaging/get/test-install.ps1", "scripts/test_install_service.py", "scripts/test_install_overlord.py", "scripts/test_install.py", LEARN],
    accept=PSACC + " && python3 -I scripts/test_install_service.py && python3 -I scripts/test_install_overlord.py && echo accept-ok",
@@ -306,7 +306,7 @@ CARDS = [
    test="test-install.ps1: Get-AgentPartPlan for an empty machine lists every step in order and writes into a temp folder an aux-run.cmd that has 'ctl slot-dir --cmd' and %SLOTDIR% and no '\\aux\\%SLOT%' (red on main: no such function, and the installer makes no starter); an existing settings file keeps its hash; -Check on a folder with a left starter file reports it.",
    out="an existing machine's starter and the folder move (ax9); the install for one user without Administrator; install.sh."),
 
- C(key="ax9", kind="build", who="t3-claude", pts=5, wave=5, after=["ax8"], go=GO150,
+ C(key="ax9", kind="build", who="t3-claude", pts=5, machine="ryzen", wave=5, after=["ax8"], go=GO150,
    title="v1.5.0 ax9: the Windows installer upgrades an existing machine: settings and task kept, folder moved, a minion too",
    owns=["packaging/get/install.ps1", "packaging/get/test-install.ps1", "scripts/test_install.py", "scripts/test_install_service.py", LEARN],
    accept=PSACC + " && python3 -I scripts/test_install_service.py && echo accept-ok",
@@ -432,7 +432,7 @@ def lanes():
 
 
 def body_of(c):
-    head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"], "tier: " + tier(c)]
+    head = [f"repo: {REPO}", "owns: " + ", ".join(c["owns"]), "accept: " + c["accept"], "tier: " + tier(c)] + ([f"machine: {c['machine']}"] if c.get("machine") else [])
     steps = "\n".join(f"{i}. {s}" for i, s in enumerate(c["steps"], 1))
     after = (("This card starts after: " + ", ".join(c["after"]) + " (merged/done first; build on main as it is then).\n\n") if c["after"] else "")
     extra = (c.get("diag", DIAG) if c["kind"] == "diagnosis" else DESIGNRULE if c["kind"] == "design" else "") + (LIVE if c["live"] else "")
