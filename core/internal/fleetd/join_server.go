@@ -9,11 +9,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"trellis.dev/core/internal/audit"
@@ -26,8 +28,12 @@ import (
 )
 
 type overlordExt struct {
-	key ed25519.PrivateKey // realm key: signs channel credentials
+	key    ed25519.PrivateKey // realm key: signs channel credentials
+	joinMu sync.Mutex         // local group: one join at a time, so two keys cannot both find one invite valid
 }
+
+// reasonInviteRequired refuses a join in a local group, where anybody on the network can ask.
+const reasonInviteRequired = "invite_required"
 
 // loadRealmKey reads the realm key the identity was loaded from (cred.Issue needs a signer).
 func (r *Runtime) loadRealmKey() error {
@@ -84,6 +90,14 @@ func (r *Runtime) handleJoin(w http.ResponseWriter, q *http.Request) {
 		writeJSON(w, http.StatusBadRequest, join.Response{Outcome: join.Deny, Reason: join.ReasonBadRequest})
 		return
 	}
+	if r.cfg.Local {
+		r.ovx.joinMu.Lock()
+		defer r.ovx.joinMu.Unlock()
+		if code, reason := r.needsInvite(ctx, p.NodeKey, req.Invite); reason != "" {
+			writeJSON(w, code, join.Response{Outcome: join.Deny, Reason: reason})
+			return
+		}
+	}
 	resp, m := join.Evaluate(ctx, join.Deps{Registry: r.reg, Policy: r.cfg.Policy}, p, q.Header.Get(join.SignatureHeader), req)
 	if m.Outcome != "" {
 		r.record(ctx, (*audit.Recorder).Join, m)
@@ -109,6 +123,22 @@ func (r *Runtime) handleJoin(w http.ResponseWriter, q *http.Request) {
 	default:
 		writeJSON(w, http.StatusForbidden, resp)
 	}
+}
+
+// needsInvite refuses a key with no registry row and no valid invite, before anything is written.
+func (r *Runtime) needsInvite(ctx context.Context, key, invite string) (int, string) {
+	_, err := r.reg.Get(ctx, key)
+	if err == nil {
+		return 0, ""
+	}
+	st, serr := r.reg.InviteState(ctx, invite)
+	if e := (*errs.Error)(nil); serr != nil || !errors.As(err, &e) || e.Code != errs.E_NOT_FOUND {
+		return http.StatusInternalServerError, join.ReasonInternal
+	}
+	if st != registry.InviteValid {
+		return http.StatusForbidden, reasonInviteRequired
+	}
+	return 0, ""
 }
 
 // handleGet is GET /get/<path>: one plain file of GetDir, ETag its SHA-256; no listing. The path may name a file

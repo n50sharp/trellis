@@ -3,16 +3,23 @@ package budget
 // [fleet] table of the core config file (specs/006-m2-the-fleet/spec.md design decisions 1 and 7; T067).
 // It lives beside the [budget] parser because both read the same file.
 
-import "fmt"
+import (
+	"fmt"
+	"net/netip"
+
+	"trellis.dev/core/internal/errs"
+)
 
 // FleetConfig is the [fleet] table of the core config file:
 //
 //	[fleet]
 //	enabled = true                 # default false: no fleet code runs
 //	heartbeat_s = 15               # minion heartbeat interval
-//	hostname = "box1"              # tsnet host part; default the OS hostname
+//	hostname = "box1"              # tsnet host part; default the OS hostname. A local group does not read it
 //	authkey_file = "/etc/trellis/authkey"  # optional tailnet auth key file (never logged)
 //	control_url = ""               # optional coordination server URL
+//	network = "local"              # a plain local network, no Tailscale; missing or "tailscale" = a Tailscale group
+//	local_subnets = ["192.168.1.0/24"]  # local group, main machine only: where callers may come from
 //
 // The fleet state lives under the core state dir (realm/, tailnet/, registry.db, fleet.db, nats/).
 type FleetConfig struct {
@@ -28,6 +35,8 @@ type FleetConfig struct {
 	MaxObjectMB   int
 	RequireCred   bool
 	OwnerLogin    string
+	Local         bool            // network = "local"
+	LocalSubnets  [4]netip.Prefix // local_subnets, the unused ones zero (an array, so FleetConfig stays comparable)
 }
 
 func defaultFleetConfig() FleetConfig {
@@ -75,15 +84,45 @@ func FleetTable(doc CoreDoc) (FleetConfig, error) {
 			c.RequireCred, err = e.Bool()
 		case "owner_login":
 			c.OwnerLogin, err = e.Str()
+		case "network":
+			var v string
+			if v, err = e.Str(); err == nil && v != "local" && v != "tailscale" {
+				err = fmt.Errorf("network must be tailscale or local, not %q", v)
+			}
+			c.Local = v == "local"
+		case "local_subnets":
+			c.LocalSubnets, err = privateRanges(e)
 		default:
 			err = fmt.Errorf("unknown key %q", e.Key)
 		}
 		return err
 	})
+	if err == nil && c.LocalSubnets[0].IsValid() && !c.Local {
+		err = errs.New(errs.E_BAD_REQUEST, `core config: [fleet] local_subnets needs network = "local"`)
+	}
 	if err != nil {
 		return FleetConfig{}, err
 	}
 	return c, nil
+}
+
+func privateRanges(e CoreEntry) (out [4]netip.Prefix, err error) {
+	list, err := e.Strings()
+	if err == nil && (len(list) < 1 || len(list) > len(out)) {
+		err = fmt.Errorf("local_subnets needs one to four network ranges")
+	}
+	if err != nil {
+		return out, err
+	}
+	for i, s := range list {
+		if out[i], err = netip.ParsePrefix(s); err != nil {
+			return out, fmt.Errorf("%q is not a network range such as 192.168.1.0/24", s)
+		}
+		if !out[i].Masked().Addr().IsPrivate() { // lannet.New also refuses one that is only partly private
+			return out, fmt.Errorf("%s is not a private network range", s)
+		}
+	}
+	return out, nil
 }
 
 func intRange(e CoreEntry, minV, maxV int) (int, error) {

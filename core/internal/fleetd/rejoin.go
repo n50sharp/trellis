@@ -148,7 +148,8 @@ func (r *Runtime) setNotConnected(reason string) {
 	r.ntc.Store(&reason)
 }
 
-// NotConnectedReason is the plain-words reason a minion is not joined to the overlord's tailnet, or "".
+// NotConnectedReason is the plain-words reason a minion is not joined to the overlord's tailnet, or, in a local group,
+// does not reach the main machine; or "".
 func (r *Runtime) NotConnectedReason() string {
 	if p := r.ntc.Load(); p != nil {
 		return *p
@@ -157,7 +158,8 @@ func (r *Runtime) NotConnectedReason() string {
 }
 
 // rejoinTailnet replaces the minion's tailnet node: the old one is closed first (two nodes must never share
-// one state dir), then a new one logs in with the kept key. On failure the minion stays "not-connected".
+// one state dir), then a new one logs in with the kept key. On failure the minion stays "not-connected". Never in a
+// local group: its node has no login to lose.
 func (r *Runtime) rejoinTailnet(ctx context.Context) error {
 	if old := r.sn.set(nil); old != nil {
 		_ = old.Close()

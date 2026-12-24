@@ -683,6 +683,7 @@ func TestTLSRoundTripOnLoopback(t *testing.T) {
 			RootCAs:    pool,
 			ServerName: serverName,
 			MinVersion: tls.VersionTLS13,
+			Time:       clk.now,
 		})
 		if err != nil {
 			t.Fatalf("tls.Dial(%q): %v", serverName, err)

@@ -42,6 +42,7 @@ import (
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleet"
 	"trellis.dev/core/internal/heartbeat"
+	"trellis.dev/core/internal/lannet"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/policy"
 	"trellis.dev/core/internal/realm"
@@ -96,6 +97,8 @@ type Config struct {
 	TailnetWait    time.Duration   // minion: longest wait for the tailnet node at start; default 15 s
 	RejoinEvery    time.Duration   // minion: least time between two tailnet node rebuilds; default 60 s
 	RejoinAfter    int             // minion: failed sessions in a row before the tailnet node is rebuilt; default 5
+	Local          bool            // a group on a plain local network, no Tailscale: Host is the computer's own name, NewNode gives a lannet.Node
+	PageCert       *lannet.Cert    // local overlord: the certificate of its pages
 }
 
 // Runtime is one core's fleet runtime.
@@ -134,6 +137,8 @@ type Runtime struct {
 	mnx    minionExt   // minion join state (join_client.go)
 	ext    extState    // state of both roles (hooks.go)
 	nh     natsHooks   // live NATS connection hand-off (natshook.go)
+	lan    localNode   // local overlord: r.node, with what only a lannet.Node can do
+	noted  time.Time   // local group: when oncePerMinute last said yes
 
 	mu       sync.Mutex
 	handlers map[string]fleet.KindHandler
@@ -193,11 +198,17 @@ func New(cfg Config) (*Runtime, error) {
 	cfg.LeaseS, cfg.MaxObjectBytes = cmp.Or(cfg.LeaseS, 90), cmp.Or(cfg.MaxObjectBytes, 64<<20)
 	cfg.TailnetWait, cfg.RejoinEvery = cmp.Or(cfg.TailnetWait, defaultTailnetWait), cmp.Or(cfg.RejoinEvery, defaultRejoinEvery)
 	cfg.RejoinAfter = cmp.Or(cfg.RejoinAfter, defaultRejoinAfter)
+	if cfg.Local && (cfg.NewNode == nil || cfg.Role == realm.RoleOverlord && cfg.PageCert == nil) {
+		return nil, errs.New(errs.E_BAD_REQUEST, "fleetd: a local group needs a lannet node, and its overlord a page certificate")
+	}
 	if cfg.NewNode == nil {
 		cfg.NewNode = func(c tailnet.Config) (tailnet.Node, error) { return tailnet.NewTSNet(c) }
 	}
 	cfg.Tailnet.StateDir = cfg.StateDir
 	cfg.Tailnet.Hostname = Hostname(cfg.Role, cfg.Host)
+	if cfg.Local { // no local network knows a name like trellis-overlord-ngom-pc
+		cfg.Tailnet.Hostname = cfg.Host
+	}
 	return &Runtime{cfg: cfg, handlers: map[string]fleet.KindHandler{}, subs: map[int]chan Delivery{}}, nil
 }
 
@@ -211,7 +222,10 @@ func (r *Runtime) Start(ctx context.Context) error {
 		r.sn = &swapNode{}
 		r.node = r.sn
 		r.onClose(func() { _ = r.sn.Close() })
-		if n, jerr := r.startTailnet(ctx); jerr != nil {
+		if n, jerr := r.startTailnet(ctx); jerr != nil && r.cfg.Local {
+			r.Close()
+			return jerr // a local node has nothing to wait for: this is a mistake in the settings or a damaged key
+		} else if jerr != nil {
 			r.cfg.Logf("fleetd: not connected to the overlord (tailnet): %v", jerr)
 			r.setNotConnected("not connected to the overlord: this machine has not joined the tailnet yet; trying again")
 		} else {
@@ -330,7 +344,19 @@ func (r *Runtime) rejected(rej *fleet.Rejection) {
 	r.appendEvent(events.KindPeerRejected, rej.Fields())
 }
 
+// oncePerMinute holds down events that anybody on a local network can cause. Only the loop of the role calls it.
+func (r *Runtime) oncePerMinute() bool {
+	if time.Since(r.noted) < time.Minute {
+		return false
+	}
+	r.noted = time.Now()
+	return true
+}
+
 func (r *Runtime) rejectPeers(rs []tailnet.Rejected) {
+	if r.cfg.Local && (len(rs) == 0 || !r.oncePerMinute()) {
+		return
+	}
 	for _, x := range rs {
 		addr := ""
 		if a, ok := x.Peer.Addr(); ok {

@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -239,6 +242,40 @@ func TestFindByTagCommandsAndNoListener(t *testing.T) {
 		if c, err := ov.node.Dial(context.Background(), "tcp", addr.String()+":"+port); err == nil {
 			_ = c.Close()
 			t.Fatalf("minion listens on %s", port)
+		}
+	}
+}
+
+// A Tailscale group must not notice that a group can be on a plain local network (v1.5.0 ax24): same status, key by key.
+func TestTailscaleStatusHasNoNewKey(t *testing.T) {
+	ov, mn := fleetPair(t, tailnet.NewFakeNet())
+	keys := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]json.RawMessage{}
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(slices.Sorted(maps.Keys(m)), " ")
+	}
+	if got := keys(ov.rt.RealmStatus()); got != "addr epoch host https_note node_key realm_id realm_pub role state" {
+		t.Errorf("realm.status of the overlord: %s", got)
+	}
+	if got := keys(mn.rt.RealmStatus()); got != "addr epoch host node_key realm_id realm_pub role state" {
+		t.Errorf("realm.status of a minion: %s", got)
+	}
+	for _, s := range []*side{ov, mn} {
+		st, err := s.rt.Status(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k := range strings.FieldsSeq(keys(st)) {
+			if !slices.Contains(strings.Fields("role realm_id epoch state node_id node_key node_pub overlord link outbox_depth read_only_refused "+
+				"rejected overlord_peers nodes health lease_expires orphan degraded not_connected nous"), k) {
+				t.Errorf("fleet.status (%s) has a new key %q", st.Role, k)
+			}
 		}
 	}
 }

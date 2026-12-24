@@ -20,6 +20,7 @@ import (
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleet"
+	"trellis.dev/core/internal/lannet"
 	"trellis.dev/core/internal/natsx"
 	"trellis.dev/core/internal/nousauth"
 	"trellis.dev/core/internal/realm"
@@ -40,7 +41,14 @@ type RealmStatus struct {
 	Addr      string `json:"addr,omitempty"`
 	FrontURL  string `json:"front_url,omitempty"`  // https://<name>.<tailnet>.ts.net front door base; empty while https is off
 	HTTPSNote string `json:"https_note,omitempty"` // one plain line for the owner when https is off
+
+	Network         string `json:"network,omitempty"`          // NetworkLocal, or left out in a Tailscale group, like the next two
+	LocalName       string `json:"local_name,omitempty"`       // <name>.local when the network knows this machine by it
+	PageFingerprint string `json:"page_fingerprint,omitempty"` // SHA-256 of the page certificate served now
 }
+
+// NetworkLocal is the network field of a group on a plain local network (docs/v1.5.0/ax20-tailscale-optional.md D1).
+const NetworkLocal = "local"
 
 type overlordSide struct {
 	srv *natsx.Server
@@ -53,11 +61,19 @@ type overlordSide struct {
 	streams  map[string]bool                // node id -> CMD/EVT streams ensured and EVT consumed
 	senders  map[string][]ed25519.PublicKey // node id -> keys valid now (current first, then in grace)
 	peers    map[string]RealmStatus         // last probe result by node key
+
+	// Local group: callers refused at the NATS port, for want of a key or with a key of no machine of the group.
+	links    *lannet.LinkListener
+	unknown  atomic.Uint64
+	reported uint64
 }
 
 func evtStream(id string) string { return "EVT_" + id }
 
 func (r *Runtime) startOverlord(ctx context.Context) error {
+	if r.lan, _ = r.node.(localNode); r.cfg.Local && r.lan == nil {
+		return errs.New(errs.E_BAD_REQUEST, "fleetd: this node cannot serve a local group")
+	}
 	id, err := realm.CreateOnce(ctx, r.cfg.StateDir, r.cfg.LedgerNode, r.cfg.Ledger)
 	if err != nil {
 		return err
@@ -87,6 +103,10 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("fleetd: nats listen: %w", err)
 	}
+	if r.cfg.Local {
+		r.ovd.links = r.lan.LinkListen(ln)
+		ln = r.ovd.links
+	}
 	srv, err := natsx.Start(natsx.Config{
 		StateDir: r.cfg.StateDir, Listener: ln,
 		WhoIs: func(addr string) (string, []string, error) {
@@ -98,6 +118,10 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 			return n.NodeID, err == nil && n.State == registry.StateActive
 		},
 		OnReject: func(addr, reason string) {
+			if r.cfg.Local && reason == natsx.RejectUnknown { // anybody can make a link key
+				r.ovd.unknown.Add(1)
+				return
+			}
 			r.rejected(&fleet.Rejection{Reason: fleet.ReasonImpostor, Sender: addr, PeerAddr: addr, Detail: "nats " + reason})
 		},
 		RequireCred: r.cfg.RequireCred, RealmPub: id.PublicKey(),
@@ -159,6 +183,10 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 			case <-ctx.Done():
 				return
 			case <-t.C:
+				if r.cfg.Local {
+					r.refreshLocal(ctx)
+					r.reportRefused()
+				}
 				r.probe(ctx)
 				r.syncNodes(ctx)
 				if !nousOn { // the vault may come up after the overlord (trellisd serve wires it)
@@ -170,6 +198,16 @@ func (r *Runtime) startOverlord(ctx context.Context) error {
 		}
 	}()
 	return nil
+}
+
+// reportRefused writes one event, at most one a minute, for all callers refused at the NATS port since the last one.
+func (r *Runtime) reportRefused() {
+	n := r.ovd.links.Refused() + r.ovd.unknown.Load()
+	if n > r.ovd.reported && r.oncePerMinute() {
+		r.rejected(&fleet.Rejection{Reason: fleet.ReasonImpostor,
+			Detail: fmt.Sprintf("%d callers with no key of a machine of this group refused at port %s", n-r.ovd.reported, PortNATS)})
+		r.ovd.reported = n
+	}
 }
 
 // startNousRefresh attaches the Nous token refresher to the overlord's sign-in manager
@@ -282,7 +320,13 @@ func (r *Runtime) ensureNode(ctx context.Context, id string) error {
 // frontDoor serves the overlord's tsnet :4443 realm API.
 func (r *Runtime) frontDoor() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/realm", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1/realm", func(w http.ResponseWriter, q *http.Request) {
+		if r.cfg.Local { // machines only: a browser on a local network may be anybody's
+			if _, err := r.node.WhoIs(q.Context(), q.RemoteAddr); err != nil {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.E_FORBIDDEN})
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, r.RealmStatus())
 	})
 	// GET /v1/node tells a registered minion its node id (WhoIs on the connection, K13).
@@ -335,6 +379,15 @@ func (r *Runtime) RealmStatus() RealmStatus {
 	if r.node != nil {
 		self := r.node.Self()
 		st.NodeKey, st.Host, st.Addr = self.NodeKey, self.Host, addrOf(self)
+	}
+	if r.cfg.Local {
+		st.Network = NetworkLocal
+		if r.cfg.PageCert != nil {
+			st.PageFingerprint = r.cfg.PageCert.PageFingerprint()
+		}
+		r.ftls.mu.Lock()
+		st.LocalName = r.ftls.local
+		r.ftls.mu.Unlock()
 	}
 	if r.ident != nil {
 		st.RealmID, st.RealmPub, st.Epoch = r.ident.RealmID(), hex.EncodeToString(r.ident.PublicKey()), r.ident.Epoch()

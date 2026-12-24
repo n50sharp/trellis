@@ -3,10 +3,14 @@
 // One listener sniffs the first byte: a TLS handshake is served as https, anything else as plain http, and a browser
 // page request (Accept: text/html) over plain http is redirected to https. API calls over plain http still work, so an
 // extension paired with an old http address keeps working until it upgrades.
+//
+// A local group (docs/v1.5.0/ax20-tailscale-optional.md D3) has the one port :4443 with the TLS of its lannet node, which
+// serves machines and browsers, and answers next to nothing over plain http (localPlainHTTP).
 package fleetd
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -16,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/lannet"
 	"trellis.dev/core/internal/tailnet"
 )
 
@@ -24,6 +30,15 @@ type frontTLS struct {
 	mu   sync.Mutex
 	url  string // https://<dns>[:4443], empty when https is off
 	note string // one plain line for the owner when https is off
+
+	local string // local group: <name>.local when the network knows this machine by it
+}
+
+// localNode is what the overlord of a local group needs of its *lannet.Node besides tailnet.Node.
+type localNode interface {
+	ServerTLS(page func(*tls.ClientHelloInfo) (*tls.Certificate, error)) *tls.Config
+	LinkListen(net.Listener) *lannet.LinkListener
+	LocalName(context.Context) string
 }
 
 // FrontURL is the https base address of this node's front door, or "" while https is off.
@@ -58,6 +73,13 @@ func newFrontDoorServer(h http.Handler) *http.Server {
 
 // serveFrontDoor serves h on the :4443 listener front (https + http redirect when the node has a certificate).
 func (r *Runtime) serveFrontDoor(ctx context.Context, front net.Listener, h http.Handler) {
+	if r.cfg.Local {
+		r.refreshLocal(ctx)
+		hs := newFrontDoorServer(localPlainHTTP(h))
+		go func() { _ = hs.Serve(newSniffListener(front, r.lan.ServerTLS(r.cfg.PageCert.GetCertificate))) }()
+		r.onClose(func() { _ = hs.Close() })
+		return
+	}
 	var dns string
 	var get func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 	if cs, ok := r.node.(tailnet.CertSource); ok {
@@ -96,6 +118,35 @@ func (r *Runtime) serveFrontDoor(ctx context.Context, front net.Listener, h http
 	r.ftls.mu.Lock()
 	r.ftls.url, r.ftls.note = base, ""
 	r.ftls.mu.Unlock()
+}
+
+// refreshLocal brings the page certificate and the name of a local overlord up to date; it runs at start and every ProbeEvery.
+func (r *Runtime) refreshLocal(ctx context.Context) {
+	self := r.node.Self()
+	if len(self.Addrs) > 0 { // none: the network is down, and Ensure would record an address change that did not happen
+		if _, err := r.cfg.PageCert.Ensure(self.Addrs, time.Time{}); err != nil {
+			r.cfg.Logf("fleetd: page certificate: %v", err)
+		}
+	}
+	name := r.lan.LocalName(ctx)
+	r.ftls.mu.Lock()
+	r.ftls.local, r.ftls.url = name, "https://"+cmp.Or(name, self.Host)+":"+PortFrontDoor
+	r.ftls.mu.Unlock()
+}
+
+// localPlainHTTP is all a local group says in the clear: the release files under /get/ (checked by their hashes), and a
+// page request goes to https at the address the browser used, since it may not know the machine's name.
+func localPlainHTTP(next http.Handler) http.Handler {
+	refuse := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": errs.E_BAD_REQUEST})
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.TLS != nil || q.Method == http.MethodGet && strings.HasPrefix(q.URL.Path, "/get/") {
+			next.ServeHTTP(w, q)
+			return
+		}
+		redirectPages("https://"+q.Host, refuse).ServeHTTP(w, q)
+	})
 }
 
 // redirectPages sends a browser page request that arrived over plain http to the https base.

@@ -43,6 +43,43 @@ func TestInvitesLabelStateOrder(t *testing.T) {
 	}
 }
 
+// InviteState answers as ConsumeInvite would, and uses nothing up.
+func TestInviteStateWritesNothing(t *testing.T) {
+	ctx := context.Background()
+	r := open(t, t.TempDir())
+	clock := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return clock }
+	tok, err := r.MintInvite(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := r.MintInvite(ctx, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Minute)
+	check := func(token, want string) {
+		t.Helper()
+		if got, err := r.InviteState(ctx, token); err != nil || got != want {
+			t.Fatalf("InviteState = %q %v, want %q", got, err, want)
+		}
+	}
+	check(tok, InviteValid)
+	check(tok, InviteValid)
+	check(old, InviteExpired)
+	check("", InviteUnknown)
+	check("nobody", InviteUnknown)
+	if got, _ := r.ConsumeInvite(ctx, tok, "n_x"); got != InviteValid {
+		t.Fatalf("asking used the invite up: %q", got)
+	}
+	check(tok, InviteUsed)
+	for token, want := range map[string]string{tok: InviteUsed, old: InviteExpired, "nobody": InviteUnknown} {
+		if got, err := r.ConsumeInvite(ctx, token, "n_y"); err != nil || got != want {
+			t.Fatalf("ConsumeInvite = %q %v, want %q", got, err, want)
+		}
+	}
+}
+
 func TestMigrateV2AddsInviteLabel(t *testing.T) {
 	dir := t.TempDir()
 	r := open(t, dir)

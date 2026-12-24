@@ -4,12 +4,16 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"flag"
 	"net"
+	"net/netip"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +22,7 @@ import (
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/events"
 	"trellis.dev/core/internal/fleetd"
+	"trellis.dev/core/internal/lannet"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
@@ -99,6 +104,99 @@ func TestServeFleetOverlordOnFakeNet(t *testing.T) {
 	}
 	if role, _ := realm.LoadRole(dir); role != realm.RoleOverlord {
 		t.Fatalf("role %q", role)
+	}
+}
+
+// lanMainNode is the real node of a local main machine on free ports of 127.0.0.1, with no name lookup.
+type lanMainNode struct{ *lannet.Node }
+
+func (n lanMainNode) Listen(network, _ string) (net.Listener, error) {
+	return n.Node.Listen(network, "127.0.0.1:0")
+}
+func (n lanMainNode) LocalName(context.Context) string { return "" }
+func (n lanMainNode) Self() tailnet.Peer {
+	p := n.Node.Self()
+	p.Addrs = []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+	return p
+}
+
+// serveLocal runs serveFleet with keys added to an enabled [fleet] table.
+func serveLocal(t *testing.T, role, keys string) (*fleetd.Runtime, string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	w := fleetLedger(t, dir)
+	cfg := filepath.Join(dir, "core.toml")
+	if err := os.WriteFile(cfg, []byte("[fleet]\nenabled = true\nhostname = \"other\"\n"+keys), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := serveFleet(context.Background(), &api.Server{}, nil, w, fleetCfg(t, cfg), dir, "", "n-local", role, false)
+	if rt != nil {
+		t.Cleanup(rt.Close)
+	}
+	if _, serr := os.Stat(filepath.Join(dir, "tailnet")); !os.IsNotExist(serr) {
+		t.Errorf("a tailnet folder in a local group (%v)", serr)
+	}
+	return rt, dir, err
+}
+
+func TestServeFleetLocalMainMachine(t *testing.T) {
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := lannet.MachineName(host)
+	nets := []netip.Prefix{netip.MustParsePrefix("192.168.77.0/24")}
+	newFleetNode = func(c tailnet.Config) (tailnet.Node, error) {
+		n, err := lannet.New(lannet.Config{StateDir: c.StateDir, Main: true, Name: c.Hostname, Networks: nets})
+		return lanMainNode{n}, err
+	}
+	defer func() { newFleetNode = nil }()
+	rt, dir, err := serveLocal(t, "overlord", "network = \"local\"\nlocal_subnets = [\"192.168.77.0/24\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := rt.RealmStatus()
+	if st.Network != "local" || st.Host != name || st.PageFingerprint == "" || st.State != string(realm.StateActive) {
+		t.Fatalf("status = %+v, want the computer's own name %q", st, name)
+	}
+	crt, err := os.ReadFile(filepath.Join(dir, "lan", "page.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := pem.Decode(crt)
+	if leaf, err := x509.ParseCertificate(b.Bytes); err != nil || !slices.Contains(leaf.DNSNames, name) {
+		t.Fatalf("page certificate %+v %v, want the name %q", leaf, err, name)
+	}
+}
+
+// The node here is the one serveFleet builds itself: a machine opens no port, so nothing has to be moved.
+func TestServeFleetLocalMachine(t *testing.T) {
+	rt, dir, err := serveLocal(t, "minion", "network = \"local\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := rt.Status(context.Background())
+	if err != nil || st.Network != "local" || !strings.HasPrefix(st.NodeKey, "lan:") {
+		t.Fatalf("status = %+v %v", st, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "lan", "ca.key")); !os.IsNotExist(err) {
+		t.Fatalf("a machine has no certificate authority (%v)", err)
+	}
+}
+
+func TestServeFleetLocalMistakesStopTheStart(t *testing.T) {
+	for _, c := range []struct{ role, keys, want string }{
+		{"overlord", "network = \"local\"\n", "one to four private network ranges"},
+		{"overlord", "network = \"local\"\nlocal_subnets = [\"10.0.0.0/7\"]\n", "10.0.0.0/7 is not a private network range"},
+		{"minion", "network = \"local\"\nlocal_subnets = [\"192.168.77.0/24\"]\n", "only the main machine has network ranges"},
+	} {
+		rt, dir, err := serveLocal(t, c.role, c.keys)
+		if rt != nil || err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "local_subnets") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%s with %q: %v, want one line with %q", c.role, c.keys, err, c.want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "lan", "ca.key")); !os.IsNotExist(err) {
+			t.Errorf("%s with %q: a certificate authority was made (%v)", c.role, c.keys, err)
+		}
 	}
 }
 

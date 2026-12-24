@@ -1,6 +1,7 @@
 package fleetd
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	"trellis.dev/core/internal/cred"
 	"trellis.dev/core/internal/envelope"
 	"trellis.dev/core/internal/fleet"
+	"trellis.dev/core/internal/lannet"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/natsx"
 	"trellis.dev/core/internal/realm"
@@ -111,7 +113,7 @@ func (r *Runtime) minionLoop(ctx context.Context) {
 		if err != nil {
 			fails++
 		}
-		if fails >= r.cfg.RejoinAfter && time.Since(lastRebuild) >= r.cfg.RejoinEvery && ctx.Err() == nil {
+		if !r.cfg.Local && fails >= r.cfg.RejoinAfter && time.Since(lastRebuild) >= r.cfg.RejoinEvery && ctx.Err() == nil {
 			fails, lastRebuild = 0, time.Now()
 			if err := r.rejoinTailnet(ctx); err != nil {
 				sleep(max(r.cfg.RetryEvery, r.cfg.RejoinEvery))
@@ -205,6 +207,13 @@ func (r *Runtime) session(ctx context.Context) error {
 		r.signerp.Store(realm.NewTwoSigners(ps.Pin().RealmID, 0))
 	}
 	conn, peer, err := r.findOverlord(ctx, ps)
+	if p := ps.Pin(); r.cfg.Local && ctx.Err() == nil {
+		why := ""
+		if err != nil { // screen 11c
+			why = fmt.Sprintf("Cannot reach the main machine at %s (%s). Check that it is switched on and on the same network. Kheira keeps trying.", cmp.Or(p.OverlordAddr, p.OverlordHost), p.OverlordHost)
+		}
+		r.setNotConnected(why)
+	}
 	if err != nil {
 		return err
 	}
@@ -406,7 +415,7 @@ func (n *probeCacheNode) Peers(ctx context.Context) ([]tailnet.Peer, error) {
 	for _, p := range peers {
 		if p.Online && p.HasTag(tailnet.TagOverlord) {
 			if out, ok := byKey[p.NodeKey]; ok {
-				if out.err != nil {
+				if out.err != nil && !errors.Is(out.err, tailnet.ErrImpostor) { // a wrong key goes on to verify, which refuses it
 					n.rt.cfg.Logf("fleetd: overlord candidate %s (%s) unreachable: %v", p.Host, p.NodeKey, out.err)
 					continue
 				}
@@ -443,6 +452,9 @@ func (n *probeCacheNode) verify(ctx context.Context, p tailnet.Peer) error {
 		n.mu.Unlock()
 	}
 	switch {
+	case errors.Is(out.err, tailnet.ErrImpostor): // from lannet's Dial: another machine sits at the address
+		n.setSkipReject(p.NodeKey, "")
+		return out.err
 	case out.err != nil:
 		n.setSkipReject(p.NodeKey, "unreachable: "+out.err.Error())
 		return fmt.Errorf("%w: %v", errOverlordUnreachable, out.err)
@@ -499,6 +511,9 @@ func (r *Runtime) findOverlord(ctx context.Context, ps *realm.PinStore) (net.Con
 		conn, ferr = r.node.Dial(dctx, "tcp", net.JoinHostPort(addrOf(peer), PortNATS))
 		cancel()
 	}
+	if ferr != nil && r.cfg.Local {
+		return nil, tailnet.Peer{}, ferr // the pin is the only cache of a local group, and Peers has just read it
+	}
 	if ferr != nil {
 		recProbe := newProbeCacheNode(r, pin)
 		recPin := op
@@ -526,10 +541,29 @@ func (r *Runtime) findOverlord(ctx context.Context, ps *realm.PinStore) (net.Con
 			}
 		}
 	}
-	_ = cache.Save(tailnet.CachedOverlord{NodeKey: peer.NodeKey, RealmID: pin.RealmID, Epoch: uint64(ps.Highest()),
-		LastAddr: addrOf(peer), Host: peer.Host})
+	if !r.cfg.Local {
+		_ = cache.Save(tailnet.CachedOverlord{NodeKey: peer.NodeKey, RealmID: pin.RealmID, Epoch: uint64(ps.Highest()),
+			LastAddr: addrOf(peer), Host: peer.Host})
+	}
 	_ = ps.UpdateOverlord(peer.NodeKey, addrOf(peer), peer.Host)
 	return conn, peer, nil
+}
+
+// LocalPin reads the main machine's key, name and address from the pin at every call, so a new address counts at the
+// next try (lannet.Config.Pin of a local minion).
+func LocalPin(stateDir string) func() lannet.Pin {
+	return func() lannet.Pin {
+		ps, err := realm.OpenPinStore(stateDir)
+		if err != nil {
+			return lannet.Pin{}
+		}
+		p := ps.Pin()
+		out := lannet.Pin{NodeKey: p.OverlordNodeKey, Host: p.OverlordHost}
+		if a, err := netip.ParseAddr(p.OverlordAddr); err == nil {
+			out.Addrs = []netip.Addr{a}
+		}
+		return out
+	}
 }
 
 func (r *Runtime) minionState() string {

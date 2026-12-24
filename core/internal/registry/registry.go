@@ -398,26 +398,37 @@ func (r *Registry) Invites(ctx context.Context) ([]InviteInfo, error) {
 
 func tokenHash(tok string) string { h := sha256.Sum256([]byte(tok)); return hex.EncodeToString(h[:]) }
 
+// InviteState says what ConsumeInvite would answer for token now; it writes nothing.
+func (r *Registry) InviteState(ctx context.Context, token string) (string, error) {
+	var usedBy, expires string
+	switch err := r.db.QueryRowContext(ctx, `SELECT used_by, expires_at FROM invites WHERE token_hash = ?`, tokenHash(token)).Scan(&usedBy, &expires); {
+	case errors.Is(err, sql.ErrNoRows):
+		return InviteUnknown, nil
+	case err != nil:
+		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: invite state: %v", err))
+	case usedBy != "":
+		return InviteUsed, nil
+	case expires <= fmtTime(r.now()):
+		return InviteExpired, nil
+	}
+	return InviteValid, nil
+}
+
 // ConsumeInvite uses invite token for nodeID atomically once, returning valid|expired|used|unknown.
 func (r *Registry) ConsumeInvite(ctx context.Context, token, nodeID string) (string, error) {
-	now, h := fmtTime(r.now()), tokenHash(token)
-	res, err := r.db.ExecContext(ctx, `UPDATE invites SET used_by = ?, used_at = ? WHERE token_hash = ? AND used_by = '' AND expires_at > ?`, nodeID, now, h, now)
+	now := fmtTime(r.now())
+	res, err := r.db.ExecContext(ctx, `UPDATE invites SET used_by = ?, used_at = ? WHERE token_hash = ? AND used_by = '' AND expires_at > ?`, nodeID, now, tokenHash(token), now)
 	if err != nil {
 		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: consume invite: %v", err))
 	}
 	if c, _ := res.RowsAffected(); c == 1 {
 		return InviteValid, nil
 	}
-	var usedBy string
-	switch err := r.db.QueryRowContext(ctx, `SELECT used_by FROM invites WHERE token_hash = ?`, h).Scan(&usedBy); {
-	case errors.Is(err, sql.ErrNoRows):
-		return InviteUnknown, nil
-	case err != nil:
-		return "", errs.New(errs.E_INTERNAL, fmt.Sprintf("registry: consume invite: %v", err))
-	case usedBy != "":
-		return InviteUsed, nil
+	st, err := r.InviteState(ctx, token)
+	if st == InviteValid { // nothing was used up, so the clock went back since: never say valid
+		st = InviteExpired
 	}
-	return InviteExpired, nil
+	return st, err
 }
 
 // SeenNonce records nonce and reports whether it was already seen within window; older rows are pruned.

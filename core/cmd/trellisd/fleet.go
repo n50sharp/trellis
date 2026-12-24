@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,6 +28,7 @@ import (
 	"trellis.dev/core/internal/errs"
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/heartbeat"
+	"trellis.dev/core/internal/lannet"
 	"trellis.dev/core/internal/ledger"
 	"trellis.dev/core/internal/netpolicy"
 	"trellis.dev/core/internal/policy"
@@ -38,7 +40,7 @@ import (
 	"trellis.dev/core/internal/version"
 )
 
-// newFleetNode builds the tailnet node; tests replace it with a FakeNet node.
+// newFleetNode builds the tailnet node, or the lannet node of a local group; tests replace it.
 var newFleetNode func(tailnet.Config) (tailnet.Node, error)
 
 // serveFleet starts the fleet runtime when the core config enables it. It returns nil, nil when
@@ -69,7 +71,7 @@ func serveFleet(ctx context.Context, srv *api.Server, launcher *supervisor.Launc
 	if pol == nil {
 		pol = policy.NewNoBundleEngine()
 	}
-	rt, err := fleetd.New(fleetd.Config{
+	cfg := fleetd.Config{
 		StateDir: stateDir, LedgerNode: nodeID, Role: role, Host: fc.Hostname, Ledger: w,
 		Tailnet: tailnet.Config{AuthKey: fc.AuthKeyFile, ControlURL: fc.ControlURL},
 		NewNode: newFleetNode, ForceRealm: forceRealm, HeartbeatS: fc.HeartbeatS,
@@ -86,7 +88,14 @@ func serveFleet(ctx context.Context, srv *api.Server, launcher *supervisor.Launc
 		Blobs:          srv.Blobs,
 		Stop:           srv.Stop,
 		MaxObjectBytes: int64(fc.MaxObjectMB) << 20,
-	})
+	}
+	if fc.Local {
+		subnets := slices.DeleteFunc(fc.LocalSubnets[:], func(p netip.Prefix) bool { return !p.IsValid() })
+		if err := localGroup(&cfg, subnets); err != nil {
+			return nil, fmt.Errorf("local network ([fleet] network, local_subnets): %w", err)
+		}
+	}
+	rt, err := fleetd.New(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +104,26 @@ func serveFleet(ctx context.Context, srv *api.Server, launcher *supervisor.Launc
 	}
 	srv.Fleet = rt
 	return rt, nil
+}
+
+// localGroup gives cfg what a group on a plain local network has in place of Tailscale
+// (docs/v1.5.0/ax20-tailscale-optional.md D1 and D3): the computer's own name, a lannet node and, on the main machine,
+// the certificate of its pages.
+func localGroup(cfg *fleetd.Config, subnets []netip.Prefix) error {
+	host, _ := os.Hostname() // lannet.New refuses an empty name
+	cfg.Local, cfg.Host, cfg.Tailnet = true, lannet.MachineName(host), tailnet.Config{}
+	lc := lannet.Config{StateDir: cfg.StateDir, Name: cfg.Host, Networks: subnets, Main: cfg.Role == realm.RoleOverlord}
+	if !lc.Main {
+		lc.Pin, lc.Port = fleetd.LocalPin(cfg.StateDir), fleetd.PortFrontDoor
+	}
+	node, err := lannet.New(lc)
+	if err == nil && lc.Main {
+		cfg.PageCert, err = lannet.NewCert(cfg.StateDir, cfg.Host, subnets, nil)
+	}
+	if cfg.NewNode == nil {
+		cfg.NewNode = func(tailnet.Config) (tailnet.Node, error) { return node, nil }
+	}
+	return err
 }
 
 // auxSupervisorState returns whether aux is currently running and its restart count.

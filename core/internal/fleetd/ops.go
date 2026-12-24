@@ -42,6 +42,9 @@ type Status struct {
 	Degraded     []audit.Health        `json:"degraded,omitempty"`       // conditions in force {what, since, detail}: lease, policy
 	NotConnected string                `json:"not_connected,omitempty"`  // minion: plain-words reason it has not joined the tailnet
 	Nous         *NousStatus           `json:"nous,omitempty"`           // cached Nous state + owner-facing line, never a token
+	Network      string                `json:"network,omitempty"`        // NetworkLocal, or left out in a Tailscale group, like the next two
+	OverlordAddr string                `json:"overlord_addr,omitempty"`  // local minion: the main machine's address, from the pin
+	OverlordHost string                `json:"overlord_host,omitempty"`  // local minion: the main machine's name, from the pin
 }
 
 // NousStatus is the plain Nous status on fleet.status: state + owner-facing line, never a token.
@@ -53,7 +56,7 @@ type NousStatus struct {
 // Status returns fleet.status.
 func (r *Runtime) Status(ctx context.Context) (Status, error) {
 	rs := r.RealmStatus()
-	st := Status{Role: rs.Role, RealmID: rs.RealmID, Epoch: rs.Epoch, State: rs.State, NodeKey: rs.NodeKey, Link: "down"}
+	st := Status{Role: rs.Role, RealmID: rs.RealmID, Epoch: rs.Epoch, State: rs.State, NodeKey: rs.NodeKey, Link: "down", Network: rs.Network}
 	r.fillStatus(&st) // fields from hooks.go; sets only lease_expires, orphan, degraded
 	r.fillNous(&st)   // Nous lines into degraded[]; memory only, the background watch fills it
 	if r.Link() != nil {
@@ -84,6 +87,9 @@ func (r *Runtime) Status(ctx context.Context) (Status, error) {
 	}
 	st.NodeID, _ = r.selfID.Load().(string)
 	st.NodePub = r.NodePubHex()
+	if ps := r.pins.Load(); r.cfg.Local && ps != nil {
+		st.OverlordAddr, st.OverlordHost = ps.Pin().OverlordAddr, ps.Pin().OverlordHost
+	}
 	if p, ok := r.peer.Load().(tailnet.Peer); ok {
 		st.Overlord = p.NodeKey
 	}
