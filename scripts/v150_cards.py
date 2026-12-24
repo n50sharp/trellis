@@ -389,6 +389,18 @@ CARDS = [
           "Import the list by package name (@trellis/aux-sdk), never by a relative path across packages. The older copies in checkpoints/src/paths.ts and tools/src/workspace.ts stay as they are."],
    test="winname.test.ts: con, CON, con.txt, 'con ', nul, prn, aux, com1, lpt9, conin$ are reserved; console, auxiliary, com10, nulls, a-con are not. Then one red-then-green test per place: making a skill, an op and a skill file called con, and accepting a shared pack called con, is refused with the plain line (red on main: accepted); an existing skill folder called con still loads.",
    out="agent names (the core refuses them, ax4); renaming anything that exists; the settings file aux.toml (ax6, ax17); Windows tests on a machine."),
+
+ C(key="ax21", kind="fix", who="t3-agy", pts=2, wave=6, after=["ax6", "ax14"], go=GONAMES,
+   title="v1.5.0 ax21: a skill sent from another machine, a shared workflow and a file inside a skill cannot take a name Windows keeps",
+   owns=[AP + "skills/src/adopt.ts", AP + "skills/src/adopt.test.ts", AP + "skills/src/skills.ts", AP + "skills/src/skills.test.ts",
+         AP + "mission/src/plan/skills_sync.ts", AP + "mission/src/plan/skills_sync.test.ts", LEARN],
+   accept=ACC("skills", "mission"),
+   steps=["Card ax14 closed four places and reported three more, in files it did not own. Use the same functions: isWindowsReservedName and windowsReservedNameMessage from @trellis/aux-sdk. Add no second list.",
+          "skills/src/adopt.ts, createSkillAdopter: an item whose skill does not exist here yet and has such a name is skipped, with that line as the logged reason, before the ledger entry and before anything is written. An update of a skill that already exists here under such a name still works.",
+          "mission/src/plan/skills_sync.ts, checkWorkflowPackage (line 86): such a name is refused in the way its other checks refuse. If it also runs on packages that are already installed, say so with file:line and keep those working.",
+          "skills/src/skills.ts, writeFile (line 578): a NEW file whose path has such a part (references/nul.md, scripts/con/x.py) is refused with the same line, naming that part. A file that already exists can still be changed. The files of an arriving new skill (adopt.ts) get the same check."],
+   test="one red-then-green test per place, with the names con and nul.md (red on main: accepted); guards, green before and after: an existing skill called con is still updated by adopt, an existing file of that name can still be written, console.md is allowed.",
+   out="renaming anything that exists, the four places of ax14, agent names (ax4), the core."),
 ]
 
 
