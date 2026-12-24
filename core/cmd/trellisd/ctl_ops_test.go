@@ -628,6 +628,20 @@ func TestCtlSlotDir(t *testing.T) {
 			}
 		})
 	}
+	t.Run("starter", func(t *testing.T) {
+		empty := t.TempDir()
+		code, out, errOut := slotDir("--starter", "--release-root", empty)
+		if runtime.GOOS == "windows" {
+			if code != 2 || out != "" {
+				t.Fatalf("--starter on Windows: exit %d, stdout %q, want exit 2 and nothing", code, out)
+			}
+		} else if code != 0 || out != release.LinuxStarter || errOut != "" {
+			t.Fatalf("exit %d, stdout %q, stderr %.80q, want the start file", code, out, errOut)
+		}
+		if ents, err := os.ReadDir(empty); err != nil || len(ents) != 0 {
+			t.Fatalf("the empty root was written to: %v (err=%v)", ents, err)
+		}
+	})
 	t.Run("unreadable state", func(t *testing.T) {
 		broken := t.TempDir()
 		putState(t, broken, "auxiliary", "{broken")
@@ -636,7 +650,7 @@ func TestCtlSlotDir(t *testing.T) {
 		}
 	})
 	t.Run("wrong use", func(t *testing.T) {
-		for _, args := range [][]string{{"--cmd", "--sh"}, {"extra"}} {
+		for _, args := range [][]string{{"--cmd", "--sh"}, {"--starter", "--sh"}, {"--starter", "--cmd"}, {"extra"}} {
 			if code, out, _ := slotDir(append([]string{"--release-root", root}, args...)...); code != 2 || out != "" {
 				t.Fatalf("%q: exit %d, stdout %q, want exit 2 and nothing", args, code, out)
 			}

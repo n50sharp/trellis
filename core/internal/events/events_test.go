@@ -139,6 +139,7 @@ func TestEventsSchemaConformance(t *testing.T) {
 		KindReleaseRolledBack,
 		KindReleaseQuarantined,
 		KindReleasePromotedLkg,
+		KindReleaseFoldersMoved,
 		KindSecretUsed,
 		KindSecretChanged,
 		KindProcSignaled,

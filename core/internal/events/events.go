@@ -77,6 +77,7 @@ const (
 	KindReleaseRolledBack         = "release.rolled_back"
 	KindReleaseQuarantined        = "release.quarantined"
 	KindReleasePromotedLkg        = "release.promoted_lkg"
+	KindReleaseFoldersMoved       = "release.folders_moved"
 	KindSecretUsed                = "secret.used"
 	KindSecretChanged             = "secret.changed"
 	KindProcSignaled              = "proc.signaled"
@@ -287,6 +288,7 @@ var orderedKinds = []string{
 	KindReleaseRolledBack,
 	KindReleaseQuarantined,
 	KindReleasePromotedLkg,
+	KindReleaseFoldersMoved,
 	KindSecretUsed,
 	KindSecretChanged,
 	KindProcSignaled,
@@ -396,6 +398,7 @@ var payloadFieldsByKind = map[string][]string{
 	KindReleaseRolledBack:         {"from_slot", "to_slot", "from_version", "to_version", "bundle_hash", "reason", "manual"},
 	KindReleaseQuarantined:        {"slot", "version", "bundle_hash", "reason"},
 	KindReleasePromotedLkg:        {"slot", "version", "bundle_hash"},
+	KindReleaseFoldersMoved:       {"moved"},
 	KindSecretUsed:                {"name", "scope", "principal", "purpose", "profile"},
 	KindSecretChanged:             {"name", "scope", "op", "by"},
 	KindProcSignaled:              {"launch_id", "principal", "signal", "by"},

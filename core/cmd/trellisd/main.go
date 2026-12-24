@@ -64,7 +64,8 @@ Subcommands:
   flight-recorder              dump flight recorder JSONL via core API
   secret <put|list|rotate|revoke>  manage core vault secrets (value on stdin)
   stage                        stage a signed aux bundle (spec 013)
-  slot-dir [--cmd|--sh]        print the folder of the active agent slot (--cmd, --sh: lines for a starter)`
+  slot-dir [--cmd|--sh]        print the folder of the active agent slot (--cmd, --sh: lines for a starter)
+  slot-dir --starter           print the start file of the agent part (Linux)`
 )
 
 var currentIsAdmin = isAdmin
@@ -534,6 +535,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "trellisd serve: open blob store: %v\n", err)
 		return 1
 	}
+	// The old agent folders get their new names here (docs/v1.5.0/ax13-linux-folders.md 5.4): the ledger is open, and
+	// everything below reads the slots or keeps a socket path (servePane takes the canvas path once).
+	release.MoveAgentFolders(ctx, stateDir, w, logf)
 	stopStore, err := stop.NewStore(stop.Config{StateDir: stateDir, Ledger: w})
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: init stop store: %v\n", err)
@@ -697,6 +701,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 1
 	}
 	defer stopAdmin()
+
+	// The core listens (api.Listen above). Asked before READY, so systemd starts the agent part after this core is up
+	// (After=trellis-boot.service), and never against a stop of trellis-boot that follows READY.
+	release.StartAgentPart(ctx, stateDir, logf)
 
 	// Readiness contract with trellis-boot (K0): one "READY" line on stdout once listening.
 	fmt.Fprintln(stdout, "READY")

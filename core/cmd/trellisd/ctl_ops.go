@@ -184,16 +184,21 @@ func runCtlSlotDir(args []string, stdout, stderr io.Writer) int {
 	stateDir := fs.String("state-dir", accounts.DefaultConfig().StateDir, "core state directory")
 	cmdForm := fs.Bool("cmd", false, "print set SLOT= and set SLOTDIR= for a Windows starter")
 	shForm := fs.Bool("sh", false, "print the agent folders and sockets for a Linux starter")
+	starter := fs.Bool("starter", false, "print the start file of the agent part on Linux")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 || (*cmdForm && *shForm) {
+	if fs.NArg() != 0 || (*cmdForm && *shForm) || (*starter && (*cmdForm || *shForm)) {
 		fmt.Fprintln(stderr, ctlUsageText)
 		return 2
 	}
-	if *shForm && runtime.GOOS == "windows" {
-		fmt.Fprintln(stderr, "trellisd ctl slot-dir: --sh is for Linux; use --cmd")
+	if (*shForm || *starter) && runtime.GOOS == "windows" {
+		fmt.Fprintln(stderr, "trellisd ctl slot-dir: --sh and --starter are for Linux; use --cmd")
 		return 2
+	}
+	if *starter { // the same text on every machine: it needs no active slot
+		fmt.Fprint(stdout, release.LinuxStarter)
+		return 0
 	}
 	root := *releaseRoot
 	if !flagVisited(fs, "release-root") && flagVisited(fs, "state-dir") {

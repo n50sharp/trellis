@@ -170,6 +170,7 @@
         "release.rolled_back",
         "release.quarantined",
         "release.promoted_lkg",
+        "release.folders_moved",
         "secret.used",
         "secret.changed",
         "proc.signaled",
@@ -320,6 +321,7 @@
     "release.rolled_back",
     "release.quarantined",
     "release.promoted_lkg",
+    "release.folders_moved",
     "secret.used",
     "secret.changed",
     "proc.signaled",
@@ -2633,6 +2635,27 @@
         "bundle_hash": {
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "release.folders_moved": {
+      "schema_version": 1,
+      "type": "object",
+      "producer": "K2",
+      "stories": [
+        "E15-S04"
+      ],
+      "description": "The core gave the old agent folders of a Linux system install their new names at its start (docs/v1.5.0/ax13-linux-folders.md 5.4).",
+      "required": [
+        "moved"
+      ],
+      "properties": {
+        "moved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The old paths that are gone; each is now called auxiliary in the same parent folder."
         }
       }
     },
