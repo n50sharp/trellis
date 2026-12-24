@@ -13,6 +13,7 @@
   The pyramid picture of the live pages is left out here (an outside file); the two glows stay.
   Each screen is written once in a <template> and shown twice: in a desktop frame and in a 390 px phone frame.
   The narrow layout uses container queries, so the phone frame shows the real narrow rules.
+  The rules of this document itself use child selectors (.doc > ...), so none of them reaches into a frame.
 -->
 <style>
 :root{
@@ -33,22 +34,24 @@ body{padding:24px 28px 80px;background:
   radial-gradient(1100px 520px at 82% 108%,rgba(224,122,79,.12),transparent 66%),
   radial-gradient(900px 500px at 12% -8%,rgba(242,180,94,.08),transparent 62%),var(--bg-ink);background-attachment:fixed}
 h1,h2,h3{font-family:var(--font-serif);color:var(--text-hi);margin:0}
-.doc h1{font-size:28px;letter-spacing:-.015em}
-.doc h2{font-size:20px;margin:44px 0 6px;padding-top:18px;border-top:1px solid var(--line)}
-.doc h3.shot{font-size:15px;margin:26px 0 4px}
-.doc p,.doc li{max-width:900px;color:var(--text)}
-.doc .why{color:var(--text-dim);font-size:13px;margin:2px 0 10px;max-width:900px}
-.doc code,.mono{font-family:var(--font-mono);font-size:12.5px}
-.doc a{color:var(--accent)}
+/* the document's own rules: direct children only, so nothing leaks into a frame */
+.doc > h1{font-size:28px;letter-spacing:-.015em}
+.doc > h2{font-size:20px;margin:44px 0 6px;padding-top:18px;border-top:1px solid var(--line)}
+.doc > h3.shot{font-size:15px;margin:26px 0 4px}
+.doc > p,.doc > ol > li{max-width:900px;color:var(--text)}
+.doc > .why{color:var(--text-dim);font-size:13px;margin:2px 0 10px;max-width:900px}
+.doc > p code,.doc > .why code,table.t code,.mono{font-family:var(--font-mono);font-size:12.5px}
+.toc a{color:var(--accent)}
 .toc{columns:2;max-width:900px;padding-left:18px;color:var(--text-dim)}
-.state-tag{display:inline-block;font:600 11px var(--font-sans);letter-spacing:.04em;text-transform:uppercase;color:var(--accent-ink);
+.state-tag,.card-tag{display:inline-block;font:600 11px var(--font-sans);letter-spacing:.04em;text-transform:uppercase;color:var(--accent-ink);
   background:var(--accent);border-radius:999px;padding:1px 9px;margin-left:8px;vertical-align:middle}
 .state-tag.err{background:#f87171}.state-tag.ok{background:var(--ok)}.state-tag.work{background:#cfb294}
+.card-tag{background:transparent;color:var(--text-dim);border:1px solid var(--line-2);text-transform:none;letter-spacing:0}
 /* the two frames */
 .frames{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap;margin:8px 0 6px}
 .frame{border:1px solid var(--line-2);border-radius:14px;overflow:hidden;background:#150d09;container-type:inline-size;flex:0 0 auto}
 .frame.desk{width:940px;max-width:100%}
-.frame.phone{width:390px}
+.frame.phone{width:390px;max-width:100%}
 .frame .bar{font:600 11px var(--font-sans);color:var(--text-faint);padding:5px 12px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;background:#120a07}
 .frame .view{padding:14px;background:
   radial-gradient(700px 300px at 85% 110%,rgba(224,122,79,.12),transparent 66%),var(--bg-ink)}
@@ -62,6 +65,7 @@ h1,h2,h3{font-family:var(--font-serif);color:var(--text-hi);margin:0}
 .btn.ghost{background:transparent;border-color:transparent;color:var(--text-dim)}
 .btn.danger{border-color:rgba(248,113,113,.45);color:var(--block-text);background:transparent}
 .btn[disabled]{opacity:.45}
+.focus{outline:2px solid var(--accent);outline-offset:2px}
 .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;border-radius:12px;
   background:linear-gradient(180deg,rgba(32,20,14,.62),rgba(32,20,14,.42));border:1px solid var(--line);margin-bottom:14px}
 .topbar-brand,.topbar-controls{display:flex;align-items:center;gap:10px}
@@ -88,6 +92,7 @@ h1,h2,h3{font-family:var(--font-serif);color:var(--text-hi);margin:0}
 .conn-facts{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;font-size:12.5px;margin-top:8px;color:var(--text-dim)}
 .conn-facts b{color:var(--text);font-weight:600}
 .authkey-card{padding:16px 18px;border-radius:14px;margin-bottom:20px;border-color:rgba(224,162,74,.35)}
+.authkey-card h3 .hint{font:400 12.5px var(--font-sans)}
 .authkey-row{display:flex;gap:10px;align-items:center}
 .authkey-row .inp{flex:1}
 .inp{background:var(--bg-2);color:var(--text);border:1px solid var(--line-2);border-radius:10px;padding:9px 12px;font-size:13.5px;min-height:38px;display:flex;align-items:center}
@@ -102,16 +107,19 @@ h1,h2,h3{font-family:var(--font-serif);color:var(--text-hi);margin:0}
   border:1px solid var(--line-2);background:var(--card);color:var(--text);white-space:nowrap}
 .self-chip{display:inline-flex;align-items:center;padding:5px 12px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid rgba(34,197,94,.5);color:var(--ok-text);white-space:nowrap}
 .row-actions{display:flex;align-items:center;gap:8px}
-.icon-link{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;border:1px solid var(--line-2);color:var(--text);font-size:14px}
+.icon-link{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;border:1px solid var(--line-2);color:var(--text);font-size:14px}
 .row-install,.row-note{margin-top:12px;padding:12px 14px;border:1px solid rgba(224,162,74,.45);border-radius:12px}
 .row-note{border-color:var(--line-2);font-size:12.5px;color:var(--text)}
 .row-note.err{border-color:rgba(248,113,113,.5);background:var(--block-soft)}
 .install-lead{margin:0 0 8px;font-size:12.5px}
-.ostabs{display:inline-flex;gap:4px;background:var(--card);border:1px solid var(--line-2);border-radius:10px;padding:4px;margin-bottom:10px}
-.os-btn{font-size:12.5px;font-weight:600;padding:5px 12px;border-radius:8px;color:var(--text-dim)}
+.ostabs{display:inline-flex;flex-wrap:wrap;gap:4px;background:var(--card);border:1px solid var(--line-2);border-radius:10px;padding:4px;margin-bottom:10px}
+.os-btn{display:inline-flex;align-items:center;min-height:32px;font-size:12.5px;font-weight:600;padding:5px 12px;border-radius:8px;color:var(--text-dim)}
 .os-btn.act{background:var(--grad-btn);color:#fff}
 .codeline{display:flex;gap:10px;align-items:stretch;background:var(--bg-2);border:1px solid var(--line-2);border-radius:10px;padding:6px 6px 6px 12px}
-.install-box{flex:1;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;font-family:var(--font-mono);font-size:12.5px;line-height:34px;white-space:nowrap}
+/* as the live team.css: one line that scrolls sideways inside its own box, never cut */
+.install-box{flex:1;min-width:0;margin:0;overflow-x:auto;font-family:var(--font-mono);font-size:12.5px;line-height:34px;white-space:nowrap}
+/* a short command (trellisd setup, set-address) wraps, so nothing of it is hidden on a phone */
+.install-box.cmd{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:visible;line-height:1.5;padding:8px 0}
 .install-meta{margin-top:6px;font-size:12px;color:var(--text-dim);display:flex;justify-content:space-between;gap:10px}
 .feedback-line{margin:8px 0 0;font-size:12.5px;color:var(--text-dim)}
 .feedback-line.ok{color:var(--ok-text)}.feedback-line.warn{color:var(--attn-text)}.feedback-line.err{color:var(--block-text)}
@@ -132,12 +140,12 @@ h1,h2,h3{font-family:var(--font-serif);color:var(--text-hi);margin:0}
 .field .inp.code{font:700 20px var(--font-mono);letter-spacing:.14em}
 .field .inp.bad{border-color:rgba(248,113,113,.7)}
 .field-hint{margin:0;font-size:12.5px;color:var(--text-dim)}
-details.more{margin-top:16px;font-size:13px;color:var(--text-dim)}
-details.more summary{color:var(--accent);cursor:default}
+details.more{margin-top:10px;font-size:13px;color:var(--text-dim)}
+details.more summary{color:var(--accent);cursor:default;padding:10px 0;min-height:40px}
 .fp{font-family:var(--font-mono);font-size:12.5px;color:var(--text-hi);background:var(--bg-2);border:1px solid var(--line-2);border-radius:8px;padding:6px 10px;display:inline-block;word-break:break-all}
 .browser-warn{border:1px dashed var(--line-2);border-radius:12px;padding:16px 18px;background:#f4f1ee;color:#2a2a2a;font-family:"Segoe UI",system-ui,sans-serif}
 .browser-warn h4{margin:0 0 6px;font:600 18px "Segoe UI",system-ui,sans-serif;color:#b3261e}
-.browser-warn .url{font-family:var(--font-mono);font-size:12px;color:#555}
+.browser-warn .url{font-family:var(--font-mono);font-size:12px;color:#555;word-break:break-all}
 .browser-warn .adv{margin-top:10px;font-size:12.5px;color:#333}
 /* terminal */
 .term{background:#0c0c0c;color:#d6d6d6;border:1px solid #333;border-radius:10px;padding:14px 16px;font:12.5px/1.45 var(--font-mono);white-space:pre;overflow-x:auto;max-width:900px}
@@ -147,6 +155,12 @@ table.t{border-collapse:collapse;font-size:12.5px;max-width:1180px;width:100%;ma
 table.t th,table.t td{border:1px solid var(--line-2);padding:6px 9px;text-align:left;vertical-align:top}
 table.t th{background:var(--card-2);color:var(--text-hi);font-family:var(--font-sans)}
 table.t td code{font-size:12px}
+/* this document on a narrow window: nothing may scroll the whole page sideways */
+@media (max-width:520px){
+  body{padding:16px 12px 48px}
+  .toc{columns:1}
+  table.t{display:block;overflow-x:auto}
+}
 /* the narrow rules (phone frame; on the live pages these become @media (max-width: 480px)) */
 @container (max-width: 480px){
   .view{padding:10px}
@@ -157,7 +171,6 @@ table.t td code{font-size:12px}
   .pair{grid-template-columns:1fr auto}
   .pair .row-actions{grid-column:1 / -1;justify-content:flex-end}
   .authkey-row,.codeline{flex-direction:column;align-items:stretch}
-  .install-box{white-space:normal;word-break:break-all;line-height:1.5;padding:6px 0;max-height:96px}
   .install-meta{flex-direction:column}
   .conn-facts{grid-template-columns:1fr}
   .conn-facts b{margin-top:4px}
@@ -168,13 +181,16 @@ table.t td code{font-size:12px}
   .notice{flex-direction:column;align-items:flex-start}
   .btn{min-height:44px}
   .btn.sm{min-height:40px}
+  .os-btn{min-height:40px}
 }
 </style>
 </head>
 <body>
 <div class="doc">
 <h1>Kheira v1.5.0 ax20 · screens for a group on a local network</h1>
-<p class="why">Belongs to <code>docs/v1.5.0/ax20-tailscale-optional.md</code>. Nothing here is built. Every screen is shown at desktop width (940 px frame) and at phone width (390 px frame), with the real words. A group that uses Tailscale sees none of the new screens: its pages stay exactly as they are (screen 12 shows it for comparison). A group on a local network never sees the word Tailscale.</p>
+<p class="why">Belongs to <code>docs/v1.5.0/ax20-tailscale-optional.md</code>. Nothing here is built. Every browser screen is shown at desktop width (940 px frame) and at phone width (390 px frame), with the real words. A group that uses Tailscale sees none of the new screens: its pages stay exactly as they are (screen 12 shows it for comparison). A group on a local network never sees the word Tailscale. The small tag after each heading names the card that builds that screen; the full table is in the design, section Screens.</p>
+<p class="why">Corrected on 24 Dec 2026 after the two reviews (Reach: security; dev2: the screens). No address, link or certificate uses <code>localhost</code>. Links use the machine's name first (<code>https://ngom-pc.local:4443</code>) and the address second. Screen 4b is gone: while an owner link is checked the browser shows its own loading sign, no page of ours.</p>
+<p class="why"><b>For the builders (cards ax28 and ax29).</b> The frames are drawings: buttons here are plain boxes. The built pages use real <code>button</code>, <code>a</code> and <code>input</code> elements, every input has a <code>label for</code>, the tabs are buttons with <code>role="tab"</code> and <code>aria-selected</code> that the Left and Right keys move, every control shows the focus ring of screen 7h when reached by keyboard, and at 390 px every control is at least 40 px high.</p>
 <noscript><p style="color:#fecaca">This page needs JavaScript only to copy each screen into its two frames. Nothing is loaded from outside.</p></noscript>
 <ol class="toc">
 <li><a href="#s1">Installer: the one question</a></li>
@@ -193,8 +209,8 @@ table.t td code{font-size:12px}
 </ol>
 
 <h2 id="s1">1. Installer: the one question</h2>
-<p class="why">Where: the terminal, on the main machine only, on a new install with no <code>-Network</code> switch. Why there: the choice is made once per group, before any page exists. A minion is never asked: its join line carries the answer. An upgrade of an existing machine is never asked. A terminal has no phone width; every line stays under 80 columns.</p>
-<h3 class="shot">1a. Windows, run by a person <span class="state-tag">question</span></h3>
+<p class="why">Where: the terminal, on the main machine only, on a new install with no <code>-Network</code> switch. Why there: the choice is made once per group, before any page exists. A minion is never asked: its join line carries the answer. An upgrade of an existing machine is never asked. A terminal has no phone width; no line is longer than 80 columns.</p>
+<h3 class="shot">1a. Windows, run by a person <span class="state-tag">question</span><span class="card-tag">ax31</span></h3>
 <div class="term">PS C:\kheira&gt; <b>.\install.ps1 -Overlord -From .</b>
 trellis install: checksums ok: SHA256SUMS and 41 files
 
@@ -202,7 +218,8 @@ How will your machines reach this main machine?
 
   <b>1</b>  Tailscale       Machines can be anywhere. Needs a Tailscale account.
   <b>2</b>  Local network   Machines in the same home or office network.
-                     No account. Nothing leaves your network.
+                     No account. Machines talk to each other only on
+                     your own network.
 
 Type 1 or 2 and press Enter [1]: <b>2</b>
 
@@ -212,16 +229,16 @@ This machine has 2 addresses on a private network:
   <b>2</b>  10.8.0.3       OpenVPN TAP
 
 Which one do your other machines use? [1]: <b>1</b></div>
-<h3 class="shot">1b. Only one address: the second question is not asked <span class="state-tag ok">short</span></h3>
+<h3 class="shot">1b. Only one address: the second question is not asked <span class="state-tag ok">short</span><span class="card-tag">ax31</span></h3>
 <div class="term">Type 1 or 2 and press Enter [1]: <b>2</b>
 trellis install: using 192.168.1.20 (Ethernet), network 192.168.1.0/24</div>
-<h3 class="shot">1c. Run by a script, no switch given <span class="state-tag">no question</span></h3>
+<h3 class="shot">1c. Run by a script, no switch given <span class="state-tag">no question</span><span class="card-tag">ax31</span></h3>
 <div class="term">trellis install: no -Network given and nobody to ask: using Tailscale, as before
 <s>(a script chooses with  -Network local  or  -Network tailscale )</s></div>
 
 <h2 id="s2">2. Installer: closing text, address and first link</h2>
-<p class="why">Where: the last lines of the installer on the main machine. The first link is for the main machine's own browser, because nobody on the network can stand between a machine and itself. The same lines come again from <code>trellisd setup</code>, which is also the way back in when every device is lost.</p>
-<h3 class="shot">2a. Windows main machine, local network <span class="state-tag ok">done</span></h3>
+<p class="why">Where: the last lines of the installer on the main machine. The first three lines are the installer's own (card ax31). Everything from "Open this link" on is printed by <code>trellisd setup</code> (card ax27), which the installer runs and shows; the same block comes again whenever the owner runs <code>trellisd setup</code>, which is also the way back in when every device is lost. The link uses the machine's name, never <code>localhost</code>: a sign-in kept under <code>localhost</code> would be sent to every other program on this machine. The fingerprint is the one of the page certificate, the one a browser shows at its warning.</p>
+<h3 class="shot">2a. Windows main machine, local network <span class="state-tag ok">done</span><span class="card-tag">ax31 + ax27</span></h3>
 <div class="term">trellis install: firewall: 2 rules added, private networks only
                  (Kheira pages 4443, Kheira machines 4222, from 192.168.1.0/24)
 trellis install: this machine now trusts Kheira's own certificate
@@ -231,28 +248,29 @@ trellis install: main machine installed. Connection: local network
   <b>Open this link in a browser on THIS machine to become the owner.</b>
   It works once and for 15 minutes.
 
-    <i>https://localhost:4443/setup/claim?t=q3ZtW0c9...Jw</i>
+    <i>https://ngom-pc.local:4443/setup/claim?t=q3ZtW0c9...Jw</i>
 
-  Kheira's address for your other devices and machines:
+  Kheira's address for your other devices:
 
-    https://192.168.1.20:4443
-    by name, where your network knows it: https://ngom-pc.local:4443
+    https://ngom-pc.local:4443
+    if a device does not find that name: https://192.168.1.20:4443
 
   Other devices show a warning until they trust Kheira's certificate.
-  The page tells you how. The certificate's fingerprint is:
+  Before you continue there, compare the fingerprint the browser shows
+  with this one (it is also under Team &gt; Your devices &gt; Add a device):
 
     7C1A 93B0 22F4 D0A1 5E6B 0C39 81AA 4F7D
     19C2 6B08 E3D5 A410 77BE 9F02 44D1 0FE2
 
   A new owner link at any time (as Administrator, on this machine):
     trellisd setup</div>
-<h3 class="shot">2b. Linux main machine: it cannot make browsers trust the certificate by itself <span class="state-tag">differs</span></h3>
+<h3 class="shot">2b. Linux main machine: it cannot make browsers trust the certificate by itself <span class="state-tag">differs</span><span class="card-tag">ax32 (on Cheng's answer) + ax27</span></h3>
 <div class="term">trellis install: main machine installed. Connection: local network
 
   <b>Open this link in a browser on THIS machine to become the owner.</b>
   It works once and for 15 minutes.
 
-    <i>https://localhost:4443/setup/claim?t=q3ZtW0c9...Jw</i>
+    <i>https://ngom-pc.local:4443/setup/claim?t=q3ZtW0c9...Jw</i>
 
   Your browser will warn that the certificate is not trusted. That is
   expected: Kheira made its own. Before you continue, compare the
@@ -261,174 +279,233 @@ trellis install: main machine installed. Connection: local network
     7C1A 93B0 22F4 D0A1 5E6B 0C39 81AA 4F7D
     19C2 6B08 E3D5 A410 77BE 9F02 44D1 0FE2
 
-  No browser on this machine? From another device, open
-    https://192.168.1.20:4443/setup/claim?t=q3ZtW0c9...Jw
-  and compare the fingerprint first.
+  No browser on this machine? Open the same link on another device
+  that is on the same network, and compare the fingerprint first.
+
+  Kheira's address for your other devices:
+
+    https://ngom-pc.local:4443
+    if a device does not find that name: https://192.168.1.20:4443
+
+  A new owner link at any time (with sudo, on this machine):
+    sudo trellisd setup
 
 trellis install: a firewall (ufw) is on. To let your machines in, run:
     sudo ufw allow from 192.168.1.0/24 to any port 4443,4222 proto tcp</div>
-<h3 class="shot">2c. <code>trellisd setup</code> later: the way back in <span class="state-tag">recovery</span></h3>
+<h3 class="shot">2c. <code>trellisd setup</code> later: the way back in <span class="state-tag">recovery</span><span class="card-tag">ax27</span></h3>
 <div class="term">PS C:\&gt; <b>trellisd setup</b>
-Connection: local network, 192.168.1.20 (ngom-pc), 2 devices signed in
 
-  New owner link, works once and for 15 minutes. Open it on THIS machine:
-    <i>https://localhost:4443/setup/claim?t=Hk2...9Q</i>
+  <b>Open this link in a browser on THIS machine to become the owner.</b>
+  It works once and for 15 minutes.
+
+    <i>https://ngom-pc.local:4443/setup/claim?t=Hk2...9Q</i>
+
+<s>  (then the same lines as in 2a: the address for other devices, the
+   fingerprint, and "A new owner link at any time")</s>
 
 PS C:\&gt; <b>trellisd setup --sign-out-all</b>
-Signed out 2 devices. Nobody is signed in now.
+Every device is signed out now.
 
-  New owner link, works once and for 15 minutes. Open it on THIS machine:
-    <i>https://localhost:4443/setup/claim?t=Yv8...mA</i></div>
-<h3 class="shot">2d. A new machine joins (the join line from the Team page, run on that machine) <span class="state-tag ok">done</span></h3>
+  <b>Open this link in a browser on THIS machine to become the owner.</b>
+  It works once and for 15 minutes.
+
+    <i>https://ngom-pc.local:4443/setup/claim?t=Yv8...mA</i>
+
+PS C:\&gt; <b>trellisd setup</b>
+<u>Kheira is not running on this machine. Start it or restart the computer,</u>
+<u>then run trellisd setup again.</u></div>
+<h3 class="shot">2d. A new machine joins (the join line from the Team page, run on that machine) <span class="state-tag ok">done</span><span class="card-tag">ax31</span></h3>
 <div class="term">trellis install: checksums ok: SHA256SUMS and 41 files
-trellis install: installed; waiting up to 120s for ngom-pc (192.168.1.20)
+trellis install: installed; waiting up to 60s for ngom-pc (192.168.1.20)
 trellis install: joined: this machine is connected to ngom-pc</div>
-<h3 class="shot">2e. The new machine cannot reach the main machine <span class="state-tag err">error</span></h3>
-<div class="term">trellis install: installed; waiting up to 120s for ngom-pc (192.168.1.20)
+<h3 class="shot">2e. The new machine cannot reach the main machine <span class="state-tag err">error</span><span class="card-tag">ax31</span></h3>
+<p class="why">Drawn for Windows. The Linux installer (card ax32) says "with sudo" in the place of "as Administrator".</p>
+<div class="term">trellis install: installed; waiting up to 60s for ngom-pc (192.168.1.20)
 <u>trellis install: cannot reach the main machine at 192.168.1.20 (ngom-pc).</u>
   Check that it is switched on, that both machines are on the same network,
   and that its firewall lets this machine in. Kheira keeps trying.
   If the main machine has a new address, run here as Administrator:
     trellisd realm set-address &lt;new address&gt;</div>
+<h3 class="shot">2f. The main machine's name is not known on the network <span class="state-tag">differs</span><span class="card-tag">ax27</span></h3>
+<p class="why">Kheira asks this machine for its own name, <code>ngom-pc.local</code>. When the machine does not know it (a Linux machine with no name service running), no other device can find it either. Then the link uses the plain name, which a machine always knows for itself, and other devices get the address only. Only the lines that differ are shown.</p>
+<div class="term">    <i>https://ngom-pc:4443/setup/claim?t=q3ZtW0c9...Jw</i>
+
+  Kheira's address for your other devices:
+
+    https://192.168.1.20:4443
+    (this machine does not announce its name on the network. If its
+     address changes, your devices sign in again with a new code.
+     Reserve the address in your router.)</div>
 
 <h2 id="s3">3. Installer: things that stop it</h2>
-<p class="why">Each stops before anything is changed on the machine, with one plain reason and what to do.</p>
-<h3 class="shot">3a. Windows calls the network Public <span class="state-tag err">error</span></h3>
+<p class="why">Each stops before anything is changed on the machine, with one plain reason and what to do. Drawn for Windows (card ax31); the Linux installer (card ax32) uses 3b, 3c and 3d with <code>--network</code> in the place of <code>-Network</code>.</p>
+<h3 class="shot">3a. Windows calls the network Public <span class="state-tag err">error</span><span class="card-tag">ax31</span></h3>
 <div class="term"><u>trellis install: Windows treats this network (Wi-Fi "HomeNet") as Public,</u>
 <u>so other devices cannot reach Kheira here. Nothing was installed.</u>
   If this is your home or office network, mark it as private:
     Settings &gt; Network &amp; internet &gt; Wi-Fi &gt; HomeNet &gt; Private network
   then run the installer again. Kheira never changes this setting itself.</div>
-<h3 class="shot">3b. No address on a private network <span class="state-tag err">error</span></h3>
+<h3 class="shot">3b. No address on a private network <span class="state-tag err">error</span><span class="card-tag">ax31</span></h3>
 <div class="term"><u>trellis install: this machine has no address on a private network</u>
 <u>(found only 203.0.113.7). Nothing was installed.</u>
   A group on a local network must never be open to the internet.
   Choose Tailscale instead, or connect this machine to your own network.</div>
-<h3 class="shot">3c. The port is taken <span class="state-tag err">error</span></h3>
+<h3 class="shot">3c. The port is taken <span class="state-tag err">error</span><span class="card-tag">ax31</span></h3>
 <div class="term"><u>trellis install: port 4443 on this machine is used by another program</u>
 <u>(httpd.exe). Nothing was installed.</u>
   Kheira needs ports 4443 and 4222. Stop that program, then run the
   installer again.</div>
-<h3 class="shot">3d. Asked to change the kind of a group that already runs <span class="state-tag err">refused</span></h3>
-<div class="term"><u>trellis install: this group already uses Tailscale. Changing an existing</u>
-<u>group to a local network is not possible in this version. Nothing was changed.</u></div>
+<h3 class="shot">3d. Asked to change the kind of a group that already runs <span class="state-tag err">refused</span><span class="card-tag">ax31</span></h3>
+<div class="term"><u>trellis install: this group already uses Tailscale. A group cannot change</u>
+<u>to a local network in this version. Nothing was changed.</u>
+  To go on with this group, run the installer again without -Network.
+  To start a group on a local network, install Kheira as a main machine
+  on a machine that is in no group yet.
+
+<s>(the other way round, on a machine of a local network group:)</s>
+<u>trellis install: this group already uses a local network. A group cannot</u>
+<u>change to Tailscale in this version. Nothing was changed.</u>
+  To go on with this group, run the installer again without -Network.
+  To start a Tailscale group, install Kheira as a main machine on a
+  machine that is in no group yet.</div>
+<h3 class="shot">3e. Not run as Administrator <span class="state-tag err">error</span><span class="card-tag">ax31</span></h3>
+<p class="why">A main machine of a local network group needs the system install: only an Administrator can add the firewall rules and make the machine trust the certificate, and only then are the owner's files out of the agents' reach.</p>
+<div class="term"><u>trellis install: a main machine on a local network needs an Administrator</u>
+<u>window. Nothing was installed.</u>
+  Close this window. Press Start, type PowerShell, choose
+  "Run as administrator", and run the installer again.</div>
 
 <h2 id="s4">4. First opening: becoming the owner</h2>
-<p class="why">Where: the one new page, <code>/mission/static/signin.html</code>. A new page is needed because no existing page may be shown to somebody who is not signed in. It has four states: owner made (here), signed out (screen 7), the certificate help (screen 6), and the errors. After Continue the owner lands on Welcome, as today.</p>
-<h3 class="shot">4a. The link worked <span class="state-tag ok">done</span></h3>
+<p class="why">Where: the one new page, <code>/mission/static/signin.html</code>. A new page is needed because no existing page may be shown to somebody who is not signed in. The core answers the owner link itself and sends the browser here: to 4a when the link was good, to 4c when it was not. There is no screen 4b: while the core checks a link no page of ours is on the screen. After Continue the owner lands on Welcome, as today.</p>
+<h3 class="shot">4a. The link worked <span class="state-tag ok">done</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-owner-done"></div>
-<h3 class="shot">4b. While the link is checked <span class="state-tag work">working</span></h3>
-<div class="frames" data-t="t-owner-work"></div>
-<h3 class="shot">4c. The link was used before, or is older than 15 minutes <span class="state-tag err">error</span></h3>
+<h3 class="shot">4c. The link was used before, or is older than 15 minutes <span class="state-tag err">error</span><span class="card-tag">ax25 sends here, ax28 shows</span></h3>
 <div class="frames" data-t="t-owner-err"></div>
 
 <h2 id="s5">5. First opening from another device: the browser's warning</h2>
-<p class="why">This screen is the browser's own; Kheira cannot change it. It is shown on every device that does not yet trust Kheira's certificate. The grey box is a drawing of what Edge and Chrome show; Safari says "This Connection Is Not Private". On the Windows main machine itself it does not appear, because the installer made that machine trust the certificate.</p>
+<p class="why">This screen is the browser's own; Kheira cannot change it or put words on it. It is shown on every device that does not yet trust Kheira's certificate. The grey box is a drawing of what Edge and Chrome show; Safari says "This Connection Is Not Private". On the Windows main machine itself it does not appear, because the installer made that machine trust the certificate. What the owner does here is told to him in two places he can read at that moment: under Team &gt; Your devices &gt; Add a device on the device that is already signed in (screen 10c, "How to see the fingerprint in the browser"), and in the guide. The box under the drawing shows those words. The menus were checked against the makers' own help pages, not on a real phone: rows LN7 to LN9 of the test list do that.</p>
 <div class="frames" data-t="t-browser-warn"></div>
 
 <h2 id="s6">6. The certificate step, per device</h2>
-<p class="why">Where: on the sign-in page (below the code field, closed) and in Team &gt; Your devices &gt; Add a device, as step 1. Why there: it is needed exactly when a new device comes in, and never on a device that is already fine. It is the same block in both places.</p>
-<h3 class="shot">6a. Windows tab <span class="state-tag">open</span></h3>
+<p class="why">Where: on the sign-in page only, below the code field, closed (screen 7a). A device that is already signed in reaches the same block from Team &gt; Connection &gt; Details &gt; "Stop the browser's warning on a device", which opens the sign-in page at <code>#cert</code>; the frames below show that form, with "Back to Kheira". Add a device (screen 10c) points here and does not repeat the steps. Three tabs, the tab of this device open first. The thumbprint on the Windows tab is the one of Kheira's authority certificate (SHA-1, the kind Windows shows); the page reads it from <code>GET /ca.json</code>, which is open to everybody like the certificate itself. Steps checked against the makers' help pages, not on real devices (test list LN7 to LN9).</p>
+<h3 class="shot">6a. Windows tab <span class="state-tag">open</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-cert-win"></div>
-<h3 class="shot">6b. iPhone or iPad tab <span class="state-tag">open</span></h3>
+<h3 class="shot">6b. iPhone or iPad tab <span class="state-tag">open</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-cert-ios"></div>
-<h3 class="shot">6c. Android tab <span class="state-tag">open</span></h3>
+<h3 class="shot">6c. Android tab <span class="state-tag">open</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-cert-android"></div>
 
 <h2 id="s7">7. Signed-out page and sign-in on a second device</h2>
 <p class="why">Where: the same page as screen 4. Anybody on the network who opens Kheira's address sees only this. It says nothing about the group: no machine name, no version, no owner. A wrong address path, a removed device and a device signed out all land here.</p>
-<h3 class="shot">7a. Signed out <span class="state-tag">empty</span></h3>
+<h3 class="shot">7a. Signed out <span class="state-tag">empty</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-signin-empty"></div>
-<h3 class="shot">7b. Checking the code <span class="state-tag work">working</span></h3>
+<h3 class="shot">7b. Checking the code <span class="state-tag work">working</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-signin-work"></div>
-<h3 class="shot">7c. Wrong code <span class="state-tag err">error</span></h3>
+<h3 class="shot">7c. Wrong code <span class="state-tag err">error</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-signin-wrong"></div>
-<h3 class="shot">7d. The code is too old, was used, or was killed by five wrong tries <span class="state-tag err">error</span></h3>
+<h3 class="shot">7d. The code is too old, was used, or was killed by five wrong tries <span class="state-tag err">error</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-signin-expired"></div>
-<h3 class="shot">7e. Too many tries from this device <span class="state-tag err">error</span></h3>
+<h3 class="shot">7e. Too many tries from this device <span class="state-tag err">error</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-signin-slow"></div>
-<h3 class="shot">7f. "No signed-in device at hand?" opened <span class="state-tag">help</span></h3>
+<h3 class="shot">7f. "No signed-in device at hand?" opened <span class="state-tag">help</span><span class="card-tag">ax28</span></h3>
 <div class="frames" data-t="t-signin-help"></div>
-<h3 class="shot">7g. After Sign out on this device <span class="state-tag ok">done</span></h3>
+<h3 class="shot">7g. After Sign out on this device <span class="state-tag ok">done</span><span class="card-tag">ax28</span></h3>
+<p class="why">Signing out the only device must not be a dead end: the same help as on 7f is here too.</p>
 <div class="frames" data-t="t-signin-out"></div>
+<h3 class="shot">7h. Reached by keyboard: the focus ring <span class="state-tag">focus</span><span class="card-tag">ax28, ax29</span></h3>
+<div class="frames" data-t="t-signin-focus"></div>
+<h3 class="shot">7i. Kheira did not answer <span class="state-tag err">error</span><span class="card-tag">ax28</span></h3>
+<div class="frames" data-t="t-signin-net"></div>
 
 <h2 id="s8">8. Team page: connection in plain words</h2>
-<p class="why">Where: the Team page, in the place where a Tailscale group has its auth key card (team.html:35-52). Why there: it is the same question, "how do machines get in", and the Team page is where the owner adds them. Nothing to type: a local group needs no key.</p>
-<h3 class="shot">8a. All well <span class="state-tag ok">done</span></h3>
+<p class="why">Where: the Team page, in the place where a Tailscale group has its auth key card (<code>auxiliary/packages/mission/static/team.html:35-52</code>). Why there: it is the same question, "how do machines get in", and the Team page is where the owner adds them. Nothing to type: a local group needs no key. All facts come from <code>GET /ops/setup</code> on a signed-in device (card ax26).</p>
+<h3 class="shot">8a. All well <span class="state-tag ok">done</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-team-conn"></div>
-<h3 class="shot">8b. Details opened <span class="state-tag">open</span></h3>
+<h3 class="shot">8b. Details opened <span class="state-tag">open</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-team-conn-open"></div>
-<h3 class="shot">8c. The main machine got a new address from the router <span class="state-tag err">warning</span></h3>
+<h3 class="shot">8c. The main machine got a new address from the router <span class="state-tag err">warning</span><span class="card-tag">ax29</span></h3>
+<p class="why">Shown for 7 days after the change. A sign-in belongs to one name or one address: the browser keeps it under exactly what was typed. So a device that opened Kheira by its name stays signed in, and a device that typed the old address does not.</p>
 <div class="frames" data-t="t-team-conn-moved"></div>
-<h3 class="shot">8d. The connection cannot be read <span class="state-tag err">error</span></h3>
+<h3 class="shot">8d. The connection cannot be read <span class="state-tag err">error</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-team-conn-err"></div>
+<h3 class="shot">8e. The main machine's name is not known on the network <span class="state-tag">differs</span><span class="card-tag">ax29</span></h3>
+<div class="frames" data-t="t-team-conn-noname"></div>
 
 <h2 id="s9">9. Team page: Add machine with no key, and the machine list</h2>
-<p class="why">Where: unchanged, the Machines part of the Team page. Add machine gives the install line at once; the "save a key first" step does not exist in a local group.</p>
-<h3 class="shot">9a. No machine yet <span class="state-tag">empty</span></h3>
+<p class="why">Where: unchanged, the Machines part of the Team page. Add machine gives the install line at once; the "save a key first" step does not exist in a local group. The row of the main machine says "Main machine" in a local group (a Tailscale group keeps today's word).</p>
+<h3 class="shot">9a. No machine yet <span class="state-tag">empty</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-team-empty"></div>
-<h3 class="shot">9b. Add machine pressed: the line is being made <span class="state-tag work">working</span></h3>
+<h3 class="shot">9b. Add machine pressed: the line is being made <span class="state-tag work">working</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-team-adding"></div>
-<h3 class="shot">9c. The install line <span class="state-tag ok">done</span></h3>
+<h3 class="shot">9c. The install line <span class="state-tag ok">done</span><span class="card-tag">ax35 makes it, ax29 shows</span></h3>
 <div class="frames" data-t="t-team-line"></div>
-<h3 class="shot">9d. The machine list, every state <span class="state-tag">list</span></h3>
+<h3 class="shot">9d. The machine list, every state <span class="state-tag">list</span><span class="card-tag">ax29</span></h3>
+<p class="why">The states are those of today's Team page. A row "not reachable since" is not drawn: the Team page gets no such fact today, and a machine that lost the main machine says so on its own page (screen 11c).</p>
 <div class="frames" data-t="t-team-list"></div>
-<h3 class="shot">9e. The line could not be made <span class="state-tag err">error</span></h3>
+<h3 class="shot">9e. The line could not be made <span class="state-tag err">error</span><span class="card-tag">ax35 gives the words, the page shows them as today</span></h3>
+<p class="why">The Team page shows the core's own message in its status line, as it does today (<code>auxiliary/packages/mission/static/team.mjs:523</code>). The second message the core can give here, for the Linux tab while the Linux installer cannot join a local group (card ax32 not built): "A Linux machine cannot join a group on a local network in this version of Kheira."</p>
 <div class="frames" data-t="t-team-line-err"></div>
 
 <h2 id="s10">10. Team page: your devices (list, add, remove)</h2>
-<p class="why">Where: a second part of the Team page, under Machines, only in a local group. Why Team and not Welcome: Welcome holds this machine's assistant (name, model, key); Team holds who and what belongs to the group. Machines do the work, devices are the screens the owner uses. No new page. The badge at the top right, "Tailnet owner" today, says Owner here and jumps to this part.</p>
-<h3 class="shot">10a. Only this device <span class="state-tag">empty</span></h3>
+<p class="why">Where: a second part of the Team page, under Machines, only in a local group. Why Team and not Welcome: Welcome holds this machine's assistant (name, model, key); Team holds who and what belongs to the group. Machines do the work, devices are the screens the owner uses. No new page. The badge at the top right, "Tailnet owner" today, says Owner here and jumps to this part. A device is named by Kheira from what the browser says about itself ("Windows · Edge"); the name is shown, not typed.</p>
+<h3 class="shot">10a. Only this device <span class="state-tag">empty</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-dev-one"></div>
-<h3 class="shot">10b. Two devices <span class="state-tag">list</span></h3>
+<h3 class="shot">10b. Two devices <span class="state-tag">list</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-dev-list"></div>
-<h3 class="shot">10c. Add a device: the code <span class="state-tag ok">open</span></h3>
+<h3 class="shot">10c. Add a device: the code <span class="state-tag ok">open</span><span class="card-tag">ax29</span></h3>
+<p class="why">The fingerprint is the page certificate's, the one a browser shows at its warning; the page reads it from <code>GET /ops/setup</code>. "How to see the fingerprint in the browser" is closed at first; opened it shows the three lines of screen 5.</p>
 <div class="frames" data-t="t-dev-add"></div>
-<h3 class="shot">10d. The code ran out <span class="state-tag err">expired</span></h3>
+<h3 class="shot">10d. The code ran out <span class="state-tag err">expired</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-dev-add-expired"></div>
-<h3 class="shot">10e. A device has just signed in: shown on every other device <span class="state-tag">notice</span></h3>
+<h3 class="shot">10e. A device has just signed in: shown on every other device <span class="state-tag">notice</span><span class="card-tag">ax29</span></h3>
+<p class="why">Shown for 10 minutes after a device was added. "Yes" hides the notice on this device; "No, remove it" is the Remove of 10f.</p>
 <div class="frames" data-t="t-dev-new"></div>
-<h3 class="shot">10f. Remove: asked once <span class="state-tag">confirm</span></h3>
+<h3 class="shot">10f. Remove: asked once <span class="state-tag">confirm</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-dev-remove"></div>
-<h3 class="shot">10g. Removing <span class="state-tag work">working</span> and removed <span class="state-tag ok">done</span></h3>
+<h3 class="shot">10g. Removing <span class="state-tag work">working</span> and removed <span class="state-tag ok">done</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-dev-removed"></div>
-<h3 class="shot">10h. The list cannot be read <span class="state-tag err">error</span></h3>
+<h3 class="shot">10h. The list cannot be read <span class="state-tag err">error</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-dev-err"></div>
+<h3 class="shot">10i. A code could not be made <span class="state-tag err">error</span><span class="card-tag">ax29</span></h3>
+<div class="frames" data-t="t-dev-code-err"></div>
+<h3 class="shot">10j. Connect my browser, in a local group: not yet <span class="state-tag">not yet</span><span class="card-tag">ax25 gives the line, the dialog shows it as today</span></h3>
+<p class="why">The browser add-on cannot sign in as a device yet (planned for 1.5.1). The Operate page's "Connect my browser" dialog is not changed: it already shows the error text it is given (<code>auxiliary/packages/mission/static/browser-connect.mjs:64</code>), and in a local group the core answers the ticket request with this one line.</p>
+<div class="frames" data-t="t-connect-browser"></div>
 
 <h2 id="s11">11. A minion's own page, and "cannot reach the main machine"</h2>
-<p class="why">In a local group a minion's own page opens on that machine only, at <code>http://127.0.0.1:4480</code>, as it always has when nothing publishes it. It is not put on the network in 1.5.0: that page has no sign-in of its own, and a minion opens no port. From another device the owner uses the main machine's Operate page, which already shows and steers every machine. The Team row says so instead of offering a link that would not open.</p>
-<h3 class="shot">11a. Team row of a joined machine: the small "i" opened <span class="state-tag">open</span></h3>
+<p class="why">In a local group a minion's own page opens on that machine only, at <code>http://127.0.0.1:4480</code>, as it always has when nothing publishes it. It is not put on the network in 1.5.0: that page has no sign-in of its own, and a minion opens no port. From another device the owner uses the main machine's Operate page, which already shows and steers every machine. The Team row says so instead of offering a link that would not open. In a local group the Join page says "main machine" where a Tailscale group keeps "overlord".</p>
+<h3 class="shot">11a. Team row of a joined machine: the small "i" opened <span class="state-tag">open</span><span class="card-tag">ax29</span></h3>
 <div class="frames" data-t="t-minion-row"></div>
-<h3 class="shot">11b. On the minion itself (Join page): connected <span class="state-tag ok">done</span></h3>
+<h3 class="shot">11b. On the minion itself (Join page): connected <span class="state-tag ok">done</span><span class="card-tag">ax30</span></h3>
 <div class="frames" data-t="t-minion-ok"></div>
-<h3 class="shot">11c. On the minion itself: cannot reach the main machine <span class="state-tag err">error</span></h3>
+<h3 class="shot">11c. On the minion itself: cannot reach the main machine <span class="state-tag err">error</span><span class="card-tag">ax24 gives the reason, ax30 shows</span></h3>
 <div class="frames" data-t="t-minion-lost"></div>
 
 <h2 id="s12">12. A Tailscale group: no change</h2>
-<p class="why">For comparison only. This is the Team page of today, words and places untouched: the auth key card, the badge with the Tailscale login, the links to each machine's page. No "Your devices" part: in a Tailscale group the owner's devices are the ones Tailscale knows.</p>
+<p class="why">For comparison only. This is the Team page of today, words and places untouched: the auth key card, the badge with the Tailscale login, the links to each machine's page. No "Your devices" part: in a Tailscale group the owner's devices are the ones Tailscale knows. Two things of the live page are left out of every Team frame in this file, and stay as they are: the Agent Chat panel on the right, and the header after setup (the step bar hides and the button says Done; drawn here is the state during setup). The guard is the live page and its tests, not this drawing.</p>
 <div class="frames" data-t="t-ts-team"></div>
 
 <h2 id="s13">13. Every text that says Tailscale or tailnet today</h2>
-<p class="why">Found with <code>grep -rniE "tailscale|tailnet|ts\.net|magicdns|authkey"</code> over the pages, the agent side, the core and the two installers on 24 Dec 2026 (main at 56b5f7ff). Words inside the wire format (<code>tailnet_key</code>, <code>tailnet_node_key</code>, <code>tailnet_key_bound</code>) and names in the code are not texts and stay. In a Tailscale group every line below stays as it is today.</p>
+<p class="why">Found with <code>grep -rniE "tailscale|tailnet|ts\.net|magicdns|authkey"</code> over the pages, the agent side, the core and the two installers on 24 Dec 2026 (main at 4723b9e9). Words inside the wire format (<code>tailnet_key</code>, <code>tailnet_node_key</code>, <code>tailnet_key_bound</code>) and names in the code are not texts and stay. In a Tailscale group every line below stays as it is today.</p>
 <table class="t">
-<tr><th>Where (file:line)</th><th>Text today</th><th>In a local group</th></tr>
-<tr><td><code>auxiliary/packages/mission/static/team.html:22</code><br><code>auxiliary/packages/canvas/static/index.html:23</code></td><td>badge tooltip "Tailnet owner", badge text = the Tailscale login</td><td>badge text "Owner", tooltip "Signed in on this device". Press: goes to Your devices.</td></tr>
-<tr><td><code>auxiliary/packages/mission/static/team.html:35-51</code></td><td>card "Tailscale auth key (a secret: it never goes through the chat)"; "No Tailscale auth key is stored on the overlord yet. Paste one so new machines can join your tailnet."; field "tskey-auth-..."; button "Save auth key"</td><td>Not shown. In its place the Connection card of screen 8.</td></tr>
-<tr><td><code>auxiliary/packages/mission/static/team.mjs:349</code><br><code>auxiliary/packages/mission/static/setup.mjs:298</code></td><td>"Enter a Tailscale auth key first."</td><td>Never shown: there is no key field.</td></tr>
-<tr><td><code>auxiliary/packages/mission/static/team.mjs:504</code></td><td>"Save a Tailscale auth key first before sending a request."</td><td>Never shown: Add machine gives the line at once.</td></tr>
-<tr><td><code>auxiliary/packages/mission/static/team.mjs:354</code>, <code>:364</code></td><td>"Saving auth key…", "Auth key saved.", "Auth key is already configured."</td><td>Never shown.</td></tr>
-<tr><td><code>auxiliary/packages/aux-node/src/minion_pages.ts:542</code></td><td>"this page answers on 127.0.0.1 or this node's tailnet host only"</td><td>"this page opens on this machine only (127.0.0.1)"</td></tr>
-<tr><td><code>core/internal/fleetd/fleetd.go:216</code><br><code>core/internal/fleetd/rejoin.go:36</code>, <code>:165</code></td><td>"not connected to the overlord: this machine has not joined the tailnet yet; trying again"</td><td>Never made. A local group says: "Cannot reach the main machine at 192.168.1.20 (ngom-pc). Check that it is switched on and on the same network. Kheira keeps trying." (screen 11c)</td></tr>
-<tr><td><code>core/internal/tailnet/cert.go:24</code></td><td>"HTTPS is off: enable HTTPS Certificates for your tailnet at https://login.tailscale.com/admin/dns, then restart trellisd."</td><td>Never made: a local group always has https with Kheira's own certificate.</td></tr>
-<tr><td><code>core/internal/realm/overlord.go:81</code></td><td>"realm: another realm's overlord is on this tailnet; start with --force-realm to override"</td><td>Never made: a local group does not look for other groups, so two groups can share one network.</td></tr>
-<tr><td><code>core/internal/fleetd/frontdoor_setup.go:106</code></td><td>"setup: untagged tailnet device required"</td><td>Never made. A bad owner link shows screen 4c.</td></tr>
-<tr><td><code>core/cmd/trellisd/fleet.go:449</code></td><td>column "TAILNET KEY" of <code>trellisd node list</code></td><td>column "MACHINE KEY"</td></tr>
-<tr><td><code>core/cmd/trellisd/fleet.go:299</code></td><td>"the overlord core must be running (its tailnet node key goes into the pin)"</td><td>"the main machine's Kheira must be running (its key goes into the pin)"</td></tr>
-<tr><td><code>core/cmd/trellisd/fleet.go:551</code><br><code>core/internal/netpolicy/probe.go:105</code><br><code>core/internal/fleetd/ops.go:314</code></td><td><code>trellisd doctor</code>: "tailnet policy: …", "blocked by tailnet policy", "built with Tailscale's PeerAPI server …"</td><td>These three checks are about Tailscale and are not run; nothing is printed. Doctor gains one line: "local network: listening on 192.168.1.20, firewall rule present".</td></tr>
-<tr><td><code>packaging/get/install.ps1:133</code><br><code>packaging/get/install.sh:129</code></td><td>"join argument: bad authkey" when the line has no key</td><td>A local join line has no key and is accepted. The usage line (<code>install.ps1:249</code>) gains <code>-Network</code>.</td></tr>
-<tr><td><code>auxiliary/packages/aux-node/src/tailnet.ts:194</code>, <code>:202</code><br><code>auxiliary/packages/aux-node/src/main.ts:252</code></td><td>log lines "tailscale serve failed; minion page stays local-only", "minion pages on tailnet"</td><td>Not logged: the agent side does not call the tailscale program in a local group, also when it is installed on the machine.</td></tr>
-<tr><td><code>core/cmd/trellisd/fleet.go:186</code><br><code>core/cmd/trellisd/doctor.go:69-70</code></td><td>help text of the switches <code>--authkey-file</code>, <code>--tailnet-policy</code></td><td>Help text lists the switches of both kinds and stays. Used in a local group, each answers: "not used in a group on a local network".</td></tr>
-<tr><td><code>docs/INSTALL.md</code> (9 lines), <code>docs/INSTALL-WINDOWS.md</code> (13), <code>docs/minion-remote-access.md</code> (13), <code>README.md</code> (2)</td><td>the guides explain the Tailscale way only</td><td>Each guide gets a part "On a local network, without Tailscale" (the guide card). The Tailscale parts stay.</td></tr>
+<tr><th>Where (file:line)</th><th>Text today</th><th>In a local group</th><th>Card</th></tr>
+<tr><td><code>auxiliary/packages/mission/static/team.html:22</code><br><code>auxiliary/packages/canvas/static/index.html:23</code></td><td>badge tooltip "Tailnet owner", badge text = the Tailscale login</td><td>badge text "Owner", tooltip "Signed in on this device". On Team a press goes to Your devices.</td><td>ax29</td></tr>
+<tr><td><code>auxiliary/packages/mission/static/team.html:35-51</code></td><td>card "Tailscale auth key (a secret: it never goes through the chat)"; "No Tailscale auth key is stored on the overlord yet. Paste one so new machines can join your tailnet."; field "tskey-auth-..."; button "Save auth key"</td><td>Not shown. In its place the Connection card of screen 8.</td><td>ax29</td></tr>
+<tr><td><code>auxiliary/packages/mission/static/team.mjs:349</code><br><code>auxiliary/packages/mission/static/setup.mjs:298</code></td><td>"Enter a Tailscale auth key first."</td><td>Never shown: there is no key field.</td><td>ax29</td></tr>
+<tr><td><code>auxiliary/packages/mission/static/team.mjs:504</code></td><td>"Save a Tailscale auth key first before sending a request."</td><td>Never shown: Add machine gives the line at once.</td><td>ax29</td></tr>
+<tr><td><code>auxiliary/packages/mission/static/team.mjs:354</code>, <code>:364</code></td><td>"Saving auth key…", "Auth key saved.", "Auth key is already configured."</td><td>Never shown.</td><td>ax29</td></tr>
+<tr><td><code>auxiliary/packages/aux-node/src/minion_pages.ts:542</code></td><td>"this page answers on 127.0.0.1 or this node's tailnet host only"</td><td>"this page opens on this machine only (127.0.0.1)"</td><td>ax30</td></tr>
+<tr><td><code>core/internal/fleetd/fleetd.go:216</code><br><code>core/internal/fleetd/rejoin.go:36</code>, <code>:165</code>, <code>:182</code></td><td>"not connected to the overlord: this machine has not joined the tailnet yet; trying again"; log line "tailnet node joined again"</td><td>Never made: a local minion does not run the tailnet rejoin. It says: "Cannot reach the main machine at 192.168.1.20 (ngom-pc). Check that it is switched on and on the same network. Kheira keeps trying." (screen 11c)</td><td>ax24</td></tr>
+<tr><td><code>core/internal/tailnet/cert.go:24</code></td><td>"HTTPS is off: enable HTTPS Certificates for your tailnet at https://login.tailscale.com/admin/dns, then restart trellisd."</td><td>Never made: a local group always has https with Kheira's own certificate.</td><td>ax24</td></tr>
+<tr><td><code>core/internal/realm/overlord.go:81</code></td><td>"realm: another realm's overlord is on this tailnet; start with --force-realm to override"</td><td>Never made: a local group does not look for other groups, so two groups can share one network.</td><td>ax24</td></tr>
+<tr><td><code>core/internal/fleetd/frontdoor_setup.go:106</code></td><td>"setup: untagged tailnet device required"</td><td>Never made. A bad owner link shows screen 4c.</td><td>ax25</td></tr>
+<tr><td><code>core/cmd/trellisd/fleet.go:449</code></td><td>column "TAILNET KEY" of <code>trellisd node list</code></td><td>column "MACHINE KEY"</td><td>ax27</td></tr>
+<tr><td><code>core/cmd/trellisd/fleet.go:299</code></td><td>"the overlord core must be running (its tailnet node key goes into the pin)"</td><td>"the main machine's Kheira must be running (its key goes into the pin)"</td><td>ax27</td></tr>
+<tr><td><code>core/cmd/trellisd/fleet.go:551</code><br><code>core/internal/netpolicy/probe.go:105</code><br><code>core/internal/fleetd/ops.go:314</code></td><td><code>trellisd doctor</code>: "tailnet policy: …", "blocked by tailnet policy", "built with Tailscale's PeerAPI server …"</td><td>These three checks are about Tailscale and are not run; nothing is printed in their place.</td><td>ax35</td></tr>
+<tr><td><code>packaging/get/install.ps1:141</code><br><code>packaging/get/install.sh:129</code></td><td>"join argument: bad authkey" when the line has no key</td><td>A local join line has no key and is accepted. The usage line (<code>packaging/get/install.ps1:335</code>) gains <code>-Network</code>.</td><td>ax31, ax32</td></tr>
+<tr><td><code>auxiliary/packages/aux-node/src/tailnet.ts:194</code>, <code>:202</code><br><code>auxiliary/packages/aux-node/src/main.ts:252</code></td><td>log lines "tailscale serve failed; minion page stays local-only", "minion pages on tailnet"</td><td>Not logged: the agent side does not call the tailscale program in a local group, also when it is installed on the machine.</td><td>ax30</td></tr>
+<tr><td><code>core/cmd/trellisd/fleet.go:186</code><br><code>core/cmd/trellisd/doctor.go:70</code></td><td>help text of the switches <code>--authkey-file</code> (node invite) and <code>--tailnet-policy</code> (doctor)</td><td>The help text stays. Used in a local group, each gets one line, "not used in a group on a local network". <code>node invite</code> then ends with exit code 2; doctor goes on with its other checks.</td><td>ax35</td></tr>
+<tr><td><code>docs/INSTALL.md</code> (9 lines), <code>docs/INSTALL-WINDOWS.md</code> (13), <code>docs/minion-remote-access.md</code> (13), <code>README.md</code> (2)</td><td>the guides explain the Tailscale way only</td><td>The guides get a part "On a local network, without Tailscale". The Tailscale parts stay.</td><td>ax34</td></tr>
 </table>
 </div>
 
@@ -438,17 +515,10 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <div class="welcome-wrap"><section class="card welcome-card">
 <h1>Kheira beta<span>.</span></h1><p class="sub">You are the owner</p>
 <p style="margin:0 0 14px">This browser is now signed in. Only devices you approve can open Kheira; everybody else on the network sees a sign-in page and nothing more.</p>
-<div class="field"><label>Name of this device</label><div class="inp">Ngom-PC · Edge</div><p class="field-hint">Shown in Team &gt; Your devices, so you can tell your devices apart.</p></div>
+<p class="field-hint" style="margin:0 0 16px">This browser shows in Team &gt; Your devices as <b style="color:var(--text)">Windows · Edge</b>.</p>
 <div class="btn pri" style="width:100%">Continue</div>
 <details class="more"><summary>Using a phone or another computer too?</summary>
 <p style="margin:8px 0 0">After setup, open Team &gt; Your devices &gt; Add a device. It gives a code for the new device.</p></details>
-</section></div>
-</template>
-
-<template id="t-owner-work">
-<div class="welcome-wrap"><section class="card welcome-card">
-<h1>Kheira beta<span>.</span></h1><p class="sub">Checking your link…</p>
-<p class="field-hint">This takes a moment.</p>
 </section></div>
 </template>
 
@@ -456,8 +526,8 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <div class="welcome-wrap"><section class="card welcome-card">
 <h1>Kheira beta<span>.</span></h1><p class="sub">This link does not work any more</p>
 <p style="margin:0 0 12px">An owner link works once and for 15 minutes.</p>
-<p style="margin:0 0 6px">To get a new one, run this on the main machine, as Administrator:</p>
-<div class="codeline"><pre class="install-box">trellisd setup</pre></div>
+<p style="margin:0 0 6px">To get a new one, run this on the main machine (as Administrator on Windows, with sudo on Linux):</p>
+<div class="codeline"><pre class="install-box cmd">trellisd setup</pre></div>
 <p class="feedback-line">Already signed in on another device? Then use a code instead.</p>
 <div class="btn" style="margin-top:10px">I have a code</div>
 </section></div>
@@ -465,52 +535,51 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 
 <template id="t-browser-warn">
 <div class="browser-warn">
-<div class="url">⚠ Not secure &nbsp; https://192.168.1.20:4443</div>
+<div class="url">⚠ Not secure &nbsp; https://ngom-pc.local:4443</div>
 <h4>Your connection isn't private</h4>
-<div>Attackers might be trying to steal your information from 192.168.1.20 (for example, passwords, messages, or credit cards).</div>
+<div>Attackers might be trying to steal your information from ngom-pc.local (for example, passwords, messages, or credit cards).</div>
 <div class="url" style="margin-top:6px">NET::ERR_CERT_AUTHORITY_INVALID</div>
-<div class="adv"><b>Advanced</b> › Continue to 192.168.1.20 (unsafe)</div>
+<div class="adv"><b>Advanced</b> › Continue to ngom-pc.local (unsafe)</div>
 </div>
 <div class="row-note" style="margin-top:12px">
-<b>What the owner does, as the installer told him:</b>
+<b>What to do at this warning</b> (the words of "How to see the fingerprint in the browser", screen 10c):
 <ol class="steps">
-<li>Press the "Not secure" sign, then the certificate line. The browser shows a SHA-256 fingerprint.</li>
-<li>It must be the one the installer printed: <span class="mono">7C1A 93B0 … 44D1 0FE2</span>. If it is another one, stop: do not continue.</li>
-<li>Press Advanced, then Continue. Kheira's sign-in page opens (screen 7), with the steps that remove this warning for good (screen 6).</li>
+<li><b>Windows (Edge, Chrome):</b> press "Not secure" in the address bar, then the line about the certificate. The window that opens shows the SHA-256 fingerprint of the certificate.</li>
+<li><b>iPhone, iPad (Safari):</b> tap Show Details, then "view the certificate". The fingerprints are at the end of the details.</li>
+<li><b>Android (Chrome):</b> tap the warning sign in the address bar, then Details, then Certificate information.</li>
 </ol>
+<p style="margin:8px 0 0">It must be the one shown under Add a device: <span class="mono">7C1A 93B0 … 44D1 0FE2</span>. If it is another one, stop: do not continue. If it is the same, continue: in Edge and Chrome press Advanced, then Continue; in Safari tap "visit this website", then Visit Website. Kheira's sign-in page opens (screen 7a), with the steps that remove this warning for good (screen 6).</p>
 </div>
 </template>
 
 <template id="t-cert-win">
 <div class="welcome-wrap"><section class="card welcome-card wide">
 <h3 style="font-size:16px;margin-bottom:6px">Stop the browser's warning on this device</h3>
-<p class="hint">Kheira made its own certificate, because a private network cannot get a public one. A device shows no warning once it trusts that certificate. It is valid only for Kheira on private addresses, never for other sites. You can skip this: Kheira works, the warning comes back from time to time, and talking to Kheira may not work on a phone.</p>
-<div class="ostabs"><span class="os-btn act">Windows</span><span class="os-btn">iPhone, iPad</span><span class="os-btn">Android</span><span class="os-btn">Mac, Linux</span></div>
+<p class="hint">Kheira made its own certificate, because a private network cannot get a public one. A device shows no warning once it trusts that certificate. It can only vouch for web pages at this machine's names and at addresses of your own network, never for other sites and never for programs. You can skip this: Kheira works, the warning comes back from time to time, and Talk (the microphone) may not work on a phone.</p>
+<div class="ostabs"><span class="os-btn act">Windows</span><span class="os-btn">iPhone, iPad</span><span class="os-btn">Android</span></div>
 <ol class="steps">
 <li>Press <b>Get the certificate</b>. A file called <span class="mono">kheira-certificate.crt</span> is saved.</li>
 <li>Open the file. Press <b>Install Certificate</b>, then <b>Current User</b>, then Next.</li>
 <li>Choose <b>Place all certificates in the following store</b>, press Browse and pick <b>Trusted Root Certification Authorities</b>. Next, Finish.</li>
-<li>Windows asks once more and shows a thumbprint. Press Yes.</li>
-<li>Close the browser and open Kheira again. Edge and Chrome show no warning now. Firefox may need its own step: Settings &gt; Certificates &gt; Import.</li>
+<li>Windows asks once more and shows a thumbprint. It must be this one:<br><span class="fp" style="margin:6px 0">3FA9C1D2 0B7E44A1 9C03D5E6 F2A81B77 40CE9D15</span><br>Press <b>Yes</b> only if it is the same.</li>
+<li>Close the browser and open Kheira again. Edge and Chrome show no warning now. Firefox may need its own step: Settings &gt; Privacy &amp; Security &gt; Certificates &gt; View Certificates… &gt; Authorities &gt; Import…, pick <span class="mono">kheira-certificate.crt</span>, tick "Trust this CA to identify websites", press OK.</li>
 </ol>
-<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px"><span class="btn pri">Get the certificate</span></div>
-<p class="field-hint" style="margin-top:12px">Fingerprint to compare when a device asks (SHA-256):</p>
-<span class="fp">7C1A 93B0 22F4 D0A1 5E6B 0C39 81AA 4F7D 19C2 6B08 E3D5 A410 77BE 9F02 44D1 0FE2</span>
+<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px"><span class="btn pri">Get the certificate</span><span class="btn ghost">Back to Kheira</span></div>
 </section></div>
 </template>
 
 <template id="t-cert-ios">
 <div class="welcome-wrap"><section class="card welcome-card wide">
 <h3 style="font-size:16px;margin-bottom:6px">Stop the browser's warning on this device</h3>
-<div class="ostabs"><span class="os-btn">Windows</span><span class="os-btn act">iPhone, iPad</span><span class="os-btn">Android</span><span class="os-btn">Mac, Linux</span></div>
+<div class="ostabs"><span class="os-btn">Windows</span><span class="os-btn act">iPhone, iPad</span><span class="os-btn">Android</span></div>
 <p class="hint">Use Safari for these steps. There are two places to confirm; the second one is easy to miss.</p>
 <ol class="steps">
-<li>Press <b>Get the certificate</b>. Safari asks to download a profile: press <b>Allow</b>.</li>
-<li>Open <b>Settings</b>. At the top is <b>Profile Downloaded</b>: press it, then <b>Install</b>, and type your passcode.</li>
+<li>Press <b>Get the certificate</b>. Safari asks to download a profile: press <b>Allow</b>. Go on within 8 minutes, or the phone forgets the download.</li>
+<li>Open <b>Settings</b>. At the top is <b>Profile Downloaded</b>: press it, then <b>Install</b>, and type your passcode. On the warning screen press <b>Install</b> again, then <b>Done</b>.</li>
 <li>Still in Settings: <b>General &gt; About &gt; Certificate Trust Settings</b>. Switch on <b>Kheira (ngom-pc)</b>.</li>
 <li>Open Kheira again in Safari. No warning now, and Talk can use the microphone.</li>
 </ol>
-<div style="margin-top:12px"><span class="btn pri">Get the certificate</span></div>
+<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px"><span class="btn pri">Get the certificate</span><span class="btn ghost">Back to Kheira</span></div>
 <p class="field-hint" style="margin-top:12px">To undo: Settings &gt; General &gt; VPN &amp; Device Management &gt; Kheira &gt; Remove Profile.</p>
 </section></div>
 </template>
@@ -518,15 +587,15 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <template id="t-cert-android">
 <div class="welcome-wrap"><section class="card welcome-card wide">
 <h3 style="font-size:16px;margin-bottom:6px">Stop the browser's warning on this device</h3>
-<div class="ostabs"><span class="os-btn">Windows</span><span class="os-btn">iPhone, iPad</span><span class="os-btn act">Android</span><span class="os-btn">Mac, Linux</span></div>
-<p class="hint">The names of the menus differ a little between phone makers. Search Settings for "certificate" if you do not find them.</p>
+<div class="ostabs"><span class="os-btn">Windows</span><span class="os-btn">iPhone, iPad</span><span class="os-btn act">Android</span></div>
+<p class="hint">The names of the menus differ between phone makers. Search Settings for "certificate" if you do not find them. Your phone needs a screen lock (PIN, pattern or password).</p>
 <ol class="steps">
 <li>Press <b>Get the certificate</b>. The file is saved in Downloads. Opening it from the browser does not install it.</li>
-<li>Open <b>Settings &gt; Security &gt; More security settings &gt; Encryption &amp; credentials &gt; Install a certificate &gt; CA certificate</b>.</li>
+<li>Open <b>Settings &gt; Security &amp; privacy &gt; More security settings &gt; Encryption &amp; credentials &gt; Install a certificate &gt; CA certificate</b>. On some phones the first step is called Security.</li>
 <li>Android warns that your data will not be private. Press <b>Install anyway</b> and pick <span class="mono">kheira-certificate.crt</span>.</li>
 <li>Open Kheira again in Chrome. No warning now. Android may keep a note "Network may be monitored": that is this certificate.</li>
 </ol>
-<div style="margin-top:12px"><span class="btn pri">Get the certificate</span></div>
+<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px"><span class="btn pri">Get the certificate</span><span class="btn ghost">Back to Kheira</span></div>
 <p class="field-hint" style="margin-top:12px">To undo: the same menu &gt; Trusted credentials &gt; User &gt; Kheira &gt; Remove.</p>
 </section></div>
 </template>
@@ -538,7 +607,7 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <div class="field"><label>Code</label><div class="inp code ph">____-____</div></div>
 <div class="btn pri" style="width:100%">Sign in</div>
 <details class="more"><summary>No signed-in device at hand?</summary></details>
-<details class="more" style="margin-top:6px"><summary>Stop the browser's warning on this device</summary></details>
+<details class="more" style="margin-top:0"><summary>Stop the browser's warning on this device</summary></details>
 </section></div>
 </template>
 
@@ -585,8 +654,8 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <div class="field"><label>Code</label><div class="inp code ph">____-____</div></div>
 <div class="btn pri" style="width:100%">Sign in</div>
 <details class="more" open><summary>No signed-in device at hand?</summary>
-<p style="margin:8px 0 6px">Go to the main machine, the computer Kheira was installed on first. Run this there, as Administrator:</p>
-<div class="codeline"><pre class="install-box">trellisd setup</pre></div>
+<p style="margin:0 0 6px">Go to the main machine, the computer Kheira was installed on first. Run this there (as Administrator on Windows, with sudo on Linux):</p>
+<div class="codeline"><pre class="install-box cmd">trellisd setup</pre></div>
 <p style="margin:8px 0 0">It prints an owner link that works once. Open it in a browser on that machine. Your missions, machines and settings stay as they are.</p>
 <p style="margin:8px 0 0">Lost a device? Add <span class="mono">--sign-out-all</span> to sign every device out first.</p></details>
 </section></div>
@@ -595,8 +664,31 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <template id="t-signin-out">
 <div class="welcome-wrap"><section class="card welcome-card">
 <h1>Kheira beta<span>.</span></h1><p class="sub">Signed out</p>
-<p style="margin:0 0 14px">This device is signed out. To come back, you need a new code from a signed-in device.</p>
+<p style="margin:0 0 14px">This device is signed out. To come back, get a new code from a signed-in device. If you have none, open the help below.</p>
 <div class="field"><label>Code</label><div class="inp code ph">____-____</div></div>
+<div class="btn pri" style="width:100%">Sign in</div>
+<details class="more" open><summary>No signed-in device at hand?</summary>
+<p style="margin:0 0 6px">Go to the main machine, the computer Kheira was installed on first. Run this there (as Administrator on Windows, with sudo on Linux):</p>
+<div class="codeline"><pre class="install-box cmd">trellisd setup</pre></div>
+<p style="margin:8px 0 0">It prints an owner link that works once. Open it in a browser on that machine. Your missions, machines and settings stay as they are.</p>
+<p style="margin:8px 0 0">Lost a device? Add <span class="mono">--sign-out-all</span> to sign every device out first.</p></details>
+</section></div>
+</template>
+
+<template id="t-signin-focus">
+<div class="welcome-wrap"><section class="card welcome-card">
+<h1>Kheira beta<span>.</span></h1><p class="sub">Sign in on this device</p>
+<div class="field"><label>Code</label><div class="inp code">K7QM-R2XD</div></div>
+<div class="btn pri focus" style="width:100%">Sign in</div>
+<p class="field-hint" style="margin-top:12px">Tab goes: Code, Sign in, the two help lines. Enter in the code field presses Sign in.</p>
+</section></div>
+</template>
+
+<template id="t-signin-net">
+<div class="welcome-wrap"><section class="card welcome-card">
+<h1>Kheira beta<span>.</span></h1><p class="sub">Sign in on this device</p>
+<div class="field"><label>Code</label><div class="inp code">K7QM-R2XD</div>
+<p class="feedback-line err">Kheira did not answer. Check that this device is on the same network, then try again.</p></div>
 <div class="btn pri" style="width:100%">Sign in</div>
 </section></div>
 </template>
@@ -609,27 +701,26 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <section class="panel card"><header class="panel-head"><h2 class="panel-title">Team</h2><span class="status-text"></span><span class="btn pri">Finish setup</span></header>
 <div class="scroll">
 <section class="conn-card card"><h3>Connection: local network</h3>
-<p>Machines and devices reach this main machine at <b>192.168.1.20</b>, or by its name <b>ngom-pc</b>. They must be on the same network. Nothing goes over the internet.</p>
+<p>Machines and devices reach this main machine by its name, <b>ngom-pc.local</b>, or at <b>192.168.1.20</b>. They must be on the same network. Kheira keeps the machines' traffic on your network; your AI provider is still reached over the internet, as today.</p>
 <span class="btn sm ghost">Details</span></section>
 <div class="sec-head"><h3>Machines <span class="count">· 1</span></h3><span class="btn">Add machine</span></div>
-<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Overlord · this machine</span><span class="self-chip">this machine</span><span class="row-actions"><span class="icon-link">↗</span></span></div></div></div>
+<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Main machine · this machine</span><span class="self-chip">this machine</span><span class="row-actions"><span class="icon-link">↗</span></span></div></div></div>
 </div></section>
 </template>
 
 <template id="t-team-conn-open">
 <section class="panel card"><div class="scroll">
 <section class="conn-card card"><h3>Connection: local network</h3>
-<p>Machines and devices reach this main machine at <b>192.168.1.20</b>, or by its name <b>ngom-pc</b>. They must be on the same network. Nothing goes over the internet.</p>
+<p>Machines and devices reach this main machine by its name, <b>ngom-pc.local</b>, or at <b>192.168.1.20</b>. They must be on the same network. Kheira keeps the machines' traffic on your network; your AI provider is still reached over the internet, as today.</p>
 <div class="conn-facts">
-<b>Address</b><span class="mono">https://192.168.1.20:4443</span>
 <b>By name</b><span class="mono">https://ngom-pc.local:4443</span>
-<b>Kheira answers only to</b><span>192.168.1.0/24 (Ethernet). Addresses outside it are refused.</span>
+<b>By address</b><span><span class="mono">https://192.168.1.20:4443</span> (for a device that does not find the name)</span>
+<b>Kheira answers only to</b><span>192.168.1.0/24. Addresses outside it are refused.</span>
 <b>Encryption</b><span>On, with Kheira's own certificate, valid until 25 Jan 2028. Kheira renews it by itself.</span>
-<b>Fingerprint</b><span class="mono">7C1A 93B0 22F4 D0A1 … 77BE 9F02 44D1 0FE2</span>
-<b>Windows firewall</b><span>2 rules, private networks only.</span>
+<b>Fingerprint</b><span><span class="mono">7C1A 93B0 22F4 D0A1 5E6B 0C39 81AA 4F7D 19C2 6B08 E3D5 A410 77BE 9F02 44D1 0FE2</span><br>A new device shows this at its browser's warning. It changes when Kheira renews the certificate.</span>
 </div>
-<p class="hint" style="margin-top:10px">If your router gives this machine a new address, the machines look for it by name. For the surest result, reserve the address in your router.</p>
-<span class="btn sm ghost">Hide details</span></section>
+<p class="hint" style="margin-top:10px">If your router gives this machine a new address, machines and devices that use the name find it again. For the surest result, reserve the address in your router.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><span class="btn sm">Stop the browser's warning on a device</span><span class="btn sm ghost">Hide details</span></div></section>
 </div></section>
 </template>
 
@@ -637,9 +728,10 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <section class="panel card"><div class="scroll">
 <section class="conn-card card warn"><h3>Connection: local network · the address changed</h3>
 <p>This main machine's address was <b>192.168.1.20</b> and is now <b>192.168.1.37</b>. Your router gave it a new one.</p>
-<p>Machines find it again by its name <b>ngom-pc</b>, usually within a minute. A machine that stays "not reachable" needs one line, run on that machine as Administrator:</p>
-<div class="codeline"><pre class="install-box">trellisd realm set-address 192.168.1.37</pre><span class="btn pri">Copy</span></div>
-<p class="hint" style="margin-top:8px">Your devices: open Kheira at the new address, https://192.168.1.37:4443. You stay signed in. To stop this from happening, reserve the address in your router.</p>
+<p><b>Your devices.</b> A device that opens Kheira by its name, <span class="mono">https://ngom-pc.local:4443</span>, stays signed in. A device that used the old address must open the name or <span class="mono">https://192.168.1.37:4443</span> and sign in again with a new code.</p>
+<p><b>Your machines</b> find the main machine again by its name, usually within a minute. A machine whose own page says "Cannot reach the main machine" needs one line, run on that machine (as Administrator on Windows, with sudo on Linux):</p>
+<div class="codeline"><pre class="install-box cmd">trellisd realm set-address 192.168.1.37</pre><span class="btn pri">Copy</span></div>
+<p class="hint" style="margin-top:8px">To stop this from happening, reserve the address in your router.</p>
 </section>
 </div></section>
 </template>
@@ -652,10 +744,19 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 </div></section>
 </template>
 
+<template id="t-team-conn-noname">
+<section class="panel card"><div class="scroll">
+<section class="conn-card card"><h3>Connection: local network</h3>
+<p>Machines and devices reach this main machine at <b>192.168.1.20</b>. They must be on the same network. Kheira keeps the machines' traffic on your network; your AI provider is still reached over the internet, as today.</p>
+<p class="hint" style="margin:0 0 6px">This machine does not announce its name on the network, so devices use the address. If the address changes, your devices sign in again with a new code: reserve the address in your router.</p>
+<span class="btn sm ghost">Details</span></section>
+</div></section>
+</template>
+
 <template id="t-team-empty">
 <section class="panel card"><div class="scroll">
 <div class="sec-head"><h3>Machines <span class="count">· 0</span></h3><span class="btn">Add machine</span></div>
-<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Overlord · this machine</span><span class="self-chip">this machine</span><span class="row-actions"><span class="icon-link">↗</span></span></div></div>
+<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Main machine · this machine</span><span class="self-chip">this machine</span><span class="row-actions"><span class="icon-link">↗</span></span></div></div>
 <p class="hint">No machines yet. Add machine gives you a one-time install line for the new machine. The new machine must be on the same network as this one.</p></div>
 </div></section>
 </template>
@@ -680,12 +781,11 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 
 <template id="t-team-list">
 <section class="panel card"><div class="scroll">
-<div class="sec-head"><h3>Machines <span class="count">· 4</span></h3><span class="btn">Add machine</span></div>
-<p class="hint">2 joined · 2 not joined yet</p>
+<div class="sec-head"><h3>Machines <span class="count">· 3</span></h3><span class="btn">Add machine</span></div>
+<p class="hint">1 joined · 2 not joined yet</p>
 <div class="pairs">
-<div class="pair-wrap"><div class="pair"><span class="inp">Overlord · this machine</span><span class="self-chip">this machine</span><span class="row-actions"><span class="icon-link">↗</span></span></div></div>
-<div class="pair-wrap"><div class="pair"><span class="inp">effibit01</span><span class="badge" style="border-color:rgba(34,197,94,.5);color:var(--ok-text)">Joined</span><span class="row-actions"><span class="icon-link">i</span></span></div></div>
-<div class="pair-wrap"><div class="pair"><span class="inp">studio-pc<span class="sub">not reachable since 14:02</span></span><span class="badge" style="border-color:rgba(248,113,113,.5);color:var(--block-text)">Joined · not reachable</span><span class="row-actions"><span class="icon-link">i</span></span></div></div>
+<div class="pair-wrap"><div class="pair"><span class="inp">Main machine · this machine</span><span class="self-chip">this machine</span><span class="row-actions"><span class="icon-link">↗</span></span></div></div>
+<div class="pair-wrap"><div class="pair"><span class="inp">effibit01</span><span class="badge">Joined</span><span class="row-actions"><span class="icon-link">i</span></span></div></div>
 <div class="pair-wrap"><div class="pair"><span class="inp">laptop-2</span><span class="badge">Request sent</span><span class="row-actions"><span class="btn sm">Send request</span></span></div></div>
 <div class="pair-wrap"><div class="pair"><span class="inp">old-box</span><span class="badge">Expired</span><span class="row-actions"><span class="btn sm">Send request</span></span></div></div>
 </div></div></section>
@@ -703,7 +803,7 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <section class="panel card"><div class="scroll">
 <div class="sec-head"><h3>Your devices <span class="count">· 1</span></h3><span class="btn">Add a device</span></div>
 <p class="hint">The browsers that may open this Kheira. Everybody else on the network sees a sign-in page and nothing more.</p>
-<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Ngom-PC · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div></div>
+<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Windows · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div></div>
 <p class="hint">Only this device is signed in. Want Kheira on your phone? Add a device.</p></div>
 </div></section>
 </template>
@@ -712,8 +812,8 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <section class="panel card"><div class="scroll">
 <div class="sec-head"><h3>Your devices <span class="count">· 2</span></h3><span class="btn">Add a device</span></div>
 <div class="pairs">
-<div class="pair-wrap"><div class="pair"><span class="inp">Ngom-PC · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div></div>
-<div class="pair-wrap"><div class="pair"><span class="inp">iPhone · Safari<span class="sub">signed in 24 Dec 2026 · last used today 18:12 from 192.168.1.37</span></span><span class="badge">signed in</span><span class="row-actions"><span class="btn sm danger">Remove</span></span></div></div>
+<div class="pair-wrap"><div class="pair"><span class="inp">Windows · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div></div>
+<div class="pair-wrap"><div class="pair"><span class="inp">iPhone · Safari<span class="sub">signed in 24 Dec 2026 · last used today 18:12 from 192.168.1.55</span></span><span class="badge">signed in</span><span class="row-actions"><span class="btn sm danger">Remove</span></span></div></div>
 </div>
 <p class="hint" style="margin-top:10px">A device that is not used for 90 days is signed out by itself.</p>
 </div></section>
@@ -722,22 +822,24 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <template id="t-dev-add">
 <section class="panel card"><div class="scroll">
 <div class="sec-head"><h3>Your devices <span class="count">· 1</span></h3><span class="btn" disabled>Add a device</span></div>
-<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Ngom-PC · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div>
+<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Windows · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div>
 <div class="row-install"><p class="install-lead"><b>Add a device.</b> On the new device, connected to the same network:</p>
 <ol class="steps">
-<li>Open <span class="mono">https://192.168.1.20:4443</span> in its browser.</li>
-<li>The browser warns about the certificate. Compare the fingerprint it shows with <span class="mono">7C1A 93B0 … 44D1 0FE2</span>, then continue. The page there tells how to remove the warning for good.</li>
+<li>Open <span class="mono">https://ngom-pc.local:4443</span> in its browser. If the browser cannot find it, open <span class="mono">https://192.168.1.20:4443</span>.</li>
+<li>The browser warns about the certificate. Before you continue, compare the fingerprint the browser shows with this one:<br><span class="fp" style="margin:6px 0">7C1A 93B0 22F4 D0A1 5E6B 0C39 81AA 4F7D 19C2 6B08 E3D5 A410 77BE 9F02 44D1 0FE2</span>
+<details class="more" style="margin-top:0"><summary>How to see the fingerprint in the browser</summary></details></li>
 <li>Type this code:</li>
 </ol>
 <div style="margin:10px 0 6px"><span class="codebig">K7QM-R2XD</span></div>
 <div class="install-meta"><span>Works once. Valid for 9 min 41 s.</span><span></span></div>
+<p class="hint" style="margin:8px 0 0">On the sign-in page there, "Stop the browser's warning on this device" removes the warning for good.</p>
 <div style="display:flex;gap:8px;margin-top:10px"><span class="btn sm">New code</span><span class="btn sm ghost">Close</span></div></div></div></div>
 </div></section>
 </template>
 
 <template id="t-dev-add-expired">
 <section class="panel card"><div class="scroll">
-<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Ngom-PC · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div>
+<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Windows · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div>
 <div class="row-install"><p class="install-lead"><b>Add a device.</b></p>
 <div style="margin:6px 0"><span class="codebig" style="color:var(--text-faint);text-decoration:line-through">K7QM-R2XD</span></div>
 <p class="feedback-line warn">This code has run out. Nobody used it.</p>
@@ -746,19 +848,19 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 </template>
 
 <template id="t-dev-new">
-<div class="notice"><span><b>A new device signed in just now:</b> iPhone · Safari, from 192.168.1.37. Was that you?</span><span style="display:flex;gap:8px"><span class="btn sm">Yes</span><span class="btn sm danger">No, remove it</span></span></div>
+<div class="notice"><span><b>A new device signed in just now:</b> iPhone · Safari, from 192.168.1.55. Was that you?</span><span style="display:flex;gap:8px"><span class="btn sm">Yes</span><span class="btn sm danger">No, remove it</span></span></div>
 <section class="panel card"><div class="scroll">
 <div class="sec-head"><h3>Your devices <span class="count">· 2</span></h3><span class="btn">Add a device</span></div>
 <div class="pairs">
-<div class="pair-wrap"><div class="pair"><span class="inp">Ngom-PC · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div></div>
-<div class="pair-wrap" style="border-color:rgba(224,162,74,.55)"><div class="pair"><span class="inp">iPhone · Safari<span class="sub">signed in 1 minute ago from 192.168.1.37</span></span><span class="badge" style="color:var(--attn-text)">new</span><span class="row-actions"><span class="btn sm danger">Remove</span></span></div></div>
+<div class="pair-wrap"><div class="pair"><span class="inp">Windows · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div></div>
+<div class="pair-wrap" style="border-color:rgba(224,162,74,.55)"><div class="pair"><span class="inp">iPhone · Safari<span class="sub">signed in 1 minute ago from 192.168.1.55</span></span><span class="badge" style="color:var(--attn-text)">new</span><span class="row-actions"><span class="btn sm danger">Remove</span></span></div></div>
 </div></div></section>
 </template>
 
 <template id="t-dev-remove">
 <section class="panel card"><div class="scroll">
 <div class="pairs">
-<div class="pair-wrap"><div class="pair"><span class="inp">iPhone · Safari<span class="sub">signed in 24 Dec 2026 · last used today 18:12 from 192.168.1.37</span></span><span class="badge">signed in</span><span class="row-actions"></span></div>
+<div class="pair-wrap"><div class="pair"><span class="inp">iPhone · Safari<span class="sub">signed in 24 Dec 2026 · last used today 18:12 from 192.168.1.55</span></span><span class="badge">signed in</span><span class="row-actions"></span></div>
 <div class="row-note err">Remove "iPhone · Safari"? It is signed out at once and needs a new code to come back.
 <div style="display:flex;gap:8px;margin-top:10px"><span class="btn sm danger">Remove</span><span class="btn sm ghost">Cancel</span></div></div></div>
 </div></div></section>
@@ -768,7 +870,7 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <section class="panel card"><div class="scroll">
 <div class="pairs">
 <div class="pair-wrap"><div class="pair"><span class="inp">iPhone · Safari</span><span class="badge">Removing…</span><span class="row-actions"></span></div></div>
-<div class="pair-wrap"><div class="pair"><span class="inp">Ngom-PC · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div></div>
+<div class="pair-wrap"><div class="pair"><span class="inp">Windows · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div></div>
 </div>
 <p class="feedback-line ok">"iPhone · Safari" is removed and signed out.</p>
 </div></section>
@@ -782,9 +884,25 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 </div></section>
 </template>
 
+<template id="t-dev-code-err">
+<section class="panel card"><div class="scroll">
+<div class="sec-head"><h3>Your devices <span class="count">· 1</span></h3><span class="btn">Add a device</span></div>
+<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">Windows · Edge<span class="sub">signed in 24 Dec 2026 · in use now</span></span><span class="self-chip">this device</span><span class="row-actions"><span class="btn sm">Sign out</span></span></div></div></div>
+<p class="feedback-line err">A code could not be made. Press Add a device to try again.</p>
+</div></section>
+</template>
+
+<template id="t-connect-browser">
+<div class="welcome-wrap"><section class="card welcome-card wide">
+<h3 style="font-size:16px;margin-bottom:10px">Connect my browser</h3>
+<p class="feedback-line err" style="margin:0 0 12px">Connect my browser is not available in a group on a local network yet.</p>
+<div style="display:flex;gap:8px"><span class="btn sm">New ticket</span><span class="btn sm ghost">Close</span></div>
+</section></div>
+</template>
+
 <template id="t-minion-row">
 <section class="panel card"><div class="scroll">
-<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">effibit01</span><span class="badge" style="border-color:rgba(34,197,94,.5);color:var(--ok-text)">Joined</span><span class="row-actions"><span class="icon-link" style="border-color:var(--accent);color:var(--accent)">i</span></span></div>
+<div class="pairs"><div class="pair-wrap"><div class="pair"><span class="inp">effibit01</span><span class="badge">Joined</span><span class="row-actions"><span class="icon-link" style="border-color:var(--accent);color:var(--accent)">i</span></span></div>
 <div class="row-note"><b>effibit01's own Kheira page</b> opens on that machine only: sit at effibit01 and open <span class="mono">http://127.0.0.1:4480</span>.<br>From this device, use <b>Operate</b>: it shows effibit01's screens and lets you take over, stop and approve.
 <div style="margin-top:10px"><span class="btn sm pri">Open Operate</span></div></div></div></div>
 </div></section>
@@ -792,8 +910,8 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 
 <template id="t-minion-ok">
 <div class="welcome-wrap"><section class="card welcome-card">
-<h1>Kheira minion beta<span>.</span></h1><p class="sub">Join the overlord</p>
-<p class="feedback-line ok" style="margin:0 0 10px">Joined. This machine is connected and the overlord can hand it tasks.</p>
+<h1>Kheira minion beta<span>.</span></h1><p class="sub">Join the main machine</p>
+<p class="feedback-line ok" style="margin:0 0 10px">Joined. This machine is connected and the main machine can hand it tasks.</p>
 <div class="conn-facts"><b>Main machine</b><span>ngom-pc, at 192.168.1.20</span><b>Connection</b><span>local network</span></div>
 <div class="btn pri" style="width:100%;margin-top:16px">Finish setup</div>
 </section></div>
@@ -801,14 +919,14 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 
 <template id="t-minion-lost">
 <div class="welcome-wrap"><section class="card welcome-card">
-<h1>Kheira minion beta<span>.</span></h1><p class="sub">Join the overlord</p>
-<div class="row-note err" style="margin:0 0 12px"><b>Cannot reach the main machine</b> at 192.168.1.20 (ngom-pc) since 14:02. Kheira keeps trying.</div>
+<h1>Kheira minion beta<span>.</span></h1><p class="sub">Join the main machine</p>
+<div class="row-note err" style="margin:0 0 12px"><b>Cannot reach the main machine</b> at 192.168.1.20 (ngom-pc). Check that it is switched on and on the same network. Kheira keeps trying.</div>
 <ol class="steps">
 <li>Is the main machine switched on?</li>
 <li>Are both machines on the same network? A guest Wi-Fi does not count.</li>
-<li>Did the main machine get a new address? Its Team page shows the address. Then run here, as Administrator:</li>
+<li>Did the main machine get a new address? Its Team page shows the address. Then run here (as Administrator on Windows, with sudo on Linux):</li>
 </ol>
-<div class="codeline" style="margin-top:8px"><pre class="install-box">trellisd realm set-address &lt;new address&gt;</pre></div>
+<div class="codeline" style="margin-top:8px"><pre class="install-box cmd">trellisd realm set-address &lt;new address&gt;</pre></div>
 <p class="field-hint" style="margin-top:10px">Work that was running here goes on and is sent when the main machine is back.</p>
 </section></div>
 </template>
@@ -825,7 +943,7 @@ trellis install: joined: this machine is connected to ngom-pc</div>
 <div class="sec-head"><h3>Machines <span class="count">· 1</span></h3><span class="btn">Add machine</span></div>
 <div class="pairs">
 <div class="pair-wrap"><div class="pair"><span class="inp">Overlord · this machine</span><span class="self-chip">this machine</span><span class="row-actions"><span class="icon-link">↗</span></span></div></div>
-<div class="pair-wrap"><div class="pair"><span class="inp">effibit01</span><span class="badge" style="border-color:rgba(34,197,94,.5);color:var(--ok-text)">Joined</span><span class="row-actions"><span class="icon-link">↗</span></span></div></div>
+<div class="pair-wrap"><div class="pair"><span class="inp">effibit01</span><span class="badge">Joined</span><span class="row-actions"><span class="icon-link">↗</span></span></div></div>
 </div></div></section>
 </template>
 
