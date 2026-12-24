@@ -59,10 +59,10 @@ func defaultIsolation() string {
 	return "auto"
 }
 
-// activeAuxSlot returns <root>/aux/<current> or "" when no slot is active.
+// activeAuxSlot returns the folder of the current slot or "" when no slot is active.
 func activeAuxSlot(root string) string {
 	if st, err := release.ReadStatus(root); err == nil && (st.Current == "a" || st.Current == "b") {
-		return filepath.Join(filepath.Clean(root), "aux", st.Current)
+		return filepath.Join(release.SlotsDir(filepath.Clean(root)), st.Current)
 	}
 	return ""
 }

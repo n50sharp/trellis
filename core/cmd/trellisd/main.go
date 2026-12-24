@@ -63,7 +63,8 @@ Subcommands:
   stop                         set or clear local emergency stop file
   flight-recorder              dump flight recorder JSONL via core API
   secret <put|list|rotate|revoke>  manage core vault secrets (value on stdin)
-  stage                        stage a signed aux bundle (spec 013)`
+  stage                        stage a signed aux bundle (spec 013)
+  slot-dir [--cmd|--sh]        print the folder of the active agent slot (--cmd, --sh: lines for a starter)`
 )
 
 var currentIsAdmin = isAdmin
@@ -144,6 +145,8 @@ func runCtl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runCtlSecret(ctx, args[1:], stdout, stderr)
 	case "stage":
 		return runCtlStage(ctx, args[1:], stdout, stderr) // ctl_stage.go
+	case "slot-dir":
+		return runCtlSlotDir(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, ctlUsageText)
 		return 2

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -507,4 +508,144 @@ func TestServeWiresStopWatchAndFlightRecorder(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("serve did not exit on cancel")
 	}
+}
+
+// ctl slot-dir tells a starter where the active slot is (docs/v1.5.0/ax0-installed-folder-and-installer.md 4.1,
+// docs/v1.5.0/ax13-linux-folders.md 5.2). It only reads.
+func TestCtlSlotDir(t *testing.T) {
+	origAdmin := currentIsAdmin
+	currentIsAdmin = func() bool { return true }
+	t.Cleanup(func() { currentIsAdmin = origAdmin })
+	t.Setenv("TRELLIS_PANE_SOCKET", "")
+
+	slotDir := func(args ...string) (code int, stdout, stderr string) {
+		var out, errBuf bytes.Buffer
+		code = run(append([]string{"ctl", "slot-dir"}, args...), &out, &errBuf)
+		return code, out.String(), errBuf.String()
+	}
+	putState := func(t *testing.T, root, folder, state string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(root, folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, folder, "state.json"), []byte(state), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const (
+		stateA = `{"current":"a","lkg":"a","probation_until":null,"slots":{"a":{"bundle_hash":"","version":"1.5.0","status":"active"},"b":{"bundle_hash":"","version":"","status":"idle"}}}`
+		stateB = `{"current":"b","lkg":"b","probation_until":null,"slots":{"a":{"bundle_hash":"","version":"","status":"idle"},"b":{"bundle_hash":"","version":"1.4.7","status":"active"}}}`
+	)
+	wantOut := func(t *testing.T, want string, args ...string) {
+		t.Helper()
+		if code, out, errOut := slotDir(args...); code != 0 || out != want || errOut != "" {
+			t.Fatalf("exit %d, stdout %q, want %q, stderr %.80q", code, out, want, errOut)
+		}
+	}
+	// shLines is the --sh output; AGENT_CONF follows the real /etc/trellis of this machine, so either name is right.
+	shLines := func(root, folder, slot, conf, pane string) string {
+		run := "/run/trellis/" + folder
+		return fmt.Sprintf("SLOTDIR='%s'\nAGENT_STATE='%s'\nAGENT_CONF='/etc/trellis/%s'\nAGENT_RUN='%s'\nTRELLIS_PANE_SOCKET='%s'\nTRELLIS_CANVAS_SOCKET='%s/canvas.sock'\n",
+			filepath.Join(root, folder, slot), filepath.Join(root, folder, "state"), conf, run, pane, run)
+	}
+	wantSh := func(t *testing.T, root, folder, slot, pane string) {
+		t.Helper()
+		code, out, errOut := slotDir("--release-root", root, "--sh")
+		if runtime.GOOS == "windows" {
+			if code != 2 || out != "" {
+				t.Fatalf("--sh on Windows: exit %d, stdout %q, want exit 2 and nothing", code, out)
+			}
+			return
+		}
+		want := shLines(root, folder, slot, "auxiliary", pane)
+		if code != 0 || errOut != "" || (out != want && out != shLines(root, folder, slot, "aux", pane)) {
+			t.Fatalf("exit %d, stdout %q, want %q, stderr %.80q", code, out, want, errOut)
+		}
+	}
+
+	for _, tc := range []struct{ name, folder, slot, state string }{
+		{"new root", "auxiliary", "a", stateA},
+		{"old root", "aux", "b", stateB},
+	} {
+		root := t.TempDir()
+		putState(t, root, tc.folder, tc.state)
+		dir := filepath.Join(root, tc.folder, tc.slot)
+		t.Run(tc.name+" plain", func(t *testing.T) { wantOut(t, dir+"\n", "--release-root", root) })
+		t.Run(tc.name+" cmd", func(t *testing.T) {
+			wantOut(t, "set SLOT="+tc.slot+"\nset SLOTDIR="+dir+"\n", "--release-root", root, "--cmd")
+		})
+		t.Run(tc.name+" sh", func(t *testing.T) {
+			wantSh(t, root, tc.folder, tc.slot, "/run/trellis/"+tc.folder+"/pane.sock")
+		})
+	}
+
+	root := t.TempDir()
+	putState(t, root, "auxiliary", stateA)
+
+	t.Run("sh survives a space and a quote", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("--sh is not for Windows")
+		}
+		sh, err := exec.LookPath("sh")
+		if err != nil {
+			t.Skip("no sh here")
+		}
+		odd := filepath.Join(t.TempDir(), "it's here")
+		putState(t, odd, "auxiliary", stateA)
+		code, out, errOut := slotDir("--release-root", odd, "--sh")
+		if code != 0 {
+			t.Fatalf("exit %d, stderr %.80q", code, errOut)
+		}
+		got, err := exec.Command(sh, "-c", `eval "$1"; printf %s "$SLOTDIR"`, "sh", out).Output()
+		if want := filepath.Join(odd, "auxiliary", "a"); err != nil || string(got) != want {
+			t.Fatalf("the shell read %q (err=%v), want %q", got, err, want)
+		}
+	})
+	t.Run("sh prints the pane socket the core dials", func(t *testing.T) {
+		t.Setenv("TRELLIS_PANE_SOCKET", "/x/p.sock")
+		wantSh(t, root, "auxiliary", "a", "/x/p.sock")
+	})
+	t.Run("state dir gives the root", func(t *testing.T) {
+		wantOut(t, filepath.Join(root, "auxiliary", "a")+"\n", "--state-dir", filepath.Join(root, "core"))
+	})
+
+	forms := map[string][]string{"plain": nil, "cmd": {"--cmd"}}
+	if runtime.GOOS != "windows" {
+		forms["sh"] = []string{"--sh"}
+	}
+	for name, form := range forms {
+		t.Run("no active slot "+name, func(t *testing.T) {
+			empty, idle := t.TempDir(), t.TempDir()
+			putState(t, idle, "auxiliary", `{"current":"","lkg":"","probation_until":null,"slots":{"a":{"status":"idle"},"b":{"status":"idle"}}}`)
+			for _, r := range []string{empty, idle} {
+				code, out, errOut := slotDir(append([]string{"--release-root", r}, form...)...)
+				if code != 1 || out != "" || !strings.Contains(errOut, "no agent slot is active") || strings.Count(errOut, "\n") != 1 || !strings.HasSuffix(errOut, "\n") {
+					t.Fatalf("exit %d, stdout %q, stderr %.80q, want exit 1 and one plain line", code, out, errOut)
+				}
+			}
+			if ents, err := os.ReadDir(empty); err != nil || len(ents) != 0 {
+				t.Fatalf("the empty root was written to: %v (err=%v)", ents, err)
+			}
+		})
+	}
+	t.Run("unreadable state", func(t *testing.T) {
+		broken := t.TempDir()
+		putState(t, broken, "auxiliary", "{broken")
+		if code, out, errOut := slotDir("--release-root", broken); code != 1 || out != "" || !strings.Contains(errOut, "state.json") {
+			t.Fatalf("exit %d, stdout %q, stderr %.80q, want exit 1 naming state.json", code, out, errOut)
+		}
+	})
+	t.Run("wrong use", func(t *testing.T) {
+		for _, args := range [][]string{{"--cmd", "--sh"}, {"extra"}} {
+			if code, out, _ := slotDir(append([]string{"--release-root", root}, args...)...); code != 2 || out != "" {
+				t.Fatalf("%q: exit %d, stdout %q, want exit 2 and nothing", args, code, out)
+			}
+		}
+	})
+	t.Run("usage text", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"ctl"}, &out, &errBuf); code != 2 || !strings.Contains(errBuf.String(), "slot-dir") {
+			t.Fatalf("exit %d, the ctl usage text lacks slot-dir", code)
+		}
+	})
 }

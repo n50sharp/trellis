@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -272,4 +273,39 @@ func TestPaneProxyCanvasSlot(t *testing.T) {
 	if n := len(aux.requests()); n != 2 {
 		t.Fatalf("rejected calls reached aux: %d requests", n)
 	}
+}
+
+// With no socket set, the core dials the pane socket next to the slots folder in use, asked at each dial: an installer
+// may move the folder while the core's settings stay the same.
+func TestPaneSocketDefaultFollowsTheSlotsFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the pipe name is fixed on Windows")
+	}
+	t.Setenv("TRELLIS_PANE_SOCKET", "")
+	root := t.TempDir()
+	s := &Server{Tail: TailConfig{StateDir: filepath.Join(root, "core")}}
+	want := func(when, path string) {
+		t.Helper()
+		if got := s.paneSocketPath(); got != path {
+			t.Fatalf("%s: pane socket %q, want %q", when, got, path)
+		}
+	}
+	putState := func(folder string) {
+		t.Helper()
+		if err := os.Mkdir(filepath.Join(root, folder), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, folder, "state.json"), []byte(`{"current":"a"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("empty root", "/run/trellis/auxiliary/pane.sock")
+	putState("aux")
+	want("old folder", "/run/trellis/aux/pane.sock")
+	putState("auxiliary")
+	want("both folders", "/run/trellis/auxiliary/pane.sock")
+	t.Setenv("TRELLIS_PANE_SOCKET", "/x/env.sock")
+	want("environment set", "/x/env.sock")
+	s.PaneSocket = "/x/set.sock"
+	want("PaneSocket set", "/x/set.sock")
 }

@@ -17,10 +17,17 @@ import (
 	"time"
 
 	"trellis.dev/core/internal/errs"
+	"trellis.dev/core/internal/release"
 )
 
-// DefaultPaneSocket is the aux-node pane controller socket (mirrors aux-node DEFAULT_LINUX_PANE_SOCKET).
-const DefaultPaneSocket = "/run/trellis/aux/pane.sock"
+// DefaultPaneSocket is the aux-node pane controller socket of a core with this state dir ("" = the system one). It
+// follows the slots folder on Linux, so ask it at each dial: a folder may move after the program was loaded.
+func DefaultPaneSocket(stateDir string) string {
+	if stateDir == "" || runtime.GOOS == "windows" {
+		return platformPaneSocket()
+	}
+	return release.SystemPlaces(stateDir).PaneSocket()
+}
 
 // paneMaxReply caps one aux reply line (snapshots and screenshots are well below this).
 const paneMaxReply = 8 << 20
@@ -171,7 +178,7 @@ func (s *Server) paneSocketPath() string {
 	if p := strings.TrimSpace(os.Getenv("TRELLIS_PANE_SOCKET")); p != "" {
 		return p
 	}
-	return platformPaneSocket()
+	return DefaultPaneSocket(s.Tail.StateDir)
 }
 
 func (s *Server) dispatchPane(ctx context.Context, principal, method string, raw json.RawMessage) (any, int, *errs.Error) {

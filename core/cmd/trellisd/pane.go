@@ -27,9 +27,8 @@ import (
 	"trellis.dev/core/internal/pane"
 	"trellis.dev/core/internal/proc"
 	"trellis.dev/core/internal/realm"
+	"trellis.dev/core/internal/release"
 )
-
-const defaultCanvasAuxSocket = "/run/trellis/aux/canvas.sock"
 
 const defaultCanvasAuxPipe = `\\.\pipe\trellis-canvas`
 
@@ -208,7 +207,7 @@ func servePane(srv *api.Server, procSvc *proc.Service, eg *egress.Handler, fleet
 	// config path and get dir before an owner exists; the canvas gates already refuse an empty owner.
 	if fleetRT != nil && srv != nil && strings.EqualFold(srv.Role, "overlord") {
 		if strings.TrimSpace(auxSocket) == "" {
-			auxSocket = defaultCanvasAuxSocket
+			auxSocket = release.SystemPlaces(srv.Tail.StateDir).CanvasSocket()
 			if runtime.GOOS == "windows" { // aux's own Windows default (auxiliary/packages/canvas/src/server/config.ts)
 				auxSocket = defaultCanvasAuxPipe
 			}

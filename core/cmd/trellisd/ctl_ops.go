@@ -176,6 +176,55 @@ func fillCtlDegraded(rep *ctlStatusReport, stopSt stop.Status, socketPath, pipeN
 	}
 }
 
+// runCtlSlotDir tells a starter where the active agent slot is (docs/v1.5.0/ax13-linux-folders.md 5.2). It only reads.
+func runCtlSlotDir(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("ctl slot-dir", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	releaseRoot := fs.String("release-root", defaultReleaseRoot(), "aux release root directory")
+	stateDir := fs.String("state-dir", accounts.DefaultConfig().StateDir, "core state directory")
+	cmdForm := fs.Bool("cmd", false, "print set SLOT= and set SLOTDIR= for a Windows starter")
+	shForm := fs.Bool("sh", false, "print the agent folders and sockets for a Linux starter")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 || (*cmdForm && *shForm) {
+		fmt.Fprintln(stderr, ctlUsageText)
+		return 2
+	}
+	if *shForm && runtime.GOOS == "windows" {
+		fmt.Fprintln(stderr, "trellisd ctl slot-dir: --sh is for Linux; use --cmd")
+		return 2
+	}
+	root := *releaseRoot
+	if !flagVisited(fs, "release-root") && flagVisited(fs, "state-dir") {
+		root = filepath.Dir(filepath.Clean(*stateDir))
+	}
+	if _, err := release.ReadStatus(root); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(stderr, "trellisd ctl slot-dir: read release status: %v\n", err)
+		return 1
+	}
+	dir := activeAuxSlot(root)
+	if dir == "" {
+		fmt.Fprintf(stderr, "trellisd ctl slot-dir: no agent slot is active under %s\n", root)
+		return 1
+	}
+	switch {
+	case *cmdForm:
+		fmt.Fprintf(stdout, "set SLOT=%s\nset SLOTDIR=%s\n", filepath.Base(dir), dir)
+	case *shForm:
+		p := release.PlacesOf(root, release.SystemSettings, release.SystemRun)
+		// The core dials $TRELLIS_PANE_SOCKET when it is set (internal/api paneSocketPath).
+		paneSock := cmp.Or(strings.TrimSpace(os.Getenv("TRELLIS_PANE_SOCKET")), p.PaneSocket())
+		for _, kv := range [][2]string{{"SLOTDIR", dir}, {"AGENT_STATE", p.State}, {"AGENT_CONF", p.Settings}, {"AGENT_RUN", p.Run},
+			{"TRELLIS_PANE_SOCKET", paneSock}, {"TRELLIS_CANVAS_SOCKET", p.CanvasSocket()}} {
+			fmt.Fprintf(stdout, "%s='%s'\n", kv[0], strings.ReplaceAll(kv[1], "'", `'\''`))
+		}
+	default:
+		fmt.Fprintln(stdout, dir)
+	}
+	return 0
+}
+
 func runCtlRollback(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return runCtlRelease(ctx, "rollback", args, stdout, stderr)
 }

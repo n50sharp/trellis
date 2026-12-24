@@ -132,8 +132,8 @@ func TestStageVerifyCopyRehashAndActivateProbationPromoteLKG(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 
-	// Layout check: <root>/aux/{a,b} and state.json exist.
-	for _, sub := range []string{filepath.Join("aux", "a"), filepath.Join("aux", "b")} {
+	// Layout check: <root>/auxiliary/{a,b} and state.json exist.
+	for _, sub := range []string{filepath.Join("auxiliary", "a"), filepath.Join("auxiliary", "b")} {
 		info, err := os.Stat(filepath.Join(root, sub))
 		if err != nil || !info.IsDir() {
 			t.Fatalf("expected dir %s: err=%v", sub, err)
@@ -158,8 +158,8 @@ func TestStageVerifyCopyRehashAndActivateProbationPromoteLKG(t *testing.T) {
 		t.Fatalf("expected empty current/lkg before Activate, got %+v", st)
 	}
 
-	// Verify copied files exist in <root>/aux/a/.
-	gotJS, err := os.ReadFile(filepath.Join(root, "aux", "a", "dist", "index.js"))
+	// Verify copied files exist in <root>/auxiliary/a/.
+	gotJS, err := os.ReadFile(filepath.Join(root, "auxiliary", "a", "dist", "index.js"))
 	if err != nil || string(gotJS) != "console.log('aux v0.1.0');\n" {
 		t.Fatalf("copied file mismatch: err=%v data=%q", err, gotJS)
 	}
@@ -168,7 +168,7 @@ func TestStageVerifyCopyRehashAndActivateProbationPromoteLKG(t *testing.T) {
 	if err := mgr.Activate(); err != nil {
 		t.Fatalf("Activate v0.1.0: %v", err)
 	}
-	ptr, err := os.ReadFile(filepath.Join(root, "aux", "current"))
+	ptr, err := os.ReadFile(filepath.Join(root, "auxiliary", "current"))
 	if err != nil || strings.TrimSpace(string(ptr)) != "a" {
 		t.Fatalf("current pointer = %q (err=%v), want 'a'", string(ptr), err)
 	}
@@ -385,7 +385,7 @@ func TestActivateThenFailedRollsBackToLKGInOneCallAndQuarantines(t *testing.T) {
 	if err := mgr.Activate(); err != nil {
 		t.Fatal(err)
 	}
-	ptr, err := os.ReadFile(filepath.Join(root, "aux", "current"))
+	ptr, err := os.ReadFile(filepath.Join(root, "auxiliary", "current"))
 	if err != nil || strings.TrimSpace(string(ptr)) != "b" {
 		t.Fatalf("current pointer = %q, want 'b'", string(ptr))
 	}
@@ -404,7 +404,7 @@ func TestActivateThenFailedRollsBackToLKGInOneCallAndQuarantines(t *testing.T) {
 		t.Fatalf("rollback took %v, expected < 5s", elapsed)
 	}
 
-	ptr, err = os.ReadFile(filepath.Join(root, "aux", "current"))
+	ptr, err = os.ReadFile(filepath.Join(root, "auxiliary", "current"))
 	if err != nil || strings.TrimSpace(string(ptr)) != "a" {
 		t.Fatalf("current pointer after Failed = %q, want 'a'", string(ptr))
 	}
@@ -479,7 +479,7 @@ func TestCrashBetweenWriteAndRenameLeavesValidPointer(t *testing.T) {
 
 	// Simulate crash between write of temp file and atomic rename:
 	// leave stray temp files for both current and state.json with partial/different contents.
-	auxDir := filepath.Join(root, "aux")
+	auxDir := filepath.Join(root, "auxiliary")
 	if err := os.WriteFile(filepath.Join(auxDir, ".current.tmp-crashed"), []byte("b"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -802,7 +802,7 @@ func TestQuarantineLKGDuringProbationAndQuarantinedLKGRollbackRefused(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(corruptRoot, "aux", "state.json"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(corruptRoot, "auxiliary", "state.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -836,8 +836,84 @@ func TestQuarantineLKGDuringProbationAndQuarantinedLKGRollbackRefused(t *testing
 	if afterFail.Current != "" || afterFail.LKG != "" {
 		t.Fatalf("expected empty Current and LKG after Failed with no valid fallback: %+v", afterFail)
 	}
-	if _, err := os.Stat(filepath.Join(corruptRoot, "aux", "current")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(corruptRoot, "auxiliary", "current")); !os.IsNotExist(err) {
 		t.Fatalf("expected current pointer removed when no valid LKG exists, got err=%v", err)
+	}
+}
+
+// newTrialManager opens a Manager on a fresh root and returns it with a function that signs a one-file bundle.
+func newTrialManager(t *testing.T) (*Manager, *fakeClock, func(version string) (string, []byte)) {
+	t.Helper()
+	tmp := t.TempDir()
+	pub, priv := mustKeyPair(t)
+	clock := &fakeClock{now: time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)}
+	mgr, err := NewManager(Config{Root: filepath.Join(tmp, "root"), Ledger: openTestLedger(t, tmp), PinnedKey: pub, PinnedKeyID: "k1", Now: clock.Now})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	return mgr, clock, func(version string) (string, []byte) {
+		return buildSignedBundle(t, tmp, version, map[string]string{"app.js": version}, "k1", priv, clock.Now())
+	}
+}
+
+func mustStageAndActivate(t *testing.T, mgr *Manager, dir string, sig []byte) {
+	t.Helper()
+	if err := mgr.Stage(dir, sig); err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	if err := mgr.Activate(); err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+}
+
+// The first bundle of a node failed its trial (it was only slow to start): with no other slot active, the same bundle
+// may be staged again, else the node could never start.
+func TestStageAgainAfterFailedFirstTrial(t *testing.T) {
+	mgr, clock, bundle := newTrialManager(t)
+	dir, sig := bundle("0.1.0")
+	mustStageAndActivate(t, mgr, dir, sig)
+	if err := mgr.Failed("not ready in time"); err != nil {
+		t.Fatalf("Failed: %v", err)
+	}
+	if st := mgr.Status(); st.Current != "" || st.Slots.A.Status != SlotQuarantined {
+		t.Fatalf("after the failed trial: %+v", st)
+	}
+
+	mustStageAndActivate(t, mgr, dir, sig)
+	st := mgr.Status()
+	if st.Current != SlotA || st.Slots.A.Status != SlotProbation || st.ProbationUntil == nil {
+		t.Fatalf("after the second start: %+v", st)
+	}
+	clock.Advance(DefaultProbationDuration)
+	if err := mgr.Healthy(); err != nil {
+		t.Fatalf("Healthy: %v", err)
+	}
+	if st := mgr.Status(); st.LKG != SlotA || st.Slots.A.Status != SlotActive || st.ProbationUntil != nil {
+		t.Fatalf("after the second trial: %+v", st)
+	}
+}
+
+func TestBannedBundleRefusedWhileAnotherSlotIsActive(t *testing.T) {
+	mgr, clock, bundle := newTrialManager(t)
+	dir, sig := bundle("0.1.0")
+	mustStageAndActivate(t, mgr, dir, sig)
+	clock.Advance(DefaultProbationDuration)
+	if err := mgr.Healthy(); err != nil {
+		t.Fatalf("Healthy: %v", err)
+	}
+	dir, sig = bundle("0.2.0")
+	mustStageAndActivate(t, mgr, dir, sig)
+	if err := mgr.Failed("crashloop"); err != nil {
+		t.Fatalf("Failed: %v", err)
+	}
+
+	err := mgr.Stage(dir, sig)
+	var e *errs.Error
+	if !errors.As(err, &e) || e.Code != errs.E_CONFLICT || !strings.Contains(e.Message, "quarantined") {
+		t.Fatalf("staging the banned bundle again = %v, want E_CONFLICT quarantined", err)
+	}
+	if st := mgr.Status(); st.Current != SlotA || st.Slots.A.Version != "0.1.0" || st.Slots.A.Status != SlotActive {
+		t.Fatalf("the active slot changed: %+v", st)
 	}
 }
 

@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"trellis.dev/core/internal/release"
 )
 
 // Helper install locations: root-owned directories, because root runs the file and a user-writable copy would be a
@@ -34,14 +36,14 @@ type IsolationSpec struct {
 	Root     string // the owner's Trellis state dir (Layout.DataRoot)
 	HomesDir string // Layout.HomesDir
 	// launch.as: where the helper may start agents from. Empty = the user layout's own places (withDefaults).
-	AuxRoot  string // aux release root: <Root>/aux
+	AuxRoot  string // the slots folder; empty = release.SlotsDir(Root)
 	NodeExe  string // the only argv[0]; empty = the helper's built-in default
 	Trellisd string // sandbox trampoline (Linux): <Root>/bin/trellisd
 }
 
 func (s IsolationSpec) withDefaults() IsolationSpec {
 	if s.AuxRoot == "" {
-		s.AuxRoot = join(s.GOOS, s.Root, "aux")
+		s.AuxRoot = join(s.GOOS, s.Root, filepath.Base(release.SlotsDir(s.Root)))
 	}
 	if s.Trellisd == "" && s.GOOS != "windows" {
 		s.Trellisd = join(s.GOOS, s.Root, "bin", "trellisd")

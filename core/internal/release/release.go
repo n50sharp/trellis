@@ -79,7 +79,7 @@ type SlotsState struct {
 	B SlotState `json:"b"`
 }
 
-// State is the persisted release state stored in <root>/aux/state.json.
+// State is the persisted release state stored in state.json of the slots folder (SlotsDir).
 type State struct {
 	Current        string     `json:"current"`
 	LKG            string     `json:"lkg"`
@@ -138,7 +138,7 @@ func NewManager(cfg Config) (*Manager, error) {
 		return nil, errs.New(errs.E_BAD_REQUEST, "release: root must not be empty")
 	}
 
-	auxDir := filepath.Join(root, "aux")
+	auxDir := SlotsDir(root)
 	for _, dir := range []string{
 		auxDir,
 		filepath.Join(auxDir, SlotA),
@@ -190,13 +190,13 @@ func NewManager(cfg Config) (*Manager, error) {
 	return m, nil
 }
 
-// ReadStatus reads the release state from <root>/aux/state.json without requiring a Manager.
+// ReadStatus reads the release state from state.json of the slots folder without requiring a Manager.
 func ReadStatus(root string) (State, error) {
 	cleaned := filepath.Clean(strings.TrimSpace(root))
 	if cleaned == "" || (cleaned == "." && strings.TrimSpace(root) == "") {
 		return State{}, errs.New(errs.E_BAD_REQUEST, "release: root must not be empty")
 	}
-	statePath := filepath.Join(cleaned, "aux", "state.json")
+	statePath := filepath.Join(SlotsDir(cleaned), "state.json")
 	raw, err := os.ReadFile(statePath)
 	if err != nil {
 		return State{}, err
@@ -233,7 +233,7 @@ func (m *Manager) SlotDir(slot string) (string, error) {
 	return filepath.Join(m.auxDir, slot), nil
 }
 
-// CurrentSlot reads the atomic current pointer file (<root>/aux/current).
+// CurrentSlot reads the atomic current pointer file (current in the slots folder).
 func (m *Manager) CurrentSlot() (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -312,9 +312,10 @@ func (m *Manager) Stage(bundleDir string, sig []byte) error {
 		}
 	}
 
-	// Reject re-staging an already quarantined bundle hash.
-	if (m.state.Slots.A.Status == SlotQuarantined && m.state.Slots.A.BundleHash == sigMeta.SHA256) ||
-		(m.state.Slots.B.Status == SlotQuarantined && m.state.Slots.B.BundleHash == sigMeta.SHA256) {
+	// Reject re-staging an already quarantined bundle hash while another slot is active. With nothing active there is
+	// nothing to protect: a new machine whose first trial failed takes the same bundle when the installer runs again.
+	if m.state.Current != "" && ((m.state.Slots.A.Status == SlotQuarantined && m.state.Slots.A.BundleHash == sigMeta.SHA256) ||
+		(m.state.Slots.B.Status == SlotQuarantined && m.state.Slots.B.BundleHash == sigMeta.SHA256)) {
 		return errs.New(errs.E_CONFLICT, fmt.Sprintf("release: bundle %s is quarantined", sigMeta.SHA256))
 	}
 

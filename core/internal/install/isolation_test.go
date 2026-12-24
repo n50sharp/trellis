@@ -3,6 +3,8 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -59,7 +61,7 @@ func TestSystemdIsolationUnits(t *testing.T) {
 		}
 	}
 	svc := SystemdServiceUnit(s)
-	for _, w := range []string{"User=root", "ExecStart=" + LinuxPrivExe + " serve --systemd --owner-uid 1000", "--root /home/u/.local/share/trellis", "--homes-dir /home/u/.local/share/trellis/agents", "--aux-root /home/u/.local/share/trellis/aux", "--trellisd /home/u/.local/share/trellis/bin/trellisd"} {
+	for _, w := range []string{"User=root", "ExecStart=" + LinuxPrivExe + " serve --systemd --owner-uid 1000", "--root /home/u/.local/share/trellis", "--homes-dir /home/u/.local/share/trellis/agents", "--aux-root /home/u/.local/share/trellis/auxiliary", "--trellisd /home/u/.local/share/trellis/bin/trellisd"} {
 		if !strings.Contains(svc, w) {
 			t.Errorf("service unit lacks %q:\n%s", w, svc)
 		}
@@ -79,7 +81,7 @@ func TestWindowsIsolationService(t *testing.T) {
 		t.Fatal(err)
 	}
 	bp := WindowsPrivBinPath(s)
-	for _, w := range []string{`"` + WindowsPrivExe + `"`, `"--owner-sid" "S-1-5-21-1-2-3-1001"`, `"--root"`, `"--aux-root" "C:\Users\u\AppData\Local\Trellis\aux"`} {
+	for _, w := range []string{`"` + WindowsPrivExe + `"`, `"--owner-sid" "S-1-5-21-1-2-3-1001"`, `"--root"`, `"--aux-root" "C:\Users\u\AppData\Local\Trellis\auxiliary"`} {
 		if !strings.Contains(bp, w) {
 			t.Errorf("binPath lacks %q: %s", w, bp)
 		}
@@ -166,5 +168,42 @@ func TestApplyIsolationForCurrentUserInstallsTheHelper(t *testing.T) {
 	os.Remove(filepath.Join(l.BinDir, "trellis-priv"))
 	if err := ApplyIsolationForCurrentUser(l, ApplyOptions{Runner: r, UnitDirOverride: units, ExeDirOverride: exes}); err == nil {
 		t.Fatal("missing trellis-priv accepted")
+	}
+}
+
+// The helper may start agents only from the slots folder the core uses: the new name, or the old one while it holds the state.
+func TestIsolationAuxRootFollowsTheSlotsFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		states []string // folders that hold a state.json
+		set    string   // AuxRoot given by the caller
+		want   string
+	}{
+		{"empty root", nil, "", "auxiliary"},
+		{"old only", []string{"aux"}, "", "aux"},
+		{"new only", []string{"auxiliary"}, "", "auxiliary"},
+		{"both", []string{"aux", "auxiliary"}, "", "auxiliary"},
+		{"set by the caller", []string{"auxiliary"}, "elsewhere", "elsewhere"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, d := range tc.states {
+				if err := os.Mkdir(filepath.Join(root, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, d, "state.json"), []byte(`{"current":"a"}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := IsolationSpec{GOOS: runtime.GOOS, OwnerUID: 1000, OwnerGID: 1000, OwnerSID: "S-1-5-21-1-2-3-1001", Root: root, HomesDir: filepath.Join(root, "agents")}
+			if tc.set != "" {
+				s.AuxRoot = filepath.Join(root, tc.set)
+			}
+			args := s.PrivServeArgs()
+			i := slices.Index(args, "--aux-root")
+			if want := filepath.Join(root, tc.want); i < 0 || i+1 >= len(args) || args[i+1] != want {
+				t.Fatalf("args = %q, want --aux-root %s", args, want)
+			}
+		})
 	}
 }
