@@ -638,7 +638,8 @@ CARDS = [
           "minion-remote-access.md: one part for a local group (the page stays on the machine; from another device use Operate). packaging/get/README.md: the switch -Network and the two new join-line fields, net and overlord_addr.",
           "local-network-test-checklist.md: the list 'Test on a real local network' of " + AX20 + " as a table with an empty result column, one row per check, nothing run.",
           "docs/v1.5.0/linux-test-checklist.md, L3 (review of ax11): add one sentence: the core starts twice in the guide's five lines, so the log also shows `agent folders: not moved: no old folder is in use` after the `moved` line; that is expected, not a failure.",
-          "docs/INSTALL-WINDOWS.md (ax36): one sentence: the settings files under C:\\ProgramData\\Trellis can only be changed from an editor started as Administrator."],
+          "docs/INSTALL-WINDOWS.md (ax36): one sentence: the settings files under C:\\ProgramData\\Trellis can only be changed from an editor started as Administrator.",
+          "On a local network (ax24): the authority of core/internal/lannet/cert.go is made once for the name and ranges of that day. Read createCA and loadOrCreateCA, then say what the owner does after renaming the main machine or changing local_subnets, and that each device must trust the new certificate. Add that case to the test list, marked not tried."],
    test="the gate line: each guide has the new part and the checklist file exists. Red on main (no such part).",
    out="product code; the Tailscale parts of the guides, which stay; docs/v1.5.0/README.md and the designs; docs/spec."),
 ]
