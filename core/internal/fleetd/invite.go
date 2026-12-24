@@ -1,4 +1,5 @@
 // Install-line builder shared between `trellisd node invite` and the setup front door.
+// A group on a local network: docs/v1.5.0/ax20-tailscale-optional.md D3, "Built by ax35".
 package fleetd
 
 import (
@@ -9,9 +10,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,14 +23,24 @@ import (
 	"trellis.dev/core/internal/registry"
 )
 
+// The owner reads these as they are, on the Team page too (screen 9e of docs/v1.5.0/ax20-screens.html).
+const (
+	localNoFiles = "The install line could not be made: the files for new machines are missing on this machine. Run the installer again on the main machine."
+	localNoLinux = "A Linux machine cannot join a group on a local network in this version of Kheira."
+	localNoAddr  = "The install line could not be made: this machine has no address on its local network. Check that it is connected, then try again."
+)
+
+// localJoinMarker is the line an install.sh has once it can join a group on a local network.
+const localJoinMarker = "# kheira-local-network 1"
+
 // InviteInput configures BuildInstallLine.
 type InviteInput struct {
 	Ctx         context.Context
 	OS          string             // "linux" (default) or "windows"
 	GetDir      string             // directory with SHA256SUMS and install.sh/install.ps1
-	GetURL      string             // optional; defaults to <Realm.FrontURL>/get (https), else http://<Realm.Host>:4443/get
-	Realm       RealmStatus        // overlord Host, NodeKey, RealmID, RealmPub, Epoch
-	AuthKeyFile string             // path to pending.authkey (0600 on Unix)
+	GetURL      string             // optional; defaults to getBase(Realm)
+	Realm       RealmStatus        // overlord Host, NodeKey, RealmID, RealmPub, Epoch; Network and Addr in a local group
+	AuthKeyFile string             // path to pending.authkey (0600 on Unix); not read in a local group
 	TTL         time.Duration      // positive invite TTL
 	Registry    *registry.Registry // mints the single-use invite token
 	Label       string             // owner label for the invite
@@ -73,27 +87,34 @@ func BuildInstallLine(in InviteInput) (string, time.Time, error) {
 	if in.TTL <= 0 {
 		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, "ttl must be positive")
 	}
+	local := in.Realm.Network == NetworkLocal
 	if info, err := os.Stat(in.GetDir); err != nil || !info.IsDir() {
+		if local {
+			return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, localNoFiles)
+		}
 		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("fleet.get_dir %q is not a directory (build one with scripts/release.sh, or set fleet.get_dir)", in.GetDir))
 	}
-	akPath := cmp.Or(strings.TrimSpace(in.AuthKeyFile), PendingAuthKeyPath(""))
-	info, err := os.Stat(akPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", time.Time{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("authkey file %q not found", akPath))
+	var authKey string // a local group has none
+	if !local {
+		akPath := cmp.Or(strings.TrimSpace(in.AuthKeyFile), PendingAuthKeyPath(""))
+		info, err := os.Stat(akPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return "", time.Time{}, errs.New(errs.E_CONFLICT, fmt.Sprintf("authkey file %q not found", akPath))
+			}
+			return "", time.Time{}, err
 		}
-		return "", time.Time{}, err
-	}
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return "", time.Time{}, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("authkey file %q has mode %04o (must not be group- or world-readable)", akPath, info.Mode().Perm()))
-	}
-	akBytes, err := os.ReadFile(akPath)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	authKey := strings.TrimSpace(string(akBytes))
-	if authKey == "" {
-		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, "authkey file is empty")
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+			return "", time.Time{}, errs.New(errs.E_FORBIDDEN, fmt.Sprintf("authkey file %q has mode %04o (must not be group- or world-readable)", akPath, info.Mode().Perm()))
+		}
+		akBytes, err := os.ReadFile(akPath)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		authKey = strings.TrimSpace(string(akBytes))
+		if authKey == "" {
+			return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, "authkey file is empty")
+		}
 	}
 	if in.Realm.Host == "" || in.Realm.NodeKey == "" || in.Realm.RealmID == "" || in.Realm.RealmPub == "" {
 		return "", time.Time{}, errs.New(errs.E_UNAVAILABLE, "the overlord core must be running (realm.status unavailable)")
@@ -101,14 +122,37 @@ func BuildInstallLine(in InviteInput) (string, time.Time, error) {
 	if in.Registry == nil {
 		return "", time.Time{}, errs.New(errs.E_UNAVAILABLE, "fleetd: registry unavailable")
 	}
+	var addr string // the main machine's address, as the pin holds it
+	if local {
+		if _, err := netip.ParseAddr(in.Realm.Addr); err != nil { // addrOf gives the name when there is none
+			return "", time.Time{}, errs.New(errs.E_UNAVAILABLE, localNoAddr)
+		}
+		addr = in.Realm.Addr
+	}
+	// fileErr: in a local group a file that is not there gets the plain message.
+	fileErr := func(err error) error {
+		if local && os.IsNotExist(err) {
+			return errs.New(errs.E_BAD_REQUEST, localNoFiles)
+		}
+		return err
+	}
 	sumsSHA, err := fileSHA256Hex(filepath.Join(in.GetDir, "SHA256SUMS"))
 	if err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, fileErr(err)
 	}
 	scriptName := map[string]string{"linux": "install.sh", "windows": "install.ps1"}[targetOS]
 	scriptSHA, err := fileSHA256Hex(filepath.Join(in.GetDir, scriptName))
 	if err != nil {
-		return "", time.Time{}, err
+		return "", time.Time{}, fileErr(err)
+	}
+	if local && targetOS == "linux" {
+		script, err := os.ReadFile(filepath.Join(in.GetDir, scriptName))
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		if !slices.Contains(strings.Split(string(script), "\n"), localJoinMarker) {
+			return "", time.Time{}, errs.New(errs.E_CONFLICT, localNoLinux)
+		}
 	}
 	u := cmp.Or(strings.TrimRight(strings.TrimSpace(in.GetURL), "/"), getBase(in.Realm))
 	ctx := cmp.Or(in.Ctx, context.Background())
@@ -127,9 +171,11 @@ func BuildInstallLine(in InviteInput) (string, time.Time, error) {
 		Epoch           int64  `json:"epoch"`
 		SumsSHA256      string `json:"sums_sha256"`
 		Invite          string `json:"invite"`
-		AuthKey         string `json:"authkey"`
+		AuthKey         string `json:"authkey,omitempty"` // left out in a local group
 		OS              string `json:"os"`
-	}{1, u, in.Realm.Host, in.Realm.NodeKey, in.Realm.RealmID, in.Realm.RealmPub, in.Realm.Epoch, sumsSHA, tok, authKey, targetOS})
+		Net             string `json:"net,omitempty"`           // "local", or left out
+		OverlordAddr    string `json:"overlord_addr,omitempty"` // with net
+	}{1, u, in.Realm.Host, in.Realm.NodeKey, in.Realm.RealmID, in.Realm.RealmPub, in.Realm.Epoch, sumsSHA, tok, authKey, targetOS, in.Realm.Network, addr})
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -150,8 +196,11 @@ func fileSHA256Hex(p string) (string, error) {
 }
 
 // getBase is the /get base URL printed in install lines: https on the MagicDNS name when the front door has a
-// certificate, else the plain http address.
+// certificate, else the plain http address. A local group: plain http from the address (the hashes check the files).
 func getBase(rs RealmStatus) string {
+	if rs.Network == NetworkLocal {
+		return "http://" + net.JoinHostPort(rs.Addr, PortFrontDoor) + "/get"
+	}
 	if rs.FrontURL != "" {
 		return strings.TrimRight(rs.FrontURL, "/") + "/get"
 	}

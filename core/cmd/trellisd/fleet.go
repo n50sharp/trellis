@@ -180,6 +180,9 @@ const fleetUsage = `usage: trellisd role set <overlord|minion> [--reason r]
        trellisd node approve <id> | revoke <id> [--reason r] | scope <id> add|remove <scope> | list | add <tailnet-key> <pub> | pubkey | rotate-key
 Common flags: --state-dir, --ledger, --node-id, --core-config, --admin-socket (Linux) / --admin-pipe (Windows)`
 
+// errNotUsedLocal answers a Tailscale switch given in a group on a local network.
+var errNotUsedLocal = errors.New("not used in a group on a local network")
+
 type fleetCmd struct {
 	stateDir, ledgerPath, nodeID string
 	admin                        adminFlags
@@ -262,6 +265,10 @@ func runFleetCmd(ctx context.Context, group string, args []string, stdout, stder
 		}
 	default:
 		err = c.node(ctx, pos, *host, *osName, *reason, *asJSON)
+	}
+	if errors.Is(err, errNotUsedLocal) {
+		fmt.Fprintln(stderr, err)
+		return 2
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd %s: %v\n", c.name, err)
@@ -511,6 +518,9 @@ func (c *fleetCmd) nodeInvite(ctx context.Context, osName string) error {
 	} else if !up || st.NodeKey == "" || st.Host == "" {
 		return errs.New(errs.E_UNAVAILABLE, "the overlord core must be running (realm.status unavailable)")
 	}
+	if st.Network == fleetd.NetworkLocal && c.authKeyFile != "" {
+		return errNotUsedLocal
+	}
 	if st.RealmID == "" || st.RealmPub == "" {
 		id, err := realm.LoadIdentity(c.stateDir)
 		if err != nil {
@@ -542,7 +552,7 @@ type doctorFleet struct {
 
 // runDoctorFleet runs netpolicy.Check on policyFile (when given) and, on a fleet-enabled node,
 // the live netpolicy.Probe in the running core (fleet.doctor). Every Finding is printed with its
-// exact Fix on stderr.
+// exact Fix on stderr. A group on a local network runs neither; a policy file there gets one line.
 func runDoctorFleet(configPath, policyFile, adminSock, adminPipe string, stderr io.Writer) (*doctorFleet, error) {
 	fc, err := budget.LoadFleetConfig(configPath)
 	if err != nil {
@@ -552,7 +562,15 @@ func runDoctorFleet(configPath, policyFile, adminSock, adminPipe string, stderr 
 		return nil, nil
 	}
 	rep := &doctorFleet{Enabled: fc.Enabled, Probe: "skipped: fleet disabled", Findings: []netpolicy.Finding{}}
-	if policyFile != "" {
+	switch {
+	case fc.Local:
+		if fc.Enabled {
+			rep.Probe = "skipped: group on a local network"
+		}
+		if policyFile != "" {
+			fmt.Fprintln(stderr, errNotUsedLocal)
+		}
+	case policyFile != "":
 		b, err := os.ReadFile(policyFile)
 		if err != nil {
 			return nil, err
@@ -563,7 +581,7 @@ func runDoctorFleet(configPath, policyFile, adminSock, adminPipe string, stderr 
 		}
 		rep.Findings = append(rep.Findings, f...)
 	}
-	if fc.Enabled {
+	if fc.Enabled && !fc.Local {
 		c := &fleetCmd{admin: adminFlags{socket: &adminSock, pipe: &adminPipe}}
 		var res api.FleetDoctorResult
 		switch up, err := c.rpc("fleet.doctor", &res); {

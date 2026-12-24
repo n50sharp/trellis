@@ -326,7 +326,11 @@ func buildFindings() []netpolicy.Finding {
 // overlord's ports 443, 4443, 4222 must answer, another overlord port and every other peer must
 // be blocked. Each Finding carries its exact Fix. On an overlord it returns no probe findings.
 // On either role it first reports peerapi_compiled_in when the binary still has the PeerAPI server.
+// All three are about Tailscale: a group on a local network runs none of them.
 func (r *Runtime) Doctor(ctx context.Context) ([]netpolicy.Finding, error) {
+	if r.cfg.Local {
+		return nil, nil
+	}
 	found := buildFindings()
 	if r.cfg.Role != realm.RoleMinion || r.node == nil {
 		return found, nil

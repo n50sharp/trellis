@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"trellis.dev/core/internal/fleetd"
 	"trellis.dev/core/internal/lannet"
 	"trellis.dev/core/internal/ledger"
+	"trellis.dev/core/internal/netpolicy"
 	"trellis.dev/core/internal/realm"
 	"trellis.dev/core/internal/registry"
 	"trellis.dev/core/internal/release"
@@ -511,4 +513,131 @@ func TestServeFleetReleaseRootAndHeartbeat(t *testing.T) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+}
+
+// Tests for the CLI in a group on a plain local network (no Tailscale), ax35.
+
+const notInLocalGroup = "not used in a group on a local network\n"
+
+// localFleetCore answers realm.status and fleet.doctor like the running core of a local main machine.
+type localFleetCore struct {
+	api.Fleet
+	doctorAsked *atomic.Bool
+}
+
+func (localFleetCore) RealmStatus() fleetd.RealmStatus {
+	return fleetd.RealmStatus{Network: "local", Addr: "192.168.77.5", Host: "main-pc", NodeKey: "lan:ov", RealmID: "realm-1", RealmPub: "pub-1", Epoch: 1}
+}
+
+func (f localFleetCore) Doctor(context.Context) ([]netpolicy.Finding, error) {
+	f.doctorAsked.Store(true)
+	return []netpolicy.Finding{{Code: "fake_finding", Message: "a finding of the running core", Fix: "none"}}, nil
+}
+
+// serveLocalCore runs a fake running core on an admin endpoint.
+func serveLocalCore(t *testing.T) (ep string, doctorAsked *atomic.Bool) {
+	t.Helper()
+	w := fleetLedger(t, t.TempDir())
+	doctorAsked = new(atomic.Bool)
+	srv := &api.Server{Ledger: w, Principal: func(api.Peer) (string, error) { return "admin", nil }, Fleet: localFleetCore{doctorAsked: doctorAsked}}
+	_, ep = testCtlEndpoint(t)
+	ln, err := api.Listen(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	t.Cleanup(func() { cancel(); _ = ln.Close(); <-done })
+	return ep, doctorAsked
+}
+
+const localCoreTOML = "[fleet]\nenabled = true\nnetwork = \"local\"\nlocal_subnets = [\"192.168.77.0/24\"]\n"
+
+func writeTestFile(t *testing.T, path, body string) string {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestNodeInviteLocalGroup(t *testing.T) {
+	prev := currentIsAdmin
+	currentIsAdmin = func() bool { return true }
+	defer func() { currentIsAdmin = prev }()
+	ep, _ := serveLocalCore(t)
+
+	dir := t.TempDir()
+	getDir := t.TempDir()
+	for _, name := range []string{"install.sh", "install.ps1", "SHA256SUMS"} {
+		writeTestFile(t, filepath.Join(getDir, name), "x\n")
+	}
+	cfg := writeTestFile(t, filepath.Join(dir, "core.toml"), localCoreTOML+"get_dir = \""+filepath.ToSlash(getDir)+"\"\n")
+	args := append([]string{"node", "invite", "--os", "windows", "--state-dir", t.TempDir(), "--core-config", cfg}, testAdminArgs(ep)...)
+
+	t.Run("without an authkey file", func(t *testing.T) {
+		code, out, e := runCmd(t, args...)
+		if code != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(out, "http://192.168.77.5:4443/get/install.ps1") {
+			t.Fatalf("code %d, stdout %q, stderr %q", code, out, e)
+		}
+	})
+	t.Run("authkey-file is refused", func(t *testing.T) {
+		ak := writeTestFile(t, filepath.Join(t.TempDir(), "pending.authkey"), "tskey-auth-test\n")
+		code, out, e := runCmd(t, append(slices.Clone(args), "--authkey-file", ak)...)
+		if code != 2 || out != "" || e != notInLocalGroup {
+			t.Fatalf("code %d, stdout %q, stderr %q, want code 2 and stderr %q", code, out, e, notInLocalGroup)
+		}
+	})
+}
+
+func TestDoctorFleetLocalGroup(t *testing.T) {
+	ep, asked := serveLocalCore(t)
+	_, none := testCtlEndpoint(t)
+	dir := t.TempDir()
+	cfg := writeTestFile(t, filepath.Join(dir, "core.toml"), localCoreTOML)
+	policy := writeTestFile(t, filepath.Join(dir, "policy.json"), "{}")
+	missing := filepath.Join(dir, "no-policy.json")
+
+	for _, c := range []struct{ name, policy, ep, want string }{
+		{"policy file", policy, none, notInLocalGroup},
+		{"policy file that does not exist", missing, none, notInLocalGroup},
+		{"policy file, running core", policy, ep, notInLocalGroup},
+		{"no policy file", "", none, ""},
+		{"no policy file, running core", "", ep, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			asked.Store(false)
+			sock, pipe := testEPArgs(c.ep)
+			var errb bytes.Buffer
+			rep, err := runDoctorFleet(cfg, c.policy, sock, pipe, &errb)
+			if err != nil || rep == nil {
+				t.Fatalf("report %+v, err %v", rep, err)
+			}
+			b, err := json.Marshal(rep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if errb.String() != c.want {
+				t.Errorf("stderr = %q, want %q", errb.String(), c.want)
+			}
+			if len(rep.Findings) != 0 || strings.Contains(strings.ToLower(errb.String()+string(b)), "tailnet") {
+				t.Errorf("report = %s, stderr = %q", b, errb.String())
+			}
+			if asked.Load() {
+				t.Error("the running core was asked for findings")
+			}
+		})
+	}
+
+	// Guard: a Tailscale group still checks the policy file.
+	t.Run("tailscale group", func(t *testing.T) {
+		ts := writeTestFile(t, filepath.Join(t.TempDir(), "core.toml"), "[fleet]\nenabled = true\n")
+		sock, pipe := testEPArgs(none)
+		var errb bytes.Buffer
+		rep, err := runDoctorFleet(ts, policy, sock, pipe, &errb)
+		if err != nil || rep == nil || len(rep.Findings) == 0 || !strings.Contains(errb.String(), "tailnet policy:") {
+			t.Fatalf("report %+v, err %v, stderr %q", rep, err, errb.String())
+		}
+	})
 }
