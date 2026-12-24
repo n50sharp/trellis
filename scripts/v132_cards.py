@@ -38,7 +38,7 @@ F = "/home/ngom/.local/bin/kheira-accept"
 GO = "bash /home/ngom/trellis-demo/ryzen-test.sh . go"
 FACTORY = ("t3-claude", "t3-agy")
 SUBSCRIBE = ["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
-             "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+             "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", "27249", "--user-id", os.environ["KHEIRA_TG_USER"], "--chat-type", "group",
              "--delivery-mode", "notify+wake"]
 FIELD_TOKENS = re.compile(r"\b(?:accept|owns|budget|harness|spec|repo|base):")
 MAX_BODY = 6500
@@ -552,7 +552,7 @@ CARDS = [
    accept=ACC("mission", "agent-runtime"),
    steps=["Why, item 18 (Cheng 17 Dec: \"i need to cut and paste the auth code after i sign in\"); design " + D +
           "cs0-claude-signin.md option A2 and its '## Cards' (follow it). Cause (cs0 Evidence 1-5, VERIFIED on Ryzen): trellisd "
-          "and aux run as Windows SYSTEM; Cheng's C:\\Users\\ngomc\\.claude has a login, SYSTEM's "
+          "and aux run as Windows SYSTEM; Cheng's C:\\Users\\winuser\\.claude has a login, SYSTEM's "
           "C:\\Windows\\System32\\config\\systemprofile\\.claude has none. Every agent's claude is started by trellisd (serve_egress.go:46 -> egress/bridge.go:27-28; claudebridge.go:228-262) "
           "with its env minus ANTHROPIC_* / CLAUDE_CODE_* (childEnv, claudebridge.go:210-224), so it reads the login of trellisd's "
           "account; aux is that same account (servePrincipal, core/cmd/trellisd/main.go:709-720). So aux makes the login: "
@@ -1091,7 +1091,7 @@ CARDS = [
     title='v1.3.6 k62p: Claude Opus 5.5 [1m] is refused as "extra usage" on Ryzen, the plain model answers (diagnose first)',
     owns=[CB + "claudebridge.go", CB + "claudebridge_test.go", CB + "sse.go", AR + "errors.ts", AR + "errors_e1.test.ts", LEARN],
     accept=ACC(go=True),
-    steps=["Why (VERIFIED by the orchestrator on Ryzen, 20 Dec 2026, Kheira v1.3.5: SYSTEM service, sign-in ngomch@gmail.com, plan max_5x, claude CLI 2.1.351 at C:\\Users\\ngomc\\.local\\bin\\claude.exe). "
+    steps=["Why (VERIFIED by the orchestrator on Ryzen, 20 Dec 2026, Kheira v1.3.5: SYSTEM service, sign-in owner@example.com, plan max_5x, claude CLI 2.1.351 at C:\\Users\\winuser\\.local\\bin\\claude.exe). "
            "With agents set to model 'claude-opus-5-5[1m]' every Kheira ask fails with 'Claude says this needs extra usage or a billing change on your plan' (errors.ts claudePlanStop: status 402, or a raw message matching /extra usage/i). "
            "The same account, run as SYSTEM through the claude CLI, answers one word for claude-opus-5-5, claude-opus-5-5[1m] and claude-sonnet-5-5 (all 'ready'). Through Kheira with model 'claude-opus-5-5' (no [1m]) 2 of 2 asks were answered. "
            "It worked with [1m] on v1.3.4 until about 20 Dec 00:40 (+08), then started failing mid-run. The raw upstream status and message are NOT logged anywhere (trellis-aux.log only has the translated sentence), so you must capture them. "

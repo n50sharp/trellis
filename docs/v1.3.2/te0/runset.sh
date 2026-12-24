@@ -6,7 +6,7 @@ set -u
 TAG=$1; BR=${2:-}
 L=${LEAD:-45}  # te0: the fake-mic wav starts at browser launch; on a loaded box the page needs >45 s, so LEAD=150 moves the echo later
 K=$(cd "$(dirname "$0")" && pwd); K60=$K/k60; W=${WAVDIR:-$TMPDIR/k63wav}
-U=https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+U=https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html
 mkdir -p "$W" "$K/$TAG"
 cd "$K60"   # mkwav.py reads s1.wav.. from its own folder
 [ -f "$W/echo_none.wav" ] || {

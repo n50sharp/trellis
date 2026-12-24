@@ -7,7 +7,7 @@
 02:58:10 step result failed: pane_list timed out after 5s
 02:58:10 step action looked at the open apps
 02:58:10 step result done
-02:58:10 step action opened ngom-virtualbox.taile6e66b.ts.net:51763
+02:58:10 step action opened ngom-virtualbox.tail0abc12.ts.net:51763
 02:58:10 msg owner What model are you on now?
 02:58:10 my_turn_started {}
 02:58:19 step result done
@@ -22,8 +22,8 @@
 02:58:47 step action read the page
 02:58:49 step result failed: kind read needs text (what to read) or op
 02:58:50 step action read agent model routing list
-02:58:50 step result failed: no learned op of ngom-virtualbox.taile6e66b.ts.net fits "agent model…
-02:58:51 step action looked up what https://ngom-virtualbox.taile6e66b.ts.n… can read
+02:58:50 step result failed: no learned op of ngom-virtualbox.tail0abc12.ts.net fits "agent model…
+02:58:51 step action looked up what https://ngom-virtualbox.tail0abc12.ts.n… can read
 02:58:51 step result done
 02:58:57 post_returned {'status': 200}
 02:58:57 msg agent Overlord: I don't know — I can't see my own model from inside this chat.

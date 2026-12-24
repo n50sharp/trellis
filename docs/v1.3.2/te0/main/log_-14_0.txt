@@ -1,13 +1,13 @@
-  2336ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+  2336ms NAV https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html
  14187ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
- 19398ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
- 19409ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 19398ms console error Refused to apply style from 'https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 19409ms reqfail https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/undefined net::ERR_ABORTED
  20730ms routed branch file voice.mjs 46340
  20814ms routed branch file voice-echo.mjs 7394
  22244ms local vad asset bundle.min.js
  22248ms local vad asset silero_vad_v5.onnx
  22476ms local vad asset ort-wasm-simd-threaded.wasm
- 23856ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts
+ 23856ms NAV https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html#tab=alerts
  25363ms clicked Talk
  26018ms page gum {"constraints":"{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"}
  26019ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"1524d8c7c1a9f1fe2c67182705c54b04036f5d32a4e2d47906a89e97023f96f4\",\"latency\":0.01,

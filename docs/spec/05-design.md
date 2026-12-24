@@ -461,7 +461,7 @@ The core accepts `core` and `platform` only with the owner release key; `aux` wi
 { "v": 1, "type": "ApprovalGrant", "grant_id": "...", "request_id": "...",
   "action_digest": "sha256:...", "node_id": "m-...", "expires": "...",
   "single_use": true, "realm": "...", "epoch": 7,
-  "approved_by": [{ "principal": "human:ngomch@gmail.com", "at": "..." }],
+  "approved_by": [{ "principal": "human:owner@example.com", "at": "..." }],
   "sig": "base64 (realm key over JCS of all other fields)" }
 ```
 

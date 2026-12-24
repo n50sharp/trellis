@@ -17,7 +17,7 @@ Method: `step1-run.sh` ran `step1-probe.mjs` once as the service account through
 
 ```
 USER SYSTEM
-CLAUDE C:\Users\ngomc\.local\bin\claude.exe
+CLAUDE C:\Users\winuser\.local\bin\claude.exe
 VERSION 2.1.351 (Claude Code)
 SIGN_IN {"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}
 LINE bridge-flags {"type":"control_response","subtype":"success","ms":511}

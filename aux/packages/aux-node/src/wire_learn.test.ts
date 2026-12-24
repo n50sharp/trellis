@@ -2262,9 +2262,9 @@ describe("the live node's step port gives the mission's recommendation lines (D1
   });
 
   test("D74: learnPanePort names an address-titled pane by its page title after a look, by its host before", async () => {
-    const p = appPane({ listTitle: "ngom-virtualbox.taile6e66b.ts.net", pageTitle: "Mission Control", app: "http://ngom-virtualbox.taile6e66b.ts.net" });
+    const p = appPane({ listTitle: "ngom-virtualbox.tail0abc12.ts.net", pageTitle: "Mission Control", app: "http://ngom-virtualbox.tail0abc12.ts.net" });
     const port = learnPanePort(p.ctl);
-    assert.equal(port.app("p1")!.name, "ngom-virtualbox.taile6e66b.ts.net");
+    assert.equal(port.app("p1")!.name, "ngom-virtualbox.tail0abc12.ts.net");
     await port.view("p1");
     assert.equal(port.app("p1")!.name, "Mission Control");
   });

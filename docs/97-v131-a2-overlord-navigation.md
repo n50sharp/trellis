@@ -13,7 +13,7 @@ owns this file only).
 
 ```
 +   0.01s  REQ      GET http://trellis-overlord-ryzen:4443/mission/
-+   0.03s  RES      308 .../mission/  -> Location: https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/
++   0.03s  RES      308 .../mission/  -> Location: https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/
 +   0.27s  RES      302 .../mission/  -> Location: /mission/static/operate.html
 +   0.28s  RES      200 .../mission/static/operate.html
 +   0.40s  NAV      .../operate.html  NEW document (timeOrigin None -> 1797472254297.7)
@@ -175,7 +175,7 @@ the case that failed before:
 ```
 10:08:25.7  counting window opens
 10:08:27.0  in page o (overlord page 2): push hash change .../operate.html#tab=alerts
-10:11:28.1  [A2] PASS Pages stay put, no reload, light polling (3 min) :: reloads {'m': 0, 'o': 0}, same-document URL changes {'m': [], 'o': ['https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts']}, requests/s {'m': 1.31, 'o': 1.41}, 'slow' notes 0
+10:11:28.1  [A2] PASS Pages stay put, no reload, light polling (3 min) :: reloads {'m': 0, 'o': 0}, same-document URL changes {'m': [], 'o': ['https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html#tab=alerts']}, requests/s {'m': 1.31, 'o': 1.41}, 'slow' notes 0
 ```
 
 `a2_check.py` ran it with **both** pages on the Overlord (effibit01 was never contacted), so `m` here is a second Overlord

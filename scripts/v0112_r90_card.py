@@ -47,8 +47,8 @@ def main():
            "--workspace", "dir:" + REPO, "--body", b, "--json"]
     p = subprocess.run(cmd, capture_output=True, text=True)
     tid = json.loads(p.stdout[p.stdout.index("{"):])["id"]
-    s = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram", "--chat-id=-1003940830491",
-                        "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group", "--delivery-mode", "notify+wake", tid],
+    s = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram", "--chat-id=" + os.environ["KHEIRA_TG_CHAT"],
+                        "--thread-id", "27249", "--user-id", os.environ["KHEIRA_TG_USER"], "--chat-type", "group", "--delivery-mode", "notify+wake", tid],
                        capture_output=True).returncode
     print(CARD["key"], tid, CARD["who"], "ready", "sub", s)
 

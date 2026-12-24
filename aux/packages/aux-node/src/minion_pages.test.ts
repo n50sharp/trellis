@@ -463,7 +463,7 @@ test("R52: hostOk accepts node tailnet MagicDNS name and IP (with or without por
     login: () => "sam",
     tailnetStatus: async () =>
       JSON.stringify({
-        Self: { DNSName: "minion-a.taile6e66b.ts.net.", TailscaleIPs: ["100.88.1.2"] },
+        Self: { DNSName: "minion-a.tail0abc12.ts.net.", TailscaleIPs: ["100.88.1.2"] },
       }),
   });
   open.push(h);
@@ -487,12 +487,12 @@ test("R52: hostOk accepts node tailnet MagicDNS name and IP (with or without por
       r.end();
     });
 
-  assert.equal((await req(`minion-a.taile6e66b.ts.net:${h.port}`)).status, 302);
-  assert.equal((await req("minion-a.taile6e66b.ts.net")).status, 302);
+  assert.equal((await req(`minion-a.tail0abc12.ts.net:${h.port}`)).status, 302);
+  assert.equal((await req("minion-a.tail0abc12.ts.net")).status, 302);
   assert.equal((await req(`100.88.1.2:${h.port}`)).status, 302);
   assert.equal((await req("100.88.1.2")).status, 302);
-  assert.equal((await req(`minion-a.taile6e66b.ts.net:${h.port}`, `https://minion-a.taile6e66b.ts.net:${h.port}`)).status, 302);
-  assert.equal((await req(`minion-a.taile6e66b.ts.net:${h.port}`, "https://evil.example.com")).status, 403);
+  assert.equal((await req(`minion-a.tail0abc12.ts.net:${h.port}`, `https://minion-a.tail0abc12.ts.net:${h.port}`)).status, 302);
+  assert.equal((await req(`minion-a.tail0abc12.ts.net:${h.port}`, "https://evil.example.com")).status, 403);
   assert.equal((await req(`evil.example.com:${h.port}`)).status, 403);
   assert.equal((await req("192.168.1.50:4480")).status, 403);
 });

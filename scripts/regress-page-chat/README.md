@@ -63,7 +63,7 @@ After `release-deploy` has installed the new version on effibit01:
 
 | Variable | Default |
 |---|---|
-| `REGRESS_BASE` | `https://effibit01.taile6e66b.ts.net:4480` |
+| `REGRESS_BASE` | none, required |
 | `REGRESS_SSH_HOST` / `REGRESS_SSH_USER` | `effibit01` / from `~/.ssh/config` |
 | `REGRESS_SSH_KEY` | `~/.ssh/id_ed25519_ryzen` |
 | `REGRESS_NODE_EXE`, `REGRESS_CLI_JS` | the standard Trellis install paths on Windows |

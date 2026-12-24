@@ -35,7 +35,7 @@ reason; the owner accepted the risk with the Hermes-port decision.
 
 ## Step 1: read-only reproduce on Ryzen (VERIFIED)
 
-`claude.exe 2.1.351` on Ryzen, user `ngomc` (own sign-in, same Max account), bridge flags, model `claude-opus-5-5`,
+`claude.exe 2.1.351` on Ryzen, user `winuser` (own sign-in, same Max account), bridge flags, model `claude-opus-5-5`,
 "Reply READY", `docs/v1.4.0/cu19/capture-manifest.mjs` (same shape as `cu18/capture.mjs` plus the optional manifest),
 tool names are the **real 26** captured by cu18 (`cu18/step2c-watch.log`): memory_manage, skill_health, take_work,
 recall, remember, history_search, history_grep, history_expand, skills_list, skill_view, skill_manage, notes, escalate,

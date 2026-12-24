@@ -1,10 +1,10 @@
- 15000ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+ 15000ms NAV https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html
  27724ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
- 36071ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
- 36072ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 36071ms console error Refused to apply style from 'https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 36072ms reqfail https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/undefined net::ERR_ABORTED
  40302ms routed branch file voice.mjs 46340
  40353ms routed branch file voice-echo.mjs 7394
- 45963ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts
+ 45963ms NAV https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html#tab=alerts
  52489ms clicked Talk
  56486ms page gum {"constraints":"{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"}
  56491ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"7f39b2b1ab2eaae235ff6e69e7981970b04f1634b01b8135ee1a34358cb4d084\",\"latency\":0.01,

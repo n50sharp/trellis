@@ -1,15 +1,15 @@
-  7906ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+  7906ms NAV https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html
  31750ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
- 40730ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
- 40731ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 40730ms console error Refused to apply style from 'https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 40731ms reqfail https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/undefined net::ERR_ABORTED
  53206ms routed branch file voice.mjs 46340
  53361ms routed branch file voice-echo.mjs 7394
- 71522ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html#tab=alerts
+ 71522ms NAV https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html#tab=alerts
  82091ms clicked Talk
  83306ms page gum {"constraints":"{\"audio\":{\"echoCancellation\":true,\"noiseSuppression\":true,\"autoGainControl\":true}}"}
  83308ms page track.settings {"s":"{\"autoGainControl\":true,\"channelCount\":1,\"deviceId\":\"default\",\"echoCancellation\":true,\"groupId\":\"3908a490928f6870ebd86e9af2e254327a090e322e2975a404dd142b289de959\",\"latency\":0.01,
  85741ms console log VAD | debug > Loading VAD...
- 88186ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/canvas/n-local/x-225255479-cc5072/stream net::ERR_ABORTED
+ 88186ms reqfail https://trellis-overlord-ryzen.tail0abc12.ts.net/canvas/n-local/x-225255479-cc5072/stream net::ERR_ABORTED
 115158ms console log VAD | debug > ...finished loading VAD
 115159ms console log VAD | debug > initializing micVAD
 115401ms page gum {"constraints":"{\"audio\":{\"channelCount\":1,\"echoCancellation\":true,\"autoGainControl\":true,\"noiseSuppression\":true}}"}

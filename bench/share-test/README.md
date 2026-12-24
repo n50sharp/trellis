@@ -15,7 +15,7 @@ rule holds (SH1-SH3, SH6, SH7, SH9, SH11 pass), 1 when it does not, 2 when a pag
 SHARE-4 needed six bench-only routes the product does not have, so a live run skipped all 11 cases. SHARE-5 removed them: the bench
 uses only what the installed product already does.
 - Two Kheira pages that share a realm. Defaults are the ones the effibit01 tests use: Ryzen `http://trellis-overlord-ryzen:4443`,
-  effibit01 `https://effibit01.taile6e66b.ts.net:4480` (`SHARE_RYZEN_URL`, `SHARE_EFFIBIT01_URL` or `--ryzen/--effibit01`). The
+  effibit01 `https://effibit01.tail0abc12.ts.net:4480` (`SHARE_RYZEN_URL`, `SHARE_EFFIBIT01_URL` or `--ryzen/--effibit01`). The
   owner header `trellis-login: 1` goes on every call. Which one is the overlord is `--overlord` (design A4: not checked by the bench).
 - ssh to both machines as the demo scripts do (`ssh ryzen`, `ssh effibit01`, key login, Windows with PowerShell; names via
   `SHARE_SSH_RYZEN` / `SHARE_SSH_EFFIBIT01`). The bench works only in `<aux state>\skills` (default

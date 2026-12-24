@@ -24,11 +24,11 @@ Run 30 Nov 2026 on **effibit01** (Windows 11 Pro build 26300, Windows PowerShell
 `spikes/r75-uia/session0-probe.ps1` over ssh printed (`samples/session0-probe.txt`):
 
 ```
-session id: 0  user: ngomc  integrity: Mandatory Label\High Mandatory Level
+session id: 0  user: winuser  integrity: Mandatory Label\High Mandatory Level
 top-level windows visible: 0
 ```
 
-`query user` showed `ngomc  console  1  Active`. The ssh shell is elevated (High); a UIA client in session 0 has an empty desktop.
+`query user` showed `winuser  console  1  Active`. The ssh shell is elevated (High); a UIA client in session 0 has an empty desktop.
 
 What worked (`spikes/r75-uia/run-in-session1.ps1`): register a one-off task whose principal is the logged-in user with `LogonType Interactive` (the PowerShell form of `schtasks /IT`), start it, wait, print its stdout, **always unregister it** in a `finally`. `RunLevel Limited` gives a Medium-integrity process (what a normal user app gets); `RunLevel Highest` gives High (used only to create an elevated window for the UIPI test).
 
@@ -197,4 +197,4 @@ Conclusions for the proposal's `[UNVERIFIED]` row:
 
 `spikes/r75-uia/`: `run-in-session1.ps1` (one-off `/IT` task runner), `uia-lib.ps1` (snapshot, recorder, step/op replay), `session0-probe.ps1`, `notepad.ps1`, `notepad-cleanup.ps1`, `calc.ps1`, `ops/*.json`, `uipi-elevated.ps1`, `uipi-probe.ps1`, `cdp-probe.mjs` + `apps.json` + `cdp-run.ps1`, `packaged-probe.ps1`, `inventory.ps1`, `snapshot.ps1`, `samples/` (raw outputs; Notepad tab titles redacted).
 
-State left on effibit01: scripts in `C:\Users\ngomc\r75-uia` (removed at the end of the spike, see below), no scheduled tasks, `HKCU\Environment` and the WebView2 policy key restored, no Notepad/Outlook/regedit/Calculator processes of mine running, owner's Notepad tab count unchanged. Nothing under `C:\ProgramData\Trellis` and no Trellis task or service was read or written, except one read-only `Get-ScheduledTask TrellisAux` and a process list.
+State left on effibit01: scripts in `C:\Users\winuser\r75-uia` (removed at the end of the spike, see below), no scheduled tasks, `HKCU\Environment` and the WebView2 policy key restored, no Notepad/Outlook/regedit/Calculator processes of mine running, owner's Notepad tab count unchanged. Nothing under `C:\ProgramData\Trellis` and no Trellis task or service was read or written, except one read-only `Get-ScheduledTask TrellisAux` and a process list.

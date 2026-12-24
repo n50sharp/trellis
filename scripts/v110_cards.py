@@ -931,7 +931,7 @@ CARDS = [
          "examples in our code (10.0.0.100 / 100.100.100.200 metadata address, 192.168.1.10.nip.io, /home/me, "
          "https://host.tailnet.ts.net, C:\\Users\\Administrator in policy/golden): allow-list each exact file + pattern with a "
          "reason. Never a blanket skip. Add tests in test_scan_release.py for the hash skip and for a planted real "
-         "'*.taile6e66b.ts.net' host still being caught.",
+         "'*.tail0abc12.ts.net' host still being caught.",
          "Done when: build the release dir on this box is NOT required; instead run scan_release.py over the old v1.0.20 "
          "bundle extracted at ~/trellis-demo/bundle-check/new plus the test file list, and say in your notes how many hits "
          "remain and why each is allowed. Do not touch effibit01 or ryzen."],
@@ -1064,7 +1064,7 @@ def main():
                             "Blocked: waits for the v1.1.0 card(s) " + ", ".join(f"{k} ({ids.get(k, '?')})" for k in same) +
                             " to merge first (same files, or it builds on them). Unblock after their merge."], capture_output=True)
         s = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
-                            "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+                            "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", "27249", "--user-id", os.environ["KHEIRA_TG_USER"], "--chat-type", "group",
                             "--delivery-mode", "notify+wake", tid], capture_output=True).returncode
         print(c["key"], tid, c["who"], "blocked" if same else "ready", "sub", s)
     if CREATE:

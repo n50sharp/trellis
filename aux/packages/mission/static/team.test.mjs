@@ -558,7 +558,7 @@ test("R53 + R198-F: renders an Open <name>'s Kheira link icon in a new tab when 
       status: 200,
       body: {
         size: 2,
-        overlord: { name: "Main Box", node_id: "ov-1", page_url: "https://main.taile6e66b.ts.net/mission/" },
+        overlord: { name: "Main Box", node_id: "ov-1", page_url: "https://main.tail0abc12.ts.net/mission/" },
         members: [
           {
             member_id: "m1",
@@ -566,7 +566,7 @@ test("R53 + R198-F: renders an Open <name>'s Kheira link icon in a new tab when 
             agent_no: 1,
             state: "joined",
             node_id: "n-1",
-            page_url: "https://minion-1.taile6e66b.ts.net:4480/mission/",
+            page_url: "https://minion-1.tail0abc12.ts.net:4480/mission/",
           },
           {
             member_id: "m2",
@@ -590,13 +590,13 @@ test("R53 + R198-F: renders an Open <name>'s Kheira link icon in a new tab when 
   assert.equal(links[0].getAttribute("title"), "Open Main Box's Kheira");
   assert.equal(links[0].textContent, "↗", "an icon, not a long button");
   assert.ok(!links[0].className.split(" ").includes("btn"), "not styled as a button");
-  assert.equal(links[0].href, "https://main.taile6e66b.ts.net/mission/");
+  assert.equal(links[0].href, "https://main.tail0abc12.ts.net/mission/");
   assert.equal(links[0].target, "_blank");
   assert.equal(links[0].rel, "noopener noreferrer");
 
   assert.equal(links[1].getAttribute("aria-label"), "Open Linux Minion's Kheira");
   assert.equal(links[1].textContent, "↗");
-  assert.equal(links[1].href, "https://minion-1.taile6e66b.ts.net:4480/mission/");
+  assert.equal(links[1].href, "https://minion-1.tail0abc12.ts.net:4480/mission/");
   assert.equal(links[1].target, "_blank");
 
   const m2Wrap = root.querySelectorAll(".pair-wrap").find((w) => w.dataset?.memberId === "m2");

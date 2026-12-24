@@ -1,7 +1,7 @@
-  8860ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+  8860ms NAV https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html
  42858ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
- 54352ms console error Refused to apply style from 'https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
- 54354ms reqfail https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/undefined net::ERR_ABORTED
+ 54352ms console error Refused to apply style from 'https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/undefined' because its MIME type ('application/json') is not a supported stylesheet MIME type, and strict M
+ 54354ms reqfail https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/undefined net::ERR_ABORTED
 node:internal/modules/run_main:107
     triggerUncaughtException(
     ^

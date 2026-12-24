@@ -36,6 +36,6 @@ $u = Get-LocalUser | Where-Object { $_.Name -like "trellis-test*" }
 S
 scp -q "$K/kit.zip" ryzen:trellis-kit.zip
 scp -q "$K/go.ps1" ryzen:trellis-go.ps1
-timeout 600 ssh ryzen "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\ngomc\\trellis-go.ps1" 2>&1 \
+timeout 600 ssh ryzen "powershell -NoProfile -ExecutionPolicy Bypass -File trellis-go.ps1" 2>&1 \
   | grep -v -E "post-quantum|store now|server may need|^\*\*" | tr -d '\r' | grep -vE '^\s*$'
 ssh ryzen "del %USERPROFILE%\\trellis-go.ps1" 2>/dev/null || true

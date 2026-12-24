@@ -12,7 +12,7 @@ capability can come later. That mean ui and setup first." and "dont give me the 
 operations pages." Demo = 2 machines: the Linux box as overlord, ryzen (Windows) as the ONLY minion.
 Builders: t3-claude, except the AGY_CARDS set on t3-agy (low-risk UI cards only, share 10-20%); core, Windows, e2e
 and contracts cards stay on t3-claude. Card ids continue from T121 (T117-T120 are reserved for sprint-12 stories)."""
-import json, re, subprocess, sys
+import os, json, re, subprocess, sys
 from collections import OrderedDict
 
 BOARD = "trellis-harness"
@@ -586,7 +586,7 @@ def create(wave, topic):
                            capture_output=True)
         tid = json.loads(p.stdout[p.stdout.index("{"):])["id"]
         rc_sub = subprocess.run(["hermes", "kanban", "--board", BOARD, "notify-subscribe", "--platform",
-                                 "telegram", "--chat-id=-1003940830491", "--thread-id", topic, "--user-id", "510041509",
+                                 "telegram", "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", topic, "--user-id", os.environ["KHEIRA_TG_USER"],
                                  "--chat-type", "group", "--delivery-mode", "notify+wake", tid],
                                 capture_output=True).returncode
         print(c["cid"], tid, who(c), "sub_rc", rc_sub)

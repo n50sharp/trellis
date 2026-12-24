@@ -41,7 +41,7 @@ the line.
 tsnet front door **:4443** as plain HTTP inside WireGuard, not :443. Trust comes from the pasted line: it pins the
 SHA-256 of `install.sh` or `install.ps1`, and the join argument pins the SHA-256 of `SHA256SUMS`, which pins every
 artifact. TLS adds nothing to that chain. :443 with the tailnet TLS certificate comes with the sprint-10 front door
-(E17, E30). It needs HTTPS turned on for the tailnet, and the cert puts `trellis-overlord-<host>.taile6e66b.ts.net`
+(E17, E30). It needs HTTPS turned on for the tailnet, and the cert puts `trellis-overlord-<host>.tail0abc12.ts.net`
 in public Certificate Transparency logs. Limits: the target machine must already reach the tailnet (host Tailscale
 as an owner device, or an LXD proxy as in the suite). A machine with no tailnet at all uses `install.sh --from
 <dir>` with an offline bundle and the same checks. A public release store is E25 (sprint 9). *Not verified:* whether

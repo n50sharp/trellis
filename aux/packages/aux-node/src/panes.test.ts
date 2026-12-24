@@ -1019,15 +1019,15 @@ describe("desktop ops and tools through the production wiring (R75-8b)", () => {
     assert.equal(desktopSupported("linux"), false);
     assert.equal(desktopSupported("darwin"), false);
     assert.equal(desktopSupported("win32"), true);
-    assert.deepEqual(helperMode({ USERNAME: "ngomc" }), { mode: "direct" });
+    assert.deepEqual(helperMode({ USERNAME: "winuser" }), { mode: "direct" });
     // A SYSTEM node with nobody signed in and no named user has no desktop: a plain reason, no mode.
     assert.deepEqual(helperMode({ USERNAME: "HOST$" }), { reason: "nobody is signed in on this machine" });
     // A SYSTEM node finds the signed-in console user at run time (cu13): that user wins...
-    assert.deepEqual(helperMode({ USERNAME: "HOST$" }, () => "ngomc"), { mode: "task", user: "ngomc" });
-    assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\other" }, () => "ngomc"), { mode: "task", user: "ngomc" });
+    assert.deepEqual(helperMode({ USERNAME: "HOST$" }, () => "winuser"), { mode: "task", user: "winuser" });
+    assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\other" }, () => "winuser"), { mode: "task", user: "winuser" });
     // ...and TRELLIS_UIA_USER is only the fallback when the console lookup finds nobody.
-    assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\ngomc" }), { mode: "task", user: "HOST\\ngomc" });
-    assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\ngomc" }, () => undefined), { mode: "task", user: "HOST\\ngomc" });
+    assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\winuser" }), { mode: "task", user: "HOST\\winuser" });
+    assert.deepEqual(helperMode({ USERNAME: "HOST$", TRELLIS_UIA_USER: "HOST\\winuser" }, () => undefined), { mode: "task", user: "HOST\\winuser" });
     const never = helperLayer({ mode: "direct", start: async () => { throw new Error("no console user"); } });
     assert.equal(await never.layer(), undefined);
     await never.close();
@@ -1038,9 +1038,9 @@ describe("desktop ops and tools through the production wiring (R75-8b)", () => {
     // Found at run time: the helper starts, in task mode, for that user.
     const seen: Array<{ mode?: string; user?: string }> = [];
     const fakeStarted = { client: { alive: true }, stop: async () => {} } as never;
-    const found = helperLayer({ env: sys, consoleUser: async () => "ngomc", start: async (o) => { seen.push({ mode: o.mode, user: o.user }); return fakeStarted; } });
+    const found = helperLayer({ env: sys, consoleUser: async () => "winuser", start: async (o) => { seen.push({ mode: o.mode, user: o.user }); return fakeStarted; } });
     assert.ok(await found.layer());
-    assert.deepEqual(seen, [{ mode: "task", user: "ngomc" }]);
+    assert.deepEqual(seen, [{ mode: "task", user: "winuser" }]);
     await found.close();
     // Nobody signed in and no TRELLIS_UIA_USER: nothing starts, the layer stays undefined, the reason is told once.
     let started = 0;

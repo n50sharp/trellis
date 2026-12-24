@@ -21,7 +21,7 @@ import path from "node:path";
 const require = createRequire(process.env.V131B_MODULES || "/home/ngom/.npm/_npx/e41f203b7505f1fb/node_modules/");
 const { chromium } = require("playwright-core");
 const CHROME = process.env.V131B_CHROME || "/home/ngom/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome";
-const PAGE_URL = process.env.V131B_URL || "https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html";
+const PAGE_URL = process.env.V131B_URL || "https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html";
 const DOCS = process.env.V131B_DOCS || "/home/ngom/fleet-workspaces/trellis-harness/docs/v1.3.0";
 const OUT = process.env.V131B_OUT || path.join(os.tmpdir(), "v131b-gate");
 const STATIC = path.resolve(import.meta.dirname, "../aux/packages/mission/static");

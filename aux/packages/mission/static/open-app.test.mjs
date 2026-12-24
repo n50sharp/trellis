@@ -151,7 +151,7 @@ test("a server error shows its message plainly with body.error.code, and nothing
 });
 
 test("an unreachable address: the form says why under the address field and hands the kept pane to the canvas", async () => {
-  const msg = "build-box could not reach ngom-virtualbox.taile6e66b.ts.net:51763 (the name does not resolve on that machine)";
+  const msg = "build-box could not reach ngom-virtualbox.tail0abc12.ts.net:51763 (the name does not resolve on that machine)";
   const failed = [];
   const doc = new FakeDocument();
   const slot = doc.createElement("div");

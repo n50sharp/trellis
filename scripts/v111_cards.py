@@ -657,7 +657,7 @@ def main():
             sys.exit(f"{c['key']}: create failed: {p.stderr or p.stdout}")
         tid = json.loads(p.stdout[p.stdout.index("{"):])["id"]
         s = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
-                            "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+                            "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", "27249", "--user-id", os.environ["KHEIRA_TG_USER"], "--chat-type", "group",
                             "--delivery-mode", "notify+wake", tid], capture_output=True).returncode
         print(c["key"], tid, c["who"], "ready", "sub", s)
     if CREATE:

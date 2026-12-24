@@ -438,15 +438,15 @@ result text: API Error: 400 Third-party apps now draw from your extra usage, not
 request_id: req_011CiEKJw8WpbVNUKXb7vnWz
 # exit code=1 signal=null t_end=2026-12-21T05:26:38.077Z
 
-## J1-ngomc-real  (ngomc.out)
-start 2026-12-21T05:26:46.813Z  user=ngomc  home=C:\Users\ngomc  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-real.json (28249 chars)  maxOutputTokens=64000  userChars=4713
+## J1-winuser-real  (winuser.out)
+start 2026-12-21T05:26:46.813Z  user=winuser  home=C:\Users\winuser  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-real.json (28249 chars)  maxOutputTokens=64000  userChars=4713
 result: is_error=True api_error_status=400 api_error_type=invalid_request_error terminal_reason=api_error
 result text: API Error: 400 Third-party apps now draw from your extra usage, not your plan limits. Add 
 request_id: req_011CiEKKed7LHcoSxVhr7NxF
 # exit code=1 signal=null t_end=2026-12-21T05:26:47.794Z
 
-## J2-ngomc-minus-trio  (ngomc.out)
-start 2026-12-21T05:26:48.246Z  user=ngomc  home=C:\Users\ngomc  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g7.json (26518 chars)  maxOutputTokens=64000  userChars=4713
+## J2-winuser-minus-trio  (winuser.out)
+start 2026-12-21T05:26:48.246Z  user=winuser  home=C:\Users\winuser  model=claude-opus-5-5  extra=@D:\kheira-ci\cu18\x-g7.json (26518 chars)  maxOutputTokens=64000  userChars=4713
 result: is_error=False api_error_status=None api_error_type=None terminal_reason=completed
 result text: READY
 request_id: req_011CiEKKkv8NonpKR3rJtzJ4

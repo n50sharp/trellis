@@ -114,8 +114,8 @@
 === RUN   TestE2E009MissionCore/UIFlow/U9_MinionPages
     ui_setup_test.go:351: checked: GET /mission/ -> 302 /mission/static/operate.html
 === RUN   TestE2E009MissionCore/UIFlow/U9_MinionPages
-    ui_setup_test.go:429: checked: nothing listens on the minion's tailnet address 100.76.27.85 port 4480 (host dial and in-container curl both fail)
-    ui_setup_test.go:429: checked: nothing listens on the minion's tailnet address 100.76.27.85 port 4480 (host dial and in-container curl both fail)
+    ui_setup_test.go:429: checked: nothing listens on the minion's tailnet address 100.64.0.11 port 4480 (host dial and in-container curl both fail)
+    ui_setup_test.go:429: checked: nothing listens on the minion's tailnet address 100.64.0.11 port 4480 (host dial and in-container curl both fail)
     ui_setup_test.go:429: checked: nothing listens on the minion's LAN address 10.33.93.225 port 4480 (host dial and in-container curl both fail)
     ui_setup_test.go:429: checked: nothing listens on the minion's LAN address 10.33.93.225 port 4480 (host dial and in-container curl both fail)
     ui_setup_test.go:440: checked: minion 1 GET 127.0.0.1:4480/mission/ -> 302 http://127.0.0.1:4480/mission/static/welcome.html

@@ -20,7 +20,7 @@ DESIGN = D + "README.md"
 F = "/home/ngom/.local/bin/kheira-accept"
 FACTORY = ("t3-claude", "t3-agy")
 SUBSCRIBE = ["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
-             "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+             "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", "27249", "--user-id", os.environ["KHEIRA_TG_USER"], "--chat-type", "group",
              "--delivery-mode", "notify+wake"]
 FIELD_TOKENS = re.compile(r"\b(?:accept|owns|budget|harness|spec|repo|base):")
 MAX_BODY = 6500

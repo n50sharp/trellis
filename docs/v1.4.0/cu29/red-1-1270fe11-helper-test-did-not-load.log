@@ -237,7 +237,7 @@ node:internal/modules/run_main:107
     triggerUncaughtException(
     ^
 
-file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/helper.test.ts:831
+file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/helper.test.ts:831
 $ErrorActionPreference = 'Stop'; $env:SystemRoot = 'C:\Windows'
 $env:ProgramW6432 = 'C:\Program Files'; $env:ProgramFiles = 'C:\Program Files'; ${env:ProgramFiles(x86)} = 'C:\Program Files (x86)'
                                                                                      ^
@@ -627,7 +627,7 @@ test at src/desktop/launch.test.ts:233:1
       title: 'Blender 5.3'
     }
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:237:12)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:237:12)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -648,8 +648,8 @@ test at src/desktop/launch.test.ts:241:1
   
   false !== true
   
-      at ok (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:25:10)
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:243:36)
+      at ok (file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:25:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:243:36)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -676,7 +676,7 @@ test at src/desktop/launch.test.ts:249:1
   -   exe: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE'
     }
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:252:12)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:252:12)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -697,8 +697,8 @@ test at src/desktop/launch.test.ts:276:1
   
   false !== true
   
-      at ok (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:25:10)
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:278:15)
+      at ok (file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:25:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:278:15)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -716,8 +716,8 @@ test at src/desktop/launch.test.ts:276:1
 test at src/desktop/launch.test.ts:295:1
 ✖ cu29 nf10: launchDesktopApp sends the whole unquoted path to the layer, with no Start menu list (0.421544ms)
   Error [UiaError]: A program to start must be a .exe file.
-      at launchDesktopApp (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.ts:224:33)
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:298:19)
+      at launchDesktopApp (file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.ts:224:33)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:298:19)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -738,7 +738,7 @@ test at src/desktop/launch.test.ts:303:1
   -   title: 'Calculator'
     }
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:305:12)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/1270fe1197-2427210/aux/packages/pane/src/desktop/launch.test.ts:305:12)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)

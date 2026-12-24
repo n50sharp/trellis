@@ -31,13 +31,13 @@ Step 5: Follow that same aircraft for ten minutes, checking its position about e
 3:03 minion:n-local [report] Step 3 of 5 · read the page -> ok
 3:07 minion:n-local [report] Step 3 of 5 · result: overlord: Live aircraft are on — the layer row reads ON with about 11,600 aircraft from the OpenSky feed, refreshed a minute ago, and the camera is still sitting over Changi. This time I did it a different way rather than just clicking the button again: - Used the app's own "Aircraft in area" read command for a 30 km circle round Changi. It came back current, one minute old, with 6 aircraft actua…
 3:10 minion:n-local [report] I stopped at step 3 of 5: "Turn the live aircraft layer on so aircraft flying around Changi show on the map.". I tried working on the page myself but cannot confirm that live aircraft are showing on the map around the airport.. The page shows: button "Back to live at the starting view"; button "Live Flights: ON"; button "Live Vessels: OFF". Nothing else is running. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission).
-3:14 human:ngomch@gmail.com [text] Retry
+3:14 human:owner@example.com [text] Retry
 3:14 minion:n-local [report] Step 3 of 5: Turn the live aircraft layer on so aircraft flying around Changi show on the map.
 3:50 minion:n-local [report] Step 3 of 5 · read the page -> ok
 3:53 minion:n-local [report] Step 3 of 5 · noted a finding: "Live Flights layer state at 21:25Z: the primary OpenSky feed dropped and the ro…" -> ok: finding f-3c20378a-a813-4300-bd2e-16bcc81e83fe recorded
 3:55 minion:n-local [report] Step 3 of 5 · result: overlord: The live aircraft layer is on and working — the page now labels the view itself as "LIVE FLIGHTS", with aircraft being fed in from the backup flight source. This time it was a different, hands-off check rather than another click: - I only read the page, no clicks and no reload. - It shows the aircraft layer on, but the main flight source has just dropped and it has switched to the backu…
 3:58 minion:n-local [report] I stopped at step 3 of 5: "Turn the live aircraft layer on so aircraft flying around Changi show on the map.". I tried working on the page myself but cannot confirm that live aircraft are showing on the map around the airport.. The page shows: button "Back to live at the starting view"; button "Live Flights: FALLBACK"; button "Live Vessels: OFF". Nothing else is running. Reply Retry (try this step again), Skip (go on to the next step) or Stop (end the mission).
-4:02 human:ngomch@gmail.com [text] Retry
+4:02 human:owner@example.com [text] Retry
 4:02 minion:n-local [report] Step 3 of 5: Turn the live aircraft layer on so aircraft flying around Changi show on the map.
 4:36 minion:n-local [report] Step 3 of 5 · ran the app command "Aircraft in area" with area={"lat":1.3644,"lon":103.9915,"radius_km… -> failed: op_failed The app's tool "aircraft_in_area" did not work: the app did not answer within 6 seconds.
 4:55 minion:n-local [report] Step 3 of 5 · read the page -> ok

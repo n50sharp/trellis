@@ -72,7 +72,7 @@ C
 cat > "${K}/go.ps1" <<'S'
 $ErrorActionPreference = 'Stop'
 $d = 'C:\ProgramData\trellis-e2e004-run'
-$cp = 'C:\Users\ngomc\AppData\Local\hermes\node\corepack.cmd'
+$cp = "$env:USERPROFILE\AppData\Local\hermes\node\corepack.cmd"
 if (Test-Path $d) { Remove-Item -Recurse -Force $d }
 New-Item -ItemType Directory -Force -Path $d | Out-Null
 try {
@@ -124,7 +124,7 @@ scp -q "${K}/go.ps1" "${WIN_HOST}:e2e004-go.ps1"
 mkdir -p "${ROOT}/docs"
 OUT="${ROOT}/docs/e2e004-windows.txt"
 set +e
-timeout 900 ssh "${WIN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\ngomc\\e2e004-go.ps1" 2>&1 \
+timeout 900 ssh "${WIN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File e2e004-go.ps1" 2>&1 \
   | grep -v -E "post-quantum|store now|server may need|^\*\*" \
   | tr -d '\r' \
   | tee "${OUT}"

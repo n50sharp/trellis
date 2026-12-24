@@ -1592,22 +1592,22 @@ test("K13: /stop typed in a mission's chat stops that mission's run; elsewhere i
   });
 
   // 1. /stop in a mission's chat stops that mission's run and says so
-  const rMission = await assist.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", by: "ngomch" });
-  assert.deepEqual(stoppedMissions, [["test1", "ngomch"]]);
+  const rMission = await assist.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", by: "owner" });
+  assert.deepEqual(stoppedMissions, [["test1", "owner"]]);
   assert.match(rMission.say, /Stopped\. The mission test1 is stopped; nothing more will run\./);
 
   // 2. /stop in the Overlord chat leaves running missions alone and says so, naming the Stop button
-  const rOverlord = await assist.command!({ screen: "operate", command: "stop", text: "", by: "ngomch" });
+  const rOverlord = await assist.command!({ screen: "operate", command: "stop", text: "", by: "owner" });
   assert.equal(stoppedMissions.length, 1);
   assert.match(rOverlord.say, /No mission was stopped/);
   assert.match(rOverlord.say, /Stop button/);
 
   // 3. /stop in Overlord or machine chat on Operate (where mission_id is also sent) does not stop the mission
-  const rToOverlord = await assist.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", to: "overlord", by: "ngomch" });
+  const rToOverlord = await assist.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", to: "overlord", by: "owner" });
   assert.equal(stoppedMissions.length, 1);
   assert.match(rToOverlord.say, /No mission was stopped/);
 
-  const rToMachine = await assist.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", to: "n-local", by: "ngomch" });
+  const rToMachine = await assist.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", to: "n-local", by: "owner" });
   assert.equal(stoppedMissions.length, 1);
   assert.match(rToMachine.say, /No mission was stopped/);
 
@@ -1617,7 +1617,7 @@ test("K13: /stop typed in a mission's chat stops that mission's run; elsewhere i
     stopMission: async () => null,
     runTurn: async () => '{"say":"OK","patch":null}',
   });
-  const rIdle = await assistIdle.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", by: "ngomch" });
+  const rIdle = await assistIdle.command!({ screen: "operate", command: "stop", text: "", mission_id: "test1", by: "owner" });
   assert.equal(rIdle.stopped, false);
   assert.match(rIdle.say, /The mission test1 was not running/);
 });
@@ -1645,9 +1645,9 @@ test("K13: stop in a busy implicit-mission chat stops only the chat turn, not th
     },
   });
 
-  const first = assist.ask({ screen: "team", mission_id: "test1", mission_implicit: true, text: "hello", by: "ngomch" });
+  const first = assist.ask({ screen: "team", mission_id: "test1", mission_implicit: true, text: "hello", by: "owner" });
   await started;
-  const stopAns = await assist.ask({ screen: "team", mission_id: "test1", mission_implicit: true, text: "stop", by: "ngomch" });
+  const stopAns = await assist.ask({ screen: "team", mission_id: "test1", mission_implicit: true, text: "stop", by: "owner" });
   releaseTurn();
   await first;
 

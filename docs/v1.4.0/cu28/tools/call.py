@@ -4,7 +4,7 @@ Owner e-mail and Windows user name are replaced by <owner> / <user>."""
 import json, os, re, sys, time, urllib.request, urllib.error
 BASE = "http://trellis-overlord-ryzen:4443"
 S = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(S, "..", "raw")
-def clean(t): return re.sub(r"\bngomc\b", "<user>", re.sub(r"[\w.+-]+@[\w.-]+\.\w+", "<owner>", t))
+def clean(t): return re.sub(r"\bwinuser\b", "<user>", re.sub(r"[\w.+-]+@[\w.-]+\.\w+", "<owner>", t))
 def call(method, path, body=None, timeout=120):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Content-Type": "application/json", "trellis-login": "1"})

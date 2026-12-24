@@ -667,7 +667,7 @@ $ node --test "src/**/*.test.ts"
 test at src/desktop/driver.test.ts:785:1
 ✖ cu27 (1): desktop_snapshot's answer carries the window handle (4.578883ms)
   AssertionError [ERR_ASSERTION]: the first line names the handle the model passes back
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/c7cf02d286-2349347/aux/packages/pane/src/desktop/driver.test.ts:789:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/c7cf02d286-2349347/aux/packages/pane/src/desktop/driver.test.ts:789:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
     generatedMessage: false,
@@ -686,7 +686,7 @@ test at src/desktop/driver.test.ts:792:1
   + '6620954'
   - '1313890'
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/c7cf02d286-2349347/aux/packages/pane/src/desktop/driver.test.ts:796:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/c7cf02d286-2349347/aux/packages/pane/src/desktop/driver.test.ts:796:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
     generatedMessage: true,
@@ -703,7 +703,7 @@ test at src/desktop/driver.test.ts:812:1
   
   true !== false
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/c7cf02d286-2349347/aux/packages/pane/src/desktop/driver.test.ts:816:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/c7cf02d286-2349347/aux/packages/pane/src/desktop/driver.test.ts:816:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
     generatedMessage: true,
@@ -1079,7 +1079,7 @@ K1A a1=no refused_at=none
 test at src/app_op.test.ts:394:1
 ✖ cu27 (1): desktop_snapshot takes window {handle} and says the handle is how to name one exact window (5.202547ms)
   AssertionError [ERR_ASSERTION]: E_BAD_REQUEST invalid arguments for desktop_snapshot: /window/handle unknown field
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:398:12)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:398:12)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
     generatedMessage: false,
@@ -1093,7 +1093,7 @@ test at src/app_op.test.ts:394:1
 test at src/app_op.test.ts:407:1
 ✖ cu27 (2): desktop_act with window {handle} sends exactly that window, for both models (2.21885ms)
   AssertionError [ERR_ASSERTION]: E_BAD_REQUEST invalid arguments for desktop_act: /window/handle unknown field
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:410:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:410:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
     generatedMessage: false,
@@ -1110,7 +1110,7 @@ test at src/app_op.test.ts:417:1
   
   'uia_ambiguous_window 2 windows match {"name":"Calculator"}; give window {handle} for the one you mean: handle 6620954 (ApplicationFrameHost, pid 49724), handle 1313890 (ApplicationFrameHost, pid 49724). Window titles are hidden. Nothing was done.'
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:425:12)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:425:12)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
     generatedMessage: true,
@@ -1124,7 +1124,7 @@ test at src/app_op.test.ts:417:1
 test at src/app_op.test.ts:432:1
 ✖ cu27 (5): every desktop_act answer has next = done | look_again | escalate and one hint (8.343616ms)
   AssertionError [ERR_ASSERTION]: delivered click: next is one of three, got undefined
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:451:14)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:451:14)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
     generatedMessage: false,
@@ -1143,7 +1143,7 @@ test at src/app_op.test.ts:461:1
   + undefined
   - 'look_again'
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:466:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/c7cf02d286-2349347/aux/packages/tools/src/app_op.test.ts:466:10)
       at async Test.run (node:internal/test_runner/test:1409:7)
       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
     generatedMessage: true,

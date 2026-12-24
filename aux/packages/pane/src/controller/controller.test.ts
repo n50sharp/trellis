@@ -82,10 +82,10 @@ describe("A10 pane controller", () => {
     const overlay: Array<Record<string, unknown>> = [];
     const ctl = new PaneController({ api: core.api, minion: "trellis-m-trellis-demo-mn", onOverlay: (_id, item) => overlay.push(item as Record<string, unknown>) });
     await assert.rejects(
-      ctl.open({ agentId: AGENT, url: "https://ngom-virtualbox.taile6e66b.ts.net:51763/" }),
+      ctl.open({ agentId: AGENT, url: "https://ngom-virtualbox.tail0abc12.ts.net:51763/" }),
       (e: Error & { code?: string; paneId?: string }) => {
         assert.equal(e.code, "E_UNREACHABLE");
-        assert.equal(e.message, "trellis-m-trellis-demo-mn could not reach ngom-virtualbox.taile6e66b.ts.net:51763 (the name does not resolve on that machine)");
+        assert.equal(e.message, "trellis-m-trellis-demo-mn could not reach ngom-virtualbox.tail0abc12.ts.net:51763 (the name does not resolve on that machine)");
         assert.match(e.paneId ?? "", /^p-/);
         return true;
       },

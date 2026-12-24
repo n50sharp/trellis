@@ -334,7 +334,7 @@
           "process": "Notepad"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, p02)",
       "forceclose_before": {
@@ -458,7 +458,7 @@
           "process": "blender"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, l01)",
       "forceclose_before": {
@@ -504,7 +504,7 @@
           "process": "blender"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, l03)",
       "forceclose_before": {
@@ -550,7 +550,7 @@
           "process": "blender"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, l02)",
       "forceclose_before": {
@@ -596,7 +596,7 @@
           "process": "Notepad"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, p03)",
       "forceclose_before": {
@@ -648,7 +648,7 @@
           "process": "Notepad"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, p04)",
       "forceclose_before": {
@@ -772,7 +772,7 @@
           "process": "EXCEL"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, x02)",
       "forceclose_before": {
@@ -824,7 +824,7 @@
           "process": "googleearth"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, e04)",
       "forceclose_before": {
@@ -906,7 +906,7 @@
           "process": "Notepad"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, p01)",
       "forceclose_before": {
@@ -957,7 +957,7 @@
           "name": "Calculator"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, c01)",
       "forceclose_before": {
@@ -1047,7 +1047,7 @@
           "process": "googleearth"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, e02)",
       "forceclose_before": {
@@ -1099,7 +1099,7 @@
           "process": "googleearth"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, e03)",
       "forceclose_before": {
@@ -1151,7 +1151,7 @@
           "process": "EXCEL"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 (keep, x01)",
       "forceclose_before": {
@@ -1433,7 +1433,7 @@
           "process": "mspaint"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 Paint window",
       "forceclose_before": {
@@ -1485,7 +1485,7 @@
           "process": "mspaint"
         },
         "source": "owner_open_app",
-        "opened_by": "ngomch@gmail.com"
+        "opened_by": "owner@example.com"
       },
       "note": "200 Paint window",
       "forceclose_before": {

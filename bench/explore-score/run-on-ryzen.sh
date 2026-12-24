@@ -70,10 +70,12 @@ flock -n 9 || { echo "another score run is going; waiting for it to finish"; flo
 # Cheng 5 Dec ("you are causing a spike in the load"): the app copy was 350 MB, packed and sent on every run through the
 # Linux box's network (VirtualBox + Tailscale make each byte cost CPU). Now: graft/ (a code index, not the app) is left out,
 # both packs are gzipped, and the app copy is sent only when the app changed (kept on Ryzen under gev-cache/<id>).
+[ -n "${RYZEN_USER:-}" ] || { [ -f /home/ngom/.config/kheira/local.env ] && . /home/ngom/.config/kheira/local.env; }   # private settings, not in the repo
+: "${RYZEN_USER:?set RYZEN_USER to the WSL user name on Ryzen}"
 GSHA=$( { git -C "$GEV" rev-parse HEAD 2>/dev/null; git -C "$GEV" status --porcelain 2>/dev/null; git -C "$GEV" diff 2>/dev/null; } | sha1sum | cut -c1-12)
 T1=/tmp/explore-gev-$GSHA.tar.gz; T2=/tmp/explore-repo-$SHA.tar.gz
 # the app's source only: never its git history, installed packages, or any .env file (sign-in keys)
-if ssh -o BatchMode=yes ryzen "wsl -e test -f /home/ngomc/kheira-ci/gev-cache/$GSHA.tar.gz" 2>/dev/null; then echo "app copy $GSHA already on Ryzen, not sent again"; T1=; else
+if ssh -o BatchMode=yes ryzen "wsl -e test -f /home/$RYZEN_USER/kheira-ci/gev-cache/$GSHA.tar.gz" 2>/dev/null; then echo "app copy $GSHA already on Ryzen, not sent again"; T1=; else
 nice -n 19 tar -C "$GEV" --exclude=.git --exclude=graft --exclude=node_modules --exclude='.env' --exclude='.env.*' --exclude=qa-artifacts --exclude=screenshots -czf $T1 . || { echo "EXPLORE_SCORE failed: could not pack the app"; exit 2; }
 fi
 git -C "$REPO" archive --format=tar HEAD aux bench/explore-score | gzip -1 > $T2 || { echo "EXPLORE_SCORE failed: could not pack Kheira"; exit 2; }

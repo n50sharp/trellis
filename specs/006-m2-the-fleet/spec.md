@@ -14,7 +14,7 @@ Not in this sprint: the no-click join (E12-S01, sprint 7), retagging pending to 
 dashboard pages. Sprint 6 registers a minion by an explicit admin command instead (decision 2).
 
 ## Environment (owner decisions 2026-11-22)
-- The owner's current tailnet `taile6e66b.ts.net`. Tags `tag:trellis-overlord`, `tag:trellis-minion`,
+- The owner's current tailnet `tail0abc12.ts.net`. Tags `tag:trellis-overlord`, `tag:trellis-minion`,
   `tag:trellis-pending` exist; grants: owner devices reach everything, pending and minion reach only the overlord on
   tcp 443, 4443, 4222 (`tailnet-policy.hujson`).
 - Overlord: this Linux box. Minions: the Windows PC `ngom-ryzen5800x` (LocalSystem) and an LXD container on the

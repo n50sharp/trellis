@@ -52,11 +52,13 @@ fi
 exec 9>/tmp/explore-score-ryzen.lock
 flock -n 9 || { echo "another score run is going; waiting for it to finish"; flock 9; }
 # the app copy is kept on Ryzen under gev-cache/<id> and sent only when the app changed (Cheng 5 Dec: copies cost CPU on this box)
+[ -n "${RYZEN_USER:-}" ] || { [ -f /home/ngom/.config/kheira/local.env ] && . /home/ngom/.config/kheira/local.env; }   # private settings, not in the repo
+: "${RYZEN_USER:?set RYZEN_USER to the WSL user name on Ryzen}"
 T1=; GSHA=none
 if [ $SMOKE = 0 ]; then
   GSHA=$( { git -C "$GEV" rev-parse HEAD 2>/dev/null; git -C "$GEV" status --porcelain 2>/dev/null; git -C "$GEV" diff 2>/dev/null; } | sha1sum | cut -c1-12)
   T1=/tmp/source-gev-$GSHA.tar.gz
-  if ssh -o BatchMode=yes ryzen "wsl -e test -f /home/ngomc/kheira-ci/gev-cache/$GSHA.tar.gz" 2>/dev/null; then echo "app copy $GSHA already on Ryzen, not sent again"; T1=; else
+  if ssh -o BatchMode=yes ryzen "wsl -e test -f /home/$RYZEN_USER/kheira-ci/gev-cache/$GSHA.tar.gz" 2>/dev/null; then echo "app copy $GSHA already on Ryzen, not sent again"; T1=; else
   nice -n 19 tar -C "$GEV" --exclude=.git --exclude=graft --exclude=node_modules --exclude='.env' --exclude='.env.*' --exclude=qa-artifacts --exclude=screenshots -czf $T1 . || { echo "SOURCE_SCORE failed: could not pack the app"; echo "SOURCE_TOKENS used=0 measured=false"; exit 2; }
   fi
 fi

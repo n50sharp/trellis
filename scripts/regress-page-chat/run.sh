@@ -8,13 +8,13 @@
 #   run.sh --restart-check  K45 only: watch for ONE node restart (the owner approves and does it, or release-deploy does), then check
 #                           the page chat shows its previous session and last messages. This script never restarts anything.
 # Exit: 0 PASS, 1 FAIL, 2 stopped before sending (tab not attached / add-on needs Reload / inner pane not loaded / turn running / node not answering).
-# Env: REGRESS_BASE (default https://effibit01.taile6e66b.ts.net:4480), REGRESS_OUT (default ~/.cache/regress-page-chat/<UTC stamp>),
+# Env: REGRESS_BASE (required: the address of the Kheira page), REGRESS_OUT (default ~/.cache/regress-page-chat/<UTC stamp>),
 #      REGRESS_KEEP=1 keeps the decrypted session/audit copies (deleted by default), REGRESS_NO_POST=1 (no Telegram lines),
 #      REGRESS_INNER_TIMEOUT (default 60 s, each for the new pane to show and for OSIRIS to load in it),
 #      and the ssh settings of remote.sh (REGRESS_SSH_HOST, REGRESS_SSH_KEY, REGRESS_SSH_USER).
 set -u
 D=$(dirname "$(readlink -f "$0")")
-BASE=${REGRESS_BASE:-https://effibit01.taile6e66b.ts.net:4480}
+BASE=${REGRESS_BASE:?set REGRESS_BASE to the address of the Kheira page}
 HOSTNAME_SHOWN=${REGRESS_SSH_HOST:-effibit01}
 OUT=${REGRESS_OUT:-$HOME/.cache/regress-page-chat/$(date -u +%Y%m%dT%H%M%SZ)}
 mkdir -p "$OUT"

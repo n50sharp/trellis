@@ -478,7 +478,7 @@ class TargetGuardTest(unittest.TestCase):
         return subprocess.run(["bash", os.path.join(HERE, "run.sh"), "--check-target"], capture_output=True, text=True, env=e, timeout=30)
 
     def test_refuses_effibit01_and_missing_base(self):
-        p = self.guard(REGRESS_BASE="https://effibit01.taile6e66b.ts.net:4480")
+        p = self.guard(REGRESS_BASE="https://effibit01.tail0abc12.ts.net:4480")
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertIn("STOP", p.stdout + p.stderr)
         p = self.guard(REGRESS_BASE="https://ryzen.example.ts.net:4480", REGRESS_SSH_HOST="effibit01")
@@ -1752,7 +1752,7 @@ class SetFlagTest(FakeSshCase):
             p = self.run_sh("--model", "m", "--set", "apps", *extra, base="")
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertIn("REGRESS_BASE", p.stdout)
-            p = self.run_sh("--model", "m", "--set", "apps", *extra, base="https://effibit01.taile6e66b.ts.net:4480")
+            p = self.run_sh("--model", "m", "--set", "apps", *extra, base="https://effibit01.tail0abc12.ts.net:4480")
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertIn("effibit01", p.stdout)
             p = self.run_sh("--model", "m", "--set", "apps", *extra, REGRESS_SSH_HOST="effibit01")

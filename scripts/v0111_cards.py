@@ -11,13 +11,13 @@ check() runs before every mode: fctl's own run_card.parse_card_fields / resolve_
 lines, no stray field tokens in the prose, accept ends with '&& echo accept-ok', every --filter names a real workspace
 package (pnpm -r ls), `after` keys exist and form no cycle.
 """
-import json, re, subprocess, sys
+import os, json, re, subprocess, sys
 
 BOARD = "trellis-harness"
 REPO = "/home/ngom/fleet-workspaces/trellis-harness/trellis"
 WHO = "t3-claude"
-CHAT_ID = "-1003940830491"
-USER_ID = "510041509"
+CHAT_ID = os.environ["KHEIRA_TG_CHAT"]
+USER_ID = os.environ["KHEIRA_TG_USER"]
 ARGS = sys.argv[1:]
 
 M = "aux/packages/mission"

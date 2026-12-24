@@ -54,7 +54,9 @@ VH=$(git -C "$W" rev-parse --short=12 HEAD:aux/vendor 2>/dev/null)
 CH=/tmp/ryzen-changed-$RID.txt; DL=/tmp/ryzen-deleted-$RID.txt; IC=/tmp/ryzen-lockdiff-$RID.txt; META=/tmp/ryzen-meta-$RID
 : > $CH; : > $DL; : > $IC
 # --- the plan (R209 T10): which commit is the warm tree on Ryzen at, and what changed since?
-SENT=$(ssh -o BatchMode=yes ryzen "wsl -e cat /home/ngomc/kheira-ci/warm/$WB/.sent-commit" 2>/dev/null </dev/null | tr -d '\r\n ')
+[ -n "${RYZEN_USER:-}" ] || { [ -f /home/ngom/.config/kheira/local.env ] && . /home/ngom/.config/kheira/local.env; }   # private settings, not in the repo
+: "${RYZEN_USER:?set RYZEN_USER to the WSL user name on Ryzen}"
+SENT=$(ssh -o BatchMode=yes ryzen "wsl -e cat /home/$RYZEN_USER/kheira-ci/warm/$WB/.sent-commit" 2>/dev/null </dev/null | tr -d '\r\n ')
 python3 -I "$LIB" valid-sha "$SENT" || SENT=
 ANC=no
 if [ -n "$SENT" ] && git -C "$W" merge-base --is-ancestor "$SENT" "$HEADFULL" 2>/dev/null; then
@@ -81,7 +83,7 @@ send_tree() {   # $1 = warm|full|cold: packs and copies the whole tree (or only 
     # the whole repo except docs/ (57 MB of pictures; tests do not read it); gzip -1: every byte sent costs CPU on this box (Cheng 5 Dec load spike)
     git -C "$W" archive --format=tar HEAD $(git -C "$W" ls-tree --name-only HEAD | grep -vx docs) | nice -n 19 tar --delete aux/vendor 2>/dev/null | nice -n 19 gzip -1 > $TAR || return 2
   fi
-  if [ -n "$VH" ] && { [ "$m" != warm ] || [ "$VCH" = 1 ]; } && ! ssh -o BatchMode=yes ryzen "wsl -e test -d /home/ngomc/kheira-ci/vendor-cache/$VH" 2>/dev/null </dev/null; then
+  if [ -n "$VH" ] && { [ "$m" != warm ] || [ "$VCH" = 1 ]; } && ! ssh -o BatchMode=yes ryzen "wsl -e test -d /home/$RYZEN_USER/kheira-ci/vendor-cache/$VH" 2>/dev/null </dev/null; then
     git -C "$W" archive --format=tar HEAD aux/vendor > /tmp/ryzen-vendor-$VH.tar && scp -q -o BatchMode=yes /tmp/ryzen-vendor-$VH.tar ryzen:D:/kheira-ci/vendor-$VH.tar 2>/dev/null
     sz=$(stat -c %s /tmp/ryzen-vendor-$VH.tar 2>/dev/null || echo 0); kb=$((kb + (sz + 1023) / 1024)); rm -f /tmp/ryzen-vendor-$VH.tar
   fi
@@ -95,7 +97,7 @@ export PATH=\$HOME/.local/node/bin:\$HOME/.local/go/bin:\$PATH
 set -u
 CAPBIN=\$HOME/kheira-ci/cap-bin-$RID   # T9: 'node --test' gets $NODE_CAP (node 26 refuses it in NODE_OPTIONS)
 mkdir -p \$CAPBIN && cat > \$CAPBIN/node <<'SHIMEOF'
-$(python3 -I "$LIB" node-shim /home/ngomc/.local/node/bin/node)
+$(python3 -I "$LIB" node-shim /home/$RYZEN_USER/.local/node/bin/node)
 SHIMEOF
 chmod +x \$CAPBIN/node; export PATH=\$CAPBIN:\$PATH
 MODE=$1
@@ -162,7 +164,7 @@ EOF
 }
 scp -q -o BatchMode=yes /home/ngom/trellis-demo/stallguard.sh ryzen:D:/kheira-ci/stallguard.sh 2>/dev/null
 # the guard (lock + idle wait) runs on Ryzen from the library copy shipped with every run
-LOCKF=/home/ngomc/kheira-ci/.testrun.lock; SAMP_PIDF=/tmp/ryzen-samppid-$RID; rm -f $SAMP_PIDF
+LOCKF=/home/$RYZEN_USER/kheira-ci/.testrun.lock; SAMP_PIDF=/tmp/ryzen-samppid-$RID; rm -f $SAMP_PIDF
 scp -q -o BatchMode=yes "$LIB" ryzen:D:/kheira-ci/ryzen_test_lib.py 2>/dev/null
 # host sampler (1 s) on Ryzen for the length of this run only. T9: it starts when the guard prints '=== RUNNING' (after the
 # lock and the idle wait), so another run's load is not counted as ours; stopped by a stop file below, MaxSeconds as net

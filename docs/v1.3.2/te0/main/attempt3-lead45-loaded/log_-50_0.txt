@@ -4,11 +4,11 @@ node:internal/modules/run_main:107
 
 page.goto: Timeout 30000ms exceeded.
 Call log:
-  - navigating to "https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html", waiting until "domcontentloaded"
+  - navigating to "https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html", waiting until "domcontentloaded"
 
     at /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_62565e3c/docs/v1.3.2/te0/echo_e2e.mjs:141:12 {
   log: [
-    '  - navigating to "https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html", waiting until "domcontentloaded"'
+    '  - navigating to "https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html", waiting until "domcontentloaded"'
   ],
   name: 'TimeoutError'
 }

@@ -1425,7 +1425,7 @@ def main():
                             "Blocked: waits for the v1.0.4 card(s) " + ", ".join(f"{k} ({ids.get(k, '?')})" for k in c["after"]) +
                             " to merge first (they edit the same files). Unblock after their merge."], capture_output=True)
         s = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
-                            "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+                            "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", "27249", "--user-id", os.environ["KHEIRA_TG_USER"], "--chat-type", "group",
                             "--delivery-mode", "notify+wake", tid], capture_output=True).returncode
         print(c["key"], tid, c["who"], "blocked" if c["after"] else "ready", "sub", s)
     if not CREATE:

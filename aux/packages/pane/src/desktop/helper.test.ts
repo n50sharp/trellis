@@ -10,7 +10,7 @@ import { runUiaOp, type UiaOpLike } from "./replay.ts";
 function standIn(port: number, token: string, handle: (m: string, p: Record<string, unknown>) => unknown, opts: { silent?: string[] } = {}): net.Socket {
   const s = net.connect(port, "127.0.0.1");
   s.setEncoding("utf8");
-  s.write(JSON.stringify({ hello: true, token, pid: 77, session: 1, user: "ngomc", elevated: false }) + "\n");
+  s.write(JSON.stringify({ hello: true, token, pid: 77, session: 1, user: "winuser", elevated: false }) + "\n");
   let buf = "";
   s.on("data", (d: string) => {
     buf += d;
@@ -38,7 +38,7 @@ test("the hub takes only a helper that opens with its token", async () => {
   await new Promise((r) => bad.on("close", r));
   const good = standIn(port, "tok-123", (m) => (m === "windows" ? [{ handle: "5", title: "Calculator", className: "ApplicationFrameWindow", pid: "9", process: "ApplicationFrameHost" }] : null));
   const c = await hub.helper(2000);
-  assert.deepEqual([c.hello.pid, c.hello.session, c.hello.user], [77, 1, "ngomc"]);
+  assert.deepEqual([c.hello.pid, c.hello.session, c.hello.user], [77, 1, "winuser"]);
   const w = await c.windows();
   assert.deepEqual([w[0]!.handle, w[0]!.pid], ["5", 9]);
   good.destroy();
@@ -119,9 +119,9 @@ test("recording: events come back tagged with their recording and stop with reco
 });
 
 test("task launch: a one-off Interactive, non-elevated task for the user, started, and removed at the end", async () => {
-  const script = registerTaskScript({ scriptPath: "C:\\Program Files\\Trellis\\uia-helper.ps1", port: 51234, tokenFile: "C:\\ProgramData\\Trellis\\uia\\tok", user: "ngomc", taskName: "trellis-uia-ab12" });
+  const script = registerTaskScript({ scriptPath: "C:\\Program Files\\Trellis\\uia-helper.ps1", port: 51234, tokenFile: "C:\\ProgramData\\Trellis\\uia\\tok", user: "winuser", taskName: "trellis-uia-ab12" });
   assert.match(script, /-LogonType Interactive -RunLevel Limited/);
-  assert.match(script, /-UserId 'ngomc'/);
+  assert.match(script, /-UserId 'winuser'/);
   assert.match(script, /-Port 51234/);
   assert.match(script, /Start-ScheduledTask -TaskName \$name/);
   assert.equal(/TrellisAux|TrellisBoot/.test(script), false); // never touches the installed tasks
@@ -138,8 +138,8 @@ test("task launch: a one-off Interactive, non-elevated task for the user, starte
     },
     spawnHelper: () => ({ kill() {} }),
   };
-  const h = await startHelper({ hub, exec, mode: "task", scriptPath: "x.ps1", user: "ngomc", writeTokenFile: async () => "tokfile", timeoutMs: 2000 });
-  assert.equal(h.client.hello.user, "ngomc");
+  const h = await startHelper({ hub, exec, mode: "task", scriptPath: "x.ps1", user: "winuser", writeTokenFile: async () => "tokfile", timeoutMs: 2000 });
+  assert.equal(h.client.hello.user, "winuser");
   await h.stop();
   assert.deepEqual(calls, ["register", "unregister"]);
   await hub.close();
@@ -444,7 +444,7 @@ test("held input: stopping the helper (startHelper().stop and hub.close) sends `
     },
     spawnHelper: () => ({ kill() {} }),
   };
-  const h = await startHelper({ hub, exec, mode: "task", scriptPath: "x.ps1", user: "ngomc", writeTokenFile: async () => "tokfile", timeoutMs: 2000 });
+  const h = await startHelper({ hub, exec, mode: "task", scriptPath: "x.ps1", user: "winuser", writeTokenFile: async () => "tokfile", timeoutMs: 2000 });
   await h.stop();
   assert.deepEqual(seen, ["release", "quit"]);
   await hub.close();
@@ -2254,7 +2254,7 @@ function nc4StandIn(
 ): net.Socket {
   const s = net.connect(port, "127.0.0.1");
   s.setEncoding("utf8");
-  s.write(JSON.stringify({ hello: true, token, pid: 77, session: 1, user: "ngomc", elevated: false }) + "\n");
+  s.write(JSON.stringify({ hello: true, token, pid: 77, session: 1, user: "winuser", elevated: false }) + "\n");
   let buf = "";
   s.on("data", (d: string) => {
     buf += d;

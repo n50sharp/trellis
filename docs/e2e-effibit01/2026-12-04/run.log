@@ -75,7 +75,7 @@ Note: no action w | aux log: {"ts":"2026-12-04T01:31:18.656Z","level":"warn","ms
 18:35:23 [A6] FAIL One question, one answer (page + history) :: answer on screen 2x, 'pong' in history once: True
 18:35:23 [A7] PASS Thinking shows while the agent answers :: 'Thinking' seen while waiting: True
 18:35:31 [A6b] PASS 4 more questions, each answered once (API) :: 4 more questions over the page API: all single answers
-18:35:37 [A8] PASS Agent knows the attached tab is open :: HTTP 200 answer (4 s): ngomeffibit: One app is open right now — the VolitionAgentOS mission control console (ngom-virtualbox.taile6e66b.ts.net:51763), which you opened from your browser. The God's Eye View pane is no longer
+18:35:37 [A8] PASS Agent knows the attached tab is open :: HTTP 200 answer (4 s): ngomeffibit: One app is open right now — the VolitionAgentOS mission control console (ngom-virtualbox.tail0abc12.ts.net:51763), which you opened from your browser. The God's Eye View pane is no longer
 18:35:49 [A12] PASS Agent opens example.com (one pane, no loop error) :: new panes [('example.com', None)]; answer: ngomeffibit: Opened https://example.com in a new pane (p-01M909ZF9YMT19E2XZBNEVS7SJ). It loaded the standard example.com page.
 
 Note: no action was ru

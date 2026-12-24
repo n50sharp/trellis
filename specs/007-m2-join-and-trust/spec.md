@@ -29,7 +29,7 @@ the per-minion scope view (E17, sprint 10; sprint 7 shows both in the CLI and `f
 (E10-S03, sprint 8); DPAPI for the node key on Windows (the state-dir DACL protects it, as today).
 
 ## Environment (owner decisions 2026-11-22 and plan.md)
-- Tailnet `taile6e66b.ts.net`, unchanged from sprint 6. Tags `tag:trellis-overlord`, `tag:trellis-minion` and
+- Tailnet `tail0abc12.ts.net`, unchanged from sprint 6. Tags `tag:trellis-overlord`, `tag:trellis-minion` and
   `tag:trellis-pending`. Grants: owner devices reach everything; pending and minion nodes reach only the overlord on
   tcp 443, 4443 and 4222; overlord to overlord on tcp 4443. No OAuth client, so nothing is retagged. Minions stay
   `tag:trellis-pending` at the tailnet level; natsx already admits both tags.

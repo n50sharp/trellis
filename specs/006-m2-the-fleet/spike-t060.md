@@ -45,7 +45,7 @@ dedicated card with a changelog read, and keep `govulncheck` in CI.
 ## Alternative checked and rejected: use the host's own tailscaled (LocalAPI) instead of tsnet
 
 `tailscale.com/client/local` is 8.2 MiB and 129 packages, and on this box it answered `Status` and
-`WhoIs(100.65.84.84)` -> `ngom-ryzen5800x`, `ngomch@gmail.com` correctly. It is smaller, but it breaks ADR-009 and
+`WhoIs(100.64.0.12)` -> `ngom-ryzen5800x`, `owner@example.com` correctly. It is smaller, but it breaks ADR-009 and
 the coexistence rule (architecture section 3, E34-S01): the node key would be the machine's shared one, any local admin
 process could speak as the node, Trellis would depend on the host's Tailscale setup, and the overlord's
 listeners would sit on a host interface. **Keep tsnet (ADR-009 stands).** The owner's decision to use the current

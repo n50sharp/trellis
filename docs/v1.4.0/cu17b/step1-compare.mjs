@@ -11,7 +11,7 @@ const cases = { "all three set (the bridge)": quiet, "none set": {}, "no DISABLE
 console.log("USER", os.userInfo().username);
 for (const [name, q] of Object.entries(cases)) {
   await new Promise((done) => {
-    const c = spawn("C:\\Users\\ngomc\\.local\\bin\\claude.exe", ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    const c = spawn("C:\\Users\\winuser\\.local\\bin\\claude.exe", ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--mcp-config", '{"mcpServers":{}}'],
       { env: { ...clean, ...off, ...q }, windowsHide: true });
     let buf = "";

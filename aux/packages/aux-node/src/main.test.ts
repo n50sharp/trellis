@@ -107,9 +107,9 @@ test("R52+R53: minion page_url flows through announce -> wrapMissionsCoreWithPag
   const served = await publishMinionPage({
     port: 4480,
     exec: async () => ({ ok: true }),
-    readStatus: async () => JSON.stringify({ Self: { DNSName: "linux-minion.taile6e66b.ts.net.", TailscaleIPs: ["100.64.0.2"] } }),
+    readStatus: async () => JSON.stringify({ Self: { DNSName: "linux-minion.tail0abc12.ts.net.", TailscaleIPs: ["100.64.0.2"] } }),
   });
-  assert.equal(served.url, "https://linux-minion.taile6e66b.ts.net:4480/mission/");
+  assert.equal(served.url, "https://linux-minion.tail0abc12.ts.net:4480/mission/");
 
   const announcer = await announceMinionPageUrl({
     url: served.url!,
@@ -127,7 +127,7 @@ test("R52+R53: minion page_url flows through announce -> wrapMissionsCoreWithPag
   const teamRes = await httpReq(canvas.socketPath, "GET", "/mission/api/team");
   assert.equal(teamRes.status, 200);
   const team = JSON.parse(teamRes.text) as { members: Array<{ member_id: string; page_url?: string }> };
-  assert.equal(team.members[0]?.page_url, "https://linux-minion.taile6e66b.ts.net:4480/mission/");
+  assert.equal(team.members[0]?.page_url, "https://linux-minion.tail0abc12.ts.net:4480/mission/");
 
   announcer.close();
   wrapped.close();

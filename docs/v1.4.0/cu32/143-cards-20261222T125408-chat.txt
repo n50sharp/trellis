@@ -4,7 +4,7 @@
 [None] Card 1 · used skill_view "osiris-route-directions" -> failed: E_NOT_FOUND no skill named "osiris-route-directions"; list the skills to see the names
 [None] Card 1: still working on it (1:00 so far; last: E_NOT_FOUND no skill named "osiris-route-directions"; list the skills to see the names).
 [None] Card 1 · read the page -> ok
-[None] Card 1 · used skills_list -> ok: fleet-console-read v16: Read a named agent's model (e.g. #Scout) from the fleet console at https://ngom-virtualbox.taile6e66b.ts.net:51763/…
+[None] Card 1 · used skills_list -> ok: fleet-console-read v16: Read a named agent's model (e.g. #Scout) from the fleet console at https://ngom-virtualbox.tail0abc12.ts.net:51763/…
 [None] OSIRIS Directions (DRIVE) for Marina Bay Sands → Sentosa shows "18 min" and "8.1 km", via Keppel Road/吉宝路. Start box "Marina Bay Sands", destination box "Sentosa".
 [None] Card 1 · noted a finding: "OSIRIS Directions (DRIVE) for Marina Bay Sands → Sentosa shows "18 min" and "8.…" -> ok: finding f-44572fd5-e1e0-43b0-b1b7-9e01cac1e209 recorded
 [None] Card 1 · read the page -> ok

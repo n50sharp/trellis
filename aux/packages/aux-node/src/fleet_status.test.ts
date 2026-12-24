@@ -11,7 +11,7 @@ import { announceMinionPageUrl, createFleetStatusTracker, wrapMissionsCoreWithPa
 test("announceMinionPageUrl sends terminal.out with page_url via fleet.send", async () => {
   const sent: Array<{ method: string; params: unknown }> = [];
   const handle = await announceMinionPageUrl({
-    url: "https://minion-1.taile6e66b.ts.net:4480/mission/",
+    url: "https://minion-1.tail0abc12.ts.net:4480/mission/",
     call: async (method, params) => {
       sent.push({ method, params });
       return { outbox_seq: 1 };
@@ -23,7 +23,7 @@ test("announceMinionPageUrl sends terminal.out with page_url via fleet.send", as
   assert.equal(sent[0]!.method, "fleet.send");
   const p = sent[0]!.params as { kind: string; payload: Record<string, unknown> };
   assert.equal(p.kind, "terminal.out");
-  assert.equal(p.payload.page_url, "https://minion-1.taile6e66b.ts.net:4480/mission/");
+  assert.equal(p.payload.page_url, "https://minion-1.tail0abc12.ts.net:4480/mission/");
   assert.equal(p.payload.decision, "permit");
   assert.equal(p.payload.exit_code, 0);
   assert.equal(p.payload.truncated, false);
@@ -35,11 +35,11 @@ test("createFleetStatusTracker records page_url per node, persists to stateDir, 
   try {
     const tracker = createFleetStatusTracker({
       stateDir,
-      overlordPageUrl: async () => "https://ov.taile6e66b.ts.net/mission/",
+      overlordPageUrl: async () => "https://ov.tail0abc12.ts.net/mission/",
     });
 
-    assert.equal(tracker.record("n1", "terminal.out", { page_url: "https://m1.taile6e66b.ts.net:4480/mission/" }), true);
-    assert.equal(tracker.record("n2", "hello", { page_url: "https://m2.taile6e66b.ts.net:4480/mission/" }), true);
+    assert.equal(tracker.record("n1", "terminal.out", { page_url: "https://m1.tail0abc12.ts.net:4480/mission/" }), true);
+    assert.equal(tracker.record("n2", "hello", { page_url: "https://m2.tail0abc12.ts.net:4480/mission/" }), true);
     assert.equal(tracker.record("n3", "terminal.out", { page_url: "javascript:alert(1)" }), false);
 
     const enriched = (await tracker.enrich({
@@ -47,9 +47,9 @@ test("createFleetStatusTracker records page_url per node, persists to stateDir, 
       nodes: [{ node_id: "n1", state: "active" }, { node_id: "n2", state: "active" }, { node_id: "n3", state: "active" }],
     })) as { overlord_page_url?: string; nodes: Array<{ node_id: string; page_url?: string }> };
 
-    assert.equal(enriched.overlord_page_url, "https://ov.taile6e66b.ts.net/mission/");
-    assert.equal(enriched.nodes[0]!.page_url, "https://m1.taile6e66b.ts.net:4480/mission/");
-    assert.equal(enriched.nodes[1]!.page_url, "https://m2.taile6e66b.ts.net:4480/mission/");
+    assert.equal(enriched.overlord_page_url, "https://ov.tail0abc12.ts.net/mission/");
+    assert.equal(enriched.nodes[0]!.page_url, "https://m1.tail0abc12.ts.net:4480/mission/");
+    assert.equal(enriched.nodes[1]!.page_url, "https://m2.tail0abc12.ts.net:4480/mission/");
     assert.equal(enriched.nodes[2]!.page_url, undefined);
 
     // Reload from stateDir
@@ -57,7 +57,7 @@ test("createFleetStatusTracker records page_url per node, persists to stateDir, 
     const after = (await reloaded.enrich({ nodes: [{ node_id: "n1", state: "active" }] })) as {
       nodes: Array<{ node_id: string; page_url?: string }>;
     };
-    assert.equal(after.nodes[0]!.page_url, "https://m1.taile6e66b.ts.net:4480/mission/");
+    assert.equal(after.nodes[0]!.page_url, "https://m1.tail0abc12.ts.net:4480/mission/");
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
@@ -106,7 +106,7 @@ test("wrapMissionsCoreWithPageUrls subscribes to hello + terminal.out and enrich
 test("announceMinionPageUrl re-announces on the refresh timer so an overlord restart recovers the URL (D30)", async () => {
   let n = 0;
   const handle = await announceMinionPageUrl({
-    url: "https://m.taile6e66b.ts.net:4480/mission/",
+    url: "https://m.tail0abc12.ts.net:4480/mission/",
     refreshMs: 10,
     call: async () => {
       n++;

@@ -12,7 +12,7 @@ goal (a mission needing a new app driver ends with one approve card and the miss
 it needs, Windows made permanent (service, signed, Defender on), Telegram push for alerts and approvals.
 Builders: t3-claude for core/Go, Windows, e2e and the cards that hold a boundary; t3-agy (about one card in three)
 for self-contained aux/UI cards. Card ids continue from T135 (T121-T134 are sprint 11)."""
-import json, re, subprocess, sys
+import os, json, re, subprocess, sys
 from collections import OrderedDict
 
 BOARD = "trellis-harness"
@@ -836,7 +836,7 @@ def create(wave, topic):
                            capture_output=True)
         tid = json.loads(p.stdout[p.stdout.index("{"):])["id"]
         rc_sub = subprocess.run(["hermes", "kanban", "--board", BOARD, "notify-subscribe", "--platform",
-                                 "telegram", "--chat-id=-1003940830491", "--thread-id", topic, "--user-id", "510041509",
+                                 "telegram", "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", topic, "--user-id", os.environ["KHEIRA_TG_USER"],
                                  "--chat-type", "group", "--delivery-mode", "notify+wake", tid],
                                 capture_output=True).returncode
         print(c["cid"], tid, who(c), "sub_rc", rc_sub)

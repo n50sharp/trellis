@@ -1189,7 +1189,7 @@ CARDS += [
   title="v1.2.0 K13 /stop typed in a mission's chat stops the mission, not only the chat's turn (owner report)",
   owns=[MI + "assist/commands.ts", MI + "assist/commands.test.ts", MI + "assist/api.ts", MI + "assist/api.test.ts", MI + "assist/assist.ts", MI + "assist/assist.test.ts", LEARN],
   accept=ACC("mission"),
-  steps=["Why: item K13 (owner report, Cheng 14 Dec, mission test1): 'when I asked to /stop it stopped but somehow the mission continued for a long while before it stopped'. Found in code and the Ryzen log (aux log 14 Dec): the chat's /stop (assist/commands.ts runChatCommand, POST /mission/api/assist/command) 'ends the running turn and closes its open approvals' and answers 'Stopped.' - it never stops the mission's RUN. The run ended only when the Stop button was pressed ('mission run ended ... stopped by ngomch ... the mission was stopped while it was running' 21:53:36; effibit01 acknowledged 5 s later). So the chat said Stopped while the mission kept working. "
+  steps=["Why: item K13 (owner report, Cheng 14 Dec, mission test1): 'when I asked to /stop it stopped but somehow the mission continued for a long while before it stopped'. Found in code and the Ryzen log (aux log 14 Dec): the chat's /stop (assist/commands.ts runChatCommand, POST /mission/api/assist/command) 'ends the running turn and closes its open approvals' and answers 'Stopped.' - it never stops the mission's RUN. The run ended only when the Stop button was pressed ('mission run ended ... stopped by owner ... the mission was stopped while it was running' 21:53:36; effibit01 acknowledged 5 s later). So the chat said Stopped while the mission kept working. "
          "(Not yet reproduced by a failing test: step 3 reproduces it first.)",
          "Make /stop in a MISSION's chat (the command carries mission_id) also stop that mission's run, the same as the Stop button and the words 'stop' typed to the task do (runner halt: the in-flight step, a watch, the agent's turn; no later step runs), and say so plainly in the reply: 'Stopped. The mission test1 is stopped; nothing more will run.' In the Overlord chat or a machine's chat /stop keeps today's meaning (the chat's own turn) and the reply says it did not stop any mission, naming that the Stop button does. Never stop another mission's run.",
          "Tests first, each failing before: /stop with a mission_id stops that mission's run (and a step in flight ends, none after); the reply names the mission; /stop in the Overlord chat leaves running missions alone and says so; a different mission is untouched. " + TR("trail grep 'runChatCommand' aux/packages", "trail callers cancelForChat"),
@@ -2155,7 +2155,7 @@ def main():
             sys.exit(f"{c['key']}: create failed: {p.stderr or p.stdout}")
         tid = json.loads(p.stdout[p.stdout.index("{"):])["id"]
         s = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
-                            "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+                            "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", "27249", "--user-id", os.environ["KHEIRA_TG_USER"], "--chat-type", "group",
                             "--delivery-mode", "notify+wake", tid], capture_output=True).returncode
         print(c["key"], tid, c["who"], "ready", "sub", s)
     if CREATE:

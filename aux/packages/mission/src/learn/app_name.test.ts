@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { appDisplayName, looksLikeAddress } from "./app_name.ts";
 
 test("looksLikeAddress: addresses", () => {
-  for (const t of ["127.0.0.1:42003", "http://127.0.0.1:42003/", "ngom-virtualbox.taile6e66b.ts.net", "localhost:3000", "[::1]:8080"]) assert.equal(looksLikeAddress(t), true, t);
+  for (const t of ["127.0.0.1:42003", "http://127.0.0.1:42003/", "ngom-virtualbox.tail0abc12.ts.net", "localhost:3000", "[::1]:8080"]) assert.equal(looksLikeAddress(t), true, t);
 });
 
 test("looksLikeAddress: real names", () => {
@@ -22,7 +22,7 @@ test("appDisplayName: a non-address title is used", () => {
 
 test("appDisplayName: the owner's cases", () => {
   assert.equal(appDisplayName({ title: "127.0.0.1:42003", pageTitle: "God's Eye View" }), "God's Eye View");
-  assert.equal(appDisplayName({ title: "ngom-virtualbox.taile6e66b.ts.net", pageTitle: "Mission Control" }), "Mission Control");
+  assert.equal(appDisplayName({ title: "ngom-virtualbox.tail0abc12.ts.net", pageTitle: "Mission Control" }), "Mission Control");
 });
 
 test("appDisplayName: only address titles falls back to the host of the url", () => {
@@ -42,7 +42,7 @@ test("D104 appDisplayName friendly: the page title wins, and a title that is onl
   assert.equal(appDisplayName({ title: "example.org", url: "https://example.org/", friendly: true }), "Example");
   assert.equal(appDisplayName({ title: "www.nytimes.com", url: "https://www.nytimes.com/section", friendly: true }), "Nytimes");
   assert.equal(appDisplayName({ title: "bbc.co.uk", url: "https://www.bbc.co.uk/news", friendly: true }), "Bbc");
-  assert.equal(appDisplayName({ title: "ngom-virtualbox.taile6e66b.ts.net", url: "https://ngom-virtualbox.taile6e66b.ts.net/", friendly: true }), "Ngom Virtualbox");
+  assert.equal(appDisplayName({ title: "ngom-virtualbox.tail0abc12.ts.net", url: "https://ngom-virtualbox.tail0abc12.ts.net/", friendly: true }), "Ngom Virtualbox");
   assert.equal(appDisplayName({ title: "127.0.0.1:47811", url: "http://127.0.0.1:47811/late-title", friendly: true }), "Local app on port 47811");
   assert.equal(appDisplayName({ url: "http://localhost/", friendly: true }), "Local app");
   for (const o of [{ url: "http://127.0.0.1:47811" }, { title: "http://127.0.0.1:47811", url: "http://127.0.0.1:47811/x" }, { url: "https://example.org/a" }]) {

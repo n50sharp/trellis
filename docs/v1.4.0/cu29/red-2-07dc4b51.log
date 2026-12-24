@@ -788,7 +788,7 @@ test at src/desktop/helper.test.ts:186:1
     "# Windows Terminal. Same lists and texts as closeRefusal in helper.ts. Whether Kheira opened the window is the caller's to check.\n" +
     "$script:closeRefusedToo = @('windowsterminal', 'openconsole')"
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:204:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:204:10)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -807,9 +807,9 @@ test at src/desktop/helper.test.ts:186:1
 test at src/desktop/helper.test.ts:965:3
 ✖ cu22: an open window with the right title of another program is never reused (1133.603901ms)
   AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
-      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1030:3
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at noWindow (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1030:3
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -828,9 +828,9 @@ test at src/desktop/helper.test.ts:965:3
 test at src/desktop/helper.test.ts:965:3
 ✖ cu22: the open window of another Windows user is never reused (1055.748764ms)
   AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
-      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1033:3
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at noWindow (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1033:3
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -849,9 +849,9 @@ test at src/desktop/helper.test.ts:965:3
 test at src/desktop/helper.test.ts:965:3
 ✖ cu22: an open window whose owner cannot be read is never reused (1151.619065ms)
   AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
-      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1036:3
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at noWindow (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1036:3
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -870,9 +870,9 @@ test at src/desktop/helper.test.ts:965:3
 test at src/desktop/helper.test.ts:965:3
 ✖ cu22: a new window of another Windows user is never the answer (1254.403543ms)
   AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
-      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1039:3
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at noWindow (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1039:3
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -891,9 +891,9 @@ test at src/desktop/helper.test.ts:965:3
 test at src/desktop/helper.test.ts:965:3
 ✖ cu22: a new window whose owner cannot be read, and that Windows does not say runs as administrator, is never the answer (1189.50186ms)
   AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
-      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1042:3
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at noWindow (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1042:3
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -912,9 +912,9 @@ test at src/desktop/helper.test.ts:965:3
 test at src/desktop/helper.test.ts:965:3
 ✖ cu22: a browser started with a web address never takes the owner's open browser window (1123.537959ms)
   AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
-      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1050:3
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at noWindow (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1050:3
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -933,9 +933,9 @@ test at src/desktop/helper.test.ts:965:3
 test at src/desktop/helper.test.ts:965:3
 ✖ cu22: a Start menu entry with arguments never takes another app's window of the same program (1206.152464ms)
   AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
-      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1055:3
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at noWindow (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1055:3
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -954,9 +954,9 @@ test at src/desktop/helper.test.ts:965:3
 test at src/desktop/helper.test.ts:965:3
 ✖ cu22: File Explorer never answers the desktop or the taskbar (1300.125501ms)
   AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
-      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1059:3
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
+      at noWindow (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1059:3
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:965:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -975,10 +975,10 @@ test at src/desktop/helper.test.ts:965:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: the apps list drops an entry whose program is gone and adds programs found only as Start menu shortcut files and App Paths (1188.369737ms)
   AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
-      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
-      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1605:27
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at appsOf (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1605:27
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -996,9 +996,9 @@ test at src/desktop/helper.test.ts:1552:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: an empty Windows list still gives the shortcut files; no shortcut folder and no App Paths still gives Windows' list (1188.879759ms)
   AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
-      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1620:20
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at appsOf (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1620:20
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1017,10 +1017,10 @@ test at src/desktop/helper.test.ts:1552:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: nf01 nf02: 'Blender' and 'Blender 5.3' resolve on the stale machine to Blender 5.3's program, started as a program (1201.121017ms)
   AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
-      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
-      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1625:98
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at appsOf (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1625:98
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1038,10 +1038,10 @@ test at src/desktop/helper.test.ts:1552:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: nf05 nf06: blender.exe, blender-launcher.exe and blender-launcher resolve to Blender 5.3's program (1165.558093ms)
   AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
-      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
-      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1629:113
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at appsOf (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1629:113
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1059,10 +1059,10 @@ test at src/desktop/helper.test.ts:1552:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: nf07 nf08: excel.exe resolves by App Paths to Excel's program; googleearth.exe to the Start menu's Google Earth Pro (1073.272652ms)
   AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
-      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
-      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1633:56
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at appsOf (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1633:56
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1080,10 +1080,10 @@ test at src/desktop/helper.test.ts:1552:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: nf29: 'Blend' on the stale machine names the two real apps, never Blender 3.5 (1030.643566ms)
   AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
-      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
-      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1638:40
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at appsOf (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1638:40
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1101,10 +1101,10 @@ test at src/desktop/helper.test.ts:1552:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: nf04: 'Blender 3.5' on the stale machine matches nothing, and the 3.5 Start menu id from an older list starts nothing (1050.426257ms)
   AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
-      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
-      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1643:46
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at appsOf (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1643:46
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1122,10 +1122,10 @@ test at src/desktop/helper.test.ts:1552:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: nf01: 'Blender' on the stale machine starts Blender 5.3's program and answers the Blender window its launcher opened (1055.962752ms)
   AssertionError [ERR_ASSERTION]: the helper's apps list did not answer: {"ok":false,"code":"no_apps_list","message":"the helper has no StartAppsList: its apps list is Get-StartApps alone"}
-      at appsOf (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
-      at stale (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1655:64
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at appsOf (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1548:10)
+      at stale (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1596:51)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1655:64
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1143,9 +1143,9 @@ test at src/desktop/helper.test.ts:1552:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: nf10 nf11: the unquoted full path with spaces starts that program and answers its window (3.63225ms)
   AssertionError [ERR_ASSERTION]: C:\Program Files\Blender Foundation\Blender 5.3\blender.exe: A program to start must be a .exe file.
-      at resolved (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1600:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1662:31
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at resolved (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1600:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1662:31
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1169,9 +1169,9 @@ test at src/desktop/helper.test.ts:1552:3
   + 'uia_no_window'
   - '264310'
   
-      at answers (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:971:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1681:5
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at answers (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:971:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1681:5
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1195,8 +1195,8 @@ test at src/desktop/helper.test.ts:1552:3
   + 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'
   - `Windows did not open Blender 5.3: it showed its own window "Problem with Shortcut" instead: The item 'blender-launcher.exe' that this shortcut refers to has been changed or moved, so this shortcut will no longer work properly. Do you want to delete this shortcut? Kheira answered nothing; that window is still on the screen for you.`
   
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1693:10
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1693:10
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1220,8 +1220,8 @@ test at src/desktop/helper.test.ts:1552:3
   + 'started, but no window appeared in 15 s (it may be asking for administrator rights on the screen)'
   - 'Windows did not open Blender 5.3: it showed its own window "Documents" instead. Kheira answered nothing; that window is still on the screen for you.'
   
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1700:10
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1700:10
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1240,9 +1240,9 @@ test at src/desktop/helper.test.ts:1552:3
 test at src/desktop/helper.test.ts:1552:3
 ✖ cu29: 'administrator rights' is said only when Windows says the started program runs as administrator (1139.150879ms)
   AssertionError [ERR_ASSERTION]: answered uia_no_window: started, but no window appeared in 15 s (it may be asking for administrator rights on the screen) after 15 s
-      at noWindow (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
-      at file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1710:3
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
+      at noWindow (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:978:10)
+      at file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1710:3
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/helper.test.ts:1552:49)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1270,7 +1270,7 @@ test at src/desktop/launch.test.ts:233:1
       title: 'Blender 5.3'
     }
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:237:12)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:237:12)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1291,8 +1291,8 @@ test at src/desktop/launch.test.ts:241:1
   
   false !== true
   
-      at ok (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:25:10)
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:243:36)
+      at ok (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:25:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:243:36)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1319,7 +1319,7 @@ test at src/desktop/launch.test.ts:249:1
   -   exe: 'C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE'
     }
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:252:12)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:252:12)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1340,8 +1340,8 @@ test at src/desktop/launch.test.ts:276:1
   
   false !== true
   
-      at ok (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:25:10)
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:278:15)
+      at ok (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:25:10)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:278:15)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1359,8 +1359,8 @@ test at src/desktop/launch.test.ts:276:1
 test at src/desktop/launch.test.ts:295:1
 ✖ cu29 nf10: launchDesktopApp sends the whole unquoted path to the layer, with no Start menu list (0.355713ms)
   Error [UiaError]: A program to start must be a .exe file.
-      at launchDesktopApp (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.ts:224:33)
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:298:19)
+      at launchDesktopApp (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.ts:224:33)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:298:19)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -1381,7 +1381,7 @@ test at src/desktop/launch.test.ts:303:1
   -   title: 'Calculator'
     }
   
-      at TestContext.<anonymous> (file:///home/ngomc/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:305:12)
+      at TestContext.<anonymous> (file:///home/winuser/kheira-ci/runs/07dc4b510e-2431802/aux/packages/pane/src/desktop/launch.test.ts:305:12)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)

@@ -237,7 +237,7 @@ scp -q "${K}/coord.token" "${WIN_HOST}:e2e006-coord.token"
 mkdir -p "${ROOT}/docs"
 OUT="${ROOT}/docs/e2e006-windows.txt"
 set +e
-timeout 1800 ssh "${WIN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\ngomc\\e2e006-go.ps1" 2>&1 \
+timeout 1800 ssh "${WIN_HOST}" "powershell -NoProfile -ExecutionPolicy Bypass -File e2e006-go.ps1" 2>&1 \
   | grep -v -E "post-quantum|store now|server may need|^\*\*" \
   | tr -d '\r' \
   | tee "${OUT}"

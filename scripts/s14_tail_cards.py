@@ -18,7 +18,7 @@ of built credit, plus AUX-PKG (3, found while mapping: the install lines install
 Builders: t3-claude for core/Go, e2e, packaging, the contracts card and the wiring cards; t3-agy (about one card in
 three) for self-contained aux/UI cards. Card ids continue from T169 (T155-T168 are sprint 13,
 scripts/s13_trust_cards.py)."""
-import json, re, subprocess, sys
+import os, json, re, subprocess, sys
 from collections import OrderedDict
 
 BOARD = "trellis-harness"
@@ -1094,7 +1094,7 @@ def create(wave, topic):
                            capture_output=True)
         tid = json.loads(p.stdout[p.stdout.index("{"):])["id"]
         rc_sub = subprocess.run(["hermes", "kanban", "--board", BOARD, "notify-subscribe", "--platform",
-                                 "telegram", "--chat-id=-1003940830491", "--thread-id", topic, "--user-id", "510041509",
+                                 "telegram", "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", topic, "--user-id", os.environ["KHEIRA_TG_USER"],
                                  "--chat-type", "group", "--delivery-mode", "notify+wake", tid],
                                 capture_output=True).returncode
         print(c["cid"], tid, who(c), "sub_rc", rc_sub)

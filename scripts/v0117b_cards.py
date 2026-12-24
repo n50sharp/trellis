@@ -111,7 +111,7 @@ def main():
         subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "comment", tid,
                         "Blocked: waits for the v0.11.7 card(s) d66 (t_e0b0cd19), r103 (t_386c00c3) to merge first (they edit the same files). Unblock after their merge."], capture_output=True)
         s = subprocess.run(["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
-                            "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+                            "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", "27249", "--user-id", os.environ["KHEIRA_TG_USER"], "--chat-type", "group",
                             "--delivery-mode", "notify+wake", tid], capture_output=True).returncode
         print(c["key"], tid, c["who"], "blocked", "sub", s)
     if not CREATE:

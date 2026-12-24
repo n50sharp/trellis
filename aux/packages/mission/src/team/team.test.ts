@@ -94,20 +94,20 @@ test("R53: team.list carries page_url from fleetStatus nodes and overlord_page_u
       fleetStatus: async () => ({
         node_id: "ov-1",
         host: "ryzen",
-        overlord_page_url: "https://ryzen.taile6e66b.ts.net/mission/",
+        overlord_page_url: "https://ryzen.tail0abc12.ts.net/mission/",
         nodes: [
-          { node_id: "n-1", state: "active", page_url: "https://minion-1.taile6e66b.ts.net:4480/mission/" },
+          { node_id: "n-1", state: "active", page_url: "https://minion-1.tail0abc12.ts.net:4480/mission/" },
         ],
       }),
     });
     await team.save({ members: [{ member_id: "m1", name: "Linux Minion" }, { member_id: "m2", name: "Offline" }] });
     const l = await team.list();
-    assert.equal(l.members[0]!.page_url, "https://minion-1.taile6e66b.ts.net:4480/mission/");
+    assert.equal(l.members[0]!.page_url, "https://minion-1.tail0abc12.ts.net:4480/mission/");
     assert.equal(l.members[1]!.page_url, undefined);
     assert.deepEqual(l.overlord, {
       name: "ryzen",
       node_id: "ov-1",
-      page_url: "https://ryzen.taile6e66b.ts.net/mission/",
+      page_url: "https://ryzen.tail0abc12.ts.net/mission/",
     });
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });

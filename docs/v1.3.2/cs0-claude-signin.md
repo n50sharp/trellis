@@ -35,18 +35,18 @@ Nothing was started, stopped, installed or signed in. No credential file was ope
    C:\ProgramData\Trellis\core\ledger.db ...` and `47432 SYSTEM "C:\Program Files\Trellis\bin\node.exe"
    "C:\ProgramData\Trellis\aux\b\node_modules\@trellis\aux-node\src\main.js" --socket \\.\pipe\trellis`.
 2. VERIFIED. Cheng's own login exists, SYSTEM's does not:
-   `C:\Users\ngomc\.claude\.credentials.json exists=True`,
+   `C:\Users\winuser\.claude\.credentials.json exists=True`,
    `C:\Windows\System32\config\systemprofile\.claude\.credentials.json exists=False`.
 3. VERIFIED. SYSTEM's Claude Code ran at both failure times. `systemprofile\.claude` holds `backups` and `plugins`
    written `17/12/2026 9:52:14 pm` (13:52:14Z) and `sessions` written `17/12/2026 10:07:38 pm` (14:07:38Z).
    The worker failures in the aux log are at `13:52:22.684Z` and `14:07:41.453Z`
    (`docs/v1.3.2/mr0/ryzen-aux-2026-12-17.log`, lines 8 and 10). Each is 3 to 8 seconds after SYSTEM's `claude` ran.
-4. VERIFIED. SYSTEM finds `claude` through the machine PATH, which holds `C:\Users\ngomc\.local\bin`
-   (`where.exe claude` -> `C:\Users\ngomc\.local\bin\claude.exe`). So SYSTEM runs Cheng's copy of the program, with
+4. VERIFIED. SYSTEM finds `claude` through the machine PATH, which holds `C:\Users\winuser\.local\bin`
+   (`where.exe claude` -> `C:\Users\winuser\.local\bin\claude.exe`). So SYSTEM runs Cheng's copy of the program, with
    SYSTEM's home folder, and so with SYSTEM's (empty) login.
 5. VERIFIED. SYSTEM's Claude folder is readable only by SYSTEM and Administrators:
    `icacls ...\systemprofile\.claude` -> `NT AUTHORITY\SYSTEM:(I)(OI)(CI)(F)`, `BUILTIN\Administrators:(I)(OI)(CI)(F)`.
-6. GUESS (strong). Cheng ran `claude auth login` in his own terminal, as `ngomc`. That signed in `ngomc`, which Kheira
+6. GUESS (strong). Cheng ran `claude auth login` in his own terminal, as `winuser`. That signed in `winuser`, which Kheira
    never uses. Every hint Kheira shows says exactly that: "Run claude auth login on this machine" (code below).
 7. NOT VERIFIED. What Welcome's Claude status line showed on 17 Dec. The probe runs in aux (SYSTEM), so by code it
    should have said "installed, but not signed in". I did not call the route on Ryzen.
@@ -162,8 +162,8 @@ it into Welcome. aux writes it to the waiting `claude` and closes stdin. When `c
 
 ### B. Keep Claude Code's own login and make Kheira use Cheng's login folder
 
-Point Kheira's `claude` at Cheng's folder (`CLAUDE_CONFIG_DIR=C:\Users\ngomc\.claude`), or move Ryzen to the user
-install (`TrellisBoot-User`, runs as `ngomc`, `packaging/get/install.ps1:22-23`) so every agent runs as Cheng.
+Point Kheira's `claude` at Cheng's folder (`CLAUDE_CONFIG_DIR=C:\Users\winuser\.claude`), or move Ryzen to the user
+install (`TrellisBoot-User`, runs as `winuser`, `packaging/get/install.ps1:22-23`) so every agent runs as Cheng.
 - Where the secret lives: Cheng's `~/.claude`. Who can read it: Cheng, and SYSTEM (all of it).
 - Refresh / expiry: two programs refresh one login: Cheng's own Claude Code and Kheira's. When Claude rotates the
   refresh token, one side can be left with a dead token (the stale-lock bug Hermes works around, line 16). GUESS on how
@@ -228,7 +228,7 @@ OWNER DECIDES (before cs1):
 3. Minions: each machine must sign in with its own Claude Code (K54 G1). Should the Overlord's Welcome offer
    "Sign in to Claude" for a minion too (the link comes from the minion's `claude`, the code is sent to it), or does
    each minion sign in from its own Welcome? cs1 as cut covers the Overlord only.
-4. Watch out, separate from sign-in: SYSTEM runs `claude.exe` from `C:\Users\ngomc\.local\bin` because the machine PATH
+4. Watch out, separate from sign-in: SYSTEM runs `claude.exe` from `C:\Users\winuser\.local\bin` because the machine PATH
    holds that folder (line 4). A program in a user's own folder run as SYSTEM is a security hole (whoever can write that
    folder runs code as SYSTEM). Fix it now (install Claude Code for all users and point Kheira at that path), later, or
    accept it on Ryzen?
@@ -297,6 +297,6 @@ I do not cut it without Cheng's word.
 - VERIFIED: one bridge for all agents, per-request `claude`, env stripping (code lines above).
 - VERIFIED: `claude auth login` prints the link and waits for a pasted code without a terminal; `claude setup-token`
   does not (run on this box, throwaway home).
-- GUESS: Cheng signed in as `ngomc` in his own terminal (fits every fact; not asked).
+- GUESS: Cheng signed in as `winuser` in his own terminal (fits every fact; not asked).
 - NOT VERIFIED: that a real pasted code through stdin finishes the login (19); Windows SYSTEM output lines (20); what
   Welcome showed on 17 Dec (7). cs1's live check covers 19 and 20.

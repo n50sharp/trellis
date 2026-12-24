@@ -1,4 +1,4 @@
-  3731ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+  3731ms NAV https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html
  19830ms PAGE CLOSE
  19832ms CONTEXT CLOSE
  19833ms BROWSER DISCONNECTED
@@ -8,11 +8,11 @@ node:internal/modules/run_main:107
 
 page.goto: Target page, context or browser has been closed
 Call log:
-  - navigating to "https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html", waiting until "domcontentloaded"
+  - navigating to "https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html", waiting until "domcontentloaded"
 
     at /home/ngom/fleet-workspaces/trellis-harness/.factory/worktrees/t_62565e3c/docs/v1.3.2/te0/echo_e2e.mjs:142:12 {
   log: [
-    '  - navigating to "https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html", waiting until "domcontentloaded"'
+    '  - navigating to "https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html", waiting until "domcontentloaded"'
   ]
 }
 

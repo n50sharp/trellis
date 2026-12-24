@@ -1,4 +1,4 @@
-  1635ms NAV https://trellis-overlord-ryzen.taile6e66b.ts.net/mission/static/operate.html
+  1635ms NAV https://trellis-overlord-ryzen.tail0abc12.ts.net/mission/static/operate.html
  16540ms console error Failed to load resource: the server responded with a status of 404 (Not Found)
  21546ms PAGE CLOSE
 node:internal/modules/run_main:107

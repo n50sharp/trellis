@@ -179,7 +179,7 @@ class V1bReleaseScanTests(unittest.TestCase):
     def test_planted_owner_tailnet_host_is_still_caught_next_to_an_allowed_docs_example(self):
         make_tar(self.tree / "aux-linux-amd64.tar", {
             # the allowed docs example (exact value) and a planted real tailnet host in the SAME file
-            "packages/aux-node/src/tailnet.ts": "// e.g. https://host.tailnet.ts.net\nconst h = 'build-box.taile6e66b.ts.net';\n",
+            "packages/aux-node/src/tailnet.ts": "// e.g. https://host.tailnet.ts.net\nconst h = 'build-box.tail0abc12.ts.net';\n",
             "node_modules/@trellis/aux-node/src/tailnet.js": "// e.g. https://host.tailnet.ts.net\n",
         })
         res = run_scan(self.tree, "--denylist", "/nonexistent/denylist.txt")
@@ -187,7 +187,7 @@ class V1bReleaseScanTests(unittest.TestCase):
         hits = hits_of(res)
         self.assertEqual(len(hits), 1, res.stdout)
         self.assertIn("packages/aux-node/src/tailnet.ts:2: [tailnet_host]", hits[0])
-        self.assertNotIn("taile6e66b", res.stdout + res.stderr)
+        self.assertNotIn("tail0abc12", res.stdout + res.stderr)
 
     def test_manifest_sha256_values_are_not_wallet_addresses(self):
         digest = "bc1" + "0123456789abcdef" * 3 + "0123456789abc"  # 64 hex, starts like a bech32 address
@@ -252,7 +252,7 @@ class V1bReleaseScanTests(unittest.TestCase):
 
     def test_app_name_source_no_longer_names_the_owner_tailnet_host(self):
         text = (REPO / "aux/packages/mission/src/learn/app_name.ts").read_text(encoding="utf-8")
-        self.assertNotIn("taile6e66b", text)
+        self.assertNotIn("tail0abc12", text)
         self.assertNotIn("ngom", text.lower())
         self.assertIn("my-box.example-tailnet.ts.net", text)
 

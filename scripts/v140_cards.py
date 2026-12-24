@@ -30,7 +30,7 @@ DESIGN = D + "cu0-computer-use-design.md"
 F = "/home/ngom/.local/bin/kheira-accept"
 FACTORY = ("t3-claude", "t3-agy")
 SUBSCRIBE = ["hermes", "kanban", "--board", "trellis-harness", "notify-subscribe", "--platform", "telegram",
-             "--chat-id=-1003940830491", "--thread-id", "27249", "--user-id", "510041509", "--chat-type", "group",
+             "--chat-id=" + os.environ["KHEIRA_TG_CHAT"], "--thread-id", "27249", "--user-id", os.environ["KHEIRA_TG_USER"], "--chat-type", "group",
              "--delivery-mode", "notify+wake"]
 FIELD_TOKENS = re.compile(r"\b(?:accept|owns|budget|harness|spec|repo|base):")
 MAX_BODY = 6500
@@ -810,17 +810,17 @@ LISTABLE_PROVIDERS; claude is never 'builtin' (a failed ask = empty list + plain
    owns=[D + "cu18-claude-refused-inside-kheira.md", D + "cu18/**", LEARN],
    accept=DOCACC(D + "cu18-claude-refused-inside-kheira.md", "Fix card proposal"),
    steps=["Why (VERIFIED by the orchestrator, Ryzen, Kheira 1.4.1, 21 Dec). (1) Welcome: signed in, Claude Max, Claude Code 2.1.351. (2) Kheira chat with claude-opus-5-5 (plain) AND claude-opus-5-5[1m] is refused every turn, even 'Reply READY', with 'Claude says \
-this needs extra usage or a billing change on your plan' (aux/packages/agent-runtime/src/errors.ts claudePlanStop L383-L400: HTTP 402 OR raw text /extra usage/i); raw upstream text is NOT in trellis-aux.log or ledger turn_outcome (failed, tokens 0). (3) The SAME claude.exe, run by Windows user ngomc over ssh with exactly \
+this needs extra usage or a billing change on your plan' (aux/packages/agent-runtime/src/errors.ts claudePlanStop L383-L400: HTTP 402 OR raw text /extra usage/i); raw upstream text is NOT in trellis-aux.log or ledger turn_outcome (failed, tokens 0). (3) The SAME claude.exe, run by Windows user winuser over ssh with exactly \
 the bridge flags (core/internal/claudebridge/claudebridge.go L246-254), answers OK for both ids, effort low/medium/high; rate_limit_event: five_hour 0.18, seven_day 0.05, allowed, overageStatus rejected, overageDisabledReason out_of_credits, isUsingOverage false. Plan healthy; flags and effort ruled out. \
 (4) The ledger shows Claude answered through Kheira 19 Dec 12:00-17:59Z (94 usage rows, claude-opus-5-5[1m], agents overlord, overlord-assist, overlord-plan; prompts to 27.8k tokens); 'fleet/missions' refusals with that sentence from 19 Dec 16:46Z; 0 Claude rows on 20 Dec. (5) Service TrellisBoot runs as LocalSystem; the core starts claude.exe; agents run as per-agent OS users; the cu17b model list works. \
-NOT KNOWN: which Windows account, HOME and credentials the core's claude.exe really uses vs ngomc (same Claude Max login?); the raw upstream error the bridge receives; what changed on 19 Dec near 16:46Z. DO NOT BUILD: no product file, setting or fix. " +
+NOT KNOWN: which Windows account, HOME and credentials the core's claude.exe really uses vs winuser (same Claude Max login?); the raw upstream error the bridge receives; what changed on 19 Dec near 16:46Z. DO NOT BUILD: no product file, setting or fix. " +
           TR("trail callers claudePlanStop", "trail skeleton core/internal/claudebridge/claudebridge.go"),
           "Step 1, reproduce first (Ryzen read-only over ssh; tell the orchestrator on topic 27249 before and after; install, restart, model change NOTHING; effibit01 never). Send 'Reply READY' through Kheira once; quote the refusal. Ryzen's model is Claude Opus 5.5 (Cheng chose it in Welcome): note it first, leave it exactly so.",
-          "Step 2, who runs claude.exe. Read-only: TrellisBoot's account and environment (sc qc; no secret quoted), owner and command line of the claude.exe the core starts, its USERPROFILE/HOME, the credentials file it reads (path, modified time; never a token), the same for ngomc. Same Claude Max login or not? Quote each line.",
+          "Step 2, who runs claude.exe. Read-only: TrellisBoot's account and environment (sc qc; no secret quoted), owner and command line of the claude.exe the core starts, its USERPROFILE/HOME, the credentials file it reads (path, modified time; never a token), the same for winuser. Same Claude Max login or not? Quote each line.",
           "Step 3, the raw refusal, ONE capture. Run claude.exe as the core does (account and environment of step 2, the bridge's flags, one turn); keep stdout NDJSON and stderr: status, error body, rate_limit_event, resetsAt. Save under " + D + "cu18/ (no token, no personal data). If it needs a code change, STOP and say why.",
           "Step 4, what changed near 19 Dec 16:46Z: Claude Code update time and version, sign-in file times, plan or extra-usage change visible on disk, Kheira restarts or installs. Quote each or NOT KNOWN.",
           "Step 5, write " + D + "cu18-claude-refused-inside-kheira.md: '## Evidence' (each claim VERIFIED / NOT KNOWN / GUESS with the quoted line), '## Verdict' (ONE cause, PROVEN or NOT PROVEN, what would prove it), '## Fix card proposal': only fixes the evidence proves; may say 'no code fix: owner plan setting' with the exact setting. Do not create it."],
-   test="none (diagnosis); one refused turn reproduced, core vs ngomc account quoted, raw upstream error quoted",
+   test="none (diagnosis); one refused turn reproduced, core vs winuser account quoted, raw upstream error quoted",
    out="product code, test or setting change; Ryzen's model; install or restart; printing a token; effibit01; creating the fix card."),
 
  C(key="cu19", kind="fix", who="t3-claude", pts=5, wave=17, tier="complex", after=["cu18", "cu19b"], go=GO190,

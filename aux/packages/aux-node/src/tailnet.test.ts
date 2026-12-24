@@ -17,12 +17,12 @@ test("parseTailscaleStatus extracts MagicDNS name (trailing dot stripped) and Ta
   const id = parseTailscaleStatus(
     JSON.stringify({
       Self: {
-        DNSName: "Ngom-VirtualBox.taile6e66b.ts.net.",
+        DNSName: "Ngom-VirtualBox.tail0abc12.ts.net.",
         TailscaleIPs: ["100.64.1.2", "fd7a:115c:a1e0::1"],
       },
     }),
   );
-  assert.equal(id.dnsName, "ngom-virtualbox.taile6e66b.ts.net");
+  assert.equal(id.dnsName, "ngom-virtualbox.tail0abc12.ts.net");
   assert.deepEqual(id.ips, ["100.64.1.2", "fd7a:115c:a1e0::1"]);
   assert.deepEqual(parseTailscaleStatus("not json"), { ips: [] });
 });
@@ -37,7 +37,7 @@ test("createTailnetIdentity caches status and builds host set with and without p
       calls++;
       return JSON.stringify({
         Self: {
-          DNSName: "minion-1.taile6e66b.ts.net.",
+          DNSName: "minion-1.tail0abc12.ts.net.",
           TailscaleIPs: ["100.77.88.99"],
         },
       });
@@ -46,8 +46,8 @@ test("createTailnetIdentity caches status and builds host set with and without p
   const h1 = await id.hosts(4480);
   const h2 = await id.hosts(4480);
   assert.equal(calls, 1, "cached within cacheMs");
-  assert.ok(h1.has("minion-1.taile6e66b.ts.net"));
-  assert.ok(h1.has("minion-1.taile6e66b.ts.net:4480"));
+  assert.ok(h1.has("minion-1.tail0abc12.ts.net"));
+  assert.ok(h1.has("minion-1.tail0abc12.ts.net:4480"));
   assert.ok(h1.has("100.77.88.99"));
   assert.ok(h1.has("100.77.88.99:4480"));
   assert.equal(h2.has("evil.example.com"), false);
@@ -103,10 +103,10 @@ test("publishMinionPage runs serve, returns https://<magicdns>:<port>/mission/, 
       ran.push(args);
       return { ok: true };
     },
-    readStatus: async () => JSON.stringify({ Self: { DNSName: "box-1.taile6e66b.ts.net.", TailscaleIPs: ["100.1.2.3"] } }),
+    readStatus: async () => JSON.stringify({ Self: { DNSName: "box-1.tail0abc12.ts.net.", TailscaleIPs: ["100.1.2.3"] } }),
   });
   assert.deepEqual(ran, [["serve", "--bg", "--https=4480", "http://127.0.0.1:4480"]]);
-  assert.deepEqual(ok, { served: true, url: "https://box-1.taile6e66b.ts.net:4480/mission/" });
+  assert.deepEqual(ok, { served: true, url: "https://box-1.tail0abc12.ts.net:4480/mission/" });
 
   const warnsMissing: string[] = [];
   const missing = await publishMinionPage({
@@ -133,7 +133,7 @@ test("publishMinionPage with [minion_pages] page_url set skips serve and returns
   try {
     fs.writeFileSync(
       path.join(dir, "aux.toml"),
-      '[minion_pages]\npage_url = "https://host.taile6e66b.ts.net:4480/mission/"\n',
+      '[minion_pages]\npage_url = "https://host.tail0abc12.ts.net:4480/mission/"\n',
     );
     const ran: string[][] = [];
     const res = await publishMinionPage({
@@ -146,7 +146,7 @@ test("publishMinionPage with [minion_pages] page_url set skips serve and returns
       },
     });
     assert.equal(ran.length, 0, "no tailscale serve call");
-    assert.deepEqual(res, { served: false, url: "https://host.taile6e66b.ts.net:4480/mission/", configured: true });
+    assert.deepEqual(res, { served: false, url: "https://host.tail0abc12.ts.net:4480/mission/", configured: true });
 
     const viaEnv = await publishMinionPage({
       port: 4480,

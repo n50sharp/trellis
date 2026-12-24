@@ -15,7 +15,7 @@ import { Node, nodeConfig, sshDriver } from "./node-ssh.mjs";
 import { Machine, pollUntil, releaseCheck, runTag, shape, sleep, summaryLine } from "./share-lib.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_URLS = { ryzen: "http://trellis-overlord-ryzen:4443", effibit01: "https://effibit01.taile6e66b.ts.net:4480" };
+export const DEFAULT_URLS = { ryzen: "http://trellis-overlord-ryzen:4443", effibit01: "https://effibit01.tail0abc12.ts.net:4480" };
 
 export function parseArgs(argv, env = process.env) {
   const o = {
