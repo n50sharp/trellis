@@ -172,6 +172,8 @@ async function main(): Promise<void> {
     agentControl,
     // The add-on pairing file goes in the folder given with --aux-state (the aux API server resolved it)
     ...(auxApiServer?.stateDir ? { stateDir: auxApiServer.stateDir } : {}),
+    // The pane and canvas sockets go beside the aux socket (skipped server: the default folder either way)
+    ...(auxApiServer ? { auxSocketPath: auxApiServer.socketPath } : {}),
     onError: (err: unknown) =>
       writeLogLine({ level: "warn", msg: "panes", error: err instanceof Error ? err.message : String(err) }),
   });

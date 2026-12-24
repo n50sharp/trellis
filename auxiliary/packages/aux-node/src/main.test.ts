@@ -13,6 +13,7 @@ import { announceMinionPageUrl, wrapMissionsCoreWithPageUrls } from "./fleet_sta
 import type { MissionsCorePort } from "./missions.ts";
 import { publishMinionPage } from "./tailnet.ts";
 import { startServices } from "./wire_services.ts";
+import { spawnMain, startFakeCore, tempEndpoint, waitFor, writeConfig } from "./testutil.ts";
 
 function httpReq(sock: string, method: string, p: string, body?: unknown): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
@@ -134,4 +135,28 @@ test("R52+R53: minion page_url flows through announce -> wrapMissionsCoreWithPag
   await svc.close();
   await canvas.close();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("ax16: main.ts puts pane.sock and canvas.sock in the folder of --aux-socket", { skip: process.platform === "win32" }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "x16m-"));
+  const auxDir = fs.mkdtempSync(path.join(os.tmpdir(), "x16a-"));
+  const core = await startFakeCore(dir, { role: "overlord", paneEnabled: true, liveEnabled: true, ledgerArray: true });
+  let main: { close(): Promise<void> } | undefined;
+  try {
+    main = await spawnMain({
+      socket: core.endpoint,
+      auxSocket: tempEndpoint(auxDir, "aux"),
+      configDir: writeConfig(dir, {}),
+      stateDir: path.join(dir, "state"),
+      env: { TRELLIS_PANE_SOCKET: "", TRELLIS_CANVAS_SOCKET: "", TRELLIS_AUX_SOCKET: "" },
+    });
+    for (const name of ["pane.sock", "canvas.sock"]) {
+      await waitFor(() => fs.existsSync(path.join(auxDir, name)), 5000, `${name} in ${auxDir}`);
+    }
+  } finally {
+    await main?.close();
+    await core.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(auxDir, { recursive: true, force: true });
+  }
 });

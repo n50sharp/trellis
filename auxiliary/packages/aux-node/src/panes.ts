@@ -71,6 +71,8 @@ export interface PanesContext {
   canvasSocketPath?: string;
   /** Pane tools socket the core proxies agent pane.* calls to (default resolvePaneSocketPath()). */
   paneSocketPath?: string;
+  /** The aux socket this process serves: with no path, variable or setting, the pane and canvas sockets go beside it. */
+  auxSocketPath?: string;
   /** The node's state dir (skills live in <stateDir>/skills); default: the aux state dir (resolveAuxStateDir). */
   stateDir?: string;
   /** The learned ops of this node (default: the app-driver skills' read_ops in <stateDir>/skills, public ops through core egress). */
@@ -708,17 +710,21 @@ function coreEgressFetch(endpoint: string): OpFetch {
   };
 }
 
-export const DEFAULT_LINUX_PANE_SOCKET = "/run/trellis/aux/pane.sock";
+export const DEFAULT_LINUX_PANE_SOCKET = "/run/trellis/auxiliary/pane.sock";
 export const DEFAULT_WINDOWS_PANE_PIPE = "\\\\.\\pipe\\trellis-aux-pane";
 const PANE_WINDOWS_PIPE_RE = /^\\\\[.?]\\pipe\\[^\\]+/;
 
-/** Pane tools socket: explicit path, else $TRELLIS_PANE_SOCKET, else the platform default (core matches it). */
-export function resolvePaneSocketPath(override?: string): string {
+/**
+ * Pane tools socket: explicit path, else $TRELLIS_PANE_SOCKET, else pane.sock in `socketDir` (the folder of the aux socket,
+ * where a core that runs the old starter dials; docs/v1.5.0/ax13-linux-folders.md 5.3), else the platform default.
+ */
+export function resolvePaneSocketPath(override?: string, socketDir?: string): string {
   const fromArg = override?.trim();
   if (fromArg) return fromArg;
   const fromEnv = process.env.TRELLIS_PANE_SOCKET?.trim();
   if (fromEnv) return fromEnv;
-  return process.platform === "win32" ? DEFAULT_WINDOWS_PANE_PIPE : DEFAULT_LINUX_PANE_SOCKET;
+  if (process.platform === "win32") return DEFAULT_WINDOWS_PANE_PIPE;
+  return socketDir ? path.join(socketDir, "pane.sock") : DEFAULT_LINUX_PANE_SOCKET;
 }
 
 /** The part of the A10 PaneController the pane tools socket serves. */
@@ -1216,6 +1222,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
     return;
   }
   const endpoint = ctx.core.endpoint;
+  const socketDir = ctx.auxSocketPath ? path.dirname(ctx.auxSocketPath) : undefined;
 
   let canvas: MissionMountableCanvasHandle | null = null;
   if (role === "overlord") {
@@ -1227,6 +1234,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
         core: new SocketCoreBridge(endpoint),
         socketPath: ctx.canvasSocketPath,
         configDir: ctx.configDir,
+        socketDir,
         log,
       });
     } catch (err) {
@@ -1307,7 +1315,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
       })();
     });
     await coreApi.connectLive(["live.watch", "live.lease", "live.input"]);
-    const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
+    const sockPath = resolvePaneSocketPath(ctx.paneSocketPath, socketDir);
     const explicit = Boolean(ctx.paneSocketPath?.trim() || process.env.TRELLIS_PANE_SOCKET?.trim());
     try {
       paneSocket = await startPaneSocket(withTabs(controller!), sockPath, { desktop });
@@ -1338,7 +1346,7 @@ export async function startPanes(ctx: PanesContext): Promise<PanesHandle | void>
       })();
     });
     await coreApi.connectLive(["live.lease"]).catch(() => {});
-    const sockPath = resolvePaneSocketPath(ctx.paneSocketPath);
+    const sockPath = resolvePaneSocketPath(ctx.paneSocketPath, socketDir);
     try {
       paneSocket = await startPaneSocket(noCdpPanes, sockPath, { desktop });
     } catch (err) {

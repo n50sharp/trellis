@@ -1,16 +1,19 @@
 // Connection to the trellis-aux local API (aux.v1) and core.v1 admin endpoint for the `trellis` CLI.
 // Specification references:
-// - schema/v1/aux-api.json transport.aux_socket (Linux /run/trellis/aux/aux.sock, Windows \\.\pipe\trellis-aux,
-//   env TRELLIS_AUX_SOCKET override)
+// - schema/v1/aux-api.json transport.aux_socket (Linux /run/trellis/auxiliary/aux.sock, until 1.4.7 /run/trellis/aux/aux.sock;
+//   Windows \\.\pipe\trellis-aux; env TRELLIS_AUX_SOCKET override)
+// - docs/v1.5.0/ax13-linux-folders.md L3 and 5.7
 // - docs/spec/05-design.md section 2.1 (admin endpoint: Linux /run/trellis/core/admin.sock,
 //   Windows \\.\pipe\trellis-core-admin; env TRELLIS_ADMIN_SOCKET override; JSON-RPC 2.0, LF framing)
 //   via @trellis/aux-sdk JsonRpcPeer
 
+import fs from "node:fs";
 import net from "node:net";
 
 import { JsonRpcPeer } from "@trellis/aux-sdk";
 
-export const DEFAULT_LINUX_AUX_SOCKET = "/run/trellis/aux/aux.sock";
+export const DEFAULT_LINUX_AUX_SOCKET = "/run/trellis/auxiliary/aux.sock";
+const OLD_LINUX_AUX_SOCKET = "/run/trellis/aux/aux.sock";
 export const DEFAULT_WINDOWS_AUX_PIPE = "\\\\.\\pipe\\trellis-aux";
 
 export const DEFAULT_LINUX_ADMIN_SOCKET = "/run/trellis/core/admin.sock";
@@ -25,10 +28,13 @@ export const ADMIN_FORBIDDEN_MESSAGE = "the admin endpoint needs root/Administra
 export function resolveAuxSocket(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = fs.existsSync,
 ): string {
   const fromEnv = env.TRELLIS_AUX_SOCKET?.trim();
   if (fromEnv) return fromEnv;
-  return platform === "win32" ? DEFAULT_WINDOWS_AUX_PIPE : DEFAULT_LINUX_AUX_SOCKET;
+  if (platform === "win32") return DEFAULT_WINDOWS_AUX_PIPE;
+  // A machine with the old starter still serves the old folder
+  return !exists(DEFAULT_LINUX_AUX_SOCKET) && exists(OLD_LINUX_AUX_SOCKET) ? OLD_LINUX_AUX_SOCKET : DEFAULT_LINUX_AUX_SOCKET;
 }
 
 export function resolveAdminEndpoint(

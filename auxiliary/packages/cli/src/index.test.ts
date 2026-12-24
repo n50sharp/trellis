@@ -23,12 +23,30 @@ import { STOP_FILE_HINT, formatError } from "./chat.ts";
 test("package name", () => assert.equal(PACKAGE, "@trellis/cli"));
 
 test("aux socket: platform defaults and TRELLIS_AUX_SOCKET override", () => {
-  assert.equal(resolveAuxSocket({}, "linux"), DEFAULT_LINUX_AUX_SOCKET);
-  assert.equal(DEFAULT_LINUX_AUX_SOCKET, "/run/trellis/aux/aux.sock");
-  assert.equal(resolveAuxSocket({}, "win32"), DEFAULT_WINDOWS_AUX_PIPE);
+  const none = () => false;
+  assert.equal(resolveAuxSocket({}, "linux", none), DEFAULT_LINUX_AUX_SOCKET);
+  assert.equal(DEFAULT_LINUX_AUX_SOCKET, "/run/trellis/auxiliary/aux.sock");
+  assert.equal(resolveAuxSocket({}, "win32", none), DEFAULT_WINDOWS_AUX_PIPE);
   assert.equal(DEFAULT_WINDOWS_AUX_PIPE, "\\\\.\\pipe\\trellis-aux");
-  assert.equal(resolveAuxSocket({ TRELLIS_AUX_SOCKET: "/tmp/x.sock" }, "linux"), "/tmp/x.sock");
-  assert.equal(resolveAuxSocket({ TRELLIS_AUX_SOCKET: "  " }, "win32"), DEFAULT_WINDOWS_AUX_PIPE);
+  assert.equal(resolveAuxSocket({ TRELLIS_AUX_SOCKET: "/tmp/x.sock" }, "linux", none), "/tmp/x.sock");
+  assert.equal(resolveAuxSocket({ TRELLIS_AUX_SOCKET: "  " }, "win32", none), DEFAULT_WINDOWS_AUX_PIPE);
+});
+
+test("ax16: aux socket falls back to the old folder only while only the old socket exists", () => {
+  const now = "/run/trellis/auxiliary/aux.sock";
+  const old = "/run/trellis/aux/aux.sock";
+  const cases: [what: string, there: string[], want: string][] = [
+    ["nothing exists", [], now],
+    ["only the old one", [old], old],
+    ["both", [now, old], now],
+    ["only the new one", [now], now],
+  ];
+  for (const [what, there, want] of cases) {
+    assert.equal(resolveAuxSocket({}, "linux", (p: string) => there.includes(p)), want, what);
+    assert.equal(resolveAuxSocket({}, "win32", (p: string) => there.includes(p)), DEFAULT_WINDOWS_AUX_PIPE, what);
+  }
+  const env = { TRELLIS_AUX_SOCKET: "/tmp/x.sock" };
+  assert.equal(resolveAuxSocket(env, "linux", (p: string) => p === old), "/tmp/x.sock", "the variable wins");
 });
 
 test("admin endpoint: platform defaults and TRELLIS_ADMIN_SOCKET override", () => {

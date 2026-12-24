@@ -6,7 +6,7 @@ import path from "node:path";
 
 export const DEFAULT_LINUX_AUX_CONFIG = "/etc/trellis/auxiliary";
 const OLD_LINUX_AUX_CONFIG = "/etc/trellis/aux";
-export const DEFAULT_LINUX_CANVAS_SOCKET = "/run/trellis/aux/canvas.sock";
+export const DEFAULT_LINUX_CANVAS_SOCKET = "/run/trellis/auxiliary/canvas.sock";
 export const DEFAULT_WINDOWS_CANVAS_PIPE = "\\\\.\\pipe\\trellis-canvas";
 export const DEFAULT_LINUX_CORE_SOCKET = "/run/trellis/core/aux.sock";
 export const DEFAULT_WINDOWS_CORE_PIPE = "\\\\.\\pipe\\trellis-core-aux";
@@ -149,9 +149,10 @@ export function readCanvasSocketFromAuxConfig(configDir: string): string | undef
  * 1. Explicit option `socketPath`
  * 2. `TRELLIS_CANVAS_SOCKET` env var
  * 3. `auxiliary.toml` `[canvas].socket` (or `canvas_socket`) in `configDir`
- * 4. Platform default (`/run/trellis/aux/canvas.sock` or `\\.\pipe\trellis-canvas`)
+ * 4. `canvas.sock` in `socketDir`, the folder of the aux socket (Linux only; docs/v1.5.0/ax13-linux-folders.md 5.3)
+ * 5. Platform default (`/run/trellis/auxiliary/canvas.sock` or `\\.\pipe\trellis-canvas`)
  */
-export function resolveCanvasSocketPath(opts: { socketPath?: string; configDir?: string } = {}): string {
+export function resolveCanvasSocketPath(opts: { socketPath?: string; configDir?: string; socketDir?: string } = {}): string {
   const explicit = opts.socketPath?.trim();
   if (explicit) return explicit;
 
@@ -162,5 +163,6 @@ export function resolveCanvasSocketPath(opts: { socketPath?: string; configDir?:
   const fromConfig = readCanvasSocketFromAuxConfig(configDir);
   if (fromConfig) return fromConfig;
 
-  return process.platform === "win32" ? DEFAULT_WINDOWS_CANVAS_PIPE : DEFAULT_LINUX_CANVAS_SOCKET;
+  if (process.platform === "win32") return DEFAULT_WINDOWS_CANVAS_PIPE;
+  return opts.socketDir ? path.join(opts.socketDir, "canvas.sock") : DEFAULT_LINUX_CANVAS_SOCKET;
 }

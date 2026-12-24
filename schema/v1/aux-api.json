@@ -7,7 +7,7 @@
   "api_version": "aux.v1",
   "transport": {
     "aux_socket": {
-      "linux": "/run/trellis/aux/aux.sock (owner trellis-svc, mode 0600; local root connects; caller checked by SO_PEERCRED: uid 0 = admin, else E_FORBIDDEN)",
+      "linux": "/run/trellis/auxiliary/aux.sock, until 1.4.7: /run/trellis/aux/aux.sock (owner trellis-svc, mode 0600; local root connects; caller checked by SO_PEERCRED: uid 0 = admin, else E_FORBIDDEN)",
       "windows": "\\\\.\\pipe\\trellis-aux (DACL: trellis-svc, Administrators, SYSTEM; caller must hold an Administrators token)",
       "override": "env TRELLIS_AUX_SOCKET (tests)"
     },
@@ -21,16 +21,16 @@
       "env": "TRELLIS_AUX_BUS is no longer set and proc.launch has no bus param."
     },
     "aux_config": {
-      "linux": "/etc/trellis/aux/ (owner trellis-svc): models.toml, agents/<agent>.toml",
-      "windows": "C:\\ProgramData\\Trellis\\config\\aux\\",
+      "linux": "/etc/trellis/auxiliary/ (owner trellis-svc): models.toml, agents/<agent>.toml; until 1.4.7: /etc/trellis/aux/",
+      "windows": "C:\\ProgramData\\Trellis\\auxconf\\ (until 1.4.7: C:\\ProgramData\\Trellis\\config\\aux\\)",
       "override": "env TRELLIS_AUX_CONFIG (tests)"
     },
     "aux_state": {
-      "linux": "/var/lib/trellis/aux/state/ (owner trellis-svc, 0700): node.db (spec 004, design 3.4)",
-      "windows": "C:\\ProgramData\\Trellis\\aux\\state\\ (DACL: trellis-svc, Administrators, SYSTEM)",
+      "linux": "/var/lib/trellis/auxiliary/state/ (owner trellis-svc, 0700): node.db (spec 004, design 3.4); until 1.4.7: /var/lib/trellis/aux/state/",
+      "windows": "C:\\ProgramData\\Trellis\\auxstate\\ (DACL: trellis-svc, Administrators, SYSTEM); until 1.4.7: C:\\ProgramData\\Trellis\\aux\\state\\",
       "override": "env TRELLIS_AUX_STATE (tests)",
       "rule": "node.db is a projection of the ledger: deleting it and restarting trellis-aux rebuilds the same content from ledger.read (spec 004 scenario 3)",
-      "memory_config": "aux.toml [memory] embedder = \"hash\" | \"off\" (default \"hash\": the deterministic HashEmbedder from @trellis/memory until T035 ships the spike-M1 model; \"off\" = keyword only); [lanes.compaction|curation|search] model, fallback[]",
+      "memory_config": "auxiliary.toml (until 1.4.7: aux.toml) [memory] embedder = \"hash\" | \"off\" (default \"hash\": the deterministic HashEmbedder from @trellis/memory until T035 ships the spike-M1 model; \"off\" = keyword only); [lanes.compaction|curation|search] model, fallback[]",
       "test_hooks": "tests only: env TRELLIS_AUX_HANDOVER_EVERY_S=<n> makes trellis-aux send context.handover day, then week, to every running agent every n seconds with until = now, instead of the context.toml handover.daily timer"
     },
     "agent_files": {

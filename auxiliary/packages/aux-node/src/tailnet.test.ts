@@ -7,6 +7,7 @@ import {
   isTailnetServeEnabled,
   parseTailscaleStatus,
   publishMinionPage,
+  readConfiguredPageUrl,
   resolveTailscaleBin,
 } from "./tailnet.ts";
 import fs from "node:fs";
@@ -191,4 +192,24 @@ test("publishMinionPage warns how to set page_url when serve works but no DNS na
   assert.deepEqual(res, { served: true });
   assert.equal(warns.length, 1);
   assert.match(warns[0]!, /\[minion_pages\] page_url/);
+});
+
+test("ax16: the invalid page_url warning names auxiliary.toml", () => {
+  const warns: string[] = [];
+  const auxToml = { minion_pages: { page_url: "nope" } } as never;
+  assert.equal(readConfiguredPageUrl(undefined, {}, (m) => warns.push(m), auxToml), undefined);
+  assert.match(warns[0]!, /auxiliary\.toml \[minion_pages\] page_url/);
+});
+
+test("ax16: the no-DNS-name warning names auxiliary.toml", async () => {
+  const warns: string[] = [];
+  await publishMinionPage({
+    port: 4480,
+    env: {},
+    auxToml: { minion_pages: {} } as never,
+    exec: async () => ({ ok: true }),
+    readStatus: async () => null,
+    onWarn: (m) => warns.push(m),
+  });
+  assert.match(warns[0]!, /in auxiliary\.toml/);
 });

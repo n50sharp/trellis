@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { readCanvasSocketFromAuxConfig, resolveAuxConfigDir } from "./config.ts";
+import { readCanvasSocketFromAuxConfig, resolveAuxConfigDir, resolveCanvasSocketPath } from "./config.ts";
 
 test("ax6: linux default settings folder: the new one, or the old one while the new one holds no file", () => {
   const now = "/etc/trellis/auxiliary";
@@ -63,4 +63,42 @@ test("ax6: the canvas socket is read from auxiliary.toml, else from aux.toml", (
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+});
+
+function withCanvasDir(fn: (configDir: string) => void): void {
+  const saved = process.env.TRELLIS_CANVAS_SOCKET;
+  delete process.env.TRELLIS_CANVAS_SOCKET;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ax16-"));
+  try {
+    fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (saved === undefined) delete process.env.TRELLIS_CANVAS_SOCKET;
+    else process.env.TRELLIS_CANVAS_SOCKET = saved;
+  }
+}
+
+test("ax16: GUARD canvas socket in a given old folder stays there", { skip: process.platform === "win32" }, () => {
+  withCanvasDir((configDir) => {
+    const opts = { configDir, socketDir: "/run/trellis/aux" };
+    assert.equal(resolveCanvasSocketPath(opts), "/run/trellis/aux/canvas.sock");
+  });
+});
+
+test("ax16: linux default canvas socket is in /run/trellis/auxiliary", { skip: process.platform === "win32" }, () => {
+  withCanvasDir((configDir) => {
+    assert.equal(resolveCanvasSocketPath({ configDir }), "/run/trellis/auxiliary/canvas.sock");
+  });
+});
+
+test("ax16: canvas socket order: argument, variable, settings file, socketDir", { skip: process.platform === "win32" }, () => {
+  withCanvasDir((configDir) => {
+    const opts = { configDir, socketDir: "/tmp/x16" };
+    assert.equal(resolveCanvasSocketPath(opts), "/tmp/x16/canvas.sock");
+    fs.writeFileSync(path.join(configDir, "auxiliary.toml"), '[canvas]\nsocket = "/tmp/file16.sock"\n');
+    assert.equal(resolveCanvasSocketPath(opts), "/tmp/file16.sock");
+    process.env.TRELLIS_CANVAS_SOCKET = "/tmp/env16.sock";
+    assert.equal(resolveCanvasSocketPath(opts), "/tmp/env16.sock");
+    assert.equal(resolveCanvasSocketPath({ ...opts, socketPath: "/tmp/arg16.sock" }), "/tmp/arg16.sock");
+  });
 });

@@ -321,10 +321,12 @@ export function createCanvasRoutes(options: CanvasServerOptions = {}): CanvasRou
   return { cache, handle, close };
 }
 
-export async function startCanvasServer(options: CanvasServerOptions = {}): Promise<MissionMountableCanvasHandle> {
+/** `socketDir` is a hint for the socket's folder: `socketPath`, the variable and the settings file win over it. */
+export async function startCanvasServer(options: CanvasServerOptions & { socketDir?: string } = {}): Promise<MissionMountableCanvasHandle> {
   const socketPath = resolveCanvasSocketPath({
     socketPath: options.socketPath,
     configDir: options.configDir,
+    socketDir: options.socketDir,
   });
   const log: CanvasLogger = options.log ?? (() => {});
   const routes = createCanvasRoutes(options);

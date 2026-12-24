@@ -149,7 +149,7 @@ export function isTailnetServeEnabled(
   return (auxToml ?? tryLoadAuxToml(configDir))?.minion_pages.tailnet ?? true;
 }
 
-/** Configured public page URL: env TRELLIS_MINION_PAGE_URL wins over aux.toml [minion_pages] page_url. */
+/** Configured public page URL: env TRELLIS_MINION_PAGE_URL wins over auxiliary.toml [minion_pages] page_url. */
 export function readConfiguredPageUrl(
   configDir: string | undefined,
   env: NodeJS.ProcessEnv,
@@ -162,7 +162,7 @@ export function readConfiguredPageUrl(
     const mp = (auxToml ?? tryLoadAuxToml(configDir))?.minion_pages;
     if (mp && mp.page_url !== undefined) {
       raw = mp.page_url;
-      source = "aux.toml [minion_pages] page_url";
+      source = "auxiliary.toml [minion_pages] page_url";
     }
   }
   if (raw === undefined || raw === "") return undefined;
@@ -199,7 +199,7 @@ export async function publishMinionPage(opts: {
   const id = raw ? parseTailscaleStatus(raw) : { ips: [] };
   if (!id.dnsName) {
     opts.onWarn?.(
-      "tailscale serve ok but no DNS name could be read, so the Team page gets no Open Kheira link; set [minion_pages] page_url = \"https://<host>.<tailnet>.ts.net:<port>/mission/\" in aux.toml (or TRELLIS_MINION_PAGE_URL)",
+      "tailscale serve ok but no DNS name could be read, so the Team page gets no Open Kheira link; set [minion_pages] page_url = \"https://<host>.<tailnet>.ts.net:<port>/mission/\" in auxiliary.toml (or TRELLIS_MINION_PAGE_URL)",
     );
     return { served: true };
   }

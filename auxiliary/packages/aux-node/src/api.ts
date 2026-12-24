@@ -34,7 +34,7 @@ import { writeLogLine } from "./node.ts";
 import { nodeContextMeter, type ContextMeter } from "../../mission/src/web/context_meter.ts";
 import { getSessionHistory, listSessions } from "./sessions.ts";
 
-export const DEFAULT_LINUX_AUX_SOCKET = "/run/trellis/aux/aux.sock";
+export const DEFAULT_LINUX_AUX_SOCKET = "/run/trellis/auxiliary/aux.sock";
 export const DEFAULT_WINDOWS_AUX_PIPE = "\\\\.\\pipe\\trellis-aux";
 
 const WINDOWS_PIPE_RE = /^\\\\[.?]\\pipe\\[^\\]+/;

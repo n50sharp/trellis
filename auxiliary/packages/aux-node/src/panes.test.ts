@@ -12,7 +12,8 @@ import { fakeCore } from "../../pane/src/controller/fake.ts";
 import { paneTools, type PaneToolHost } from "../../tools/src/pane.ts";
 import { bindBrowserTabMission } from "./wire_services.ts";
 import type { MissionsHandle } from "./missions.ts";
-import { ADDON_RECONNECTING_PANE_ID, createAddonLink, desktopOpsFromSkills, learnedOpsFromSkills, LivePaneController, productionDesktop, SocketCoreApi, startPaneSocket, startPanes, withDesktopPanes, type PaneRpcController, type PanesHandle } from "./panes.ts";
+import { ADDON_RECONNECTING_PANE_ID, createAddonLink, desktopOpsFromSkills, learnedOpsFromSkills, LivePaneController, productionDesktop, SocketCoreApi, startPaneSocket, startPanes, withDesktopPanes, resolvePaneSocketPath, type PaneRpcController, type PanesHandle } from "./panes.ts";
+import { resolveAuxSocketPath } from "./api.ts";
 import { CorePaneHost, agentPaneTools, probePaneHost, type PaneCore } from "../../agent-runtime/src/pane-host.ts";
 import { FakeUia, FakeWindowState, fakeCalculator, fakeNotepad } from "../../pane/src/desktop/fake.ts";
 import { createNodeDesktop, desktopSupported, helperLayer, helperMode, type DesktopStep, type UiaOpLike } from "../../pane/src/desktop/index.ts";
@@ -2106,4 +2107,41 @@ describe("cu40: desktop acts through the production wiring raise no owner ask", 
     assert.deepEqual(c.uia.inputLog, []);
     c.noAsk();
   }));
+});
+
+// ---- ax16: the Linux folder for the agent sockets is /run/trellis/auxiliary ----
+function withoutSocketEnv(fn: () => void): void {
+  const names = ["TRELLIS_PANE_SOCKET", "TRELLIS_CANVAS_SOCKET", "TRELLIS_AUX_SOCKET"];
+  const saved = names.map((n) => [n, process.env[n]] as const);
+  for (const n of names) delete process.env[n];
+  try {
+    fn();
+  } finally {
+    for (const [n, v] of saved) {
+      if (v === undefined) delete process.env[n];
+      else process.env[n] = v;
+    }
+  }
+}
+
+test("ax16: GUARD pane socket in a given old folder stays there", { skip: process.platform === "win32" }, () => {
+  withoutSocketEnv(() => {
+    assert.equal(resolvePaneSocketPath(undefined, "/run/trellis/aux"), "/run/trellis/aux/pane.sock");
+  });
+});
+
+test("ax16: linux default aux and pane sockets are in /run/trellis/auxiliary", { skip: process.platform === "win32" }, () => {
+  withoutSocketEnv(() => {
+    assert.equal(resolveAuxSocketPath(), "/run/trellis/auxiliary/aux.sock");
+    assert.equal(resolvePaneSocketPath(), "/run/trellis/auxiliary/pane.sock");
+  });
+});
+
+test("ax16: pane socket follows socketDir; the variable and the argument win", { skip: process.platform === "win32" }, () => {
+  withoutSocketEnv(() => {
+    assert.equal(resolvePaneSocketPath(undefined, "/tmp/x16"), "/tmp/x16/pane.sock");
+    process.env.TRELLIS_PANE_SOCKET = "/tmp/env16/pane.sock";
+    assert.equal(resolvePaneSocketPath(undefined, "/tmp/x16"), "/tmp/env16/pane.sock");
+    assert.equal(resolvePaneSocketPath("/tmp/arg16.sock", "/tmp/x16"), "/tmp/arg16.sock");
+  });
 });
