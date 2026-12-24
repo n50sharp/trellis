@@ -68,6 +68,10 @@ TAIL = ("RYZEN ONLY (owner rule): tests only through /home/ngom/trellis-demo/ryz
         "test or go test on this Linux box, not in a subagent either. effibit01 is never touched (no connection, no plan that needs it) unless "
         "the orchestrator brings Cheng's yes. Never Kheira's own install on Ryzen (no installer, no service restart, no POST /ops/restart). "
         "A builder installs NOTHING on Ryzen (no app, no exe, no package); a missing app is reported, not installed.")
+WINBOX = ("\n\nIF YOU RUN ON A WINDOWS BOX (the factory may build this card on Ryzen): paths under /home/ngom and the trail command do not exist there. "
+          "Find code with git grep. Tests: commit, then %USERPROFILE%\\factory\\bin\\kheira-test.cmd <package|go> [...] in the worktree (last line "
+          "KHEIRA_TEST_END rc=0 = passed). Write the learning by hand as .trail/learnings/<date>-<slug>.md with the front matter of the newest "
+          "file there and a new id. Keep LF line ends. The gate on the Linux box runs the accept line afterwards.")
 LIVE = ("\n\nLIVE ON RYZEN DESKTOP (one live card at a time, the orchestrator keeps the order; chain cu1, cu2, cu12a, cu12b, cu12c, cu12d, cu12e, cu17a, cu15). Read "
         "docs/spikes/r75-uia-spike.md first (how a helper runs in the owner's session: a one-off /IT scheduled task for TRELLIS_UIA_USER; "
         "ssh ryzen). Tell the orchestrator before and after the run (topic 27249); input spikes move the owner's real mouse, so start one only "
@@ -139,7 +143,7 @@ CARDS = [
          "auxiliary/packages/mission/src/welcome/api.ts", "auxiliary/packages/mission/src/welcome/claude_login.ts",
          "auxiliary/packages/mission/src/welcome/*.test.ts", "docs/INSTALL-WINDOWS.md", "docs/INSTALL.md", LEARN],
    accept=ACC("mission", "go"),
-   steps=["Read /home/ngom/trellis-demo/.deploy/1.5.0/ax2-notes.md first. The repo is PUBLIC: the reason in that file goes into no commit message, learning, doc, comment or test name. Write what the code does, not what was wrong before.",
+   steps=["Read PRIVATE NOTES below first. The repo is PUBLIC: the reason given there goes into no commit message, learning, doc, comment or test name. Write what the code does, not what was wrong before.",
           "On Windows, when Kheira runs as the system account, Claude Code is started only from Kheira's own folder under Program Files/Trellis. One rule, used by every caller: the core's bridge, its model list, and the Welcome page's status check and sign-in. PATH is not used there.",
           "The core makes that copy itself at start, so an upgrade needs no step from the owner: find the installed Claude Code as today, copy it into Kheira's folder under a temporary name, check the signature OF THE COPY (valid, signed by Anthropic, PBC), then rename it into place. A bad or missing signature is refused with a plain line, and the copy in use stays.",
           "It follows updates: when the installed Claude Code is newer, the same steps run again, at start and at most once a day. A running claude is never cut, and an older version never replaces a newer one.",
@@ -186,7 +190,13 @@ def body_of(c):
     g = c["go"] + "\n\n" if c["go"] else ""
     held = ("HELD CARD, created only on the orchestrator's release: " + c["hold"] + "\n\n") if c["hold"] else ""
     return ("\n".join(head) + "\n\n" + BRIEF + "\n\n" + c["title"] + "\n\n" + held + g + after + RULES + extra + "\n\nSteps, in order:\n" +
-            steps + "\n\nTest to write first: " + c["test"] + "\n\nOut of scope: " + c["out"] + "\n\n" + review + "\n\n" + TAIL + "\n")
+            steps + "\n\nTest to write first: " + c["test"] + "\n\nOut of scope: " + c["out"] + "\n\n" + review + private(c) + "\n\n" + TAIL + WINBOX + "\n")
+
+
+def private(c):
+    """Text for the builder that must not be in this public file: ~/trellis-demo/.deploy/1.5.0/<key>-private.txt, when it exists."""
+    p = os.path.join(os.path.dirname(CARDS_TXT), c["key"] + "-private.txt")
+    return "\n\n" + open(p).read().strip() if os.path.exists(p) else ""
 
 
 def _overlap(a, b):
