@@ -1,0 +1,121 @@
+<!doctype html>
+<!-- The sign-in page of a group on a local network (card ax28, design ax20 section D4 and its screens 4, 6 and 7). A
+     browser that is not signed in gets only this page, its two files and the theme (openFiles in
+     core/internal/fleetd/owner_local.go), so nothing else may be loaded here. Anybody on the network can read these
+     files: no version number in them, not in a comment either. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kheira beta · Sign in</title>
+    <link rel="stylesheet" href="./theme/ember.css" />
+    <link rel="stylesheet" href="./signin.css" />
+  </head>
+  <body>
+    <main id="signin-root" class="signin-wrap">
+      <section class="card signin-card">
+        <header id="brand">
+          <h1>Kheira beta<span>.</span></h1>
+          <p id="sub" class="sub"></p>
+        </header>
+
+        <div id="owner" hidden>
+          <p>This browser is now signed in. Only devices you approve can open Kheira; everybody else on the network sees a sign-in page and nothing more.</p>
+          <p id="device-line" class="hint" hidden>This browser shows in Team &gt; Your devices as <b id="device-name"></b>.</p>
+          <a id="continue" class="btn pri full" href="/mission/static/welcome.html">Continue</a>
+          <details id="more-devices">
+            <summary>Using a phone or another computer too?</summary>
+            <p>After setup, open Team &gt; Your devices &gt; Add a device. It gives a code for the new device.</p>
+          </details>
+        </div>
+
+        <div id="link" hidden>
+          <p>An owner link works once and for 15 minutes.</p>
+          <p>To get a new one, run this on the main machine (as Administrator on Windows, with sudo on Linux):</p>
+          <pre class="command">trellisd setup</pre>
+          <p class="hint">Already signed in on another device? Then use a code instead.</p>
+          <button id="have-code" class="btn" type="button">I have a code</button>
+        </div>
+
+        <div id="signin" hidden>
+          <p id="intro">This Kheira has an owner. To use it here, get a code from a device that is already signed in: <b>Team &gt; Your devices &gt; Add a device</b>.</p>
+          <p id="out-intro">This device is signed out. To come back, get a new code from a signed-in device. If you have none, open the help below.</p>
+          <form id="code-form" novalidate>
+            <label for="code">Code</label>
+            <!-- no name: without the script the form must not put the code into the address.
+                 no maxlength: the browser would cut a pasted code that has spaces in it. -->
+            <input id="code" type="text" placeholder="____-____" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-describedby="code-error code-hint" />
+            <p id="code-error" class="error" role="alert" hidden></p>
+            <p id="code-hint" class="hint" hidden></p>
+            <button id="signin-btn" class="btn pri full" type="submit">Sign in</button>
+          </form>
+          <details id="help">
+            <summary>No signed-in device at hand?</summary>
+            <p>Go to the main machine, the computer Kheira was installed on first. Run this there (as Administrator on Windows, with sudo on Linux):</p>
+            <pre class="command">trellisd setup</pre>
+            <p>It prints an owner link that works once. Open it in a browser on that machine. Your missions, machines and settings stay as they are.</p>
+            <p>Lost a device? Add <code>--sign-out-all</code> to sign every device out first.</p>
+          </details>
+          <details id="cert-more">
+            <summary>Stop the browser's warning on this device</summary>
+            <div id="cert-steps">
+              <div class="tabs" role="tablist" aria-label="Kind of device">
+                <button id="tab-windows" type="button" role="tab" aria-controls="cert-windows">Windows</button>
+                <button id="tab-ios" type="button" role="tab" aria-controls="cert-ios">iPhone, iPad</button>
+                <button id="tab-android" type="button" role="tab" aria-controls="cert-android">Android</button>
+              </div>
+
+              <!-- /ca.crt has no download attribute: the core names the file, and Safari must see it as a profile -->
+              <div id="cert-windows" role="tabpanel" aria-labelledby="tab-windows">
+                <p class="hint">Kheira made its own certificate, because a private network cannot get a public one. A device shows no warning once it trusts that certificate. It can only vouch for web pages at this machine's names and at addresses of your own network, never for other sites and never for programs. You can skip this: Kheira works, the warning comes back from time to time, and Talk (the microphone) may not work on a phone.</p>
+                <ol>
+                  <li>Press <b>Get the certificate</b>. A file called <code>kheira-certificate.crt</code> is saved.</li>
+                  <li>Open the file. Press <b>Install Certificate</b>, then <b>Current User</b>, then Next.</li>
+                  <li>Choose <b>Place all certificates in the following store</b>, press Browse and pick <b>Trusted Root Certification Authorities</b>. Next, Finish.</li>
+                  <li>
+                    Windows asks once more and shows a thumbprint. It must be this one:
+                    <span id="thumb" class="thumb" hidden></span>
+                    <span id="thumb-error" class="error" hidden>The thumbprint could not be read. Do not press Yes before you can compare it: load this page again.</span>
+                    Press <b>Yes</b> only if it is the same.
+                  </li>
+                  <li>Close the browser and open Kheira again. Edge and Chrome show no warning now. Firefox may need its own step: Settings &gt; Privacy &amp; Security &gt; Certificates &gt; View Certificates… &gt; Authorities &gt; Import…, pick <code>kheira-certificate.crt</code>, tick "Trust this CA to identify websites", press OK.</li>
+                </ol>
+                <p class="row"><a class="btn pri" href="/ca.crt">Get the certificate</a> <a class="btn ghost back" href="/" hidden>Back to Kheira</a></p>
+              </div>
+
+              <div id="cert-ios" role="tabpanel" aria-labelledby="tab-ios" hidden>
+                <p class="hint">Use Safari for these steps. There are two places to confirm; the second one is easy to miss.</p>
+                <ol>
+                  <li>Press <b>Get the certificate</b>. Safari asks to download a profile: press <b>Allow</b>. Go on within 8 minutes, or the phone forgets the download.</li>
+                  <li>Open <b>Settings</b>. At the top is <b>Profile Downloaded</b>: press it, then <b>Install</b>, and type your passcode. On the warning screen press <b>Install</b> again, then <b>Done</b>.</li>
+                  <!-- the screen has the machine's name here; a page anybody can open must not say it -->
+                  <li>Still in Settings: <b>General &gt; About &gt; Certificate Trust Settings</b>. Switch on the line that starts with <b>Kheira</b>.</li>
+                  <li>Open Kheira again in Safari. No warning now, and Talk can use the microphone.</li>
+                </ol>
+                <p class="row"><a class="btn pri" href="/ca.crt">Get the certificate</a> <a class="btn ghost back" href="/" hidden>Back to Kheira</a></p>
+                <p class="hint">To undo: Settings &gt; General &gt; VPN &amp; Device Management &gt; Kheira &gt; Remove Profile.</p>
+              </div>
+
+              <div id="cert-android" role="tabpanel" aria-labelledby="tab-android" hidden>
+                <p class="hint">The names of the menus differ between phone makers. Search Settings for "certificate" if you do not find them. Your phone needs a screen lock (PIN, pattern or password).</p>
+                <ol>
+                  <li>Press <b>Get the certificate</b>. The file is saved in Downloads. Opening it from the browser does not install it.</li>
+                  <li>Open <b>Settings &gt; Security &amp; privacy &gt; More security settings &gt; Encryption &amp; credentials &gt; Install a certificate &gt; CA certificate</b>. On some phones the first step is called Security.</li>
+                  <li>Android warns that your data will not be private. Press <b>Install anyway</b> and pick <code>kheira-certificate.crt</code>.</li>
+                  <li>Open Kheira again in Chrome. No warning now. Android may keep a note "Network may be monitored": that is this certificate.</li>
+                </ol>
+                <p class="row"><a class="btn pri" href="/ca.crt">Get the certificate</a> <a class="btn ghost back" href="/" hidden>Back to Kheira</a></p>
+                <p class="hint">To undo: the same menu &gt; Trusted credentials &gt; User &gt; Kheira &gt; Remove.</p>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div id="cert-alone" hidden>
+          <h1 class="cert-title">Stop the browser's warning on this device</h1>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./signin.mjs"></script>
+  </body>
+</html>

@@ -1,0 +1,110 @@
+ok   4a-owner-1280: no sideways scroll: 1280 px
+ok   4a-owner-1280: Tab goes: Continue | Using a phone or another computer too?
+ok   4a-owner-1280: asks for nothing else
+ok   4c-link-1280: no sideways scroll: 1280 px
+ok   4c-link-1280: Tab goes: I have a code
+ok   4c-link-1280: asks for nothing else
+ok   6a-cert-windows-1280: no sideways scroll: 1280 px
+ok   6a-cert-windows-1280: Tab goes: Windows | Get the certificate | Back to Kheira
+ok   6a-cert-windows-1280: Right, Right, Right, Left: iPhone, iPad | Android | Windows | Android
+ok   6a-cert-windows-1280: asks for nothing else
+ok   6b-cert-iphone-1280: no sideways scroll: 1280 px
+ok   6b-cert-iphone-1280: Tab goes: iPhone, iPad | Get the certificate | Back to Kheira
+ok   6b-cert-iphone-1280: asks for nothing else
+ok   6c-cert-android-1280: no sideways scroll: 1280 px
+ok   6c-cert-android-1280: Tab goes: Android | Get the certificate | Back to Kheira
+ok   6c-cert-android-1280: asks for nothing else
+ok   6a-cert-signed-out-1280: no sideways scroll: 1270 px
+ok   6a-cert-signed-out-1280: Tab goes: Code | Sign in | No signed-in device at hand? | Stop the browser's warning on this device | Windows | Get the certificate
+ok   6a-cert-signed-out-1280: asks for nothing else
+ok   7a-signed-out-1280: no sideways scroll: 1280 px
+ok   7a-signed-out-1280: Tab goes: Code | Sign in | No signed-in device at hand? | Stop the browser's warning on this device
+ok   7a-signed-out-1280: asks for nothing else
+ok   7b-checking-1280: no sideways scroll: 1280 px
+ok   7b-checking-1280: the field has K7QM-R2XD: K7QM-R2XD
+ok   7b-checking-1280: asks for nothing else
+ok   7c-wrong-1280: no sideways scroll: 1280 px
+ok   7c-wrong-1280: the field has K7QM-R2XO: K7QM-R2XO
+ok   7c-wrong-1280: asks for nothing else
+ok   7d-dead-1280: no sideways scroll: 1280 px
+ok   7d-dead-1280: the field has K7QM-R2XD: K7QM-R2XD
+ok   7d-dead-1280: asks for nothing else
+ok   7e-too-many-1280: no sideways scroll: 1280 px
+ok   7e-too-many-1280: the field has K7QM-R2XD: K7QM-R2XD
+ok   7e-too-many-1280: asks for nothing else
+ok   7f-help-1280: no sideways scroll: 1280 px
+ok   7f-help-1280: asks for nothing else
+ok   7g-out-1280: no sideways scroll: 1280 px
+ok   7g-out-1280: asks for nothing else
+ok   7h-focus-1280: no sideways scroll: 1280 px
+ok   7h-focus-1280: the field has K7QM-R2XD: K7QM-R2XD
+ok   7h-focus-1280: Sign in has the ring: signin-btn solid 2px
+ok   7h-focus-1280: asks for nothing else
+ok   7i-no-answer-1280: no sideways scroll: 1280 px
+ok   7i-no-answer-1280: the field has K7QM-R2XD: K7QM-R2XD
+ok   7i-no-answer-1280: asks for nothing else
+ok   1280: the right code opens /
+ok   1280: no error in the page's script
+ok   4a-owner-390: no sideways scroll: 390 px
+ok   4a-owner-390: every control at least 40 px high
+ok   4a-owner-390: Tab goes: Continue | Using a phone or another computer too?
+ok   4a-owner-390: asks for nothing else
+ok   4c-link-390: no sideways scroll: 390 px
+ok   4c-link-390: every control at least 40 px high
+ok   4c-link-390: Tab goes: I have a code
+ok   4c-link-390: asks for nothing else
+ok   6a-cert-windows-390: no sideways scroll: 390 px
+ok   6a-cert-windows-390: every control at least 40 px high
+ok   6a-cert-windows-390: Tab goes: Windows | Get the certificate | Back to Kheira
+ok   6a-cert-windows-390: Right, Right, Right, Left: iPhone, iPad | Android | Windows | Android
+ok   6a-cert-windows-390: asks for nothing else
+ok   6b-cert-iphone-390: no sideways scroll: 390 px
+ok   6b-cert-iphone-390: every control at least 40 px high
+ok   6b-cert-iphone-390: Tab goes: iPhone, iPad | Get the certificate | Back to Kheira
+ok   6b-cert-iphone-390: asks for nothing else
+ok   6c-cert-android-390: no sideways scroll: 390 px
+ok   6c-cert-android-390: every control at least 40 px high
+ok   6c-cert-android-390: Tab goes: Android | Get the certificate | Back to Kheira
+ok   6c-cert-android-390: asks for nothing else
+ok   6a-cert-signed-out-390: no sideways scroll: 380 px
+ok   6a-cert-signed-out-390: every control at least 40 px high
+ok   6a-cert-signed-out-390: Tab goes: Code | Sign in | No signed-in device at hand? | Stop the browser's warning on this device | Windows | Get the certificate
+ok   6a-cert-signed-out-390: asks for nothing else
+ok   7a-signed-out-390: no sideways scroll: 390 px
+ok   7a-signed-out-390: every control at least 40 px high
+ok   7a-signed-out-390: Tab goes: Code | Sign in | No signed-in device at hand? | Stop the browser's warning on this device
+ok   7a-signed-out-390: asks for nothing else
+ok   7b-checking-390: no sideways scroll: 390 px
+ok   7b-checking-390: every control at least 40 px high
+ok   7b-checking-390: the field has K7QM-R2XD: K7QM-R2XD
+ok   7b-checking-390: asks for nothing else
+ok   7c-wrong-390: no sideways scroll: 390 px
+ok   7c-wrong-390: every control at least 40 px high
+ok   7c-wrong-390: the field has K7QM-R2XO: K7QM-R2XO
+ok   7c-wrong-390: asks for nothing else
+ok   7d-dead-390: no sideways scroll: 390 px
+ok   7d-dead-390: every control at least 40 px high
+ok   7d-dead-390: the field has K7QM-R2XD: K7QM-R2XD
+ok   7d-dead-390: asks for nothing else
+ok   7e-too-many-390: no sideways scroll: 390 px
+ok   7e-too-many-390: every control at least 40 px high
+ok   7e-too-many-390: the field has K7QM-R2XD: K7QM-R2XD
+ok   7e-too-many-390: asks for nothing else
+ok   7f-help-390: no sideways scroll: 390 px
+ok   7f-help-390: every control at least 40 px high
+ok   7f-help-390: asks for nothing else
+ok   7g-out-390: no sideways scroll: 390 px
+ok   7g-out-390: every control at least 40 px high
+ok   7g-out-390: asks for nothing else
+ok   7h-focus-390: no sideways scroll: 390 px
+ok   7h-focus-390: every control at least 40 px high
+ok   7h-focus-390: the field has K7QM-R2XD: K7QM-R2XD
+ok   7h-focus-390: Sign in has the ring: signin-btn solid 2px
+ok   7h-focus-390: asks for nothing else
+ok   7i-no-answer-390: no sideways scroll: 390 px
+ok   7i-no-answer-390: every control at least 40 px high
+ok   7i-no-answer-390: the field has K7QM-R2XD: K7QM-R2XD
+ok   7i-no-answer-390: asks for nothing else
+ok   390: the right code opens /
+ok   390: no error in the page's script
+PASSED: 109 of 109 checks, 30 pictures
