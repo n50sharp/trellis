@@ -14,6 +14,8 @@ function Code-Of([scriptblock]$Block) {
     try { & $Block; return 0 } catch { if ($_.Exception.Message -match '^E(\d+): ') { return [int]$Matches[1] }; return -1 }
 }
 
+function Error-Of([scriptblock]$Block) { try { [void](& $Block); return '' } catch { return $_.Exception.Message } }
+
 function New-JoinArg([hashtable]$Over) {
     $j = [ordered]@{
         v = 1; get_url = 'http://trellis-overlord-o.example:4443/get'; overlord_host = 'trellis-overlord-o'
@@ -63,6 +65,29 @@ $bad = Join-Path $tmp 'tampered.exe'
 [System.IO.File]::WriteAllText($bad, 'stub boot!')
 Check ((Code-Of { Test-TrellisFile $sums 'windows-amd64/trellis-boot.exe' $bad }) -eq 5) 'tampered file refused'
 Check ((Code-Of { Test-TrellisFile $sums 'windows-amd64/other.exe' $boot }) -eq 5) 'unlisted file refused'
+function New-AgentBundle([string]$Name) {
+    $d = Join-Path $tmp $Name
+    Copy-Item -LiteralPath $bundle -Destination $d -Recurse
+    $add = ''
+    foreach ($f in @(@('aux-windows-amd64.tar', 'stub tar'), @('aux-windows-amd64.sig.json', '{"version":"1.5.0"}'), @('owner-keys.json', '[]'))) {
+        $p = Join-Path $d $f[0]
+        [System.IO.File]::WriteAllText($p, $f[1])
+        $add += "$(Get-TrellisSha256 $p)  $($f[0])`n"
+    }
+    $s = Join-Path $d 'SHA256SUMS'
+    [System.IO.File]::AppendAllText($s, $add)
+    return @{ Dir = $d; Arg = (New-JoinArg @{ sums_sha256 = (Get-TrellisSha256 $s) }) }
+}
+function Add-Browser([string]$Dir) {   # puts a stub browser zip into a bundle; the answer: the two hashes the installer must be told
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $stage = Join-Path $tmp ('browser-stage-' + (Split-Path -Leaf $Dir)); $b = Join-Path $stage 'chrome-headless-shell-win64'
+    [void][System.IO.Directory]::CreateDirectory($b)
+    $b = Join-Path $b 'chrome-headless-shell.exe'; $zip = Join-Path $Dir 'chrome-headless-shell-win64.zip'
+    [System.IO.File]::WriteAllText($b, 'stub chrome-headless-shell')
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
+    [System.IO.File]::AppendAllText((Join-Path $Dir 'SHA256SUMS'), "$(Get-TrellisSha256 $zip)  chrome-headless-shell-win64.zip`n")
+    return @{ Zip = Get-TrellisSha256 $zip; Bin = Get-TrellisSha256 $b }
+}
 $cfg = Get-FleetConfig "[budget]`nmax = 3`n`n[fleet]`nenabled = false`n" 'C:\ProgramData\Trellis\core\fleetd\authkey'
 Check ($cfg -eq "[budget]`nmax = 3`n`n[fleet]`nenabled = true`nauthkey_file = `"C:\\ProgramData\\Trellis\\core\\fleetd\\authkey`"`n") 'config keeps other tables, escapes the path'
 $kcfg = Set-TomlTable "[budget]`nmax = 3`n`n[fleet]`nenabled = false`nhostname = `"ryzen`"`nowner_login = `"o@x`"`nget_dir = `"old`"`n`n[pane]`nenabled = true`n" 'fleet' @('enabled = true', 'get_dir = "new"') -KeepOther
@@ -103,6 +128,20 @@ foreach ($c in @(
 foreach ($c in @(@('1.5.0', '', 'stage'), @('1.5.0', '1.4.0', 'stage'), @('1.5.0', '1.5.0', 'same'), @('1.5.0', '1.6.0', 'older'))) {
     Try-Check "Get-BundlePlan bundle $($c[0]) installed '$($c[1])' is $($c[2])" { (Get-BundlePlan $c[0] $c[1]) -ceq $c[2] }
 }
+# An upgrade changes two keys of [pane] and nothing else of core.toml (compared as the whole text, with CRLF).
+$newExe = 'C:\new\shell.exe'; $newSha = 'CD' * 32; $exeLine = 'chromium_path = "C:\\new\\shell.exe"'; $shaLine = "chromium_sha256 = `"$('cd' * 32)`""
+$toml = @('[budget]', 'max = 3', '', '[pane]', '# my line', 'enabled = false', 'chromium_path = "C:\\old.exe"', 'replay_days = 9', 'chromium_sha256 = "00"', '', '[fleet]', 'hostname = "h"', '') -join "`r`n"
+Try-Check 'Set-PaneConfig -KeepOther changes the browser path and hash only' {
+    (Set-PaneConfig $toml $newExe $newSha -KeepOther) -ceq $toml.Replace('chromium_path = "C:\\old.exe"', $exeLine).Replace('chromium_sha256 = "00"', $shaLine)
+}
+Try-Check 'Set-PaneConfig -KeepOther adds the two keys to a [pane] that has none' {
+    $bare = "[pane]`r`nreplay_days = 9`r`n`r`n[fleet]`r`nhostname = `"h`"`r`n"
+    (Set-PaneConfig $bare $newExe $newSha -KeepOther) -ceq $bare.Replace("[pane]`r`n", "[pane]`r`n$exeLine`r`n$shaLine`r`n")
+}
+Try-Check 'Set-PaneConfig -KeepOther without a [pane] table writes the whole table' {
+    $none = "[fleet]`nenabled = true`n"; $w = Set-PaneConfig $none $newExe $newSha -KeepOther
+    $w -ceq (Set-PaneConfig $none $newExe $newSha) -and $w.Contains("[pane]`nenabled = true`n$exeLine`n$shaLine`n")
+}
 # Windows PowerShell 5.1 under -File -WhatIf: Get-FileHash returns nothing; an empty local stand-in simulates that on any host.
 $abc = Join-Path $tmp 'abc.txt'; [System.IO.File]::WriteAllText($abc, 'abc')
 function Get-ShaWithoutFileHash([string]$Path) { function Get-FileHash { }; return Get-TrellisSha256 $Path }
@@ -138,6 +177,7 @@ try {
 # installer's folders are temp folders. $fk holds what the fake machine answers and the calls it got.
 $onWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
 $me = [System.Environment]::UserName
+$kept = if ($onWindows) { "$([System.Environment]::UserDomainName)\$me" } else { 'someone' }   # a second way to write the same account
 $work = Join-Path $tmp 'ap-work'; [void][System.IO.Directory]::CreateDirectory($work)
 foreach ($n in 'aux-windows-amd64.tar', 'aux-windows-amd64.sig.json', 'owner-keys.json') { [System.IO.File]::WriteAllText((Join-Path $work $n), "stub $n") }
 function Read-Text([string]$Path) { return [System.IO.File]::ReadAllText($Path) }
@@ -146,14 +186,19 @@ function In-Data([string[]]$Names) { $p = $DataDir; foreach ($n in $Names) { $p 
 function Use-Machine([string]$Name) {
     $script:DataDir = Join-Path $tmp $Name
     $script:Bin = In-Data 'pf-bin'; $script:State = In-Data 'core'; $script:ConfigDir = In-Data 'config'; $script:LogsDir = In-Data 'logs'
-    $script:Mode = 'system'; $script:AgentWaitS = 1; $script:plan = @()
+    $script:Fleetd = In-Data 'core', 'fleetd'; $script:PinFile = In-Data 'core', 'fleetd', 'pin.json'; $script:ConfigFile = In-Data 'config', 'core.toml'
+    $script:PolicyDir = In-Data 'policy'; $script:BrowserDir = In-Data 'pf-browser'
+    $script:From = ''; $script:JoinArg = ''; $script:DesktopUser = ''; $script:Overlord = $false; $script:CoreOnly = $false
+    $script:Mode = 'system'; $script:AgentWaitS = 1; $script:WaitS = 1; $script:RetryS = 0; $script:plan = @()
     $slot = In-Data 'slot-b'
     foreach ($d in $Bin, $State, $ConfigDir, $slot) { [void][System.IO.Directory]::CreateDirectory($d) }
     [System.IO.File]::WriteAllText((Join-Path $slot 'node.exe'), 'stub node of slot b')
     $script:fk = @{
         Calls = New-Object System.Collections.ArrayList; Slot = $slot; StageRc = 0; SlotRc = 0; ListRc = 0; CreateRc = 0
         Agents = @("overlord-old`ttrellis-a-1`t0`thome`tws", "helper`toverlord`t0`thome`tws")   # neither of them is the agent 'overlord'
-        Task = $false; StartFails = $false; OnStart = { }; Writer = $null; Procs = @()
+        Tasks = @{}; Service = ''   # the state of each task and of the service TrellisBoot; no entry or '' = not there
+        StartFails = $false; OnStart = { }; Writer = $null; Procs = @()
+        Installed = ''; RegisterFails = $false
     }
 }
 
@@ -166,32 +211,45 @@ function Invoke-Faked([scriptblock]$Do) {
         elseif ($line -like 'ctl slot-dir *') { $rc = $fk.SlotRc; if ($rc -eq 0) { $fk.Slot } }
         elseif ($line -like 'ctl agent list *') { $rc = $fk.ListRc; if ($rc -eq 0) { $fk.Agents } }
         elseif ($line -like 'ctl agent create *') { $rc = $fk.CreateRc; if ($rc -eq 0) { $fk.Agents += "$($args[-1])`ttrellis-a-2`t0`thome`tws" } }
+        elseif ($line -like 'realm status *') { '{"state":"connected","node_id":"n1"}' }
         $global:LASTEXITCODE = $rc
     }
-    function Get-Service { }
-    function Start-Service([string]$Name) { Add-Call "start-service $Name" }
-    function Stop-Service([string]$Name) { Add-Call "stop-service $Name" }
-    function Get-ScheduledTask([string]$TaskName) { if ($fk.Task -and $TaskName -eq 'TrellisAux') { [pscustomobject]@{ TaskName = $TaskName; State = 'Running' } } }
-    function Start-ScheduledTask([string]$TaskName) { Add-Call "start-task $TaskName"; if ($fk.StartFails) { throw 'stub: the task cannot start' }; & $fk.OnStart }
-    function Stop-ScheduledTask([string]$TaskName) { Add-Call "stop-task $TaskName" }
+    function Assert-CanInstall { }
+    function Get-InstalledAgentVersion { return $fk.Installed }
+    function Register-BootService { Add-Call 'register-service'; if ($fk.RegisterFails) { throw 'E6: stub: cannot register the service' }; $fk.Service = 'Stopped' }
+    function Get-Process { }
+    function sc.exe { Add-Call 'sc'; $global:LASTEXITCODE = 0 }
+    function takeown.exe { Add-Call 'takeown'; $global:LASTEXITCODE = 0 }
+    function Get-Service([string]$Name) { if ($Name -eq 'TrellisBoot' -and $fk.Service -ne '') { [pscustomobject]@{ Name = $Name; Status = $fk.Service } } }
+    function Start-Service([string]$Name) { Add-Call "start-service $Name"; $fk.Service = 'Running' }
+    function Stop-Service([string]$Name) { Add-Call "stop-service $Name"; $fk.Service = 'Stopped' }
+    function Get-ScheduledTask([string]$TaskName) { if ($fk.Tasks[$TaskName]) { [pscustomobject]@{ TaskName = $TaskName; State = $fk.Tasks[$TaskName] } } }
+    function Start-ScheduledTask([string]$TaskName) {
+        Add-Call "start-task $TaskName"; if ($fk.StartFails) { throw 'stub: the task cannot start' }
+        $fk.Tasks[$TaskName] = 'Running'; & $fk.OnStart
+    }
+    function Stop-ScheduledTask([string]$TaskName) { Add-Call "stop-task $TaskName"; $fk.Tasks[$TaskName] = 'Ready' }
     function Register-ScheduledTask { Add-Call 'register-scheduledtask' }
-    function Unregister-ScheduledTask([string]$TaskName) { Add-Call "unregister-task $TaskName"; $fk.Task = $false }
+    function Unregister-ScheduledTask([string]$TaskName) { Add-Call "unregister-task $TaskName"; $fk.Tasks.Remove($TaskName) }
     function Get-CimInstance {
         [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName, [string]$Filter)
         if ($ClassName -eq 'Win32_Process') { $fk.Procs | Where-Object { $Filter -eq '' -or $Filter.Contains("'$($_.Name)'") } }
     }
     function Stop-Process([int[]]$Id) { foreach ($i in $Id) { Add-Call "stop-process $i" }; $fk.Procs = @($fk.Procs | Where-Object { $Id -notcontains $_.ProcessId }) }
-    function icacls.exe { Add-Call 'icacls' }
+    function icacls.exe { Add-Call 'icacls'; $global:LASTEXITCODE = 0 }
     function Set-MachineVariable([string]$Name, [string]$Value) { Add-Call "variable $Name=$Value" }
     function Grant-DesktopUser([string]$User, [string]$Folder) { Add-Call "grant $User $Folder" }
-    function Register-AgentTask([string]$RunFile) { Add-Call "register-task $RunFile"; $fk.Task = $true }
-    $script:err = ''; $script:out = ''
-    try { $script:out = & $Do 6>&1 | Out-String } catch { $script:err = $_.Exception.Message }
-    finally { if ($null -ne $fk.Writer) { $fk.Writer.Dispose() } }
+    function Register-AgentTask([string]$RunFile) { Add-Call "register-task $RunFile"; $fk.Tasks['TrellisAux'] = 'Ready' }
+    $script:err = ''; $said = New-Object System.Collections.ArrayList   # what was printed before an error counts too
+    try { & $Do 6>&1 | ForEach-Object { [void]$said.Add("$_") } } catch { $script:err = $_.Exception.Message }
+    finally { $script:out = $said -join "`n"; if ($null -ne $fk.Writer) { $fk.Writer.Dispose() } }
     if ($script:err -ne '' -and $script:err -notmatch '^E\d+: ') { throw $script:err }
 }
 function Get-Plan([string]$BundlePlan) { Invoke-Faked { $script:plan = @(Get-AgentPartPlan (Get-AgentPartFacts 'overlord' $BundlePlan)) }; return ($script:plan -join ',') }
-function Run-AgentPart([string[]]$Plan, [bool]$Had) { Invoke-Faked { Install-AgentPart -Plan $Plan -Work $work -Had $Had -Agent 'overlord' -User 'me' } }
+function Run-AgentPart([string[]]$Plan, [string]$Kept) {
+    $more = @{}; if ($Kept -ne '') { $more.Starter = $Kept }
+    Invoke-Faked { Install-AgentPart -Plan $Plan -Work $work -Agent 'overlord' -User 'me' @more }
+}
 function Test-Keys { $p = Join-Path $ConfigDir 'owner-keys.json'; return (Test-Path -LiteralPath $p) -and (Read-Text $p) -ceq 'stub owner-keys.json' }
 function Get-StageCall { return "trellisd ctl stage $(Join-Path $work 'aux-windows-amd64.tar') $(Join-Path $work 'aux-windows-amd64.sig.json') --activate --state-dir $State --owner-keys $(Join-Path $work 'owner-keys.json')" }
 
@@ -211,16 +269,99 @@ call "C:\ProgramData\Trellis\aux-slot.cmd"
 ping -n 4 127.0.0.1 >nul
 goto loop
 '@
-$always = 'owner-keys,node,folders,account,variables,rights,slot-file'   # the steps of every run on a machine that has its settings file
+# The steps of a run on a machine that has its settings file; 'convert-starter' and 'stage' go in where they are needed.
+$move = 'kept-core,folder'; $always = 'owner-keys,node,folders,account,variables,rights'
+
+# The two starters that are out there (ax0 E7), for the same folders and user: what docs/install/windows-agent-part.ps1 wrote in v1.4.7,
+# and the hand-made one (docs/v1.4.0/cu1/aux-launcher.raw.txt). Neither has a line end after 'goto loop'.
+function To-Crlf([string]$Text) { return $Text.Replace("`r`n", "`n").Replace("`n", "`r`n") }
+$shapes = [ordered]@{ 'v1.4.7' = To-Crlf @'
+@echo off
+:loop
+set TRELLIS_UIA_USER=me
+set TEMP=C:\ProgramData\Trellis\uiatmp
+set TMP=C:\ProgramData\Trellis\uiatmp
+"C:\Program Files\Trellis\bin\node.exe" "C:\ProgramData\Trellis\aux-slot.mjs" > "C:\ProgramData\Trellis\aux-slot.cmd"
+call "C:\ProgramData\Trellis\aux-slot.cmd"
+"C:\Program Files\Trellis\bin\node.exe" "C:\ProgramData\Trellis\aux\%SLOT%\node_modules\@trellis\aux-node\src\main.js" --socket \\.\pipe\trellis-core --aux-socket \\.\pipe\trellis-aux --aux-config "C:\ProgramData\Trellis\auxconf" --aux-state "C:\ProgramData\Trellis\auxstate" --interval-ms 1000 >> "C:\ProgramData\Trellis\logs\trellis-aux.log" 2>&1
+ping -n 4 127.0.0.1 >nul
+goto loop
+'@
+    'hand-made' = To-Crlf @'
+@echo off
+rem Trellis demo: aux (node) loop for the overlord, started by the TrellisAux scheduled task (SYSTEM, at startup). Runs the ACTIVE aux slot.
+:loop
+set TRELLIS_PROTOTYPE_OPEN=1
+rem v0.11.0 R75-8: aux runs as SYSTEM, so desktop control (UI Automation helper) starts in this signed-in user's session
+set TRELLIS_UIA_USER=me
+rem workaround (v0.11.0): aux writes the helper's one-use token file to %TEMP%; SYSTEM's C:\Windows\Temp is unreadable for the user, so use a temp dir the user can read
+set TEMP=C:\ProgramData\Trellis\uiatmp
+set TMP=C:\ProgramData\Trellis\uiatmp
+set SLOT=a
+"C:\Program Files\Trellis\bin\node.exe" "C:\ProgramData\Trellis\aux-slot.mjs" > "C:\ProgramData\Trellis\aux-slot.cmd"
+call "C:\ProgramData\Trellis\aux-slot.cmd"
+set MAIN=C:\ProgramData\Trellis\aux\%SLOT%\packages\aux-node\src\main.ts
+rem v1.2.0 M8: the bundle has no packages dir; aux starts from the stripped @trellis JS (older slots keep the old path)
+if exist "C:\ProgramData\Trellis\aux\%SLOT%\node_modules\@trellis\aux-node\src\main.js" set MAIN=C:\ProgramData\Trellis\aux\%SLOT%\node_modules\@trellis\aux-node\src\main.js
+"C:\Program Files\Trellis\bin\node.exe" "%MAIN%" --socket \\.\pipe\trellis-core --aux-socket \\.\pipe\trellis-aux --aux-config "C:\ProgramData\Trellis\auxconf" --aux-state "C:\ProgramData\Trellis\auxstate" --interval-ms 1000 >> "C:\ProgramData\Trellis\logs\trellis-aux.log" 2>&1
+ping -n 4 127.0.0.1 >nul
+goto loop
+'@ }
+$stdBin = 'C:\Program Files\Trellis\bin'; $stdData = 'C:\ProgramData\Trellis'
+$askMjs = "`"$stdBin\node.exe`" `"$stdData\aux-slot.mjs`" > `"$stdData\aux-slot.cmd`""; $callSlot = "call `"$stdData\aux-slot.cmd`""
+function To-Folders([string]$Text, [string]$BinDir, [string]$Data) { return $Text.Replace($stdBin, $BinDir).Replace($stdData, $Data) }
+function Convert-Std([string]$Text) { return Convert-Starter $Text $stdBin $stdData }
+# The whole text a conversion must give, made line by line: each line that is not named here stays as it is.
+function Get-Converted([string]$Old) {
+    return @(foreach ($line in $Old -split "`r`n") {
+        if ($line -ceq '@echo off') { $line; 'rem kheira-starter 2' }
+        elseif ($line -ceq $askMjs) { "`"$stdBin\trellisd.exe`" ctl slot-dir --cmd > `"$stdData\aux-slot.cmd`" 2>nul"; "if errorlevel 1 $askMjs" }
+        else { $line.Replace("$stdData\aux\%SLOT%", '%SLOTDIR%') }
+    }) -join "`r`n"
+}
+function Count-Of([string]$Text, [string]$What) { return [regex]::Matches($Text, [regex]::Escape($What)).Count }
+# One character for each byte, so comparing these texts compares the files byte for byte.
+$bytes = [System.Text.Encoding]::GetEncoding('iso-8859-1')
+function Read-Bytes([string]$Path) { return $bytes.GetString([System.IO.File]::ReadAllBytes($Path)) }
+function Get-Backups { return @(Get-ChildItem -LiteralPath $DataDir -Filter 'aux-run.cmd.bak-*' | ForEach-Object { $_.FullName }) }
+function Get-Hashes([string[]]$Paths) { return @($Paths | ForEach-Object { "$_ $(Get-TrellisSha256 $_)" }) -join "`n" }
+
+# The folder of the agent part: 'aux' is a reserved name, so only .NET with the \\?\ form makes and sees it (Test-Path does not).
+function New-Folder([string]$Name, [bool]$InUse) {
+    $d = Get-LongPath (In-Data $Name); $b = Join-TrellisPath $d 'b'
+    [void][System.IO.Directory]::CreateDirectory($b)
+    [System.IO.File]::WriteAllText((Join-TrellisPath $b 'node.exe'), "node from $Name")
+    if ($InUse) { [System.IO.File]::WriteAllText((Join-TrellisPath $d 'state.json'), '{"current":"b"}') }
+}
+function Get-Folder([string]$Name) {   # what New-Folder made there: 'node from <name>', with '+state'; '' = no such folder
+    $d = Get-LongPath (In-Data $Name); if (-not [System.IO.Directory]::Exists($d)) { return '' }
+    return (Read-Text (Join-TrellisPath (Join-TrellisPath $d 'b') 'node.exe')) + $(if ([System.IO.File]::Exists((Join-TrellisPath $d 'state.json'))) { '+state' })
+}
+
+# A real program that answers 'version' as trellisd does.
+$csc = if ($onWindows) { Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe' }
+$canBuild = -not $onWindows -or (Test-Path -LiteralPath $csc)
+if (-not $canBuild) { Write-Host 'skip the checks that run a kept core (no csc.exe here)' }
+function Set-KeptCore([string]$Version) {
+    $exe = Join-Path $tmp "core-$Version.exe"; $says = "trellisd $Version (abc1234) windows/amd64"
+    if (-not (Test-Path -LiteralPath $exe)) {
+        if ($onWindows) {
+            [System.IO.File]::WriteAllText("$exe.cs", "class P { static void Main(string[] a) { if (a.Length == 1 && a[0] == `"version`") System.Console.WriteLine(`"$says`"); } }")
+            & $csc /nologo "/out:$exe" "$exe.cs" | Out-Null
+        } else { [System.IO.File]::WriteAllText($exe, "#!/bin/sh`n[ `"`$1`" = version ] && echo '$says'`n"); & chmod 755 $exe }
+    }
+    [System.IO.File]::Copy($exe, (Join-Path $Bin 'trellisd.lkg'))
+}
 
 $oldVars = @{}
-foreach ($v in 'DataDir', 'Bin', 'State', 'ConfigDir', 'LogsDir', 'Mode', 'AgentWaitS') { $oldVars[$v] = Get-Variable -Name $v -ValueOnly -ErrorAction SilentlyContinue }
+$pathVars = 'DataDir', 'Bin', 'State', 'ConfigDir', 'LogsDir', 'Fleetd', 'PinFile', 'ConfigFile', 'PolicyDir', 'BrowserDir', 'From'
+foreach ($v in $pathVars + @('Mode', 'AgentWaitS', 'WaitS', 'RetryS', 'JoinArg', 'Overlord', 'CoreOnly', 'DesktopUser')) { $oldVars[$v] = Get-Variable -Name $v -ValueOnly -ErrorAction SilentlyContinue }
 try {
     Use-Machine 'm-empty'
     Try-Check 'MAIN: empty machine: the plan has every step in order and running it writes a starter that asks the core for the slot folder' {
-        $p = Get-Plan 'stage'; Run-AgentPart $script:plan $false
+        $p = Get-Plan 'stage'; Run-AgentPart $script:plan
         $text = Read-Text (In-Data 'aux-run.cmd')
-        $p -ceq 'stage,owner-keys,node,folders,account,settings,variables,rights,slot-file,starter,task' -and $script:err -eq '' -and
+        $p -ceq 'slot-file,kept-core,folder,stage,owner-keys,node,folders,account,settings,variables,rights,starter,task' -and $script:err -eq '' -and
         $text.Contains('ctl slot-dir --cmd') -and $text.Contains('"%SLOTDIR%\') -and -not $text.Contains('\aux\%SLOT%')
     }
     Try-Check 'empty machine: the calls made, in order' {
@@ -245,18 +386,19 @@ try {
     Try-Check 'second full run: the settings file the owner changed keeps its hash, the account is not created twice, starter and task are kept' {
         [System.IO.File]::AppendAllText($setFile, "`n# the owner's line`n"); $h = Get-TrellisSha256 $setFile
         [System.IO.File]::WriteAllText((In-Data 'aux-run.cmd'), 'kept starter'); $fk.Calls.Clear()
-        $p = Get-Plan 'stage'; Run-AgentPart $script:plan $true
-        $p -ceq "stage,$always" -and $script:err -eq '' -and (Get-TrellisSha256 $setFile) -ceq $h -and
+        $p = Get-Plan 'stage'; Run-AgentPart $script:plan 'kept starter'
+        $p -ceq "slot-file,convert-starter,$move,stage,$always" -and $script:err -eq '' -and (Get-TrellisSha256 $setFile) -ceq $h -and
         @($fk.Calls -like 'trellisd ctl agent list *').Count -eq 1 -and @($fk.Calls -like 'trellisd ctl agent create *').Count -eq 0 -and
-        @($fk.Calls -like 'register-task *').Count -eq 0 -and (Read-Text (In-Data 'aux-run.cmd')) -ceq 'kept starter'
+        @($fk.Calls -like 'register-task *').Count -eq 0 -and (Read-Text (In-Data 'aux-run.cmd')) -ceq 'kept starter' -and (Get-Backups).Count -eq 0
     }
     Try-Check 'a starter without the task is written again' {
-        $fk.Task = $false; $p = Get-Plan 'same'; Run-AgentPart $script:plan $true
-        $p -ceq "$always,starter,task" -and $script:err -eq '' -and (Read-Text (In-Data 'aux-run.cmd')).Contains('kheira-starter 2')
+        $fk.Tasks.Clear(); $p = Get-Plan 'same'; Run-AgentPart $script:plan
+        $p -ceq "slot-file,$move,$always,starter,task" -and $script:err -eq '' -and (Read-Text (In-Data 'aux-run.cmd')).Contains('kheira-starter 2')
     }
     foreach ($c in @(@($false, $false, ',starter,task'), @($true, $false, ',starter,task'), @($false, $true, ',starter'), @($true, $true, ''))) {
-        Try-Check "plan with the starter $($c[0]) and the task $($c[1]) ends in 'slot-file$($c[2])'" {
-            (@(Get-AgentPartPlan @{ Stage = $false; Settings = $true; Starter = $c[0]; Task = $c[1] }) -join ',') -ceq "$always$($c[2])"
+        $first = if ($c[0] -and $c[1]) { 'slot-file,convert-starter' } else { 'slot-file' }
+        Try-Check "plan with the starter $($c[0]) and the task $($c[1]): '$first', kept core, folder, stage ... rights$($c[2])" {
+            (@(Get-AgentPartPlan @{ Stage = $true; Settings = $true; Starter = $c[0]; Task = $c[1] }) -join ',') -ceq "$first,$move,stage,$always$($c[2])"
         }
     }
 
@@ -273,6 +415,64 @@ try {
         }
     } else { Write-Host 'skip aux-slot.mjs run by node (no node here)' }
 
+    # Convert-Starter: a starter from before 1.5.0 asks the core too, and every line of the owner stays (ax0 4.5).
+    foreach ($s in $shapes.Keys) {
+        $old = $shapes[$s]
+        Try-Check "Convert-Starter, ${s}: the marker line, the question to the core and the new folder, nothing else changes" {
+            $new = Convert-Std $old
+            $new -ceq (Get-Converted $old) -and -not $new.Contains('\aux\%SLOT%') -and
+            (Count-Of $new 'ctl slot-dir --cmd') -eq 1 -and (Count-Of $new 'rem kheira-starter 2') -eq 1
+        }
+        Try-Check "Convert-Starter, ${s}: converting it again changes nothing; LF line ends stay LF" {
+            $new = Get-Converted $old
+            (Convert-Std (Convert-Std $old)) -ceq $new -and (Convert-Std $old.Replace("`r`n", "`n")) -ceq $new.Replace("`r`n", "`n")
+        }
+        Try-Check "Convert-Starter, ${s}: the owner's own set line and arguments are kept" {
+            $own = $old.Replace(":loop`r`n", ":loop`r`nset FOO=bar`r`n").Replace('--interval-ms 1000', '--interval-ms 500'); $new = Convert-Std $own
+            $new -ceq (Get-Converted $own) -and $new.Contains("`r`nset FOO=bar`r`n") -and $new.Contains(' --interval-ms 500 ')
+        }
+        foreach ($c in @(
+                @('another command', 'ping -n', "whoami`r`nping -n"), @('no call line', "$callSlot`r`n", ''),
+                @('a set line that names the old folder', ":loop`r`n", ":loop`r`nset X=$stdData\aux\state`r`n"),
+                @('SLOT set after the call', $callSlot, "$callSlot`r`nset SLOT=b"), @('the old folder in the arguments', '\auxstate"', '\aux\state"'),
+                @('a second command in a set line', ":loop`r`n", ":loop`r`nset A=1 & del x`r`n"))) {
+            Try-Check "Convert-Starter, $s with $($c[0]) is refused with 6, nothing changed" {
+                $odd = $old.Replace($c[1], $c[2]); $odd -cne $old -and (Error-Of { Convert-Std $odd }) -match '^E6: .*nothing was changed'
+            }
+        }
+    }
+    Try-Check 'Convert-Starter: an empty file is refused with 6' { (Error-Of { Convert-Std '' }) -match '^E6: .*nothing was changed' }
+    Try-Check 'Convert-Starter, hand-made: keeps TRELLIS_PROTOTYPE_OPEN and names the folder of the core three times' {
+        $new = Convert-Std $shapes['hand-made']; $new.Contains("`r`nset TRELLIS_PROTOTYPE_OPEN=1`r`n") -and (Count-Of $new '%SLOTDIR%') -eq 3
+    }
+    Try-Check 'Convert-Starter leaves a starter version 2 alone' { $new = Get-StarterText $stdBin $stdData 'me'; (Convert-Std $new) -ceq $new }
+
+    # Read-Starter and Save-Starter on the disk; character 0xE9 is one byte that is no UTF-8.
+    $rene = "Ren$([char]0xE9)"
+    Try-Check 'a starter with a byte outside ASCII: only the converted lines differ on the disk; the backup is the old file' {
+        Use-Machine 'm-save'; $run = In-Data 'aux-run.cmd'
+        $old = $shapes['hand-made'].Replace('rem v1.2.0', "rem $rene v1.2.0").Replace('USER=me', "USER=$rene")
+        [System.IO.File]::WriteAllBytes($run, $bytes.GetBytes($old))
+        Invoke-Faked { Save-Starter $run (Convert-Std (Read-Starter $run)) }
+        $baks = @(Get-Backups)
+        (Read-Bytes $run) -ceq (Get-Converted $old) -and $baks.Count -eq 1 -and (Read-Bytes $baks[0]) -ceq $old -and $script:out.Contains($baks[0]) -and
+        -not (Test-Path -LiteralPath "$run.new")
+    }
+    Try-Check 'Save-Starter with the same text writes nothing and makes no backup' {
+        Use-Machine 'm-save-same'; $run = In-Data 'aux-run.cmd'; [System.IO.File]::WriteAllText($run, 'same'); $day = [datetime]'2020-01-02'
+        [System.IO.File]::SetLastWriteTimeUtc($run, $day); Invoke-Faked { Save-Starter $run 'same' }
+        [System.IO.File]::GetLastWriteTimeUtc($run) -eq $day -and @(Get-Backups).Count -eq 0 -and $script:out -ceq ''
+    }
+    Try-Check 'Get-StarterUser reads the name, also a UTF-8 one; no such line is no name' {
+        $utf = $bytes.GetString([System.Text.Encoding]::UTF8.GetBytes("@echo off`r`nset TRELLIS_UIA_USER=$rene`r`n"))
+        (Get-StarterUser $shapes['v1.4.7']) -ceq 'me' -and (Get-StarterUser $utf) -ceq $rene -and (Get-StarterUser "@echo off`r`n") -ceq ''
+    }
+    Try-Check 'Set-StarterUser changes that one line; a file with two or none is refused with 6' {
+        $old = $shapes['hand-made']
+        (Set-StarterUser $old 'PC\you') -ceq $old.Replace('USER=me', 'USER=PC\you') -and (Get-StarterUser (Set-StarterUser $old $rene)) -ceq $rene -and
+        (Code-Of { Set-StarterUser "$old`r`nset TRELLIS_UIA_USER=b" 'you' }) -eq 6 -and (Code-Of { Set-StarterUser '@echo off' 'you' }) -eq 6
+    }
+
     if ($onWindows) {
         # The two cmd lines of the starter for real: `> file 2>nul` then `if errorlevel 1`. Only the stubs can run: X:\bin is replaced.
         Use-Machine 'm-cmd'
@@ -280,47 +480,152 @@ try {
         [System.IO.File]::WriteAllText((In-Data 'from-core.txt'), "set SLOT=b`nset SLOTDIR=$(In-Data 'dir-from-core')`n")
         [System.IO.File]::WriteAllText((In-Data 'from-mjs.txt'), "set SLOT=a`nset SLOTDIR=$(In-Data 'dir-from-mjs')`n")
         [System.IO.File]::WriteAllText((In-Data 'node-stub.cmd'), "@echo off`r`nif /i `"%~nx1`"==`"aux-slot.mjs`" (type `"$(In-Data 'from-mjs.txt')`") else (>>`"$(In-Data 'ran.txt')`" echo %* user=%TRELLIS_UIA_USER% temp=%TEMP%)`r`n")
-        function Run-Starter([string]$CoreLines) {
+        function Run-Starter([string]$CoreLines, [string]$Text = (Get-StarterText 'X:\bin' $DataDir 'me')) {
             $core = In-Data 'core-stub.cmd'; $run = In-Data 'aux-run.cmd'
             [System.IO.File]::WriteAllText($core, "@echo off`r`n$CoreLines`r`n")
-            $s = (Get-StarterText 'X:\bin' $DataDir 'me').Replace('"X:\bin\trellisd.exe"', "call `"$core`"").Replace('"X:\bin\node.exe"', "call `"$(In-Data 'node-stub.cmd')`"")
-            $s = $s.Replace("goto loop`r`n", "exit /b 0`r`n").Replace("ping -n 4 127.0.0.1 >nul`r`n", '')
+            $s = $Text.Replace('"X:\bin\trellisd.exe"', "call `"$core`"").Replace('"X:\bin\node.exe"', "call `"$(In-Data 'node-stub.cmd')`"")
+            $s = $s.Replace('goto loop', 'exit /b 0').Replace("ping -n 4 127.0.0.1 >nul`r`n", '')
             if ($s -match 'X:\\bin|goto loop|ping ') { throw 'the starter has another text than expected; not run' }
             [System.IO.File]::WriteAllText($run, $s); [System.IO.File]::Delete((In-Data 'ran.txt'))
             & $env:ComSpec /d /c $run | Out-Null
             return (Read-Text (In-Data 'ran.txt')).Trim()
         }
-        $rest = "\node_modules\@trellis\aux-node\src\main.js`" --socket \\.\pipe\trellis-core --aux-socket \\.\pipe\trellis-aux --aux-config `"$(In-Data 'auxconf')`" --aux-state `"$(In-Data 'auxstate')`" --interval-ms 1000 user=me temp=$(In-Data 'uiatmp')"
-        Try-Check 'starter under cmd.exe: the folder the core prints is the one that runs' {
-            (Run-Starter "type `"$(In-Data 'from-core.txt')`"`r`nexit /b 0") -ceq "`"$(In-Data 'dir-from-core')$rest"
+        function Run-Old([string]$Shape, [string]$CoreLines) {
+            return Run-Starter $CoreLines (Convert-Starter (To-Folders $shapes[$Shape] 'X:\bin' $DataDir) 'X:\bin' $DataDir)
         }
-        Try-Check 'starter under cmd.exe: a core that exits 2 (1.4.7) makes it use aux-slot.mjs' {
-            (Run-Starter "echo usage: trellisd ctl 1>&2`r`nexit /b 2") -ceq "`"$(In-Data 'dir-from-mjs')$rest"
+        $js = '\node_modules\@trellis\aux-node\src\main.js'
+        $rest = "`" --socket \\.\pipe\trellis-core --aux-socket \\.\pipe\trellis-aux --aux-config `"$(In-Data 'auxconf')`" --aux-state `"$(In-Data 'auxstate')`" --interval-ms 1000 user=me temp=$(In-Data 'uiatmp')"
+        $fromCore = "`"$(In-Data 'dir-from-core')"; $fromMjs = "`"$(In-Data 'dir-from-mjs')"
+        $answers = "type `"$(In-Data 'from-core.txt')`"`r`nexit /b 0"; $exits2 = "echo usage: trellisd ctl 1>&2`r`nexit /b 2"
+        Try-Check 'starter under cmd.exe: the folder the core prints is the one that runs' { (Run-Starter $answers) -ceq "$fromCore$js$rest" }
+        Try-Check 'starter under cmd.exe: a core that exits 2 (1.4.7) makes it use aux-slot.mjs' { (Run-Starter $exits2) -ceq "$fromMjs$js$rest" }
+        Try-Check 'converted v1.4.7 starter under cmd.exe: the folder of the core, else the one of aux-slot.mjs' {
+            (Run-Old 'v1.4.7' $answers) -ceq "$fromCore$js$rest" -and (Run-Old 'v1.4.7' $exits2) -ceq "$fromMjs$js$rest"
+        }
+        # The hand-made one looks for main.js itself: it is there in the folder of the core only.
+        $p = "$(In-Data 'dir-from-core')$js"; [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $p)); [System.IO.File]::WriteAllText($p, '')
+        Try-Check 'converted hand-made starter under cmd.exe: the folder of the core and its main.js' {
+            (Run-Old 'hand-made' $answers) -ceq "$fromCore$js$rest"
+        }
+        Try-Check 'converted hand-made starter under cmd.exe: a core that exits 2 gives the folder of aux-slot.mjs, without main.js there main.ts' {
+            (Run-Old 'hand-made' $exits2) -ceq "$fromMjs\packages\aux-node\src\main.ts$rest"
+        }
+    } else { Write-Host 'skip the starters run by cmd.exe (not Windows)' }
+
+    Try-Check 'Invoke-Retry answers with the reason itself, without "Exception calling" around it and without a full stop at the end' {
+        Use-Machine 'm-retry'; $why = Invoke-Retry { [System.IO.File]::ReadAllText((In-Data 'no-such-file')) }
+        $why.Contains('no-such-file') -and $why -notmatch 'Exception calling' -and -not $why.EndsWith('.')
+    }
+
+    # The folder gets its new name (ax0 4.3, step 6). It never stops an upgrade: a folder that cannot be renamed stays in use.
+    $oldIs = 'node from aux+state'; $newIs = 'node from auxiliary+state'
+    foreach ($c in @(   # what is in use of: old folder, new folder ($null = not there); then the two folders after it and the one line
+            @('only the old folder: it is renamed with all that is in it', $true, $null, '', $oldIs, 'the folder of the agent part is now '),
+            @('only the new folder: untouched, nothing printed', $null, $true, '', $newIs, ''),
+            @('no folder: nothing happens', $null, $null, '', '', ''),
+            @('both in use: both stay, the old one is called unused', $true, $true, $oldIs, $newIs, '\Waux is unused; '),
+            @('a new folder without state.json: both stay, the old one is used', $true, $false, $oldIs, 'node from auxiliary', '\Waux stays in use'))) {
+        Try-Check "Move-AgentFolder, $($c[0])" {
+            Use-Machine "m-move-$(@($c[0] -split '\W+')[0..3] -join '-')"
+            if ($null -ne $c[1]) { New-Folder 'aux' $c[1] }; if ($null -ne $c[2]) { New-Folder 'auxiliary' $c[2] }
+            Invoke-Faked { Move-AgentFolder }
+            $lines = @($script:out -split "`n" | Where-Object { $_ -ne '' }); $want = if ($c[5] -eq '') { 0 } else { 1 }
+            (Get-Folder 'aux') -ceq $c[3] -and (Get-Folder 'auxiliary') -ceq $c[4] -and $lines.Count -eq $want -and $script:out -match $c[5]
+        }
+    }
+    function Test-FolderStays {
+        return (Get-Folder 'aux') -ceq $oldIs -and (Get-Folder 'auxiliary') -ceq '' -and (Test-Keys) -and
+            @($script:out -split "`n").Count -eq 1 -and $script:out -match 'could not be renamed .*goes on with the old name'
+    }
+    Try-Check 'a folder that cannot be renamed keeps its name, one line says so and the steps after it run' {
+        Use-Machine 'm-held'; New-Folder 'aux' $true
+        Invoke-Faked {
+            function Rename-AgentFolder { throw 'stub: held' }
+            Install-AgentPart -Plan 'folder', 'owner-keys' -Work $work -Agent 'overlord' -User 'me'
+        }
+        $script:out.Contains('stub: held') -and (Test-FolderStays)
+    }
+    if ($onWindows) {
+        Try-Check 'the same with a file in the old folder that is really open; the next run renames it' {
+            Use-Machine 'm-open'; New-Folder 'aux' $true
+            $open = [System.IO.File]::OpenRead((Get-LongPath (In-Data 'aux', 'b', 'node.exe')))
+            try { Run-AgentPart 'folder', 'owner-keys'; $stays = Test-FolderStays } finally { $open.Dispose() }
+            Run-AgentPart 'folder'
+            $stays -and (Get-Folder 'aux') -ceq '' -and (Get-Folder 'auxiliary') -ceq $oldIs
+        }
+    } else { Write-Host 'skip a rename with an open file (Windows only)' }
+
+    # A kept core (trellisd.lkg) that knows only the old folder goes before the rename (ax0 4.3, step 5); the file itself says its version.
+    function Test-KeptCore([string]$Says) {   # '' = it must stay with nothing printed, else it must be gone with one line that has these words
+        $lkg = Join-Path $Bin 'trellisd.lkg'; $script:answer = $null
+        Invoke-Faked { $script:answer = Remove-OldKeptCore }
+        if ($script:answer -ne $true) { return $false }
+        if ($Says -eq '') { return (Test-Path -LiteralPath $lkg) -and $script:out -ceq '' }
+        return -not (Test-Path -LiteralPath $lkg) -and @($script:out -split "`n").Count -eq 1 -and $script:out.Contains($Says)
+    }
+    Try-Check 'Remove-OldKeptCore without a kept core: nothing happens' {
+        Use-Machine 'm-lkg-none'; $script:answer = $null; Invoke-Faked { $script:answer = Remove-OldKeptCore }; $script:answer -eq $true -and $script:out -ceq ''
+    }
+    Try-Check 'Remove-OldKeptCore: a file that is no program is removed' {
+        Use-Machine 'm-lkg-text'; [System.IO.File]::WriteAllText((Join-Path $Bin 'trellisd.lkg'), 'no program'); Test-KeptCore 'it names no version'
+    }
+    if ($canBuild) {
+        foreach ($c in @(@('1.4.7', 'version 1.4.7'), @('dev', 'version dev'), @('1.5.0', ''), @('1.10.0', ''))) {
+            Try-Check "Remove-OldKeptCore: a kept core that says $($c[0]) is $(if ($c[1]) { 'removed with one line' } else { 'kept, nothing printed' })" {
+                Use-Machine "m-lkg-$($c[0])"; Set-KeptCore $c[0]; Test-KeptCore $c[1]
+            }
+        }
+        Try-Check 'Remove-OldKeptCore: a signature file that names 1.5.0 does not save a 1.4.7 core and stays there' {
+            Use-Machine 'm-lkg-sig'; Set-KeptCore '1.4.7'
+            $sig = Join-Path $Bin 'trellisd.lkg.sig.json'; [System.IO.File]::WriteAllText($sig, '{"version":"1.5.0"}')
+            (Test-KeptCore 'version 1.4.7') -and (Test-Path -LiteralPath $sig)
+        }
+        Try-Check 'a kept 1.4.7 core that cannot be removed: the folder keeps its name and the steps after it run' {
+            Use-Machine 'm-lkg-held'; Set-KeptCore '1.4.7'; New-Folder 'aux' $true
+            Invoke-Faked {
+                function Invoke-Retry([scriptblock]$Do) { if ("$Do" -match 'Delete') { return 'stub: held' }; [void](& $Do); return '' }
+                Install-AgentPart -Plan 'kept-core', 'folder', 'owner-keys' -Work $work -Agent 'overlord' -User 'me'
+            }
+            (Get-Folder 'aux') -ceq $oldIs -and (Get-Folder 'auxiliary') -ceq '' -and (Test-Keys) -and $script:out -match 'version 1\.4\.7.*stub: held'
+        }
+        if ($onWindows) {
+            Try-Check 'Remove-OldKeptCore: a kept core that is really open stays and the answer is no' {
+                Use-Machine 'm-lkg-open'; Set-KeptCore '1.4.7'; $lkg = Join-Path $Bin 'trellisd.lkg'; $script:answer = $null
+                $open = New-Object System.IO.FileStream($lkg, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+                try { Invoke-Faked { $script:answer = Remove-OldKeptCore } } finally { $open.Dispose() }
+                $script:answer -eq $false -and (Test-Path -LiteralPath $lkg) -and $script:out -match 'version 1\.4\.7.*could not be removed'
+            }
         }
     }
 
-    # Install-AgentPart: single steps and failures. A machine that had an agent part gets its service, then its task, started again.
+    # Install-AgentPart: single steps and failures. It only fails; what was stopped is started again by Install-Trellis (2e).
     Try-Check 'Install-AgentPart stage: one ctl stage of the work files, then owner-keys.json installed' {
-        Use-Machine 'm-stage'; Run-AgentPart @('stage', 'owner-keys') $true
+        Use-Machine 'm-stage'; Run-AgentPart @('stage', 'owner-keys')
         $script:err -eq '' -and ($fk.Calls -join "`n") -ceq (Get-StageCall) -and (Test-Keys)
     }
     Try-Check 'Install-AgentPart without stage: no ctl stage, owner-keys.json still installed' {
-        Use-Machine 'm-same'; Run-AgentPart @('owner-keys') $true
+        Use-Machine 'm-same'; Run-AgentPart @('owner-keys')
         $script:err -eq '' -and $fk.Calls.Count -eq 0 -and (Test-Keys)
     }
     $refused = '^E6: .*the agent part was not installed: '
-    foreach ($had in $true, $false) {
-        $again = if ($had) { "start-service $ServiceName,start-task TrellisAux" } else { '' }
-        foreach ($c in @(@('stage', 'StageRc'), @('node', 'SlotRc'), @('account', 'ListRc'), @('account', 'CreateRc'))) {
-            Try-Check "Install-AgentPart $($c[0]) with $($c[1]) 1 (had service $had): E6 agent part, started again only when it had one" {
-                Use-Machine "m-$($c[1])-$had"; $fk.Task = $true; $fk[$c[1]] = 1; Run-AgentPart @($c[0], 'owner-keys') $had
-                $script:err -match $refused -and ((@($fk.Calls -like 'start-*') -join ',') -ceq $again) -and -not (Test-Keys) -and
-                ($c[1] -ne 'ListRc' -or @($fk.Calls -like 'trellisd ctl agent create *').Count -eq 0)
-            }
+    foreach ($c in @(@('stage', 'StageRc'), @('node', 'SlotRc'), @('account', 'ListRc'), @('account', 'CreateRc'))) {
+        Try-Check "Install-AgentPart $($c[0]) with $($c[1]) 1: E6 agent part, no step after it and nothing started" {
+            Use-Machine "m-$($c[1])"; $fk[$c[1]] = 1; Run-AgentPart @($c[0], 'owner-keys')
+            $script:err -match $refused -and @($fk.Calls -like 'start-*').Count -eq 0 -and -not (Test-Keys) -and
+            ($c[1] -ne 'ListRc' -or @($fk.Calls -like 'trellisd ctl agent create *').Count -eq 0)
         }
-        Try-Check "Install-AgentPart failed owner-keys copy (had service $had, no task): E6 agent part, service started again only when it had one" {
-            Use-Machine "m-keys-$had"; $script:ConfigDir = In-Data 'nodir', 'missing'; Run-AgentPart @('owner-keys') $had
-            $script:err -match $refused -and (($fk.Calls -join ',') -ceq $(if ($had) { "start-service $ServiceName" } else { '' }))
+    }
+    Try-Check 'Install-AgentPart failed owner-keys copy: E6 agent part' {
+        Use-Machine 'm-keys'; $script:ConfigDir = In-Data 'nodir', 'missing'; Run-AgentPart @('owner-keys')
+        $script:err -match $refused -and $fk.Calls.Count -eq 0
+    }
+
+    # Restart-Stopped for the install of one user: there the logon task is the core.
+    foreach ($c in @(@('Ready', 'start-task TrellisBoot-User'), @('Running', ''))) {
+        Try-Check "Restart-Stopped in user mode with the logon task $($c[0]) makes the calls '$($c[1])'" {
+            Use-Machine "m-user-$($c[0])"; $script:Mode = 'user'; $fk.Tasks['TrellisBoot-User'] = $c[0]
+            Invoke-Faked { Restart-Stopped (Get-StoppedParts $false) }
+            ($fk.Calls -join ',') -ceq $c[1]
         }
     }
 
@@ -350,8 +655,7 @@ try {
         $script:err -match '^E7: .*agent part'
     }
 
-    # Resolve-DesktopUser. A second way to write the same account tells the kept name from the default one.
-    $kept = if ($onWindows) { "$([System.Environment]::UserDomainName)\$me" } else { 'someone' }
+    # Resolve-DesktopUser. $kept tells the kept name from the default one.
     Try-Check 'desktop user: the given name, else the kept one, else the user running the installer' {
         (Resolve-DesktopUser $me $kept) -ceq $me -and (Resolve-DesktopUser '' $kept) -ceq $kept -and ((Resolve-DesktopUser '' '') -split '\\')[-1] -eq $me
     }
@@ -362,8 +666,9 @@ try {
     if ($onWindows) { Try-Check 'desktop user: a name that is no account is refused with 2' { (Code-Of { Resolve-DesktopUser 'no-such-user-4711' '' }) -eq 2 } }
 
     # Stop-AgentTask ends the starter's cmd.exe and the agent part's node.exe, nothing else on the machine.
-    function Use-Processes([string]$Name) {
-        Use-Machine $Name; $fk.Task = $true; $run = In-Data 'aux-run.cmd'; $node = Join-Path $Bin 'node.exe'
+    function Use-Processes([string]$Name) { Use-Machine $Name; $fk.Tasks['TrellisAux'] = 'Running'; Add-Processes }
+    function Add-Processes {
+        $run = In-Data 'aux-run.cmd'; $node = Join-Path $Bin 'node.exe'
         $fk.Procs = @(@(
                 @(11, 'node.exe', $node, "`"$node`" main.js"), @(12, 'cmd.exe', 'cmd.exe', "cmd.exe /c `"$run`""), @(13, 'cmd.exe', 'cmd.exe', 'cmd.exe /c other.cmd'),
                 @(14, 'node.exe', (In-Data 'other', 'node.exe'), "node.exe x.js `"$run`" `"$node`""), @(15, 'notepad.exe', 'notepad.exe', "notepad.exe `"$run`""),
@@ -387,7 +692,139 @@ try {
         Invoke-Faked { function Get-MachineVariable([string]$Name) { if ($Name -eq 'TRELLIS_AUX_CONFIG') { In-Data 'auxconf' } else { 'E:\own\state' } }; Remove-AgentVariables }
         $script:err -eq '' -and ($fk.Calls -join ',') -ceq 'variable TRELLIS_AUX_CONFIG='
     }
-} finally { foreach ($v in $oldVars.Keys) { Set-Variable -Name $v -Value $oldVars[$v] } }
+
+    # 2e. The whole Install-Trellis, without -WhatIf, on the fake machine: the upgrade of a minion from a folder, no join line (ax0 4.3, way 1).
+    # The machine has the hand-made starter, the old folder in use, a kept 1.4.7 core and settings of the owner; service and task run.
+    function Use-Minion([string]$Name) {
+        Use-Machine $Name; $script:From = $upgradeFrom.Dir; $script:code = -1
+        $fk.Installed = '1.4.7'; $fk.Service = 'Running'; $fk.Tasks['TrellisAux'] = 'Running'; $fk.Slot = In-Data 'auxiliary', 'b'
+        Add-Processes; New-Folder 'aux' $true
+        $made = $shapes['hand-made'].Replace('USER=me', "USER=$kept")
+        $script:oldStarter = To-Folders $made $Bin $DataDir; $script:newStarter = To-Folders (Get-Converted $made) $Bin $DataDir
+        $script:coreToml = @('[fleet]', 'enabled = true', 'hostname = "mini"', 'heartbeat_s = 7', 'control_url = "https://x"', '', '[pane]', 'enabled = true',
+            'chromium_path = "C:\\old.exe"', 'chromium_sha256 = "00"', 'replay_days = 9', '') -join "`r`n"
+        $script:mine = @{   # what an upgrade must not touch
+            $PinFile = '{"realm_id":"r-test","realm_pub":"ab","epoch":3,"overlord_node_key":"k","overlord_host":"ovl"}'
+            (Join-Path $Fleetd 'invite') = "inv`n"; (Join-Path $Fleetd 'authkey') = "key`n"
+            (In-Data 'core', 'realm', 'pin.json') = 'core pin'; (In-Data 'auxconf', 'agents', 'missioner.toml') = "role = `"mine`"`n"
+        }
+        foreach ($p in $mine.Keys) { [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $p)); [System.IO.File]::WriteAllText($p, $mine[$p]) }
+        $script:mineWas = Get-Hashes @($mine.Keys)
+        [System.IO.File]::WriteAllText($ConfigFile, $coreToml); [System.IO.File]::WriteAllText((In-Data 'aux-run.cmd'), $oldStarter)
+        if ($canBuild) { Set-KeptCore '1.4.7' }
+        [void][System.IO.Directory]::CreateDirectory($LogsDir); $log = Join-Path $LogsDir 'trellis-aux.log'
+        $fk.OnStart = { [System.IO.File]::AppendAllText($log, "aux-node ready`n") }.GetNewClosure()
+    }
+    function Invoke-Installer { [CmdletBinding(SupportsShouldProcess = $true)] param() Install-Trellis }
+    # Refuses to run when a function to fake is missing (an older installer would reach the real service) or a folder is not a temp one.
+    function Run-Upgrade {
+        $script:code = -1; $fk.Calls.Clear()
+        foreach ($f in 'Assert-CanInstall', 'Register-BootService') {
+            if (-not (Get-Command $f -ErrorAction SilentlyContinue)) { throw "not run: this installer has no function $f" }
+        }
+        foreach ($v in $pathVars) { if (-not (Get-Variable -Name $v -ValueOnly).StartsWith((Join-Path $tmp ''))) { throw "not run: $v is no temp folder" } }
+        Invoke-Faked { $script:code = [int]@(Invoke-Installer)[-1] }
+    }
+    function Test-Mine { return (Get-Hashes @($mine.Keys)) -ceq $mineWas }
+    function Read-Run { return Read-Text (In-Data 'aux-run.cmd') }
+    function Get-Order {   # the calls whose order matters
+        $calls = @($fk.Calls -match '^(stop|start|register|unregister)-|^trellisd ctl stage ')
+        return @($calls | ForEach-Object { $_ -replace '^trellisd (ctl stage) .*', '$1' -replace '^(register-task) .*', '$1' }) -join ','
+    }
+    $upgradeFrom = New-AgentBundle 'upgrade-from'
+    $stopped = 'stop-task TrellisAux,stop-process 12,stop-process 11,stop-service TrellisBoot'; $started = 'start-service TrellisBoot,start-task TrellisAux'
+
+    Try-Check 'MAIN: upgrade of a minion without a join line ends with 0 and the link up' {
+        Use-Minion 'u-main'; Run-Upgrade
+        $script:code -eq 0 -and $script:out.Contains('joined realm r-test: link up, node n1') -and $script:out.Contains("desktop control runs for $kept ")
+    }
+    Try-Check 'upgrade: pin, invite, key file, the realm of the core and the agent settings are unchanged; the realm is not pinned again' {
+        $script:code -eq 0 -and (Test-Mine) -and @($fk.Calls -like 'trellisd realm pin*').Count -eq 0
+    }
+    Try-Check 'upgrade without a browser in the files: core.toml is unchanged, no backup of it' {
+        $script:code -eq 0 -and (Read-Text $ConfigFile) -ceq $coreToml -and @(Get-ChildItem -LiteralPath $ConfigDir -Filter 'core.toml.bak-*').Count -eq 0
+    }
+    Try-Check 'upgrade: the starter is converted and the old one kept beside it' {
+        $script:code -eq 0 -and (Read-Run) -ceq $newStarter -and @(Get-Backups).Count -eq 1 -and (Read-Text @(Get-Backups)[0]) -ceq $oldStarter
+    }
+    Try-Check 'upgrade: the folder has its new name and node.exe comes from it, the new core is there, the kept 1.4.7 core is gone' {
+        $script:code -eq 0 -and (Get-Folder 'aux') -ceq '' -and (Get-Folder 'auxiliary') -ceq $oldIs -and (Read-Text (Join-Path $Bin 'node.exe')) -ceq 'node from aux' -and
+        (Read-Text (Join-Path $Bin 'trellisd.exe')) -ceq 'stub trellisd' -and (Read-Text (Join-Path $Bin 'trellis-boot.exe')) -ceq 'stub boot' -and
+        (Test-Path -LiteralPath (Join-Path $PolicyDir 'default.cedar')) -and -not (Test-Path -LiteralPath (Join-Path $Bin 'trellisd.lkg'))
+    }
+    Try-Check 'upgrade: stops task, processes and service, registers the service, stages, starts service and task; the task is not registered again' {
+        $script:code -eq 0 -and (Get-Order) -ceq "$stopped,register-service,ctl stage,$started" -and $fk.Calls -ccontains "grant $kept $(In-Data 'uiatmp')"
+    }
+    Try-Check 'upgrade again with the same files: nothing staged, the starter as it is, no second backup' {
+        $fk.Installed = '1.5.0'; Run-Upgrade
+        $script:code -eq 0 -and (Get-Order) -ceq "stop-task TrellisAux,stop-service TrellisBoot,register-service,$started" -and
+        (Read-Run) -ceq $newStarter -and @(Get-Backups).Count -eq 1 -and (Test-Mine)
+    }
+    Try-Check 'upgrade with -DesktopUser: the starter names the new user and the rights go to the same one' {
+        Use-Minion 'u-user'; $script:DesktopUser = $me; Run-Upgrade
+        $script:code -eq 0 -and (Read-Run) -ceq $newStarter.Replace("USER=$kept", "USER=$me") -and $fk.Calls -ccontains "grant $me $(In-Data 'uiatmp')"
+    }
+    Try-Check 'upgrade with -CoreOnly leaves the agent part alone' {
+        Use-Minion 'u-core'; $script:CoreOnly = $true; Run-Upgrade
+        $script:code -eq 0 -and (Get-Order) -ceq 'stop-service TrellisBoot,register-service,start-service TrellisBoot' -and
+        (Read-Run) -ceq $oldStarter -and (Get-Folder 'aux') -ceq $oldIs
+    }
+    $upgradeBrowser = New-AgentBundle 'upgrade-browser'; $told = Add-Browser $upgradeBrowser.Dir
+    Try-Check 'upgrade with a browser in the files: [pane] keeps replay_days, [fleet] stays as it is' {
+        $was = $env:TRELLIS_BROWSER_SHA256, $env:TRELLIS_BROWSER_BIN_SHA256
+        $env:TRELLIS_BROWSER_SHA256 = $told.Zip; $env:TRELLIS_BROWSER_BIN_SHA256 = $told.Bin
+        try { Use-Minion 'u-browser'; $script:From = $upgradeBrowser.Dir; Run-Upgrade }
+        finally { $env:TRELLIS_BROWSER_SHA256 = $was[0]; $env:TRELLIS_BROWSER_BIN_SHA256 = $was[1] }
+        $chrome = Join-Path (Join-Path $BrowserDir 'chrome-headless-shell-win64') 'chrome-headless-shell.exe'
+        $script:code -eq 0 -and (Test-Path -LiteralPath $chrome) -and
+        (Read-Text $ConfigFile) -ceq $coreToml.Replace('C:\\old.exe', $chrome.Replace('\', '\\')).Replace('"00"', "`"$($told.Bin)`"")
+    }
+    Try-Check 'upgrade after an uninstall that kept the state: [fleet] is written with the key file, starter and task are made' {
+        Use-Minion 'u-back'; foreach ($p in $ConfigFile, (In-Data 'aux-run.cmd')) { [System.IO.File]::Delete($p) }
+        $fk.Service = ''; $fk.Tasks.Clear(); $fk.Procs = @(); Run-Upgrade
+        $script:code -eq 0 -and (Test-Mine) -and (Read-Run).Contains('kheira-starter 2') -and (Get-Order) -ceq "register-service,ctl stage,register-task,$started" -and
+        (Read-Text $ConfigFile) -ceq "[fleet]`nenabled = true`nauthkey_file = `"$((Join-Path $Fleetd 'authkey').Replace('\', '\\'))`"`n"
+    }
+    Try-Check 'upgrade with a starter it does not know: 6, nothing stopped and nothing changed' {
+        Use-Minion 'u-odd'; $watch = (In-Data 'aux-run.cmd'), $ConfigFile; [System.IO.File]::AppendAllText($watch[0], "`r`nwhoami`r`n"); $was = Get-Hashes $watch
+        Run-Upgrade
+        $script:err -match '^E6: .*nothing was changed' -and $fk.Calls.Count -eq 0 -and (Get-Hashes $watch) -ceq $was -and (Test-Mine) -and (Get-Folder 'aux') -ceq $oldIs
+    }
+
+    # An error after the stop, from each place it can come from: what ran before runs again, the service first.
+    foreach ($c in @(
+            @('ctl stage refused', 'stage', '^E6: the agent part was not installed: .*ctl stage refused', { $fk.StageRc = 1 }),
+            @('the service cannot be registered', 'register', '^E6: stub', { $fk.RegisterFails = $true }),
+            @('a policy file cannot be copied', 'policy', '^E6: cannot write .*default\.cedar.*Run the installer again',
+                { [void][System.IO.Directory]::CreateDirectory((Join-Path $PolicyDir 'default.cedar')) }),
+            @('node.exe cannot be copied', 'node', '^E6: the agent part was not installed: ', { [void][System.IO.Directory]::CreateDirectory((Join-Path $Bin 'node.exe')) }))) {
+        Try-Check "upgrade, $($c[0]): it ends with an error, and service and task run again" {
+            Use-Minion "e-$($c[1])"; & $c[3]; Run-Upgrade
+            $script:code -eq -1 -and $script:err -match $c[2] -and (Get-Order).EndsWith(",$started") -and (Count-Of (Get-Order) 'start-') -eq 2 -and
+            $fk.Service -ceq 'Running' -and $fk.Tasks['TrellisAux'] -ceq 'Running' -and (Test-Mine) -and
+            $script:out -match 'the service TrellisBoot was started again' -and $script:out -match 'the task TrellisAux was started again'
+        }
+        Try-Check "upgrade, $($c[0]), on a machine that had neither service nor task: nothing is started" {
+            Use-Minion "n-$($c[1])"; $fk.Service = ''; $fk.Tasks.Clear(); & $c[3]; Run-Upgrade
+            $script:code -eq -1 -and $script:err -match $c[2] -and @($fk.Calls -like 'start-*').Count -eq 0
+        }
+    }
+    Try-Check 'upgrade run again after ctl stage refused: it ends with 0, starter and folder are as after one good run' {
+        Use-Minion 'u-again'; $fk.StageRc = 1; Run-Upgrade; $first = $script:err; $fk.StageRc = 0; Run-Upgrade
+        $first -ne '' -and $script:code -eq 0 -and (Read-Run) -ceq $newStarter -and @(Get-Backups).Count -eq 1 -and (Get-Folder 'auxiliary') -ceq $oldIs
+    }
+    Try-Check 'upgrade whose agent part does not get ready: 7, and what runs is not started a second time' {
+        Use-Minion 'u-notready'; $fk.OnStart = { }; Run-Upgrade
+        $script:err -match '^E7: ' -and (Get-Order) -ceq "$stopped,register-service,ctl stage,$started"
+    }
+} finally {
+    if (Get-Command Get-LongPath -ErrorAction SilentlyContinue) {   # Remove-Item at the end does not see a folder named aux
+        foreach ($d in [System.IO.Directory]::GetDirectories($tmp)) {
+            $d = Get-LongPath (Join-Path $d 'aux'); if ([System.IO.Directory]::Exists($d)) { [System.IO.Directory]::Delete($d, $true) }
+        }
+    }
+    foreach ($v in $oldVars.Keys) { Set-Variable -Name $v -Value $oldVars[$v] }
+}
 
 # 3. The whole script with -WhatIf and -Check: checks every checksum, changes nothing.
 $exe = (Get-Process -Id $PID).Path
@@ -400,19 +837,6 @@ $oldBS = $env:TRELLIS_BROWSER_SHA256; $oldBBS = $env:TRELLIS_BROWSER_BIN_SHA256
 $env:ProgramData = $pd; $env:ProgramFiles = $pf
 try {
     # 3a. Agent part: the system install stops, before any change, when the agent part cannot be installed.
-    function New-AgentBundle([string]$Name) {
-        $d = Join-Path $tmp $Name
-        Copy-Item -LiteralPath $bundle -Destination $d -Recurse
-        $add = ''
-        foreach ($f in @(@('aux-windows-amd64.tar', 'stub tar'), @('aux-windows-amd64.sig.json', '{"version":"1.5.0"}'), @('owner-keys.json', '[]'))) {
-            $p = Join-Path $d $f[0]
-            [System.IO.File]::WriteAllText($p, $f[1])
-            $add += "$(Get-TrellisSha256 $p)  $($f[0])`n"
-        }
-        $s = Join-Path $d 'SHA256SUMS'
-        [System.IO.File]::AppendAllText($s, $add)
-        return @{ Dir = $d; Arg = (New-JoinArg @{ sums_sha256 = (Get-TrellisSha256 $s) }) }
-    }
     function Run-Exe([string[]]$A) {
         $ErrorActionPreference = 'Continue'   # 5.1: native stderr through 2>&1 must not throw
         $o = & $exe -NoProfile @A 2>&1 | ForEach-Object { "$_" } | Out-String
@@ -468,10 +892,12 @@ try {
     $wrap = Join-Path $tmp 'wrap.ps1'
     [System.IO.File]::WriteAllText($wrap, ((@(
         '[CmdletBinding(SupportsShouldProcess = $true)]'
-        'param([string]$TInstall, [string]$TBundle, [string]$TArg, [string]$TVersion)'
+        'param([string]$TInstall, [string]$TBundle, [string]$TArg, [string]$TVersion, [string]$TProgramFiles, [string]$TTask)'
+        '$env:ProgramFiles = $TProgramFiles'
         '. $TInstall -Mode system -From $TBundle $TArg'
         'function Get-InstalledAgentVersion([string]$Trellisd) { return $TVersion }'
-        'function Get-Service { }; function Get-ScheduledTask { }; function Get-CimInstance { }'
+        'function Get-Service { }; function Get-CimInstance { }'
+        'function Get-ScheduledTask([string]$TaskName) { if ($TTask -ne "" -and $TaskName -eq $TTask) { [pscustomobject]@{ TaskName = $TaskName; State = "Running" } } }'
         'try { $code = @(Install-Trellis)[-1]; exit ([int]$code) }'
         'catch {'
         '    $m = $_.Exception.Message'
@@ -479,12 +905,38 @@ try {
         '    [Console]::Error.WriteLine($m); exit 70'
         '}'
     ) -join "`n") + "`n"))
-    function Run-Wrap([string]$Version) { return Run-Exe @('-File', $wrap, '-TInstall', $install, '-TBundle', $full.Dir, '-TArg', $full.Arg, '-TVersion', $Version, '-WhatIf') }
+    function Run-Wrap([string]$Version, [string[]]$More = @('-TArg', $full.Arg), $B = $full) {
+        return Run-Exe (@('-File', $wrap, '-TInstall', $install, '-TBundle', $B.Dir, '-TVersion', $Version, '-TProgramFiles', $pf, '-WhatIf') + $More)
+    }
     $r = Run-Wrap '1.5.0'
     Check ($r.Code -eq 0 -and $r.Out -match 'What if' -and $r.Out -match 'agent part: already at 1\.5\.0' -and $r.Out -notmatch 'will be installed') "same installed version plans no staging ($($r.Code))"
     $r = Run-Wrap '1.6.0'
     Check ($r.Code -eq 6 -and $r.Out -match 'agent part' -and $r.Out -match 'older' -and $r.Out -match '1\.5\.0' -and $r.Out -match '1\.6\.0') "bundle older than the installed agent part is refused with 6 ($($r.Code))"
     Check (@(Get-ChildItem -Recurse -Force $pd, $pf, $la).Count -eq 0) 'agent part -WhatIf runs write nothing under ProgramData, Program Files or LOCALAPPDATA'
+
+    # 3b. -From without a join line: refused on a machine that has not joined, an upgrade on one that has a pin.
+    $r = Run-Hermetic @('-Mode', 'system', '-From', $full.Dir, '-WhatIf')
+    Check ($r.Code -eq 2 -and $r.Out -match 'usage') "-From without a join line and without a pin exits 2 with the usage ($($r.Code))"
+    $td = Join-Path $pd 'Trellis'; $p = [System.IO.Path]::Combine($td, 'core', 'fleetd', 'pin.json')
+    [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $p)); [System.IO.File]::WriteAllText($p, '{"realm_id":"r-test","overlord_host":"ovl"}')
+    function Run-Pinned([string[]]$More = @(), $B = $full) { return Run-Wrap '1.4.7' $More $B }
+    $r = Run-Pinned
+    Check ($r.Code -eq 0 -and $r.Out -match 'upgrade Trellis' -and $r.Out -notmatch 'pin the realm') "MAIN: with a pin it is an upgrade that does not pin again ($($r.Code))"
+    $r = Run-Hermetic @('-Mode', 'system', '-CoreOnly', '-From', $full.Dir, '-WhatIf')
+    Check ($r.Code -eq 0 -and $r.Out -match 'upgrade Trellis') "the same through install.ps1 itself with -CoreOnly ($($r.Code))"
+    $badCore = New-AgentBundle 'agent-badcore'; [System.IO.File]::WriteAllText([System.IO.Path]::Combine($badCore.Dir, 'windows-amd64', 'trellisd.exe'), 'tampered')
+    foreach ($c in @(@('trellisd.exe', $badCore), @('agent tar', $badTar))) {
+        $r = Run-Pinned @() $c[1]
+        Check ($r.Code -eq 5) "an upgrade from files with a wrong $($c[0]) is refused with 5 ($($r.Code))"
+    }
+    $known = To-Folders $shapes['v1.4.7'].Replace('USER=me', "USER=$kept") ([System.IO.Path]::Combine($pf, 'Trellis', 'bin')) $td
+    function Get-PdHashes { return Get-Hashes @(Get-ChildItem -LiteralPath $pd -Recurse -File -Force | ForEach-Object { $_.FullName }) }
+    foreach ($c in @(@('known', $known, 0, 'What if'), @('unknown', "$known`r`nwhoami`r`n", 6, 'nothing was changed'))) {
+        [System.IO.File]::WriteAllText((Join-Path $td 'aux-run.cmd'), $c[1]); $was = Get-PdHashes
+        $r = Run-Pinned @('-TTask', 'TrellisAux')
+        Check ($r.Code -eq $c[2] -and $r.Out -match $c[3] -and (Get-PdHashes) -ceq $was) "an upgrade with -WhatIf and a starter that is $($c[0]) exits $($c[2]) and changes no file ($($r.Code))"
+    }
+    Remove-Item -LiteralPath $td -Recurse -Force
 
     $r = Run-Exe @('-File', $install, '-From', $bundle, (New-JoinArg @{ sums_sha256 = $sumsSha }), '-CoreOnly', '-WhatIf')
     $out = $r.Out
@@ -508,33 +960,22 @@ try {
     Check ($r.Code -ne 0) '-Mode root refused'
 
     # 4. Browser zip cases (-From fake bundle, -WhatIf).
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $bundleB = Join-Path $tmp 'get-browser'
     Copy-Item -LiteralPath $bundle -Destination $bundleB -Recurse
-    $bStage = Join-Path $tmp 'browser-stage'
-    $bDir = Join-Path $bStage 'chrome-headless-shell-win64'
-    [void][System.IO.Directory]::CreateDirectory($bDir)
-    $bExe = Join-Path $bDir 'chrome-headless-shell.exe'
-    [System.IO.File]::WriteAllText($bExe, 'stub chrome-headless-shell')
-    $bBinSha = Get-TrellisSha256 $bExe
-    $bZip = Join-Path $bundleB 'chrome-headless-shell-win64.zip'
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($bStage, $bZip)
-    $bZipSha = Get-TrellisSha256 $bZip
-    $bSumsPath = Join-Path $bundleB 'SHA256SUMS'
-    [System.IO.File]::AppendAllText($bSumsPath, "$bZipSha  chrome-headless-shell-win64.zip`n")
-    $bSumsSha = Get-TrellisSha256 $bSumsPath
+    $browser = Add-Browser $bundleB
+    $bSumsSha = Get-TrellisSha256 (Join-Path $bundleB 'SHA256SUMS')
 
     $env:TRELLIS_BROWSER_SHA256 = ''; $env:TRELLIS_BROWSER_BIN_SHA256 = ''
     $r = Run-Exe @('-File', $install, '-From', $bundleB, (New-JoinArg @{ sums_sha256 = $bSumsSha }), '-CoreOnly', '-WhatIf')
     Check ($r.Code -eq 5) "browser zip with unpinned sha256 refused with 5 ($($r.Code))"
 
-    $env:TRELLIS_BROWSER_SHA256 = $bZipSha; $env:TRELLIS_BROWSER_BIN_SHA256 = $bBinSha
+    $env:TRELLIS_BROWSER_SHA256 = $browser.Zip; $env:TRELLIS_BROWSER_BIN_SHA256 = $browser.Bin
     $r = Run-Exe @('-File', $install, '-From', $bundleB, (New-JoinArg @{ sums_sha256 = $bSumsSha }), '-CoreOnly', '-WhatIf')
     $outB = $r.Out
     Check ($r.Code -eq 0 -and $outB -match 'browser ok' -and $outB -match 'What if') "-WhatIf with valid browser zip exits 0 ($($r.Code))"
     Check (@(Get-ChildItem -Recurse -Force $pd, $pf, $la).Count -eq 0) 'browser -WhatIf writes nothing under ProgramData, Program Files or LOCALAPPDATA'
 
-    $env:TRELLIS_BROWSER_SHA256 = $bZipSha; $env:TRELLIS_BROWSER_BIN_SHA256 = ('3' * 64)
+    $env:TRELLIS_BROWSER_SHA256 = $browser.Zip; $env:TRELLIS_BROWSER_BIN_SHA256 = ('3' * 64)
     $r = Run-Exe @('-File', $install, '-From', $bundleB, (New-JoinArg @{ sums_sha256 = $bSumsSha }), '-CoreOnly', '-WhatIf')
     Check ($r.Code -eq 5) "tampered browser binary_sha256 refused with 5 ($($r.Code))"
 
@@ -599,11 +1040,12 @@ try {
         'function Unregister-ScheduledTask([string]$TaskName) { Write-Host "unregistered $TaskName"; $script:hasTask = $false }'
         'try { $code = @(Uninstall-Trellis)[-1]; exit ([int]$code) } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 70 }'
     ) -join "`n") + "`n"))
+    $starters += New-Left 'aux-run.cmd.bak-20261224-101010'
     $uia = Split-Path -Parent (New-Left 'uiatmp', 'x.tmp')
     $keep = @((New-Left 'core', 'ledger.db'), (New-Left 'auxconf', 'agents', 'overlord.toml'))
     $r = Run-Exe @('-File', $unwrap, '-TInstall', $install, '-TRoot', $tmp, '-TProgramFiles', $pf, '-TSystemDrive', (Join-Path $tmp 'sysdrive'))
     Check ($r.Code -eq 0 -and $r.Out -match 'unregistered TrellisAux') "-Uninstall that keeps the state removes the task and leaves nothing to report ($($r.Code))"
-    Check (@($starters + $uia | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) '-Uninstall that keeps the state removes the starter files and uiatmp'
+    Check (@($starters + $uia | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) '-Uninstall that keeps the state removes the starter files, their backups and uiatmp'
     Check (@($keep | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2) '-Uninstall that keeps the state keeps the ledger and the agent settings'
     Remove-Item -LiteralPath $td -Recurse -Force
     $r = Run-SystemCheck 'TrellisAux'

@@ -53,13 +53,15 @@ class InstallServiceText(unittest.TestCase):
         self.assertIn("leftover service: scheduled task", body)
 
     def test_only_the_agent_part_is_a_scheduled_task(self):
-        """TrellisBoot is a service and never a task again; the one task the installer registers is TrellisAux."""
+        """TrellisBoot is a service and never a task again; the one task the installer registers is TrellisAux. After an error
+        it may also start the logon task of a user install again (trellis-boot registered that one)."""
         code = "\n".join(x for x in self.text.splitlines() if not x.lstrip().startswith("#"))
         self.assertTrue(re.search(r"(?m)^\$AuxTaskName = 'TrellisAux'", code), "$AuxTaskName is not TrellisAux")
-        for verb, times in (("Register", 1), ("Start", None)):
+        for verb, times, names in (("Register", 1, (" -TaskName $AuxTaskName",)),
+                                   ("Start", None, (" -TaskName $AuxTaskName", " -TaskName $UserTaskName"))):
             calls = re.findall(r"(?<![A-Za-z])%s-ScheduledTask\b(.*)" % verb, code)
             self.assertTrue(calls, verb)
-            self.assertTrue(all(c.startswith(" -TaskName $AuxTaskName") for c in calls), calls)
+            self.assertTrue(all(c.startswith(names) for c in calls), calls)
             if times:
                 self.assertEqual(len(calls), times)
         body = self.func_code("Register-AgentTask")
@@ -78,6 +80,18 @@ class InstallServiceText(unittest.TestCase):
             # only an install with the agent part: a core-only install leaves the task alone
             self.assertRegex(body, r"if \([^\n]*\) \{\s*%s\b" % name)
 
+    def test_what_runs_is_read_before_the_stop_and_started_again_after_an_error(self):
+        body = self.func_code("Install-Trellis")
+        for name in ("Get-StoppedParts", "Restart-Stopped"):
+            self.assertEqual(len(re.findall(r"\b%s\b" % name, body)), 1, name)
+        order = [body.index(x) for x in ("ShouldProcess", "$had = Get-StoppedParts ($agentSteps.Count -gt 0)", "Stop-UserTask", "Stop-AgentTask",
+                                         "Stop-BootService", "} catch {\n        $failure = $_", "Restart-Stopped $had", "throw $failure")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("if ($null -ne $had) { Restart-Stopped $had }", body)  # an error before the stop starts nothing
+        restart = self.func_code("Restart-Stopped")
+        self.assertLess(restart.index("Start-Service -Name $ServiceName"), restart.index("Start-ScheduledTask -TaskName $AuxTaskName"))
+        self.assertNotRegex(self.func_code("Install-AgentPart"), r"Start-(Service|ScheduledTask)")
+
     def test_uninstall_removes_the_agent_task_before_the_service(self):
         body = self.func_code("Uninstall-Trellis")
         self.assertLess(body.index("ShouldProcess"), body.index("Remove-AgentTask"))
@@ -89,7 +103,7 @@ class InstallServiceText(unittest.TestCase):
         self.assertLess(i, j)
 
     def test_start_failure_reports_state_and_log(self):
-        body = self.func_body("Install-Trellis")   # Install-AgentPart also starts the service, after a failure
+        body = self.func_body("Install-Trellis")   # Restart-Stopped also starts the service, after a failure
         k = body.index("try { Start-Service -Name $ServiceName }")
         tail = body[k:k + 400]
         self.assertIn("Fail 7", tail)
