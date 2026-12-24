@@ -1,4 +1,5 @@
-// Fleet wiring and commands of trellisd (docs/spec/03-architecture.md K12, K13). The runtime itself lives in
+// Fleet wiring and commands of trellisd (docs/spec/03-architecture.md K12, K13;
+// docs/v1.5.0/ax20-tailscale-optional.md section D4, card ax27). The runtime itself lives in
 // core/internal/fleetd; this file starts it from `trellisd serve` when [fleet] enabled = true and
 // implements the admin commands `trellisd role|realm|node`.
 package main
@@ -175,13 +176,16 @@ func heartbeatInfo(releaseRoot string, launcher *supervisor.Launcher, srv *api.S
 }
 
 const fleetUsage = `usage: trellisd role set <overlord|minion> [--reason r]
-       trellisd realm export-pin <file> | pin <file> [--force] | promote | status
+       trellisd realm export-pin <file> | pin <file> [--force] | promote | set-address <address> | status
        trellisd node invite [--os linux|windows] [--ttl 24h] [--get-url URL] [--authkey-file F]
        trellisd node approve <id> | revoke <id> [--reason r] | scope <id> add|remove <scope> | list | add <tailnet-key> <pub> | pubkey | rotate-key
 Common flags: --state-dir, --ledger, --node-id, --core-config, --admin-socket (Linux) / --admin-pipe (Windows)`
 
-// errNotUsedLocal answers a Tailscale switch given in a group on a local network.
-var errNotUsedLocal = errors.New("not used in a group on a local network")
+// errNotUsedLocal / errNotUsedTailscale answer a command or switch used in the wrong kind of group.
+var (
+	errNotUsedLocal     = errors.New("not used in a group on a local network")
+	errNotUsedTailscale = errors.New("not used in a Tailscale group")
+)
 
 type fleetCmd struct {
 	stateDir, ledgerPath, nodeID string
@@ -235,7 +239,7 @@ func runFleetCmd(ctx context.Context, group string, args []string, stdout, stder
 	if c.ledgerPath == "" {
 		c.ledgerPath = filepath.Join(c.stateDir, "ledger.db")
 	}
-	want := map[string]int{"role set": 1, "realm export-pin": 1, "realm pin": 1, "realm promote": 0, "realm status": 0,
+	want := map[string]int{"role set": 1, "realm export-pin": 1, "realm pin": 1, "realm promote": 0, "realm set-address": 1, "realm status": 0,
 		"node add": 2, "node list": 0, "node revoke": 1, "node pubkey": 0,
 		"node invite": 0, "node approve": 1, "node scope": 3, "node rotate-key": 0}
 	n, ok := want[c.name]
@@ -256,6 +260,8 @@ func runFleetCmd(ctx context.Context, group string, args []string, stdout, stder
 		}
 	case "realm promote":
 		err = c.promote(ctx)
+	case "realm set-address":
+		err = c.setAddress(pos[0])
 	case "realm status":
 		err = c.realmStatus()
 	case "node pubkey":
@@ -266,7 +272,7 @@ func runFleetCmd(ctx context.Context, group string, args []string, stdout, stder
 	default:
 		err = c.node(ctx, pos, *host, *osName, *reason, *asJSON)
 	}
-	if errors.Is(err, errNotUsedLocal) {
+	if errors.Is(err, errNotUsedLocal) || errors.Is(err, errNotUsedTailscale) {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
@@ -321,8 +327,38 @@ func (c *fleetCmd) roleSet(ctx context.Context, role realm.Role, reason string) 
 	return nil
 }
 
+func (c *fleetCmd) setAddress(raw string) error {
+	fc, err := budget.LoadFleetConfig(c.cfgPath)
+	if err != nil {
+		return err
+	}
+	if !fc.Local {
+		return errNotUsedTailscale
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err == nil {
+		addr = addr.Unmap()
+	}
+	if err != nil || addr.Zone() != "" || !addr.IsPrivate() {
+		return errs.New(errs.E_BAD_REQUEST, fmt.Sprintf("%q is not a private IP address", raw))
+	}
+	ps, err := realm.OpenPinStore(c.stateDir)
+	if err != nil {
+		return err
+	}
+	if err := ps.UpdateOverlord("", addr.String(), ""); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.stdout, "main machine address set to %s (no restart is needed; Kheira tries it within a minute)\n", addr)
+	return nil
+}
+
 func (c *fleetCmd) exportPin(file string) error {
 	id, err := realm.LoadIdentity(c.stateDir)
+	if err != nil {
+		return err
+	}
+	fc, err := budget.LoadFleetConfig(c.cfgPath)
 	if err != nil {
 		return err
 	}
@@ -332,6 +368,9 @@ func (c *fleetCmd) exportPin(file string) error {
 		return err
 	}
 	if !up || st.NodeKey == "" {
+		if fc.Local {
+			return errs.New(errs.E_UNAVAILABLE, "the main machine's Kheira must be running (its key goes into the pin)")
+		}
 		return errs.New(errs.E_UNAVAILABLE, "the overlord core must be running (its tailnet node key goes into the pin)")
 	}
 	if err := realm.Export(file, id, st.NodeKey, st.Addr, st.Host); err != nil {
@@ -481,8 +520,12 @@ func (c *fleetCmd) node(ctx context.Context, pos []string, host, osName, reason 
 		if asJSON {
 			return json.NewEncoder(c.stdout).Encode(nodes)
 		}
+		col := "TAILNET KEY"
+		if fc, err := budget.LoadFleetConfig(c.cfgPath); err == nil && fc.Local {
+			col = "MACHINE KEY"
+		}
 		tw := tabwriter.NewWriter(c.stdout, 2, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "NODE\tSTATE\tSCOPES\tDUPLICATE_OF\tHOST\tOS\tTAILNET KEY")
+		fmt.Fprintf(tw, "NODE\tSTATE\tSCOPES\tDUPLICATE_OF\tHOST\tOS\t%s\n", col)
 		for _, n := range nodes {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", n.NodeID, n.State, cmp.Or(strings.Join(n.Scopes, ","), "-"),
 				cmp.Or(n.DuplicateOf, "-"), n.Host, n.OS, n.TailnetNodeKey)

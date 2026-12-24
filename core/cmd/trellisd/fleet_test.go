@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -640,4 +641,171 @@ func TestDoctorFleetLocalGroup(t *testing.T) {
 			t.Fatalf("report %+v, err %v, stderr %q", rep, err, errb.String())
 		}
 	})
+}
+
+func TestNodeListTailscaleGuard(t *testing.T) {
+	prev := currentIsAdmin
+	currentIsAdmin = func() bool { return true }
+	t.Cleanup(func() { currentIsAdmin = prev })
+
+	dir := t.TempDir()
+	fleetLedger(t, dir)
+	cfg := writeTestFile(t, filepath.Join(dir, "core.toml"), "[fleet]\nenabled = true\n")
+	_, none := testCtlEndpoint(t)
+	common := append([]string{"--state-dir", dir, "--core-config", cfg}, testAdminArgs(none)...)
+
+	code, pub, e := runCmd(t, append([]string{"node", "pubkey"}, common...)...)
+	if code != 0 {
+		t.Fatalf("node pubkey: code=%d stderr=%q", code, e)
+	}
+	if code, _, e := runCmd(t, append([]string{"node", "add", "nodekey:m1", strings.TrimSpace(pub), "--host", "m1", "--os", "linux"}, common...)...); code != 0 {
+		t.Fatalf("node add: code=%d stderr=%q", code, e)
+	}
+	code, out, e := runCmd(t, append([]string{"node", "list"}, common...)...)
+	if code != 0 || e != "" {
+		t.Fatalf("node list: code=%d stdout=%q stderr=%q", code, out, e)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("node list lines = %d, stdout=%q", len(lines), out)
+	}
+	cols := regexp.MustCompile("  +").Split(strings.TrimSpace(lines[0]), -1)
+	wantCols := []string{"NODE", "STATE", "SCOPES", "DUPLICATE_OF", "HOST", "OS", "TAILNET KEY"}
+	if !strings.Contains(lines[0], "TAILNET KEY") || !slices.Equal(cols, wantCols) {
+		t.Fatalf("header = %q (cols=%q), want %q", lines[0], cols, wantCols)
+	}
+}
+
+func TestNodeListAndExportPinLocalGroup(t *testing.T) {
+	prev := currentIsAdmin
+	currentIsAdmin = func() bool { return true }
+	t.Cleanup(func() { currentIsAdmin = prev })
+
+	t.Run("node list", func(t *testing.T) {
+		dir := t.TempDir()
+		fleetLedger(t, dir)
+		cfg := writeTestFile(t, filepath.Join(dir, "core.toml"), localCoreTOML)
+		_, none := testCtlEndpoint(t)
+		common := append([]string{"--state-dir", dir, "--core-config", cfg}, testAdminArgs(none)...)
+
+		code, pub, e := runCmd(t, append([]string{"node", "pubkey"}, common...)...)
+		if code != 0 {
+			t.Fatalf("node pubkey: code=%d stderr=%q", code, e)
+		}
+		if code, _, e := runCmd(t, append([]string{"node", "add", "lan:m1", strings.TrimSpace(pub), "--host", "m1", "--os", "windows"}, common...)...); code != 0 {
+			t.Fatalf("node add: code=%d stderr=%q", code, e)
+		}
+		code, out, e := runCmd(t, append([]string{"node", "list"}, common...)...)
+		if code != 0 || e != "" {
+			t.Fatalf("node list: code=%d stdout=%q stderr=%q", code, out, e)
+		}
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("node list lines = %d, stdout=%q", len(lines), out)
+		}
+		if !strings.Contains(lines[0], "MACHINE KEY") || strings.Contains(lines[0], "TAILNET KEY") {
+			t.Fatalf("header = %q, want MACHINE KEY and not TAILNET KEY", lines[0])
+		}
+		if !strings.Contains(lines[1], "lan:m1") {
+			t.Fatalf("row = %q, want lan:m1", lines[1])
+		}
+	})
+
+	t.Run("export-pin stopped local", func(t *testing.T) {
+		odir := t.TempDir()
+		if _, err := realm.CreateOnce(t.Context(), odir, "n-o", fleetLedger(t, odir)); err != nil {
+			t.Fatal(err)
+		}
+		cfg := writeTestFile(t, filepath.Join(odir, "core.toml"), localCoreTOML)
+		_, none := testCtlEndpoint(t)
+		pin := filepath.Join(t.TempDir(), "pin.json")
+		code, _, e := runCmd(t, append([]string{"realm", "export-pin", pin, "--state-dir", odir, "--core-config", cfg}, testAdminArgs(none)...)...)
+		want := "the main machine's Kheira must be running (its key goes into the pin)"
+		if code != 1 || !strings.Contains(e, want) {
+			t.Fatalf("code=%d stderr=%q, want code=1 containing %q", code, e, want)
+		}
+	})
+
+	t.Run("export-pin stopped tailscale guard", func(t *testing.T) {
+		odir := t.TempDir()
+		if _, err := realm.CreateOnce(t.Context(), odir, "n-o", fleetLedger(t, odir)); err != nil {
+			t.Fatal(err)
+		}
+		cfg := writeTestFile(t, filepath.Join(odir, "core.toml"), "[fleet]\nenabled = true\n")
+		_, none := testCtlEndpoint(t)
+		pin := filepath.Join(t.TempDir(), "pin.json")
+		code, _, e := runCmd(t, append([]string{"realm", "export-pin", pin, "--state-dir", odir, "--core-config", cfg}, testAdminArgs(none)...)...)
+		want := "the overlord core must be running (its tailnet node key goes into the pin)"
+		if code != 1 || !strings.Contains(e, want) {
+			t.Fatalf("code=%d stderr=%q, want code=1 containing %q", code, e, want)
+		}
+	})
+}
+
+func TestRealmSetAddress(t *testing.T) {
+	prev := currentIsAdmin
+	currentIsAdmin = func() bool { return true }
+	t.Cleanup(func() { currentIsAdmin = prev })
+
+	odir := t.TempDir()
+	id, err := realm.CreateOnce(t.Context(), odir, "n-o", fleetLedger(t, odir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinFile := filepath.Join(t.TempDir(), "pin.json")
+	if err := realm.Export(pinFile, id, "lan:ov1", "192.168.1.20", "main-pc"); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	fleetLedger(t, dir)
+	psBefore, err := realm.Install(dir, pinFile, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origPin := psBefore.Pin()
+	localCfg := writeTestFile(t, filepath.Join(dir, "core.toml"), localCoreTOML)
+	tsCfg := writeTestFile(t, filepath.Join(dir, "ts.toml"), "[fleet]\nenabled = true\n")
+	_, none := testCtlEndpoint(t)
+
+	code, out, e := runCmd(t, append([]string{"realm", "set-address", "192.168.1.37", "--state-dir", dir, "--core-config", localCfg}, testAdminArgs(none)...)...)
+	if code != 0 || e != "" || !strings.Contains(out, "no restart is needed") || !strings.Contains(out, "within a minute") {
+		t.Fatalf("set-address valid: code=%d stdout=%q stderr=%q", code, out, e)
+	}
+	psAfter, err := realm.OpenPinStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPin := psAfter.Pin()
+	if gotPin.OverlordAddr != "192.168.1.37" || gotPin.OverlordNodeKey != "lan:ov1" || gotPin.OverlordHost != "main-pc" ||
+		gotPin.RealmID != origPin.RealmID || gotPin.RealmPub != origPin.RealmPub || gotPin.Epoch != origPin.Epoch {
+		t.Fatalf("pin after set-address = %+v, orig = %+v", gotPin, origPin)
+	}
+
+	for _, bad := range []string{"8.8.8.8", "127.0.0.1", "localhost", "192.168.1.37:4443", "bad"} {
+		code, _, e := runCmd(t, append([]string{"realm", "set-address", bad, "--state-dir", dir, "--core-config", localCfg}, testAdminArgs(none)...)...)
+		if code != 1 {
+			t.Fatalf("set-address(%q): code=%d stderr=%q, want 1", bad, code, e)
+		}
+		ps, err := realm.OpenPinStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ps.Pin().OverlordAddr != "192.168.1.37" {
+			t.Fatalf("set-address(%q) mutated OverlordAddr to %q", bad, ps.Pin().OverlordAddr)
+		}
+	}
+
+	code, out, e = runCmd(t, append([]string{"realm", "set-address", "192.168.1.40", "--state-dir", dir, "--core-config", tsCfg}, testAdminArgs(none)...)...)
+	if code != 2 || out != "" || strings.Count(e, "\n") != 1 || strings.TrimSpace(e) == "" {
+		t.Fatalf("set-address tailscale: code=%d stdout=%q stderr=%q, want code=2 stdout=\"\" and one plain line on stderr", code, out, e)
+	}
+	if ps, err := realm.OpenPinStore(dir); err != nil || ps.Pin().OverlordAddr != "192.168.1.37" {
+		t.Fatalf("tailscale set-address changed OverlordAddr: %+v %v", ps, err)
+	}
+
+	currentIsAdmin = func() bool { return false }
+	if code, _, _ := runCmd(t, append([]string{"realm", "set-address", "192.168.1.40", "--state-dir", dir, "--core-config", localCfg}, testAdminArgs(none)...)...); code != 1 {
+		t.Fatalf("non-admin set-address: code=%d, want 1", code)
+	}
 }
