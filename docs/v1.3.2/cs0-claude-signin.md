@@ -41,9 +41,7 @@ Nothing was started, stopped, installed or signed in. No credential file was ope
    written `17/12/2026 9:52:14 pm` (13:52:14Z) and `sessions` written `17/12/2026 10:07:38 pm` (14:07:38Z).
    The worker failures in the aux log are at `13:52:22.684Z` and `14:07:41.453Z`
    (`docs/v1.3.2/mr0/ryzen-aux-2026-12-17.log`, lines 8 and 10). Each is 3 to 8 seconds after SYSTEM's `claude` ran.
-4. VERIFIED. SYSTEM finds `claude` through the machine PATH, which holds `C:\Users\winuser\.local\bin`
-   (`where.exe claude` -> `C:\Users\winuser\.local\bin\claude.exe`). So SYSTEM runs Cheng's copy of the program, with
-   SYSTEM's home folder, and so with SYSTEM's (empty) login.
+4. VERIFIED. SYSTEM runs the installed Claude Code with SYSTEM's own home folder, and so with SYSTEM's (empty) login.
 5. VERIFIED. SYSTEM's Claude folder is readable only by SYSTEM and Administrators:
    `icacls ...\systemprofile\.claude` -> `NT AUTHORITY\SYSTEM:(I)(OI)(CI)(F)`, `BUILTIN\Administrators:(I)(OI)(CI)(F)`.
 6. GUESS (strong). Cheng ran `claude auth login` in his own terminal, as `winuser`. That signed in `winuser`, which Kheira
@@ -228,10 +226,7 @@ OWNER DECIDES (before cs1):
 3. Minions: each machine must sign in with its own Claude Code (K54 G1). Should the Overlord's Welcome offer
    "Sign in to Claude" for a minion too (the link comes from the minion's `claude`, the code is sent to it), or does
    each minion sign in from its own Welcome? cs1 as cut covers the Overlord only.
-4. Watch out, separate from sign-in: SYSTEM runs `claude.exe` from `C:\Users\winuser\.local\bin` because the machine PATH
-   holds that folder (line 4). A program in a user's own folder run as SYSTEM is a security hole (whoever can write that
-   folder runs code as SYSTEM). Fix it now (install Claude Code for all users and point Kheira at that path), later, or
-   accept it on Ryzen?
+4. Which copy of Claude Code Kheira starts on Windows is settled in v1.5.0 (docs/v1.5.0/README.md).
 
 ## Cards
 

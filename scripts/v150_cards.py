@@ -116,6 +116,22 @@ CARDS = [
           "End with the build cards: each at most 5 points, red-then-green test named, and the order."],
    test="none: a design. Every claim about today's behaviour carries file:line",
    out="product code, the source folder (ax1), a rename of protocol words, installing anything."),
+
+ C(key="ax2", kind="fix", who="t3-claude", pts=5, wave=2, after=["ax1"],
+   go=GO150 + "\n\nOWNER DECISION (Cheng, 24 Dec 2026, verbatim): 'Fix it', on the question whether Kheira gets its own copy of Claude Code.",
+   title="v1.5.0 ax2: on a Windows system install Kheira runs its own copy of Claude Code",
+   owns=["core/internal/claudebridge/**", "core/internal/egress/bridge.go", "core/internal/egress/bridge_test.go", "core/cmd/trellisd/serve_egress.go",
+         "auxiliary/packages/mission/src/welcome/api.ts", "auxiliary/packages/mission/src/welcome/claude_login.ts",
+         "auxiliary/packages/mission/src/welcome/*.test.ts", "docs/INSTALL-WINDOWS.md", "docs/INSTALL.md", LEARN],
+   accept=ACC("mission", "go"),
+   steps=["Read /home/ngom/trellis-demo/.deploy/1.5.0/ax2-notes.md first. The repo is PUBLIC: the reason in that file goes into no commit message, learning, doc, comment or test name. Write what the code does, not what was wrong before.",
+          "On Windows, when Kheira runs as the system account, Claude Code is started only from Kheira's own folder under Program Files/Trellis. One rule, used by every caller: the core's bridge, its model list, and the Welcome page's status check and sign-in. PATH is not used there.",
+          "The core makes that copy itself at start, so an upgrade needs no step from the owner: find the installed Claude Code as today, copy it into Kheira's folder under a temporary name, check the signature OF THE COPY (valid, signed by Anthropic, PBC), then rename it into place. A bad or missing signature is refused with a plain line, and the copy in use stays.",
+          "It follows updates: when the installed Claude Code is newer, the same steps run again, at start and at most once a day. A running claude is never cut, and an older version never replaces a newer one.",
+          "The PATH given to claude in this mode holds only folders a normal user cannot change. Say in the handoff what was left out.",
+          "User-mode installs and Linux stay exactly as they are. The sign-in stays where it is: no new sign-in after the upgrade. When Claude Code is not installed at all, the message is the same as today."],
+   test="red on main (quote): PATH offers a claude in a user's folder and Kheira's own copy exists, the own copy runs; no own copy yet, it is made and used; wrong signer, refused; newer and older version; user mode unchanged. The signature check behind a seam, with one real check on Windows listed for the orchestrator",
+   out="how Claude is called, models, the sign-in flow, install.ps1, any live run on Ryzen."),
 ]
 
 

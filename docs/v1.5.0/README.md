@@ -17,6 +17,7 @@ Install on any machine only when Cheng says so.
 | Source folder | `aux/` | `auxiliary/` | ax1 |
 | Folder on an installed machine | `<root>/aux/{a,b,state.json,current}` | `<root>/auxiliary/...` | after ax0 |
 | Windows install | installer, then a second script within 10 minutes | one command | after ax0 |
+| Claude Code on a Windows system install | the one found on PATH | Kheira's own copy, checked and kept up to date | ax2 |
 
 Names that stay, because running machines and signed data use them and no file or folder is called just `aux`: the principal, bundle kind,
 event origin and restart target `aux`; files such as `aux-windows-amd64.tar`; packages such as `aux-node`; the task `TrellisAux`; the folders
