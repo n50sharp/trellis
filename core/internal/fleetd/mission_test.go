@@ -276,3 +276,25 @@ func TestMissionBrowserExtensionOriginAndProxy(t *testing.T) {
 		t.Fatalf("WS tunnel got %q, want %q", echo, "echo:ping")
 	}
 }
+
+// A Tailscale group has none of the routes and open files of a local group (owner_local.go).
+func TestTailscaleGroupHasNoLocalSignIn(t *testing.T) {
+	g := newCanvasRig(t)
+	ln, err := g.ov.Listen("tcp", ":"+missionTestPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: g.rt.frontDoor()}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); canvases.Delete(g.rt) })
+	if resp, _ := missionDo(t, g, g.owner, "POST", "/ops/owner/signout", map[string]string{}, nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("signout = %d, want 404", resp.StatusCode)
+	}
+	if resp, b := missionDo(t, g, g.owner, "POST", "/mission/api/browser/ticket", map[string]string{}, nil); resp.StatusCode != 200 || b != "aux:/mission/api/browser/ticket" {
+		t.Errorf("ticket = %d %s, want the agent side's answer", resp.StatusCode, b)
+	}
+	page := http.Header{"Accept": {"text/html"}}
+	if resp, _ := missionDo(t, g, g.other, "GET", "/mission/static/signin.html", nil, page); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a guest gets the sign-in page: %d, want 403", resp.StatusCode)
+	}
+}

@@ -66,6 +66,7 @@ type canvasCounts struct{ denied, inputRefused atomic.Uint64 }
 type canvasState struct {
 	Canvas
 	*canvasCounts                // shared across SetCanvas calls, so refusals before configuration are counted too
+	owners        *ownerDevices  // local group: the signed-in devices, shared like the counts
 	mux           *http.ServeMux // nil until SetCanvas
 	mu            sync.Mutex
 	leases        map[string]string // login|node|pane -> lease id last granted to that login
@@ -75,7 +76,7 @@ type canvasState struct {
 var canvases sync.Map // *Runtime -> *canvasState
 
 func (r *Runtime) canvas() *canvasState {
-	v, _ := canvases.LoadOrStore(r, &canvasState{canvasCounts: new(canvasCounts)})
+	v, _ := canvases.LoadOrStore(r, &canvasState{canvasCounts: new(canvasCounts), owners: &ownerDevices{r: r}})
 	return v.(*canvasState)
 }
 
@@ -93,11 +94,12 @@ func (r *Runtime) SetCanvas(c Canvas) {
 	if c.Nodes == nil {
 		c.Nodes = r.activeNodeIDs
 	}
-	st := &canvasState{Canvas: c, canvasCounts: r.canvas().canvasCounts, mux: http.NewServeMux(),
+	st := &canvasState{Canvas: c, canvasCounts: r.canvas().canvasCounts, owners: r.canvas().owners, mux: http.NewServeMux(),
 		leases: map[string]string{}, seqs: map[string]int64{}}
 	rp := &httputil.ReverseProxy{FlushInterval: -1, // frames stream through unbuffered
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "canvas", "canvas"
+			dropOwnerCookie(pr.Out.Header)
 		},
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialAux(ctx, c.AuxSocket) // AF_UNIX, or the named pipe on Windows (auxdial_windows.go)
@@ -117,42 +119,34 @@ func (r *Runtime) CanvasCounters() map[string]uint64 {
 
 func (r *Runtime) canvasRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/canvas/", func(w http.ResponseWriter, q *http.Request) {
-		st := r.canvas()
-		ln, lok := r.node.(LoginWhoIs)
-		var p tailnet.Peer
-		var login string
-		var err error = errs.New(errs.E_FORBIDDEN, "canvas: not configured")
-		if st.mux != nil && lok {
-			p, login, err = ln.WhoIsLogin(q.Context(), q.RemoteAddr)
+		if login, ok := r.missionOwner(w, q); ok { // mission.go; a yes means SetCanvas was called
+			q.Header.Set(HeaderLogin, login) // replaces every client copy
+			r.canvas().mux.ServeHTTP(w, q)
 		}
-		if err != nil || len(p.Tags) > 0 || st.OwnerLogin == "" || login != st.OwnerLogin || !r.canvasSameOrigin(q) {
-			st.denied.Add(1)
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": errs.E_FORBIDDEN})
-			return
-		}
-		q.Header.Set(HeaderLogin, login) // replaces every client copy
-		st.mux.ServeHTTP(w, q)
 	})
 }
 
 // canvasSameOrigin refuses what another web page in the owner's browser could send: the Host must name this
 // overlord (no DNS rebinding), and a state change needs Content-Type application/json (a cross-origin fetch then
 // needs a preflight the core never grants), no cross-site or same-site Sec-Fetch-Site, and no foreign Origin.
+// A local group checks the Origin of a GET too, since a WebSocket of another program on this machine would bring the
+// cookie along, and lets no add-on in (docs/v1.5.0/ax20-tailscale-optional.md D8).
 func (r *Runtime) canvasSameOrigin(q *http.Request) bool {
 	if !r.canvasOwnHost(q.Host) {
 		return false
 	}
-	if q.Method == http.MethodGet || q.Method == http.MethodHead {
+	o := q.Header.Get("Origin")
+	read := q.Method == http.MethodGet || q.Method == http.MethodHead
+	if read && (!r.cfg.Local || o == "") {
 		return true
 	}
 	// A bodiless DELETE (the Stop sheet's Resume: DELETE /ops/stop, Accept only) carries no content type; a
 	// cross-site DELETE is always CORS-preflighted, so the JSON content-type rule is only needed with a body.
-	bodiless := q.Method == http.MethodDelete && q.ContentLength == 0
+	bodiless := read || q.Method == http.MethodDelete && q.ContentLength == 0
 	if mt, _, err := mime.ParseMediaType(q.Header.Get("Content-Type")); !bodiless && (err != nil || mt != "application/json") {
 		return false
 	}
-	o := q.Header.Get("Origin")
-	browserExt := isBrowserExtAllowedPath(q.URL.Path) && isChromeExtensionOrigin(o)
+	browserExt := !r.cfg.Local && isBrowserExtAllowedPath(q.URL.Path) && isChromeExtensionOrigin(o)
 	if s := q.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" && !(browserExt && s == "cross-site") {
 		return false
 	}
@@ -181,6 +175,8 @@ func isChromeExtensionOrigin(origin string) bool {
 }
 
 // canvasOwnHost: host[:port] is this node's tailnet IP, its short name or its MagicDNS name (<host>.<tailnet>.ts.net).
+// Local group: a private address of this machine, its name or <name>.local. Never localhost or a loopback address: a
+// browser sends a cookie it keeps there to every program on this machine.
 func (r *Runtime) canvasOwnHost(hostport string) bool {
 	h := hostport
 	if sh, _, err := net.SplitHostPort(hostport); err == nil {
@@ -188,10 +184,13 @@ func (r *Runtime) canvasOwnHost(hostport string) bool {
 	}
 	self := r.node.Self()
 	if a, err := netip.ParseAddr(strings.Trim(h, "[]")); err == nil {
-		return slices.Contains(self.Addrs, a.Unmap())
+		return slices.Contains(self.Addrs, a.Unmap()) && (!r.cfg.Local || a.Unmap().IsPrivate())
 	}
 	h = strings.ToLower(strings.TrimSuffix(h, "."))
 	me := strings.ToLower(self.Host)
+	if r.cfg.Local {
+		return me != "" && me != "localhost" && (h == me || h == me+".local")
+	}
 	return me != "" && (h == me || (strings.HasPrefix(h, me+".") && strings.HasSuffix(h, ".ts.net")))
 }
 

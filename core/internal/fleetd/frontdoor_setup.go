@@ -47,11 +47,7 @@ func MintSetupClaim(stateDir string, ttl time.Duration) (string, time.Time, erro
 	if strings.TrimSpace(stateDir) == "" || ttl <= 0 {
 		return "", time.Time{}, errs.New(errs.E_BAD_REQUEST, "setup: state dir and positive ttl are required")
 	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", time.Time{}, errs.New(errs.E_INTERNAL, "setup: crypto/rand failed")
-	}
-	tok, exp := base64.RawURLEncoding.EncodeToString(b), time.Now().UTC().Add(ttl)
+	tok, exp := newToken(), time.Now().UTC().Add(ttl)
 	raw, _ := json.Marshal(setupClaimRecord{TokenHash: tokenHashHex(tok), ExpiresAt: exp.Format(time.RFC3339Nano)})
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return "", time.Time{}, err
@@ -60,6 +56,13 @@ func MintSetupClaim(stateDir string, ttl time.Duration) (string, time.Time, erro
 		return "", time.Time{}, err
 	}
 	return tok, exp, nil
+}
+
+// newToken is 32 random bytes as text. rand.Read never returns an error: it ends the program instead.
+func newToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // InspectSetup reports the current first-run setup state without returning secrets.
@@ -94,6 +97,10 @@ func (r *Runtime) setupRoutes(mux *http.ServeMux) {
 
 func (r *Runtime) handleSetupClaim(w http.ResponseWriter, q *http.Request) {
 	st := r.canvas()
+	if r.cfg.Local && st.mux != nil && r.canvasOwnHost(q.Host) {
+		r.claimLocal(w, q, st) // owner_local.go
+		return
+	}
 	ln, lok := r.node.(LoginWhoIs)
 	if st.mux == nil || !lok || !r.canvasOwnHost(q.Host) {
 		st.denied.Add(1)
