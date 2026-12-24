@@ -50,6 +50,7 @@ var (
 // Bridge runs claude requests. Safe for concurrent use.
 type Bridge struct {
 	command string // "claude" (looked up on PATH) or a path
+	own     *own   // on a Windows system install: Kheira's own copy is started instead (own.go); else nil
 	workDir string // stable cwd: native names it in every request, so a per-request dir would move the cache prefix
 	slots   chan struct{}
 }
@@ -437,9 +438,9 @@ func (b *Bridge) Run(ctx context.Context, body []byte) (*Stream, error) {
 
 // acquire finds claude and waits for a place; the caller gives the place back with <-b.slots.
 func (b *Bridge) acquire(ctx context.Context) (string, error) {
-	path, err := exec.LookPath(b.command)
+	path, err := b.find()
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrNotInstalled, err)
+		return "", err
 	}
 	select {
 	case b.slots <- struct{}{}:
@@ -447,6 +448,17 @@ func (b *Bridge) acquire(ctx context.Context) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
+}
+
+func (b *Bridge) find() (string, error) {
+	if b.own != nil {
+		return b.own.command()
+	}
+	path, err := exec.LookPath(b.command)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrNotInstalled, err)
+	}
+	return path, nil
 }
 
 // child is one started claude process.
@@ -470,6 +482,9 @@ func (b *Bridge) spawn(ctx context.Context, path string, args []string, maxToken
 	run, stop := context.WithCancel(ctx)
 	cmd := exec.CommandContext(run, path, args...)
 	cmd.Dir, cmd.Env = b.workDir, childEnv(maxTokens)
+	if b.own != nil {
+		cmd.Env = append(cmd.Env, "PATH="+b.own.path) // the last PATH counts
+	}
 	ownGroup(cmd)
 	cmd.Cancel = func() error { return killGroup(cmd.Process) }
 	cmd.WaitDelay = 5 * time.Second // a straggler holding stderr open cannot hang Wait

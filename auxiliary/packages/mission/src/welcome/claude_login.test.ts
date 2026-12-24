@@ -223,3 +223,19 @@ test("cs1a: Welcome routes start, take the code, cancel; owner only; 409 while o
   assert.deepEqual(await del.json(), { state: "cancelled" });
   assert.ok(await waitFor(() => !alive(pid)), "claude still runs after DELETE");
 });
+
+test("ax2: with an own folder the sign-in runs the own copy with its PATH, not the claude on PATH", { skip: process.platform === "win32" }, async (t) => {
+  const fake = makeFakeClaude(t);
+  const own = { dir: path.join(fake.dir, "own"), path: "/usr/bin:/bin" };
+  fs.mkdirSync(own.dir);
+  const copy = path.join(own.dir, "claude-2.1.351.exe");
+  fs.writeFileSync(copy, `#!/bin/sh\nprintf '%s' "$PATH" > "${copy}.path"\nexec "${fake.bin}" "$@"\n`, { mode: 0o755 });
+  const user = path.join(fake.dir, "user");
+  fs.mkdirSync(user);
+  fs.writeFileSync(path.join(user, "claude"), `#!/bin/sh\ntouch "${user}/started"\nexit 1\n`, { mode: 0o755 });
+  const runner = createClaudeLoginRunner({ env: { ...fake.env, PATH: `${user}:/usr/bin:/bin` }, own, log: () => {} });
+  assert.deepEqual(await runner.start(), { state: "waiting_code", url: LINK });
+  assert.equal((await runner.submit("good-code")).state, "signed_in");
+  assert.equal(fs.readFileSync(`${copy}.path`, "utf8"), own.path);
+  assert.equal(fs.existsSync(path.join(user, "started")), false);
+});

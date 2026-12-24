@@ -28,9 +28,10 @@ type Bridge struct {
 	Models   func(ctx context.Context) (*claudebridge.ModelList, error)
 }
 
-// ClaudeBridge is the Bridge over the Claude Code command on this machine, run in workDir.
+// ClaudeBridge is the Bridge over the Claude Code of this install, run in workDir: the command on this machine, or
+// Kheira's own copy of it on a Windows system install.
 func ClaudeBridge(workDir string) Bridge {
-	b := claudebridge.New("claude", workDir)
+	b := claudebridge.System(workDir)
 	return Bridge{Models: b.Models, Messages: func(ctx context.Context, body []byte, w io.Writer) error {
 		s, err := b.Run(ctx, body)
 		if err != nil {
@@ -84,7 +85,7 @@ func (t bridgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return resp, nil
 		case errors.Is(err, claudebridge.ErrBadRequest):
 			return bridgeFailure(http.StatusBadRequest, "invalid_request_error", err.Error()), nil
-		case errors.Is(err, claudebridge.ErrNotInstalled):
+		case errors.Is(err, claudebridge.ErrNotInstalled), errors.Is(err, claudebridge.ErrNotUsable):
 			return bridgeFailure(http.StatusServiceUnavailable, "api_error", err.Error()), nil
 		}
 		return nil, err // a timeout or a broken bridge: the same 504 / 502 as a failed dial
@@ -94,7 +95,7 @@ func (t bridgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 func (t bridgeTransport) listModels(ctx context.Context) (*http.Response, error) {
 	list, err := t.Models(ctx)
 	switch {
-	case errors.Is(err, claudebridge.ErrNotInstalled):
+	case errors.Is(err, claudebridge.ErrNotInstalled), errors.Is(err, claudebridge.ErrNotUsable):
 		return bridgeFailure(http.StatusServiceUnavailable, "api_error", err.Error()), nil
 	case errors.Is(err, claudebridge.ErrNoModels):
 		return bridgeFailure(http.StatusBadGateway, "api_error", err.Error()), nil

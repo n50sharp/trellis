@@ -22,7 +22,9 @@ You need:
 
 - a Windows account that may *Run as administrator*, on each computer
 - a Tailscale account for the group (step 2)
-- for **each** computer, a key for an AI provider, or Claude Code installed and a Claude subscription
+- for **each** computer, a key for an AI provider, or Claude Code installed and a Claude subscription.
+  Kheira runs its own checked copy of Claude Code, in `C:\Program Files\Trellis\claude`. It makes the copy by itself and looks
+  once a day for a newer version, so you update Claude Code as usual
 
 **One main machine for each Tailscale network.** If you already have a Kheira group and want a second, separate one, use a
 different Tailscale account for it. A new main machine that finds another group on its network refuses to start.
@@ -176,6 +178,7 @@ Kheira, the [backup key](INSTALL.md#8-backup-and-restore). [Upgrade](INSTALL.md#
 | `checksum mismatch` | A download is damaged. Nothing was installed. Repeat step 3.1. |
 | `the link is not up` on a minion | It cannot reach the main machine. Check that Tailscale is on, the minion key has not expired, and the rules in step 2. |
 | The minion is online but gets no work | Do step 5.5. |
+| "Kheira has not made its own copy of it yet", or "cannot use the Claude Code on this machine" | Wait a few minutes. If it stays, `boot.log` has a line with the reason: search it for `not taken over`. Kheira takes only a Claude Code that is signed by Anthropic, PBC. Install the newest Claude Code; Kheira tries it within a few minutes. |
 | Kheira cannot control desktop programs | Look for `uia-helper.ps1` in the antivirus quarantine, restore it and add the exclusions from step 1. Someone must be signed in to Windows. |
 
 Logs are in `C:\ProgramData\Trellis\logs`: `boot.log` for the core, `trellis-aux.log` for the agent part.

@@ -10,13 +10,13 @@ import { fail } from "../http.ts";
 import {
   checkClaudeCliStatus,
   claudeInvocation,
-  resolveClaudeCommand,
-  scrubbedClaudeEnv,
+  claudeMissing,
+  resolveClaude,
   type ClaudeCliStatus,
   type ClaudeCliStatusOptions,
 } from "./api.ts";
 
-export interface ClaudeLoginOptions extends Pick<ClaudeCliStatusOptions, "command" | "env" | "includeSystemPrefixes"> {
+export interface ClaudeLoginOptions extends Pick<ClaudeCliStatusOptions, "command" | "env" | "includeSystemPrefixes" | "own"> {
   /** Kill the sign-in after this long (default 10 minutes). */
   timeoutMs?: number;
   /** How long start() waits for claude to print the link (default 30 s). */
@@ -83,15 +83,15 @@ export function createClaudeLoginRunner(opts: ClaudeLoginOptions = {}): ClaudeLo
         ...(opts.command !== undefined ? { command: opts.command } : {}),
         ...(opts.env !== undefined ? { env: opts.env } : {}),
         ...(opts.includeSystemPrefixes !== undefined ? { includeSystemPrefixes: opts.includeSystemPrefixes } : {}),
+        ...(opts.own !== undefined ? { own: opts.own } : {}),
       }));
   let active: Active | null = null;
   let timedOut = false;
 
   async function start(): Promise<{ state: "waiting_code"; url: string }> {
     if (active) throw fail("E_CONFLICT", "A Claude sign-in is already running. Finish it or cancel it first.", 409);
-    const bin = resolveClaudeCommand(opts);
-    if (!bin) throw fail("E_NOT_FOUND", "Claude Code is not installed on this machine.", 404);
-    const env = scrubbedClaudeEnv(opts.env ?? process.env);
+    const { bin, env } = resolveClaude(opts);
+    if (!bin) throw fail("E_NOT_FOUND", claudeMissing(opts).line, 404);
     const { file, argv } = claudeInvocation(bin, ["auth", "login", "--claudeai"], env);
     const child = spawn(file, argv, { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     timedOut = false;

@@ -28,6 +28,14 @@ export interface ClaudeCliStatusOptions {
   env?: NodeJS.ProcessEnv;
   includeSystemPrefixes?: boolean;
   timeoutMs?: number;
+  /** Kheira's own copies of Claude Code; null = none on this kind of install. Default: ownClaude(). */
+  own?: OwnClaude | null;
+}
+
+/** Where Kheira keeps its own copies of Claude Code, and the PATH claude gets with them. */
+export interface OwnClaude {
+  dir: string;
+  path: string;
 }
 
 const HOME_PREFIXES = [".local/bin", ".claude/local", "bin", ".npm-global/bin", ".bun/bin", ".volta/bin"];
@@ -58,8 +66,82 @@ function searchPathDirs(dirs: string[], name: string): string | null {
   return null;
 }
 
-/** The claude binary Kheira runs: the status check and the sign-in runner (claude_login.ts) share it. */
-export function resolveClaudeCommand(opts: ClaudeCliStatusOptions): string | null {
+/**
+ * On Windows, when Kheira runs as the system account, claude is started only from Kheira's own folder, which the core fills
+ * (v1.5.0 ax2). The folder, the file names and the PATH are the rule of core/internal/claudebridge/own.go: change both
+ * together. The system account is known by its profile folder, which Windows names the same in every language.
+ */
+export function ownClaude(
+  platform: string = process.platform,
+  profileDir: string = accountProfileDir(),
+  env: NodeJS.ProcessEnv = process.env,
+): OwnClaude | null {
+  if (platform !== "win32" || !/\\config\\systemprofile\\?$/i.test(profileDir)) return null;
+  const root = env.SystemRoot || "C:\\Windows";
+  return {
+    dir: `${env.ProgramFiles || "C:\\Program Files"}\\Trellis\\claude`,
+    path: [
+      `${root}\\System32`,
+      root,
+      `${root}\\System32\\Wbem`,
+      `${root}\\System32\\WindowsPowerShell\\v1.0`,
+      `${root}\\System32\\OpenSSH`,
+    ].join(";"),
+  };
+}
+
+/** The profile folder of the account this process runs as (not an environment variable). */
+function accountProfileDir(): string {
+  try {
+    return os.userInfo().homedir;
+  } catch {
+    return "";
+  }
+}
+
+/** The newest claude-<version>.exe in Kheira's own folder. */
+function newestOwnClaude(dir: string): string | null {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return null; // the core has not made a copy yet
+  }
+  const copies = names.flatMap((name) => {
+    const m = /^claude-(\d{1,9})\.(\d{1,9})\.(\d{1,9})\.exe$/.exec(name);
+    return m ? [{ name, v: [Number(m[1]), Number(m[2]), Number(m[3])] as const }] : [];
+  });
+  copies.sort((a, b) => b.v[0] - a.v[0] || b.v[1] - a.v[1] || b.v[2] - a.v[2]);
+  return copies[0] ? path.join(dir, copies[0].name) : null;
+}
+
+/** The claude Kheira runs and its env: the status check and the sign-in runner (claude_login.ts) share them. */
+export function resolveClaude(opts: ClaudeCliStatusOptions): { bin: string | null; env: NodeJS.ProcessEnv } {
+  const own = opts.own === undefined ? ownClaude() : opts.own;
+  const env = scrubbedClaudeEnv(opts.env ?? process.env);
+  if (!own) return { bin: installedClaude(opts), env };
+  for (const k of Object.keys(env)) if (k.toUpperCase() === "PATH") delete env[k];
+  env.PATH = own.path;
+  return { bin: newestOwnClaude(own.dir), env };
+}
+
+/** What to tell the owner when there is no claude to run. */
+export function claudeMissing(opts: ClaudeCliStatusOptions): { line: string; hint: string } {
+  const own = opts.own === undefined ? ownClaude() : opts.own;
+  if (own && installedClaude(opts)) {
+    return {
+      line: "Claude Code is installed, but Kheira has not made its own copy of it yet.",
+      hint: "Kheira makes the copy by itself within a few minutes, after checking that Claude Code is signed by Anthropic, PBC. If this message stays, install the newest Claude Code.",
+    };
+  }
+  return {
+    line: "Claude Code is not installed on this machine.",
+    hint: "Install it with: npm install -g @anthropic-ai/claude-code, then run: claude auth login",
+  };
+}
+
+/** The Claude Code installed on this machine: on PATH, else in the usual folders. */
+function installedClaude(opts: ClaudeCliStatusOptions): string | null {
   const env = opts.env ?? process.env;
   const cmd = opts.command?.trim() || "claude";
   if (path.isAbsolute(cmd) || cmd.includes(path.sep) || cmd.includes("/")) {
@@ -85,7 +167,7 @@ export function resolveClaudeCommand(opts: ClaudeCliStatusOptions): string | nul
  * The env every Kheira-run claude gets (status check and sign-in): no inherited ANTHROPIC_* / CLAUDE_CODE_*, and no HOME,
  * USERPROFILE or CLAUDE_CONFIG_DIR of its own, so the login lands in the account's own .claude (cs0 Evidence 1-10).
  */
-export function scrubbedClaudeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function scrubbedClaudeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(base)) {
     if (v === undefined) continue;
@@ -140,7 +222,7 @@ function formatPlanLabel(raw: unknown): string {
  * Performs no login and stores no credential (K54 card 4; plugin README L15-24, L232-238).
  */
 export async function checkClaudeCliStatus(opts: ClaudeCliStatusOptions = {}): Promise<ClaudeCliStatus> {
-  const bin = resolveClaudeCommand(opts);
+  const { bin, env } = resolveClaude(opts);
   if (!bin) {
     return {
       state: "not_installed",
@@ -148,11 +230,9 @@ export async function checkClaudeCliStatus(opts: ClaudeCliStatusOptions = {}): P
       signed_in: false,
       version: "",
       plan: "",
-      line: "Claude Code is not installed on this machine.",
-      hint: "Install it with: npm install -g @anthropic-ai/claude-code, then run: claude auth login",
+      ...claudeMissing(opts),
     };
   }
-  const env = scrubbedClaudeEnv(opts.env ?? process.env);
   const timeoutMs = opts.timeoutMs ?? 8000;
   const [verRes, authRes] = await Promise.all([
     runClaudeCmd(bin, ["--version"], env, timeoutMs),

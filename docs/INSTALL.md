@@ -36,6 +36,7 @@ Install Tailscale on each one and sign in with the same account.
    tag `tag:trellis-pending` and is reusable (for every other machine). Treat both like passwords.
 
 **The AI.** Have your provider key ready. For a Claude subscription, install Claude Code on each machine instead.
+On Windows, Kheira makes its own copy of it and follows your updates once a day.
 
 **Antivirus.** Some antivirus programs block parts of Kheira. Bitdefender has quarantined its desktop-control helper.
 Add an exclusion for `C:\Program Files\Trellis` and `C:\ProgramData\Trellis` before you install.

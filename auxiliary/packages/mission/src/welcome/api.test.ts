@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { createWelcome } from "./welcome.ts";
 import { createFlow } from "./flow.ts";
-import { handleWelcome, checkClaudeCliStatus } from "./api.ts";
+import { handleWelcome, checkClaudeCliStatus, ownClaude } from "./api.ts";
+import { createClaudeLoginRunner } from "./claude_login.ts";
 import { createIsolationController } from "./isolation.ts";
 
 test("GET/PUT welcome and GET flow over http", async () => {
@@ -404,4 +405,70 @@ test("cs1a: Claude sign-in routes refuse an empty code, answer idle on a cancel 
   assert.deepEqual([del.status, await del.json()], [200, { state: "idle" }]);
   assert.equal((await fetch(`${base}/login`, { method: "GET" })).status, 405);
   assert.deepEqual(calls, ["cancel"]);
+});
+
+/** A claude that answers --version and auth status, and records the PATH it got next to itself. */
+function writeClaude(file: string, version: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    `#!/bin/sh
+printf '%s' "$PATH" > "${file}.path"
+if [ "$1" = "--version" ]; then echo "${version} (Claude Code)"; exit 0; fi
+echo '{"loggedIn":false,"authMethod":"none"}'
+exit 1
+`,
+    { mode: 0o755 },
+  );
+}
+
+test("ax2: with an own folder the newest copy there answers the status check, never the claude on PATH or in a home folder", { skip: process.platform === "win32" }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "claude-own-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const user = path.join(root, "user");
+  const home = path.join(root, "home");
+  const own = { dir: path.join(root, "own"), path: "/usr/bin:/bin" };
+  writeClaude(path.join(user, "claude"), "9.9.9");
+  writeClaude(path.join(home, ".local/bin/claude"), "9.9.8");
+  const env = { PATH: `${user}:/usr/bin:/bin`, Path: user, HOME: home };
+
+  // no copy yet: nothing is started, and the owner reads that Claude Code is there
+  const none = await checkClaudeCliStatus({ env, own, includeSystemPrefixes: false });
+  assert.equal(none.state, "not_installed");
+  assert.equal(none.line, "Claude Code is installed, but Kheira has not made its own copy of it yet.");
+  assert.match(none.hint, /by itself/);
+  await assert.rejects(createClaudeLoginRunner({ env, own, includeSystemPrefixes: false, log: () => {} }).start(), /has not made its own copy/);
+
+  for (const v of ["2.1.99", "2.1.351", "2.1.350"]) writeClaude(path.join(own.dir, `claude-${v}.exe`), v);
+  writeClaude(path.join(own.dir, "new-123.exe"), "9.9.7"); // a copy that is not checked yet
+  const got = await checkClaudeCliStatus({ env, own, includeSystemPrefixes: false });
+  assert.equal(got.version, "2.1.351");
+  assert.equal(fs.readFileSync(path.join(own.dir, "claude-2.1.351.exe.path"), "utf8"), own.path);
+  for (const f of [path.join(user, "claude"), path.join(home, ".local/bin/claude"), path.join(own.dir, "new-123.exe")]) {
+    assert.equal(fs.existsSync(`${f}.path`), false, `${f} was started`);
+  }
+
+  // not installed at all: the same words as without an own folder
+  const bare = { env: { PATH: root, HOME: root }, includeSystemPrefixes: false };
+  const missing = await checkClaudeCliStatus({ ...bare, own: { dir: path.join(root, "nothing"), path: own.path } });
+  assert.deepEqual(missing, await checkClaudeCliStatus({ ...bare, own: null }));
+
+  // a user-level install keeps the claude on PATH, and its PATH
+  const plain = await checkClaudeCliStatus({ env, own: null, includeSystemPrefixes: false });
+  assert.equal(plain.version, "9.9.9");
+  assert.equal(fs.readFileSync(path.join(user, "claude.path"), "utf8"), env.PATH);
+});
+
+test("ax2: only the Windows system account has an own folder; folder and PATH are the ones of the core", () => {
+  const profile = "C:\\WINDOWS\\system32\\config\\systemprofile";
+  // the same two values as core/internal/claudebridge/own_test.go TestOwnFolderAndPATH
+  assert.deepEqual(ownClaude("win32", profile, {}), {
+    dir: "C:\\Program Files\\Trellis\\claude",
+    path: "C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\Windows\\System32\\WindowsPowerShell\\v1.0;C:\\Windows\\System32\\OpenSSH",
+  });
+  assert.deepEqual(ownClaude("win32", profile, { ProgramFiles: "D:\\PF", SystemRoot: "D:\\Win" })?.dir, "D:\\PF\\Trellis\\claude");
+  assert.equal(ownClaude("win32", "C:\\Users\\ada", {}), null);
+  assert.equal(ownClaude("win32", "", {}), null);
+  assert.equal(ownClaude("linux", "/root", {}), null);
+  if (process.platform !== "win32") assert.equal(ownClaude(), null);
 });
