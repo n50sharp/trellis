@@ -66,4 +66,4 @@ What run 2 must show: `covers2 > covers1`, and `pressesOnCovered=0` (presses spe
 
 ## Not covered
 
-Without `--agent`, the agent's own free-roam turn (needs a model) and the app's own tool calls (`tool`, `read` of the objective pass) are not wired in this bench, so it measures the floor Kheira's own pass reaches on its own. The product never reads this folder; a test fails if anything under `aux/` names it.
+Without `--agent`, the agent's own free-roam turn (needs a model) and the app's own tool calls (`tool`, `read` of the objective pass) are not wired in this bench, so it measures the floor Kheira's own pass reaches on its own. The product never reads this folder; a test fails if anything under `auxiliary/` names it.
