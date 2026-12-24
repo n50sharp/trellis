@@ -69,7 +69,7 @@ TAIL = ("RYZEN ONLY (owner rule): tests only through /home/ngom/trellis-demo/ryz
         "the orchestrator brings Cheng's yes. Never Kheira's own install on Ryzen (no installer, no service restart, no POST /ops/restart). "
         "A builder installs NOTHING on Ryzen (no app, no exe, no package); a missing app is reported, not installed.")
 WINBOX = ("\n\nIF YOU RUN ON A WINDOWS BOX (the factory may build this card on Ryzen): paths under /home/ngom and the trail command do not exist there. "
-          "Find code with git grep. Tests: commit, then %USERPROFILE%\\factory\\bin\\kheira-test.cmd <package|go> [...] in the worktree (last line "
+          "Find code with git grep. Tests: commit, then D:\\factory\\bin\\kheira-test.cmd <package|go> [...] in the worktree (last line "
           "KHEIRA_TEST_END rc=0 = passed). Write the learning by hand as .trail/learnings/<date>-<slug>.md with the front matter of the newest "
           "file there and a new id. Keep LF line ends. The gate on the Linux box runs the accept line afterwards.")
 LIVE = ("\n\nLIVE ON RYZEN DESKTOP (one live card at a time, the orchestrator keeps the order; chain cu1, cu2, cu12a, cu12b, cu12c, cu12d, cu12e, cu17a, cu15). Read "
