@@ -108,7 +108,7 @@ func setupE9Rig(t *testing.T) *e9Rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auxStateJSON, err := os.ReadFile(filepath.Join(relRoot, "aux", "state.json"))
+	auxStateJSON, err := os.ReadFile(filepath.Join(release.SlotsDir(relRoot), "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,6 +301,7 @@ require_cred = true
 	r.ov.WriteFile(t, "/etc/trellis/aux/agents/"+e9PlannerAgent+".toml",
 		[]byte(agentConfig("You are the trellis spec-009 e2e overlord planner.", []string{"memory", "history"})), 0o644)
 
+	writeContainerAuxUnit(t, r.ov) // before the first start: the core moves no folder of a hand-made starter
 	r.ov.MustExec(t, "systemctl", "daemon-reload")
 	r.ov.MustExec(t, "systemctl", "enable", "--now", "trellis-boot.service")
 
@@ -350,6 +351,7 @@ func (r *e9Rig) prepareMinionBase(t *testing.T, m *e9Minion, auxSlotLocal string
 	m.box.WriteFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
 	m.box.WriteFile(t, "/etc/trellis/owner-keys.json", r.ownerKeysJSON(t), 0o644)
 	m.box.MustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
+	writeContainerAuxUnit(t, m.box) // before the install line first starts the core
 }
 
 func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
@@ -458,7 +460,9 @@ func (r *e9Rig) joinAndStartMinion(t *testing.T, m *e9Minion) {
 	startContainerAuxService(t, m.box)
 }
 
-func startContainerAuxService(t *testing.T, box *lxdBox) {
+// writeContainerAuxUnit writes the rig's own unit and start file, neither enabled nor started. The start file is made
+// by hand, so the core leaves the old folder names as they are (docs/v1.5.0/ax13-linux-folders.md 5.4, C3).
+func writeContainerAuxUnit(t *testing.T, box *lxdBox) {
 	t.Helper()
 	// The unit starts aux from the slot the core says is current, as trellis-boot does: after a signed rollout flips
 	// the pointer, a restart must not bring back the old slot (core refuses agent argv outside the active slot).
@@ -485,6 +489,10 @@ RestartSec=2
 WantedBy=multi-user.target
 `, e9AuxLog, e9AuxLog)
 	box.WriteFile(t, "/etc/systemd/system/trellis-aux.service", []byte(unit), 0o644)
+}
+
+func startContainerAuxService(t *testing.T, box *lxdBox) {
+	t.Helper()
 	box.MustExec(t, "systemctl", "daemon-reload")
 	box.MustExec(t, "systemctl", "enable", "--now", "trellis-aux.service")
 	waitUntil(t, 30*time.Second, box.Name+" aux.v1 socket ready", func() bool {

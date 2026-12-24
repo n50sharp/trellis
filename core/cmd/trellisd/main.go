@@ -20,6 +20,7 @@ import (
 	"trellis.dev/core/internal/accounts"
 	"trellis.dev/core/internal/api"
 	"trellis.dev/core/internal/audit"
+	"trellis.dev/core/internal/backup"
 	"trellis.dev/core/internal/blob"
 	"trellis.dev/core/internal/budget"
 	"trellis.dev/core/internal/errs"
@@ -538,6 +539,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	// The old agent folders get their new names here (docs/v1.5.0/ax13-linux-folders.md 5.4): the ledger is open, and
 	// everything below reads the slots or keeps a socket path (servePane takes the canvas path once).
 	release.MoveAgentFolders(ctx, stateDir, w, logf)
+	// aux.toml gets its new name once no older agent part can come back: here, and when a trial ends well (5.9).
+	renameSettingsFile := func() {
+		release.RenameSettingsFile(filepath.Dir(filepath.Clean(stateDir)), backup.DefaultAuxConfig(runtime.GOOS, stateDir), logf)
+	}
+	renameSettingsFile()
 	stopStore, err := stop.NewStore(stop.Config{StateDir: stateDir, Ledger: w})
 	if err != nil {
 		fmt.Fprintf(stderr, "trellisd serve: init stop store: %v\n", err)
@@ -610,6 +616,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			srv.Logf("release: probation check: %v", err)
 		} else if out != release.ConfirmNone {
 			srv.Logf("release: probation %s", out)
+		}
+		if out == release.ConfirmPromoted {
+			renameSettingsFile()
 		}
 	}()
 

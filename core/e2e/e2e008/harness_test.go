@@ -598,7 +598,7 @@ func setupE8Rig(t *testing.T) *e8Rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auxStateJSON, err := os.ReadFile(filepath.Join(relRoot, "aux", "state.json"))
+	auxStateJSON, err := os.ReadFile(filepath.Join(release.SlotsDir(relRoot), "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -788,6 +788,7 @@ require_cred = true
 	r.ov.WriteFile(t, "/etc/trellis/core.toml", []byte(coreToml), 0o600)
 	r.ov.MustExec(t, "/opt/trellis/bin/trellisd", "role", "set", "overlord", "--state-dir", e8StateDir, "--ledger", e8StateDir+"/ledger.db")
 
+	writeContainerAuxUnit(t, r.ov) // before the first start: the core moves no folder of a hand-made starter
 	r.ov.MustExec(t, "systemctl", "daemon-reload")
 	r.ov.MustExec(t, "systemctl", "enable", "--now", "trellis-boot.service")
 
@@ -838,6 +839,7 @@ func (r *e8Rig) prepareMinionBase(t *testing.T, auxSlotLocal string, auxStateJSO
 	r.mn.PushDir(t, auxSlotLocal, e8AuxSlotDir)
 	r.mn.WriteFile(t, "/var/lib/trellis/aux/state.json", auxStateJSON, 0o644)
 	r.mn.MustExec(t, "chmod", "-R", "a+rX", "/var/lib/trellis/aux")
+	writeContainerAuxUnit(t, r.mn) // before the install line first starts the core
 }
 
 func (r *e8Rig) joinAndStartMinion(t *testing.T) {
@@ -997,7 +999,9 @@ wall_s = 180
 	startContainerAuxService(t, r.mn)
 }
 
-func startContainerAuxService(t *testing.T, box *lxdBox) {
+// writeContainerAuxUnit writes the rig's own unit, neither enabled nor started. Its start file is made by hand, so the
+// core leaves the old folder names as they are (docs/v1.5.0/ax13-linux-folders.md 5.4, C3).
+func writeContainerAuxUnit(t *testing.T, box *lxdBox) {
 	t.Helper()
 	unit := fmt.Sprintf(`[Unit]
 Description=Trellis Aux Service
@@ -1016,6 +1020,10 @@ RestartSec=2
 WantedBy=multi-user.target
 `, e8AuxSlotDir, e8CoreAuxEP, e8AuxEP, e8AuxLog, e8AuxLog)
 	box.WriteFile(t, "/etc/systemd/system/trellis-aux.service", []byte(unit), 0o644)
+}
+
+func startContainerAuxService(t *testing.T, box *lxdBox) {
+	t.Helper()
 	box.MustExec(t, "systemctl", "daemon-reload")
 	box.MustExec(t, "systemctl", "enable", "--now", "trellis-aux.service")
 	// On a slow start, show the aux log: a startup crash otherwise reads as a bare 30 s timeout.

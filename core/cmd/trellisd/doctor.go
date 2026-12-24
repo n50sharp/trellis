@@ -69,7 +69,7 @@ func runDoctorWithDeps(ctx context.Context, args []string, stdout, stderr io.Wri
 	coreConfig := fs.String("core-config", budget.DefaultConfigPath(), "core config file ([fleet] enabled runs the tailnet probe)")
 	policyFile := fs.String("tailnet-policy", "", "tailnet policy file (HuJSON) to check against the Trellis rules")
 	auxSocket := fs.String("aux-socket", "", "aux.v1 Unix domain socket or Windows named pipe path")
-	auxConfig := fs.String("aux-config", "", "aux config directory or aux.toml file")
+	auxConfig := fs.String("aux-config", "", "aux config directory or auxiliary.toml file")
 	jsonOut := fs.Bool("json", false, "include all checks in JSON output")
 	adminOpts := addAdminFlags(fs)
 
