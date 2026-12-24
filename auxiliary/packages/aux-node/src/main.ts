@@ -21,7 +21,7 @@ import { announceMinionPageUrl, wrapMissionsCoreWithPageUrls } from "./fleet_sta
 import { socketMissionsCore } from "./missions.ts";
 import { startServices } from "./wire_services.ts";
 import { connectAuxRpc, createAuxTurns, type AuxTurns } from "./wire_turns.ts";
-import { wireMinionPages } from "./wire_ui_minion.ts";
+import { joinFromFleetStatus, wireMinionPages } from "./wire_ui_minion.ts";
 import { createAgentControl } from "./agent_control.ts";
 import { startPanes } from "./panes.ts";
 import { setNodeBrowserExt } from "./browser_ext.ts";
@@ -223,14 +223,16 @@ async function main(): Promise<void> {
   memMeter = startMemMeter({ client: auxCoreClient });
 
   // Minion only: the owner's page at the machine itself, on 127.0.0.1 (default port 4480, aux.toml [minion_pages]).
-  // When Tailscale is present and not disabled, publish it on the tailnet and report page_url to the overlord.
+  // In a Tailscale group, when Tailscale is present and not disabled, publish it on the tailnet and report page_url to
+  // the overlord. In a group on a local network the page stays on this machine (docs/v1.5.0/ax20-tailscale-optional.md D7).
   let minionPages: { handle: { url: string; port: number }; close(): Promise<void> } | null = null;
   let pageAnnouncer: { close(): void } | null = null;
   const fleetHandle = services.fleet || null;
   if (fleetHandle && fleetHandle.role === "minion" && auxCoreClient && auxSocketForTurns) {
     let pageTurns: Promise<AuxTurns> | null = null;
+    const pagePort = socketFleetCore(auxCoreClient, onServiceErrFor("minion pages"));
     minionPages = await wireMinionPages({
-      port: socketFleetCore(auxCoreClient, onServiceErrFor("minion pages")),
+      port: pagePort,
       runner: fleetHandle.runner ?? null,
       control: agentControl,
       ...(panes ? { browserExt: panes.browserExt.http } : {}),
@@ -244,13 +246,22 @@ async function main(): Promise<void> {
     });
     if (minionPages) {
       writeLogLine({ level: "info", msg: "minion pages listening", url: minionPages.handle.url });
-      const served = await publishMinionPage({
-        port: minionPages.handle.port,
-        configDir: auxApiServer?.configDir,
-        auxToml,
-        onWarn: (msg) => writeLogLine({ level: "warn", msg }),
+      // publishMinionPage is what starts tailscale, so a local group never calls it. The page has no sign-in: while the
+      // kind of the group is not known it is not published either.
+      const kind = await joinFromFleetStatus(pagePort)().catch((err: unknown) => {
+        writeLogLine({ level: "warn", msg: "minion page not published: fleet.status failed", error: err instanceof Error ? err.message : String(err) });
+        return null;
       });
-      if (served.url) {
+      const served =
+        kind && kind.network !== "local"
+          ? await publishMinionPage({
+              port: minionPages.handle.port,
+              configDir: auxApiServer?.configDir,
+              auxToml,
+              onWarn: (msg) => writeLogLine({ level: "warn", msg }),
+            })
+          : null;
+      if (served?.url) {
         writeLogLine({ level: "info", msg: served.configured ? "minion pages on tailnet (configured)" : "minion pages on tailnet", url: served.url });
         const fleetPort = socketFleetCore(auxCoreClient, onServiceErrFor("minion page announce"));
         pageAnnouncer = await announceMinionPageUrl({

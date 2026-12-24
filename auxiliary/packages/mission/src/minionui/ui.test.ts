@@ -517,3 +517,56 @@ test("V13J a minion's PUT /mission/api/welcome keeps reasoning_effort, absent ke
     await s.close();
   }
 });
+
+// ---- ax30: a local group (join.network "local") ------------------------------------------------------------------
+
+const LOCAL_FACTS = {
+  network: "local",
+  not_connected: "Cannot reach the main machine at 192.168.1.20 (ngom-pc). Check that it is switched on and on the same network. Kheira keeps trying.",
+  overlord_addr: "192.168.1.20",
+  overlord_host: "ngom-pc",
+};
+
+test("ax30: GET /mission/api/join carries network, not_connected, overlord_addr and overlord_host, also when a pasted line makes it pending", async () => {
+  const info = { state: "none" as const, ...LOCAL_FACTS };
+  const s = await start(tmp(), { cur: info });
+  try {
+    assert.deepEqual((await s.call("GET", "/mission/api/join")).body, info);
+    const posted = await s.call("POST", "/mission/api/join", { line: "trellisd join --token abc" });
+    assert.deepEqual(posted.body, { ...info, state: "pending", line: "trellisd join --token abc" });
+    assert.deepEqual((await s.call("GET", "/mission/api/join")).body, posted.body);
+  } finally {
+    await s.close();
+  }
+});
+
+test("ax30: in a local group the finish and join errors say 'main machine'", async () => {
+  const info = { state: "none" as const, network: "local" };
+  const s = await start(tmp(), { cur: info });
+  try {
+    await s.call("PUT", "/mission/api/welcome", WELCOME);
+    const finish = await s.call("POST", "/mission/api/flow/finish");
+    assert.equal(finish.status, 409);
+    assert.equal(finish.body.error.message, "join the main machine first");
+    const join = await s.call("POST", "/mission/api/join", { line: "" });
+    assert.equal(join.status, 400);
+    assert.equal(join.body.error.message, "paste the join line from the main machine's Team page");
+  } finally {
+    await s.close();
+  }
+});
+
+test("ax30 guard: in a Tailscale group the finish and join errors keep the word 'overlord'", async () => {
+  const s = await start(tmp(), { cur: { state: "none" } });
+  try {
+    await s.call("PUT", "/mission/api/welcome", WELCOME);
+    const finish = await s.call("POST", "/mission/api/flow/finish");
+    assert.equal(finish.status, 409);
+    assert.equal(finish.body.error.message, "join the overlord first");
+    const join = await s.call("POST", "/mission/api/join", { line: "" });
+    assert.equal(join.status, 400);
+    assert.equal(join.body.error.message, "paste the join line from the overlord's Team page");
+  } finally {
+    await s.close();
+  }
+});

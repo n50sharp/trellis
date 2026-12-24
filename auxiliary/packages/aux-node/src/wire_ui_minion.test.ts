@@ -1963,3 +1963,21 @@ test("V13G: page chat turn names the attached page and tells the agent to read i
   assert.ok(sent[0]!.includes(rule));
   assert.ok(!sent[1]!.includes(rule));
 });
+
+test("ax30: joinFromFleetStatus passes network, not_connected, overlord_addr and overlord_host on, only when present", async () => {
+  const { joinFromFleetStatus } = await import("./wire_ui_minion.ts");
+  const from = (st: Record<string, unknown>) => joinFromFleetStatus({ call: async () => st as never })();
+  const lost = {
+    network: "local",
+    not_connected: "Cannot reach the main machine at 192.168.1.20 (ngom-pc). Check that it is switched on and on the same network. Kheira keeps trying.",
+    overlord_addr: "192.168.1.20",
+    overlord_host: "ngom-pc",
+  };
+  assert.deepEqual(await from({ state: "not-connected", ...lost }), { state: "none", ...lost });
+  const at = { network: "local", overlord_addr: "192.168.1.20", overlord_host: "ngom-pc" };
+  assert.deepEqual(await from({ state: "connected", overlord: "ov-key", node_id: "n1", ...at }), { state: "joined", overlord: "ov-key", ...at });
+  assert.deepEqual(await from({ state: "connecting", network: "local" }), { state: "pending", network: "local" });
+  // a Tailscale group: no network field, and no empty keys made up
+  assert.deepEqual(await from({ state: "connected", overlord: "ov-key" }), { state: "joined", overlord: "ov-key" });
+  assert.deepEqual(await from({ state: "not-connected", not_connected: "not connected to the overlord" }), { state: "none", not_connected: "not connected to the overlord" });
+});

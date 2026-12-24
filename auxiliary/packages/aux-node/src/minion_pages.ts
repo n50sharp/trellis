@@ -337,10 +337,19 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   const stopAnswer = (): Record<string, unknown> => ({ stopped: stopState !== null, local: true, scope: "machine", ...(stopState ?? {}) });
   const tailnet = createTailnetIdentity(opts.tailnetStatus ? { readStatus: opts.tailnetStatus } : undefined);
 
+  // A group on a local network keeps this page on the machine: tailscale is not even asked for its names, also when
+  // it is installed (docs/v1.5.0/ax20-tailscale-optional.md D7). A group's kind does not change while it runs, so the
+  // first answer of the core is kept; while the core has not answered, the group is treated as a Tailscale one.
+  let localKind: boolean | undefined;
+  const localGroup = async (): Promise<boolean> => {
+    localKind ??= await opts.join().then((j) => j.network === "local", () => undefined);
+    return localKind === true;
+  };
   const hostOk = async (req: http.IncomingMessage): Promise<boolean> => {
     const h = (req.headers.host ?? "").toLowerCase();
     if (!h) return false;
     if (h === `127.0.0.1:${boundPort}` || h === `localhost:${boundPort}`) return true;
+    if (await localGroup()) return false;
     return (await tailnet.hosts(boundPort)).has(h);
   };
   const originOk = (req: http.IncomingMessage, pathname: string): boolean => {
@@ -539,7 +548,10 @@ export async function startMinionPages(opts: MinionPagesOptions): Promise<Minion
   };
 
   const route = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
-    if (!(await hostOk(req))) return plain(res, 403, "E_FORBIDDEN", "this page answers on 127.0.0.1 or this node's tailnet host only");
+    if (!(await hostOk(req))) {
+      const where = (await localGroup()) ? "opens on this machine only (127.0.0.1)" : "answers on 127.0.0.1 or this node's tailnet host only";
+      return plain(res, 403, "E_FORBIDDEN", `this page ${where}`);
+    }
     const method = req.method ?? "GET";
     const pathname = new URL(req.url ?? "/", "http://x").pathname;
     if (!originOk(req, pathname)) return plain(res, 403, "E_FORBIDDEN", "cross-origin request refused");

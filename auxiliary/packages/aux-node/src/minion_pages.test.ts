@@ -1244,3 +1244,56 @@ test("v1.4.0 cu8e: the Always apps of this machine are listed and forgotten on t
   }
   assert.equal((await get("/mission/api/desktop/apps")).status, 404, "no desktop on this node: 404, the page hides the section");
 });
+
+// ---- ax30: the refusal of a foreign Host, by the kind of the group ---------------------------------------------
+
+/** A page server whose join is `info`, counting how often it asks tailscale who this node is. */
+async function upKind(info: { state: "joined"; network?: string }) {
+  const asked = { tailnet: 0 };
+  const h = await startMinionPages({
+    stateDir: tmp(),
+    port: 0,
+    join: async () => info,
+    login: () => "sam",
+    tailnetStatus: async () => {
+      asked.tailnet++;
+      return JSON.stringify({ Self: { DNSName: "minion-a.tail0abc12.ts.net.", TailscaleIPs: ["100.88.1.2"] } });
+    },
+  });
+  open.push(h);
+  const req = (host: string) =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const r = http.request({ host: "127.0.0.1", port: h.port, path: "/mission/", method: "GET", headers: { Host: host } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+      });
+      r.on("error", reject);
+      r.end();
+    });
+  return { h, req, asked };
+}
+
+const refusal = (body: string): string => (JSON.parse(body) as { error: { message: string } }).error.message;
+
+test("ax30: in a local group a foreign Host is refused with 'this machine only' and tailscale is never asked", async () => {
+  const { h, req, asked } = await upKind({ state: "joined", network: "local" });
+  for (const host of [`minion-a.tail0abc12.ts.net:${h.port}`, "minion-a.tail0abc12.ts.net", `100.88.1.2:${h.port}`, "192.168.1.50:4480"]) {
+    const r = await req(host);
+    assert.equal(r.status, 403, host);
+    assert.equal(refusal(r.body), "this page opens on this machine only (127.0.0.1)", host);
+  }
+  assert.equal((await req(`127.0.0.1:${h.port}`)).status, 302);
+  assert.equal((await req(`localhost:${h.port}`)).status, 302);
+  assert.equal(asked.tailnet, 0, "tailscale status must not be read in a local group");
+});
+
+test("ax30 guard: in a Tailscale group a foreign Host is refused with the words of today", async () => {
+  const { h, req } = await upKind({ state: "joined" });
+  for (const host of [`evil.example.com:${h.port}`, "192.168.1.50:4480"]) {
+    const r = await req(host);
+    assert.equal(r.status, 403, host);
+    assert.equal(refusal(r.body), "this page answers on 127.0.0.1 or this node's tailnet host only", host);
+  }
+  assert.equal((await req(`minion-a.tail0abc12.ts.net:${h.port}`)).status, 302);
+});

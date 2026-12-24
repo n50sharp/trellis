@@ -33,6 +33,13 @@ export type JoinStateName = "none" | "pending" | "joined";
 export interface JoinInfo {
   state: JoinStateName;
   overlord?: string;
+  /** "local" in a group on a plain local network; absent in a Tailscale group (docs/v1.5.0/ax20-tailscale-optional.md D7). */
+  network?: string;
+  /** Plain-words reason this machine is not connected (core fleet.status). */
+  not_connected?: string;
+  /** Local group: the main machine's address and name, from the pin. */
+  overlord_addr?: string;
+  overlord_host?: string;
 }
 export interface MinionNousInfo {
   state: string;
@@ -560,6 +567,9 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     return { ...info, ...(line ? { line } : {}) };
   };
 
+  /** What the refusals call the other side: a group on a local network says "main machine" (D7). */
+  const mainName = (jv: JoinInfo): string => (jv.network === "local" ? "main machine" : "overlord");
+
   const flow = async (): Promise<MinionFlow> => {
     const rec = readRecord();
     const done = welcomeDone(rec);
@@ -593,7 +603,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     const rec = readRecord();
     if (!welcomeDone(rec)) throw err("E_CONFLICT", "finish the Welcome step first");
     const jv = await joinView();
-    if (jv.state !== "joined") throw err("E_CONFLICT", "join the overlord first");
+    if (jv.state !== "joined") throw err("E_CONFLICT", `join the ${mainName(jv)} first`);
     if (rec?.setup_complete !== true) mergeRecord({ setup_complete: true, completed_at: now().toISOString(), role: "minion" });
     return flow();
   };
@@ -622,9 +632,9 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
     return out;
   };
 
-  const saveJoinLine = (body: Record<string, unknown>): void => {
+  const saveJoinLine = async (body: Record<string, unknown>): Promise<void> => {
     const line = typeof body.line === "string" ? body.line.trim() : "";
-    if (!line) throw err("E_BAD_REQUEST", "paste the join line from the overlord's Team page");
+    if (!line) throw err("E_BAD_REQUEST", `paste the join line from the ${mainName(await joinView())}'s Team page`);
     if (line.length > 2000 || /[\r\n\0]/.test(line)) throw err("E_BAD_REQUEST", "the join line is one line of at most 2000 characters");
     atomicWriteJsonSync(joinFile, { line, at: now().toISOString() }, { newline: true, mode: 0o600 });
   };
@@ -693,7 +703,7 @@ export function createMinionUi(deps: MinionUiDeps): MinionUi {
       }
       if (p === "/mission/api/join" && m === "GET") return json(res, 200, await joinView()), true;
       if (p === "/mission/api/join" && m === "POST") {
-        saveJoinLine(await readBody(req));
+        await saveJoinLine(await readBody(req));
         return json(res, 200, await joinView()), true;
       }
       if (p === "/mission/api/context") {

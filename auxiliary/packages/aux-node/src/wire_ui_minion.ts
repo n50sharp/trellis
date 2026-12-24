@@ -262,9 +262,11 @@ export function wireUiMinion(deps: UiMinionDeps): Disposer {
 /** fleet.status of the minion core -> the join state of the page (docs/spec/05-design.md fleet.status). */
 export function joinFromFleetStatus(port: Pick<FleetCorePort, "call">): () => Promise<JoinInfo> {
   return async () => {
-    const st = await port.call<{ state?: string; overlord?: string }>("fleet.status", {});
+    const st = await port.call<Omit<JoinInfo, "state"> & { state?: string }>("fleet.status", {});
     const state: JoinInfo["state"] = st.state === "connected" || st.state === "read-only" ? "joined" : st.state === "connecting" ? "pending" : "none";
-    return { state, ...(st.overlord ? { overlord: st.overlord } : {}) };
+    const info: JoinInfo = { state };
+    for (const k of ["overlord", "network", "not_connected", "overlord_addr", "overlord_host"] as const) if (st[k]) info[k] = st[k];
+    return info;
   };
 }
 

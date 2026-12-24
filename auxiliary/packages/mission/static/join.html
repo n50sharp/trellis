@@ -8,29 +8,51 @@
     <link rel="stylesheet" href="./background.css" />
     <link rel="stylesheet" href="./startup.css" />
     <link rel="stylesheet" href="./join.css" />
+    <style>
+      /* The "cannot reach the main machine" block of a group on a local network (screen 11c). */
+      .lost-note { margin: 0 0 12px; padding: 12px 14px; font-size: 13px; border: 1px solid var(--block-text); border-radius: var(--rad-sm); background: var(--block-soft); }
+      .lost-steps { margin: 0 0 8px; padding-left: 20px; font-size: 13px; }
+      .lost-cmd { margin: 0 0 10px; padding: 8px 12px; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); border: 1px solid var(--line-2); border-radius: var(--rad-sm); }
+    </style>
   </head>
   <body>
     <div id="flow-slot"></div>
 
     <main id="join-root" class="join-wrap">
-      <section class="card join-card" aria-label="Join the overlord">
+      <section id="join-card" class="card join-card" aria-label="Join the overlord">
         <header class="join-head">
           <h1>Kheira minion beta<span>.</span></h1>
-          <p class="sub">Join the overlord</p>
+          <p id="join-sub" class="sub">Join the overlord</p>
         </header>
 
-        <p class="join-intro">
+        <div id="lost-block" hidden>
+          <div class="lost-note">
+            <b>Cannot reach the main machine</b><span id="lost-where"></span>
+          </div>
+          <ol class="lost-steps">
+            <li>Is the main machine switched on?</li>
+            <li>Are both machines on the same network? A guest Wi-Fi does not count.</li>
+            <li>
+              Did the main machine get a new address? Its Team page shows the address. Then run here (as Administrator on
+              Windows, with sudo on Linux):
+            </li>
+          </ol>
+          <pre class="lost-cmd mono-text">trellisd realm set-address &lt;new address&gt;</pre>
+          <p class="field-hint">Work that was running here goes on and is sent when the main machine is back.</p>
+        </div>
+
+        <p id="join-intro" class="join-intro">
           Joining connects this machine to your overlord. The overlord can then hand it tasks, and you can follow them
           here. Nothing leaves this machine until you finish.
         </p>
 
-        <dl class="join-facts">
+        <dl id="join-facts" class="join-facts">
           <div>
-            <dt>Overlord</dt>
+            <dt id="main-label">Overlord</dt>
             <dd id="overlord-name">Not known yet</dd>
           </div>
           <div>
-            <dt>Status</dt>
+            <dt id="status-label">Status</dt>
             <dd><span id="join-state" class="status-pill state-none" data-state="none">Not joined</span></dd>
           </div>
         </dl>
@@ -38,7 +60,7 @@
 
         <form id="join-form" class="join-form" novalidate>
           <div class="field">
-            <label for="join-line">Join line from the overlord's Team page</label>
+            <label id="line-label" for="join-line">Join line from the overlord's Team page</label>
             <textarea
               id="join-line"
               rows="3"
@@ -46,7 +68,7 @@
               autocomplete="off"
               placeholder="Paste the install or join line here"
             ></textarea>
-            <p class="field-hint">
+            <p id="line-hint" class="field-hint">
               Run it in a terminal on this machine. This page notices when the overlord has approved it.
             </p>
           </div>
