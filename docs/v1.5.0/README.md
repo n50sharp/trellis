@@ -47,7 +47,7 @@ texts and the wave table inside ax0 are out of date and marked so.
 |---|---|---|
 | A new machine, Windows or Linux | installed with 1.5.0 | It never has the old names. |
 | Windows, the owner at the machine | `install.ps1 -Overlord -From <dir>`, or on a minion `install.ps1 -From <dir>` | In that run. |
-| Windows minion, updated from the main machine | no one at the machine | It keeps the old folder and works. It moves when the installer is run on it once. (1.5.1 plans to do this without a person, see Later.) |
+| Windows minion, updated from the main machine | no one at the machine | It keeps the old folder and works. It moves when the installer is run on it once. (A later version is to do this without a person, see Later.) |
 | Linux, the owner at the machine | the guide's five lines with the new package | At the first start of the new core, by itself. |
 | Linux, updated from the main machine | no one at the machine | At the update after 1.5.0, by itself. Until then it keeps the old names and works. |
 | Linux set up by hand before 23 Dec 2026 (the demo container) | as above | After `linux-agent-part.sh` of 1.5.0 was run on it once. |
@@ -80,7 +80,7 @@ Orchestrator, 24 Dec 2026, on all points the two designs left open: the recommen
 
 ## Later
 
-- 1.5.1 (card ax12, not written as a card yet): on a Windows minion that is only ever updated from the main machine, the core moves the old agent folder by itself.
+- After 1.5.1, which is a cleanup version (card ax12, not written as a card yet): on a Windows minion that is only ever updated from the main machine, the core moves the old agent folder by itself.
 - Not planned yet: `install.sh --uninstall --purge` leaves the agent folder on Linux, and `--check` then says nothing is left (`packaging/get/install.sh:583-584`).
 
 ## Known limits of the test set-up
