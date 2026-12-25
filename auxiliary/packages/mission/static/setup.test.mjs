@@ -209,3 +209,12 @@ test("join list hides authkey when authkey_present is true, shows Approve on qua
   assert.equal(isolated.textContent, "");
   ctrl.close();
 });
+
+test("ax29: deriveStepModel asks no key of a group on a local network, and still asks a Tailscale group for it", () => {
+  const { showAuthKey, step1Done, step2Done } = deriveStepModel({ network: "local", authkey_present: false, owner_login: "owner" });
+  assert.deepEqual({ showAuthKey, step1Done, step2Done }, { showAuthKey: false, step1Done: true, step2Done: true });
+
+  const tailscale = deriveStepModel({ authkey_present: false, owner_login: "alice@example.test" });
+  assert.deepEqual([tailscale.showAuthKey, tailscale.step2Done], [true, false]);
+  assert.deepEqual([deriveStepModel(null).showAuthKey, deriveStepModel(null).step2Done], [false, false], "nothing is known yet");
+});

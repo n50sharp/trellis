@@ -18,12 +18,16 @@ function setFeedback(node, text, tone = "") {
   node.className = tone ? `feedback-line ${tone}` : "feedback-line";
 }
 
+/** GET /ops/setup has the field network only in a group on a local network (docs/v1.5.0/ax20-tailscale-optional.md D4). */
+export const isLocalGroup = (setupInfo) => setupInfo?.network === "local";
+
 /**
  * Derive the UI step model from GET /ops/setup and local setup state.
  */
 export function deriveStepModel(setupInfo, state = {}) {
   const ownerLogin = setupInfo?.owner_login || "";
-  const authkeyPresent = Boolean(setupInfo?.authkey_present || state.authkeySaved);
+  // a local group needs no key
+  const authkeyPresent = Boolean(isLocalGroup(setupInfo) || setupInfo?.authkey_present || state.authkeySaved);
   const machines = Array.isArray(state.machines) ? state.machines : [];
   const hasJoinedMinion = machines.some((m) => m.role === "minion" && m.state === "active" && Boolean(m.online));
 
@@ -176,6 +180,26 @@ export async function postApproveNode(doFetch, nodeId) {
   const data = await readJsonSafe(res);
   return { ok: res.ok, status: res.status, data };
 }
+
+/**
+ * A call to the owner's devices, which only a local group has (core/internal/fleetd/owner_devices.go). served is the
+ * core's clock at the answer, NaN when it is not told: the times in the answers are the core's, not this device's.
+ */
+async function ownerCall(doFetch, method, path) {
+  const init = { method, headers: { Accept: "application/json" } };
+  if (method === "POST") {
+    init.headers["Content-Type"] = "application/json"; // the core refuses a POST without it
+    init.body = "{}";
+  }
+  const res = await doFetch(`/ops/owner/${path}`, init);
+  const data = await readJsonSafe(res);
+  return { ok: res.ok, status: res.status, data, served: Date.parse(res.headers?.get?.("Date")) };
+}
+
+export const fetchDevices = (doFetch) => ownerCall(doFetch, "GET", "devices");
+export const postDeviceCode = (doFetch) => ownerCall(doFetch, "POST", "devices/code");
+export const deleteDevice = (doFetch, id) => ownerCall(doFetch, "DELETE", `devices/${encodeURIComponent(id)}`);
+export const postSignOut = (doFetch) => ownerCall(doFetch, "POST", "signout");
 
 export async function copyText(clipboard, text) {
   if (!text) return false;

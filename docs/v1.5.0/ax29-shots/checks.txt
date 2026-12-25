@@ -1,0 +1,186 @@
+ok   8a-connection-1280: no sideways scroll: 1280 px 
+ok   8a-connection-1280: no word of a Tailscale group
+ok   8a-connection-1280: every POST has its content type
+ok   8a-connection-1280: Tab goes: Details | Add machine | Open the main machine's Kheira | Add a device | Sign out
+ok   8a-connection-1280: the Owner badge goes to Your devices: Signed in on this device
+ok   8b-details-1280: no sideways scroll: 1280 px 
+ok   8b-details-1280: no word of a Tailscale group
+ok   8b-details-1280: every POST has its content type
+ok   8b-details-1280: Tab goes: Stop the browser's warning on a device | Hide details | Add machine | Open the main machine's Kheira | Add a device | Sign out
+ok   8b-details-1280: the selected fingerprint stays over a poll: 7C1A 93B0 22F4 D0A1 5E6B 0C39 81AA 4F7D 19C2 6B08 E3D5 A410 77BE 9F02 44D1 0FE2
+ok   8c-address-changed-1280: no sideways scroll: 1280 px 
+ok   8c-address-changed-1280: no word of a Tailscale group
+ok   8c-address-changed-1280: every POST has its content type
+ok   8d-cannot-read-1280: no sideways scroll: 1280 px 
+ok   8d-cannot-read-1280: no word of a Tailscale group
+ok   8d-cannot-read-1280: every POST has its content type
+ok   8d-cannot-read-1280: comes back by itself
+ok   8e-no-name-1280: no sideways scroll: 1280 px 
+ok   8e-no-name-1280: no word of a Tailscale group
+ok   8e-no-name-1280: every POST has its content type
+ok   9a-empty-1280: no sideways scroll: 1280 px 
+ok   9a-empty-1280: no word of a Tailscale group
+ok   9a-empty-1280: every POST has its content type
+ok   9b-making-1280: no sideways scroll: 1280 px 
+ok   9b-making-1280: no word of a Tailscale group
+ok   9b-making-1280: every POST has its content type
+ok   9c-line-1280: no sideways scroll: 1280 px 
+ok   9c-line-1280: no word of a Tailscale group
+ok   9c-line-1280: every POST has its content type
+ok   9d-list-1280: no sideways scroll: 1280 px 
+ok   9d-list-1280: no word of a Tailscale group
+ok   9d-list-1280: every POST has its content type
+ok   9e-line-error-1280: no sideways scroll: 1280 px 
+ok   9e-line-error-1280: no word of a Tailscale group
+ok   9e-line-error-1280: every POST has its content type
+ok   10a-one-device-1280: no sideways scroll: 1280 px 
+ok   10a-one-device-1280: no word of a Tailscale group
+ok   10a-one-device-1280: every POST has its content type
+ok   10b-two-devices-1280: no sideways scroll: 1280 px 
+ok   10b-two-devices-1280: no word of a Tailscale group
+ok   10b-two-devices-1280: every POST has its content type
+ok   10b-two-devices-1280: Tab goes: Details | Add machine | Open the main machine's Kheira | Add a device | Sign out | Remove iPhone · Safari
+ok   10c-code-1280: no sideways scroll: 1280 px 
+ok   10c-code-1280: no word of a Tailscale group
+ok   10c-code-1280: every POST has its content type
+ok   10c-code-1280: the focus is on code-box: Add a device
+ok   10c-code-help-1280: no sideways scroll: 1280 px 
+ok   10c-code-help-1280: no word of a Tailscale group
+ok   10c-code-help-1280: every POST has its content type
+ok   10d-code-ran-out-1280: no sideways scroll: 1280 px 
+ok   10d-code-ran-out-1280: no word of a Tailscale group
+ok   10d-code-ran-out-1280: every POST has its content type
+ok   10e-new-device-1280: no sideways scroll: 1280 px 
+ok   10e-new-device-1280: no word of a Tailscale group
+ok   10e-new-device-1280: every POST has its content type
+ok   10f-remove-1280: no sideways scroll: 1280 px 
+ok   10f-remove-1280: no word of a Tailscale group
+ok   10f-remove-1280: every POST has its content type
+ok   10f-remove-1280: the focus is on confirm-cancel: Cancel
+ok   10g-removing-1280: no sideways scroll: 1280 px 
+ok   10g-removing-1280: no word of a Tailscale group
+ok   10g-removing-1280: every POST has its content type
+ok   10g-removed-1280: no sideways scroll: 1280 px 
+ok   10g-removed-1280: no word of a Tailscale group
+ok   10g-removed-1280: every POST has its content type
+ok   10h-list-error-1280: no sideways scroll: 1280 px 
+ok   10h-list-error-1280: no word of a Tailscale group
+ok   10h-list-error-1280: every POST has its content type
+ok   10i-code-error-1280: no sideways scroll: 1280 px 
+ok   10i-code-error-1280: no word of a Tailscale group
+ok   10i-code-error-1280: every POST has its content type
+ok   11a-about-1280: no sideways scroll: 1280 px 
+ok   11a-about-1280: no word of a Tailscale group
+ok   11a-about-1280: every POST has its content type
+ok   11a-about-1280: the focus is on about-btn: About effibit01's own Kheira page
+ok   11a-about-1280: the focus stays over a poll: About effibit01's own Kheira page
+ok   7h-focus-1280: no sideways scroll: 1280 px 
+ok   7h-focus-1280: no word of a Tailscale group
+ok   7h-focus-1280: every POST has its content type
+ok   1280: a Tailscale group's page is main's: the same 71 elements, words, places, sizes and styles
+ok   1280: no error in the page's script
+ok   8a-connection-390: no sideways scroll: 380 px 
+ok   8a-connection-390: no word of a Tailscale group
+ok   8a-connection-390: every POST has its content type
+ok   8a-connection-390: every control at least 40 px high
+ok   8a-connection-390: Tab goes: Details | Add machine | Open the main machine's Kheira | Add a device | Sign out
+ok   8a-connection-390: the Owner badge goes to Your devices: Signed in on this device
+ok   8b-details-390: no sideways scroll: 380 px 
+ok   8b-details-390: no word of a Tailscale group
+ok   8b-details-390: every POST has its content type
+ok   8b-details-390: every control at least 40 px high
+ok   8b-details-390: Tab goes: Stop the browser's warning on a device | Hide details | Add machine | Open the main machine's Kheira | Add a device | Sign out
+ok   8b-details-390: the selected fingerprint stays over a poll: 7C1A 93B0 22F4 D0A1 5E6B 0C39 81AA 4F7D 19C2 6B08 E3D5 A410 77BE 9F02 44D1 0FE2
+ok   8c-address-changed-390: no sideways scroll: 380 px 
+ok   8c-address-changed-390: no word of a Tailscale group
+ok   8c-address-changed-390: every POST has its content type
+ok   8c-address-changed-390: every control at least 40 px high
+ok   8d-cannot-read-390: no sideways scroll: 380 px 
+ok   8d-cannot-read-390: no word of a Tailscale group
+ok   8d-cannot-read-390: every POST has its content type
+ok   8d-cannot-read-390: every control at least 40 px high
+ok   8d-cannot-read-390: comes back by itself
+ok   8e-no-name-390: no sideways scroll: 380 px 
+ok   8e-no-name-390: no word of a Tailscale group
+ok   8e-no-name-390: every POST has its content type
+ok   8e-no-name-390: every control at least 40 px high
+ok   9a-empty-390: no sideways scroll: 380 px 
+ok   9a-empty-390: no word of a Tailscale group
+ok   9a-empty-390: every POST has its content type
+ok   9a-empty-390: every control at least 40 px high
+ok   9b-making-390: no sideways scroll: 380 px 
+ok   9b-making-390: no word of a Tailscale group
+ok   9b-making-390: every POST has its content type
+ok   9b-making-390: every control at least 40 px high
+ok   9c-line-390: no sideways scroll: 380 px 
+ok   9c-line-390: no word of a Tailscale group
+ok   9c-line-390: every POST has its content type
+ok   9c-line-390: every control at least 40 px high
+ok   9d-list-390: no sideways scroll: 380 px 
+ok   9d-list-390: no word of a Tailscale group
+ok   9d-list-390: every POST has its content type
+ok   9d-list-390: every control at least 40 px high
+ok   9e-line-error-390: no sideways scroll: 380 px 
+ok   9e-line-error-390: no word of a Tailscale group
+ok   9e-line-error-390: every POST has its content type
+ok   9e-line-error-390: every control at least 40 px high
+ok   10a-one-device-390: no sideways scroll: 380 px 
+ok   10a-one-device-390: no word of a Tailscale group
+ok   10a-one-device-390: every POST has its content type
+ok   10a-one-device-390: every control at least 40 px high
+ok   10b-two-devices-390: no sideways scroll: 380 px 
+ok   10b-two-devices-390: no word of a Tailscale group
+ok   10b-two-devices-390: every POST has its content type
+ok   10b-two-devices-390: every control at least 40 px high
+ok   10b-two-devices-390: Tab goes: Details | Add machine | Open the main machine's Kheira | Add a device | Sign out | Remove iPhone · Safari
+ok   10c-code-390: no sideways scroll: 380 px 
+ok   10c-code-390: no word of a Tailscale group
+ok   10c-code-390: every POST has its content type
+ok   10c-code-390: every control at least 40 px high
+ok   10c-code-390: the focus is on code-box: Add a device
+ok   10c-code-help-390: no sideways scroll: 380 px 
+ok   10c-code-help-390: no word of a Tailscale group
+ok   10c-code-help-390: every POST has its content type
+ok   10c-code-help-390: every control at least 40 px high
+ok   10d-code-ran-out-390: no sideways scroll: 380 px 
+ok   10d-code-ran-out-390: no word of a Tailscale group
+ok   10d-code-ran-out-390: every POST has its content type
+ok   10d-code-ran-out-390: every control at least 40 px high
+ok   10e-new-device-390: no sideways scroll: 380 px 
+ok   10e-new-device-390: no word of a Tailscale group
+ok   10e-new-device-390: every POST has its content type
+ok   10e-new-device-390: every control at least 40 px high
+ok   10f-remove-390: no sideways scroll: 380 px 
+ok   10f-remove-390: no word of a Tailscale group
+ok   10f-remove-390: every POST has its content type
+ok   10f-remove-390: every control at least 40 px high
+ok   10f-remove-390: the focus is on confirm-cancel: Cancel
+ok   10g-removing-390: no sideways scroll: 380 px 
+ok   10g-removing-390: no word of a Tailscale group
+ok   10g-removing-390: every POST has its content type
+ok   10g-removing-390: every control at least 40 px high
+ok   10g-removed-390: no sideways scroll: 380 px 
+ok   10g-removed-390: no word of a Tailscale group
+ok   10g-removed-390: every POST has its content type
+ok   10g-removed-390: every control at least 40 px high
+ok   10h-list-error-390: no sideways scroll: 380 px 
+ok   10h-list-error-390: no word of a Tailscale group
+ok   10h-list-error-390: every POST has its content type
+ok   10h-list-error-390: every control at least 40 px high
+ok   10i-code-error-390: no sideways scroll: 380 px 
+ok   10i-code-error-390: no word of a Tailscale group
+ok   10i-code-error-390: every POST has its content type
+ok   10i-code-error-390: every control at least 40 px high
+ok   11a-about-390: no sideways scroll: 380 px 
+ok   11a-about-390: no word of a Tailscale group
+ok   11a-about-390: every POST has its content type
+ok   11a-about-390: every control at least 40 px high
+ok   11a-about-390: the focus is on about-btn: About effibit01's own Kheira page
+ok   11a-about-390: the focus stays over a poll: About effibit01's own Kheira page
+ok   7h-focus-390: no sideways scroll: 380 px 
+ok   7h-focus-390: no word of a Tailscale group
+ok   7h-focus-390: every POST has its content type
+ok   7h-focus-390: every control at least 40 px high
+ok   390: a Tailscale group's page is main's: the same 71 elements, words, places, sizes and styles
+ok   390: no error in the page's script
+PASSED: 185 of 185 checks, 50 pictures

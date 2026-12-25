@@ -806,6 +806,13 @@ const viewGate = createViewGate(window, document, {
 document.addEventListener?.("visibilitychange", () => viewGate.check());
 window.addEventListener?.("resize", () => viewGate.check());
 
+/** In a group on a local network the login is the word owner, not an address (v1.5.0 ax29). */
+function showOwner(badge, login) {
+  const local = login === "owner";
+  badge.textContent = local ? "Owner" : login;
+  badge.title = local ? "Signed in on this device" : "Tailnet owner";
+}
+
 async function refreshPanes() {
   try {
     const resp = await fetch(`${BASE_PREFIX}/api/panes`, { cache: "no-store" });
@@ -813,7 +820,7 @@ async function refreshPanes() {
     const data = await resp.json();
     if (typeof data.login === "string" && data.login) {
       state.ownerLogin = data.login;
-      el.ownerLogin.textContent = data.login;
+      showOwner(el.ownerLogin, data.login);
     }
     state.panes = Array.isArray(data.panes) ? data.panes : [];
 

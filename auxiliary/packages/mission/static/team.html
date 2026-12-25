@@ -20,8 +20,12 @@
       <div class="topbar-controls">
         <span id="sample-tag" class="sample-tag" hidden>Sample data</span>
         <span id="owner-login" class="owner-badge" title="Tailnet owner">—</span>
+        <button id="owner-devices" type="button" class="owner-badge" title="Signed in on this device" hidden>Owner</button>
       </div>
     </header>
+
+    <!-- The hidden parts below are for a group on a local network (v1.5.0 ax29); a Tailscale group never shows them. -->
+    <div id="device-notice" class="notices" hidden></div>
 
     <main id="team-root" class="layout">
       <section class="panel form card" aria-label="Team setup">
@@ -50,6 +54,7 @@
             </form>
             <p id="authkey-feedback" class="feedback-line" aria-live="polite"></p>
           </section>
+          <section id="connection" class="conn-card card" aria-label="Connection" hidden></section>
 
           <div class="machines-head">
             <h3>Machines <span id="team-count" class="count"></span></h3>
@@ -57,6 +62,15 @@
           </div>
           <p id="team-summary" class="summary"></p>
           <div id="pairs" class="pairs"></div>
+
+          <section id="devices-section" class="devices" aria-labelledby="devices-title" hidden>
+            <div class="machines-head">
+              <h3 id="devices-title" tabindex="-1">Your devices <span id="devices-count" class="count"></span></h3>
+              <button id="add-device-btn" type="button" class="btn">Add a device</button>
+            </div>
+            <div id="devices" class="pairs"></div>
+            <p id="devices-feedback" class="feedback-line" aria-live="polite"></p>
+          </section>
         </div>
       </section>
 

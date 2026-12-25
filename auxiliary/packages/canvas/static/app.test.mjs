@@ -15,3 +15,18 @@ test("canvas app.mjs answers in plain words for x- tab canvas input and take_ove
   );
   assert.doesNotMatch(src, /startsWith\("ext-"\)/, "stale ext- prefix check should be removed");
 });
+
+test("ax29: the canvas badge says Owner in a group on a local network and the login in a Tailscale group", () => {
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, "app.mjs"), "utf8");
+  const showOwnerSource = src.match(/^function showOwner\(badge, login\) \{[\s\S]*?^\}/m)?.[0];
+  assert.ok(showOwnerSource, "app.mjs has function showOwner(badge, login)");
+  const showOwner = new Function(`${showOwnerSource}; return showOwner;`)();
+  const badgeOf = (login) => {
+    const badge = { textContent: "", title: "" };
+    showOwner(badge, login);
+    return badge;
+  };
+  assert.deepEqual(badgeOf("owner"), { textContent: "Owner", title: "Signed in on this device" });
+  assert.deepEqual(badgeOf("alice@example.test"), { textContent: "alice@example.test", title: "Tailnet owner" });
+  assert.match(src.match(/^async function refreshPanes\(\) \{[\s\S]*?^\}/m)?.[0] ?? "", /showOwner\(el\.ownerLogin, data\.login\)/);
+});

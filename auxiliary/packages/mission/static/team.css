@@ -516,3 +516,297 @@ body {
 .term-sample-tag[hidden] {
   display: none !important;
 }
+
+/* ---- a group on a local network (v1.5.0 ax29): .local-group is set on #team-root only there ---- */
+
+button.owner-badge {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button.owner-badge:hover {
+  border-color: var(--accent);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.conn-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  margin-bottom: 20px;
+  border-color: rgba(74, 222, 128, 0.3);
+}
+
+.conn-card.warn {
+  border-color: rgba(224, 162, 74, 0.55);
+}
+
+.conn-card h3 {
+  margin: 0 0 4px;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-hi);
+}
+
+.conn-card p {
+  margin: 0 0 8px;
+}
+
+.conn-card .codeline {
+  margin-bottom: 8px;
+}
+
+.conn-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 8px 0 10px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.conn-facts dt {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.conn-facts dd,
+.conn-facts p {
+  margin: 0;
+}
+
+/* a short command wraps, so nothing of it is hidden on a phone */
+.install-box.cmd {
+  padding: 8px 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.local-group .icon-link {
+  width: 40px;
+  height: 40px;
+}
+
+.about-btn {
+  padding: 0;
+  font: 600 14px var(--font-sans);
+  background: transparent;
+  cursor: pointer;
+}
+
+.about-btn[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.row-note {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+  font-size: 12.5px;
+}
+
+.row-note.err {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: var(--block-soft);
+}
+
+.row-note p {
+  margin: 0;
+}
+
+.row-note .btn-row,
+.code-box .btn-row {
+  margin-top: 10px;
+}
+
+.devices {
+  margin-top: 28px;
+}
+
+.devices .hint,
+.devices .pairs .feedback-line {
+  margin: 0;
+}
+
+.devices .pairs > .btn {
+  align-self: flex-start;
+}
+
+.device-name {
+  min-width: 0;
+  padding: 7px 12px;
+  font-size: 13.5px;
+  background: var(--bg-2);
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+}
+
+.device-name .sub {
+  display: block;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.device-row.new {
+  border-color: rgba(224, 162, 74, 0.55);
+}
+
+.device-row.new .badge {
+  color: var(--attn-text);
+}
+
+.steps {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 13px;
+}
+
+.steps li {
+  margin: 3px 0;
+}
+
+.fp {
+  display: block;
+  width: fit-content;
+  margin: 6px 0;
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-hi);
+  background: var(--bg-2);
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+}
+
+.more {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.more summary {
+  min-height: 40px;
+  padding: 10px 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.code-line {
+  margin: 10px 0 6px;
+}
+
+.codebig {
+  display: inline-block;
+  padding: 10px 14px;
+  font: 700 30px var(--font-mono);
+  letter-spacing: 0.12em;
+  color: var(--text-hi);
+  background: var(--bg-2);
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  user-select: all;
+}
+
+.codebig.dead {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+
+.code-box .hint {
+  margin-top: 8px;
+}
+
+.notices {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--attn-text);
+  background: var(--attn-soft);
+  border: 1px solid rgba(224, 162, 74, 0.55);
+  border-radius: 12px;
+}
+
+/* the long install line scrolls in its own box and does not widen the page */
+.local-group .form {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .local-group .pair {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+}
+
+@media (max-width: 480px) {
+  /* as drawn in ax20-screens.html: the step bar is wider than a phone */
+  body:has(.local-group) .topbar {
+    flex-wrap: wrap;
+  }
+  body:has(.local-group) #flow-slot {
+    display: none;
+  }
+  .local-group .pair {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .local-group .pair .row-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+  .local-group .pair .row-actions:empty {
+    display: none;
+  }
+  .local-group .scroll {
+    padding: 14px 12px;
+  }
+  .local-group .codeline {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .local-group .install-meta {
+    flex-direction: column;
+  }
+  .local-group .conn-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .local-group .btn {
+    min-height: 44px;
+  }
+  .local-group .btn.sm,
+  .notice .btn,
+  .local-group .os-btn,
+  .local-group .member-name,
+  button.owner-badge {
+    min-height: 40px;
+  }
+  .codebig {
+    font-size: 24px;
+    letter-spacing: 0.08em;
+  }
+  .notice {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
