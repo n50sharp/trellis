@@ -624,6 +624,16 @@ CARDS = [
    test="test-install.ps1, red on main (no such function): Get-LocalNetworkPlan for one address, two (asks), none, a Public network, a taken port and no Administrator (each stops); the firewall step names both ports and the network; the uninstall plan removes both rules and the certificate by name; a t7 line with net local and no authkey parses and plans no authkey file; -Network local on a Tailscale machine and -Network tailscale on a local one stop before any step. Guard, new: the plan of a Tailscale install has no network key. The three python tests: the words they check, changed together with the script.",
    out="install.sh (ax32), the core, changing Windows' network category, any run on Ryzen or effibit01."),
 
+ C(key="ax38", kind="fix", who="t3-agy", pts=2, wave=12, after=["ax31"], go=GOLAN,
+   title="v1.5.0 ax38: the release leak scan knows the installer tests' made-up addresses, and a test runs it",
+   owns=["scripts/release-scan-allow.txt", "scripts/test_scan_release.py", LEARN],
+   accept="python3 -I scripts/test_scan_release.py && echo accept-ok",
+   steps=["RUN by the orchestrator, 25 Dec 2026, release build on Ryzen from main 12bc99d8: 'scan_release: 85 hit(s) ... BLOCKED'. 84 are [private_ip] in get/test-install.ps1 (ax31's tests), 1 is [private_ip] in node_modules/@trellis/mission/static/join.mjs (the comment at join.mjs:42). All are made-up examples; none is a network of the owner. No card's gate runs this scan, so it was found only at the build.",
+          "scripts/release-scan-allow.txt: one line per exact value, never a line without a value. For get/test-install.ps1, pattern private_ip, these 18: 10.0.0.0 10.0.0.1 10.8.0.0 10.8.0.3 10.9.9.9 100.64.0.1 172.16.0.0 172.16.0.1 172.20.0.0 172.20.5.6 172.31.255.254 192.168.0.0 192.168.1.0 192.168.1.1 192.168.1.20 192.168.1.99 192.168.1.999 192.168.200.1. For aux-*.tar/*mission/static/join.mjs: private_ip 192.168.1.20. Each line has its reason after '#', like the lines above it. The orchestrator tried exactly this list: the 85 hits are gone.",
+          "scripts/test_scan_release.py: a test that lays the shipped files of THIS repo out in a temp folder as release.sh does (packaging/get as get/, and src and static of every auxiliary/packages/* under aux-linux-amd64.tar/node_modules/@trellis/<name>/), leaves the test code out with the scanner's own --prune-dev-files (it takes a bundle folder), and scans it with the real allow list. Expected: exit 0. A new example address in a shipped file then fails a test and not the release."],
+   test="that new test, red on main (it names get/test-install.ps1 and join.mjs), green after the list. And one that a different private address planted in get/test-install.ps1 is still caught.",
+   out="scan_release.py and its patterns, release.sh, install.ps1, test-install.ps1, any product code."),
+
  C(key="ax34", kind="build", who="t3-agy", pts=3, wave=12, after=["ax11", "ax27", "ax29", "ax30", "ax31"], go=GOLAN,
    title="v1.5.0 ax34: the guides explain a group on a local network, and the two-machine test list is a file",
    owns=["docs/INSTALL-WINDOWS.md", "docs/INSTALL.md", "docs/minion-remote-access.md", "packaging/get/README.md",
