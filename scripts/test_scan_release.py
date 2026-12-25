@@ -295,6 +295,80 @@ class V1bReleaseScanTests(unittest.TestCase):
         self.assertLess(prune.start(), manifest)
         self.assertLess(prune.start(), tar)
 
+    def _stage_shipped_release(self, stage_dir: Path) -> None:
+        """Lay out shipped files in stage_dir as release.sh does."""
+        get_src = REPO / "packaging" / "get"
+        if get_src.is_dir():
+            shutil.copytree(get_src, stage_dir / "get")
+
+        bundle_dir = stage_dir / "_bundle"
+        trellis_nm = bundle_dir / "node_modules" / "@trellis"
+        packages_dir = REPO / "auxiliary" / "packages"
+        if packages_dir.is_dir():
+            for pkg in sorted(packages_dir.iterdir()):
+                if not pkg.is_dir():
+                    continue
+                dest_pkg = trellis_nm / pkg.name
+                for sub in ("src", "static"):
+                    sub_dir = pkg / sub
+                    if sub_dir.is_dir():
+                        shutil.copytree(sub_dir, dest_pkg / sub)
+
+        subprocess.run(
+            [sys.executable, "-I", str(SCAN_RELEASE), "--prune-dev-files", str(bundle_dir)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        tar_path = stage_dir / "aux-linux-amd64.tar"
+        with tarfile.open(tar_path, "w") as tf:
+            tf.add(bundle_dir / "node_modules", arcname="node_modules")
+        shutil.rmtree(bundle_dir)
+
+    def test_shipped_files_pass_release_scan(self):
+        stage_dir = self.tmp / "shipped"
+        stage_dir.mkdir()
+        self._stage_shipped_release(stage_dir)
+        res = run_scan(
+            stage_dir,
+            "--allow",
+            SCRIPTS_DIR / "release-scan-allow.txt",
+            "--denylist",
+            stage_dir / "nonexistent-denylist.txt",
+        )
+        self.assertEqual(
+            res.returncode,
+            0,
+            f"scan_release.py failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}",
+        )
+
+    def test_unlisted_private_ip_in_test_install_is_caught(self):
+        stage_dir = self.tmp / "planted"
+        stage_dir.mkdir()
+        get_dst = stage_dir / "get"
+        shutil.copytree(REPO / "packaging" / "get", get_dst)
+        ps1 = get_dst / "test-install.ps1"
+        ps1.write_text(
+            ps1.read_text(encoding="utf-8") + "\n# planted test ip: 10.123.45.67\n",
+            encoding="utf-8",
+        )
+        res = run_scan(
+            stage_dir,
+            "--allow",
+            SCRIPTS_DIR / "release-scan-allow.txt",
+            "--denylist",
+            stage_dir / "nonexistent-denylist.txt",
+        )
+        self.assertEqual(
+            res.returncode,
+            1,
+            f"expected scan_release.py to catch planted IP:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}",
+        )
+        combined = res.stdout + res.stderr
+        self.assertIn("private_ip", combined)
+        self.assertIn("test-install.ps1", combined)
+
 
 if __name__ == "__main__":
     unittest.main()

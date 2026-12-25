@@ -28,3 +28,24 @@ aux-*.tar/node_modules/bignumber.js/* telegram_group_id # bignumber.js docs exam
 aux-*.tar/node_modules/@trellis/mission/static/assist-panel.css wallet_btc 3cMSTMCT6zvosQ6Ax9LZ4G1W12G3o # base64 woff2 font data in a data: URL, not an address
 aux-*.tar/node_modules/@trellis/mission/static/assist-panel.css wallet_btc 16nhb3wu45cCzxd4KdR553uyyTFFve # base64 woff2 font data in a data: URL, not an address
 aux-*.tar/node_modules/@trellis/mission/static/assist-panel.css wallet_btc 1fxurK4QxZgAx5fGEtVExwJDW6PZ2E # base64 woff2 font data in a data: URL, not an address
+
+# --- v1.5.0 (ax38): installer test fixtures and join.mjs comment example addresses ---
+get/test-install.ps1 private_ip 10.0.0.0 # installer test fixture example address
+get/test-install.ps1 private_ip 10.0.0.1 # installer test fixture example address
+get/test-install.ps1 private_ip 10.8.0.0 # installer test fixture example address
+get/test-install.ps1 private_ip 10.8.0.3 # installer test fixture example address
+get/test-install.ps1 private_ip 10.9.9.9 # installer test fixture example address
+get/test-install.ps1 private_ip 100.64.0.1 # installer test fixture example address
+get/test-install.ps1 private_ip 172.16.0.0 # installer test fixture example address
+get/test-install.ps1 private_ip 172.16.0.1 # installer test fixture example address
+get/test-install.ps1 private_ip 172.20.0.0 # installer test fixture example address
+get/test-install.ps1 private_ip 172.20.5.6 # installer test fixture example address
+get/test-install.ps1 private_ip 172.31.255.254 # installer test fixture example address
+get/test-install.ps1 private_ip 192.168.0.0 # installer test fixture example address
+get/test-install.ps1 private_ip 192.168.1.0 # installer test fixture example address
+get/test-install.ps1 private_ip 192.168.1.1 # installer test fixture example address
+get/test-install.ps1 private_ip 192.168.1.20 # installer test fixture example address
+get/test-install.ps1 private_ip 192.168.1.99 # installer test fixture example address
+get/test-install.ps1 private_ip 192.168.1.999 # installer test fixture example address
+get/test-install.ps1 private_ip 192.168.200.1 # installer test fixture example address
+aux-*.tar/*mission/static/join.mjs private_ip 192.168.1.20 # docs example address in comment at join.mjs:42
