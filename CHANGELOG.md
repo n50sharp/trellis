@@ -134,8 +134,8 @@ Status words: **asked** (written down, nothing started) · **approved** (Cheng s
 | R209 | Cheng 12 Dec (verbatim): "In the next version also work on the test script. It spike the load in Ryzen which is already a powerful machine. Also there should be amore systematic testing, not everything need to go through a full tests every time." | v1.2.0: lighter, tiered testing. A card's checks run only the tests for the packages it touches (and the packages that depend on them); the full suite runs once per release, not on every merge; ryzen-test.sh runs with a CPU cap and fewer parallel workers so Ryzen stays usable. Plan in the v1.2.0 list (Chief Engineer, t_d58ffa47). | asked (v1.2.0) |
 | R210 | Cheng 12 Dec (verbatim): "Type a single explore on the chat in overlord for god eye view. It just stuck there" / "No approval. Usually I try to do it on the effibit01 which is a minion not at overlord." "This explore skill should not be affected by the mode which only affect mission. So there should not any approval require" / "Basically, the user is the one entering the request, so there should not another approval required. So anything the user type in the chat should not have approval" | Decision: anything the owner types in a chat starts with no approval (explore, watch, learn, read code); modes govern missions only. Risky clicks the agent picks itself during a chat task (payment, delete, final submit) still ask: Cheng 12 Dec "go with 1". Bug seen (v1.1.2, Ryzen overlord, its own attached God's Eye View tab): "explore" asks for an approval that never shows; after ~2 min the clean-up drops it ("An approval is still waiting for a request that already ended") and the agent says "You did not approve exploring". Later explore requests in the mission chat and the Overlord chat get no reply. Evidence 21:14-21:22 +08: auxstate/assist-chats, cleanup-log.jsonl, trellis-aux.log (live.watch EPIPE every 5 s on the attached pane). Works on effibit01 (minion). | approved (v1.2.0, card b1) |
 | R211 | Cheng 13 Dec (verbatim): "One more change to v1.2.0, the agent chat for all panel (overlord, minion, browser extension) the input filed should be at least 3 lines height and not just one." | Agent Chat input at least 3 lines tall on the overlord page, minion page and browser add-on side panel. | approved (v1.2.0, card b2) |
-| R212 | 24 Dec | Tailscale optional: a group can run on a plain local network; the screens are part of it, not just the backend (v1.5.0) | building (Cheng 24 Dec "Yes to all": approved devices, no password; own certificate; Linux machines in local groups in a later version, see R213) |
-| R213 | Cheng 25 Dec (verbatim): "V1.5.1 will be the cleanup version again. V1.5.0 will be used as baseline to optimise the codebase, remediation for memory, code size , and performance without affecting features and breaking the system." | v1.5.1 = cleanup only, measured against the finished v1.5.0; features once meant for v1.5.1 (ax12, ax32, ax33) move to a later version | waiting for v1.5.0 |
+| R212 | 24 Dec | Tailscale optional: a group can run on a plain local network; the screens are part of it, not just the backend (v1.5.0) | released (v1.5.0, 25 Dec; not yet tried on real computers or phones). Cheng 24 Dec "Yes to all": approved devices, no password; own certificate; Linux machines in local groups in a later version, see R213 |
+| R213 | Cheng 25 Dec (verbatim): "V1.5.1 will be the cleanup version again. V1.5.0 will be used as baseline to optimise the codebase, remediation for memory, code size , and performance without affecting features and breaking the system." | v1.5.1 = cleanup only, measured against the finished v1.5.0; features once meant for v1.5.1 (ax12, ax32, ax33) move to a later version | asked (v1.5.1); v1.5.0 is released, its size is the last row of docs/codebase-size.md |
 
 Offered, not asked yet: Agent Chat remembering more than the last 6 messages; the chat agent sharing the
 planner's skills.
@@ -377,7 +377,19 @@ planner's skills.
 - A mission cannot be cancelled or removed: R19 archives it (hidden from the picker, restorable).
 - The mission audit page shows a tab move as "pane action: mission id ..., pane id ..., result ok"; the words "tab moved to mission" are not in the audit summary.
 
+## Size over the ceiling
+
+| Kind | Version | Reason | Owner |
+|---|---|---|---|
+| size | 1.5.0 | Product, test and total lines are over the v1.2.0 ceilings. No size row was written between 1.1.2 and 1.5.0, so this is the growth of versions 1.2 to 1.5 together. v1.5.1 is the cleanup version that brings it down (R213). | ceilings not raised; told Cheng 25 Dec |
+
 ## Releases
+
+### Kheira v1.5.0 (25 Dec 2026, tag v1.5.0 = 60b7347f, on GitHub)
+Installed on the main Windows machine (upgrade from 1.4.7, smoke PASS). Contents: the name `aux` is `auxiliary` in the source and on installed
+machines; one-step Windows installer; Kheira's own checked copy of Claude Code on Windows; settings files writable by administrators only;
+Tailscale optional (local network groups, R212). Full test with Claude Opus 5.6: all stages pass except the three Google Earth tasks (its picture
+area is blank to Kheira, known limit). Not tried: a local group on real machines, a first install on a new computer, going back to 1.4.7 by hand.
 
 ### v1.0.3 (4 Dec 2026, cee71edb, local tag only)
 Installed on ryzen, effibit01 (same time) and the Linux minion; smoke PASS on all. Contents: D72 installed-app window attach; D77/D78/D74 exploring uses the owner's app, one approval, real app name; D78b owner's Open app works while exploring; R102 pyramid canvas background; D75/D78 pages show exploring end and agent-opened panes; D76/R109/D63/D71 Approve/Deny + Thinking in the add-on chat, Thinking on the minion page, pairing file in the right folder. Linux minion needed a retry: after the 4 Dec VM crash the host proxy was down and the minion's tailnet login had lapsed (re-joined with the stored fleet key).
