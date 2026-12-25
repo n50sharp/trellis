@@ -1,6 +1,6 @@
 # Installing Kheira
 
-For version 1.4.7. Set up the main machine first, then add the others one at a time.
+For version 1.5.0. Set up the main machine first, then add the others one at a time.
 
 **Installing on Windows? Start with [Installing Kheira on Windows](INSTALL-WINDOWS.md).** This page covers Linux, and
 upgrading, backing up and removing Kheira on both.
@@ -23,8 +23,8 @@ Contents: [Before you start](#1-before-you-start) · [Main machine](#2-the-main-
 **The computers.** Windows 11 (64-bit Intel/AMD), or Ubuntu/Debian (64-bit Intel/AMD). You need an administrator account.
 Install Tailscale on each one and sign in with the same account.
 
-**The files.** From the [v1.4.7 release](https://github.com/n50sharp/trellis/releases/tag/v1.4.7) download
-`kheira-1.4.7-release.zip` and unzip it, for example to `C:\kheira`. You get a folder `release-v1.4.7`. For Linux, also
+**The files.** From the [v1.5.0 release](https://github.com/n50sharp/trellis/releases/tag/v1.5.0) download
+`kheira-1.5.0-release.zip` and unzip it, for example to `C:\kheira`. You get a folder `release-v1.5.0`. For Linux, also
 download `linux-agent-part.sh` to the same place (it is in [docs/install](install/) too). On Windows, `install.ps1` inside
 the release folder does both parts.
 
@@ -153,7 +153,7 @@ settings are kept. Upgrade the main machine first. In the commands, replace the 
 `C:\ProgramData\Trellis\aux` to `C:\ProgramData\Trellis\auxiliary`, updates both parts and starts them again:
 
 ```powershell
-$new = 'C:\kheira\release-v1.4.7'
+$new = 'C:\kheira\release-v1.5.0'
 powershell -NoProfile -ExecutionPolicy Bypass -File "$new\get\install.ps1" -Overlord -From $new
 ```
 
@@ -163,7 +163,7 @@ Ignore the setup link it prints.
 and settings, moves `C:\ProgramData\Trellis\aux` to `C:\ProgramData\Trellis\auxiliary`, and updates both parts):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\kheira\release-v1.4.7\get\install.ps1' -From 'C:\kheira\release-v1.4.7'
+powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\kheira\release-v1.5.0\get\install.ps1' -From 'C:\kheira\release-v1.5.0'
 ```
 
 **Ubuntu or Debian**, inside the new release folder:
@@ -275,7 +275,7 @@ are deleted for good.
 **Windows**, as administrator:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.7\get\install.ps1 -Uninstall          # add -Purge to delete the data too
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.5.0\get\install.ps1 -Uninstall          # add -Purge to delete the data too
 ```
 
 **Linux**, inside the release folder:

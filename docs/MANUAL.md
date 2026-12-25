@@ -1,6 +1,6 @@
 # Kheira manual
 
-For version 1.4.7. New to Kheira? Read the [quick guide](QUICK-GUIDE.md) first. To set it up, see [Installation](INSTALL.md).
+For version 1.5.0. New to Kheira? Read the [quick guide](QUICK-GUIDE.md) first. To set it up, see [Installation](INSTALL.md).
 
 Contents: [Words](#1-words-used-here) · [Operation page](#2-the-operation-page) · [Chat](#3-the-chat) ·
 [Missions](#4-missions) · [Modes and approvals](#5-modes-and-approvals) · [Stop](#6-stop-and-resume) ·
@@ -241,8 +241,13 @@ A server gets whatever access you give it, so add only ones you trust.
 
 ## 18. Known limits
 
-As of 24 December 2026:
+As of 25 December 2026:
 
+- **A group on a local network (without Tailscale)** is new in 1.5.0 and has not been tried on real computers or phones yet. It takes
+  Windows machines only, and the browser add-on cannot sign in to it. After the main machine gets a new name, or the network a new
+  range, the certificate has to be made again by hand. See [On a local network](INSTALL-WINDOWS.md#8-on-a-local-network-without-tailscale).
+- **A Windows machine updated from the main machine** keeps its old folder name `aux` until the installer is run on it once. It works
+  either way.
 - **Google Earth and Blender**: their picture area comes out blank to Kheira, so it cannot work in it.
 - **Bitdefender** may quarantine Kheira's desktop-control helper. Desktop control then stops until you restore the file and add an exclusion.
 - **Check on a web page.** The mission check may say a page does not show something the agent did read there. The report then says the work was

@@ -1,6 +1,6 @@
 # Windows as the overlord
 
-> **Older page, kept for reference.** For version 1.4.7 read [INSTALL.md](INSTALL.md).
+> **Older page, kept for reference.** For version 1.5.0 read [INSTALL.md](INSTALL.md).
 
 The same signed Windows artifact that runs a minion can run as the overlord: the broker, the machine registry and the
 dashboard on the tailnet. The overlord host here is whichever Windows machine you pick (the demo one is `ryzen`).

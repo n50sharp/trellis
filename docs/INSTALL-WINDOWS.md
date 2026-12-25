@@ -1,6 +1,6 @@
 # Installing Kheira on Windows
 
-For version 1.4.7, on Windows 11 (64-bit Intel/AMD). This page sets up a **new group**: one main machine (the
+For version 1.5.0, on Windows 11 (64-bit Intel/AMD). This page sets up a **new group**: one main machine (the
 *overlord*) and the machines that work for it (the *minions*). Do the main machine first and finish it before you start on
 a minion.
 
@@ -64,10 +64,10 @@ PowerShell.
 New-Item -ItemType Directory -Force C:\kheira | Out-Null
 Set-Location C:\kheira
 $ProgressPreference = 'SilentlyContinue'
-$url = 'https://github.com/n50sharp/trellis/releases/download/v1.4.7'
-Invoke-WebRequest -UseBasicParsing "$url/kheira-1.4.7-release.zip" -OutFile kheira-1.4.7-release.zip
-Expand-Archive kheira-1.4.7-release.zip -DestinationPath C:\kheira -Force
-Test-Path C:\kheira\release-v1.4.7\get\install.ps1
+$url = 'https://github.com/n50sharp/trellis/releases/download/v1.5.0'
+Invoke-WebRequest -UseBasicParsing "$url/kheira-1.5.0-release.zip" -OutFile kheira-1.5.0-release.zip
+Expand-Archive kheira-1.5.0-release.zip -DestinationPath C:\kheira -Force
+Test-Path C:\kheira\release-v1.5.0\get\install.ps1
 ```
 
 *Check:* the last line prints `True`.
@@ -81,7 +81,7 @@ notepad C:\kheira\authkey.txt
 **3.3 Install.** This installs Kheira and starts the agent part in one step.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.7\get\install.ps1 -Overlord -From C:\kheira\release-v1.4.7 -AuthKeyFile C:\kheira\authkey.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.5.0\get\install.ps1 -Overlord -From C:\kheira\release-v1.5.0 -AuthKeyFile C:\kheira\authkey.txt
 ```
 
 *Check:* it prints `the agent part is running (overlord)` and ends with `overlord installed; open the link above to finish setup`. Keep the link for step 4 and show it to nobody: whoever opens it first becomes the owner.
@@ -173,7 +173,7 @@ Administrator.
 want to keep.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.4.7\get\install.ps1 -Uninstall -Purge
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\kheira\release-v1.5.0\get\install.ps1 -Uninstall -Purge
 ```
 
 On a minion without the release folder, download it first with step 3.1. Also remove the computer in the Tailscale
@@ -181,8 +181,8 @@ console, and make a new overlord key if you are setting up the main machine agai
 
 ## 8. On a local network, without Tailscale
 
-New in version 1.5.0. **1.5.0 is not published yet** when this is written, and the download lines of step 3.1 fetch 1.4.7,
-which cannot do this. You need the release folder of 1.5.0 or later; below it is written as `C:\kheira\release-v1.5.0`.
+New in version 1.5.0. Step 3.1 downloads it; the release folder is written below as `C:\kheira\release-v1.5.0`. Version 1.4.7
+and older cannot do this.
 
 > **How far this part is tested (25 December 2026).** It was written from the program itself: the messages below are
 > copied from it. Nobody has set up a local group on real computers or phones yet. The list of what is still to be tried

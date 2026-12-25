@@ -9,7 +9,7 @@ computers you choose.
 It is made for business operations, such as control centres for ports, airports and factory floors. It is not a personal
 assistant.
 
-**Current version: 1.4.7** (24 December 2026, beta).
+**Current version: 1.5.0** (25 December 2026, beta).
 
 ## What it does for an operations team
 
