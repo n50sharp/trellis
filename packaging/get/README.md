@@ -21,6 +21,13 @@ These formats are binding: the invite command prints exactly them.
 `t7.<base64url(JSON)>` (unpadded base64url of compact JSON) with the keys
 `v` (1), `get_url`, `overlord_host`, `overlord_node_key`, `realm_id`, `realm_pub` (hex Ed25519), `epoch`,
 `sums_sha256`, `invite`, `authkey`, `os` (`linux` or `windows`). An unknown prefix or `v` is refused (exit 2).
+
+A group on a local network (v1.5.0) has two more keys, `net` (`local`) and `overlord_addr` (the main machine's address,
+an IP address), and no `authkey`. `overlord_host` is the main machine's computer name, `overlord_node_key` starts with
+`lan:`, and `get_url` is plain `http://` to the address (the hashes above check the files). A Tailscale line has neither
+`net` nor `overlord_addr`. `install.ps1` then writes `network = "local"` in `[fleet]`, puts `overlord_addr` in the pin,
+writes no auth key file and adds no firewall rule on a machine. `install.sh` cannot join such a group in this version:
+the main machine makes no Linux line.
 The installer writes the `[fleet]` table of the core config, `<state>/fleetd/authkey`, `<state>/fleetd/invite` and
 `<state>/fleetd/pin.json` (0600 root, or the vault DACL on Windows), runs `trellisd realm pin`, starts the core and
 waits up to 60 s for the link. It never prints the auth key or the invite.
@@ -76,6 +83,24 @@ nothing is left (exit 0 when clean, 1 with one line per leftover).
 Offline: `-From <dir>` with `SHA256SUMS`, `windows-amd64\`, `policy\`, and (in a system install without `-CoreOnly`)
 `aux-windows-amd64.tar`, `aux-windows-amd64.sig.json` and `owner-keys.json`. `-From <dir>` without a join argument
 upgrades a joined machine. `-WhatIf` parses the argument and checks every checksum without changing anything.
+
+### Network: the switch of a new main machine (v1.5.0)
+
+`install.ps1 -Overlord -From <dir> [-Network tailscale|local] [-Address <ip>]`
+
+- Without `-Network`, a person is asked once (Enter means Tailscale). A script with nobody to ask gets Tailscale and a
+  line that says so. An upgrade is never asked. `-Network` is not for a join line, which says it already.
+- `-Network local` needs an Administrator and the system install, no `-AuthKeyFile`, a private IPv4 address on a network
+  that Windows does not call Public, and free ports 4443 and 4222. It writes `network = "local"` and `local_subnets`,
+  adds the inbound rules `Kheira pages` (TCP 4443) and `Kheira machines` (TCP 4222) for private and domain networks and
+  that range only, and puts Kheira's certificate into the machine's trusted roots. `-Uninstall` removes the rules and
+  the certificate; `-Check` names what is left.
+- `-Address <ip>` chooses the address when the machine has several.
+- A group never changes its kind: the other `-Network` value is refused (exit 2) with nothing changed. A missing
+  Administrator, a Public network, no private address or a taken port stop with exit 3 (with nobody to ask which of
+  several addresses, or `-Mode user`: exit 2).
+
+Owner steps: [INSTALL-WINDOWS.md, On a local network](../../docs/INSTALL-WINDOWS.md#8-on-a-local-network-without-tailscale).
 
 ## Exit codes (both scripts)
 

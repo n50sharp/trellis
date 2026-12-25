@@ -5,6 +5,9 @@ For version 1.4.7. Set up the main machine first, then add the others one at a t
 **Installing on Windows? Start with [Installing Kheira on Windows](INSTALL-WINDOWS.md).** This page covers Linux, and
 upgrading, backing up and removing Kheira on both.
 
+In version 1.5.0 a group on a local network (without Tailscale) is set up from Windows machines: see
+[On a local network](INSTALL-WINDOWS.md#8-on-a-local-network-without-tailscale).
+
 > **How far this is tested (24 December 2026).** Upgrading existing Windows machines is done with these steps' own building
 > blocks on every release. The Linux agent-part script was run on a clean Ubuntu 24.04, without joining a main machine.
 > On Windows, `install.ps1` now sets up the agent part too. A full install on a brand-new Windows computer
